@@ -175,6 +175,11 @@ fn zip_entries(file: &mut File) -> Result<Vec<ZipEntry>> {
         while extra + 4 <= name_end + extra_length {
             let id = u16_at(&directory, extra);
             let size = u16_at(&directory, extra + 2) as usize;
+            // A field that runs past the entry's extra field breaks the archive, as Python's
+            // zipfile has it ("Corrupt extra field").
+            if extra + 4 + size > name_end + extra_length {
+                return Err(broken());
+            }
             if id == 1 {
                 let mut field = extra + 4;
                 for value in [&mut entry.size, &mut entry.compressed, &mut entry.offset] {
@@ -341,5 +346,123 @@ pub(crate) mod tests {
         unpack_members(&archive, &[("ort/lib/libonnxruntime.so.1.31.0".into(), "libonnxruntime.so".into())], &target).unwrap();
         assert_eq!(std::fs::read(target.join("libonnxruntime.so")).unwrap(), b"hello");
         assert!(matches!(unpack_members(&archive, &[("ort/lib/link.so".into(), "link.so".into())], &target), Err(ArchiveError::Refused("source_entry_type"))));
+    }
+
+    /// A zip of one stored entry in the ZIP64 form, which tools write for archives over 4 GiB:
+    /// the end of the central directory is 0xFFFF and 0xFFFFFFFF, with a locator before it that
+    /// points to the ZIP64 end record, and the entry's fields that are 0xFFFFFFFF in the central
+    /// directory follow in its ZIP64 extra field. With `large` these are its sizes and offset;
+    /// without, only its offset, after an extended timestamp field as Info-ZIP writes one.
+    /// Python's zipfile and unzip read both.
+    fn zip64(name: &str, data: &[u8], large: bool) -> Vec<u8> {
+        let crc = crc32fast::hash(data);
+        let mut out = Vec::new();
+        out.extend(b"PK\x03\x04");
+        out.extend(45u16.to_le_bytes());
+        out.extend([0u8; 4]);
+        out.extend([0u8; 4]);
+        out.extend(crc.to_le_bytes());
+        out.extend(u32::MAX.to_le_bytes());
+        out.extend(u32::MAX.to_le_bytes());
+        out.extend((name.len() as u16).to_le_bytes());
+        out.extend(20u16.to_le_bytes());
+        out.extend(name.as_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend((data.len() as u64).to_le_bytes());
+        out.extend((data.len() as u64).to_le_bytes());
+        out.extend(data);
+        let start = out.len() as u64;
+        out.extend(b"PK\x01\x02");
+        out.extend(45u16.to_le_bytes());
+        out.extend(45u16.to_le_bytes());
+        out.extend([0u8; 8]);
+        out.extend(crc.to_le_bytes());
+        let sizes = if large { u32::MAX } else { data.len() as u32 };
+        out.extend(sizes.to_le_bytes());
+        out.extend(sizes.to_le_bytes());
+        let mut extra = Vec::new();
+        if !large {
+            extra.extend(0x5455u16.to_le_bytes());
+            extra.extend(5u16.to_le_bytes());
+            extra.push(1);
+            extra.extend(1_700_000_000u32.to_le_bytes());
+        }
+        extra.extend(1u16.to_le_bytes());
+        extra.extend((if large { 24u16 } else { 8 }).to_le_bytes());
+        if large {
+            extra.extend((data.len() as u64).to_le_bytes());
+            extra.extend((data.len() as u64).to_le_bytes());
+        }
+        extra.extend(0u64.to_le_bytes());
+        out.extend((name.len() as u16).to_le_bytes());
+        out.extend((extra.len() as u16).to_le_bytes());
+        out.extend([0u8; 6]);
+        out.extend(0u32.to_le_bytes());
+        out.extend(u32::MAX.to_le_bytes());
+        out.extend(name.as_bytes());
+        out.extend(extra);
+        let size = out.len() as u64 - start;
+        let record = out.len() as u64;
+        out.extend(b"PK\x06\x06");
+        out.extend(44u64.to_le_bytes());
+        out.extend(45u16.to_le_bytes());
+        out.extend(45u16.to_le_bytes());
+        out.extend([0u8; 8]);
+        out.extend(1u64.to_le_bytes());
+        out.extend(1u64.to_le_bytes());
+        out.extend(size.to_le_bytes());
+        out.extend(start.to_le_bytes());
+        out.extend(b"PK\x06\x07");
+        out.extend(0u32.to_le_bytes());
+        out.extend(record.to_le_bytes());
+        out.extend(1u32.to_le_bytes());
+        out.extend(b"PK\x05\x06");
+        out.extend([0u8; 4]);
+        out.extend(u16::MAX.to_le_bytes());
+        out.extend(u16::MAX.to_le_bytes());
+        out.extend(u32::MAX.to_le_bytes());
+        out.extend(u32::MAX.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out
+    }
+
+    fn put_u16(archive: &mut [u8], at: usize, value: u16) {
+        archive[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// What taking `member` out of `archive` gives.
+    fn unpack(archive: &[u8], member: &str) -> Result<Vec<u8>> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.zip");
+        std::fs::write(&path, archive).unwrap();
+        let target = dir.path().join("lib");
+        unpack_members(&path, &[(member.into(), "out.so".into())], &target)?;
+        Ok(std::fs::read(target.join("out.so")).unwrap())
+    }
+
+    fn broken_zip(result: Result<Vec<u8>>) -> bool {
+        matches!(result, Err(ArchiveError::Io(error)) if error.kind() == io::ErrorKind::InvalidData)
+    }
+
+    #[test]
+    fn a_zip64_field_that_runs_past_its_entry_breaks_the_archive() {
+        // The entry's extra field holds only the ZIP64 field's header, which still says 24
+        // bytes follow, and the central directory ends there. Reading the field went past the
+        // directory and panicked, which ended the setup's thread with its job still under way.
+        // Python's zipfile refuses such a field as a corrupt extra field.
+        let name = "lib/libx.so";
+        let mut archive = zip64(name, b"library bytes", true);
+        let start = 30 + name.len() + 20 + b"library bytes".len();
+        put_u16(&mut archive, start + 30, 4);
+        let record = archive.len() - 22 - 20 - 56;
+        archive[record + 40..record + 48].copy_from_slice(&((46 + name.len() + 4) as u64).to_le_bytes());
+        assert!(broken_zip(unpack(&archive, name)));
+        // The whole field but its last byte.
+        let mut short = zip64(name, b"library bytes", true);
+        put_u16(&mut short, start + 30, 27);
+        let record = short.len() - 22 - 20 - 56;
+        short[record + 40..record + 48].copy_from_slice(&((46 + name.len() + 27) as u64).to_le_bytes());
+        assert!(broken_zip(unpack(&short, name)));
     }
 }
