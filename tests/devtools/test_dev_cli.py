@@ -468,6 +468,9 @@ class DeveloperCLITests(unittest.TestCase):
             shutil.rmtree(self.root / "odd\nname")
         (self.root / "pyproject.toml").write_text('[project]\nname = "astarot"\n')
         self.assertEqual(self.vulns_plan("--base", "base").warn_on, ())
+        # The commands of the commits and secrets scopes read the same checkout as the plan.
+        with patch.dict(os.environ, {"GIT_DIR": "elsewhere", "GIT_INDEX_FILE": "elsewhere"}):
+            self.assertFalse(set(self.dev.GIT_LOCATION) & set(self.dev.child_environment()))
         # Without --base, as on a push or the daily run, every finding fails.
         self.assertEqual(self.vulns_plan().warn_on, ())
         self.assertEqual(self.vulns_plan("--base", "base", "--dry-run").warn_on, ())

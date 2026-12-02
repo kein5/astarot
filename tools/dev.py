@@ -51,8 +51,8 @@ DEPENDENCY_FILES = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.js
 OSV_CONFIG = "osv-scanner.toml"
 # osv-scanner's exit code when it finds a known vulnerability; its other failures are errors (127).
 OSV_FOUND = 1
-# What a Git hook sets to point git at its repository. probe's git commands drop them, so that they
-# read the checkout at root even when dev.py runs from another repository's hook.
+# What a Git hook sets to point git at its repository. No child gets them, so that git, cog and
+# gitleaks read the checkout at root even when dev.py runs from another repository's hook.
 GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
                 "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
 SETUP_SCOPES = ("headless", "ui", "browser", "rust", "resources", "integration", "hooks")
@@ -97,7 +97,7 @@ def child_environment():
     # variables under their ASTAROT names and the VRCT names of 0.5.x alike.
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("ASTAROT_", "VRCT_")) and key not in (
-               "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH", "PYTHONHOME")}
+               "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH", "PYTHONHOME", *GIT_LOCATION)}
     # ORT_DISABLE_TELEMETRY: the onnxruntime wheel (1.32) otherwise writes a device id under
     # ~/.cache/Microsoft and sends usage events when a test creates a session (#574).
     env.update(HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1", ORT_DISABLE_TELEMETRY="1",
@@ -108,9 +108,8 @@ def child_environment():
 
 
 def probe(argv, root):
-    environment = {key: value for key, value in child_environment().items() if key not in GIT_LOCATION}
     try:
-        return subprocess.run(argv, cwd=root, env=environment,
+        return subprocess.run(argv, cwd=root, env=child_environment(),
                               capture_output=True, text=True, timeout=20, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise DevError(f"Cannot run {argv[0]}: {exc}") from exc
