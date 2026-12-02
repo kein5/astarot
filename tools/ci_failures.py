@@ -42,22 +42,23 @@ def runs_created(start, end, repository=REPOSITORY, fetch=api):
     last = end - timedelta(seconds=1)
     path = (f"repos/{repository}/actions/runs?created={start:%Y-%m-%dT%H:%M:%SZ}..{last:%Y-%m-%dT%H:%M:%SZ}"
             "&per_page=100")
-    first = fetch(f"{path}&page=1")
-    if first["total_count"] > API_LIMIT:
-        seconds = int((end - start).total_seconds())
-        if seconds < 2:
-            raise RuntimeError(f"more than {API_LIMIT} runs were created at {start:%Y-%m-%dT%H:%M:%SZ}; "
-                               "the API cannot give them all")
-        middle = start + timedelta(seconds=seconds // 2)
-        return runs_created(start, middle, repository, fetch) + runs_created(middle, end, repository, fetch)
-    runs, found, page = [], first["workflow_runs"], 1
+    runs, page = [], 1
     while True:
-        runs += found
-        if len(found) < 100:
+        answer = fetch(f"{path}&page={page}")
+        # Every page is checked: runs created while the pages are read can take the window over the
+        # limit and push its oldest runs out of reach, so what was read of it is dropped.
+        if answer["total_count"] > API_LIMIT:
+            seconds = int((end - start).total_seconds())
+            if seconds < 2:
+                raise RuntimeError(f"more than {API_LIMIT} runs were created at {start:%Y-%m-%dT%H:%M:%SZ}; "
+                                   "the API cannot give them all")
+            middle = start + timedelta(seconds=seconds // 2)
+            return runs_created(start, middle, repository, fetch) + runs_created(middle, end, repository, fetch)
+        runs += answer["workflow_runs"]
+        if len(answer["workflow_runs"]) < 100:
             # A run created while the pages are read moves the later ones down a place, so one can come twice.
             return list({run["id"]: run for run in runs}.values())
         page += 1
-        found = fetch(f"{path}&page={page}")["workflow_runs"]
 
 
 def counted(run):

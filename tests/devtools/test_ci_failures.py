@@ -109,6 +109,19 @@ class CountTests(unittest.TestCase):
         for before, after in zip(read, read[1:]):
             self.assertEqual(stamp(after[0]) - stamp(before[1]), timedelta(seconds=1), "the windows read meet without a gap or an overlap")
 
+    def test_a_window_taken_over_the_limit_while_it_is_read_is_read_again_in_parts(self):
+        # 1,000 runs fit at first; one created after the first page pushes the oldest out of reach.
+        api = FakeApi([created(minute * 60) for minute in range(1000)])
+
+        def fetch(path):
+            answer = api.fetch(path)
+            if len(api.runs) == 1000:
+                api.runs.append({"id": 1000, "created_at": created(86399)})
+            return answer
+
+        runs = ci_failures.runs_created(DAY, DAY + timedelta(days=1), "o/r", fetch)
+        self.assertEqual(sorted(run["id"] for run in runs), list(range(1001)))
+
     def test_a_run_read_twice_while_the_pages_move_is_counted_once(self):
         page_one = [{"id": i} for i in range(100)]
         pages = {1: page_one, 2: [page_one[-1], {"id": 100}]}
