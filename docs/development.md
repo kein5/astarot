@@ -192,11 +192,11 @@ python tools/dev.py check --scope integration
 | `all` | The 11 targets above. It takes a long time, so run it explicitly when integrating |
 | `commits` | Checks the format of the new commits from `--base` to HEAD |
 | `secrets` | Checks the new commits from `--base` to HEAD for keys and tokens with gitleaks ([repository checks](#repository-checks)) |
-| `vulns` | Checks the dependencies in the lock files for known vulnerabilities with osv-scanner. It queries osv.dev, so it is not part of `all` ([repository checks](#repository-checks)) |
+| `vulns` | Checks the dependencies in the lock files for known vulnerabilities with osv-scanner. It queries osv.dev, so it is not part of `all`. With `--base`, a finding fails it only if a lock file, a dependency manifest or `osv-scanner.toml` changed since then, and is a warning otherwise ([repository checks](#repository-checks)) |
 
 For Python, the dedicated venv comes first, then an existing `.venv`. With `--python`, that executable is used. Running `all` without the dedicated venv does not silently skip missing dependencies. You can check first with `doctor --scope all`.
 
-`doctor` and `check` do not fetch dependency packages or models, and do not start the app, the microphone, speech output or GPU inference. In child processes they remove the environment variables that start with `ASTAROT_` and `VRCT_`, extra pytest arguments and the automatic loading of external plugins, and they put Hugging Face offline. These settings keep tests from starting by mistake; they are not a network sandbox that contains arbitrary test code. The HTTP/UDP contract tests use temporary local ports. In a sandbox that forbids networking, those tests fail.
+`doctor` and `check` do not fetch dependency packages or models, and do not start the app, the microphone, speech output or GPU inference. In child processes they remove the environment variables that start with `ASTAROT_` and `VRCT_`, extra pytest arguments and the automatic loading of external plugins, and they put Hugging Face offline. They also remove the variables that point Git at another repository (`GIT_DIR`, `GIT_WORK_TREE` and the like), so that Git always reads the checkout being checked. These settings keep tests from starting by mistake; they are not a network sandbox that contains arbitrary test code. The HTTP/UDP contract tests use temporary local ports. In a sandbox that forbids networking, those tests fail.
 
 `check` creates caches and temporary files for the checks, and rewrites `dist` for the UI and Cargo's build directory for Rust. It does not call npm's `dev` / `build`, which delete the build output (`build/`, `dist/`, `src-tauri/bin/`, and `target/` too for `dev`) before they start or build the app. When rustc is present, the tooling tests compile and run the unit tests of `src-tauri/src/single_instance.rs` in a temporary directory (`tests/devtools/test_single_instance.py`). Release builds run in the dedicated workspace described in [the Linux build steps](voice-stack/linux-build-pipeline.md).
 
@@ -222,7 +222,7 @@ The Tauri app (`src-tauri`) and the crates in `native/` are the members of one C
 
 ## Repository checks
 
-Apart from the tests of the product code, some scopes check the repository itself. Every tool they use has its version pinned in `mise.toml`. Locally, install the tools with `mise install` before you run these scopes. If a tool is missing, `check` points to `mise install` and stops. In CI, one job in `repo-checks.yml` runs them, one step per scope. The later steps run even if an earlier step fails.
+Apart from the tests of the product code, some scopes check the repository itself. Every tool they use has its version pinned in `mise.toml`. Locally, install the tools with `mise install` before you run these scopes. If a tool is missing, `check` points to `mise install` and stops. In CI, one job in `repo-checks.yml` runs them, one step per scope. The later steps run even if an earlier step fails. The job also runs on develop every day at 21:37 UTC (06:37 JST), so that an advisory published since the last push shows there.
 
 | Scope | Tool | What it checks | Where exceptions go |
 | --- | --- | --- | --- |
@@ -238,7 +238,8 @@ Apart from the tests of the product code, some scopes check the repository itsel
 - Every exception you add needs a reason.
 - The licenses in `deny.toml` follow [the license register](voice-stack/licensing.md). Permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and others) are allowed for any crate; MPL-2.0 and CDLA-Permissive-2.0 are allowed only for the crates checked in the register. If a new dependency stops the check, record it in the register first, then add it to `deny.toml`. cargo-deny is not used for known vulnerabilities.
 - For gitleaks, the 56 findings from the scan of the whole history (4,806 commits) on 2026-11-21 are excluded, split into rules (hashes in measurement results, WebSocket values in tests and encrypted keys) and a list of fingerprints of past commits. None of them were secrets. In CI, gitleaks reads only the commits that the pull request or push added.
-- osv-scanner does not read `tools/translation_onnx/requirements.txt`, because it cannot resolve torch's local version (`+cpu`); nothing from that file goes into the release package. An advisory that is not listed in `osv-scanner.toml` also fails the `vulns` step in CI (decided on 2026-11-21 in #835). An advisory that cannot be fixed yet becomes an exception in `osv-scanner.toml`, with a reason and a review date (`ignoreUntil`). After that date the exception expires and the check fails, so either fix the problem or extend the exception with the reason it still cannot be fixed and a new date. As of 2026-11-21 there were 9 exceptions, and an update within the same major version fixes none of them (unmaintained crates, and `glib` 0.18 for GTK 3).
+- osv-scanner does not read `tools/translation_onnx/requirements.txt`, because it cannot resolve torch's local version (`+cpu`); nothing from that file goes into the release package. An advisory that is not listed in `osv-scanner.toml` also fails the `vulns` step in CI (decided on 2026-11-21 in #835; for pull requests, see the next item). An advisory that cannot be fixed yet becomes an exception in `osv-scanner.toml`, with a reason and a review date (`ignoreUntil`). After that date the exception expires and the check fails, so either fix the problem or extend the exception with the reason it still cannot be fixed and a new date. As of 2026-11-21 there were 9 exceptions, and an update within the same major version fixes none of them (unmaintained crates, and `glib` 0.18 for GTK 3).
+- Where the `vulns` step fails was decided on 2026-12-02. Pushes to develop and main, the daily run and a run by hand check every lock file and fail on an advisory. A pull request fails only if it changes a lock file, a dependency manifest (`Cargo.toml`, `package.json` or `pyproject.toml`, wherever it is) or `osv-scanner.toml` since its base. On other pull requests an advisory shows as a warning and the step passes, because the pull request did not bring it in. CI passes the pull request's base with `--base`, and `check --scope vulns --base origin/develop` decides the same way locally. When develop or the daily run fails on an advisory, an agent or a maintainer opens a pull request that fixes it ([the ci-triage skill](../skills/ci-triage/SKILL.md)).
 - lychee does not read `site/`. The guide's pages link to each other by route (such as `requirements`), not by file, and the check after the site build (`tools/check_site_anchors.mjs`) covers those links. When you delete a file that other files link to, replace the links in dated records with GitHub links pinned to a commit from before the deletion.
 - In CI, only `crates` runs in a separate workflow, `rust-crates.yml`. It needs every dependency fetched, so it runs only for pull requests that change `Cargo.toml`, `Cargo.lock`, `deny.toml` or similar files, and for pushes to develop and main.
 
@@ -479,7 +480,7 @@ User input, names received from outside, protocol identifiers and strings writte
 
 ## Checking prose (docs/writing)
 
-The rules for prose are set in [the Japanese writing guideline](writing/japanese-guideline.md) and [the English writing guideline](writing/english-guideline.md). `tools/writing_gate/check.mjs` checks the rules among them that a pattern can catch. It is part of `check --scope node`, and it runs in `check` (the light checks) and in CI as well. On failure it shows the file, the line and the rule.
+The rules for prose are set in [the Japanese writing guideline](writing/japanese-guideline.md) and [the English writing guideline](writing/english-guideline.md). `tools/writing_gate/check.mjs` checks the rules among them that a pattern can catch. It is part of `check --scope node`, and it runs in `check` (the light checks) and in CI as well. It shows each finding with the file, the line and the rule, marked `error` or `warning`. Only an error fails the check. A warning leaves the exit code at 0, and CI shows it as a GitHub annotation.
 
 ```sh
 node tools/writing_gate/check.mjs                      # check only
@@ -503,7 +504,11 @@ node tools/writing_gate/check.mjs --file <file>        # check text outside the 
 
   A marker at the end of a line excludes that line; a marker on a line of its own excludes the next line.
 
-- The violations that existed when the check started are recorded in `tools/writing_gate/baseline.json` as counts per file, rule and word. The check fails when a count goes up. It also fails when a count goes down, until you rewrite the baseline with `--update-baseline`, so that fixed forms do not come back. Existing violations are fixed area by area, one pull request per area (decision of 2026-11-23).
+- Errors and warnings (decision of 2026-12-02):
+  - Errors: the form of an exemption (an entry of `exceptions.yml` without a path or a reason, a `writing-exempt` marker without a reason, a `writing-exempt-start` without its `writing-exempt-end`) and a new finding of the release notes' line breaks (`release-notes-breaks`). A broken exemption breaks the record of what the check leaves out, and a broken line can break the shape of the notes where they are pasted.
+  - Warnings: a new finding of every other rule (orthography, terms and style, the release notes' commas included), and a count that went below the baseline. Fix what they point to in the text you write and in the documents you touch.
+- The violations that existed when the check started are recorded in `tools/writing_gate/baseline.json` as counts per file, rule and word. A finding within those counts is not shown. When a count goes down, the check warns until the baseline is rewritten with `--update-baseline`. Rewrite it in the pull request that fixed the violations, or in a rewrite at a fixed interval that collects them (decision of 2026-12-02). `--update-baseline` puts every finding of that moment into the baseline, new warnings included, and lists the ones beyond the old baseline. Read that list and the diff of `baseline.json` before you commit it.
+- Existing violations are fixed when you touch the document. `--file <document>` lists all of them, the ones in the baseline included (add `--user` for user-facing text). The plan of 2026-11-23 to fix them area by area, one pull request per area, was withdrawn on 2026-12-02.
 - The rules that need a person's judgment are not checked: the role of the document, whether the conclusion comes first, the direction of the argument, whether revision changed the meaning, and the like. Check them with the final section of each guideline ("書いたあとの確認" in the Japanese one, "Checklist" in the English one), and write in the "Verification" section of the pull request description that you went through them and what came out (the pull-request skill).
 
 ## Checking bilingual documents
@@ -827,11 +832,11 @@ python tools/dev.py check --scope integration
 | `all` | 上記11対象。時間がかかるため統合時に明示実行 |
 | `commits` | `--base` からHEADまでの新規コミット形式を検証 |
 | `secrets` | `--base` からHEADまでの新規コミットに、鍵やトークンが入っていないかをgitleaksで検査（[リポジトリの検査](#リポジトリの検査)） |
-| `vulns` | ロックファイルの依存の既知の脆弱性を、osv-scannerで検査。osv.devに問い合わせるので `all` には入れない（[リポジトリの検査](#リポジトリの検査)） |
+| `vulns` | ロックファイルの依存の既知の脆弱性を、osv-scannerで検査。osv.devに問い合わせるので `all` には入れない。`--base` を付けると、そこからロックファイル、依存のマニフェスト、`osv-scanner.toml` のどれかが変わったときだけ失敗し、変わっていなければ警告にする（[リポジトリの検査](#リポジトリの検査)） |
 
 Pythonは専用venvを優先し、次に既存の `.venv` を探します。`--python` があればその実行ファイルを使います。専用venvがない状態で `all` を実行しても、依存の不足を黙って省略しません。`doctor --scope all` で先に確認できます。
 
-`doctor` と `check` は依存パッケージ・モデルを取得せず、アプリ、マイク、発声、GPU推論を起動しません。子プロセスでは `ASTAROT_` と `VRCT_` で始まる環境変数、pytest追加引数・外部pluginの自動読込みを除外し、Hugging Faceをofflineにします。これは試験の誤起動を防ぐ設定であり、任意のテストコードを封じるネットワークsandboxではありません。HTTP/UDP契約試験はローカルの一時ポートを使います。通信を禁止するsandboxではその試験が失敗します。
+`doctor` と `check` は依存パッケージ・モデルを取得せず、アプリ、マイク、発声、GPU推論を起動しません。子プロセスでは `ASTAROT_` と `VRCT_` で始まる環境変数、pytest追加引数・外部pluginの自動読込みを除外し、Hugging Faceをofflineにします。Gitに別のリポジトリを指させる変数（`GIT_DIR`、`GIT_WORK_TREE` など）も除外し、Gitが検査する作業ツリーを読むようにします。これは試験の誤起動を防ぐ設定であり、任意のテストコードを封じるネットワークsandboxではありません。HTTP/UDP契約試験はローカルの一時ポートを使います。通信を禁止するsandboxではその試験が失敗します。
 
 `check` はキャッシュや検証用の一時ファイルを作り、UIでは `dist`、RustではCargoのビルド先を書き換えます。ビルドの出力（`build/`、`dist/`、`src-tauri/bin/`、`dev` では `target/` も）を消してからアプリを起動またはビルドするnpmの `dev` / `build` は呼びません。tooling試験では、rustcがある場合に一時ディレクトリで `src-tauri/src/single_instance.rs` の単体試験をコンパイルして実行します（`tests/devtools/test_single_instance.py`）。配布ビルドは[Linuxビルド手順](voice-stack/linux-build-pipeline.md)の専用workspaceで行います。
 
@@ -857,7 +862,7 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 
 ## リポジトリの検査
 
-製品のコードの試験とは別に、リポジトリそのものを検査するスコープがあります。道具はどれも `mise.toml` で版を固定しています。手元では `mise install` で入れてから実行します。入っていなければ、`check` は `mise install` を案内して止まります。CIでは `repo-checks.yml` の1つのジョブが、スコープごとに1つのステップで実行します。前のステップが失敗しても、後のステップは実行します。
+製品のコードの試験とは別に、リポジトリそのものを検査するスコープがあります。道具はどれも `mise.toml` で版を固定しています。手元では `mise install` で入れてから実行します。入っていなければ、`check` は `mise install` を案内して止まります。CIでは `repo-checks.yml` の1つのジョブが、スコープごとに1つのステップで実行します。前のステップが失敗しても、後のステップは実行します。このジョブは、毎日21:37 UTC（日本時間6:37）にもdevelopで動きます。前のpushのあとに公開された勧告を、developで見えるようにするためです。
 
 | スコープ | 道具 | 確かめること | 例外の置き場所 |
 | --- | --- | --- | --- |
@@ -873,7 +878,8 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - 例外を足すときは、理由を必ず書きます。
 - `deny.toml` のライセンスは[ライセンス台帳](voice-stack/licensing.md)に合わせています。許容型（MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0など）はどのクレートにも認め、MPL-2.0とCDLA-Permissive-2.0は台帳で確かめたクレートだけに認めます。新しい依存で検査が止まったら、台帳に記録してから `deny.toml` に足します。既知の脆弱性はcargo-denyでは見ません。
 - gitleaksは、2026-11-21に履歴全体（4,806コミット）を調べたときの56件を、規則（計測結果のハッシュ、試験のWebSocketの値と暗号化した鍵）と、過去のコミットの指紋の一覧に分けて外しています。どれも秘密ではありませんでした。CIでは、PRやpushが足したコミットだけを見ます。
-- osv-scannerは `tools/translation_onnx/requirements.txt` を読みません。torchのローカルの版（`+cpu`）を解決できないためで、そこから配布物に入るものはありません。`osv-scanner.toml` に載っていない通知があると、CIの `vulns` のステップも失敗します（2026-11-21に #835 で決定）。いま直せない通知は、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。その日を過ぎると例外が切れて検査が失敗するので、直すか、まだ直せない理由と新しい日を書いて例外を延ばします。2026-11-21の時点の例外は9件で、どれも同じメジャー版の中の更新では直らないものです（保守が終わったクレートと、GTK 3の `glib` 0.18）。
+- osv-scannerは `tools/translation_onnx/requirements.txt` を読みません。torchのローカルの版（`+cpu`）を解決できないためで、そこから配布物に入るものはありません。`osv-scanner.toml` に載っていない通知があると、CIの `vulns` のステップも失敗します（2026-11-21に #835 で決定。PRでの扱いは次の項目）。いま直せない通知は、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。その日を過ぎると例外が切れて検査が失敗するので、直すか、まだ直せない理由と新しい日を書いて例外を延ばします。2026-11-21の時点の例外は9件で、どれも同じメジャー版の中の更新では直らないものです（保守が終わったクレートと、GTK 3の `glib` 0.18）。
+- `vulns` のステップがどこで失敗するかは、2026-12-02に決めました。developとmainへのpush、毎日の定期の実行、手動の実行では、すべてのロックファイルを見て、勧告があれば失敗します。PRでは、基点からロックファイル、依存のマニフェスト（場所を問わず `Cargo.toml`、`package.json`、`pyproject.toml`）、`osv-scanner.toml` のどれかを変えたときだけ失敗します。ほかのPRでは、勧告は警告として出て、ステップは通ります。そのPRが持ち込んだものではないためです。CIはPRの基点を `--base` で渡します。手元でも `check --scope vulns --base origin/develop` で同じように判定します。developか定期の実行が勧告で落ちたら、エージェントか保守担当者が、勧告を直すPRを出します（[ci-triageスキル](../skills/ci-triage/SKILL.md)）。
 - lycheeは `site/` を読みません。ガイドのページはファイルではなく道筋（`requirements` など）でつながっているためで、そのリンクはサイトのビルドのあとの検査（`tools/check_site_anchors.mjs`）が確かめます。リンク先のファイルを消したときは、日付の入った記録の中のリンクを、消す前のコミットに固定したGitHubのリンクに替えます。
 - CIでは `crates` だけを別のワークフロー `rust-crates.yml` で実行します。すべての依存の取得が要るので、`Cargo.toml`、`Cargo.lock`、`deny.toml` などを変えたPRと、developとmainへのpushだけで動きます。
 
@@ -1114,7 +1120,7 @@ node tools/i18n_gate/check.mjs --update-baseline  # 直書きを減らしたあ�
 
 ## 文章の検査（docs/writing）
 
-文章の決まりの正本は [日本語の文章ルール](writing/japanese-guideline.md) と [英語の文章ルール](writing/english-guideline.md) です。そのうち形で確かめられる決まりを、`tools/writing_gate/check.mjs` が検査します。`check --scope node` に含まれ、`check`（軽量チェック）とCIでも動きます。失敗するとファイルと行と決まりを表示します。
+文章の決まりの正本は [日本語の文章ルール](writing/japanese-guideline.md) と [英語の文章ルール](writing/english-guideline.md) です。そのうち形で確かめられる決まりを、`tools/writing_gate/check.mjs` が検査します。`check --scope node` に含まれ、`check`（軽量チェック）とCIでも動きます。見つけたものごとに、ファイル、行、決まりと、`error` か `warning` かを表示します。失敗にするのはエラーだけです。警告だけなら終了コードは 0 のままで、CIでは GitHub の注記として出ます。
 
 ```sh
 node tools/writing_gate/check.mjs                      # 検査だけ
@@ -1138,7 +1144,11 @@ node tools/writing_gate/check.mjs --file <ファイル>     # PRの本文や報�
 
   行の末尾に置いた目印はその行を、それだけの行に置いた目印は次の行を外します。
 
-- 検査を始めたときにあった違反は `tools/writing_gate/baseline.json` に、ファイルと決まりと語ごとの件数で記録してあります。件数が増えると失敗します。減ったときも、直した形が戻らないように、`--update-baseline` で基準を書き直すまで失敗します。既存の違反は、場所ごとに別のPRで直していきます（2026-11-23 の決定）。
+- エラーと警告は次のように分けます（2026-12-02 の決定）。
+  - エラーにするのは、例外の形の誤り（`exceptions.yml` の項目に path か reason がない、`writing-exempt` の目印に理由がない、`writing-exempt-start` に `writing-exempt-end` がない）と、リリースノートの改行の新しい違反（`release-notes-breaks`）です。例外の形の誤りは検査から外すものの記録を崩し、改行の違反はノートを貼り付けた先での形を崩すおそれがあるためです。
+  - 警告にするのは、ほかの決まり（表記、用語、文体。リリースノートの読点も含む）の新しい違反と、基準より減った件数です。指摘されたものは自分で書いた文章と触った文書の中で直します。
+- 検査を始めたときにあった違反は `tools/writing_gate/baseline.json` に、ファイルと決まりと語ごとの件数で記録してあります。その件数を超えない分は表示しません。件数が減ったときは、`--update-baseline` で基準を書き直すまで警告を出します。基準は違反を直したPRの中で書き直すか、決まった間隔でまとめて書き直します（2026-12-02 の決定）。`--update-baseline` はその時点のすべての指摘を基準に入れるので、新しい警告も入ります。前の基準を超えて入れたものは一覧に出します。その一覧と `baseline.json` の差分を読んでからコミットします。
+- 既存の違反は文書を触ったついでに直します。基準に入っているものも含めて一覧にするには、`--file <文書>` を使います（利用者向けの文書には `--user` を添えます）。場所ごとに別のPRで直すという 2026-11-23 の計画は、2026-12-02 に取り下げました。
 - 文書の立場、結論が先にあるか、論の向き、推敲で意味を変えていないかのように、人が判断する決まりは検査しません。ガイドラインの最後の確認の節（「書いたあとの確認」「Checklist」）で確かめ、PRの本文の「確認したこと」に、通したことと結果を書きます（pull-requestスキル）。
 
 ## 2か国語の文書の検査

@@ -2,11 +2,16 @@ name: "CI: repository checks"
 # Checks of the repository itself, each a scope of tools/dev.py with a tool mise.toml pins
 # (docs/development.md). One job runs them all, one step each, so they take one runner between
 # them; every step runs even when an earlier one fails. The commit messages have a job of their
-# own, because its name, commit-conventions, is a required check.
+# own, because its name, commit-conventions, is a required check. Once a day the checks run on
+# develop as well, so that an advisory published since the last push turns develop red (the
+# decision of 2026-12-02; the ci-triage skill says who fixes it).
 on:
   pull_request:
   push:
     branches: [develop, main]
+  # Every day at 21:37 UTC (06:37 JST), on the default branch, develop.
+  schedule:
+    - cron: "37 21 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,6 +23,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   checks:
+    if: github.event_name != 'schedule' || github.repository == 'kein5/astarot'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -59,10 +65,20 @@ jobs:
           fi
           python3 tools/dev.py check --scope secrets --base "$COMMIT_BASE"
       # Known vulnerabilities of every lock file, from osv.dev. A notice not listed in
-      # osv-scanner.toml, or one whose day to look again has come, fails the step (#835).
+      # osv-scanner.toml, or one whose day to look again has come, fails the step (#835) on a
+      # push, the daily run and a run by hand. A pull request fails only if it changes a lock file,
+      # a dependency manifest or osv-scanner.toml since its base; on the others a notice is only
+      # a warning, because they did not bring it in (the decision of 2026-12-02).
       - name: Known vulnerabilities (osv-scanner)
         if: ${{ !cancelled() }}
-        run: python3 tools/dev.py check --scope vulns
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PULL_REQUEST_BASE" ]; then
+            python3 tools/dev.py check --scope vulns --base "$PULL_REQUEST_BASE"
+          else
+            python3 tools/dev.py check --scope vulns
+          fi
   # Pull requests, and pushes to develop and main that did not come through one, so commits
   # made without the local commit-msg hook are checked too.
   commit-conventions:

@@ -1,8 +1,24 @@
 // Tests of the writing gate (tools/writing_gate/check.mjs). Run with Vitest (vitest.config.js).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 
-import { audienceOf, inventory, loadExceptions, scanDocument } from "./check.mjs";
+import { compareBaseline, countFindings } from "../i18n_gate/baseline.mjs";
+import {
+    audienceOf,
+    inventory,
+    levelOf,
+    loadExceptions,
+    problemsOf,
+    readOldBaseline,
+    scanDocument,
+    takenIn,
+    verdict,
+} from "./check.mjs";
 import { localeProse, markdownProse } from "./prose.mjs";
 
 const kinds = (file, text, options) => scanDocument(file, text, options).findings.map((item) => item.kind);
@@ -214,4 +230,168 @@ test("release notes: a paragraph is one line, with one blank line between blocks
         scanDocument("docs/a.md", ["一文目です。", "二文目です。"].join("\n")).findings.map((item) => item.kind),
         [],
     );
+});
+
+test("only the release notes' line breaks fail; the other rules warn (decision of 2026-12-02)", () => {
+    assert.equal(levelOf("release-notes-breaks"), "error");
+    for (const kind of [
+        "ja-terms",
+        "en-british",
+        "ja-long-vowel-er",
+        "en-contraction",
+        "emoji",
+        "ja-release-notes-commas",
+    ])
+        assert.equal(levelOf(kind), "warning", kind);
+    const notes = "docs/release-notes/0.9.0.md";
+    const levels = (file, text) =>
+        problemsOf({ added: scanDocument(file, text).findings }).map((item) => [item.kind, item.level]);
+    assert.deepEqual(levels(notes, ["一文目です。", "二文目です。"].join("\n")), [["release-notes-breaks", "error"]]);
+    assert.deepEqual(levels("docs/a.md", "サーバのデフォルト"), [
+        ["ja-long-vowel-er", "warning"],
+        ["ja-terms", "warning"],
+    ]);
+});
+
+test("the form of an exemption is an error, whatever the rule", () => {
+    const { errors, findings } = scanDocument("docs/a.md", "<!-- writing-exempt-start: 例 -->\nサーバ");
+    assert.deepEqual(findings, []);
+    assert.deepEqual(
+        problemsOf({ errors }).map((item) => [item.line, item.level]),
+        [[2, "error"]],
+    );
+    const { problems } = loadExceptions("paths:\n  - path: CHANGELOG.md\n");
+    assert.deepEqual(
+        problemsOf({ errors: problems.map((message) => ({ file: "x", line: 1, column: 1, message })) }).map(
+            (item) => item.level,
+        ),
+        ["error"],
+    );
+});
+
+test("a count below the baseline warns; a count above it warns or fails by its rule", () => {
+    const finding = (file, kind, text) => ({ file, line: 1, column: 1, kind, text, message: kind });
+    const baseline = countFindings([
+        finding("docs/a.md", "ja-terms", "デフォルト"),
+        finding("docs/a.md", "ja-terms", "デフォルト"),
+        finding("docs/release-notes/0.9.0.md", "release-notes-breaks", "行末の空白"),
+    ]);
+    // One デフォルト fixed, the release notes as before: a warning, and the check passes.
+    let problems = problemsOf(
+        compareBaseline(
+            [
+                finding("docs/a.md", "ja-terms", "デフォルト"),
+                finding("docs/release-notes/0.9.0.md", "release-notes-breaks", "行末の空白"),
+            ],
+            baseline,
+        ),
+    );
+    assert.deepEqual(
+        problems.map((item) => [item.file, item.level]),
+        [["docs/a.md", "warning"]],
+    );
+    assert.match(problems[0].message, /^fixed 1 × ja-terms \[デフォルト\]: below the baseline/);
+    assert.deepEqual(verdict(problems, "2 documents"), {
+        summary: "writing gate: 2 documents passed with 1 warning(s)",
+        code: 0,
+    });
+    // A new line break in the release notes fails, next to the warnings.
+    problems = problemsOf(
+        compareBaseline(
+            [
+                finding("docs/a.md", "ja-terms", "デフォルト"),
+                finding("docs/a.md", "ja-terms", "デフォルト"),
+                finding("docs/a.md", "ja-terms", "デフォルト"),
+                finding("docs/release-notes/0.9.0.md", "release-notes-breaks", "行末の空白"),
+                finding("docs/release-notes/0.9.0.md", "release-notes-breaks", "行末の空白"),
+            ],
+            baseline,
+        ),
+    );
+    assert.deepEqual(verdict(problems, "2 documents"), {
+        summary: "writing gate: 2 error(s) and 3 warning(s) in 2 documents",
+        code: 1,
+    });
+    assert.deepEqual(verdict([], "2 documents"), { summary: "writing gate: 2 documents passed", code: 0 });
+});
+
+test("a rewrite of the baseline lists the findings it takes in beyond the old one", () => {
+    const finding = (file, kind, text) => ({ file, line: 1, column: 1, kind, text, message: kind });
+    const baseline = { "docs/a.md": { "ja-terms|デフォルト": 1, "en-british|colour": 2 } };
+    assert.deepEqual(
+        takenIn(
+            [
+                finding("docs/a.md", "ja-terms", "デフォルト"),
+                finding("docs/a.md", "ja-terms", "デフォルト"),
+                finding("docs/a.md", "en-british", "colour"),
+                finding("docs/b.md", "en-contraction", "don't"),
+            ],
+            baseline,
+        ),
+        [
+            { file: "docs/a.md", kind: "ja-terms", text: "デフォルト", count: 1 },
+            { file: "docs/b.md", kind: "en-contraction", text: "don't", count: 1 },
+        ],
+    );
+});
+
+test("--file exits 0 with warnings and 1 with an error, and says which is which", () => {
+    const script = fileURLToPath(new URL("./check.mjs", import.meta.url));
+    const dir = mkdtempSync(join(tmpdir(), "writing-gate-"));
+    const run = (name, text) => {
+        const file = join(dir, name);
+        writeFileSync(file, text);
+        const result = spawnSync(process.execPath, [script, "--file", file], {
+            encoding: "utf8",
+            env: { ...process.env, GITHUB_ACTIONS: "true" },
+        });
+        return { code: result.status, out: result.stdout };
+    };
+    try {
+        const warned = run("warned.md", "サーバの設定です。\n");
+        assert.equal(warned.code, 0);
+        assert.match(warned.out, /warned\.md:1:1: warning: /);
+        assert.match(warned.out, /^::warning file=.*warned\.md,line=1,col=1::/m);
+        assert.match(warned.out, /passed with 1 warning\(s\)/);
+        const failed = run("failed.md", "<!-- writing-exempt-start -->\n本文です。\n");
+        assert.equal(failed.code, 1);
+        assert.match(failed.out, /failed\.md:1:1: error: a writing-exempt marker needs a reason/);
+        assert.match(failed.out, /^::error file=/m);
+        assert.equal(run("clean.md", "本文です。\n").code, 0);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("a rewrite reads a missing or broken old baseline without stopping", () => {
+    const dir = mkdtempSync(join(tmpdir(), "writing-gate-"));
+    try {
+        assert.deepEqual(readOldBaseline(join(dir, "none.json")), { baseline: {} });
+        const good = join(dir, "good.json");
+        writeFileSync(good, '{ "docs/a.md": { "ja-terms|デフォルト": 1 } }');
+        assert.deepEqual(readOldBaseline(good), { baseline: { "docs/a.md": { "ja-terms|デフォルト": 1 } } });
+        const broken = join(dir, "broken.json");
+        writeFileSync(broken, '{ "docs/a.md": { "ja-terms|');
+        const read = readOldBaseline(broken);
+        assert.equal(read.baseline, null);
+        assert.match(read.problem, /^the old baseline cannot be read/);
+        // Valid JSON of another shape: a list, a file without counts, a count that is no number
+        // (one that cannot even be compared).
+        for (const text of [
+            "[]",
+            '{ "docs/a.md": [] }',
+            '{ "docs/a.md": { "ja-terms|デフォルト": "1" } }',
+            '{ "docs/a.md": { "ja-terms|デフォルト": { "valueOf": 1, "toString": 1 } } }',
+        ]) {
+            const other = join(dir, "other.json");
+            writeFileSync(other, text);
+            assert.deepEqual(
+                readOldBaseline(other),
+                { baseline: null, problem: "the old baseline does not hold counts per file" },
+                text,
+            );
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });
