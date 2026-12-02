@@ -23,6 +23,7 @@ use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::Platform;
 use crate::protocol::Reply;
+use crate::protocol::input::{DirectVoiceSettings, ObjectSetting, VoiceSettingsChange};
 use flow::{FlowState, IoTrace, IoTraces};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -1123,16 +1124,14 @@ impl Voice {
         ok(Value::Object(result))
     }
 
-    fn set_settings(&self, core: &Core, data: &Value) -> Reply {
+    /// A change of the settings, read at the boundary ([`crate::protocol::input`]): `None` when
+    /// it was refused there. The settings it makes pass the settings' check on this platform.
+    fn set_settings(&self, core: &Core, change: Option<VoiceSettingsChange>) -> Reply {
         let invalid = || Reply::status(400, json!({ "error_code": "VOICE_SETTINGS_INVALID", "message": "Invalid voice settings; select an output and local server.", "data": null }));
         let _settings = self.settings_lock.lock().unwrap();
         let current = self.bus.settings();
-        let Some(changes) = data.as_object() else { return invalid() };
-        let mut merged = current.to_value();
-        for (key, value) in changes {
-            merged[key] = value.clone();
-        }
-        let Ok(settings) = VoiceSettings::from_value_on(&merged, self.tts_platform()) else { return invalid() };
+        let Some(change) = change else { return invalid() };
+        let Ok(settings) = VoiceSettings::from_value_on(&change.setting(&current.to_value()), self.tts_platform()) else { return invalid() };
         if settings.routing == "managed" && !self.linux {
             return invalid();
         }
@@ -1455,12 +1454,17 @@ impl Voice {
         sources.iter().find(|s| s.id.name == default).map(|s| s.id.clone())
     }
 
-    fn set_direct_settings(&self, core: &Core, data: &Value) -> Reply {
-        if data.get("engine").and_then(Value::as_str) == Some(crate::voice_settings::RETIRED_ENGINE) {
+    /// The settings, read at the boundary ([`crate::protocol::input`]): `None` when they were
+    /// refused there.
+    fn set_direct_settings(&self, core: &Core, request: Option<DirectVoiceSettings>) -> Reply {
+        let settings = match request {
+            Some(DirectVoiceSettings::Settings(settings)) => settings,
             // Seed-VC ran on Python and ended with it (decision 10): nothing is saved.
-            return Reply::status(400, json!({ "error_code": VcCode::VcEngineUnavailable.as_str(), "settings": core.config().read_json(DIRECT_KEY) }));
-        }
-        let Some(settings) = crate::voice_settings::normalize_direct(data) else { return refused(400, VcCode::VcSettingsInvalid.as_str()) };
+            Some(DirectVoiceSettings::Retired) => {
+                return Reply::status(400, json!({ "error_code": VcCode::VcEngineUnavailable.as_str(), "settings": core.config().read_json(DIRECT_KEY) }));
+            }
+            None => return refused(400, VcCode::VcSettingsInvalid.as_str()),
+        };
         {
             let _settings = self.settings_lock.lock().unwrap();
             let state = self.direct.health();
@@ -2047,7 +2051,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     let route = Arc::downgrade(&voice);
     core.audio_devices().set_voice_muted(Arc::new(move || route.upgrade().is_none_or(|voice| voice.route.status().requested_muted)));
 
-    b.with("/set/data/voice_settings", OPEN, |core, data| with_voice(core, |voice| voice.set_settings(core, data)));
+    b.command("/set/data/voice_settings", OPEN, |core, change| with_voice(core, |voice| voice.set_settings(core, change)));
     b.with("/get/data/voice_status", OPEN, |core, _| with_voice(core, |voice| ok(voice.status())));
     b.with("/get/data/tts_model_options", OPEN, |core, data| with_voice(core, |voice| voice.model_options(core, data)));
     b.with("/get/data/tts_engine_voices", OPEN, |core, data| with_voice(core, |voice| voice.engine_voices(data)));
@@ -2061,7 +2065,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/mute_voice", OPEN, |core, _| with_voice(core, |voice| voice.mute(core)));
     b.with("/run/resume_voice", OPEN, |core, _| with_voice(core, Voice::resume));
     b.with("/get/data/direct_voice_sources", OPEN, |core, _| with_voice(core, |voice| voice.sources(core)));
-    b.with("/set/data/direct_voice_settings", OPEN, |core, data| with_voice(core, |voice| voice.set_direct_settings(core, data)));
+    b.command("/set/data/direct_voice_settings", OPEN, |core, settings| with_voice(core, |voice| voice.set_direct_settings(core, settings)));
     b.with("/get/data/direct_voice_state", OPEN, |core, _| with_voice(core, |voice| ok(voice.direct_state())));
     b.with("/get/data/io_flow", OPEN, |core, _| core.io_flow());
     b.with("/run/start_direct_voice", OPEN, |core, data| with_voice(core, |voice| voice.start_direct(data)));

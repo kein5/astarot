@@ -26,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
-use astarot_speech_server::settings::{Settings, normalize_settings};
+use astarot_speech_server::settings::Settings;
 use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, codes, devices};
 use crate::config::{Setting, keys};
 
@@ -395,12 +395,10 @@ fn get_settings(core: &Core) -> Reply {
     ok(settings)
 }
 
-fn set_settings(core: &Core, data: &Value) -> Reply {
-    let mut fields = data.clone();
-    if let Some(object) = fields.as_object_mut() {
-        object.remove("profile_order");
-    }
-    let Ok(settings) = normalize_settings(&fields) else {
+/// The settings the page sent, read at the boundary ([`crate::protocol::input`]): `None` when
+/// they were refused.
+fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
+    let Some(settings) = settings else {
         return refused(400, codes::SETTINGS_INVALID);
     };
     let vad = core.vad_available();
@@ -443,7 +441,7 @@ fn stop(core: &Core, data: &Value) -> Reply {
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/speech_server_settings", OPEN, |core, _| get_settings(core));
-    b.with("/set/data/speech_server_settings", OPEN, |core, data| set_settings(core, data));
+    b.command("/set/data/speech_server_settings", OPEN, |core, settings| set_settings(core, settings));
     b.with("/get/data/speech_server_devices", OPEN, |core, _| ok(core.speech.devices()));
     b.with("/get/data/speech_server_state", OPEN, |core, _| ok(core.speech.state()));
     b.with("/run/start_speech_server", OPEN, |core, data| start(core, data));
