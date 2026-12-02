@@ -112,7 +112,7 @@ components:
 
 **Creative North Star: "Dark Studio"**
 
-The user chose a complete redesign on 2026-10-30. Its navy palette gave way to the ASTAROT brand colors in dark plum and lilac on 2026-11-18. Conversation and audio control take precedence over visual effects. Keep familiar chat, settings and native window controls in the existing React/CSS-module application.
+The maintainer chose a complete redesign on 2026-10-30. Its navy palette gave way to the ASTAROT brand colors in dark plum and lilac on 2026-11-18. Conversation and audio control take precedence over visual effects. Keep familiar chat, settings and native window controls in the existing React/CSS-module application.
 
 **Key Characteristics:**
 - A deep rail separates navigation from the conversation workspace.
@@ -217,7 +217,7 @@ The settings have a window of their own beside the main window (#1236). It is dr
 
 ## Roles in settings
 
-Settings pages use four roles, and each must be recognizable without reading it. The user approved these on 2026-11-01.
+Settings pages use four roles, and each must be recognizable without reading it. The maintainer approved these on 2026-11-01.
 
 | Role | Look | Use |
 |---|---|---|
@@ -348,7 +348,7 @@ The guide is a reading surface in the same Dark Studio, chosen on 2026-11-15 aft
 
 **目指す姿はDark Studio（暗いスタジオ）**
 
-利用者は2026-10-30に全面的な作り直しを選びました。その紺の配色は2026-11-18にASTAROTのブランドの色であるダークプラムとライラックに替わりました。見た目の効果より会話と音声の操作を優先します。使い慣れたチャット、設定、ネイティブのウィンドウの操作は、ReactとCSSモジュールで作った既存のアプリの中に保ちます。
+保守担当者は2026-10-30に全面的な作り直しを選びました。その紺の配色は2026-11-18にASTAROTのブランドの色であるダークプラムとライラックに替わりました。見た目の効果より会話と音声の操作を優先します。使い慣れたチャット、設定、ネイティブのウィンドウの操作は、ReactとCSSモジュールで作った既存のアプリの中に保ちます。
 
 **主な特徴**
 - 濃い色のレールでナビゲーションと会話の作業領域を分けます。
@@ -453,7 +453,7 @@ VRのウィンドウの中では、どの部品も吹き出しを開きません
 
 ## 設定画面の役割
 
-設定のページは4つの役割を使い、どれも読まずに見分けられなければなりません。利用者は2026-11-01にこの役割を承認しました。
+設定のページは4つの役割を使い、どれも読まずに見分けられなければなりません。保守担当者は2026-11-01にこの役割を承認しました。
 
 | 役割 | 見た目 | 使うところ |
 |---|---|---|
