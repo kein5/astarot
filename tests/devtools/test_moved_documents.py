@@ -70,7 +70,6 @@ HISTORY = {"CHANGELOG.md"}
 # Files that name the folder itself as history: where something was at the time.
 FOLDER_HISTORY = {
     "CHANGELOG.md": "the release history",
-    ".gitleaks.toml": "allows the measurements folder deleted on 2026-11-16, which old commits hold",
     "docs/adr/README.md": "where the ADRs were until 2026-11-18, and the table of their old paths",
     "docs/adr/adr-001-external-speechcpp-and-voice-worker.md": "the migration note: the former decisions.md",
     "docs/adr/adr-002-output-and-lifetime.md": "the migration note: the former decisions.md",
