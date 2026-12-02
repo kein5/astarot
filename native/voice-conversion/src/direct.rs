@@ -124,28 +124,25 @@ pub struct DirectHealth {
 impl DirectHealth {
     /// The fields in Python's order.
     pub fn to_json(&self) -> serde_json::Map<String, Value> {
-        let value = serde_json::json!({
-            "requested": self.requested,
-            "active": self.active,
-            "pending": self.pending,
-            "stopping": self.stopping,
-            "mode": self.mode,
-            "source": self.source.as_ref().map(SourceId::to_json),
-            "generation": self.generation,
-            "observation_id": self.observation_id,
-            "error": self.error,
-            "conversion_state": self.conversion_state,
-            "conversion_verified": self.conversion_verified,
-            "monitor_error": self.monitor_error,
-            "round_trip_ms": self.round_trip_ms,
-            "conversion_device": self.conversion_device,
-            "conversion_latency_ms": self.conversion_latency_ms,
-            "conversion_block_ms": self.conversion_block_ms,
-        });
-        match value {
-            Value::Object(map) => map,
-            _ => unreachable!(),
-        }
+        let fields: [(&str, Value); 16] = [
+            ("requested", self.requested.into()),
+            ("active", self.active.into()),
+            ("pending", self.pending.into()),
+            ("stopping", self.stopping.into()),
+            ("mode", self.mode.clone().into()),
+            ("source", self.source.as_ref().map(SourceId::to_json).into()),
+            ("generation", self.generation.into()),
+            ("observation_id", self.observation_id.clone().into()),
+            ("error", self.error.clone().into()),
+            ("conversion_state", self.conversion_state.clone().into()),
+            ("conversion_verified", self.conversion_verified.into()),
+            ("monitor_error", self.monitor_error.clone().into()),
+            ("round_trip_ms", self.round_trip_ms.into()),
+            ("conversion_device", self.conversion_device.clone().into()),
+            ("conversion_latency_ms", self.conversion_latency_ms.into()),
+            ("conversion_block_ms", self.conversion_block_ms.into()),
+        ];
+        fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect()
     }
 }
 
