@@ -246,7 +246,6 @@ struct Shared {
     worker: PathBuf,
     args: Vec<String>,
     session: String,
-    engine: &'static str,
     /// The session's block: set at the start when the start chose one, otherwise from the
     /// worker's `ready` (`--block-ms auto`, #531). The capture starts only after `ready`.
     block: OnceLock<p::Block>,
@@ -396,11 +395,11 @@ impl VcProcess {
     /// A conversion of the microphone on `route`, after [`prepare_rvc`]'s checks.
     pub fn rvc(options: &Value, worker: &Path, directml: Option<&Path>, route: Arc<dyn VcRoute>, monitor: Option<MonitorSpec>) -> error::Result<Self> {
         let PreparedRvc { worker, args, session, block } = prepare_rvc(options, worker, directml)?;
-        Ok(Self::with(worker, args, session, "rvc", route, monitor, block))
+        Ok(Self::with(worker, args, session, route, monitor, block))
     }
 
     /// `block`: `None` when the worker chooses it and says so in `ready`.
-    fn with(worker: PathBuf, args: Vec<String>, session: String, engine: &'static str, route: Arc<dyn VcRoute>, monitor_choice: Option<MonitorSpec>, block: Option<p::Block>) -> Self {
+    fn with(worker: PathBuf, args: Vec<String>, session: String, route: Arc<dyn VcRoute>, monitor_choice: Option<MonitorSpec>, block: Option<p::Block>) -> Self {
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(State {
@@ -441,7 +440,6 @@ impl VcProcess {
                 worker,
                 args,
                 session,
-                engine,
                 block: block.map(OnceLock::from).unwrap_or_default(),
             }),
         }
@@ -939,12 +937,12 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
     // A start that left the block to the worker learns it here (`--block-ms auto`, #531); the
     // rest of the packet is checked against it as against a block the start chose.
     let block = shared.block.get().copied().or_else(|| p::ready_block(&info)).unwrap_or_default();
-    let (device, latency) = p::require_ready(&info, &pcm, &shared.session, shared.engine, block)?;
+    let (device, latency) = p::require_ready(&info, &pcm, &shared.session, block)?;
     let _ = shared.block.set(block);
     {
         let mut state = lock(&shared.state);
-        state.device = device.map(str::to_owned);
-        state.latency_ms = latency;
+        state.device = Some(device.to_owned());
+        state.latency_ms = Some(latency);
     }
     cancelled(shared)?;
     if route.bind(source, true)? != sink {
@@ -1078,12 +1076,17 @@ mod tests {
         assert_eq!(without_verbatim_prefix("/home/user/voices/model.pth"), "/home/user/voices/model.pth");
     }
 
-    /// A route whose sink cannot be found: a session fails at once, without a worker.
-    struct Unbound;
+    /// A route whose sink cannot be found: a session fails at once, without a worker. With
+    /// `gates`, mute is written as silence here, as on a device route.
+    struct Unbound {
+        gates: bool,
+    }
+
+    const UNBOUND: Unbound = Unbound { gates: false };
 
     impl super::VcRoute for Unbound {
         fn gates_output(&self) -> bool {
-            false
+            self.gates
         }
         fn drops_late_blocks(&self) -> bool {
             true
@@ -1109,8 +1112,12 @@ mod tests {
     }
 
     fn process(block_ms: u32) -> super::VcProcess {
+        on(UNBOUND, block_ms)
+    }
+
+    fn on(route: Unbound, block_ms: u32) -> super::VcProcess {
         let session = "0123456789abcdef0123456789abcdef".to_owned();
-        super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), session, "rvc", std::sync::Arc::new(Unbound), None, Some(Block::from_ms(block_ms).unwrap()))
+        super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), session, std::sync::Arc::new(route), None, Some(Block::from_ms(block_ms).unwrap()))
     }
 
     /// The process as a running session sees its capture: requested, nothing started.
@@ -1270,7 +1277,7 @@ mod tests {
         assert!(process.close(std::time::Duration::from_secs(5)));
         // Stopped, it does not start again either.
         assert_eq!(process.start(source).unwrap_err(), Own::VcSingleUse);
-        let stopped = super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), "0123456789abcdef0123456789abcdef".into(), "rvc", std::sync::Arc::new(Unbound), None, Some(Block::default()));
+        let stopped = super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), "0123456789abcdef0123456789abcdef".into(), std::sync::Arc::new(UNBOUND), None, Some(Block::default()));
         let began = std::time::Instant::now();
         stopped.stop();
         assert!(began.elapsed() < std::time::Duration::from_millis(100), "stop waits for nothing");
@@ -1337,7 +1344,7 @@ mod tests {
         let options = |model: &std::path::Path, index: &str| {
             serde_json::json!({ "engine": "rvc", "runtime": dir.join("runtime"), "model": model, "index": index, "pitch": 0, "index_rate": 0 })
         };
-        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(Unbound) };
+        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(UNBOUND) };
         let code = |result: crate::Result<super::VcProcess>| result.err().map(|error| error.code().to_owned()).unwrap_or_default();
         // No worker.
         assert_eq!(code(super::VcProcess::rvc(&options(&model, ""), &worker, None, route(), None)), "vc_engine_unavailable");
@@ -1365,7 +1372,7 @@ mod tests {
         std::fs::write(&worker, b"worker").unwrap();
         std::fs::write(&model, b"model").unwrap();
         let options = |device: &str| serde_json::json!({ "engine": "rvc", "runtime": runtime, "model": model, "index": "", "pitch": 0, "index_rate": 0, "device": device });
-        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(Unbound) };
+        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(UNBOUND) };
         let lib = dir.join("onnxruntime-directml").join("lib");
         // Asked for without the DirectML runtime: refused before the worker starts.
         assert_eq!(super::VcProcess::rvc(&options("directml"), &worker, None, route(), None).err().and_then(|error| error.own()), Some(Own::VcDirectmlMissing));
@@ -1389,5 +1396,79 @@ mod tests {
         assert_eq!(std::path::Path::new(&auto[at + 1]).file_name(), cache.file_name());
         assert!(!args(80).contains(&"--block-cache".to_owned()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_round_trip_shown_is_the_upper_middle_of_the_recent_ones_in_whole_ms() {
+        // `_median_ms`: `sorted(values)[len(values) // 2]`, in ms.
+        let median = |values: &[i64]| super::median_ms(&values.iter().copied().collect());
+        assert_eq!(median(&[]), None);
+        assert_eq!(median(&[30_000_000, 10_000_000, 20_000_000]), Some(20));
+        assert_eq!(median(&[40_000_000, 10_000_000, 30_000_000, 20_000_000]), Some(30));
+        assert_eq!(median(&[1_499_999]), Some(1));
+        assert_eq!(median(&[1_500_001]), Some(2));
+    }
+
+    #[test]
+    fn the_voice_stops_once_more_than_half_of_the_recent_blocks_came_late() {
+        let process = process(40);
+        let mut state = process.shared.state.lock().unwrap();
+        let window = 4;
+        assert!(!super::too_late(&mut state, true, window));
+        assert!(!super::too_late(&mut state, true, window), "half is not more than half");
+        assert!(super::too_late(&mut state, true, window));
+        // Blocks in time push the late ones out of the window.
+        assert!(super::too_late(&mut state, false, window));
+        assert!(!super::too_late(&mut state, false, window));
+        assert_eq!(state.late.len(), window);
+        // Six seconds of 40 ms blocks: 75 late ones of 150 are not yet too many.
+        state.late.clear();
+        let window = late_window(Block::from_ms(40).unwrap());
+        for late in (0..window).map(|n| n % 2 == 1) {
+            assert!(!super::too_late(&mut state, late, window));
+        }
+        assert!(super::too_late(&mut state, true, window), "the 76th late block of the last 150");
+    }
+
+    #[test]
+    fn what_is_heard_follows_the_suppression_and_on_a_device_route_the_mute() {
+        // `_audible`: the microphone's blocks are silenced while speech is suppressed, converted
+        // speech never is; a device route has no OS gate, so its mute is written as silence.
+        let converted = || vec![7u8; 8];
+        let silence = vec![0u8; 8];
+        let managed = process(40);
+        assert_eq!(super::audible(&managed.shared, converted(), false), converted(), "the managed route's OS gate mutes it");
+        managed.set_direct_suppressed(true);
+        assert_eq!(super::audible(&managed.shared, converted(), false), silence);
+        assert_eq!(super::audible(&managed.shared, converted(), true), converted());
+        let device = on(Unbound { gates: true }, 40);
+        assert_eq!(super::audible(&device.shared, converted(), false), silence, "muted until told otherwise");
+        device.set_monitor_muted(false);
+        assert_eq!(super::audible(&device.shared, converted(), false), converted());
+        device.set_direct_suppressed(true);
+        assert_eq!(super::audible(&device.shared, converted(), false), silence);
+        assert_eq!(super::audible(&device.shared, converted(), true), converted());
+        device.set_monitor_muted(true);
+        assert_eq!(super::audible(&device.shared, converted(), true), silence, "mute silences speech too");
+    }
+
+    #[test]
+    fn speech_goes_on_only_while_the_conversion_runs_and_the_caller_lets_it() {
+        use super::SpeakFailure::{Caller, Unavailable};
+        let process = requested(40);
+        let fine = || Ok(());
+        let cancelled = || Err("tts_cancelled".to_owned());
+        assert!(!process.speaking_available());
+        assert_eq!(process.speech_check(&fine), Err(Unavailable), "not converting yet");
+        assert_eq!(process.speech_check(&cancelled), Err(Caller("tts_cancelled".into())), "the caller's own code first");
+        process.shared.state.lock().unwrap().active = true;
+        assert!(process.speaking_available());
+        assert_eq!(process.speech_check(&fine), Ok(()));
+        assert_eq!(process.speech_check(&cancelled), Err(Caller("tts_cancelled".into())));
+        // Stopped, it takes no more, even before the session has wound down.
+        process.stop();
+        process.shared.state.lock().unwrap().active = true;
+        assert!(!process.speaking_available());
+        assert_eq!(process.speech_check(&fine), Err(Unavailable));
     }
 }

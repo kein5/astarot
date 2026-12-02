@@ -74,8 +74,8 @@ fn converse<E: From<Error>>(
     let mut checked = || check();
     let (info, pcm) = worker.read(READY_TIMEOUT, &mut checked)?;
     let block = prepared.block.or_else(|| p::ready_block(&info)).unwrap_or_default();
-    let (_, latency) = p::require_ready(&info, &pcm, &prepared.session, "rvc", block)?;
-    with_tail(&mut sample, latency.unwrap_or(0), block);
+    let (_, latency) = p::require_ready(&info, &pcm, &prepared.session, block)?;
+    with_tail(&mut sample, latency, block);
     let begun = monotonic_ns() as i64;
     let mut previous = 0;
     for (sequence, chunk) in sample.chunks(block.pcm_bytes()).enumerate() {

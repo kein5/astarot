@@ -54,7 +54,7 @@ fn main() {
     let _ = std::fs::write(std::path::Path::new(&runtime).join("asked-block-ms"), argument(&args, "--block-ms").unwrap_or_default());
     let asked = format!("{} {}", argument(&args, "--pitch").unwrap_or_default(), argument(&args, "--index-rate").unwrap_or_default());
     let _ = std::fs::write(std::path::Path::new(&runtime).join("asked-pitch"), asked);
-    send(&mut stdout, p::ready_info(&session, "rvc", profile, latency, block).expect("a ready packet"), &[]);
+    send(&mut stdout, p::ready_info(&session, profile, latency, block).expect("a ready packet"), &[]);
     let mut stdin = std::io::stdin().lock();
     loop {
         let Ok((info, pcm)) = p::read_packet(&mut stdin as &mut dyn Read) else { return };
