@@ -54,7 +54,7 @@ async function runtimeSetup(context: TestContext, given: Partial<Runtimes> = {},
         assert.ok(tree, "the section");
         return tree;
     };
-    return { runtimes, hook, sent, opened, consent, draw, drawOrNothing };
+    return { module, runtimes, hook, sent, opened, consent, draw, drawOrNothing };
 }
 
 // The words a part of the tree shows.
@@ -95,6 +95,30 @@ test("a runtime not yet set up names itself, says what it holds, its size and li
     assert.deepEqual(lines(tree), [[undefined, "vc_runtime.help_rvc_gpu"], [undefined, `${SIZE} · MIT`]]);
     assert.deepEqual(buttons(tree), [["vc_runtime.review", false, "plain"]]);
     assert.equal(find(tree, node => node.type === "readout"), null);
+});
+
+// In-app VOICEVOX's runtime on Windows: about 31 MB to download and 200 MB on the disk
+// (voicevox_runtime in native/voice-conversion/src/runtime.rs). Under 1 GB the sizes are in MB, on
+// the card and in its review, so the download does not read "0.0 GB", as if nothing were fetched (#1701).
+test("a runtime of tens of MB says its sizes in MB, on the card and in its review", async context => {
+    const voicevox = { ...entry, id: "voicevox", name: "VOICEVOX CORE", notice: "voicevox", download_bytes: 1462186 + 5572249 + 23646843,
+        disk_bytes: 200_000_000, device: "directml" };
+    const r = await runtimeSetup(context, { catalog: { runtimes: [voicevox] } });
+    const size = `vc_runtime.size {"download":"31 MB","disk":"200 MB"}`;
+    let tree = r.draw({ engine: "voicevox" });
+    assert.deepEqual(lines(tree), [[undefined, "vc_runtime.help_voicevox"], [undefined, `${size} · MIT`]]);
+    buttonNamed(tree, "vc_runtime.review").props.onClick();
+    tree = r.draw();
+    assert.equal(lines(findIn(tree, node => node.type === "dialog-header"))[1][1], size);
+});
+
+// The sizes in the decimal units the runtime catalog counts in: GB with one decimal from 1 GB, and
+// whole MB below it. The unit follows the rounded size, so a size just under 1 GB is 1.0 GB.
+test("a runtime's size is in GB from 1 GB and in whole MB below it", async context => {
+    const { runtimeSize } = (await runtimeSetup(context)).module;
+    // RVC on Windows, the llama.cpp server on Linux and its space on the disk, a size just under 1 GB.
+    assert.deepEqual([1660697496, 35883040, 140_000_000, 999_600_000, 999_400_000, 1_400_000].map(runtimeSize),
+        ["1.7 GB", "36 MB", "140 MB", "1.0 GB", "999 MB", "1 MB"]);
 });
 
 test("on a page that shows descriptions as hints, what the runtime holds is its title's hint", async context => {

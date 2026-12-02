@@ -439,6 +439,18 @@ test("a model of one file names its type unless the name is the type, and a grid
     assert.equal(named(heavy, "WarningNote").length, 1, "only in the fold");
 });
 
+// The choice of the file says each file's size as the card's facts do (catalogCard.tsx): a file
+// under 0.05 GiB in MiB, not "0.03 GiB", and one under 1 MiB in KiB, not "0.00 GiB" (#1701).
+test("the choice of a model's file says a small file's size in the unit the card's facts use", async context => {
+    const speech = (type: string) => ({ name: "tiny", label: "Tiny", type, default: type === "q8_0" });
+    const rows = [model("tiny-q8", { name: "Tiny · Q8_0", total_bytes: 44 * 1048576, speech: speech("q8_0") }),
+        model("tiny-q5", { name: "Tiny · Q5_1", total_bytes: 31 * 1048576, speech: speech("q5_1") }),
+        model("tiny-q4", { name: "Tiny · Q4_0", total_bytes: 600 * 1024, speech: speech("q4_0") })];
+    const p = await catalogPage(context, { catalog: catalogOf(rows) });
+    const select = findIn(cardNamed(p.draw({ targets: ["asr"] }), "Tiny"), node => node.type === kitStandIns.Select);
+    assert.deepEqual(texts(select, kitStandIns.SelectOption), ["Q8_0 · 44.0 MiB · model_downloads.asr_type_default", "Q5_1 · 31.0 MiB", "Q4_0 · 600.0 KiB"]);
+});
+
 test("a model suggested for many languages names three and counts the rest", async context => {
     const p = await catalogPage(context, { catalog: catalogOf([model("many", { name: "Many · F16", profile: { summary: "many", recommended_for: ["ja", "en", "ko", "fr", "de"], cpu: "absent", gpu: "absent" } })]) });
     assert.deepEqual(accentBadges(cardNamed(p.draw(), "Many")),

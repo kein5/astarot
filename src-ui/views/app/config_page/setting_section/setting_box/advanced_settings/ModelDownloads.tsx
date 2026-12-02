@@ -18,7 +18,7 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
 import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
-import { gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
+import { fileSize, gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
 import { Badge, Button, Select, SelectOption } from "astarot-segal";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { EngineCatalog } from "./EngineCatalog";
@@ -380,7 +380,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 <Select aria-label={t("model_catalog.variant_of", { model: label })} value={current.id}
                     onChange={event => setChoices(previous => ({ ...previous, [family.key]: event.target.value }))}>
                     {family.rows.map(entry => <SelectOption key={entry.id} value={entry.id}>
-                        {[variantLabel(entry), gib(entry.total_bytes), entry.speech?.default && t("model_downloads.asr_type_default"),
+                        {[variantLabel(entry), fileSize(entry.total_bytes), entry.speech?.default && t("model_downloads.asr_type_default"),
                             recommendations.has(entry.id) && t("recommended.file"),
                             ["downloaded", "in_use"].includes(status(entry)) && t(`model_catalog.status.${status(entry)}`),
                             warningOf(entry) && t("model_catalog.hardware_warning.option")].filter(Boolean).join(" · ")}
