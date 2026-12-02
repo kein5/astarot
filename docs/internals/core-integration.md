@@ -218,7 +218,7 @@ A comment on the issue asks for integration tests that check the round trip of s
 - Translation: against a fake engine for local translation and fake servers on 127.0.0.1 for the online providers, the path from `/run/send_message_box` to OSC, WebSocket, the conversation log and the history is checked (`tests/translation.rs`, `tests/messages.rs`).
 - Speech recognition: against a fake recording that delivers PCM at the same interval as a device and fake recognition servers on 127.0.0.1 (cloud engines and speech.cpp Realtime), the path until recognized text reaches the UI, the chatbox and the conversation log is checked (`tests/transcription.rs`, `tests/realtime_asr.rs`).
 - TTS: against fake speech.cpp servers (`tests/common/fake_tts.rs`, and `tests/fixture/fake_speech.rs`, which returns synthesized audio), the path from the synthesis request to writing to the output is checked. The test runs through to a final sentence from the realtime mic being translated and spoken (`tests/voice.rs`).
-- Voice conversion: against a small executable that stands in for `astarot-rvc-worker` (`tests/fixture/fake_rvc_worker.rs`), start and stop, only converted audio reaching the output, and failure handling are checked (`tests/voice.rs`).
+- Voice conversion: against a small executable that stands in for `astarot-rvc-worker` (`native/test-fakes/tests/fixture/fake_rvc_worker.rs`), start and stop, only converted audio reaching the output, and failure handling are checked (`tests/voice.rs`).
 - OCR: with the capture replaced so that it supplies images, and against a fake recognition engine, the path until the lines read go through the message pipeline and reach `/run/transcription_ocr_message` is checked (`tests/ocr.rs`).
 - VR overlay: against a stand-in SteamVR, the path until a sent message is drawn on the large log is checked (`tests/vr_overlay.rs`).
 
@@ -1074,7 +1074,7 @@ Issue のコメントは、音声認識・翻訳・TTS・声質変換・OCR の�
 - 翻訳: ローカル翻訳は偽のエンジン、オンラインのプロバイダは 127.0.0.1 の偽のサーバを相手に、`/run/send_message_box` から OSC・WebSocket・会話のログ・履歴までを確かめます（`tests/translation.rs`、`tests/messages.rs`）。
 - 音声認識: デバイスと同じ間隔で PCM を渡す偽の録音と、127.0.0.1 の偽の認識サーバ（クラウドのエンジンと speech.cpp の Realtime）を相手に、認識した文が UI・チャットボックス・会話のログに届くまでを確かめます（`tests/transcription.rs`、`tests/realtime_asr.rs`）。
 - TTS: speech.cpp の偽のサーバ（`tests/common/fake_tts.rs` と、合成を返す `tests/fixture/fake_speech.rs`）を相手に、合成の要求から出力への書き込みまでを確かめます。リアルタイムのマイクの確定文が訳されて読み上げられるところまで通します（`tests/voice.rs`）。
-- 声質変換: `astarot-rvc-worker` の代わりの小さな実行ファイル（`tests/fixture/fake_rvc_worker.rs`）を相手に、起動と停止、変換した音だけが出力に届くこと、失敗の扱いを確かめます（`tests/voice.rs`）。
+- 声質変換: `astarot-rvc-worker` の代わりの小さな実行ファイル（`native/test-fakes/tests/fixture/fake_rvc_worker.rs`）を相手に、起動と停止、変換した音だけが出力に届くこと、失敗の扱いを確かめます（`tests/voice.rs`）。
 - OCR: 撮影を差し替えて画像を与え、偽の認識エンジンを相手に、読んだ行がメッセージの流れを通って `/run/transcription_ocr_message` に届くまでを確かめます（`tests/ocr.rs`）。
 - VR のオーバーレイ: 代わりの SteamVR を相手に、送ったメッセージが大きいログに描かれるまでを確かめます（`tests/vr_overlay.rs`）。
 

@@ -38,6 +38,18 @@ libc = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# The outputs, microphone, downloads and archives the core's voice tests use too.
+astarot-test-fakes = { path = "../test-fakes" }
+
+# A stand-in for the RVC worker that tests/worker.rs, tests/session.rs and tests/runtime_setup.rs
+# start (the same pipe contract, no model): the file the core's tests start as `fake-rvc-worker`,
+# under a name of its own so that a build of both packages writes two files. Never part of an
+# application build: a dependent crate does not build this target.
+[[bin]]
+name = "fake-rvc-worker-vc"
+path = "../test-fakes/tests/fixture/fake_rvc_worker.rs"
+test = false
+doc = false
 
 # examples/vc_path_latency.rs: WASAPI loopbacks and device names (the version audio-routing pins).
 [target.'cfg(windows)'.dev-dependencies]

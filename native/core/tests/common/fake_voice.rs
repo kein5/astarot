@@ -1,9 +1,9 @@
 //! Speech outputs, microphones, the managed route's gate and the RVC worker's downloads in
 //! memory, in place of the PC's: nothing touches a real device or the network. The RVC
-//! worker is the small `fake-rvc-worker` program of this package.
+//! worker is the small `fake-rvc-worker` program of this package. The outputs, the microphone
+//! and the downloads are the stand-ins native/voice-conversion's tests use too
+//! (`astarot-test-fakes`).
 
-use std::collections::HashMap;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12,24 +12,19 @@ use std::time::Duration;
 use astarot_audio_routing::graph::{Endpoint, GateState, Source, SourceId};
 use astarot_audio_routing::managed_vc::ManagedVcDevices;
 use astarot_audio_routing::monitor::MonitorFactory;
-use astarot_audio_routing::router::{Output, PlaybackToken};
+use astarot_audio_routing::router::Output;
 use astarot_audio_routing::voice_route::{Gate, GatePair};
 use astarot_audio_routing::windows_route::{Capture, CaptureCallbacks, RouteDevices};
 use astarot_audio_routing::{Error, Result};
 use astarot_core::controller::voice::VoicePlatform;
-use astarot_ops::downloads::transport::{Body, Transport};
+use astarot_ops::downloads::transport::Transport;
+use astarot_test_fakes::capture::ToneCapture;
+use astarot_test_fakes::output::{FaultyOutput, Recorder};
+use astarot_test_fakes::transport::Served;
 use astarot_voice_conversion::runtime::{Runtime, Target};
 use astarot_voice_conversion::{DirectBackend, Health};
 
-/// What one output received: the device, its format and the bytes written.
-#[derive(Clone, Debug, Default)]
-pub struct Played {
-    pub device: String,
-    pub rate: u32,
-    pub channels: u16,
-    pub bytes: Vec<u8>,
-    pub closed: bool,
-}
+pub use astarot_test_fakes::output::{MonitorFault, Played};
 
 #[derive(Default)]
 struct Inner {
@@ -40,8 +35,7 @@ struct Inner {
     output_fails: AtomicBool,
     gate: Arc<FakeGate>,
     worker: Mutex<PathBuf>,
-    files: Mutex<HashMap<String, Vec<u8>>>,
-    fetched: Mutex<Vec<String>>,
+    served: Served,
     nvidia: AtomicBool,
     no_target: AtomicBool,
     passthrough: Mutex<Vec<Option<String>>>,
@@ -55,19 +49,6 @@ struct Inner {
     monitor_fault: Mutex<MonitorFault>,
     /// A capture fails to start with this code.
     capture_fails: Mutex<Option<String>>,
-}
-
-/// How the monitor's device fails (`test_monitor_vc.py`'s faults).
-#[derive(Clone, Default)]
-pub enum MonitorFault {
-    #[default]
-    None,
-    /// It does not open (`output_missing`).
-    Missing,
-    /// It opens, then every write fails (`output_disconnected`).
-    Unplugged,
-    /// It opens, then a write waits until the flag is set.
-    Stalled(Arc<AtomicBool>),
 }
 
 /// The fake; clone it to keep a handle after giving it to [`super::Setup`].
@@ -113,11 +94,11 @@ impl FakeVoice {
 
     /// A file the runtime setup can fetch.
     pub fn serve(&self, url: &str, data: Vec<u8>) {
-        self.0.files.lock().unwrap().insert(url.to_owned(), data);
+        self.0.served.serve(url, data);
     }
 
     pub fn fetched(&self) -> Vec<String> {
-        self.0.fetched.lock().unwrap().clone()
+        self.0.served.fetched()
     }
 
     pub fn set_nvidia(&self, present: bool) {
@@ -172,24 +153,6 @@ pub fn source(name: &str) -> Source {
     Source { id: SourceId::from(&endpoint), label: name.into() }
 }
 
-struct Recorder {
-    played: Arc<Mutex<Played>>,
-}
-
-impl Output for Recorder {
-    fn write(&mut self, pcm: &[u8], token: &dyn PlaybackToken) -> Result<()> {
-        token.check()?;
-        self.played.lock().unwrap().bytes.extend_from_slice(pcm);
-        // At about the pace of a device, so that a stop can come while speech plays.
-        std::thread::sleep(Duration::from_millis(1));
-        Ok(())
-    }
-    fn close(&mut self, _: bool, _: &dyn PlaybackToken) -> Result<()> {
-        self.played.lock().unwrap().closed = true;
-        Ok(())
-    }
-}
-
 impl FakeVoice {
     fn open(&self, device: &str, rate: u32, channels: u16) -> Result<Box<dyn Output>> {
         if self.0.output_fails.load(Ordering::SeqCst) {
@@ -197,32 +160,7 @@ impl FakeVoice {
         }
         let played = Arc::new(Mutex::new(Played { device: device.into(), rate, channels, ..Played::default() }));
         self.0.played.lock().unwrap().push(played.clone());
-        Ok(Box::new(Recorder { played }))
-    }
-}
-
-/// A monitor's device that breaks as its fault says.
-struct FaultyOutput {
-    output: Box<dyn Output>,
-    fault: MonitorFault,
-}
-
-impl Output for FaultyOutput {
-    fn write(&mut self, pcm: &[u8], token: &dyn PlaybackToken) -> Result<()> {
-        match &self.fault {
-            MonitorFault::Unplugged => return Err(Error::new(astarot_audio_routing::Code::OutputDisconnected)),
-            MonitorFault::Stalled(release) => {
-                while !release.load(Ordering::SeqCst) {
-                    token.check()?;
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            MonitorFault::None | MonitorFault::Missing => {}
-        }
-        self.output.write(pcm, token)
-    }
-    fn close(&mut self, drain: bool, token: &dyn PlaybackToken) -> Result<()> {
-        self.output.close(drain, token)
+        Ok(Box::new(Recorder::new(played)))
     }
 }
 
@@ -283,45 +221,6 @@ impl Gate for FakeGate {
     }
 }
 
-/// A microphone that gives 10 ms of a quiet tone every 10 ms until stopped.
-struct ToneCapture {
-    /// Its start fails with this code.
-    fails: Option<String>,
-    callbacks: Option<CaptureCallbacks>,
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Capture for ToneCapture {
-    fn start(&mut self) -> Result<()> {
-        if let Some(code) = &self.fails {
-            // A code of the route's table, or any text a capture might say.
-            return Err(astarot_audio_routing::Code::from_wire(code).map_or_else(|| Error::reported_speech(code.as_str()), Error::new));
-        }
-        let mut callbacks = self.callbacks.take().ok_or_else(|| Error::reported_speech("vc_capture_failed"))?;
-        let stop = self.stop.clone();
-        self.thread = Some(std::thread::spawn(move || {
-            let block: Vec<u8> = (0..480).flat_map(|i: i32| (((i % 48) - 24) as i16 * 100).to_le_bytes()).collect();
-            while !stop.load(Ordering::SeqCst) {
-                if !(callbacks.on_audio)(&block) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }));
-        Ok(())
-    }
-    fn request_stop(&self) {
-        self.stop.store(true, Ordering::SeqCst);
-    }
-    fn stop(&mut self) {
-        self.request_stop();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
 impl RouteDevices for FakeVoice {
     fn outputs(&self, _: &[String]) -> Result<Vec<String>> {
         Ok(self.0.outputs.lock().unwrap().clone())
@@ -332,7 +231,7 @@ impl RouteDevices for FakeVoice {
     fn capture(&self, _: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
         *self.0.captures.lock().unwrap() += 1;
         let fails = self.0.capture_fails.lock().unwrap().clone();
-        Box::new(ToneCapture { fails, callbacks: Some(callbacks), stop: Arc::new(AtomicBool::new(false)), thread: None })
+        Box::new(ToneCapture::new(fails, callbacks))
     }
 }
 
@@ -375,24 +274,6 @@ impl DirectBackend for FakeBridge {
     fn set_monitor_muted(&self, _: bool) {}
 }
 
-struct Served(Cursor<Vec<u8>>);
-
-impl std::io::Read for Served {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buffer)
-    }
-}
-
-impl Body for Served {}
-
-impl Transport for FakeVoice {
-    fn open(&self, url: &str) -> std::result::Result<Box<dyn Body>, astarot_ops::downloads::Error> {
-        self.0.fetched.lock().unwrap().push(url.to_owned());
-        let data = self.0.files.lock().unwrap().get(url).cloned().ok_or_else(|| astarot_ops::downloads::Error::Other("not served".into()))?;
-        Ok(Box::new(Served(Cursor::new(data))))
-    }
-}
-
 impl VoicePlatform for FakeVoice {
     fn direct_sources(&self) -> Result<Vec<Source>> {
         self.0.sources.lock().unwrap().clone().ok_or_else(|| Error::new(astarot_audio_routing::Code::WasapiUnavailable))
@@ -414,7 +295,7 @@ impl VoicePlatform for FakeVoice {
                 return Err(Error::new(astarot_audio_routing::Code::OutputMissing));
             }
             let output = fake.open(&format!("monitor:{device}"), rate, channels)?;
-            Ok(Box::new(FaultyOutput { output, fault }) as Box<dyn Output>)
+            Ok(Box::new(FaultyOutput::new(output, fault)) as Box<dyn Output>)
         })
     }
     fn gate(&self, _: &Path) -> Arc<dyn Gate> {
@@ -448,7 +329,7 @@ impl VoicePlatform for FakeVoice {
         Some(app_dir.join("build").join(name)).filter(|path| path.is_file())
     }
     fn runtime_transport(&self) -> Arc<dyn Transport> {
-        Arc::new(self.clone())
+        Arc::new(self.0.served.clone())
     }
     fn nvidia_driver(&self) -> bool {
         self.0.nvidia.load(Ordering::SeqCst)

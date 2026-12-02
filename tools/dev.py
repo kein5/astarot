@@ -34,9 +34,11 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
                  "native/talk-ai", "native/error-codes", "native/model-catalog",
                  "native/llama-server", "native/voicevox")
 # The members of the root Cargo workspace (Cargo.toml, #1353), which share one Cargo.lock: the
-# Tauri app, the crates above and the integration tests' host (check --scope integration builds it).
+# Tauri app, the crates above, the integration tests' host (check --scope integration builds it)
+# and the stand-ins the crates' tests share (native/test-fakes: no tests of its own; the tests of
+# the crates above build it).
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
-CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge")
+CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge", "native/test-fakes")
 # The lock files osv-scanner reads, named so that it never wanders into node_modules or target/.
 # tools/translation_onnx/requirements.txt is left out: it pins a local torch build (+cpu) that
 # osv-scanner cannot resolve, and nothing from it ships.
