@@ -32,3 +32,30 @@ test("only the reload, developer tools and menu keys and the right-click menu ar
     assert.deepEqual(document.added.map(([type]) => type), ["keydown", "contextmenu"]);
     assert.equal(held("F5"), false);
 });
+
+// With Shift held or Caps Lock on, the browser reports the R key as "R", and WebView2 still
+// reloads the window on it (#1705). Reloading the main window starts the core's run anew.
+test("Ctrl+R and Cmd+R are held back with Shift held or Caps Lock on", async context => {
+    const runtime = hooks(), document = eventTarget();
+    stubGlobals(context, { document });
+    const { KeyEventController } = await loadModule<typeof import("./KeyEventController.tsx")>(new URL("./KeyEventController.tsx", import.meta.url), runtime);
+    runtime.render(KeyEventController);
+    const held = (key: string, modifiers: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; capsLock?: boolean }) => {
+        const { capsLock = false, ...flags } = modifiers;
+        let prevented = false;
+        document.dispatch("keydown", {
+            key, ctrlKey: false, metaKey: false, shiftKey: false, ...flags,
+            getModifierState: (name: string) => name === "CapsLock" && capsLock,
+            preventDefault: () => { prevented = true; },
+        });
+        return prevented;
+    };
+    assert.equal(held("R", { ctrlKey: true, shiftKey: true }), true, "Ctrl+Shift+R");
+    assert.equal(held("R", { ctrlKey: true, capsLock: true }), true, "Ctrl+R with Caps Lock on");
+    assert.equal(held("r", { ctrlKey: true, shiftKey: true, capsLock: true }), true, "Ctrl+Shift+R with Caps Lock on");
+    assert.equal(held("R", { metaKey: true, shiftKey: true }), true, "Cmd+Shift+R");
+    assert.equal(held("R", { metaKey: true, capsLock: true }), true, "Cmd+R with Caps Lock on");
+    // A capital R typed without Ctrl or Cmd still reaches the page.
+    assert.equal(held("R", { shiftKey: true }), false, "Shift+R");
+    assert.equal(held("R", { capsLock: true }), false, "R with Caps Lock on");
+});
