@@ -260,24 +260,6 @@ reason = "audio-routing's `WindowsBridge` as a direct voice backend: each method
 
 [[exclusions]]
 crate = "native/voice-conversion"
-file = "src/direct.rs"
-function = "DirectHealth::to_json"
-lines = "147"
-fingerprint = "27c075897705"
-kind = "unreachable"
-reason = "`json!` of an object literal is always an object."
-
-[[exclusions]]
-crate = "native/voice-conversion"
-file = "src/protocol.rs"
-function = "object"
-lines = "120"
-fingerprint = "3f2aa6dff462"
-kind = "unreachable"
-reason = "Every caller passes `json!` of an object literal, which is always an object."
-
-[[exclusions]]
-crate = "native/voice-conversion"
 file = "src/process.rs"
 function = "DeviceRoute::new, DeviceRoute::gates_output, DeviceRoute::drops_late_blocks, DeviceRoute::ready_timeout, DeviceRoute::input_blocks, DeviceRoute::bind, DeviceRoute::output, DeviceRoute::capture, DeviceRoute::monitor_factory, DeviceRoute::max_age_ns"
 lines = "86-88, 92-94, 95-97, 98-100, 101-103, 104-106, 107-109, 110-112, 113-115, 116-118"

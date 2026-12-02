@@ -114,11 +114,8 @@ fn same_value(actual: &Value, expected: &Value) -> bool {
     }
 }
 
-fn object(value: Value) -> Info {
-    match value {
-        Value::Object(map) => map,
-        _ => unreachable!("built from an object"),
-    }
+fn object(pairs: &[(&str, Value)]) -> Info {
+    pairs.iter().map(|(key, value)| (key.to_string(), value.clone())).collect()
 }
 
 /// The RVC worker's `ready` packet: where it converts and the delay it adds. Seed-VC's, which
@@ -128,7 +125,17 @@ pub fn ready_info(session_id: &str, profile: &str, latency_ms: i64, block: Block
     if !RVC_PROFILES.contains(&profile) || !(0..=MAX_LATENCY_MS).contains(&latency_ms) {
         return Err(Code::VcReadyInvalid.into());
     }
-    Ok(object(json!({"type": "ready", "protocol": 1, "session": session, "engine": "rvc", "profile": profile, "rate": RATE, "channels": 1, "block_frames": block.frames(), "latency_ms": latency_ms})))
+    Ok(object(&[
+        ("type", "ready".into()),
+        ("protocol", 1.into()),
+        ("session", session.into()),
+        ("engine", "rvc".into()),
+        ("profile", profile.into()),
+        ("rate", RATE.into()),
+        ("channels", 1.into()),
+        ("block_frames", block.frames().into()),
+        ("latency_ms", latency_ms.into()),
+    ]))
 }
 
 /// One block of microphone audio for the worker.
@@ -136,7 +143,15 @@ pub fn input_info(session_id: &str, sequence: u64, start_ns: i64, block: Block) 
     if sequence >= 1 << 63 || start_ns <= 0 || start_ns > i64::MAX - block.ns() {
         return Err(Code::VcInputInvalid.into());
     }
-    Ok(object(json!({"type": "input", "session": session(session_id)?, "sequence": sequence, "start_ns": start_ns, "end_ns": start_ns + block.ns(), "rate": RATE, "channels": 1})))
+    Ok(object(&[
+        ("type", "input".into()),
+        ("session", session(session_id)?.into()),
+        ("sequence", sequence.into()),
+        ("start_ns", start_ns.into()),
+        ("end_ns", (start_ns + block.ns()).into()),
+        ("rate", RATE.into()),
+        ("channels", 1.into()),
+    ]))
 }
 
 /// A worker's `failed` packet: only a code a worker may say ([`Stage::WorkerReady`] or
@@ -145,7 +160,7 @@ pub fn failed_info(session_id: &str, code: Code) -> Result<Info> {
     if !matches!(code.stage(), Stage::WorkerReady | Stage::WorkerRun) {
         return Err(Code::VcReadyInvalid.into());
     }
-    Ok(object(json!({"type": "failed", "protocol": 1, "session": session(session_id)?, "code": code.as_str()})))
+    Ok(object(&[("type", "failed".into()), ("protocol", 1.into()), ("session", session(session_id)?.into()), ("code", code.as_str().into())]))
 }
 
 fn with_pcm(mut info: Info, pcm_bytes: usize) -> Info {
@@ -570,7 +585,7 @@ mod tests {
         let quiet = vec![0u8; bytes];
         assert_eq!(require_output(&output, &quiet, &source, &quiet, now, MAX_AGE_NS, block).unwrap(), "converted");
         // A worker failure while it runs is told only with a listed code.
-        let unlisted = with_pcm(object(json!({"type": "failed", "protocol": 1, "session": SESSION, "code": "vc_model_missing"})), 0);
+        let unlisted = with_pcm(object(&[("type", "failed".into()), ("protocol", 1.into()), ("session", SESSION.into()), ("code", "vc_model_missing".into())]), 0);
         assert_eq!(require_output(&unlisted, &[], &source, &original, now, MAX_AGE_NS, block).unwrap_err().code(), "vc_output_invalid");
     }
 
