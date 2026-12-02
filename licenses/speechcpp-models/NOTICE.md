@@ -39,7 +39,7 @@ upstream model cards.
   The review dialog links the license and tells the user what sharing the model
   needs. The license puts no condition on the recognized text.
 - OpenMDW-1.1 (Nemotron 3.5 Transcribe). The same agreement as Nemotron 3
-  Diarization, read on 2026-11-13 (`docs/voice-stack/licensing.md`, "話者分離モデル").
+  Diarization, read on 2026-11-13 (`docs/internals/licensing.md`, "話者分離モデル").
   It allows use without limits. Distribution must carry the agreement and the
   notices, and it puts no limit or duty on outputs. The repository holds the
   agreement with NVIDIA's copyright notice as `LICENSE`, and the dialog links it.
@@ -63,7 +63,7 @@ these files. They are pinned by hand in the model download catalog
 (`native/ops/src/downloads/catalog.rs`), to the file speech.cpp
 0.10.0, 0.11.0 and 0.11.2 fetch for each name (the revisions, sizes and SHA-256 are the
 same in all three). The review was made on 2026-11-16 against the pinned revisions;
-the details are in `docs/voice-stack/licensing.md`
+the details are in `docs/internals/licensing.md`
 ("speech.cppの読み上げモデルの追加").
 
 | speech.cpp name | GGUF repository @ pinned revision | License | Files offered |

@@ -7,7 +7,7 @@ description: Steps for checking ASTAROT on a real Windows PC after a beta or sta
 
 [日本語版](#windows実機確認の手順日本語版)
 
-After a beta or a stable release is published, these steps check the following on a real Windows PC: installing the release files, carrying over existing data, the migration at first start, the update channels and how the settings screen works. They connect the post-release checks of the release steps ([skills/release/SKILL.md](../release/SKILL.md) and [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md)) with the E2E tests ([skills/e2e/SKILL.md](../e2e/SKILL.md)).
+After a beta or a stable release is published, these steps check the following on a real Windows PC: installing the release files, carrying over existing data, the migration at first start, the update channels and how the settings screen works. They connect the post-release checks of the release steps ([skills/release/SKILL.md](../release/SKILL.md) and [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md)) with the E2E tests ([skills/e2e/SKILL.md](../e2e/SKILL.md)).
 
 ## 1. Checks before you start and avoiding conflicts
 
@@ -132,7 +132,7 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 
 # Windows実機確認の手順（日本語版）
 
-ベータ版と安定版を公開したあと、Windowsの実機で配布物の導入、既存データの引き継ぎ、初回起動時の移行、更新チャネル、設定画面の動作を確かめる手順です。リリース手順（[skills/release/SKILL.md](../release/SKILL.md) と [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md)）の公開後確認と、E2Eテスト（[skills/e2e/SKILL.md](../e2e/SKILL.md)）の間をつなぎます。
+ベータ版と安定版を公開したあと、Windowsの実機で配布物の導入、既存データの引き継ぎ、初回起動時の移行、更新チャネル、設定画面の動作を確かめる手順です。リリース手順（[skills/release/SKILL.md](../release/SKILL.md) と [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md)）の公開後確認と、E2Eテスト（[skills/e2e/SKILL.md](../e2e/SKILL.md)）の間をつなぎます。
 
 ## 1. 着手前の確認と競合回避
 

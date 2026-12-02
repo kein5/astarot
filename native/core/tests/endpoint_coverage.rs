@@ -2,7 +2,7 @@
 //! (`docs/spec/reference/ipc-endpoints.md`, written from the core by `tests/spec_catalog.rs` and
 //! `tools/spec_catalog.py`): none is missing or left over, each waits for start-up exactly when
 //! the specification says so, and the immediate ones skip the queue. The endpoints retired with
-//! the Python backend are listed in `docs/voice-stack/core-integration.md`; none of them is wired.
+//! the Python backend are listed in `docs/internals/core-integration.md`; none of them is wired.
 
 mod common;
 
@@ -54,7 +54,7 @@ fn routes() -> Routes {
 /// The endpoints listed between `<!-- {name}:begin -->` and `<!-- {name}:end -->` in the
 /// migration document: those still to wire, and those retired with the Python backend.
 fn listed(name: &str) -> BTreeSet<String> {
-    let text = include_str!("../../../docs/voice-stack/core-integration.md");
+    let text = include_str!("../../../docs/internals/core-integration.md");
     let section = text.split(&format!("<!-- {name}:begin -->")).nth(1).unwrap().split(&format!("<!-- {name}:end -->")).next().unwrap();
     section
         .split('`')
@@ -155,5 +155,5 @@ fn the_specification_lists_what_is_wired_and_none_of_the_retired() {
     let retired = listed("retired-endpoints");
     assert!(!retired.is_empty(), "the retired endpoints were not read");
     assert!(retired.is_disjoint(&wired), "a retired endpoint is wired: {:?}", retired.intersection(&wired).collect::<Vec<_>>());
-    assert_eq!(listed("remaining-endpoints"), BTreeSet::new(), "docs/voice-stack/core-integration.md lists endpoints left to wire");
+    assert_eq!(listed("remaining-endpoints"), BTreeSet::new(), "docs/internals/core-integration.md lists endpoints left to wire");
 }

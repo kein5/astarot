@@ -1,5 +1,5 @@
 //! A conversion on the managed route (Linux; `_PipeWireRoute` of [`process.py`], decision 11 in
-//! `docs/voice-stack/core-integration.md`): the microphone it converts is captured from
+//! `docs/internals/core-integration.md`): the microphone it converts is captured from
 //! PipeWire, and the converted voice goes into the managed VC input (`astarot.managed.vc`), whose
 //! OS gate owns mute. Nothing is written in place of the gate.
 //!

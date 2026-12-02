@@ -31,7 +31,7 @@ Not every red mark or status other than completed is a CI failure.
 
 ## 3. What the Bencher Report is and how to read its warnings
 
-`Bencher Report (astarot)` is an **external performance report** that [docs/voice-stack/pipeline-latency-tracking.md](../../docs/voice-stack/pipeline-latency-tracking.md) and `.github/workflows/pipeline-latency.yml` send, and it is **not a required check** (an alert does not fail CI itself and does not block a merge).
+`Bencher Report (astarot)` is an **external performance report** that [docs/internals/pipeline-latency-tracking.md](../../docs/internals/pipeline-latency-tracking.md) and `.github/workflows/pipeline-latency.yml` send, and it is **not a required check** (an alert does not fail CI itself and does not block a merge).
 
 When the Bencher Report shows `failure` or a warning, check these three points in order.
 
@@ -133,7 +133,7 @@ PRや `develop` のチェックが赤や警告になったとき、安易に「�
 
 ## 3. Bencher Report の位置づけと警告の読み方
 
-`Bencher Report (astarot)` は [docs/voice-stack/pipeline-latency-tracking.md](../../docs/voice-stack/pipeline-latency-tracking.md) と `.github/workflows/pipeline-latency.yml` が送る**外部の性能報告**であり、**必須チェックではありません**（アラートが出てもCI自体は失敗せず、マージを止めません）。
+`Bencher Report (astarot)` は [docs/internals/pipeline-latency-tracking.md](../../docs/internals/pipeline-latency-tracking.md) と `.github/workflows/pipeline-latency.yml` が送る**外部の性能報告**であり、**必須チェックではありません**（アラートが出てもCI自体は失敗せず、マージを止めません）。
 
 Bencher Report が `failure` や警告を表示したときは、次の3点を順に確かめます。
 

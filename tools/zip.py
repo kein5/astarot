@@ -13,7 +13,7 @@ from check_voice_distribution import check
 # ONNX Runtime and DirectML, when a crate in astarot.exe links them dynamically: ort's
 # copy-dylibs puts them beside the binary in target/release (the Cargo workspace's, at the root),
 # and Windows loads them from there
-# (decision 2 in docs/voice-stack/core-integration.md).
+# (decision 2 in docs/internals/core-integration.md).
 ONNX_RUNTIME_LIBRARIES = ("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll")
 
 # The files at the top of the package, beside each other once installed: the app, and the

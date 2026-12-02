@@ -178,7 +178,7 @@ Follow these rules for the order.
 
 ## 8. Hotfixes
 
-When you fix a bug in a published version in a hurry and develop already holds work for the next version, cut `release/X.Y.Z` from `main`. The authoritative description is "Urgent fixes to a published version" in `docs/voice-stack/release-candidates.md`.
+When you fix a bug in a published version in a hurry and develop already holds work for the next version, cut `release/X.Y.Z` from `main`. The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
 
 1. First merge the fix through a pull request to develop, as usual.
 2. Cut a branch from `main` of the published version.
@@ -377,7 +377,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 
 ## 8. ホットフィックス
 
-公開済みの版の不具合を急いで直すときに、developにすでに次の版の作業が入っていれば、`main`から`release/X.Y.Z`を切ります。正本は`docs/voice-stack/release-candidates.md`の「公開済みの版を急いで直す」です。
+公開済みの版の不具合を急いで直すときに、developにすでに次の版の作業が入っていれば、`main`から`release/X.Y.Z`を切ります。正本は`docs/internals/release-candidates.md`の「公開済みの版を急いで直す」です。
 
 1. 修正はまず通常どおりdevelopへのPRでマージします。
 2. 公開済みの版の`main`からブランチを切ります。

@@ -6,7 +6,7 @@ The app runs the Rust backend core in its own process; no Python is frozen or sh
 the settings which one runs), the RVC worker, the audio and capture helpers, the readings'
 dictionary (SudachiDict full), the PipeWire configuration and the license texts. No models are
 fetched by this tool.
-System dependencies are documented in docs/voice-stack/linux-build-pipeline.md.
+System dependencies are documented in docs/internals/linux-build-pipeline.md.
 """
 import argparse
 import json
@@ -172,7 +172,7 @@ def stage_internal(work, archives, *, offline=False, download=False, dictionary=
         raise ValueError(f'Missing from the Linux _internal folder: {", ".join(missing)}')
     (internal / 'docs').mkdir()
     for name in SHIPPED_DOCS:
-        shutil.copyfile(ROOT / 'docs/voice-stack' / name, internal / 'docs' / name)
+        shutil.copyfile(ROOT / 'docs/internals' / name, internal / 'docs' / name)
     check_tree(internal)
     return internal
 

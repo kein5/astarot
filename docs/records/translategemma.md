@@ -10,7 +10,7 @@ This document compares the paths for using TranslateGemma for translation in the
 
 ## Purpose
 
-Add TranslateGemma, Google's LLM for translation, to the translation catalog with notes (#412). The catalog's framework came in with #413 ([model downloads](../voice-stack/model-downloads.md#翻訳のカタログ413)). This is handled separately from adding NLLB-200 and MADLAD-400 (#411).
+Add TranslateGemma, Google's LLM for translation, to the translation catalog with notes (#412). The catalog's framework came in with #413 ([model downloads](../internals/model-downloads.md#翻訳のカタログ413)). This is handled separately from adding NLLB-200 and MADLAD-400 (#411).
 
 ## Facts
 
@@ -113,7 +113,7 @@ Of the four paths compared, this is the only one that runs TranslateGemma inside
 5. Generation: generate greedily and stop at token 1 or 106. The current `beam.rs` follows CTranslate2's rules for encoder-decoder models and cannot be used as is. Set the input and output limits again (now 1024 and 256).
 6. Manifest: add a new `family` (for example `gemma3`). The current manifest requires encoder-decoder fields such as `encoder`, `decoder` and `decoder_layers`, so split the schema. There are several external data files, so let the catalog hold more than one `data` role.
 7. Core: add the model to the ONNX families (`FAMILIES` in `translation_onnx.rs`), `weight_of_catalog_id`, `languages::TRANSLATION_WEIGHTS`, the language table and the translation catalog's `RUNTIMES`.
-8. Catalog: translation entries go in `native/ops/data/translation_models.json`, written by `tools/translation_onnx/publish.py catalog --write` against the files of the published revision (#277). Pin the revision, each file's size and SHA-256 and the license links (the terms, the Prohibited Use Policy, `NOTICE`), and raise `CATALOG_VERSION`. In the current data format, a translation entry's `notice` is fixed to `translation`, so showing a note about the terms needs a `notice` per entry. Record the model in `NOTICE.md` and the [license register](../voice-stack/licensing.md). Do not make it the default.
+8. Catalog: translation entries go in `native/ops/data/translation_models.json`, written by `tools/translation_onnx/publish.py catalog --write` against the files of the published revision (#277). Pin the revision, each file's size and SHA-256 and the license links (the terms, the Prohibited Use Policy, `NOTICE`), and raise `CATALOG_VERSION`. In the current data format, a translation entry's `notice` is fixed to `translation`, so showing a note about the terms needs a `notice` per entry. Record the model in `NOTICE.md` and the [license register](../internals/licensing.md). Do not make it the default.
 9. Hardware guidance: translation entries currently have no guidance figures (`guidance.rs`). Add measured values, and make the entry subject to the insufficient-performance warning (#405).
 10. Measurement: run 4B in int4 and int8 on the CPU, DirectML and others, and measure the load time, the peak memory and VRAM, and the time per utterance. Values with VRChat, speech recognition and TTS running at the same time are also needed (2.6 of ADR-012). Measure on both Windows and Linux (2.7). The table in `native/translate-onnx/README.md` also lists int4 behavior per execution provider as "not verified".
 
@@ -161,7 +161,7 @@ The maintainers pass the gate of the official weights, convert only the text par
 - Precedent: Irodori-TTS v4 Large is downloaded from an ungated repository that holds `GEMMA_TERMS_OF_USE.md`, `GEMMA_PROHIBITED_USE_POLICY.md` and `NOTICE`. Its consent screen shows separate links to the terms and to the Prohibited Use Policy (`irodori_large` in `catalog.rs`). The project also publishes its own chat bubble detection model on Hugging Face (`DETECTOR_REPO` in `catalog.rs`).
 - Meet the four conditions of section 3.1 of the terms. Put a copy of the terms, the Prohibited Use Policy and `NOTICE` (with the fixed sentence) in the repository. State in the model card that the weights were converted and quantized, and that the prohibited-use restrictions also apply to users. Show the same on the app's consent screen, and download only after the user consents.
 - The project becomes a distributor and takes on the obligations of section 3.1. Google can restrict use that it believes violates the terms (section 3.2).
-- Publishing on Hugging Face is an external action, so the maintainers decide (`AGENTS.md`). Whether to publish local translation models at all is not decided yet (item 1 of "Decisions needed" in [core integration](../voice-stack/core-integration.md), #565). Note of 2026-11-21: publishing was decided on 2026-11-19 and done in #687. This settled decision 1 of #565.
+- Publishing on Hugging Face is an external action, so the maintainers decide (`AGENTS.md`). Whether to publish local translation models at all is not decided yet (item 1 of "Decisions needed" in [core integration](../internals/core-integration.md), #565). Note of 2026-11-21: publishing was decided on 2026-11-19 and done in #687. This settled decision 1 of #565.
 
 ### (3) Download a third-party conversion that does not include the terms
 
@@ -243,7 +243,7 @@ TranslateGemma をアプリの翻訳で使う経路と、重みの入手のし�
 
 ## 目的
 
-Google の翻訳用の LLM である TranslateGemma を、注記を付けて翻訳のカタログに載せる（#412）。カタログの枠組みは #413 で入った（[モデルの取得](../voice-stack/model-downloads.md#翻訳のカタログ413)）。NLLB-200 と MADLAD-400 の追加（#411）とは別に扱う。
+Google の翻訳用の LLM である TranslateGemma を、注記を付けて翻訳のカタログに載せる（#412）。カタログの枠組みは #413 で入った（[モデルの取得](../internals/model-downloads.md#翻訳のカタログ413)）。NLLB-200 と MADLAD-400 の追加（#411）とは別に扱う。
 
 ## 事実
 
@@ -346,7 +346,7 @@ ONNX Runtime の上で LLM の生成を受け持つ Microsoft のライブラリ
 5. 生成: 貪欲法で生成し、トークン 1 か 106 で止める。今の `beam.rs` は encoder-decoder の CTranslate2 の規則に合わせたもので、そのままは使えない。入力と出力の上限（今は 1024 と 256）を決め直す。
 6. マニフェスト: 新しい `family`（例: `gemma3`）を足す。今のマニフェストは `encoder`、`decoder`、`decoder_layers` などの encoder-decoder の欄を必須にしているので、schema を分ける。外部データのファイルが複数あるので、カタログの役割 `data` を複数持てるようにする。
 7. 中核: ONNX の系列の表（`translation_onnx.rs` の `FAMILIES`）、`weight_of_catalog_id`、`languages::TRANSLATION_WEIGHTS`、言語の表、翻訳のカタログの `RUNTIMES` に足す。
-8. カタログ: 翻訳の項目は `native/ops/data/translation_models.json` に置き、`tools/translation_onnx/publish.py catalog --write` で公開した版のファイルを照らして書く（#277）。版、ファイルごとの大きさと SHA-256、ライセンスのリンク（規約、禁止用途のポリシー、`NOTICE`）を固定し、`CATALOG_VERSION` を上げる。今のデータの形では翻訳の項目の `notice` が `translation` に決まっているので、規約の注記を出すには項目ごとの `notice` を持てるようにする。`NOTICE.md` と[ライセンス台帳](../voice-stack/licensing.md)に書く。既定にはしない。
+8. カタログ: 翻訳の項目は `native/ops/data/translation_models.json` に置き、`tools/translation_onnx/publish.py catalog --write` で公開した版のファイルを照らして書く（#277）。版、ファイルごとの大きさと SHA-256、ライセンスのリンク（規約、禁止用途のポリシー、`NOTICE`）を固定し、`CATALOG_VERSION` を上げる。今のデータの形では翻訳の項目の `notice` が `translation` に決まっているので、規約の注記を出すには項目ごとの `notice` を持てるようにする。`NOTICE.md` と[ライセンス台帳](../internals/licensing.md)に書く。既定にはしない。
 9. ハードウェアの目安: 翻訳の項目には、今は目安の数値がない（`guidance.rs`）。計測の値を足して、性能不足の警告（#405）の対象にする。
 10. 計測: 4B の int4 と int8 を、CPU と DirectML などで動かし、読み込みの時間、メモリーと VRAM のピーク、1発話あたりの時間を測る。VRChat、音声認識、読み上げと同時に動かした値も要る（ADR-012 の 2.6）。Windows と Linux の両方で測る（2.7）。実行プロバイダごとの int4 の動作は、`native/translate-onnx/README.md` の表でも「未確認」である。
 
@@ -394,7 +394,7 @@ Ollama、LM Studio、llama.cpp の server などに利用者がモデルを入�
 - 前例: Irodori-TTS v4 Large は、`GEMMA_TERMS_OF_USE.md`、`GEMMA_PROHIBITED_USE_POLICY.md`、`NOTICE` を置いたゲートのないリポジトリから取得している。同意の画面には規約と禁止用途のポリシーへのリンクを個別に出す（`catalog.rs` の `irodori_large`）。プロジェクトは自前のチャットの吹き出しの検出モデルも Hugging Face に公開している（`catalog.rs` の `DETECTOR_REPO`）。
 - 規約の 3.1 節の4つの条件を満たす。リポジトリに規約の写し、禁止用途のポリシー、`NOTICE`（決まった一文）を置く。モデルカードに、変換と量子化をしたことと、禁止用途の制限が利用者にも及ぶことを書く。アプリの同意の画面にも同じことを示し、利用者が同意してから取得する。
 - プロジェクトは配る側になり、3.1 節の義務を負う。Google は規約に反すると考える利用を制限できる（3.2 節）。
-- Hugging Face への公開は外部への操作なので、保守担当者が決める（`AGENTS.md`）。ローカル翻訳のモデルの公開そのものも、まだ決まっていない（[中核の統合](../voice-stack/core-integration.md)の「判断が要ること」の 1、#565）。2026-11-21 の注記：2026-11-19 に公開すると決まり、#687 で公開した。#565 の判断 1 はこれで片付いた。
+- Hugging Face への公開は外部への操作なので、保守担当者が決める（`AGENTS.md`）。ローカル翻訳のモデルの公開そのものも、まだ決まっていない（[中核の統合](../internals/core-integration.md)の「判断が要ること」の 1、#565）。2026-11-21 の注記：2026-11-19 に公開すると決まり、#687 で公開した。#565 の判断 1 はこれで片付いた。
 
 ### (3) 規約を添えていない第三者の変換から取得する
 

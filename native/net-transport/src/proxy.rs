@@ -1,5 +1,5 @@
 //! The proxy that speech recognition's requests to the internet go through (decision 15 (4) in
-//! `docs/voice-stack/core-integration.md`). Python's requests and httpx found it with
+//! `docs/internals/core-integration.md`). Python's requests and httpx found it with
 //! `urllib.request.getproxies`: the `*_proxy` environment variables, or, when none of them is
 //! set, the user's Internet Settings on Windows. A host of this PC or the LAN never goes through
 //! it (`network_policy.api_http_client` turned `trust_env` off for them). Translation does not

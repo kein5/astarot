@@ -43,7 +43,7 @@ The application does not bundle them. Its runtime setup fetches `hubert_base`'s
 `config.json` and `pytorch_model.bin` and `rmvpe.onnx` after the user's consent, from the
 pinned revision above, and the worker builds the HuBERT graph from the checkpoint
 (`FeatureExtractor::from_checkpoint`); `hubert.onnx` is only used by the tests. Sources and
-licences are recorded in `docs/voice-stack/licensing.md`.
+licences are recorded in `docs/internals/licensing.md`.
 
 ## Use
 

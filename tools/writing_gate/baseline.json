@@ -317,7 +317,7 @@
     "ja-unit-space|7ms": 2,
     "ja-unit-space|8ms": 1
   },
-  "docs/voice-stack/core-integration.md": {
+  "docs/internals/core-integration.md": {
     "ja-kana-words|した時": 1,
     "ja-kana-words|の時": 4,
     "ja-kana-words|及び": 1,
@@ -341,7 +341,7 @@
     "ja-long-vowel-er|フォルダ": 2,
     "ja-long-vowel-y|メモリー": 1
   },
-  "docs/voice-stack/licensing.md": {
+  "docs/internals/licensing.md": {
     "ja-kana-words|他の": 2,
     "ja-kana-words|等": 2,
     "ja-long-vowel-er|デコーダ": 1,
@@ -352,7 +352,7 @@
     "ja-long-vowel-y|ディレクトリー": 2,
     "ja-long-vowel-y|メモリー": 3
   },
-  "docs/voice-stack/local-setup-linux.md": {
+  "docs/internals/local-setup-linux.md": {
     "ja-long-vowel-er|フォルダ": 3,
     "ja-okurigana|書込み": 2,
     "ja-roundabout|を実施し": 1
@@ -363,7 +363,7 @@
     "ja-long-vowel-er|フォルダ": 12,
     "ja-long-vowel-y|メモリー": 3
   },
-  "docs/voice-stack/model-downloads.md": {
+  "docs/internals/model-downloads.md": {
     "ja-colon-line-end|：": 1,
     "ja-dash|—": 2,
     "ja-kana-words|他の": 1,
@@ -380,14 +380,14 @@
   "docs/records/pipeline-latency-2026-11-18.md": {
     "ja-unit-space|2Hz": 1
   },
-  "docs/voice-stack/pipeline-latency-tracking.md": {
+  "docs/internals/pipeline-latency-tracking.md": {
     "ja-unit-space|2Hz": 1
   },
-  "docs/voice-stack/platform-constraints.md": {
+  "docs/internals/platform-constraints.md": {
     "ja-kana-words|他の": 1,
     "ja-long-vowel-er|ドライバ": 11
   },
-  "docs/voice-stack/project-rename.md": {
+  "docs/internals/project-rename.md": {
     "ja-kana-words|の時": 1,
     "ja-long-vowel-y|エントリー": 1,
     "ja-roundabout|を行い": 1,
@@ -400,7 +400,7 @@
     "ja-okurigana|割当て": 1,
     "ja-roundabout|を行う": 2
   },
-  "docs/voice-stack/release-candidates.md": {
+  "docs/internals/release-candidates.md": {
     "ja-long-vowel-er|フォルダ": 1
   },
   "docs/records/repository-rename.md": {
@@ -436,12 +436,12 @@
     "ja-unit-space|0 %": 1,
     "ja-unit-space|9 %": 1
   },
-  "docs/voice-stack/troubleshooting.md": {
+  "docs/internals/troubleshooting.md": {
     "ja-kana-words|他の": 1,
     "ja-long-vowel-er|ヘッダ": 1,
     "ja-okurigana|切替": 1
   },
-  "docs/voice-stack/tts-quickstart-ja.md": {
+  "docs/internals/tts-quickstart-ja.md": {
     "ja-kana-words|等": 1,
     "ja-okurigana|取消": 1,
     "ja-okurigana|受付": 2,

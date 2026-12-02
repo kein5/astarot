@@ -67,7 +67,7 @@ Development<br>
 - **モデルの取得**: Irodori-TTS、Qwen3-TTS、RVCの既定モデル、翻訳のモデル（M2M100、NLLB-200）と、speech.cppが扱う音声認識モデル（Qwen3-ASR、ReazonSpeech、Haas-jaなど）を、ライセンスと容量を確認して同意したうえでHugging Faceから取得できます。サイズとSHA-256を検証し、設定への適用は別の操作です。GPUとVRAMに応じて標準・軽量モデルの目安を出しますが、動作を保証するものではありません。
 - **Linux対応**: Waylandでのグローバルショートカット（XDG portal）、PipeWireの仮想マイクとマイク選択、AppImageでの日本語入力（fcitx/Mozc、ibus）に対応しています。VR UI、Waylandネイティブのウィンドウを共有するチャット読み取り、音声タイピングモードの貼り付け（X11/XWaylandのウィンドウ）も使えます。
 
-RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です。[モデル取得の仕様](/docs/voice-stack/model-downloads.md)と、Windowsでは[Windowsで音声機能を使う](/docs/voice-stack/local-setup-windows.md)、Linuxでは[Linuxの手順](/docs/voice-stack/local-setup-linux.md)を参照してください。
+RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です。[モデル取得の仕様](/docs/internals/model-downloads.md)と、Windowsでは[Windowsで音声機能を使う](/docs/internals/local-setup-windows.md)、Linuxでは[Linuxの手順](/docs/internals/local-setup-linux.md)を参照してください。
 
 ## 速度の比較
 
@@ -98,15 +98,15 @@ RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です
 
 ## 使い始めるには
 
-- [TTS設定ガイド](/docs/voice-stack/tts-quickstart-ja.md)
-- [トラブルシューティング](/docs/voice-stack/troubleshooting.md)
+- [TTS設定ガイド](/docs/internals/tts-quickstart-ja.md)
+- [トラブルシューティング](/docs/internals/troubleshooting.md)
 - [アクセシビリティ：聞く・話す・読むことの支援と既知の制限](/ACCESSIBILITY.md#アクセシビリティ日本語)
-- [モデル取得とGPU・VRAMの目安](/docs/voice-stack/model-downloads.md)
+- [モデル取得とGPU・VRAMの目安](/docs/internals/model-downloads.md)
 - [本家VRCTのドキュメント](https://misyaguziya.github.io/VRCT-Docs/)（本家アプリの説明で、ASTAROTの音声機能は含みません）
 
 ## 名称と保存先
 
-0.7.0から、実行ファイル、パッケージ、リリースのファイルもASTAROTの名前になりました。実行ファイルは`astarot`（Windowsでは`astarot.exe`）、debとrpmのパッケージは`astarot`です。リリースのファイルは`ASTAROT.zip`、`ASTAROT_setup.exe`、`ASTAROT-<version>-linux-x64-release.*`で、アプリIDは`io.github.kein5.astarot`です。0.6.xまでは`vrct-vox`、`VRCT-VOX`、`io.github.kein5.vrct-vox`でした。0.7.xのリリースには、古い名前のリリースのファイルも入っています。更新すると、インストールも新しい名前に移ります。Windowsのインストーラーは`vrct-vox.exe`を置き換え、`%LOCALAPPDATA%\VRCT-VOX`のインストールを`%LOCALAPPDATA%\ASTAROT`へ移します。debとrpmでは、`astarot`のパッケージが`vrct-vox`のパッケージを置き換えます。Linuxでは、0.6.0から設定とデータを`astarot`ディレクトリ（`~/.config/astarot`と`~/.local/share/astarot`）に保存します。0.6.0以降の最初の起動で、0.5.xの`vrct-vox`ディレクトリをそこへ移し、古い名前のリンクを残します。詳しくは[名称と識別子](/docs/voice-stack/project-rename.md)を参照してください。
+0.7.0から、実行ファイル、パッケージ、リリースのファイルもASTAROTの名前になりました。実行ファイルは`astarot`（Windowsでは`astarot.exe`）、debとrpmのパッケージは`astarot`です。リリースのファイルは`ASTAROT.zip`、`ASTAROT_setup.exe`、`ASTAROT-<version>-linux-x64-release.*`で、アプリIDは`io.github.kein5.astarot`です。0.6.xまでは`vrct-vox`、`VRCT-VOX`、`io.github.kein5.vrct-vox`でした。0.7.xのリリースには、古い名前のリリースのファイルも入っています。更新すると、インストールも新しい名前に移ります。Windowsのインストーラーは`vrct-vox.exe`を置き換え、`%LOCALAPPDATA%\VRCT-VOX`のインストールを`%LOCALAPPDATA%\ASTAROT`へ移します。debとrpmでは、`astarot`のパッケージが`vrct-vox`のパッケージを置き換えます。Linuxでは、0.6.0から設定とデータを`astarot`ディレクトリ（`~/.config/astarot`と`~/.local/share/astarot`）に保存します。0.6.0以降の最初の起動で、0.5.xの`vrct-vox`ディレクトリをそこへ移し、古い名前のリンクを残します。詳しくは[名称と識別子](/docs/internals/project-rename.md)を参照してください。
 
 ## プライバシーとモデル
 
@@ -118,7 +118,7 @@ ASTAROTはオフにしない限り、2種類の利用状況の通知をASTAROT�
 
 ASTAROTは[MIT License](/LICENSE)で、本家VRCTの著作権表示を残しています。外部エンジンとモデルの重みにはそれぞれのライセンスが適用されます。Seed-VC連携など0.4.xまで同梱していたLGPL・GPLの部品、ソースの入手先、差し替え方法は[NOTICE](/NOTICE.md)にあります。GPLのx264/x265を含むPyAVと、公式VRCT専用ライセンスの`translator_engines`は配布しません。`translator_engines`を配布しないため、Google・Bing・PapagoのWeb翻訳は使えません。
 
-本家VRCTの、みしゃ（misyaguziya）さん（メイン開発）、しいな（Shiina_12siy）さん（UI/UXとローカライズ）、レラ（soumt-r）さん（技術的な助言）、どね（done_vrc）さん（ロゴ）、そして[すべての貢献者](https://github.com/misyaguziya/VRCT/graphs/contributors)に感謝します。ASTAROTは皆さんの成果の上に成り立っています。現在は本家に追従しておらず、リポジトリの所有者が決めない限り本家へ何かを送ることはありません（[方針](/docs/voice-stack/publication-and-upstream.md)）。
+本家VRCTの、みしゃ（misyaguziya）さん（メイン開発）、しいな（Shiina_12siy）さん（UI/UXとローカライズ）、レラ（soumt-r）さん（技術的な助言）、どね（done_vrc）さん（ロゴ）、そして[すべての貢献者](https://github.com/misyaguziya/VRCT/graphs/contributors)に感謝します。ASTAROTは皆さんの成果の上に成り立っています。現在は本家に追従しておらず、リポジトリの所有者が決めない限り本家へ何かを送ることはありません（[方針](/docs/internals/publication-and-upstream.md)）。
 
 VRChatおよび関連する名称はVRChat Inc.の商標または登録商標です。ASTAROTはVRChat Inc.と関係ありません。
 
@@ -129,6 +129,6 @@ VRChatおよび関連する名称はVRChat Inc.の商標または登録商標で
 正式版ごとの変更は[CHANGELOG.md](/CHANGELOG.md)にあります（0.2.0から）。ベータ版と、それより前のリリースは[GitHub Releases](https://github.com/kein5/astarot/releases)にあります。
 
 - [ビルドとCIのガイド](/docs/readme_build.md)
-- [Linuxのビルドパイプライン](/docs/voice-stack/linux-build-pipeline.md)と[AppImage](/docs/voice-stack/appimage.md)
-- [配布候補と下書きの手順](/docs/voice-stack/release-candidates.md)
-- [音声機能のライセンスと配布の範囲](/docs/voice-stack/licensing.md)
+- [Linuxのビルドパイプライン](/docs/internals/linux-build-pipeline.md)と[AppImage](/docs/internals/appimage.md)
+- [配布候補と下書きの手順](/docs/internals/release-candidates.md)
+- [音声機能のライセンスと配布の範囲](/docs/internals/licensing.md)

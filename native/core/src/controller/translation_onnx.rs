@@ -3,7 +3,7 @@
 //! with chat reading; nothing is linked or fetched at build time.
 //!
 //! The settings keep their CTranslate2 names and values ("判断が要ること" 1 in
-//! `docs/voice-stack/core-integration.md`), read like this:
+//! `docs/internals/core-integration.md`), read like this:
 //!
 //! - `CTRANSLATE2_WEIGHT_TYPE` names the model: a built-in name (`m2m100_418M-ct2-int8`, the
 //!   model `m2m100_418M`) or an engine entry the user added to the translation catalog

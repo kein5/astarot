@@ -36,7 +36,7 @@ This guideline gives the people who write and the people who review the same sta
 
 - C-4 (MUST): Put what has not been decided in the template's "7. Open questions", and name where it will be decided. Do not name a place to hand it to that does not exist.
 
-- C-5 (SHOULD): When Context lists the current implementation, keep the list to what the decision needs as a premise. The authoritative inventory of the implementation is `docs/voice-stack/core-integration.md` and the records in `docs/records/`.
+- C-5 (SHOULD): When Context lists the current implementation, keep the list to what the decision needs as a premise. The authoritative inventory of the implementation is `docs/internals/core-integration.md` and the records in `docs/records/`.
 
 ## D. Consistency between ADRs and with the index
 
@@ -122,7 +122,7 @@ ADR は、コードを読んでも分からない判断の理由を残す記録�
 
 - C-4（MUST）: 決めていないことは、テンプレートの「7. Open questions」に置き、どこで決めるかを名指しする。名指しした委譲先が実在しない書き方をしない。
 
-- C-5（SHOULD）: Context に現行実装の一覧を書くときは、決定の前提として要る範囲に絞る。実装の棚卸し自体は `docs/voice-stack/core-integration.md` と `docs/records/` の記録が正本です。
+- C-5（SHOULD）: Context に現行実装の一覧を書くときは、決定の前提として要る範囲に絞る。実装の棚卸し自体は `docs/internals/core-integration.md` と `docs/records/` の記録が正本です。
 
 ## D. ADR 同士と索引の整合
 

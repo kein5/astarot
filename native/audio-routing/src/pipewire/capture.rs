@@ -1,5 +1,5 @@
 //! One explicit microphone, or the monitor of one speaker, through a native PipeWire capture
-//! stream, as 48 kHz mono s16le (decision 11 in `docs/voice-stack/core-integration.md`, and
+//! stream, as 48 kHz mono s16le (decision 11 in `docs/internals/core-integration.md`, and
 //! realtime recognition since decision 2 of #733).
 //!
 //! Python captured it with the `vrct-asr-capture` helper (`PipeWireCapture` of

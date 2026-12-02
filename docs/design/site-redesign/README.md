@@ -297,7 +297,7 @@ The animated model's format follows what the separate work delivers. The formats
 Whatever the format, the following are checked before it is built in (S-10).
 
 - A cap on the transfer size. The amount the hero loads first must not grow
-- The licenses of the model and the runtime are recorded in `NOTICE.md` and `docs/voice-stack/licensing.md`
+- The licenses of the model and the runtime are recorded in `NOTICE.md` and `docs/internals/licensing.md`
 - If the assets were made with generative AI, the site shows what the tool requires (a credit, or a statement that they were made with AI)
 - Where the originals of the assets live. The originals go in `docs/brand/astarot/mascot/`, and the site gets copies of the exported files (S-11). The current face images (`site/public/manual/mascot/`) also move to `site/public/mascot/` in the stage that turns the manual into redirect pages
 
@@ -651,7 +651,7 @@ Rspressの部品を写して直す（`rspress eject`）ことはしません。�
 どの形式でも、組み込む前に次を確かめます（S-10）。
 
 - 転送の量の上限。ヒーローで最初に読む量を増やさないこと
-- モデルとランタイムのライセンスを`NOTICE.md`と`docs/voice-stack/licensing.md`に記録すること
+- モデルとランタイムのライセンスを`NOTICE.md`と`docs/internals/licensing.md`に記録すること
 - 生成AIで作った素材なら、その道具が求める表示（クレジットや、AIで作ったことの表示）をサイトに載せること
 - 素材の正本を置く場所。`docs/brand/astarot/mascot/`に正本を置き、サイトには書き出したものを写します（S-11）。今の表情の画像（`site/public/manual/mascot/`）も、マニュアルを転送のページにする段で`site/public/mascot/`へ移します
 

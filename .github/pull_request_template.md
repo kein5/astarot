@@ -22,7 +22,7 @@
 
 <!-- OSに依存する変更や対応範囲を変える変更のときに書く。なければ「影響なし」と書く。
      影響するOS、確かめた環境（CIか、実機ならOSと版と配布形式）、確かめていない環境、後方互換性への影響。CIの成功は実機の確認ではない。
-     対応範囲が変わる場合は、対応環境の表（site/*/guide/support.md）と docs/voice-stack/platform-verification.md も更新する。 -->
+     対応範囲が変わる場合は、対応環境の表（site/*/guide/support.md）と docs/internals/platform-verification.md も更新する。 -->
 
 ## Checklist / チェックリスト
 

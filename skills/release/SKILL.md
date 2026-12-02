@@ -11,7 +11,7 @@ Versions are published on GitHub Releases. A workflow makes the draft, and the m
 
 - Do not create tags by hand, and do not push them. Do not use `cog bump` either. GitHub creates the tag when the draft is published.
 - Do not delete or move published releases and tags.
-- `docs/voice-stack/release-candidates.md` is authoritative for the overall diagram and the detailed description of each stage.
+- `docs/internals/release-candidates.md` is authoritative for the overall diagram and the detailed description of each stage.
 
 | Kind | Branch | Version | GitHub Releases |
 |---|---|---|---|
@@ -114,7 +114,7 @@ If anything differs, fix it or tell the maintainer.
 
 ## 7. Update the support matrix and the verification records
 
-After publishing a stable release or a hotfix version, update the user-facing support matrix (`site/ja/guide/support.md` and `site/en/guide/support.md`) and the evidence behind it, `docs/voice-stack/platform-verification.md`, to match the published version (#516). The steps are in "Update the support matrix after publishing" in `release-candidates.md`.
+After publishing a stable release or a hotfix version, update the user-facing support matrix (`site/ja/guide/support.md` and `site/en/guide/support.md`) and the evidence behind it, `docs/internals/platform-verification.md`, to match the published version (#516). The steps are in "Update the support matrix after publishing" in `release-candidates.md`.
 
 1. Cut a branch such as `docs/support-matrix-X.Y.Z` from develop.
 2. Add the results of the real-PC checks you noted in step 3 of 4 to the evidence list, and update the version and date at the top of the Japanese and English tables, the rows of package formats and the real-PC columns. Do not mark a cell that has only an earlier version's record as checked on this version.
@@ -159,7 +159,7 @@ When a serious bug is found in a published version, do not delete the published 
 
 - タグは手で作らず、pushもしません。`cog bump`も使いません。タグは下書きを公開したときにGitHubが作ります。
 - 公開したリリースとタグは、消したり動かしたりしません。
-- 全体の図と各段の詳しい説明は`docs/voice-stack/release-candidates.md`が正本です。
+- 全体の図と各段の詳しい説明は`docs/internals/release-candidates.md`が正本です。
 
 | 種類 | ブランチ | 版 | GitHub Releases |
 |---|---|---|---|
@@ -262,7 +262,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 ## 7. 対応環境の表と検証の記録を更新する
 
-正式版とホットフィックスの版を公開したら、利用者向けの対応環境の表（`site/ja/guide/support.md`と`site/en/guide/support.md`）と、その根拠の`docs/voice-stack/platform-verification.md`を、公開した版に合わせて更新します（#516）。手順は`release-candidates.md`の「公開したあとに対応環境の表を更新する」にあります。
+正式版とホットフィックスの版を公開したら、利用者向けの対応環境の表（`site/ja/guide/support.md`と`site/en/guide/support.md`）と、その根拠の`docs/internals/platform-verification.md`を、公開した版に合わせて更新します（#516）。手順は`release-candidates.md`の「公開したあとに対応環境の表を更新する」にあります。
 
 1. developから`docs/support-matrix-X.Y.Z`のようなブランチを切ります。
 2. 4の3で控えた実機の確認の結果を根拠の一覧に足し、日英の表の冒頭の版と日付、配布形式の行、実機の欄を直します。前の版の記録しかない欄を、この版で確かめたことにしません。

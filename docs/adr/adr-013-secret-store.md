@@ -18,11 +18,11 @@ evidence:
 Status: Accepted (2026-11-18). Decides to move the storage of the keys to the OS credential store. The work is done in Issue #575, and the decisions in section 9 and what was implemented were added in section 10.
 Date: 2026-11-18
 Decision owners: The repository maintainers
-Related: Issue #575, Issue #517, PR #384, items 35 and 37 in the list of decisions needed in [Core integration](../voice-stack/core-integration.md), [Data and persistence](../spec/data-and-persistence.md#apiキーの保存先), [Cross-cutting behavior](../spec/cross-cutting.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Names and identifiers](../voice-stack/project-rename.md), `native/core/src/config/secrets.rs`, `NOTICE.md`
+Related: Issue #575, Issue #517, PR #384, items 35 and 37 in the list of decisions needed in [Core integration](../internals/core-integration.md), [Data and persistence](../spec/data-and-persistence.md#apiキーの保存先), [Cross-cutting behavior](../spec/cross-cutting.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Names and identifiers](../internals/project-rename.md), `native/core/src/config/secrets.rs`, `NOTICE.md`
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011), and identifiers such as the storage locations and the app ID remain VRCT-VOX.
 
-> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. `release-candidates.md`, which section 7 names by file name only, is still in `docs/voice-stack/` ([Release candidates](../voice-stack/release-candidates.md)). The body has not been rewritten.
+> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. `release-candidates.md`, which section 7 names by file name only, is now in `docs/internals/` ([Release candidates](../internals/release-candidates.md)). The folder was renamed from `docs/voice-stack/` on 2026-12-02. The body has not been rewritten.
 
 ## 1. Context
 
@@ -57,7 +57,7 @@ Windows encrypts the file with DPAPI, so even if the file leaves the PC, other u
 
 ### 1.3 A decision that had been left open
 
-How to store the keys had not been decided. Item 35 in the list of decisions needed in [Core integration](../voice-stack/core-integration.md) set out 2 options, "keep the current `secrets.json`" and "the OS credential vault". 0.5.0 kept `secrets.json`, which is easier to back out of. This ADR takes over that decision.
+How to store the keys had not been decided. Item 35 in the list of decisions needed in [Core integration](../internals/core-integration.md) set out 2 options, "keep the current `secrets.json`" and "the OS credential vault". 0.5.0 kept `secrets.json`, which is easier to back out of. This ADR takes over that decision.
 
 ## 2. Decision
 
@@ -148,7 +148,7 @@ The keys move from the existing `secrets.json` step by step.
 5. If the app crashes partway, every entry remains in either the old storage or the OS store. The next start continues the same steps.
 6. An unreadable `secrets.json` is not moved by the migration steps. The current `FileStore` handling (moving it to `.unreadable-` the next time a key is written) is reviewed to match the handling of `secrets.json` decided in section 9.
 
-Entry names in the store (the target name on Windows, the attributes in Secret Service) use the internal identifier VRCT-VOX, not the display name ASTAROT. If the identifier changes, provide a migration as the [names and identifiers](../voice-stack/project-rename.md) policy says.
+Entry names in the store (the target name on Windows, the attributes in Secret Service) use the internal identifier VRCT-VOX, not the display name ASTAROT. If the identifier changes, provide a migration as the [names and identifiers](../internals/project-rename.md) policy says.
 
 ### 4.4 What does not change
 
@@ -160,7 +160,7 @@ Entry names in the store (the target name on Windows, the attributes in Secret S
 ## 5. Non-goals
 
 - Protecting the keys from malicious programs running as the same user
-- Moving the WebSocket token (`WEBSOCKET_AUTH_TOKEN`) and the restore token for Linux screen sharing (`OCR_PORTAL_RESTORE_TOKEN`). Whether to move them is decided under "whether to move other secrets as well" in item 35 of [Core integration](../voice-stack/core-integration.md). If they are moved, they follow this ADR's storage and properties
+- Moving the WebSocket token (`WEBSOCKET_AUTH_TOKEN`) and the restore token for Linux screen sharing (`OCR_PORTAL_RESTORE_TOKEN`). Whether to move them is decided under "whether to move other secrets as well" in item 35 of [Core integration](../internals/core-integration.md). If they are moved, they follow this ADR's storage and properties
 - Reconsidering whether the Papago Client ID stays a secret (item 37 of the same document)
 - Supporting the macOS Keychain. The app does not target macOS
 - Storage on the network, or integration with password managers
@@ -300,11 +300,11 @@ When #597 introduced this, an entry whose key could not be stored was not added,
 Status: 採用（2026-11-18）。保管先を OS の資格情報ストアへ移すことを決める。実施は Issue #575 で、9 の判断と実施の内容は 10 に書き足した。
 Date: 2026-11-18
 Decision owners: リポジトリの保守担当者
-Related: Issue #575、Issue #517、PR #384、[中核の統合](../voice-stack/core-integration.md)の「判断が要ること」の 35 と 37、[データと保存](../spec/data-and-persistence.md#apiキーの保存先)、[横断的な振る舞い](../spec/cross-cutting.md)、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md)、[名称と識別子](../voice-stack/project-rename.md)、`native/core/src/config/secrets.rs`、`NOTICE.md`
+Related: Issue #575、Issue #517、PR #384、[中核の統合](../internals/core-integration.md)の「判断が要ること」の 35 と 37、[データと保存](../spec/data-and-persistence.md#apiキーの保存先)、[横断的な振る舞い](../spec/cross-cutting.md)、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md)、[名称と識別子](../internals/project-rename.md)、`native/core/src/config/secrets.rs`、`NOTICE.md`
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）で、保存先やアプリ ID などの識別子は VRCT-VOX のままである。
 
-> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。7 でファイル名だけを書いた `release-candidates.md` は、いまも `docs/voice-stack/` にある（[配布候補](../voice-stack/release-candidates.md)）。本文は書き換えていない。
+> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。7 でファイル名だけを書いた `release-candidates.md` は、いまは `docs/internals/` にある（[配布候補](../internals/release-candidates.md)）。フォルダーの名前は 2026-12-02 に `docs/voice-stack/` から変えた。本文は書き換えていない。
 
 ## 1. Context（背景）
 
@@ -339,7 +339,7 @@ Windows は DPAPI で暗号化しているので、ファイルが外へ出て�
 
 ### 1.3 未決のまま残っていた判断
 
-保管先の方式は、[中核の統合](../voice-stack/core-integration.md)の「判断が要ること」の 35 で「いまの `secrets.json` のまま」と「OS の資格情報の保管庫」の 2 案が並び、決まっていなかった。0.5.0 では後戻りしやすい `secrets.json` を残した。この ADR はその判断を引き取る。
+保管先の方式は、[中核の統合](../internals/core-integration.md)の「判断が要ること」の 35 で「いまの `secrets.json` のまま」と「OS の資格情報の保管庫」の 2 案が並び、決まっていなかった。0.5.0 では後戻りしやすい `secrets.json` を残した。この ADR はその判断を引き取る。
 
 ## 2. Decision（決定）
 
@@ -430,7 +430,7 @@ Windows は DPAPI で暗号化しているので、ファイルが外へ出て�
 5. 途中で落ちても、どの項目も古い保管先か OS のストアのどちらかに残る。次の起動で同じ手順を続ける。
 6. 読めない `secrets.json` は、移行の手順では動かさない。いまの `FileStore` の扱い（次にキーを書くときに `.unreadable-` へ移す）は、9 で決める `secrets.json` の扱いに合わせて見直す。
 
-ストアに置く項目の名前（Windows のターゲット名、Secret Service の属性）は、内部識別子の VRCT-VOX を使う。表示名の ASTAROT は使わない。識別子を変えるときは、[名称と識別子](../voice-stack/project-rename.md)の方針どおり移行を用意する。
+ストアに置く項目の名前（Windows のターゲット名、Secret Service の属性）は、内部識別子の VRCT-VOX を使う。表示名の ASTAROT は使わない。識別子を変えるときは、[名称と識別子](../internals/project-rename.md)の方針どおり移行を用意する。
 
 ### 4.4 変わらないもの
 
@@ -442,7 +442,7 @@ Windows は DPAPI で暗号化しているので、ファイルが外へ出て�
 ## 5. 非目標
 
 - 同じユーザーで動く悪意のあるプログラムからキーを守ること
-- WebSocket のトークン（`WEBSOCKET_AUTH_TOKEN`）と Linux の画面共有の再開トークン（`OCR_PORTAL_RESTORE_TOKEN`）を移すこと。移すかどうかは[中核の統合](../voice-stack/core-integration.md)の 35 の「ほかの秘密の値も移すか」で決める。移すと決めたときは、この ADR の保管先と性質に従う
+- WebSocket のトークン（`WEBSOCKET_AUTH_TOKEN`）と Linux の画面共有の再開トークン（`OCR_PORTAL_RESTORE_TOKEN`）を移すこと。移すかどうかは[中核の統合](../internals/core-integration.md)の 35 の「ほかの秘密の値も移すか」で決める。移すと決めたときは、この ADR の保管先と性質に従う
 - Papago の Client ID を秘密の値として扱い続けるかを決め直すこと（同じ文書の 37）
 - macOS の Keychain に対応すること。アプリは macOS を対象にしていない
 - ネットワーク上の保管先や、パスワードマネージャーとの連携

@@ -403,7 +403,7 @@ def release_notes(section, version, *, repo_url=REPO_URL, checklist=""):
     lines += ["## Highlights", "", "_Write two to four lines on what this release gives users before publishing._", "",
               "## Breaking Changes", "", breaking.strip() or "None.", "",
               "## Upgrade Notes", "", "_Write what users must do when they update, or remove this heading._", "",
-              "## Known Issues", "", "_List the limitations and the checks that were not run (docs/voice-stack/release-candidates.md)._", "",
+              "## Known Issues", "", "_List the limitations and the checks that were not run (docs/internals/release-candidates.md)._", "",
               "## Changes", ""]
     lines += [rest or "No user-facing changes.", ""]
     if counts:

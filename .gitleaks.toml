@@ -9,7 +9,6 @@ useDefault = true
 description = "Measurement results: file hashes and model names, not credentials"
 paths = [
     '''^tools/translation_onnx/results/''',
-    '''^docs/voice-stack/measurements/''',
 ]
 
 [[allowlists]]

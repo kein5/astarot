@@ -11,7 +11,7 @@
 //! lines, which are the main window's.
 //!
 //! The core is the only backend: the packages carry no Python
-//! (`docs/voice-stack/core-integration.md`).
+//! (`docs/internals/core-integration.md`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};

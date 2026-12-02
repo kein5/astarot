@@ -217,7 +217,7 @@ UI names come from `locales/en.yml`. The mapping between UI words and code names
 
 | Use | Avoid | Note |
 |---|---|---|
-| ASTAROT | VRCT-VOX (as the app's name) | The repository is `kein5/astarot`. For executables, the app ID and storage paths, use the [documented identifiers](../voice-stack/project-rename.md). |
+| ASTAROT | VRCT-VOX (as the app's name) | The repository is `kein5/astarot`. For executables, the app ID and storage paths, use the [documented identifiers](../internals/project-rename.md). |
 | Text to speech (TTS) | speech synthesis (user-facing) | UI name. "TTS" after the first mention. |
 | Speech recognition (ASR) | transcription (as the feature's name) | UI name. |
 | Voice changer (RVC) | voice conversion (user-facing) | UI name. Developer documents may say voice conversion. |
@@ -526,7 +526,7 @@ ASTAROTや変更を説明するときに、情報を伝えず褒めるだけの�
 
 | 使う言葉 | 使わない言葉 | 補足 |
 |---|---|---|
-| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリは`kein5/astarot`です。実行ファイル、アプリID、保存先のパスには[記録してある識別子](../voice-stack/project-rename.md)を使います。 |
+| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリは`kein5/astarot`です。実行ファイル、アプリID、保存先のパスには[記録してある識別子](../internals/project-rename.md)を使います。 |
 | Text to speech (TTS) | speech synthesis（利用者向け文書で） | 画面の名前です。2回目からは「TTS」と書きます。 |
 | Speech recognition (ASR) | transcription（機能の名前として） | 画面の名前です。 |
 | Voice changer (RVC) | voice conversion（利用者向け文書で） | 画面の名前です。開発者向け文書ではvoice conversionと書いても構いません。 |
