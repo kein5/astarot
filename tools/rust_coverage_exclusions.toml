@@ -1,0 +1,201 @@
+# Rust lines that no test runs, on purpose, each with the reason. The plan to raise the Rust
+# coverage (2026-12-01) decided to keep such a ledger rather than leave lines out of the
+# measurement: the figures of tools/rust_coverage.py still count these lines. That tool does not
+# read this file yet. Reporting the figures without these lines is planned as a separate change.
+#
+# A line goes here only when a test cannot reach it, or should not try to:
+#
+# - "unreachable": no input reaches the lines.
+# - "guard": only an input that the crate's own callers never pass reaches the lines.
+# - "not-found": an input might reach the lines, but neither the recorded cases nor a random
+#   search found one. The reason says what was searched.
+# - "model": the lines need a downloaded model and ONNX Runtime.
+# - "wrapper": the lines only pass a call on (decision of 2026-12-01: thin wrappers get no test of
+#   their own in Rust).
+#
+# Each entry names the crate folder, the file under it, the function and the lines. Line numbers
+# are those of the commit that added or last changed the entry; when the file changes, the
+# function and the reason still say which lines are meant, and the numbers are brought up to date
+# with the next change to the entry.
+
+# ---- native/ocr-runtime: image processing (cv/) ------------------------------------------------
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/resize.rs"
+function = "generic_linear"
+lines = "84"
+kind = "unreachable"
+reason = "The other side of `sx >= sw_i - 1` inside `sx + 1 >= sw_i`, which already implies it. OpenCV's code makes the same test."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/resize.rs"
+function = "area_fast"
+lines = "205-206, 230-252"
+kind = "unreachable"
+reason = "A destination row past the source, and the tail for a partial block at the right or bottom edge. `resize` calls `area_fast` only when the source is an exact whole multiple of the destination, so neither happens."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/warp.rs"
+function = "bicubic_table"
+lines = "148-149"
+kind = "unreachable"
+reason = "The table is built from constants, and none of its 1,024 entries needs this correction. Every warp builds the whole table."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/warp.rs"
+function = "warp_perspective_cubic_replicate"
+lines = "172"
+kind = "guard"
+reason = "An empty destination. `engine::rotate_crop` never asks for one, because detected boxes are more than 3 px across. OpenCV reads a zero size as the source's size, so there is no result to compare with."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/geometry.rs"
+function = "convex_hull"
+lines = "124"
+kind = "unreachable"
+reason = "It needs both lower halves of the hull to hold one point each, which only identical points give, and those return earlier."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/geometry.rs"
+function = "convex_hull"
+lines = "127-128"
+kind = "not-found"
+reason = "OpenCV's correction when the two halves of a degenerate hull meet at the same point. Neither the 600 recorded cases nor 2,000,000 random sets of 1 to 40 points (collinear sets included) reach it (2026-12-02)."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "clip_line"
+lines = "15"
+kind = "guard"
+reason = "An image with no pixels. The only caller of `fill_poly`, `det::box_score_fast`, passes a mask of at least 1 x 1."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "fill_poly"
+lines = "116"
+kind = "guard"
+reason = "A polygon with no points. `det::box_score_fast` always passes four."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "fill_edge_collection"
+lines = "214"
+kind = "unreachable"
+reason = "The sentinel edge after the sorted edges has the largest `y0`, so the branch before this one is always taken."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "fill_edge_collection"
+lines = "219"
+kind = "not-found"
+reason = "Two active edges in the wrong order on a scanline. Neither the 400 recorded polygons nor 500,000 random polygons of 3 to 8 points, many of them self-intersecting, reach it (2026-12-02)."
+
+# ---- native/ocr-runtime: box offset, detection and recognition -------------------------------
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "polygon_area"
+lines = "21"
+kind = "guard"
+reason = "A single point. `det.rs` always passes the four corners of a box."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "area"
+lines = "61"
+kind = "unreachable"
+reason = "Fewer than three points: `offset_round` returns before it calls `area` for those."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "unit_normal"
+lines = "74"
+kind = "unreachable"
+reason = "Two equal points: `offset_round` removes repeated points, the closing one included, before it computes the normals."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "offset_round"
+lines = "142-144"
+kind = "guard"
+reason = "A concave corner. The pipeline offsets only the rectangles of `minAreaRect`, and Clipper's union of a concave offset is not reproduced (the function handles one convex ring)."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "clean"
+lines = "168"
+kind = "not-found"
+reason = "A ring whose last point rounds onto its first. None of the 1,500 recorded offsets gives one (2026-12-02)."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/det.rs"
+function = "postprocess"
+lines = "173"
+kind = "unreachable"
+reason = "An offset with no points. The offset of a box at least 3 px across always has points."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/detection.rs"
+function = "otsu"
+lines = "241"
+kind = "unreachable"
+reason = "No values: `looks_like_chatbox` returns before it calls `otsu` without pixels."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/detection.rs"
+function = "mean_f32"
+lines = "309"
+kind = "unreachable"
+reason = "No values: `looks_like_chatbox` checks that both the bright and the dark pixels are there first."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/image.rs"
+function = "BgrImage::read_png"
+lines = "99"
+kind = "unreachable"
+reason = "The decoder's EXPAND turns a palette into RGB before the colour type is read."
+
+# ---- native/ocr-runtime: the chatbox detector ---------------------------------------------------
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/chatbox.rs"
+function = "ChatboxDetector::load_model, ChatboxDetector::detect"
+lines = "116-131, 162-192"
+kind = "model"
+reason = "Loading and running the chatbox detector's graph. The model is a download and is not in the repository; the local reference's conformance test runs these lines."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/chatbox.rs"
+function = "build_chatbox_detector"
+lines = "204-209"
+kind = "model"
+reason = "A download that matches the catalog's size and SHA-256, which only the real model file has."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/chatbox.rs"
+function = "is_detector_installed"
+lines = "197-199"
+kind = "wrapper"
+reason = "Passes the detector's catalog id to `models::is_installed`, which tests/models.rs tests."
