@@ -942,6 +942,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
     }
 
+    /// A file under the name that cannot be read may be anyone's: it is not replaced.
+    #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = applications();
+        let file = directory.path().join("io.github.kein5.astarot.desktop");
+        let theirs = "[Desktop Entry]\nType=Application\nName=ASTAROT\nExec=astarot %U\n";
+        std::fs::write(&file, theirs).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root reads it anyway, and then finds it is not this app's.
+        let readable = std::fs::read_to_string(&file).is_ok();
+        let written = write_desktop_file(directory.path(), "/opt/astarot/astarot");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+        assert_eq!(written, if readable { Ok(()) } else { Err("portal_desktop_file_failed".to_owned()) });
+    }
+
     #[test]
     fn a_file_that_cannot_be_written_leaves_the_one_there() {
         let directory = applications();

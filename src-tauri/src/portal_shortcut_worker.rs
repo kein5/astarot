@@ -445,6 +445,47 @@ mod tests {
         assert_eq!(state.opens.load(Ordering::Relaxed), 1);
     }
 
+    /// A newer bind that comes while the keys in force before are bound again decides what is
+    /// bound: the restore it overtook reports nothing, so the main window is not told that no key
+    /// works.
+    #[test]
+    fn a_restore_overtaken_by_a_newer_bind_reports_nothing() {
+        let jobs = Mailbox::default();
+        let state = Arc::new(FakeState::default());
+        let mut worker = Worker::default();
+        let first = jobs.submit(1, Duration::from_secs(60));
+        worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready)));
+        assert_eq!(first.receive(), Ok(1));
+        // The change is refused, and the newer bind arrives while the first set is bound again.
+        state.refused.store(2, Ordering::Relaxed);
+        let changed = jobs.submit(2, Duration::from_secs(60));
+        let processed = worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Supersede)));
+        assert_eq!(processed, Processed::Failed(Restore::NotNeeded));
+        assert_eq!(changed.receive(), Err("portal_cancelled".into()));
+        assert!(worker.bound.is_none());
+    }
+
+    /// A connection lost while the desktop bound the keys keeps nothing: the bind fails, and the
+    /// next one connects again.
+    #[test]
+    fn a_connection_lost_during_the_bind_keeps_nothing() {
+        struct LostPortal;
+        impl Backend for LostPortal {
+            type Binding = u32;
+            type Assigned = u32;
+            fn alive(&self) -> bool { false }
+            fn bind(&mut self, binding: &u32, _: &Operation) -> Result<u32, String> { Ok(*binding) }
+            fn close(&mut self) {}
+        }
+        let jobs = Mailbox::default();
+        let mut worker = Worker::default();
+        let ticket = jobs.submit(1, Duration::from_secs(60));
+        assert_eq!(worker.process(jobs.next(), |_| Ok(LostPortal)), Processed::Failed(Restore::NotNeeded));
+        assert_eq!(ticket.receive(), Err("portal_unavailable".into()));
+        assert!(worker.bound.is_none());
+        assert!(worker.portal.is_none());
+    }
+
     #[test]
     fn dropping_caller_cancels_its_operation() {
         let jobs = Mailbox::<u32, u32>::default();
@@ -459,8 +500,10 @@ mod tests {
         let jobs = Mailbox::<u32, u32>::default();
         let state = Arc::new(FakeState::default());
         let mut worker = Worker::default();
+        let mut waits = Vec::new();
         for _ in 0..6 {
             let ticket = jobs.submit(1, Duration::from_secs(1));
+            waits.push(worker.backoff);
             worker.process(jobs.next(), |_| {
                 state.opens.fetch_add(1, Ordering::Relaxed);
                 Err::<FakePortal, _>("portal_unavailable".into())
@@ -475,6 +518,9 @@ mod tests {
             worker.retry.as_mut().unwrap().0 = Instant::now();
         }
         assert_eq!(state.opens.load(Ordering::Relaxed), 6);
+        // The wait each failure sets before the next connection: 0.25 s, then twice the last, up to 2 s.
+        let ms = Duration::from_millis;
+        assert_eq!(waits, [ms(250), ms(500), ms(1000), ms(2000), ms(2000), ms(2000)]);
         let retry = jobs.submit(1, Duration::from_secs(1));
         worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready)));
         assert_eq!(retry.receive(), Ok(1));

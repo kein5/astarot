@@ -910,6 +910,21 @@ mod tests {
         assert_eq!(names(dir.path()), ["ASTAROT.AppImage"]);
     }
 
+    /// A new file left under the first staged name (a replacement that stopped part way in an
+    /// earlier run with the same process id) neither stops the replacement nor is overwritten:
+    /// the next name is taken, and the start after removes what was left.
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_name_already_taken_gives_way_to_the_next() {
+        let (dir, path) = appimage(b"\x7fELF old");
+        let left = dir.path().join(format!(".ASTAROT.AppImage.update-{}-0", std::process::id()));
+        std::fs::write(&left, b"\x7fELF half").unwrap();
+        replace_appimage(&path, b"\x7fELF new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"\x7fELF new");
+        assert_eq!(std::fs::read(&left).unwrap(), b"\x7fELF half");
+        assert_eq!(names(dir.path()).len(), 2, "{:?}", names(dir.path()));
+    }
+
     /// The folder is flushed after the rename only when it can be opened. One the user may write
     /// to but not read (`-wx`) cannot be, and the AppImage is replaced all the same.
     #[cfg(unix)]
