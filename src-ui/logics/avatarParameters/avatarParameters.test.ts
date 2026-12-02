@@ -56,6 +56,9 @@ test("a name the core would refuse is said before it is sent", () => {
 test("a toggle's request names a switch and its value, or a language by its tag", () => {
     assert.deepEqual(avatarControlOf({ action: "toggle_tts", on: false }), { action: "toggle_tts", on: false });
     assert.deepEqual(avatarControlOf({ action: "your_language", language: "ja-JP" }), { action: "your_language", language: "ja-JP" });
+    // The avatar changed: the core says it on the same route, with nothing else.
+    assert.deepEqual(avatarControlOf({ action: "avatar_changed" }), { action: "avatar_changed" });
+    assert.deepEqual(avatarControlOf({ action: "avatar_changed", on: true }), { action: "avatar_changed" }, "other fields are not kept");
     for (const odd of [null, "toggle_tts", {}, { action: "quit" }, { action: "toggle_tts" }, { action: "toggle_tts", on: 1 },
         { action: "target_language" }, { action: "target_language", language: "" }]) {
         assert.equal(avatarControlOf(odd), null, JSON.stringify(odd));
@@ -70,6 +73,7 @@ const recorder = () => {
     const actions: AvatarControlActions = {
         setTranslation: on => done.push(["translation", on]), setTts: on => done.push(["tts", on]), setCaptions: on => done.push(["captions", on]),
         setYourLanguage: language => done.push(["yours", language]), setTargetLanguage: language => done.push(["theirs", language]),
+        dropWaiting: () => done.push("drop"),
     };
     return { done, actions };
 };
@@ -84,8 +88,9 @@ test("a toggle sets the switch to its value or picks the language it asks for, a
     assert.equal(runAvatarControl({ action: "target_language", language: "xx-YY" }, actions), false, "a language no choice has");
     assert.equal(runAvatarControl({ action: "unknown" }, actions), false);
     assert.equal(runAvatarControl({ action: "toggle_tts", on: true }, { ...actions, setTts: null }), false, "before the main page has its switch");
+    assert.equal(runAvatarControl({ action: "avatar_changed" }, { ...actions, setTts: null }), true, "the avatar changed: what waits is dropped");
     assert.deepEqual(done, [["translation", true], ["tts", false], ["captions", true], ["yours", { language: "Japanese", country: "Japan" }],
-        ["theirs", { language: "English", country: "United States" }]]);
+        ["theirs", { language: "English", country: "United States" }], "drop"]);
 });
 
 test("a switch is pressed only when it is not already at the toggle's value and not changing", () => {
@@ -121,6 +126,21 @@ test("a toggle's value that comes while its switch changes is applied once the s
     // A switch already at the value that waited is not pressed.
     follow({ state: "pending", data: true }, press)(true);
     settle({ state: "ok", data: true }, press);
+    assert.deepEqual(pressed, ["pressed"]);
+});
+
+// The toggles stopped working, or the avatar changed: the value that waited is not applied, and a
+// value that comes after works as before.
+test("a toggle's value that waits is not applied once it is forgotten", () => {
+    const pressed: string[] = [];
+    const press = () => pressed.push("pressed");
+    const { follow, settle, forget } = createToggleFollower();
+    follow({ state: "pending", data: false }, press)(true);
+    forget();
+    settle({ state: "ok", data: false }, press);
+    assert.deepEqual(pressed, []);
+    follow({ state: "pending", data: false }, press)(true);
+    settle({ state: "ok", data: false }, press);
     assert.deepEqual(pressed, ["pressed"]);
 });
 

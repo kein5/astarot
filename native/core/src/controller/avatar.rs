@@ -14,7 +14,9 @@
 //!   it turns on, picks the language of the user or of the other person (the name's prefix, `/`
 //!   and a BCP-47 tag). The main window does it (`/run/avatar_parameter_control`), through the
 //!   same code as its own switch or language choice, so its checks and notices apply. An avatar
-//!   that loads with a toggle on sets that switch, as a toggle does.
+//!   that loads with a toggle on sets that switch, as a toggle does. An avatar change is told on
+//!   the same route ([`avatar_change_notice`]), and the main window drops the old avatar's
+//!   values that wait for their switches.
 //!
 //! What is sent: a value only when it changes, and every value again after an avatar change, as
 //! VRChat sets a new avatar's parameters to their defaults, and after the OSC destination changes,
@@ -161,6 +163,13 @@ impl Control {
     }
 }
 
+/// What the main window is told when the avatar changes, on the toggles' route: it drops every
+/// toggle's value that waits for its switch, as the new avatar may have no such toggle. Nothing is
+/// told while the controls do not work, as nothing waits there then.
+pub fn avatar_change_notice(settings: &LinkSettings) -> Option<Value> {
+    (settings.enabled && settings.controls).then(|| json!({ "action": "avatar_changed" }))
+}
+
 /// A BCP-47 tag as a language toggle carries it: letters, digits and `-`, at most 35 characters.
 fn valid_tag(tag: &str) -> bool {
     !tag.is_empty() && tag.len() <= 35 && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
@@ -257,12 +266,18 @@ impl Core {
     /// VRChat sent an avatar parameter, or changed the avatar (OSC's receive thread).
     fn avatar_heard(&self, address: &str, args: &[OscArg]) {
         if address == AVATAR_CHANGE {
-            let mut state = self.avatar.state();
-            // The new avatar starts at its defaults: everything is sent again, and each of its
-            // toggles sets its switch as it loads.
-            state.sent.clear();
-            state.heard.clear();
-            state.avatars += 1;
+            {
+                let mut state = self.avatar.state();
+                // The new avatar starts at its defaults: everything is sent again, and each of its
+                // toggles sets its switch as it loads.
+                state.sent.clear();
+                state.heard.clear();
+                state.avatars += 1;
+            }
+            // Told before the new avatar's toggles, which come after on this thread.
+            if let Some(notice) = avatar_change_notice(&self.avatar_settings()) {
+                self.notify("avatar_parameter_control", notice);
+            }
             return;
         }
         let Some(name) = address.strip_prefix(AVATAR_PARAMETERS) else { return };
@@ -491,6 +506,13 @@ mod tests {
         assert_eq!(Control::YourLanguage("ja-JP".into()).request(true), Some(json!({ "action": "your_language", "language": "ja-JP" })));
         assert_eq!(Control::TargetLanguage("en-US".into()).request(true), Some(json!({ "action": "target_language", "language": "en-US" })));
         assert_eq!(Control::TargetLanguage("en-US".into()).request(false), None, "a language is not unchosen");
+    }
+
+    #[test]
+    fn an_avatar_change_is_told_only_while_the_controls_work() {
+        assert_eq!(avatar_change_notice(&on()), Some(json!({ "action": "avatar_changed" })));
+        assert_eq!(avatar_change_notice(&with(json!({ "controls": false }))), None, "the controls off");
+        assert_eq!(avatar_change_notice(&LinkSettings::read(&json!({}), &json!({}))), None, "the link off");
     }
 
     #[test]

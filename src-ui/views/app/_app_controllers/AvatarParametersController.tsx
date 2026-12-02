@@ -41,7 +41,9 @@ type Followers = Readonly<Record<"translation" | "tts" | "captions", ToggleFollo
 // switch, the text to speech switch or the single-line captions to the toggle's value, or chooses
 // the language of the user or of the other person in the preset in use. The core hears the toggle
 // and says which (/run/avatar_parameter_control); only this window acts on it, with the state of
-// the moment it arrives. A switch still changing then gets the toggle's last value once it settles.
+// the moment it arrives. A switch still changing then gets the toggle's last value once it settles,
+// unless the avatar changed meanwhile: the core says so on the same route, before the new avatar's
+// toggles, and every value that waits is dropped.
 export const AvatarParametersController = () => {
     const { switches } = useMainFunction();
     const { currentIsEnabledOverlaySmallLog, toggleIsEnabledOverlaySmallLog } = useVr();
@@ -60,6 +62,7 @@ export const AvatarParametersController = () => {
             toggleIsEnabledOverlaySmallLog)(on),
         setYourLanguage: language => setSelectedYourLanguages(language),
         setTargetLanguage: language => setSelectedTargetLanguages({ ...language, target_key: "1" }),
+        dropWaiting: () => { for (const follower of [translation, tts, captions]) follower.forget(); },
     };
     const latest = useRef(actions);
     latest.current = actions;
