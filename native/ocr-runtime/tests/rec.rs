@@ -80,12 +80,67 @@ fn a_class_past_the_character_list_adds_no_character_but_counts_for_the_score() 
     assert_eq!(score, 0.7);
 }
 
-/// One line, as the recogniser gives it. Lines with brackets are left out: RapidOCR's
-/// `bidi.algorithm.get_display` also mirrors them, which this runtime does not.
 #[test]
 fn right_to_left_lines_are_reordered_for_display_like_python_bidi() {
     assert_eq!(bidi_display("\u{633}\u{644}\u{627}\u{645}"), "\u{645}\u{627}\u{644}\u{633}");
     // Numbers and Latin words keep their own order inside the reversed line.
     assert_eq!(bidi_display("\u{633}\u{644}\u{627}\u{645} 123 abc"), "abc 123 \u{645}\u{627}\u{644}\u{633}");
     assert_eq!(bidi_display("abc"), "abc");
+    assert_eq!(bidi_display(""), "");
+}
+
+/// The cases where the current rules (the `unicode-bidi` crate's reordering, used before)
+/// gave other lines than RapidOCR.
+#[test]
+fn brackets_right_to_left_are_mirrored_and_not_paired_like_python_bidi() {
+    // Reversed, a bracket would face the wrong way: it is replaced by its mirror image.
+    assert_eq!(bidi_display("(\u{633}\u{644}\u{627}\u{645})"), "(\u{645}\u{627}\u{644}\u{633})");
+    assert_eq!(bidi_display("\u{633}\u{644}\u{627}\u{645} (1)"), "(1) \u{645}\u{627}\u{644}\u{633}");
+    assert_eq!(bidi_display("\u{628}\u{62a} \u{ab}\u{627}\u{628}\u{bb}"), "\u{ab}\u{628}\u{627}\u{bb} \u{62a}\u{628}");
+    assert_eq!(bidi_display("\u{628} \u{2264} \u{62a}"), "\u{62a} \u{2265} \u{628}");
+    // `∠` has a mirror image only from Unicode 11; python-bidi's table is older.
+    assert_eq!(bidi_display("\u{628} \u{2220} \u{62a}"), "\u{62a} \u{2220} \u{628}");
+    // Each bracket takes the direction of its own neighbours, as before Unicode 6.3: the
+    // closing one between Arabic letters and a number goes right to left and is mirrored.
+    // The current rules keep a pair together: "ab [تب] 12".
+    assert_eq!(bidi_display("ab [\u{628}\u{62a}] 12"), "ab [12 [\u{62a}\u{628}");
+}
+
+#[test]
+fn numbers_keep_their_separators_and_signs_and_marks_follow_their_letter_like_python_bidi() {
+    // A separator between two numbers, and a sign next to one, is part of the number.
+    assert_eq!(bidi_display("1+2 \u{628}"), "\u{628} 1+2");
+    assert_eq!(bidi_display("1,5 \u{628}"), "\u{628} 1,5");
+    assert_eq!(bidi_display("\u{661},\u{662} \u{628}"), "\u{628} \u{661},\u{662}");
+    assert_eq!(bidi_display("5% \u{628}"), "\u{628} 5%");
+    assert_eq!(bidi_display("$5 \u{628}"), "\u{628} $5");
+    assert_eq!(bidi_display("5%% \u{628}"), "\u{628} 5%%");
+    assert_eq!(bidi_display("%%5 \u{628}"), "\u{628} %%5");
+    // With a number on one side only, they are not.
+    assert_eq!(bidi_display("5 +6 \u{628}"), "\u{628} 6+ 5");
+    assert_eq!(bidi_display("5+ 6 \u{628}"), "\u{628} 6 +5");
+    assert_eq!(bidi_display("5 ,6 \u{628}"), "\u{628} 6, 5");
+    assert_eq!(bidi_display("5, 6 \u{628}"), "\u{628} 6 ,5");
+    assert_eq!(bidi_display("5 % \u{628}"), "\u{628} % 5");
+    // At the end of a line, too; after an Arabic letter the number is an Arabic one, which
+    // takes no sign.
+    assert_eq!(bidi_display("abc 5%"), "abc 5%");
+    assert_eq!(bidi_display("\u{628} 5%"), "%5 \u{628}");
+    // After an Arabic letter, 1 and 2 count as Arabic numbers, which a plus sign does not join.
+    assert_eq!(bidi_display("\u{628} 1+2"), "2+1 \u{628}");
+    // After Latin letters a number is read with them, the space between included.
+    assert_eq!(bidi_display("\u{628} abc 12"), "abc 12 \u{628}");
+    // A mark takes the direction of the letter before it and is reversed with the line.
+    assert_eq!(bidi_display("\u{628}\u{64e}\u{62a}"), "\u{62a}\u{64e}\u{628}");
+}
+
+/// No recognised line has a line break or a tab; python-bidi gives the same for these.
+#[test]
+fn separators_and_the_space_before_them_keep_the_line_s_direction() {
+    // A line break ends a line and stays in place.
+    assert_eq!(bidi_display("\u{627}\u{628}\n\u{62a}\u{62b}"), "\u{628}\u{627}\n\u{62b}\u{62a}");
+    // A tab and the space before it go back to the line's left-to-right direction, so they
+    // are not reversed with the Arabic letters on both sides.
+    assert_eq!(bidi_display("a \u{628} \t\u{62a}"), "a \u{628} \t\u{62a}");
+    assert_eq!(bidi_display("a \u{628}\t \u{62a} b"), "a \u{628}\t\u{62a}  b");
 }
