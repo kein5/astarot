@@ -58,7 +58,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - Follow the [jp-writing skill](../jp-writing/SKILL.md) for Japanese and `docs/writing/english-guideline.md` for English. Documents for users (the user guide, UI text, release notes) also follow each guideline's rules for user-facing text.
 - Write facts after checking them against the code. Quote UI text as `locales` has it, and write a settings location in the form "Settings" → "page" → "item".
-- `docs/voice-stack/` holds dated verification records and proposals. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
+- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/voice-stack/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
 - Do not rewrite the body of an old ADR. Show what changed in the front matter, in a note or in a later ADR (the adr skill).
 - When a dated record linked to a file you delete, replace the link with a GitHub link pinned to the commit before the deletion.
 - Do not write people's names, who was in charge or the environment used for the work in a published document.
@@ -147,7 +147,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - 日本語は[jp-writingスキル](../jp-writing/SKILL.md)、英語は`docs/writing/english-guideline.md`に従います。利用者向けの文書（マニュアル、画面の文言、リリースノート）は、それぞれの「利用者向け」の決まりにも従います。
 - 事実はコードと照らして書きます。画面の文言は`locales`のまま引き、設定の場所は「設定」→「ページ」→「項目」の形にします。
-- `docs/voice-stack/`には日付付きの検証の記録や提案が残っています。「未公開」「次工程」「今回」などは書いた時点の状態です。記録の本文は書き換えず、今の状態は別の文書か注記で示します。
+- `docs/records/`には日付付きの検証の記録が、`docs/design/`には提案が残っています。`docs/voice-stack/`の文書にも、日付付きの節が多くあります。「未公開」「次工程」「今回」などは書いた時点の状態です。記録の本文は書き換えず、今の状態は別の文書か注記で示します。
 - 古いADRの本文は書き換えません。変わったことはfront matter、注記、後続のADRで示します（adrスキル）。
 - 消したファイルに、日付付きの記録からリンクしていたときは、消す前のコミットに固定したGitHubのリンクに置き換えます。
 - 公開する文書に、人の名前、担当、作業に使った環境を書きません。

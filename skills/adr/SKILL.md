@@ -29,7 +29,7 @@ A decision not to do something is also an ADR (ADR-009 decides not to bundle a v
 | The product's purpose and the features it must keep | `PRODUCT.md` |
 | Work steps | A skill (`skills/`) |
 | Rules that all work follows | `AGENTS.md` |
-| Records of research and verification, implementation plans | Issues, pull requests, the records in `docs/voice-stack/` |
+| Records of research and verification, implementation plans | Issues, pull requests, the records in `docs/records/` |
 
 When a decision made in the conversation meets the conditions, say that you will write it as an ADR, then write it. Put a decision made before the implementation in a pull request with only the ADR, and a decision made together with the implementation in the same pull request as the implementation.
 
@@ -53,7 +53,7 @@ When a decision made in the conversation meets the conditions, say that you will
 ## 3. Keep one decision per file, and keep it short
 
 - Write only one decision in a file. If there are two or more decisions, split them into separate ADRs.
-- Write only what the code does not tell. Do not write lists of files, implementation steps, how pull requests are split, copies of APIs or the course of research. Put those in issues, pull requests, `docs/spec/` and `docs/voice-stack/`, and link to them from the ADR.
+- Write only what the code does not tell. Do not write lists of files, implementation steps, how pull requests are split, copies of APIs or the course of research. Put those in issues, pull requests, `docs/spec/` and `docs/records/`, and link to them from the ADR.
 - Under the alternatives considered, list only the options that were actually compared. Do not list an option that was only named in a conversation. For why an option was not taken, give reasons that still hold.
 - Write the premises at the time of writing (version, OS, backend layout) in the body. This lets later readers tell which period the decision belongs to.
 - Give measured values with the conditions of the measurement (model, OS, kind of GPU, date).
@@ -129,7 +129,7 @@ ADRは公開物です。人の名前、担当者、開発環境の情報を書�
 | 製品の目的と守る機能 | `PRODUCT.md` |
 | 作業の手順 | スキル（`skills/`） |
 | すべての作業が守る決まり | `AGENTS.md` |
-| 調査や検証の記録、実装の計画 | Issue、PR、`docs/voice-stack/`の記録 |
+| 調査や検証の記録、実装の計画 | Issue、PR、`docs/records/`の記録 |
 
 会話の中で決まった判断が条件に当たるときは、ADRに書くことを伝えてから書きます。実装より前に決まった判断はADRだけのPRにし、実装と一緒に決まった判断は実装と同じPRに入れます。
 
@@ -153,7 +153,7 @@ ADRは公開物です。人の名前、担当者、開発環境の情報を書�
 ## 3. 1件1ファイルで短く保つ
 
 - 1つのファイルには判断を1つだけ書きます。判断が2つ以上あるなら、ADRを分けます。
-- 書くのはコードから分からないことだけです。ファイルの一覧、実装の手順、PRの分け方、APIの写し、調査の経過は書きません。それらはIssue、PR、`docs/spec/`、`docs/voice-stack/`に置き、ADRからリンクします。
+- 書くのはコードから分からないことだけです。ファイルの一覧、実装の手順、PRの分け方、APIの写し、調査の経過は書きません。それらはIssue、PR、`docs/spec/`、`docs/records/`に置き、ADRからリンクします。
 - 検討した案には実際に比べた案だけを書きます。会話で名前が出ただけの案は書きません。採らなかった理由にはいまも変わらない理由を書きます。
 - 書いた時点の前提（版、OS、バックエンドの構成）を本文に書きます。後から読む人がどの時期の判断かを判別できるようにするためです。
 - 計測した値には計測の条件（モデル、OS、GPUの種類、日付）を添えます。
