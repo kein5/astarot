@@ -262,7 +262,8 @@ class RustCoverageLedgerCommandTests(unittest.TestCase):
 
     def call(self, *args, environment=None):
         output = io.StringIO()
-        with contextlib.redirect_stdout(output), patch.dict(os.environ, environment or self.environment, clear=True):
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()), \
+                patch.dict(os.environ, environment or self.environment, clear=True):
             code = subject.main([*args, "--ledger", str(self.ledger)])
         return code, output.getvalue()
 

@@ -142,7 +142,8 @@ class LedgerFormTests(Tree):
         outside = self.root.parent / f"{self.root.name}-outside.rs"
         outside.write_text("fn free() {}\n" * 30, encoding="utf-8")
         self.addCleanup(outside.unlink)
-        self.write(entry_text(crate="..", file=outside.name), entry_text(file=str(outside)))
+        # as_posix: a Windows path's backslashes would be escapes in a TOML string (C:/... is absolute too).
+        self.write(entry_text(crate="..", file=outside.name), entry_text(file=outside.as_posix()))
         self.assertEqual([message for _, message in self.problems()], [
             "entry 1: `crate` must be a relative path inside the repository",
             "entry 1: `fingerprint` is missing",
