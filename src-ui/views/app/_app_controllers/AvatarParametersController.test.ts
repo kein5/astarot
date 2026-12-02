@@ -199,3 +199,27 @@ test("text to speech settling before the window draws the toggles off applies no
     for (const listener of listeners) listener();
     assert.deepEqual(done, []);
 });
+
+// The avatar changed while switches were changing: the core says so before the new avatar's
+// toggles, and what the old avatar's toggles asked is not applied when the switches settle, as the
+// new avatar may have no such toggle. A toggle of the new avatar that comes while its switch still
+// changes waits as before.
+test("a value that waits is dropped when the avatar changes", async context => {
+    const { runtime, done, tts, switches, stored, listeners, draw, run } = await controller();
+    context.onTestFinished(() => runtime.unmount());
+    switches.translation = { state: "pending", data: false };
+    stored.captions = { state: "pending", data: true };
+    tts.pending = true;
+    draw();
+    run({ action: "toggle_translation", on: true });
+    run({ action: "toggle_tts", on: true });
+    run({ action: "toggle_captions", on: false });
+    assert.equal(run({ action: "avatar_changed" }), true);
+    run({ action: "toggle_translation", on: true });
+    switches.translation = { state: "ok", data: false };
+    switches.captions = stored.captions = { state: "ok", data: true };
+    tts.pending = false;
+    draw();
+    for (const listener of listeners) listener();
+    assert.deepEqual(done, ["translation"], "only the new avatar's toggle");
+});
