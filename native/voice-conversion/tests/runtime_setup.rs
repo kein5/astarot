@@ -450,13 +450,16 @@ fn a_step_that_fails_while_it_is_cancelled_ends_as_cancelled() {
     let dir = tempfile::tempdir().unwrap();
     let served = Served::new();
     let runtime = small(&served, "rvc", "cpu");
-    let refused: Arc<dyn Transport> = Arc::new(|_: &str| -> Result<Box<dyn astarot_ops::downloads::transport::Body>, astarot_ops::downloads::Error> {
+    let opening = Arc::new(AtomicBool::new(false));
+    let seen = opening.clone();
+    let refused: Arc<dyn Transport> = Arc::new(move |_: &str| -> Result<Box<dyn astarot_ops::downloads::transport::Body>, astarot_ops::downloads::Error> {
+        seen.store(true, Ordering::SeqCst);
         std::thread::sleep(Duration::from_millis(500));
         Err(astarot_ops::downloads::Error::Other("refused".into()))
     });
     let setup = RuntimeSetup::new(SetupOptions { transport: refused, ..options(dir.path(), &served, &runtime) });
     let job_id = setup.start(&request(&runtime)).unwrap()["jobs"]["rvc"]["job_id"].as_str().unwrap().to_owned();
-    eventually("the libraries' step", || setup.state()["jobs"]["rvc"]["phase"] == "libraries");
+    eventually("the connection opening", || opening.load(Ordering::SeqCst));
     setup.cancel("rvc", &job_id).unwrap();
     let job = finished(&setup, "rvc");
     assert_eq!((job["phase"].as_str(), job["error_code"].clone()), (Some("cancelled"), Value::Null));
