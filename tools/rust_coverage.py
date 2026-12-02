@@ -156,7 +156,7 @@ def report(manifest: Path, path: Path, full: bool) -> dict | str:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))["data"][0]
         data["totals"]["lines"]
-    except (ValueError, KeyError, IndexError, TypeError):
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
         return "not measured (unreadable report)"
     return data
 
@@ -340,9 +340,12 @@ def annotate(level: str, path: Path, line: int, message: str) -> None:
     it on the run and on the pull request."""
     where = ledger.relative(path)
     plain = ledger.escape_controls(message)
-    print(f"{where}:{line}: {level}: {plain}" if line else f"{where}: {level}: {plain}")
+    shown = ledger.escape_controls(where)
+    print(f"{shown}:{line}: {level}: {plain}" if line else f"{shown}: {level}: {plain}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::{level} file={where}{f',line={line}' if line else ''}::{plain.replace('%', '%25')}")
+        # A property's value escapes `:` and `,` too, which would otherwise end it.
+        prop = shown.replace("%", "%25").replace(":", "%3A").replace(",", "%2C")
+        print(f"::{level} file={prop}{f',line={line}' if line else ''}::{plain.replace('%', '%25')}")
 
 
 def check_ledger(path: Path) -> int:

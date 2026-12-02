@@ -320,6 +320,24 @@ class RustCoverageLedgerCommandTests(unittest.TestCase):
             subject.annotate("warning", self.ledger, 3, "one\n::error::two")
         self.assertEqual(output.getvalue().splitlines(), [f"{self.ledger}:3: warning: one\\x0a::error::two"])
 
+    def test_the_ledgers_path_is_escaped_in_the_annotation(self):
+        # The name as a linked ledger could give it; no file is made (Windows refuses such names).
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.dict(os.environ, {**self.environment, "GITHUB_ACTIONS": "true"}, clear=True), \
+                patch.object(ledger, "relative", return_value="tools/a,b:c\n::error::d.toml"):
+            subject.annotate("warning", self.ledger, 3, "stale")
+        self.assertEqual(output.getvalue().splitlines(), [
+            "tools/a,b:c\\x0a::error::d.toml:3: warning: stale",
+            "::warning file=tools/a%2Cb%3Ac\\x0a%3A%3Aerror%3A%3Ad.toml,line=3::stale",
+        ])
+
+    def test_an_unreadable_report_file_is_not_measured(self):
+        folder = Path(self.ledger.parent)
+        with patch.object(subject, "cargo", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+            (folder / "report.json").touch()
+            self.assertEqual(subject.report(folder / "Cargo.toml", folder / "report.json", full=True), "not measured (unreadable report)")
+
     def test_the_measurement_goes_on_without_a_ledger(self):
         out = Path(self.ledger.parent) / "raw.json"
         with patch.object(subject, "measure", return_value=measured((9, 10), (1, 1), (1, 1))) as measure:
