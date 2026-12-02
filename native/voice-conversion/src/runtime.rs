@@ -2353,7 +2353,10 @@ mod tests {
         let root = fs::write(folder.join("probe"), "").is_ok();
         let removed = remove_earlier_rvc(&folder);
         mode(&folder, 0o755);
-        mode(&folder.join("engine"), 0o755);
+        // Root removes the read-only folder too.
+        if folder.join("engine").is_dir() {
+            mode(&folder.join("engine"), 0o755);
+        }
         assert_eq!(removed, if root { vec!["engine", "engine.zip"] } else { Vec::new() });
         assert_eq!((folder.join("engine/code.py").is_file(), folder.join("engine.zip").is_file()), (!root, !root));
     }
