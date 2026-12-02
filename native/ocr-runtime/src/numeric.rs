@@ -120,5 +120,9 @@ mod tests {
         assert_eq!(py_round(0.123455, 5), 0.12345); // 0.123455 is just below the half
         assert_eq!(py_round(2.675, 2), 2.67);
         assert_eq!(py_round(0.5, 0), 0.0);
+        // Python returns infinities and NaN unchanged.
+        assert_eq!(py_round(f64::INFINITY, 2), f64::INFINITY);
+        assert_eq!(py_round(f64::NEG_INFINITY, 2), f64::NEG_INFINITY);
+        assert!(py_round(f64::NAN, 2).is_nan());
     }
 }

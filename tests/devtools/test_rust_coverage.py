@@ -1,6 +1,7 @@
 """tools/rust_coverage.py: the table it reports (decision 1 of #871: numbers, not a threshold), and
 the profiles it leaves out of a crate's report when llvm-profdata cannot read them."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -127,6 +128,49 @@ class RustCoverageProfileTests(unittest.TestCase):
 
     def test_a_failed_build_is_not_measured(self):
         self.assertEqual(self.measure({}, test_exit=101), {"error": "not measured (build or run failed)"})
+
+
+@unittest.skipIf(os.name == "nt", "the stand-in programs are shell scripts")
+class RustCoverageProfilerTests(unittest.TestCase):
+    """Which llvm-profdata reads the profiles, and from where: the one cargo-llvm-cov merges them with."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.environment = {name: value for name, value in os.environ.items() if name not in ("RUSTC", "CARGO_BUILD_RUSTC", "LLVM_PROFDATA")}
+
+    def program(self, path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def test_the_profiler_is_the_one_of_the_compiler_cargo_runs(self):
+        libdir = self.folder / "selected" / "lib" / "rustlib" / "x86_64-unknown-linux-gnu" / "lib"
+        selected = self.program(self.folder / "selected-rustc", f'echo "{libdir}"')
+        other = self.program(self.folder / "other-rustc", 'echo "/other/lib/rustlib/x86_64-unknown-linux-gnu/lib"')
+        expected = str(libdir.parent / "bin" / "llvm-profdata")
+        with patch.dict(os.environ, {**self.environment, "CARGO_BUILD_RUSTC": str(selected)}, clear=True):
+            self.assertEqual(subject.llvm_profdata(), expected)
+        # $RUSTC comes before build.rustc, as in cargo.
+        with patch.dict(os.environ, {**self.environment, "RUSTC": str(selected), "CARGO_BUILD_RUSTC": str(other)}, clear=True):
+            self.assertEqual(subject.llvm_profdata(), expected)
+        with patch.dict(os.environ, {**self.environment, "LLVM_PROFDATA": "/given/llvm-profdata", "CARGO_BUILD_RUSTC": str(other)}, clear=True):
+            self.assertEqual(subject.llvm_profdata(), "/given/llvm-profdata")
+        with patch.dict(os.environ, self.environment, clear=True):
+            self.assertEqual(subject.rustc(), "rustc")
+
+    def test_a_relative_profiler_is_found_from_the_root_wherever_the_tool_starts(self):
+        root = self.folder / "root"
+        self.program(root / "toolchain" / "llvm-profdata", 'case "$2" in *good.profraw) exit 0;; *) exit 1;; esac')
+        elsewhere = self.folder / "elsewhere"
+        elsewhere.mkdir()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(elsewhere)
+        with patch.object(subject, "ROOT", root):
+            self.assertTrue(subject.readable("./toolchain/llvm-profdata", self.folder / "good.profraw"))
+            self.assertFalse(subject.readable("./toolchain/llvm-profdata", self.folder / "bad.profraw"))
 
 
 if __name__ == "__main__":

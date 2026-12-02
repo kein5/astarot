@@ -43,12 +43,17 @@ def cargo(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["cargo", *args], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
+def rustc() -> str:
+    """The compiler cargo runs: $RUSTC, else $CARGO_BUILD_RUSTC (`build.rustc`), else rustc."""
+    return os.environ.get("RUSTC") or os.environ.get("CARGO_BUILD_RUSTC") or "rustc"
+
+
 def llvm_profdata() -> str:
-    """The llvm-profdata cargo-llvm-cov uses: $LLVM_PROFDATA, else rustup's llvm-tools."""
+    """The llvm-profdata cargo-llvm-cov uses: $LLVM_PROFDATA, else the llvm-tools of the compiler
+    cargo runs."""
     if os.environ.get("LLVM_PROFDATA"):
         return os.environ["LLVM_PROFDATA"]
-    rustc = os.environ.get("RUSTC", "rustc")
-    libdir = subprocess.run([rustc, "--print", "target-libdir"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    libdir = subprocess.run([rustc(), "--print", "target-libdir"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
     return str(Path(libdir).parent / "bin" / ("llvm-profdata.exe" if os.name == "nt" else "llvm-profdata"))
 
 
@@ -75,8 +80,9 @@ def clean(manifest: Path, where: dict) -> None:
 
 
 def readable(profdata: str, profile: Path) -> bool:
-    """Whether llvm-profdata reads the profile, as the merge would."""
-    return subprocess.run([profdata, "show", str(profile)], capture_output=True).returncode == 0
+    """Whether llvm-profdata reads the profile, as the merge would. It runs from the root, as cargo
+    does, so that a relative $LLVM_PROFDATA names the same program for both."""
+    return subprocess.run([profdata, "show", str(profile)], cwd=ROOT, capture_output=True).returncode == 0
 
 
 def drop_unreadable(profiles: list[Path], profdata: str) -> list[Path]:
