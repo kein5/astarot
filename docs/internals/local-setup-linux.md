@@ -130,7 +130,7 @@ For automated tests only, use the core example that plays through a dedicated Pi
 
 ## speech.cpp to the virtual microphone
 
-Start with local models that the user has already prepared after checking their licenses (the paths below are examples).
+Start with local models that you have prepared after checking their licenses (the paths below are examples).
 Without a reference voice, use `none`. With one, register a voice.gguf whose speaker has given consent.
 
 Up to 0.5, the Python backend's CLI (`tools/voice_cli.py`) played speech into the virtual microphone. It was removed with the backend in 0.6.0 (#285).
@@ -348,7 +348,7 @@ VRChatのマイクを **VRCT Virtual Microphone** に指定する。
 
 ## speech.cpp→仮想マイク
 
-ユーザーが許諾確認して用意済みのローカルモデルで起動（以下はパス例）。
+許諾を確かめて用意したローカルモデルで起動する（以下はパス例）。
 参照音声を使わない場合は `none`。使う場合は本人同意済みのvoice.ggufを登録。
 
 0.5まではPythonのバックエンドのCLI（`tools/voice_cli.py`）で読み上げを仮想マイクへ流した。0.6.0でバックエンドと一緒に消した（#285）。
