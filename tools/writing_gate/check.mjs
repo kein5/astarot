@@ -188,17 +188,22 @@ export const inventory = (findings) => {
 };
 
 // The baseline a rewrite replaces, read only to list what the rewrite takes in. A missing file
-// is an empty baseline; a broken one (an interrupted write, a bad merge) must not stop the
-// rewrite that repairs it, so it gives a problem to show instead of an exception.
+// is an empty baseline; a broken one (an interrupted write, a bad merge, a hand edit) must not
+// stop the rewrite that repairs it, so it gives a problem to show instead of an exception. Only
+// the shape countFindings writes passes: { file: { "rule|text": a whole number } }.
+const isObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
 export const readOldBaseline = (path) => {
     if (!existsSync(path)) return { baseline: {} };
+    let baseline;
     try {
-        const baseline = JSON.parse(readFileSync(path, "utf8"));
-        if (baseline && typeof baseline === "object" && !Array.isArray(baseline)) return { baseline };
-        return { baseline: null, problem: "the old baseline is not an object" };
+        baseline = JSON.parse(readFileSync(path, "utf8"));
     } catch (error) {
         return { baseline: null, problem: `the old baseline cannot be read (${error.message})` };
     }
+    const counts = (entries) => isObject(entries) && Object.values(entries).every(Number.isInteger);
+    if (isObject(baseline) && Object.values(baseline).every(counts)) return { baseline };
+    return { baseline: null, problem: "the old baseline does not hold counts per file" };
 };
 
 // The entries a rewrite of the baseline raises: { file, kind, text, count (how many more) }.

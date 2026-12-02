@@ -375,9 +375,22 @@ test("a rewrite reads a missing or broken old baseline without stopping", () => 
         const read = readOldBaseline(broken);
         assert.equal(read.baseline, null);
         assert.match(read.problem, /^the old baseline cannot be read/);
-        const list = join(dir, "list.json");
-        writeFileSync(list, "[]");
-        assert.deepEqual(readOldBaseline(list), { baseline: null, problem: "the old baseline is not an object" });
+        // Valid JSON of another shape: a list, a file without counts, a count that is no number
+        // (one that cannot even be compared).
+        for (const text of [
+            "[]",
+            '{ "docs/a.md": [] }',
+            '{ "docs/a.md": { "ja-terms|デフォルト": "1" } }',
+            '{ "docs/a.md": { "ja-terms|デフォルト": { "valueOf": 1, "toString": 1 } } }',
+        ]) {
+            const other = join(dir, "other.json");
+            writeFileSync(other, text);
+            assert.deepEqual(
+                readOldBaseline(other),
+                { baseline: null, problem: "the old baseline does not hold counts per file" },
+                text,
+            );
+        }
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
