@@ -117,7 +117,7 @@ class LedgerFormTests(Tree):
         self.assertEqual({line for line, _ in self.problems()}, {12})
 
     def test_ranges_out_of_order_or_overlapping_are_wrong(self):
-        for lines in ("12, 9", "9-12, 12", "0", "9-", "nine"):
+        for lines in ("12, 9", "9-12, 12", "0", "9-", "nine", "9" * 5000):
             with self.subTest(lines):
                 self.assertIsNone(ledger.parse_ranges(lines))
         self.assertEqual(ledger.parse_ranges(" 9 - 11 ,12,20-21"), ((9, 11), (12, 12), (20, 21)))
@@ -132,6 +132,18 @@ class LedgerFormTests(Tree):
         self.write(entry_text(lines="25-27", fingerprint=self.fingerprint([(25, 27)])),
                    entry_text(lines="27", kind="guard", fingerprint=self.fingerprint([(27, 27)])))
         self.assertEqual(self.problems(), [(12, "entry 2: line 27 of src/lib.rs is in entry 1 too")])
+
+    def test_huge_ranges_are_compared_without_listing_their_lines(self):
+        # A billion lines each: the check must not list them one by one.
+        self.write(entry_text(lines="1-1000000000", fingerprint="0" * 12),
+                   entry_text(lines="7-8, 999999999-1000000001", kind="guard", fingerprint="0" * 12))
+        self.assertEqual(self.problems(), [(12, "entry 2: line 7 of src/lib.rs is in entry 1 too")])
+
+    def test_an_unknown_key_is_quoted_with_its_control_characters_escaped(self):
+        self.ledger.write_text('[[exclusions]]\n"x\\n::error::y" = "z"\n' + entry_text().split("\n", 1)[1], encoding="utf-8")
+        messages = [message for _, message in self.problems()]
+        self.assertIn("entry 1: unknown field `x\\x0a::error::y`", messages)
+        self.assertTrue(all("\n" not in message for message in messages))
 
     def test_two_spellings_of_one_file_are_one_file(self):
         self.write(entry_text(lines="26", kind="not-found", fingerprint=self.fingerprint([(26, 26)])),

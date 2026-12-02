@@ -39,12 +39,19 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 LINES = re.compile(r"\s*\d+(\s*-\s*\d+)?(\s*,\s*\d+(\s*-\s*\d+)?)*\s*")
 
 
+def escape_controls(text: str) -> str:
+    """Control characters shown as \\xNN: a line break in text printed to CI's log would start a
+    line of its own, where GitHub reads workflow commands."""
+    return CONTROL.sub(lambda char: f"\\x{ord(char[0]):02x}", text)
+
+
 class LedgerError(Exception):
-    """The ledger cannot be read, or entries have the wrong form. `problems` are (line, message)."""
+    """The ledger cannot be read, or entries have the wrong form. `problems` are (line, message),
+    with control characters escaped, since a message may quote the ledger (an unknown key)."""
 
     def __init__(self, problems: list[tuple[int, str]]):
-        super().__init__("; ".join(message for _, message in problems))
-        self.problems = problems
+        self.problems = [(line, escape_controls(message)) for line, message in problems]
+        super().__init__("; ".join(message for _, message in self.problems))
 
 
 @dataclass(frozen=True)
@@ -93,7 +100,10 @@ def parse_ranges(text: str) -> tuple[tuple[int, int], ...] | None:
     ranges = []
     for part in text.split(","):
         first, _, last = part.partition("-")
-        ranges.append((int(first), int(last or first)))
+        try:
+            ranges.append((int(first), int(last or first)))
+        except ValueError:  # more digits than Python converts (4,300)
+            return None
     for index, (first, last) in enumerate(ranges):
         if first < 1 or last < first or (index and first <= ranges[index - 1][1]):
             return None
@@ -198,15 +208,19 @@ def read_entry(number: int, line: int, table: dict) -> tuple[Entry | None, list[
 
 
 def overlaps(entries: list[Entry]) -> list[tuple[int, str]]:
-    # By the resolved file: "src/lib.rs" and "./src/lib.rs" are one file, and the figures merge them.
-    seen: dict[tuple[Path, int], int] = {}
+    """Each entry with a line an earlier entry has too, by the resolved file ("src/lib.rs" and
+    "./src/lib.rs" are one file, and the figures merge them). The ranges are compared as ranges,
+    never expanded: a range of a billion lines costs no more than one of a single line."""
+    seen: dict[Path, list[tuple[int, int, int]]] = defaultdict(list)
     problems = []
     for entry in entries:
-        for line in entry.lines:
-            earlier = seen.setdefault((entry.path.resolve(), line), entry.number)
-            if earlier != entry.number:
-                problems.append((entry.line, f"entry {entry.number}: line {line} of {entry.file} is in entry {earlier} too"))
-                break
+        earlier = seen[entry.path.resolve()]
+        shared = [(max(first, other_first), other) for first, last in entry.ranges
+                  for other_first, other_last, other in earlier if first <= other_last and other_first <= last]
+        if shared:
+            line, other = min(shared)
+            problems.append((entry.line, f"entry {entry.number}: line {line} of {entry.file} is in entry {other} too"))
+        earlier += [(first, last, entry.number) for first, last in entry.ranges]
     return problems
 
 

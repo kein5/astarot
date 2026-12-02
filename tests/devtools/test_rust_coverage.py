@@ -245,6 +245,11 @@ class RustCoverageLedgerSectionTests(unittest.TestCase):
         self.assertIn("The ledger cannot be read, so no line is left out: tools/rust_coverage_exclusions.toml is missing", text)
         self.assertNotIn("| Total", text)
 
+    def test_the_reason_a_ledger_cannot_be_read_stays_on_its_line(self):
+        text = subject.ledger_section(self.results(), {"entries": [], "error": "unknown key\n::error::x", "stale": []})
+        self.assertIn("no line is left out: unknown key\\x0a::error::x\n", text)
+        self.assertNotIn("\n::error::", text)
+
     def test_no_entry_for_the_crates_measured(self):
         text = subject.ledger_section({"native/ops": measured((90, 100), (9, 10), (45, 50))},
                                       {"entries": [entry(1, "src/a.rs", ((7, 7),))], "error": None, "stale": []})

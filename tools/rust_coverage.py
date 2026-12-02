@@ -34,7 +34,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -266,7 +265,7 @@ def ledger_section(results: dict[str, dict], state: dict) -> str:
     lines that ran."""
     text = "\n### Without the ledger's lines\n\n" + LEDGER_INTRO + "\n\n"
     if state["error"]:
-        return text + f"The ledger cannot be read, so no line is left out: {state['error']}\n"
+        return text + f"The ledger cannot be read, so no line is left out: {ledger.escape_controls(state['error'])}\n"
     crates = [crate for crate in results if any(entry.crate == crate for entry in state["entries"])]
     if not crates:
         return text + "The ledger has no entry for the crates measured here.\n"
@@ -308,9 +307,7 @@ def annotate(level: str, path: Path, line: int, message: str) -> None:
     """A problem of the ledger, and on GitHub Actions the same as a workflow command, which shows
     it on the run and on the pull request."""
     where = ledger.relative(path)
-    # A control character (a line break) would start a line of its own, where GitHub reads workflow
-    # commands; the plain line shows it escaped.
-    plain = re.sub(r"[\x00-\x1f\x7f]", lambda char: f"\\x{ord(char[0]):02x}", message)
+    plain = ledger.escape_controls(message)
     print(f"{where}:{line}: {level}: {plain}" if line else f"{where}: {level}: {plain}")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
