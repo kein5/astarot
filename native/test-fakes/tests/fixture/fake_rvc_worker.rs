@@ -1,19 +1,23 @@
-//! A stand-in for `astarot-rvc-worker`, for the voice tests: the same arguments and pipe contract
-//! ("VVC1"), no model and no ONNX Runtime. It is never part of an application build.
+//! A stand-in for `astarot-rvc-worker`, for the tests of the voice-conversion crate and the core:
+//! the same arguments and pipe contract ("VVC1"), no model and no ONNX Runtime. It is never part of
+//! an application build.
 //!
-//! - `--probe`: exits with the number in `<runtime>/probe-exit` (0 without the file).
+//! - `--probe`: exits with the number in `<runtime>/probe-exit` (0 without the file). While
+//!   `<runtime>/probe-hold` is there (at most 30 s), it waits first, as a slow check would.
 //! - A conversion: the voice model file says how to behave. `cpu` answers ready on the CPU,
 //!   `fail:<code>` refuses to start with that code, `silence` answers every block as silence,
-//!   `stall` never answers a block, `block:<ms>` confirms that block instead of the one asked
-//!   for (`--block-ms`); anything else converts on the "GPU". A converted block is the input
-//!   with every sample's sign turned, plus one, so it is never the input itself. The block it
-//!   was asked for is written to `<runtime>/asked-block-ms`, its pitch and index rate to
+//!   `stall` never answers a block, `slow:<ms>` answers each block that much later, `quiet` never
+//!   answers ready, `exit` ends right after ready, `block:<ms>` confirms that block instead of the
+//!   one asked for (`--block-ms`); anything else converts on the "GPU". A converted block is the
+//!   input with every sample's sign turned, plus one, so it is never the input itself. The block
+//!   it was asked for is written to `<runtime>/asked-block-ms`, its pitch and index rate to
 //!   `<runtime>/asked-pitch`.
 
 use std::io::{Read, Write};
+use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 use astarot_voice_conversion::protocol::{self as p, Info};
+use serde_json::{json, Value};
 
 mod exiting;
 
@@ -33,16 +37,27 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let runtime = argument(&args, "--runtime").unwrap_or_default();
     if args.iter().any(|a| a == "--probe") {
-        let code = std::fs::read_to_string(std::path::Path::new(&runtime).join("probe-exit")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+        let runtime = std::path::Path::new(&runtime);
+        let held = Instant::now();
+        while runtime.join("probe-hold").exists() && held.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let code = std::fs::read_to_string(runtime.join("probe-exit")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
         std::process::exit(code);
     }
     let session = argument(&args, "--session").expect("a session");
     let behaviour = argument(&args, "--model").and_then(|model| std::fs::read_to_string(model).ok()).unwrap_or_default();
     let behaviour = behaviour.trim();
     let mut stdout = std::io::stdout().lock();
+    let mut stdin = std::io::stdin().lock();
     if let Some(code) = behaviour.strip_prefix("fail:") {
         let code = astarot_voice_conversion::Code::from_wire(code).expect("a code of the table");
         send(&mut stdout, p::failed_info(&session, code).expect("a code a worker may say"), &[]);
+        return;
+    }
+    if behaviour == "quiet" {
+        // Loading forever: it waits for its input to close.
+        let _ = std::io::copy(&mut stdin, &mut std::io::sink());
         return;
     }
     let (profile, latency) = if behaviour == "cpu" { ("cpu", 1182) } else { ("low", 52) };
@@ -55,11 +70,17 @@ fn main() {
     let asked = format!("{} {}", argument(&args, "--pitch").unwrap_or_default(), argument(&args, "--index-rate").unwrap_or_default());
     let _ = std::fs::write(std::path::Path::new(&runtime).join("asked-pitch"), asked);
     send(&mut stdout, p::ready_info(&session, profile, latency, block).expect("a ready packet"), &[]);
-    let mut stdin = std::io::stdin().lock();
+    if behaviour == "exit" {
+        return;
+    }
+    let delay = behaviour.strip_prefix("slow:").and_then(|ms| ms.parse().ok()).map(Duration::from_millis);
     loop {
         let Ok((info, pcm)) = p::read_packet(&mut stdin as &mut dyn Read) else { return };
         if behaviour == "stall" {
             continue;
+        }
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
         }
         let mut answer = info.clone();
         answer.insert("type".into(), json!("output"));

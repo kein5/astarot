@@ -1044,6 +1044,15 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use astarot_audio_routing::monitor::MonitorSpec;
+    use astarot_audio_routing::router::{CancelToken, PlaybackToken};
+    use astarot_audio_routing::sync::monotonic_ns;
+    use astarot_test_fakes::output::{Played, Recorder};
+
     use super::{late_window, rvc_options, without_verbatim_prefix, PART};
     use crate::code::Code as Own;
     use crate::protocol::Block;
@@ -1077,25 +1086,39 @@ mod tests {
     }
 
     /// A route whose sink cannot be found: a session fails at once, without a worker. With
-    /// `gates`, mute is written as silence here, as on a device route.
+    /// `gates`, mute is written as silence here, as on a device route. With `drops`, a full queue
+    /// of eight blocks loses its oldest, as on a device route; without, one block waits, as on the
+    /// managed route. The monitor's devices record what they are given in `monitors`, with the
+    /// devices they were told to leave out, or fail to open while `monitor_fails` is set.
     struct Unbound {
         gates: bool,
+        drops: bool,
+        monitors: Monitors,
+        monitor_fails: Arc<AtomicBool>,
     }
 
-    const UNBOUND: Unbound = Unbound { gates: false };
+    type Monitors = Arc<Mutex<Vec<(Vec<String>, Arc<Mutex<Played>>)>>>;
+
+    fn unbound() -> Unbound {
+        Unbound { gates: false, drops: true, monitors: Arc::default(), monitor_fails: Arc::default() }
+    }
 
     impl super::VcRoute for Unbound {
         fn gates_output(&self) -> bool {
             self.gates
         }
         fn drops_late_blocks(&self) -> bool {
-            true
+            self.drops
         }
         fn ready_timeout(&self) -> std::time::Duration {
             std::time::Duration::from_millis(100)
         }
         fn input_blocks(&self) -> usize {
-            8
+            if self.drops {
+                8
+            } else {
+                1
+            }
         }
         fn bind(&self, _: &astarot_audio_routing::graph::Endpoint, _: bool) -> astarot_audio_routing::Result<astarot_audio_routing::graph::Endpoint> {
             Err(astarot_audio_routing::Code::VcOutputMissing.into())
@@ -1107,17 +1130,35 @@ mod tests {
             unreachable!("a session without a sink captures nothing")
         }
         fn monitor_factory(&self) -> astarot_audio_routing::monitor::MonitorFactory {
-            std::sync::Arc::new(|_: &str, _: u32, _: u16, _: &[String]| Err(astarot_audio_routing::Error::reported_speech("monitor_output_missing")))
+            let (monitors, fails) = (self.monitors.clone(), self.monitor_fails.clone());
+            Arc::new(move |device: &str, rate: u32, channels: u16, exclude: &[String]| {
+                if fails.load(Ordering::SeqCst) {
+                    return Err(astarot_audio_routing::Error::reported_speech("output_missing"));
+                }
+                let played = Arc::new(Mutex::new(Played { device: device.into(), rate, channels, ..Played::default() }));
+                monitors.lock().unwrap().push((exclude.to_vec(), played.clone()));
+                Ok(Box::new(Recorder::new(played)) as Box<dyn astarot_audio_routing::router::Output>)
+            })
         }
     }
 
     fn process(block_ms: u32) -> super::VcProcess {
-        on(UNBOUND, block_ms)
+        on(unbound(), block_ms)
     }
 
     fn on(route: Unbound, block_ms: u32) -> super::VcProcess {
+        with_monitor(route, block_ms, None)
+    }
+
+    fn with_monitor(route: Unbound, block_ms: u32, monitor: Option<MonitorSpec>) -> super::VcProcess {
         let session = "0123456789abcdef0123456789abcdef".to_owned();
-        super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), session, std::sync::Arc::new(route), None, Some(Block::from_ms(block_ms).unwrap()))
+        super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), session, std::sync::Arc::new(route), monitor, Some(Block::from_ms(block_ms).unwrap()))
+    }
+
+    /// The clock the blocks are stamped with, started a while ago, as the app's has been.
+    fn clock_running() {
+        monotonic_ns();
+        std::thread::sleep(Duration::from_millis(100));
     }
 
     /// The process as a running session sees its capture: requested, nothing started.
@@ -1277,7 +1318,7 @@ mod tests {
         assert!(process.close(std::time::Duration::from_secs(5)));
         // Stopped, it does not start again either.
         assert_eq!(process.start(source).unwrap_err(), Own::VcSingleUse);
-        let stopped = super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), "0123456789abcdef0123456789abcdef".into(), std::sync::Arc::new(UNBOUND), None, Some(Block::default()));
+        let stopped = super::VcProcess::with("/nonexistent-worker".into(), Vec::new(), "0123456789abcdef0123456789abcdef".into(), std::sync::Arc::new(unbound()), None, Some(Block::default()));
         let began = std::time::Instant::now();
         stopped.stop();
         assert!(began.elapsed() < std::time::Duration::from_millis(100), "stop waits for nothing");
@@ -1344,7 +1385,7 @@ mod tests {
         let options = |model: &std::path::Path, index: &str| {
             serde_json::json!({ "engine": "rvc", "runtime": dir.join("runtime"), "model": model, "index": index, "pitch": 0, "index_rate": 0 })
         };
-        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(UNBOUND) };
+        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(unbound()) };
         let code = |result: crate::Result<super::VcProcess>| result.err().map(|error| error.code().to_owned()).unwrap_or_default();
         // No worker.
         assert_eq!(code(super::VcProcess::rvc(&options(&model, ""), &worker, None, route(), None)), "vc_engine_unavailable");
@@ -1372,7 +1413,7 @@ mod tests {
         std::fs::write(&worker, b"worker").unwrap();
         std::fs::write(&model, b"model").unwrap();
         let options = |device: &str| serde_json::json!({ "engine": "rvc", "runtime": runtime, "model": model, "index": "", "pitch": 0, "index_rate": 0, "device": device });
-        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(UNBOUND) };
+        let route = || -> std::sync::Arc<dyn super::VcRoute> { std::sync::Arc::new(unbound()) };
         let lib = dir.join("onnxruntime-directml").join("lib");
         // Asked for without the DirectML runtime: refused before the worker starts.
         assert_eq!(super::VcProcess::rvc(&options("directml"), &worker, None, route(), None).err().and_then(|error| error.own()), Some(Own::VcDirectmlMissing));
@@ -1441,7 +1482,7 @@ mod tests {
         managed.set_direct_suppressed(true);
         assert_eq!(super::audible(&managed.shared, converted(), false), silence);
         assert_eq!(super::audible(&managed.shared, converted(), true), converted());
-        let device = on(Unbound { gates: true }, 40);
+        let device = on(Unbound { gates: true, ..unbound() }, 40);
         assert_eq!(super::audible(&device.shared, converted(), false), silence, "muted until told otherwise");
         device.set_monitor_muted(false);
         assert_eq!(super::audible(&device.shared, converted(), false), converted());
@@ -1470,5 +1511,144 @@ mod tests {
         process.shared.state.lock().unwrap().active = true;
         assert!(!process.speaking_available());
         assert_eq!(process.speech_check(&fine), Err(Unavailable));
+    }
+
+    #[test]
+    fn a_device_route_loses_its_oldest_block_when_full_and_stops_once_most_were_lost() {
+        // `_on_audio` of the device route: a full queue drops its oldest block, a late one; more
+        // than half of the last six seconds late is an overrun.
+        let process = requested(40);
+        let block = 2 * PART;
+        for n in 1..=9u8 {
+            assert!(process.offer_audio(&vec![n; block]));
+        }
+        let blocks = queued(&process);
+        assert_eq!(blocks.iter().map(|(pcm, _)| pcm[0]).collect::<Vec<_>>(), [2, 3, 4, 5, 6, 7, 8, 9], "the first block was dropped");
+        assert_eq!(process.shared.state.lock().unwrap().late.iter().filter(|late| **late).count(), 1);
+        let mut offered = 9;
+        while process.offer_audio(&vec![1; block]) {
+            offered += 1;
+            assert!(offered < 1000, "never too late");
+        }
+        // 75 of the window of 150 are not yet too many; the 76th is.
+        assert_eq!(offered - 8, late_window(Block::from_ms(40).unwrap()) / 2);
+        let health = process.health();
+        assert_eq!((health.state.as_str(), health.error.as_deref(), health.requested), ("failed", Some("vc_capture_overrun"), false));
+        assert!(!process.offer_audio(&vec![1; block]), "a stopped conversion takes no more audio");
+    }
+
+    #[test]
+    fn on_the_managed_route_a_second_waiting_block_is_an_overrun() {
+        // One block waits for the worker; a second one means the worker cannot keep up.
+        let process = on(Unbound { drops: false, ..unbound() }, 40);
+        process.shared.state.lock().unwrap().requested = true;
+        assert!(process.offer_audio(&vec![1; 2 * PART]));
+        assert!(!process.offer_audio(&vec![1; 2 * PART]));
+        assert_eq!(process.health().error.as_deref(), Some("vc_capture_overrun"));
+    }
+
+    #[test]
+    fn a_device_route_sends_its_fresh_blocks_numbered_in_order_and_drops_the_late_ones() {
+        clock_running();
+        let process = requested(80);
+        let shared = &process.shared;
+        let ending = |end: i64| -> crate::protocol::Info { [("end_ns".to_owned(), end.into()), ("sequence".to_owned(), 41.into())].into_iter().collect() };
+        let now = || monotonic_ns() as i64;
+        let sent = |end: i64| super::next_block(shared, ending(end)).unwrap().map(|info| info["sequence"].as_u64().unwrap());
+        // Numbered again as the worker receives them, from 0.
+        assert_eq!((sent(now()), sent(now())), (Some(0), Some(1)));
+        // Older than 240 ms: dropped, and the next one sent takes the next number.
+        assert_eq!(sent(now() - super::LATE_NS - 10_000_000), None);
+        assert_eq!(sent(now()), Some(2));
+        // More than half of the last six seconds late: the voice stops.
+        let window = shared.late_window();
+        let late = || super::next_block(shared, ending(now() - 1_000_000_000));
+        for _ in 0..window / 2 - 1 {
+            assert_eq!(late().unwrap(), None);
+        }
+        assert_eq!(late().unwrap_err(), Own::VcCaptureOverrun);
+    }
+
+    #[test]
+    fn a_converted_block_plays_only_while_it_is_fresh_and_the_session_runs() {
+        // The playback token an output is given: the session's cancellation and the block's age.
+        clock_running();
+        let token = CancelToken::default();
+        let now = monotonic_ns() as i64;
+        let fresh = super::Deadline { token: &token, end_ns: now, max_age_ns: 1_000_000_000 };
+        let old = super::Deadline { token: &token, end_ns: now - 2_000_000_000, max_age_ns: 1_000_000_000 };
+        assert!(fresh.check().is_ok() && fresh.begin_playback().is_ok());
+        assert!(!fresh.is_set() && !fresh.wait(Duration::from_millis(1)));
+        assert_eq!(old.check().unwrap_err().code(), "vc_block_expired");
+        assert_eq!(old.begin_playback().unwrap_err().code(), "vc_block_expired");
+        token.cancel();
+        assert_eq!(fresh.check().unwrap_err().code(), "cancelled");
+        assert_eq!(fresh.fresh().unwrap_err().code(), "cancelled");
+        assert!(fresh.is_set() && fresh.wait(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn the_monitor_hears_the_conversion_once_unmuted_and_opens_again_after_each_control() {
+        // `_offer_monitor`: muted until told otherwise, nothing from before the last control,
+        // never the conversion's own sink, and a new device after each control.
+        let route = unbound();
+        let (monitors, fails) = (route.monitors.clone(), route.monitor_fails.clone());
+        let process = with_monitor(route, 40, Some(MonitorSpec { device: "headphones".into(), volume: 100 }));
+        let shared = &process.shared;
+        let converted: Vec<u8> = (0..PART as u16).flat_map(|n| (n as i16).to_le_bytes()).collect();
+        let offer = |start_ns: i64| super::offer_monitor(shared, &converted, start_ns);
+        offer(i64::MAX);
+        assert!(shared.monitor.lock().unwrap().tee.is_none(), "muted");
+        process.set_monitor_muted(false);
+        let after = shared.monitor.lock().unwrap().after_ns;
+        offer(after - 1);
+        offer(after);
+        assert!(shared.monitor.lock().unwrap().tee.is_none(), "no sink yet to leave out");
+        shared.monitor.lock().unwrap().sink = Some("astarot.managed.vc".into());
+        offer(after - 1);
+        assert!(shared.monitor.lock().unwrap().tee.is_none(), "a block from before the control");
+        offer(after);
+        let heard = || monitors.lock().unwrap().iter().map(|(_, played)| played.lock().unwrap().clone()).collect::<Vec<_>>();
+        eventually(|| heard().first().is_some_and(|played| played.bytes == converted));
+        let (excluded, _) = monitors.lock().unwrap()[0].clone();
+        assert_eq!((heard()[0].device.as_str(), heard()[0].rate, heard()[0].channels, excluded), ("headphones", 48000, 1, vec!["astarot.managed.vc".to_owned()]));
+        // A control ends that device; the next block opens another once it has gone.
+        process.set_monitor_muted(false);
+        assert!(shared.monitor.lock().unwrap().retiring);
+        let after = shared.monitor.lock().unwrap().after_ns;
+        eventually(|| {
+            offer(after);
+            heard().len() == 2
+        });
+        assert!(!shared.monitor.lock().unwrap().retiring);
+        // A device that does not open is shown, and one that opens later clears it.
+        fails.store(true, Ordering::SeqCst);
+        process.set_monitor_muted(false);
+        let after = shared.monitor.lock().unwrap().after_ns;
+        eventually(|| {
+            offer(after);
+            process.health().monitor_error.as_deref() == Some("monitor_output_missing")
+        });
+        fails.store(false, Ordering::SeqCst);
+        process.set_monitor_muted(false);
+        let after = shared.monitor.lock().unwrap().after_ns;
+        eventually(|| {
+            offer(after);
+            process.health().monitor_error.is_none()
+        });
+        // Muted again: nothing more is offered.
+        process.set_monitor_muted(true);
+        let count = heard().len();
+        offer(i64::MAX);
+        assert_eq!(heard().len(), count);
+    }
+
+    /// Waits until `condition` holds, at most ten seconds.
+    fn eventually(mut condition: impl FnMut() -> bool) {
+        let began = std::time::Instant::now();
+        while !condition() {
+            assert!(began.elapsed() < Duration::from_secs(10), "the condition never held");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

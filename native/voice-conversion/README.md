@@ -37,6 +37,11 @@ cargo test --locked --manifest-path native/voice-conversion/Cargo.toml
 cargo clippy --locked --manifest-path native/voice-conversion/Cargo.toml --all-targets
 ```
 
-The unit tests cover the pipe contract, the archive reader and the setup's pinned versions.
-The core's `tests/voice.rs` drives the owner, direct voice and the setup through the UI's
-connection, with a stand-in worker (`fake-rvc-worker`) and devices in memory.
+The unit tests cover the pipe contract, the archive reader, the setup's pinned versions and the
+session's rules for blocks, the playback token and the monitor. The integration tests run the
+stand-in worker (`fake-rvc-worker-vc`, built from `native/test-fakes/tests/fixture/`) with the
+stand-ins of `native/test-fakes`: `tests/worker.rs` the pipe and the voice audition,
+`tests/session.rs` conversion sessions on a route in memory, and `tests/runtime_setup.rs` the
+runtime setup from consent to receipt with downloads served from memory. The core's
+`tests/voice.rs` drives the owner, direct voice and the setup through the UI's connection, with
+the same stand-ins.
