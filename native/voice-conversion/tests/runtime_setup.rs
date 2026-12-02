@@ -7,7 +7,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use astarot_ops::downloads::staging::RootLease;
@@ -96,6 +96,37 @@ fn listed(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(folder).map(|entries| entries.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     names.sort();
     names
+}
+
+/// Connections that open only when the test lets them: each `open` says it has begun, then waits
+/// for `release` (at most 30 s) before it answers as the inner transport does. What the test does
+/// in between happens while the connection is opening, however late the test's thread runs.
+#[derive(Default)]
+struct Gate {
+    opening: AtomicBool,
+    released: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Gate {
+    fn transport(self: &Arc<Self>, inner: Arc<dyn Transport>) -> Arc<dyn Transport> {
+        let gate = self.clone();
+        Arc::new(move |url: &str| {
+            gate.opening.store(true, Ordering::SeqCst);
+            let released = gate.released.lock().unwrap();
+            drop(gate.changed.wait_timeout_while(released, Duration::from_secs(30), |released| !*released).unwrap());
+            inner.open(url)
+        })
+    }
+
+    fn wait_for_opening(&self) {
+        eventually("the connection opening", || self.opening.load(Ordering::SeqCst));
+    }
+
+    fn release(&self) {
+        *self.released.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
 }
 
 #[test]
@@ -229,21 +260,14 @@ fn a_close_does_not_wait_past_its_time_for_a_download_that_cannot_be_stopped_yet
     let dir = tempfile::tempdir().unwrap();
     let served = Served::new();
     let runtime = small(&served, "rvc", "cpu");
-    let opening = Arc::new(AtomicBool::new(false));
-    let slow: Arc<dyn Transport> = {
-        let (served, opening) = (served.clone(), opening.clone());
-        Arc::new(move |url: &str| {
-            opening.store(true, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(800));
-            served.open(url)
-        })
-    };
-    let setup = RuntimeSetup::new(SetupOptions { transport: slow, ..options(dir.path(), &served, &runtime) });
+    let gate = Arc::new(Gate::default());
+    let setup = RuntimeSetup::new(SetupOptions { transport: gate.transport(Arc::new(served.clone())), ..options(dir.path(), &served, &runtime) });
     setup.start(&request(&runtime)).unwrap();
-    eventually("the connection opening", || opening.load(Ordering::SeqCst));
+    gate.wait_for_opening();
     let began = Instant::now();
     assert!(!setup.close(Duration::from_millis(50)));
-    assert!(began.elapsed() < Duration::from_millis(700));
+    assert!(began.elapsed() < Duration::from_secs(5), "the close waited for the connection");
+    gate.release();
     eventually("the setup's end", || setup.state()["jobs"]["rvc"]["phase"] == "cancelled");
     assert!(!dir.path().join("rvc/lib").exists());
 }
@@ -450,17 +474,15 @@ fn a_step_that_fails_while_it_is_cancelled_ends_as_cancelled() {
     let dir = tempfile::tempdir().unwrap();
     let served = Served::new();
     let runtime = small(&served, "rvc", "cpu");
-    let opening = Arc::new(AtomicBool::new(false));
-    let seen = opening.clone();
-    let refused: Arc<dyn Transport> = Arc::new(move |_: &str| -> Result<Box<dyn astarot_ops::downloads::transport::Body>, astarot_ops::downloads::Error> {
-        seen.store(true, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(500));
-        Err(astarot_ops::downloads::Error::Other("refused".into()))
-    });
-    let setup = RuntimeSetup::new(SetupOptions { transport: refused, ..options(dir.path(), &served, &runtime) });
+    let refused: Arc<dyn Transport> =
+        Arc::new(|_: &str| -> Result<Box<dyn astarot_ops::downloads::transport::Body>, astarot_ops::downloads::Error> { Err(astarot_ops::downloads::Error::Other("refused".into())) });
+    let gate = Arc::new(Gate::default());
+    let setup = RuntimeSetup::new(SetupOptions { transport: gate.transport(refused), ..options(dir.path(), &served, &runtime) });
     let job_id = setup.start(&request(&runtime)).unwrap()["jobs"]["rvc"]["job_id"].as_str().unwrap().to_owned();
-    eventually("the connection opening", || opening.load(Ordering::SeqCst));
-    setup.cancel("rvc", &job_id).unwrap();
+    gate.wait_for_opening();
+    assert_eq!(setup.cancel("rvc", &job_id).unwrap()["jobs"]["rvc"]["phase"], "cancelling");
+    // Only now is the connection refused.
+    gate.release();
     let job = finished(&setup, "rvc");
     assert_eq!((job["phase"].as_str(), job["error_code"].clone()), (Some("cancelled"), Value::Null));
 }
