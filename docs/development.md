@@ -395,6 +395,7 @@ rustup component add llvm-tools --toolchain 1.100.0
 # coverage (every crate, or narrow with --crate; the same table as the CI job)
 python tools/rust_coverage.py
 python tools/rust_coverage.py --crate native/ops
+python tools/rust_coverage.py --check-ledger   # only the ledger of lines no test runs, against the sources
 cargo llvm-cov --locked --manifest-path native/ops/Cargo.toml --summary-only
 cargo llvm-cov report --manifest-path native/ops/Cargo.toml --show-missing-lines   # lines the previous run did not reach
 
@@ -405,7 +406,8 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 
 - Coverage is measured per crate, with that crate's own tests only. The crates share one workspace, but `cargo llvm-cov` with a crate's manifest reports only that crate's files. Code reached from the core's integration tests does not count in that crate's figure, and neither do the tests that need a real PipeWire (`--ignored`). So that coverage can be measured even when tests fail, `tools/rust_coverage.py` passes `--ignore-run-fail` and lists the failing crates in the table.
 - `tools/rust_coverage.py` runs a crate's tests and its report as two steps (`cargo llvm-cov --no-report`, then `cargo llvm-cov report`). In between, llvm-profdata reads each profile (`*.profraw`). A profile it cannot read, such as one from a child process that was stopped while it wrote its profile, would stop the merge for the whole crate. So it is left out, and the Note column says how many were left out. A crate is listed as not measured only when none of its profiles can be read.
-- Lines that no test runs on purpose (unreachable lines, guards against input the callers never pass, and lines that need a downloaded model) are listed in `tools/rust_coverage_exclusions.toml`, each with the reason. The figures still count them: `tools/rust_coverage.py` does not read that file yet.
+- Lines that no test runs on purpose (unreachable lines, guards against input the callers never pass, and lines that need a downloaded model) are listed in `tools/rust_coverage_exclusions.toml`, each with the reason and a fingerprint of the lines' text. The main table still counts them, and the README badge uses its total. A second table, "Without the ledger's lines", gives the line figures without them. They are counted as llvm-cov counts lines: a line with a closure on it counts once for each function, so the number left out is larger than the number of those lines in LCOV. Lines of the kind `not-found` stay in that figure and are shown apart, because a search that did not reach them does not prove that no input does.
+- When a change moves the lines of an entry or changes their text, the entry no longer matches the source. Its lines count again, and `python tools/rust_coverage.py --check-ledger` warns and names the entry, with the new lines when the same text has only moved. The developer CLI tests (`check --scope tooling`) run this check: a stale entry only warns, and an entry of the wrong form fails. Bring the entry up to date in the same change. For a new entry, leave out `fingerprint`, and the check prints the value to write.
 - cargo-mutants does nothing unless all tests pass without mutations.
 - By default, cargo-mutants copies the crate to a temporary folder and mutates the copy. In `native/core`, the relative paths to sibling crates differ between the normal dependencies and the test dependencies, so the copy does not build. It is therefore run with `--in-place` (mutating in place, one mutant at a time). Do not edit that crate's files while it runs.
 - proptest writes failing inputs to `proptest-regressions/` and tries them first in the next run. Inputs that failed against mutated code are not worth keeping, so mutation testing runs with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
@@ -1036,6 +1038,7 @@ rustup component add llvm-tools --toolchain 1.100.0
 # カバレッジ（全部のクレート、または --crate で絞る。CIのジョブと同じ表）
 python tools/rust_coverage.py
 python tools/rust_coverage.py --crate native/ops
+python tools/rust_coverage.py --check-ledger   # 試験が通さない行の台帳だけを、ソースと照らす
 cargo llvm-cov --locked --manifest-path native/ops/Cargo.toml --summary-only
 cargo llvm-cov report --manifest-path native/ops/Cargo.toml --show-missing-lines   # 直前の実行の、通らなかった行
 
@@ -1046,7 +1049,8 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 
 - カバレッジはクレートごとに、そのクレートの試験だけで測ります。クレートは1つのワークスペースにまとまっていますが、クレートのマニフェストを指定した `cargo llvm-cov` は、そのクレートのファイルだけを報告します。中核の統合試験から通っているコードも、そのクレートの数字には入りません。実機のPipeWireが要る試験（`--ignored`）も入りません。試験が落ちても測れるよう、`tools/rust_coverage.py` は `--ignore-run-fail` を付け、落ちたクレートは表に書きます。
 - `tools/rust_coverage.py` は、クレートの試験と集計を2つの段に分けて流します（`cargo llvm-cov --no-report` のあとに `cargo llvm-cov report`）。その間に、llvm-profdata で各プロファイル（`*.profraw`）を読みます。読めないプロファイル（プロファイルを書いている途中で止められた子プロセスのものなど）が1つでもあると、そのクレートの集計全体が止まります。そのため読めないものは外し、外した数を表の Note の列に書きます。読めるプロファイルが1つもないときだけ、そのクレートを測れなかったものとして表に書きます。
-- 試験がわざと通さない行（どの入力でも届かない行、呼び出し元が渡さない入力への守り、取得したモデルが要る行）は、`tools/rust_coverage_exclusions.toml` に理由と一緒に書きます。数字からは外しません。`tools/rust_coverage.py` はまだこのファイルを読みません。
+- 試験がわざと通さない行（どの入力でも届かない行、呼び出し元が渡さない入力への守り、取得したモデルが要る行）は、`tools/rust_coverage_exclusions.toml` に、理由とその行の文字列の指紋（`fingerprint`）と一緒に書きます。最初の表はこれらの行も数え、READMEのバッジもその合計を使います。2つ目の表（Without the ledger's lines）が、これらの行を除いた行の数字です。数え方は llvm-cov と同じです。クロージャーのある行は関数ごとに数えるので、除いた行の数は、LCOVで数えた行の数より多くなります。種類が `not-found` の行は、除かずに数え、別の列に出します。探しても届かなかったというだけで、どの入力でも届かないことの証明にはならないからです。
+- 変更で台帳の項目の行が動いたり、その行の文字列が変わったりすると、その項目はソースと合わなくなります。合わない項目の行は数字に戻り、`python tools/rust_coverage.py --check-ledger` が警告を出して項目を示します。同じ文字列が動いただけのときは、新しい行番号も示します。この検査は開発用CLIの試験（`check --scope tooling`）が流します。ずれた項目は警告だけで、形の誤った項目は失敗にします。項目は、行を動かした変更の中で直してください。新しい項目は `fingerprint` を書かずに検査を流すと、書く値を示します。
 - cargo-mutants は、変異のない状態で試験がすべて通らないと何もしません。
 - cargo-mutants は既定でクレートを一時フォルダーに写して変異させます。`native/core` は、兄弟のクレートへの相対パスが通常の依存と試験用の依存で食い違い、写したものがビルドできません。そのため `--in-place`（その場で1件ずつ変異させる）で回します。回している間は、そのクレートのファイルを編集しないでください。
 - proptest は、落ちた入力を `proptest-regressions/` に書き残し、次の実行で先に試します。変異させたコードで落ちた入力は残す意味がないので、ミューテーションテストは `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1` を付けて回します。

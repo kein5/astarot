@@ -1,5 +1,8 @@
-"""tools/rust_coverage.py: the table it reports (decision 1 of #871: numbers, not a threshold), and
-the profiles it leaves out of a crate's report when llvm-profdata cannot read them."""
+"""tools/rust_coverage.py: the table it reports (decision 1 of #871: numbers, not a threshold), the
+profiles it leaves out of a crate's report when llvm-profdata cannot read them, and the figures
+without the lines of tools/rust_coverage_exclusions.toml."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import rust_coverage as subject  # noqa: E402
+import rust_coverage_ledger as ledger  # noqa: E402
 
 
 def measured(lines, functions, regions, failed=False, profiles=(0, 0)):
@@ -128,6 +132,181 @@ class RustCoverageProfileTests(unittest.TestCase):
 
     def test_a_failed_build_is_not_measured(self):
         self.assertEqual(self.measure({}, test_exit=101), {"error": "not measured (build or run failed)"})
+
+    def test_only_a_crate_with_ledger_entries_asks_for_the_functions(self):
+        self.measure({"a-1-7_0.profraw": True})
+        self.assertIn("--summary-only", self.calls[-1])
+        self.calls.clear()
+        entry = ledger.Entry(1, 1, "native/ops", "src/lib.rs", ("f",), ((3, 3),), "0" * 12, "guard", "r")
+        with patch.object(subject, "without_ledger", return_value={"lines": "x"}) as applied:
+            result = self.run_measure_with({"a-1-7_0.profraw": True}, [entry])
+        self.assertNotIn("--summary-only", self.calls[-1])
+        self.assertIn("--json", self.calls[-1])
+        self.assertEqual(result["ledger"], {"lines": "x"})
+        self.assertEqual(applied.call_args.args[0], [entry])
+
+    def run_measure_with(self, written, entries):
+        original = subject.measure
+        with patch.object(subject, "measure", lambda crate, out: original(crate, out, entries)):
+            return self.measure(written)
+
+
+def entry(number, file, lines, kind="unreachable"):
+    return ledger.Entry(number, number * 10, "native/ocr-runtime", file, ("f",), lines, "0" * 12, kind, "reason")
+
+
+def code(start, end, count):
+    return [*start, *end, count, 0, 0, 0]
+
+
+class RustCoverageLedgerTests(unittest.TestCase):
+    """The figures without the ledger's lines, from a report with the functions' regions."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        patcher = patch.object(ledger, "ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def report(self, files):
+        """A report of `files` (name -> (functions' regions, llvm-cov's [count, covered]))."""
+        base = self.root / "native/ocr-runtime"
+        return {"files": [{"filename": str(base / name), "summary": {"lines": {"count": summary[0], "covered": summary[1]}}}
+                          for name, (_, summary) in files.items()],
+                "functions": [{"filenames": [str(base / name)], "regions": regions}
+                              for name, (functions, _) in files.items() for regions in functions]}
+
+    def test_left_out_lines_leave_the_figure_and_not_found_lines_stay(self):
+        # a.rs: lines 1-4 ran, 5-6 did not (llvm-cov: 6 lines, 4 run); b.rs: lines 1-3, none run.
+        data = self.report({
+            "src/a.rs": ([[code((1, 1), (6, 2), 1), code((4, 10), (6, 2), 0)]], [6, 4]),
+            "src/b.rs": ([[code((1, 1), (3, 2), 0)]], [3, 0]),
+        })
+        entries = [entry(1, "src/a.rs", ((5, 5),)), entry(2, "src/a.rs", ((6, 6),), kind="not-found"),
+                   entry(3, "src/b.rs", ((1, 2),), kind="model")]
+        result = subject.without_ledger(entries, data, {"covered": 104, "count": 120})
+        self.assertEqual(result["lines"], {"covered": 104, "count": 117})
+        self.assertEqual(result["left_out"], {"entries": 2, "lines": 3, "ran": 0})
+        self.assertEqual(result["not_found"], {"entries": 1, "lines": 1, "ran": 0})
+        self.assertEqual((result["not_applied"], result["ran"]), ([], []))
+
+    def test_a_left_out_line_that_ran_is_listed(self):
+        data = self.report({"src/a.rs": ([[code((1, 1), (6, 2), 1), code((4, 10), (6, 2), 0)]], [6, 4])})
+        result = subject.without_ledger([entry(1, "src/a.rs", ((2, 3),))], data, {"covered": 4, "count": 6})
+        self.assertEqual(result["lines"], {"covered": 2, "count": 4})
+        self.assertEqual(result["left_out"], {"entries": 1, "lines": 2, "ran": 2})
+        self.assertEqual(result["ran"], [{"entry": "entry 1 (native/ocr-runtime/src/a.rs, f, lines 2-3)", "lines": "2, 3"}])
+
+    def test_entries_are_not_applied_where_the_count_differs_from_llvm_covs(self):
+        data = self.report({"src/a.rs": ([[code((1, 1), (6, 2), 1)]], [7, 6])})
+        entries = [entry(1, "src/a.rs", ((2, 2),)), entry(2, "src/gone.rs", ((2, 2),))]
+        result = subject.without_ledger(entries, data, {"covered": 6, "count": 7})
+        self.assertEqual(result["lines"], {"covered": 6, "count": 7})
+        self.assertEqual(result["left_out"], {"entries": 0, "lines": 0, "ran": 0})
+        self.assertEqual(result["not_applied"], [
+            {"entry": "entry 1 (native/ocr-runtime/src/a.rs, f, lines 2)",
+             "why": "its file's lines could not be counted as llvm-cov counts them (6 lines, llvm-cov 7)"},
+            {"entry": "entry 2 (native/ocr-runtime/src/gone.rs, f, lines 2)", "why": "the report has no lines of this file"},
+        ])
+
+
+class RustCoverageLedgerSectionTests(unittest.TestCase):
+    def results(self):
+        ocr = measured((900, 1000), (9, 10), (45, 50))
+        ocr["ledger"] = {"lines": {"covered": 900, "count": 960}, "left_out": {"entries": 4, "lines": 40, "ran": 0},
+                         "not_found": {"entries": 1, "lines": 2, "ran": 0}, "not_applied": [],
+                         "ran": [{"entry": "entry 3 (native/ocr-runtime/src/a.rs, f, lines 7)", "lines": "7"}]}
+        return {"native/ocr-runtime": ocr, "native/ops": measured((90, 100), (9, 10), (45, 50)),
+                "native/tts": {"error": "not measured (build or run failed)"}}
+
+    def test_a_row_for_each_crate_with_entries_and_the_total_of_every_measured_crate(self):
+        stale = ledger.Stale(entry(9, "src/b.rs", ((4, 4),)), "the lines moved: the same text is now at lines = \"5\"")
+        state = {"entries": [entry(3, "src/a.rs", ((7, 7),)), stale.entry], "error": None, "stale": [stale]}
+        text = subject.ledger_section(self.results(), state)
+        rows = [line for line in text.splitlines() if line.startswith("| `") or line.startswith("| Total")]
+        self.assertEqual(rows, [
+            "| `ocr-runtime` | 93.8% | 60 | 40 lines, 4 entries | 2 lines, 1 entry | 1 entry not applied (below); left-out lines of 1 entry ran (below) |",
+            "| Total | 93.4% | 70 | 40 lines, 4 entries | 2 lines, 1 entry | |",
+        ])
+        self.assertIn('- entry 9 (native/ocr-runtime/src/b.rs, f, lines 4): the lines moved: the same text is now at lines = "5"', text)
+        self.assertIn("- entry 3 (native/ocr-runtime/src/a.rs, f, lines 7): lines 7", text)
+        self.assertIn('"not-found" stay in', text)
+
+    def test_the_main_table_is_unchanged_by_the_ledger(self):
+        results = self.results()
+        bare = {crate: {key: value for key, value in result.items() if key != "ledger"} for crate, result in results.items()}
+        self.assertEqual(subject.table(results), subject.table(bare))
+        self.assertEqual(subject.aggregate(results), subject.aggregate(bare))
+
+    def test_an_unreadable_ledger_leaves_no_line_out(self):
+        text = subject.ledger_section(self.results(), {"entries": [], "error": "tools/rust_coverage_exclusions.toml is missing", "stale": []})
+        self.assertIn("The ledger cannot be read, so no line is left out: tools/rust_coverage_exclusions.toml is missing", text)
+        self.assertNotIn("| Total", text)
+
+    def test_no_entry_for_the_crates_measured(self):
+        text = subject.ledger_section({"native/ops": measured((90, 100), (9, 10), (45, 50))},
+                                      {"entries": [entry(1, "src/a.rs", ((7, 7),))], "error": None, "stale": []})
+        self.assertIn("The ledger has no entry for the crates measured here.", text)
+
+
+class RustCoverageLedgerCommandTests(unittest.TestCase):
+    """`--check-ledger`, and a measurement whatever state the ledger is in."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.ledger = Path(folder.name) / "ledger.toml"
+        self.environment = {name: value for name, value in os.environ.items() if name != "GITHUB_ACTIONS"}
+
+    def call(self, *args, environment=None):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), patch.dict(os.environ, environment or self.environment, clear=True):
+            code = subject.main([*args, "--ledger", str(self.ledger)])
+        return code, output.getvalue()
+
+    def test_a_broken_ledger_fails_the_check(self):
+        self.ledger.write_text("[[exclusions]]\ncrate = \"native/ocr-runtime\"\n", encoding="utf-8")
+        code, output = self.call("--check-ledger")
+        self.assertEqual(code, 1)
+        self.assertIn(":1: error: entry 1: `file` must be a non-empty string", output)
+        self.assertIn("error(s) in", output)
+
+    def test_a_missing_ledger_fails_the_check(self):
+        code, output = self.call("--check-ledger")
+        self.assertEqual(code, 1)
+        self.assertIn("is missing", output)
+
+    def test_a_stale_entry_only_warns_and_github_shows_it(self):
+        stale = ledger.Stale(entry(1, "src/a.rs", ((7, 7),)), "the text of the lines changed")
+        with patch.object(ledger, "load", return_value=[stale.entry]), patch.object(ledger, "stale", return_value=[stale]):
+            code, output = self.call("--check-ledger", environment={**self.environment, "GITHUB_ACTIONS": "true"})
+        self.assertEqual(code, 0)
+        self.assertIn(":10: warning: entry 1 (native/ocr-runtime/src/a.rs, f, lines 7) does not match the source", output)
+        self.assertRegex(output, r"(?m)^::warning file=.*ledger\.toml,line=10::entry 1 ")
+        self.assertIn("1 of 1 entries do not match the sources (warnings)", output)
+
+    def test_the_measurement_goes_on_without_a_ledger(self):
+        out = Path(self.ledger.parent) / "raw.json"
+        with patch.object(subject, "measure", return_value=measured((9, 10), (1, 1), (1, 1))) as measure:
+            code, output = self.call("--crate", "native/ops", "--json", str(out))
+        self.assertEqual(code, 0)
+        self.assertEqual(measure.call_args.args[2], [])
+        self.assertIn("| `ops` | 90.0% |", output)
+        self.assertIn("The ledger cannot be read, so no line is left out", output)
+        payload = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(payload["total"]["lines"], {"covered": 9, "count": 10})
+        self.assertIn("is missing", payload["ledger"]["error"])
+        self.assertEqual(payload["ledger"]["total"]["lines"], {"covered": 9, "count": 10})
+
+    def test_only_entries_that_match_reach_the_measurement(self):
+        good, old = entry(1, "src/a.rs", ((7, 7),)), entry(2, "src/b.rs", ((4, 4),))
+        with patch.object(ledger, "load", return_value=[good, old]), \
+                patch.object(ledger, "stale", return_value=[ledger.Stale(old, "moved")]), \
+                patch.object(subject, "measure", return_value=measured((9, 10), (1, 1), (1, 1))) as measure:
+            self.call("--crate", "native/ocr-runtime")
+        self.assertEqual(measure.call_args.args[2], [good])
 
 
 @unittest.skipIf(os.name == "nt", "the stand-in programs are shell scripts")
