@@ -19,6 +19,8 @@ Status: Accepted as the P2 groundwork implementation that needs no model. Adopti
 Date: 2026-10-28
 Related: [ADR004](adr-004-audio-integration-boundaries.md), [ADR005](adr-005-managed-microphone-lifetime.md)
 
+> **Term note** (2026-12-03): The sentence below that names who asked for this work said "the user". It meant the maintainer, so it now says "the maintainer". The rest of the body was not changed.
+
 The maintainer asked for the validation of B, preliminary validation that needs no model and continued work up to the full feature set.
 What follows is the implementer's choice within that scope; it is not consent to use a new engine or model.
 
@@ -88,6 +90,8 @@ The results of 3 trials with 42 observations on the implementation and a private
 Status: P2モデル不要の基盤実装として採用。実VCエンジン採用・P2全体受入れは未完了。
 Date: 2026-10-28
 Related: [ADR004](adr-004-audio-integration-boundaries.md)、[ADR005](adr-005-managed-microphone-lifetime.md)
+
+> **呼び名の注記**（2026-12-03）：この作業を指示した人を書いた下の文は「ユーザー」と書いていた。保守担当者のことなので「保守担当者」に直した。ほかの本文は変えていない。
 
 保守担当者はBの検証、モデル不要の先行検証、全機能までの継続作業を指示した。
 以下はその範囲で行う実装担当の選択であり、新しいエンジン・モデルの利用同意ではない。

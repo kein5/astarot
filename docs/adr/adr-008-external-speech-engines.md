@@ -19,6 +19,8 @@ Status: Accepted (2026-11-15). Implemented in 0.3.0 (#272, #313).
 Date: 2026-11-15
 Related: [ADR-007](adr-007-translated-speech-through-voice-conversion.md)
 
+> **Term note** (2026-12-03): Three sentences said "the user" for the maintainer: who wrote the design memo (below), who decides the open items, and whose consent is needed before installing the engines on the test PC (both in section 12). They now say "the maintainer". The rest of the body was not changed.
+
 The maintainer wrote a design memo on 2026-11-15 and asked to "put this into v0.3.0 too". Sections 1 to 10 are that memo. Sections 11 and 12 are the result of checking the memo against the code on the same day, and a proposal for the open items in section 9.
 
 ## 1. Purpose
@@ -209,6 +211,8 @@ In VOICEVOX 0.26.1, the `type` of the reading styles was `streaming_talk`. Both 
 Status: 採用（2026-11-15）。0.3.0で実装済み（#272、#313）。
 Date: 2026-11-15
 Related: [ADR-007](adr-007-translated-speech-through-voice-conversion.md)
+
+> **呼び名の注記**（2026-12-03）：3つの文が保守担当者を「利用者」と書いていた。設計メモを書いた人（下の文）、未決事項を決める人、試験用のPCにエンジンを入れる前に同意する人（後の2つは12章）である。この3つの主語を「保守担当者」に直した。ほかの本文は変えていない。
 
 保守担当者が2026-11-15に設計メモを書き、「これもv0.3.0に入れて」と依頼した。1章から10章はそのメモである。11章と12章は、同じ日にコードと照らし合わせた結果と、9章の未決事項への提案である。
 

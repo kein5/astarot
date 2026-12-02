@@ -20,6 +20,8 @@ Status: Accepted (2026-11-14). On Windows, checked with the real RVC on this PC.
 Date: 2026-11-14
 Related: [ADR-004](adr-004-audio-integration-boundaries.md), [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-006](adr-006-external-source-health.md)
 
+> **Term note** (2026-12-03): The sentence in "What was asked" that names who asked said "the user". It meant the maintainer, so it now says "the maintainer". The rest of the body was not changed.
+
 ## What was asked
 
 On 2026-11-14 the maintainer asked: "We should make TTS and RVC work with translation in between too."
@@ -84,6 +86,8 @@ This proposal deals with the latter. It connects speaking into the microphone �
 Status: 採用（2026-11-14）。WindowsではこのPCの実物のRVCで確かめた。Linuxの管理対象の経路は、実機ではまだ確かめていない。
 Date: 2026-11-14
 Related: [ADR-004](adr-004-audio-integration-boundaries.md)、[ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-006](adr-006-external-source-health.md)
+
+> **呼び名の注記**（2026-12-03）：「求められていること」で依頼した人を書いた文は「利用者」と書いていた。保守担当者のことなので「保守担当者」に直した。ほかの本文は変えていない。
 
 ## 求められていること
 

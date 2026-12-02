@@ -18,6 +18,8 @@ Status: Accepted (2026-11-15). The setup support in the app (4.2) was implemente
 Date: 2026-11-15
 Related: [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-008](adr-008-external-speech-engines.md), [Platform constraints](../internals/platform-constraints.md), Issue #321
 
+> **Term note** (2026-12-03): The sentence below that names who decided on approach A+B said "the user". It meant the maintainer, so it now says "the maintainer". The rest of the body was not changed.
+
 In a comment on Issue #321 on 2026-11-15, the maintainer decided on approach A+B. This ADR records that approach and the reasons for it.
 
 ## 1. Background
@@ -118,6 +120,8 @@ A user who uses another virtual mixer, such as Voicemeeter, can choose that devi
 Status: 採用（2026-11-15）。アプリ側の導入支援（4.2）は 0.4.0 で実装した。Store への申請（4.1）は、申請するときの作業とする。
 Date: 2026-11-15
 Related: [ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-008](adr-008-external-speech-engines.md)、[プラットフォームの制約](../internals/platform-constraints.md)、Issue #321
+
+> **呼び名の注記**（2026-12-03）：方針 A+B を決めた人を書いた下の文は「利用者」と書いていた。保守担当者のことなので「保守担当者」に直した。ほかの本文は変えていない。
 
 Issue #321 への 2026-11-15 のコメントで、保守担当者が方針 A+B を決めた。この ADR はその方針と理由を記録する。
 
