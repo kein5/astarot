@@ -228,3 +228,86 @@ lines = "197-199"
 fingerprint = "8117e54008b7"
 kind = "wrapper"
 reason = "Passes the detector's catalog id to `models::is_installed`, which tests/models.rs tests."
+
+# ---- native/voice-conversion: direct voice and the conversion's contract -----------------------
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/direct.rs"
+function = "DirectBackend::speak"
+lines = "33-40"
+fingerprint = "9b86e6513704"
+kind = "guard"
+reason = "The trait's own `speak`, which refuses. Direct voice asks `speaking_available` first, false by default, so only a backend that says it takes speech without taking it would get here. The one backend that takes speech, `VcProcess`, has its own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/direct.rs"
+function = "VcProcess::start, VcProcess::stop, VcProcess::close, VcProcess::health, VcProcess::set_monitor_muted, VcProcess::set_direct_suppressed, VcProcess::speaking_available, VcProcess::speak"
+lines = "44-46, 47-49, 50-52, 53-55, 56-58, 59-61, 62-64, 65-72"
+fingerprint = "e9457b0a1291"
+kind = "wrapper"
+reason = "`VcProcess` as a direct voice backend: each method passes the call to the `VcProcess` method of the same name, which process.rs tests. The core runs direct voice with these."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/direct.rs"
+function = "WindowsBridge::start, WindowsBridge::stop, WindowsBridge::close, WindowsBridge::health, WindowsBridge::set_monitor_muted"
+lines = "76-78, 79-81, 82-84, 85-88, 89-91"
+fingerprint = "0b287b067dce"
+kind = "wrapper"
+reason = "audio-routing's `WindowsBridge` as a direct voice backend: each method passes the call to the bridge, which audio-routing tests, and `health` copies the bridge's five fields into a `Health`."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/direct.rs"
+function = "DirectHealth::to_json"
+lines = "147"
+fingerprint = "27c075897705"
+kind = "unreachable"
+reason = "`json!` of an object literal is always an object."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/protocol.rs"
+function = "object"
+lines = "120"
+fingerprint = "3f2aa6dff462"
+kind = "unreachable"
+reason = "Every caller passes `json!` of an object literal, which is always an object."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/protocol.rs"
+function = "ready_info, require_ready"
+lines = "136, 199-203"
+fingerprint = "3b55bdad751f"
+kind = "guard"
+reason = "The ready packet of a Seed-VC worker, which says no profile or delay. The crate starts only RVC (`VcProcess::rvc`): Seed-VC ran on the Python backend and ended with it."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "DeviceRoute::new, DeviceRoute::gates_output, DeviceRoute::drops_late_blocks, DeviceRoute::ready_timeout, DeviceRoute::input_blocks, DeviceRoute::bind, DeviceRoute::output, DeviceRoute::capture, DeviceRoute::monitor_factory, DeviceRoute::max_age_ns"
+lines = "86-88, 92-94, 95-97, 98-100, 101-103, 104-106, 107-109, 110-112, 113-115, 116-118"
+fingerprint = "605ffd852ad6"
+kind = "wrapper"
+reason = "The device route the core builds on Windows: each method passes the call to audio-routing's `WindowsRoute` or `RouteDevices`, or returns one of its constants. The crate's tests use routes of their own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "ManagedRoute::new, ManagedRoute::gates_output, ManagedRoute::drops_late_blocks, ManagedRoute::ready_timeout, ManagedRoute::input_blocks, ManagedRoute::bind, ManagedRoute::output, ManagedRoute::capture, ManagedRoute::monitor_factory"
+lines = "130-132, 136-138, 139-141, 142-144, 145-147, 148-150, 151-153, 154-156, 157-159"
+fingerprint = "bd343c4ef250"
+kind = "wrapper"
+reason = "The managed route the core builds on Linux: each method passes the call to audio-routing's `ManagedVcDevices`, or returns one of `managed_vc`'s constants. The crate's tests use routes of their own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/worker.rs"
+function = "worker_name"
+lines = "37-43"
+fingerprint = "472984ef0898"
+kind = "wrapper"
+reason = "The worker's file name for the OS, a constant. The core finds the worker in build/ by it, where tools/build_rvc_worker.py puts the binary under the same name; a test would only repeat the two strings."
