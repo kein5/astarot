@@ -11,7 +11,7 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
@@ -42,6 +42,15 @@ CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge")
 # osv-scanner cannot resolve, and nothing from it ships.
 OSV_LOCKFILES = ("uv.lock", "package-lock.json", "site/package-lock.json", "site/motion/package-lock.json",
                  "Cargo.lock")
+# The files that decide what osv-scanner finds: the lock files and the manifests they are made from,
+# by name wherever they are (each Cargo.toml of the workspace, each package.json), and its list of
+# exceptions. With --base, a finding fails the check only when one of them changed since then; on
+# other changes it is a warning, because they did not bring it in (the decision of 2026-12-02).
+# Without --base, as on pushes and the daily run, a finding fails.
+DEPENDENCY_FILES = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "pyproject.toml", "uv.lock")
+OSV_CONFIG = "osv-scanner.toml"
+# osv-scanner's exit code when it finds a known vulnerability; its other failures are errors (127).
+OSV_FOUND = 1
 SETUP_SCOPES = ("headless", "ui", "browser", "rust", "resources", "integration", "hooks")
 # The integration tests (ADR-017): the core's host for the screens in a browser, and the browsers.
 INTEGRATION_HOST = "native/browser-core-bridge"
@@ -74,6 +83,9 @@ class DevError(Exception):
 class Step:
     name: str
     argv: list[str]
+    # Exit codes that only warn: the step is reported with this message, and the plan goes on.
+    warn_on: tuple[int, ...] = ()
+    warning: str = ""
 
 
 def child_environment():
@@ -116,6 +128,13 @@ def execute(steps, root, *, dry_run):
             result = subprocess.run(argv, cwd=root, env=child_environment(), check=False)
         except OSError as exc:
             raise DevError(f"Cannot run {argv[0]}: {exc}") from exc
+        if result.returncode in step.warn_on:
+            print(f"WARNING: {step.name} (child exit {result.returncode}). {step.warning}", flush=True)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # A workflow command: GitHub shows the warning on the run and on the pull request.
+                message = step.warning.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::warning::{message}", flush=True)
+            continue
         if result.returncode:
             print(f"FAILED: {step.name} (child exit {result.returncode}).", flush=True)
             return 1
@@ -282,8 +301,20 @@ def checks_plan(args, root):
             # Known vulnerabilities (osv.dev) of every lock file: this asks osv.dev over the network.
             # Exceptions go in osv-scanner.toml with a reason and a day to look again (#835).
             lockfiles = [name for name in OSV_LOCKFILES if args.dry_run or (root / name).is_file()]
-            steps.append(Step("osv-scanner", ["osv-scanner", "scan", "source", "--config", "osv-scanner.toml",
-                *(flag for name in lockfiles for flag in ("--lockfile", name))]))
+            argv = ["osv-scanner", "scan", "source", "--config", OSV_CONFIG,
+                    *(flag for name in lockfiles for flag in ("--lockfile", name))]
+            if args.base is None:
+                steps.append(Step("osv-scanner", argv))
+            elif args.dry_run:
+                steps.append(Step(f"osv-scanner, failing only if a dependency file changed since {args.base}", argv))
+            elif changed := dependency_changes(args, root):
+                steps.append(Step(f"osv-scanner, dependency files changed: {', '.join(changed)}", argv))
+            else:
+                steps.append(Step("osv-scanner, no dependency file changed", argv, warn_on=(OSV_FOUND,),
+                    warning="osv-scanner found known vulnerabilities (the table above). They only warn here, "
+                            "because no lock file, dependency manifest or osv-scanner.toml changed since the "
+                            "base. Pushes to develop and the daily run fail on them until a pull request fixes "
+                            "them (the ci-triage skill)."))
         elif scope == "secrets":
             # Keys and tokens in the commits after --base, as gitleaks finds them with
             # .gitleaks.toml and .gitleaksignore. --redact keeps a found value out of the output.
@@ -292,6 +323,17 @@ def checks_plan(args, root):
         elif scope == "commits":
             steps.append(Step("new commits", ["cog", "check", f"{commit_base(args, root, 'commits')}..HEAD"]))
     return steps
+
+
+def dependency_changes(args, root):
+    """The dependency files (DEPENDENCY_FILES, by name) and osv-scanner.toml that differ from the
+    merge base of --base: in the commits after it, or not yet committed."""
+    base = commit_base(args, root, "vulns")
+    result = probe(["git", "diff", "--name-only", "--no-renames", "-z", base, "--"], root)
+    if result.returncode:
+        raise DevError("Cannot list the files changed since --base.")
+    return sorted(path for path in result.stdout.split("\0")
+                  if path and (PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG))
 
 
 def commit_base(args, root, scope):
@@ -417,6 +459,8 @@ def doctor(args, root, *, preflight=False):
         needed_tools.add("hk")
     if "vulns" in selected:
         needed_tools.add("osv-scanner")
+        if getattr(args, "base", None):
+            needed_tools.add("git")
     if "secrets" in selected:
         needed_tools.update(("gitleaks", "git"))
     pinned = pinned_versions(root)
@@ -563,7 +607,9 @@ def parser():
         if command == "doctor":
             sub.add_argument("--json", action="store_true", help="Machine-readable diagnostics; missing prerequisites exit 2")
         else:
-            sub.add_argument("--base", help="Local Git ref for the commits and secrets scopes; uses its merge base with HEAD")
+            sub.add_argument("--base", help="Local Git ref for the commits, secrets and vulns scopes; uses its merge base "
+                             "with HEAD. With vulns, a finding fails only if a lock file, a dependency manifest or "
+                             "osv-scanner.toml changed since then, and warns otherwise")
             sub.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
     sub = commands.add_parser("setup", help="Explicitly install development dependencies (no system installs)")
     sub.add_argument("--scope", choices=SETUP_SCOPES, default="headless")
