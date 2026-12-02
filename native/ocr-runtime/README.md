@@ -65,7 +65,18 @@ pixels; `Debug` output of words, messages and pictures shows sizes only.
 
 `cargo test` runs everything below. The conformance tests compare with the Python
 implementation and report themselves as skipped until the fixtures exist; set
-`OCR_REQUIRE_REFERENCE=1` to make that a failure. The fixtures were made with the scripts
+`OCR_REQUIRE_REFERENCE=1` to make that a failure.
+
+Part of the recorded cases is in the repository, so CI checks them too: `tests/data/cv/`
+holds 180 of the 2,962 cases of the image operations and the box offset, with their
+positions in the recorded set. They were chosen so that they run every line that the whole
+set runs. `tests/cv_conformance.rs` checks them everywhere, the whole set as well where the
+reference directory has it, and that the kept cases are the recorded ones. The steps around
+the networks (DB post-processing, CTC decoding, the chatbox detector's letterbox and
+non-maximum suppression) are checked on small made-up inputs against what RapidOCR 3.9.2,
+NumPy 1.26.4, python-bidi 0.6.11 and the 0.5.2 detector returned for them (`tests/det.rs`,
+`tests/rec.rs`, `tests/cv.rs`, `tests/chatbox.rs`). Lines that no test runs on purpose are
+listed in `tools/rust_coverage_exclusions.toml` with the reason. The fixtures were made with the scripts
 below, which ran the Python backend's OCR (`src-python/models/ocr`); they went with it in
 0.6.0 (#285), so new fixtures can no longer be made this way. The commands and results are
 the record of how the core was checked. The scripts are in the

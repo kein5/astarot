@@ -2,9 +2,10 @@
 //! to read them.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// The reference directory prepared by `reference/setup_reference.py`.
+/// The reference directory that `reference/setup_reference.py` of the `v0.5.2` tag prepared
+/// (native/ocr-runtime/README.md).
 pub fn reference_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("OCR_REFERENCE_DIR") {
         return PathBuf::from(path);
@@ -25,6 +26,25 @@ pub fn fixture(relative: &str) -> Option<serde_json::Value> {
     }
     eprintln!("SKIPPED: reference fixture `{relative}` is missing (see native/ocr-runtime/README.md)");
     None
+}
+
+/// The part of a reference fixture kept in the repository (`tests/data/`): some of its
+/// cases, with their positions in the full fixture (`indices`). The conformance tests run
+/// on it everywhere, CI included, where the full reference is not.
+pub fn committed_fixture(relative: &str) -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("data").join(relative);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap()
+}
+
+/// The cases to check against a reference fixture: the committed part always, and the full
+/// fixture as well where the local reference has it.
+pub fn case_sets(relative: &str) -> Vec<(&'static str, serde_json::Value)> {
+    let mut sets = vec![("committed", committed_fixture(relative))];
+    if let Some(full) = fixture(relative) {
+        sets.push(("full", full));
+    }
+    sets
 }
 
 pub fn b64(value: &serde_json::Value) -> Vec<u8> {
