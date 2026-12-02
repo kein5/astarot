@@ -25,7 +25,7 @@ except ImportError:
     from download_retry import retrying
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST = ROOT / 'docs/voice-stack/appimage-tools.json'
+MANIFEST = ROOT / 'tools/appimage/appimage-tools.json'
 
 
 def store_tool(directory, row, data):

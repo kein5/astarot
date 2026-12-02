@@ -35,7 +35,7 @@ python tools/build_appimage.py --download-tools
 The second command uses `build/linux/candidate/ASTAROT`, `build/appimage` and
 `build/appimage-tools`. The full builder instead keeps its AppImage staging and
 tools inside `build/linux`. The download flag fetches only the five build tools
-listed in [appimage-tools.json](appimage-tools.json), with fixed sizes and SHA-256.
+listed in [appimage-tools.json](../../tools/appimage/appimage-tools.json), with fixed sizes and SHA-256.
 Prepopulate the corresponding tool directory to build without that flag. A
 changed or missing pinned asset fails closed. The patchelf archive is verified
 before its one named executable is read and checked; other members are not extracted.
@@ -209,7 +209,7 @@ python tools/build_linux.py --download-speech \
 python tools/build_appimage.py --download-tools
 ```
 
-2つ目のコマンドは`build/linux/candidate/ASTAROT`、`build/appimage`、`build/appimage-tools`を使います。一方、全体をビルドする側はAppImageを組み立てる場所とツールを`build/linux`の中に置きます。ダウンロードのフラグで取得するのは[appimage-tools.json](appimage-tools.json)に載せた5つのビルドツールだけで、サイズとSHA-256は固定してあります。このフラグなしでビルドするときは、対応するツールのフォルダーにあらかじめツールを置いておきます。固定したファイルが変わっていたりなかったりすると、先へ進まずに失敗します。patchelfのアーカイブは名前を決めた1つの実行ファイルを読み出して確かめる前に検証します。ほかの中身は展開しません。ランタイムの`continuous`のダウンロードのURLは、上流で指す先が変わることがあります。将来食い違ったときは、意図して確認してから固定し直す必要があり、ハッシュの検査を飛ばすことはしません。
+2つ目のコマンドは`build/linux/candidate/ASTAROT`、`build/appimage`、`build/appimage-tools`を使います。一方、全体をビルドする側はAppImageを組み立てる場所とツールを`build/linux`の中に置きます。ダウンロードのフラグで取得するのは[appimage-tools.json](../../tools/appimage/appimage-tools.json)に載せた5つのビルドツールだけで、サイズとSHA-256は固定してあります。このフラグなしでビルドするときは、対応するツールのフォルダーにあらかじめツールを置いておきます。固定したファイルが変わっていたりなかったりすると、先へ進まずに失敗します。patchelfのアーカイブは名前を決めた1つの実行ファイルを読み出して確かめる前に検証します。ほかの中身は展開しません。ランタイムの`continuous`のダウンロードのURLは、上流で指す先が変わることがあります。将来食い違ったときは、意図して確認してから固定し直す必要があり、ハッシュの検査を飛ばすことはしません。
 
 tar.gzのほかに出る既定の出力は次のとおりです。
 

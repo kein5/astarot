@@ -295,7 +295,7 @@ def test_short_runtime_and_missing_squashfs_are_rejected(tmp_path):
 
 def test_wrong_tool_hash_is_rejected_before_execution(tmp_path):
     from tools.build_appimage import verify_tools
-    manifest = json.loads((Path(__file__).resolve().parents[2] / 'docs/voice-stack/appimage-tools.json').read_text())
+    manifest = json.loads((Path(__file__).resolve().parents[2] / 'tools/appimage/appimage-tools.json').read_text())
     for row in manifest['tools']:
         (tmp_path / row['name']).write_bytes(b'corrupt')
     with pytest.raises(ValueError, match='tool'):

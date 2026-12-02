@@ -1,7 +1,7 @@
 //! Proxy conversation in the core (#980, #1093, #1563): the talk AI listens to the people around
 //! the user on the listening device and answers them on the user's behalf, through the user's
 //! own speech into the virtual microphone. The design and the ten decisions are in
-//! `docs/voice-stack/talk-ai-proxy-conversation-2026-11-30.md` (PR #1560, all option (a)).
+//! `docs/design/talk-ai-proxy-conversation-2026-11-30.md` (PR #1560, all option (a)).
 //!
 //! It is the experimental feature `talk_ai_proxy` (★8 (a)), off by default; while it is off the
 //! proxy's endpoints are refused and an open session ends. Every start needs the user's consent to

@@ -43,7 +43,7 @@ came.
 ## Proxy conversation
 
 `src/proxy/` is the proxy conversation mode (#980, #1093; the design is
-`docs/voice-stack/talk-ai-proxy-conversation-2026-11-30.md`): the talk AI listens to the
+`docs/design/talk-ai-proxy-conversation-2026-11-30.md`): the talk AI listens to the
 people around the user and answers them on the user's behalf. It is pure, like
 `src/conversation.rs`: no I/O and no clock; the core gives it the time.
 

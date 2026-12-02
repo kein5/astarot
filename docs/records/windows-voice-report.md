@@ -2,7 +2,7 @@
 
 [日本語版](#windows音声の検証記録--2026-11-07日本語版)
 
-This is a record of running TTS, the bundled speech.cpp server, realtime captions, RVC, Seed-VC, input passthrough and the VR overlay on Windows. The steps are in [Windows voice features](local-setup-windows.md).
+This is a record of running TTS, the bundled speech.cpp server, realtime captions, RVC, Seed-VC, input passthrough and the VR overlay on Windows. The steps are in [Windows voice features](../voice-stack/local-setup-windows.md).
 
 ## Environment
 
@@ -483,7 +483,7 @@ The simulation shows only how a device is chosen and the speed on this PC's CPU 
 
 # Windows音声の検証記録 — 2026-11-07（日本語版）
 
-TTS、同梱のspeech.cppサーバー、リアルタイム字幕、RVC、Seed-VC、入力の転送、VRオーバーレイをWindowsで動かした記録です。手順は[Windowsの音声機能](local-setup-windows.md)にあります。
+TTS、同梱のspeech.cppサーバー、リアルタイム字幕、RVC、Seed-VC、入力の転送、VRオーバーレイをWindowsで動かした記録です。手順は[Windowsの音声機能](../voice-stack/local-setup-windows.md)にあります。
 
 ## 環境
 

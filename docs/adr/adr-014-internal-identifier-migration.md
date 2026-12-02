@@ -24,7 +24,7 @@ evidence:
 Status: Accepted (2026-11-19). The decision items follow the record of decisions in Issue #635 (2026-11-19). The implementation goes into 0.6.0 and is split into PRs as section 5 describes.
 Date: 2026-11-19
 Decision owners: the repository maintainers
-Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../voice-stack/project-rename.md), [Repository rename procedure](../voice-stack/repository-rename.md), [Display name inventory](../voice-stack/astarot-rename-inventory.md), [Core integration](../voice-stack/core-integration.md), PR #629
+Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../voice-stack/project-rename.md), [Repository rename procedure](../records/repository-rename.md), [Display name inventory](../records/astarot-rename-inventory.md), [Core integration](../voice-stack/core-integration.md), PR #629
 
 ## 1. Context
 
@@ -301,7 +301,7 @@ VR is covered by the existing fake OpenVR. Anything that cannot be confirmed on 
 Status: 採用（2026-11-19）。判断の項目は Issue #635 の決定の記録（2026-11-19）のとおりである。実装は 0.6.0 で行い、5 のとおり PR に分ける。
 Date: 2026-11-19
 Decision owners: リポジトリの保守担当者
-Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../voice-stack/project-rename.md)、[リポジトリ名の変更手順](../voice-stack/repository-rename.md)、[表示名の棚卸し](../voice-stack/astarot-rename-inventory.md)、[中核の統合](../voice-stack/core-integration.md)、PR #629
+Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../voice-stack/project-rename.md)、[リポジトリ名の変更手順](../records/repository-rename.md)、[表示名の棚卸し](../records/astarot-rename-inventory.md)、[中核の統合](../voice-stack/core-integration.md)、PR #629
 
 ## 1. Context（背景）
 

@@ -1,5 +1,5 @@
 //! One owned llama.cpp server (`llama-server`) that runs a translation LLM such as
-//! TranslateGemma (ADR-015, stage 3 of docs/voice-stack/translation-llm-runtime-plan.md).
+//! TranslateGemma (ADR-015, stage 3 of docs/records/translation-llm-runtime-plan.md).
 //!
 //! The translation's server is hosted here, apart from the speech.cpp servers of
 //! `astarot-speech-server` and their profiles (#1349). It is owned the way a speech.cpp server is

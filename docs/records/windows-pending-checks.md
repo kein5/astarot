@@ -11,7 +11,7 @@ Remove a row from this list once it is checked. Write the result in the [Windows
 - The changes in this period were checked screen by screen by running the real app on a CachyOS PC (KDE Plasma, Wayland).
 - On Windows, the CI jobs `backend-windows` and `headless (windows-latest)` pass. Both are Python tests. They do not cover the screens, rendering in WebView2, the real VRChat or key input.
 - On 2026-11-13, the screen changes were checked with a development build on Windows 11. Hotkeys, the main screen's bar and sidebar, the layout of the settings pages, the position of notices, the display of messages that were not sent, detection of the real VRChat and downloading the translation model after consent are confirmed. The results are in the "Screen changes after beta.6" section of the [verification record](windows-voice-report.md).
-- On 2026-11-14, the 0.1.0-beta.7 package (`VRCT-VOX.zip`) was extracted into a working folder and started. Starting and quitting, the usage data notice and sending, each settings page, the desktop caption overlay, and everything from downloading the translation model to translating are confirmed. The steps are in [Release candidates](release-candidates.md), in the section on starting the Windows package to check it before publishing.
+- On 2026-11-14, the 0.1.0-beta.7 package (`VRCT-VOX.zip`) was extracted into a working folder and started. Starting and quitting, the usage data notice and sending, each settings page, the desktop caption overlay, and everything from downloading the translation model to translating are confirmed. The steps are in [Release candidates](../voice-stack/release-candidates.md), in the section on starting the Windows package to check it before publishing.
 - The app installed on a PC with the installer and the CUDA package have not been started.
 
 ## What to check on Windows
@@ -48,7 +48,7 @@ The items still unchecked on Linux (a real headset, desktops other than KDE and 
 
 ## Release status
 
-- 0.1.0-beta.7 and the stable 0.1.0 were published on 2026-11-14. In the Windows packages up to 0.1.0-beta.6, local translation could not be turned on ([Release candidates](release-candidates.md) has the cause and the steps to check it with a package). The 0.1.0 package (`VRCT-VOX.zip`) was checked for the same items as beta.7.
+- 0.1.0-beta.7 and the stable 0.1.0 were published on 2026-11-14. In the Windows packages up to 0.1.0-beta.6, local translation could not be turned on ([Release candidates](../voice-stack/release-candidates.md) has the cause and the steps to check it with a package). The 0.1.0 package (`VRCT-VOX.zip`) was checked for the same items as beta.7.
 - The user documents (`site/`) and the screenshots were remade for the 0.1.0 screens on 2026-11-14. They also show the desktop caption overlay section and the speaker diarization model field (#231). The screenshots were drawn by `tools/docs_screenshots.py` from sample data, without real models or VRChat.
 
 ---
@@ -64,7 +64,7 @@ The items still unchecked on Linux (a real headset, desktops other than KDE and 
 - この期間の変更は、CachyOS（KDE Plasma、Wayland）のPCで、実際のアプリを動かして画面ごとに確かめました。
 - Windowsでは、CIの`backend-windows`と`headless (windows-latest)`が通っています。どちらもPythonの試験です。画面、WebView2での描画、実物のVRChat、キーの入力は含みません。
 - 2026-11-13にWindows 11の開発用のビルドで画面の変更を確かめました。ホットキー、メイン画面の帯とサイドバー、設定のページの構成、お知らせの位置、送らなかったメッセージの表示、実物のVRChatの検出、同意したあとの翻訳モデルの取得は確認済みです。結果は[検証記録](windows-voice-report.md)の「beta.6のあとの画面の変更」にあります。
-- 2026-11-14に、0.1.0-beta.7の配布物（`VRCT-VOX.zip`）を作業用のフォルダーへ展開して起動しました。起動と終了、利用状況のお知らせと送信、設定の各ページ、デスクトップの字幕オーバーレイ、翻訳モデルの取得から翻訳までは確認済みです。手順は[配布候補](release-candidates.md)の「公開前にWindowsのパッケージを起動して確かめる」にあります。
+- 2026-11-14に、0.1.0-beta.7の配布物（`VRCT-VOX.zip`）を作業用のフォルダーへ展開して起動しました。起動と終了、利用状況のお知らせと送信、設定の各ページ、デスクトップの字幕オーバーレイ、翻訳モデルの取得から翻訳までは確認済みです。手順は[配布候補](../voice-stack/release-candidates.md)の「公開前にWindowsのパッケージを起動して確かめる」にあります。
 - インストーラーでPCに入れたアプリと、CUDA版の配布物は起動していません。
 
 ## Windowsで確かめること
@@ -101,5 +101,5 @@ Linuxで残っている未確認（実物のヘッドセット、KDE以外のデ
 
 ## 公開の状態
 
-- 0.1.0-beta.7と正式版の0.1.0は、2026-11-14に公開しました。0.1.0-beta.6までのWindowsの配布物では、ローカル翻訳をオンにできませんでした（[配布候補](release-candidates.md)に原因と、配布物で確かめる手順があります）。0.1.0の配布物（`VRCT-VOX.zip`）でも、beta.7と同じ項目を確かめています。
+- 0.1.0-beta.7と正式版の0.1.0は、2026-11-14に公開しました。0.1.0-beta.6までのWindowsの配布物では、ローカル翻訳をオンにできませんでした（[配布候補](../voice-stack/release-candidates.md)に原因と、配布物で確かめる手順があります）。0.1.0の配布物（`VRCT-VOX.zip`）でも、beta.7と同じ項目を確かめています。
 - 利用者向けの文書（`site/`）とスクリーンショットは、2026-11-14に0.1.0の画面に合わせて作り直しました。デスクトップの字幕オーバーレイの節と、話者分離モデルの欄（#231）も写っています。スクリーンショットは`tools/docs_screenshots.py`が見本のデータで描いたもので、実物のモデルやVRChatは使っていません。

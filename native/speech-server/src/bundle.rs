@@ -11,7 +11,7 @@ use crate::{codes, Code};
 /// The release the bundle has to be.
 pub const VERSION: &str = "0.11.2";
 
-/// SHA-256 of the executable of each variant, as in docs/voice-stack/speechcpp-bundle-artifacts.json.
+/// SHA-256 of the executable of each variant, as in tools/speechcpp-bundle-artifacts.json.
 pub const HASHES: [(&str, &str); 3] = [
     ("linux-x64-cpu", "e34eeb083306e7b01ecf16be89eb901f6308d6c6c20ee6f2ecd545aa22e1580e"),
     ("linux-x64-vulkan", "d598440999a2348d3b1ddb3090a9597085e85dccb672be17608828910e92238f"),

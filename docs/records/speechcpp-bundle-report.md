@@ -9,7 +9,7 @@ It follows the design and the plan.
 ## How the bundle is built and its boundaries
 
 The [bundling tool](../../tools/speechcpp_bundle.py) verifies the pinned official release of speech.cpp **0.9.0**, from a local ZIP or an explicit `--download`, and produces only the executable, 7 notice documents and `bundle.json`.
-The download sizes, SHA256 values, source commit and notice sources are in the [pinned ledger](speechcpp-bundle-artifacts.json).
+The download sizes, SHA256 values, source commit and notice sources are in the [pinned ledger](../../tools/speechcpp-bundle-artifacts.json).
 It does not include models, reference voices, Mia2026, the VC runtime or the libspeech shared library.
 Downloads happen only at development or build time; app startup never calls them.
 
@@ -81,7 +81,7 @@ There was no publishing, push, contact with upstream or PR.
 
 [同梱ツール](../../tools/speechcpp_bundle.py)は、ローカルZIPまたは明示的な`--download`から
 speech.cpp **0.9.0** の固定公式releaseを検証し、実行ファイル、7個の通知文書、`bundle.json`だけを作る。
-取得サイズ・SHA256・source commit・通知原典は[固定台帳](speechcpp-bundle-artifacts.json)。
+取得サイズ・SHA256・source commit・通知原典は[固定台帳](../../tools/speechcpp-bundle-artifacts.json)。
 モデル・参照音声・Mia2026・VC runtime・libspeech共有ライブラリは含まない。
 ダウンロードは開発/ビルド時だけで、アプリ起動から呼ばれない。
 

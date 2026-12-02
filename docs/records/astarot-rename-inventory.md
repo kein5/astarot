@@ -2,9 +2,9 @@
 
 [日本語版](#astarot-への表示名の移行棚卸し日本語版)
 
-Status: **Carried out; kept as a record** (the inventory of 2026-11-16. The display name moved to ASTAROT in 0.5.0 and 0.5.1. The current names and identifiers are in [Names and identifiers](project-rename.md))
+Status: **Carried out; kept as a record** (the inventory of 2026-11-16. The display name moved to ASTAROT in 0.5.0 and 0.5.1. The current names and identifiers are in [Names and identifiers](../voice-stack/project-rename.md))
 Date: 2026-11-16
-Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md), [Repository rename procedure](repository-rename.md), [Names and identifiers](project-rename.md)
+Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md), [Repository rename procedure](repository-rename.md), [Names and identifiers](../voice-stack/project-rename.md)
 
 0.5.0 moves the display name from `VRCT-VOX` to `ASTAROT`. To prepare for that, this document lists the places where the display name appears. It is only an inventory, and nothing has been rewritten yet (as of writing; the rewriting was done in 0.5.0 and 0.5.1).
 
@@ -16,7 +16,7 @@ Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)
 | B. Display name in documents and the site | Rewrite to `ASTAROT` in 0.5.0 |
 | C. History and legal notices | As a rule, do not rewrite. Decide case by case |
 | D. UI text | Handle in the UI redesign work. Record only the counts here |
-| E. Internal identifiers | Out of scope. Handle in P2 ([Names and identifiers](project-rename.md)) |
+| E. Internal identifiers | Out of scope. Handle in P2 ([Names and identifiers](../voice-stack/project-rename.md)) |
 
 E covers package names, executable names, the storage locations of settings and data, the `VRCT_*` environment variables, the app ID, registry keys and ownership markers. The release file names (`VRCT-VOX.zip`, `VRCT-VOX_cuda.zip`, `VRCT-VOX_setup.exe`, `VRCT-VOX-<version>-linux-*.AppImage` and so on) also go into E, because the installer and the updater look for them by name.
 
@@ -185,9 +185,9 @@ Most occurrences in `native/`, `tools/`, `tests/`, `src-python/models/`, `bat/`,
 
 # ASTAROT への表示名の移行：棚卸し（日本語版）
 
-Status: **実行済み。記録**（2026-11-16 の棚卸し。表示名は 0.5.0 と 0.5.1 で ASTAROT に移した。今の名前と識別子は[名称と識別子](project-rename.md)にある）
+Status: **実行済み。記録**（2026-11-16 の棚卸し。表示名は 0.5.0 と 0.5.1 で ASTAROT に移した。今の名前と識別子は[名称と識別子](../voice-stack/project-rename.md)にある）
 Date: 2026-11-16
-Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)、[リポジトリ名の変更手順](repository-rename.md)、[名称と識別子](project-rename.md)
+Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)、[リポジトリ名の変更手順](repository-rename.md)、[名称と識別子](../voice-stack/project-rename.md)
 
 0.5.0 で表示名を `VRCT-VOX` から `ASTAROT` に移す。その準備として、表示名が出てくる場所を洗い出した。この文書は棚卸しだけで、書き換えはまだしていない（書いた時点。書き換えは 0.5.0 と 0.5.1 で行った）。
 
@@ -199,7 +199,7 @@ Related: [ADR-011](../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)
 | B. 文書とサイトの表示名 | 0.5.0 で `ASTAROT` に書き換える |
 | C. 履歴と法的な表示 | 原則として書き換えない。個別に判断する |
 | D. UI の表示文言 | UI 刷新の作業で扱う。ここでは件数だけを記録する |
-| E. 内部識別子 | 対象外。P2 で扱う（[名称と識別子](project-rename.md)） |
+| E. 内部識別子 | 対象外。P2 で扱う（[名称と識別子](../voice-stack/project-rename.md)） |
 
 E には、パッケージ名、実行名、設定とデータの保存先、`VRCT_*` 環境変数、アプリ ID、レジストリキー、所有マーカーが入る。配布物のファイル名（`VRCT-VOX.zip`、`VRCT-VOX_cuda.zip`、`VRCT-VOX_setup.exe`、`VRCT-VOX-<version>-linux-*.AppImage` など）も E に入れる。インストーラーと updater が名前で探すためである。
 

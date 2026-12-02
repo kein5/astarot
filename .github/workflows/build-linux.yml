@@ -22,8 +22,6 @@ on:
       - 'tools/**'
       - 'tests/**'
       - 'licenses/**'
-      - 'docs/voice-stack/speechcpp-bundle-artifacts.json'
-      - 'docs/voice-stack/appimage-tools.json'
       - 'docs/voice-stack/appimage.md'
       - 'docs/voice-stack/linux-build-pipeline.md'
       - 'docs/voice-stack/local-setup-linux.md'

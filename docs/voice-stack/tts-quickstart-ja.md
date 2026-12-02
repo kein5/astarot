@@ -127,7 +127,7 @@ The first time, the desktop shows a confirmation dialog when you close the setti
 On desktops that do not support the portal, open it with the button. Bringing Quick Chat to the front with the shortcut when it is behind a game works only on KDE (KWin).
 On XWayland, keys and focus while you are using another Wayland app may be limited by the desktop.
 It does not include a feature that suppresses key input to VRChat, nor a panel in VR space.
-The technical scope and how it was verified are written in [the Quick Chat design record](quick-chat-design.md).
+The technical scope and how it was verified are written in [the Quick Chat design record](../design/quick-chat-design.md).
 
 ## Old candidates where RVC stops right away in the AppImage
 
@@ -263,7 +263,7 @@ Enterで送信、Shift+Enterで改行、Escで閉じます。Escや閉じるボ�
 portalに対応していないデスクトップでは、ボタンから開いてください。ゲームの背面にある小窓をショートカットで前面に出す処理はKDE（KWin）のみ対応です。
 XWaylandでは、別のWaylandアプリを操作中のキーとフォーカスはデスクトップの制限を受ける場合があります。
 VRChatのキー入力を抑止する機能やVR空間のパネルは含みません。
-技術上の範囲と検証方法は[小窓の設計記録](quick-chat-design.md)に記載しています。
+技術上の範囲と検証方法は[小窓の設計記録](../design/quick-chat-design.md)に記載しています。
 
 ## AppImageでRVCがすぐ停止する旧候補について
 

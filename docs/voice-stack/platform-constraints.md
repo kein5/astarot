@@ -45,7 +45,7 @@ Sources: [Microsoft Store Policies 10.2.4](https://learn.microsoft.com/windows/a
 
 ## 4. GPUs and runtimes
 
-- CTranslate2 supports only CUDA and the CPU. This was why the release files were split in two, a CPU build and a CUDA build. The plan for resolving it is in Issue #288 (speech recognition through speech.cpp with Vulkan and similar backends, local translation through ONNX Runtime; on Windows, DirectML covers NVIDIA, AMD and Intel in one build). From 0.5.0 the two release files had the same contents, and 0.6.0 made the Windows release files a single package (the CUDA build was dropped; [One Windows package](single-package.md)).
+- CTranslate2 supports only CUDA and the CPU. This was why the release files were split in two, a CPU build and a CUDA build. The plan for resolving it is in Issue #288 (speech recognition through speech.cpp with Vulkan and similar backends, local translation through ONNX Runtime; on Windows, DirectML covers NVIDIA, AMD and Intel in one build). From 0.5.0 the two release files had the same contents, and 0.6.0 made the Windows release files a single package (the CUDA build was dropped; [One Windows package](../records/single-package.md)).
 - Moving the RVC runtime to CUDA 13 (0.4.0) requires NVIDIA driver 580 or later. Older GPUs without support lose CUDA acceleration. This goes in the system requirements (Issue #321).
 - Models are downloaded only after the user agrees. Showing the size, the provider and the license is a precondition. NLLB is CC-BY-NC, so consent is required ([Model downloads](model-downloads.md)).
 
@@ -111,7 +111,7 @@ Linux では、PipeWire のループバック（`pw-loopback`）で、ドライ�
 
 ## 4. GPU とランタイム
 
-- CTranslate2 は CUDA と CPU にしか対応していない。これが CPU 版と CUDA 版の 2 つの配布物に分かれる原因だった。解消の方針は Issue #288 にある（音声認識は speech.cpp の Vulkan など、ローカル翻訳は ONNX Runtime。Windows は DirectML で NVIDIA、AMD、Intel を 1 つのビルドで扱う）。0.5.0 から 2 つの配布物の中身は同じになり、0.6.0 で Windows の配布物を 1 つにした（CUDA 版はやめた。[Windows の配布物の一本化](single-package.md)）。
+- CTranslate2 は CUDA と CPU にしか対応していない。これが CPU 版と CUDA 版の 2 つの配布物に分かれる原因だった。解消の方針は Issue #288 にある（音声認識は speech.cpp の Vulkan など、ローカル翻訳は ONNX Runtime。Windows は DirectML で NVIDIA、AMD、Intel を 1 つのビルドで扱う）。0.5.0 から 2 つの配布物の中身は同じになり、0.6.0 で Windows の配布物を 1 つにした（CUDA 版はやめた。[Windows の配布物の一本化](../records/single-package.md)）。
 - RVC のランタイムを CUDA 13 に移すと（0.4.0）、NVIDIA ドライバは 580 以上が必要になる。対応しない古い GPU は CUDA による高速化の対象から外れる。必要環境に書く（Issue #321）。
 - モデルは、利用者の同意を得てから取得する。容量、提供元、ライセンスを示すことが前提になる。NLLB は CC-BY-NC なので、同意が必須である（[モデル取得](model-downloads.md)）。
 

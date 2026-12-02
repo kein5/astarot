@@ -210,7 +210,7 @@ No crate was added. Each crate that left the list, such as `chrono`, `ndarray` a
 
 ### RVC base models
 
-The approval record [rvc-base-artifacts.proposal.json](rvc-base-artifacts.proposal.json) was brought in line with the current download.
+The approval record [rvc-base-artifacts.proposal.json](../records/rvc-base-artifacts.proposal.json) was brought in line with the current download.
 `files` holds the three files the app downloads now (`hubert_base/config.json`, `hubert_base/pytorch_model.bin`, `rmvpe.onnx`),
 and `earlier_files` the two that the earlier PyTorch runtime downloaded and that are now recognized only so they can be deleted (`rmvpe.pt`,
 `hubert_base/preprocessor_config.json`). On 2026-11-15, the size and SHA-256 of `rmvpe.onnx` were confirmed through the Hugging Face API
@@ -274,7 +274,7 @@ The cloud traffic of speech recognition now goes through a proxy (2026-11-19, it
 
 ## Approval of rmvpe.onnx (2026-11-16, #322)
 
-By the owner's decision on the open items of #322, `rmvpe.onnx` stays in use. In the approval record [rvc-base-artifacts.proposal.json](rvc-base-artifacts.proposal.json), `status` was changed to `approved_for_app_fetch_after_user_consent`, and this decision was added to `consent`. The download arrangement does not change: the file is downloaded from the pinned revision after the user's consent and is not in the release packages. This is not an approval to redistribute.
+By the owner's decision on the open items of #322, `rmvpe.onnx` stays in use. In the approval record [rvc-base-artifacts.proposal.json](../records/rvc-base-artifacts.proposal.json), `status` was changed to `approved_for_app_fetch_after_user_consent`, and this decision was added to `consent`. The download arrangement does not change: the file is downloaded from the pinned revision after the user's consent and is not in the release packages. This is not an approval to redistribute.
 
 On 2026-11-16, the Hugging Face API confirmed that the sizes and blob IDs of the five files in the record (the three downloaded now and the two earlier ones) match the record. For the LFS files, the SHA-256 matched as well.
 
@@ -293,7 +293,7 @@ and of [DDSP-SVC's MIT](https://github.com/yxlllc/DDSP-SVC/blob/master/LICENSE),
 
 The candidate base models are the HuBERT/RMVPE of `lj1995/VoiceConversionWebUI` that the official README points to.
 The [model card](https://huggingface.co/lj1995/VoiceConversionWebUI) shows MIT, but its body is empty.
-The pinned version, size and hash are recorded in [rvc-base-artifacts.proposal.json](rvc-base-artifacts.proposal.json).
+The pinned version, size and hash are recorded in [rvc-base-artifacts.proposal.json](../records/rvc-base-artifacts.proposal.json).
 At first they were unapproved candidates that had not been downloaded. For the later approval and download, see the Mia2026 addition below.
 The base model information alone does not prove permission to use a third party's voice.
 The terms of use of speaker models and indexes are checked separately, and they are downloaded after consent. They are not bundled without permission.
@@ -317,7 +317,7 @@ librosa, libsndfile and others, is still needed in P5.
 
 ## speech.cpp release component (Windows, 2026-11-07)
 
-The Windows build also bundles the official Vulkan `speech.exe` of the pinned speech.cpp 0.10.0 and its notices. The size and SHA-256 of the original ZIP are in the [pinned ledger](speechcpp-bundle-artifacts.json). `speech.dll`, `speech.h` and `speech.lib` in the ZIP are not used, so they are left out. `speech.exe` carries MSVC build information and does not load a dynamic C runtime library, so no GCC runtime is included. The GCC documents are notices for the Linux build and stay in the same set of notices. `vulkan-1.dll` and the GPU driver are not in the release packages.
+The Windows build also bundles the official Vulkan `speech.exe` of the pinned speech.cpp 0.10.0 and its notices. The size and SHA-256 of the original ZIP are in the [pinned ledger](../../tools/speechcpp-bundle-artifacts.json). `speech.dll`, `speech.h` and `speech.lib` in the ZIP are not used, so they are left out. `speech.exe` carries MSVC build information and does not load a dynamic C runtime library, so no GCC runtime is included. The GCC documents are notices for the Linux build and stay in the same set of notices. `vulkan-1.dll` and the GPU driver are not in the release packages.
 
 The RVC and Seed-VC runtimes, the base models and the voice models are not in the release packages on either Windows or Linux. The app's setup feature only downloads them straight from their providers to the PC after the user's consent; it does not redistribute them. The sources are GitHub (uv, Python, the engine itself, ONNX Runtime), PyPI, PyTorch and Hugging Face, and the consent screen shows license links and sizes. From 2026-11-15, the RVC runtime is only ONNX Runtime (plus the NVIDIA libraries for the GPU), and the conversion is done by the bundled `astarot-rvc-worker` ("Bundled RVC worker" above). Up to 0.4.x, the Windows release packages contained the GPL-3.0-only adapter in `_internal/voice_worker/integrations/seed_vc/`, and the license documents of the frozen Python packages in `_internal/licenses/python/`. The core in 0.5.0 does not prepare the Seed-VC runtime; it downloads only the RVC runtime, from NuGet (ONNX Runtime; GitHub until 2026-11-18), PyPI (the NVIDIA libraries) and Hugging Face (the base models) (`native/voice-conversion/src/runtime.rs`). The contents of the 0.5.0 release packages are in the "Python no longer bundled" section below.
 
@@ -326,7 +326,7 @@ The Linux release packages have had the same setup feature since 2026-11-11 (the
 ## speech.cpp release component (2026-10-29)
 
 The official Linux CPU/Vulkan ZIPs of the pinned 0.9.0 are checked against their size and SHA256, and only the executables and the notices are extracted.
-See the [pinned artifact ledger](speechcpp-bundle-artifacts.json) and the [results of checking the actual files](speechcpp-bundle-report.md).
+See the [pinned artifact ledger](../../tools/speechcpp-bundle-artifacts.json) and the [results of checking the actual files](../records/speechcpp-bundle-report.md).
 The [set of notices](../../licenses/speech.cpp/NOTICE.md) keeps the MIT of speech.cpp/GGML/cpp-httplib,
 the dual license of miniaudio, and the GPLv3 + Runtime Library Exception 3.1 of the static GCC runtime.
 The executable as a whole is not to be described by speech.cpp's MIT alone. The OS libc, Vulkan loader and driver are outside the component.
@@ -368,7 +368,7 @@ Open-source software that the core could use for local translation was compared 
 
 ### Candidate models for local translation and how NLLB is handled (2026-11-18, #277)
 
-To consider whether to replace NLLB (an undecided item of #288), the licenses of the candidate models for local translation were checked. The license is the `license` field of the model card that the Hugging Face API (`/api/models/<repository>`) returned on 2026-11-18, and the version is the `sha` at that time. For cards without that field, the license file in the repository was read. How the check was done and the technical considerations are in [Local translation on the GPU and preparing publication](local-translation-gpu-2026-11-18.md).
+To consider whether to replace NLLB (an undecided item of #288), the licenses of the candidate models for local translation were checked. The license is the `license` field of the model card that the Hugging Face API (`/api/models/<repository>`) returned on 2026-11-18, and the version is the `sha` at that time. For cards without that field, the license file in the repository was read. How the check was done and the technical considerations are in [Local translation on the GPU and preparing publication](../records/local-translation-gpu-2026-11-18.md).
 
 This work added neither models nor dependencies to the release packages. `NOTICE.md` and the list of Rust dependencies do not change.
 
@@ -442,7 +442,7 @@ After the check, the model was exported with `export.py`, published with the mod
 
 ### TranslateGemma (2026-11-18, #412)
 
-As a candidate for the translation catalog, it was examined in more detail than its row in the table above. **It is not listed.** The catalog (`native/ops/data/translation_models.json`), NOTICE and the list from `tools/rust_licenses.py` do not change. No weights were downloaded, and the sizes are the values that the Hugging Face and Ollama registry APIs returned on 2026-11-18. A comparison of the routes and of how to get the weights is in [How to use TranslateGemma for translation](translategemma.md).
+As a candidate for the translation catalog, it was examined in more detail than its row in the table above. **It is not listed.** The catalog (`native/ops/data/translation_models.json`), NOTICE and the list from `tools/rust_licenses.py` do not change. No weights were downloaded, and the sizes are the values that the Hugging Face and Ollama registry APIs returned on 2026-11-18. A comparison of the routes and of how to get the weights is in [How to use TranslateGemma for translation](../records/translategemma.md).
 
 | Item | Details |
 |---|---|
@@ -592,7 +592,7 @@ To tell speakers apart in captions of game audio, Nemotron 3 Diarization (Q8_0) 
 
 On 2026-11-13, the text of OpenMDW-1.1 was read. It permits handling the model and related materials without restriction, on condition that copies of the agreement and the copyright and origin notices are kept when distributing them. The license ends for anyone who brings a lawsuit claiming patent or copyright infringement. It places no restrictions or obligations on the use of outputs. ASTAROT does not redistribute this model, so the distribution conditions do not apply. The consent screen shows links to the model card and to the license text in the repository.
 
-The original model card does not list Japanese in the training data. Neither the provider nor the converter has published its accuracy for Japanese. These conditions and the results of local tests are recorded in [Choosing and testing speaker diarization](speaker-diarization-2026-11-13.md).
+The original model card does not list Japanese in the training data. Neither the provider nor the converter has published its accuracy for Japanese. These conditions and the results of local tests are recorded in [Choosing and testing speaker diarization](../records/speaker-diarization-2026-11-13.md).
 
 Among the candidates, Streaming Sortformer v2.1 (NVIDIA Open Model License) and Multitalker Parakeet (same license) were not adopted. Sortformer v1 (CC-BY-NC-4.0) is non-commercial, so it was dropped from the candidates. The pyannote models need a login and agreement to terms of use to download, so they cannot be listed in the catalog.
 
@@ -989,7 +989,7 @@ Mozillaが公開しているMPL-2.0の本文を使った。補いのないクレ
 
 ### RVCの基礎モデル
 
-承認記録の[rvc-base-artifacts.proposal.json](rvc-base-artifacts.proposal.json)を今の取得に合わせた。
+承認記録の[rvc-base-artifacts.proposal.json](../records/rvc-base-artifacts.proposal.json)を今の取得に合わせた。
 `files`は今アプリが取得する3つ（`hubert_base/config.json`、`hubert_base/pytorch_model.bin`、`rmvpe.onnx`）、
 `earlier_files`は以前のPyTorch実行環境が取得し、今は削除のためだけに見分ける2つ（`rmvpe.pt`、
 `hubert_base/preprocessor_config.json`）。`rmvpe.onnx`のサイズとSHA-256は、2026-11-15にHugging FaceのAPIで
@@ -1052,7 +1052,7 @@ NOTICEに「RVC base models」の節を足して、出所を示した。
 
 ## rmvpe.onnxの承認（2026-11-16、#322）
 
-#322の残課題へのオーナーの決定で、`rmvpe.onnx`は使い続けることになった。承認記録の[rvc-base-artifacts.proposal.json](rvc-base-artifacts.proposal.json)では、`status`を`approved_for_app_fetch_after_user_consent`に変え、`consent`にこの決定を足した。取得の形は変わらない。固定revisionから利用者の同意を得てから取得し、配布物には含めない。再配布の承認ではない。
+#322の残課題へのオーナーの決定で、`rmvpe.onnx`は使い続けることになった。承認記録の[rvc-base-artifacts.proposal.json](../records/rvc-base-artifacts.proposal.json)では、`status`を`approved_for_app_fetch_after_user_consent`に変え、`consent`にこの決定を足した。取得の形は変わらない。固定revisionから利用者の同意を得てから取得し、配布物には含めない。再配布の承認ではない。
 
 2026-11-16にHugging FaceのAPIで、記録の5ファイル（今取得する3つと以前の2つ）のサイズとblob IDが記録と一致することを確かめた。LFSのファイルはSHA-256も一致した。
 
@@ -1071,7 +1071,7 @@ RVC-Project/Retrieval-based-Voice-Conversion-WebUI固定commit
 
 基礎モデル候補は公式READMEが指す `lj1995/VoiceConversionWebUI` のHuBERT/RMVPE。
 [モデルカード](https://huggingface.co/lj1995/VoiceConversionWebUI)はMITを表示するが本文は空である。
-固定版・サイズ・hashは[rvc-base-artifacts.proposal.json](rvc-base-artifacts.proposal.json)に記録。
+固定版・サイズ・hashは[rvc-base-artifacts.proposal.json](../records/rvc-base-artifacts.proposal.json)に記録。
 当初は未承認・未取得の候補。その後の承認・取得は下のMia2026追記を参照。
 基礎モデルの情報だけで第三者の声の利用許諾を証明しない。
 話者モデル・indexは別途利用条件を確認し、同意後に取得する。無断同梱しない。
@@ -1095,7 +1095,7 @@ librosa、libsndfile等を含む最終runtime配布条件の監査は引き続�
 
 ## speech.cpp配布部品（Windows、2026-11-07）
 
-Windows版にも固定speech.cpp 0.10.0の公式Vulkan版`speech.exe`と通知を同梱する。元ZIPのサイズとSHA-256は[固定台帳](speechcpp-bundle-artifacts.json)にある。ZIP内の`speech.dll`、`speech.h`、`speech.lib`は使わないので含めない。`speech.exe`はMSVCのビルド情報を持ち、Cランタイムの動的ライブラリを読み込まないので、GCCのランタイムは含まない。GCCの文書はLinux版のための通知で、同じ通知一式に残る。`vulkan-1.dll`とGPUドライバーは配布物に含まない。
+Windows版にも固定speech.cpp 0.10.0の公式Vulkan版`speech.exe`と通知を同梱する。元ZIPのサイズとSHA-256は[固定台帳](../../tools/speechcpp-bundle-artifacts.json)にある。ZIP内の`speech.dll`、`speech.h`、`speech.lib`は使わないので含めない。`speech.exe`はMSVCのビルド情報を持ち、Cランタイムの動的ライブラリを読み込まないので、GCCのランタイムは含まない。GCCの文書はLinux版のための通知で、同じ通知一式に残る。`vulkan-1.dll`とGPUドライバーは配布物に含まない。
 
 RVCとSeed-VCの実行環境、基礎モデル、声のモデルは、WindowsでもLinuxでも配布物に含まない。アプリの準備機能は、利用者の同意を得て提供元からこのPCへ直接取得するだけで、再配布はしない。取得先はGitHub（uv、Python、エンジン本体、ONNX Runtime）、PyPI、PyTorch、Hugging Faceで、同意画面にライセンスのリンクとサイズを示す。2026-11-15からRVCの実行環境はONNX Runtime（GPU用はNVIDIAのライブラリも）だけになり、変換は同梱の`astarot-rvc-worker`が行う（上の「RVC同梱ワーカー」）。0.4.xまでのWindowsの配布物の`_internal/voice_worker/integrations/seed_vc/`にはGPL-3.0-onlyのアダプターを、`_internal/licenses/python/`には凍結したPythonパッケージのライセンス文書を含んでいた。0.5.0の中核はSeed-VCの実行環境を準備せず、RVCの実行環境だけをNuGet（ONNX Runtime。2026-11-18まではGitHub）、PyPI（NVIDIAのライブラリ）、Hugging Face（基礎モデル）から取得する（`native/voice-conversion/src/runtime.rs`）。0.5.0の配布物の中身は下の「Pythonの同梱の終了」の節にある。
 
@@ -1104,7 +1104,7 @@ Linuxの配布物も、2026-11-11から同じ準備機能を持つ（以下のuv
 ## speech.cpp配布部品（2026-10-29）
 
 固定0.9.0の公式Linux CPU/Vulkan ZIPをサイズ・SHA256で照合し、実行ファイルと通知のみを抽出。
-[固定artifact台帳](speechcpp-bundle-artifacts.json)と[実物検証結果](speechcpp-bundle-report.md)。
+[固定artifact台帳](../../tools/speechcpp-bundle-artifacts.json)と[実物検証結果](../records/speechcpp-bundle-report.md)。
 [通知一式](../../licenses/speech.cpp/NOTICE.md)にspeech.cpp/GGML/cpp-httplibのMIT、
 miniaudioの二重ライセンス、静的GCCランタイムのGPLv3＋Runtime Library Exception 3.1を保持する。
 実行ファイル全体をspeech.cppのMITだけで説明しない。OSのlibc/Vulkan loader/driverは部品外。
@@ -1146,7 +1146,7 @@ CTranslate2翻訳はM2M100とその文章分割ファイルがMIT、NLLBとそ�
 
 ### ローカル翻訳のモデルの候補とNLLBの扱い（2026-11-18、#277）
 
-NLLBを差し替えるかの検討（#288の未決事項）のために、ローカル翻訳のモデルの候補のライセンスを確かめた。ライセンスは2026-11-18にHugging FaceのAPI（`/api/models/<リポジトリ>`）が返したモデルカードの`license`の欄で、版はそのときの`sha`である。カードに欄がないものは、リポジトリのライセンスのファイルを読んだ。調べ方と技術の面の検討は[ローカル翻訳のGPUと公開の準備](local-translation-gpu-2026-11-18.md)にある。
+NLLBを差し替えるかの検討（#288の未決事項）のために、ローカル翻訳のモデルの候補のライセンスを確かめた。ライセンスは2026-11-18にHugging FaceのAPI（`/api/models/<リポジトリ>`）が返したモデルカードの`license`の欄で、版はそのときの`sha`である。カードに欄がないものは、リポジトリのライセンスのファイルを読んだ。調べ方と技術の面の検討は[ローカル翻訳のGPUと公開の準備](../records/local-translation-gpu-2026-11-18.md)にある。
 
 この作業では、モデルも依存も配布物に足していない。`NOTICE.md`とRustの依存の一覧は変わらない。
 
@@ -1220,7 +1220,7 @@ NLLBのCC-BY-NC-4.0について確かめたこと:
 
 ### TranslateGemma（2026-11-18、#412）
 
-翻訳のカタログに載せる候補として、上の表の行より詳しく調べた。**載せていない**。カタログ（`native/ops/data/translation_models.json`）、NOTICE、`tools/rust_licenses.py`の一覧は変わらない。重みは取得しておらず、大きさはHugging FaceとOllamaのレジストリのAPIが2026-11-18に返した値である。経路と重みの入手の比較は[TranslateGemmaを翻訳に使う道筋](translategemma.md)にある。
+翻訳のカタログに載せる候補として、上の表の行より詳しく調べた。**載せていない**。カタログ（`native/ops/data/translation_models.json`）、NOTICE、`tools/rust_licenses.py`の一覧は変わらない。重みは取得しておらず、大きさはHugging FaceとOllamaのレジストリのAPIが2026-11-18に返した値である。経路と重みの入手の比較は[TranslateGemmaを翻訳に使う道筋](../records/translategemma.md)にある。
 
 | 項目 | 内容 |
 |---|---|
@@ -1370,7 +1370,7 @@ Hugging Faceのファイルの大きさとSHA-256はAPIが示すLFSの値を2026
 
 2026-11-13にOpenMDW-1.1の本文を読んだ。モデルと関連物を制限なく扱える許諾で、配布するときは契約の写しと著作権表示・出所の表示を残す条件である。特許や著作権の侵害を主張する訴訟を起こすと許諾が終わる。出力の利用には制限も義務も課さない。ASTAROTはこのモデルを再配布しないので、配布時の条件は当てはまらない。同意画面ではモデルカードとリポジトリ内のライセンス文へのリンクを示す。
 
-元のモデルカードは学習データに日本語を挙げていない。日本語での精度は提供元も変換者も公表していない。この条件と手元での試験の結果は[話者分離の選定と試験](speaker-diarization-2026-11-13.md)に記録した。
+元のモデルカードは学習データに日本語を挙げていない。日本語での精度は提供元も変換者も公表していない。この条件と手元での試験の結果は[話者分離の選定と試験](../records/speaker-diarization-2026-11-13.md)に記録した。
 
 候補のうち、Streaming Sortformer v2.1（NVIDIA Open Model License）とMultitalker Parakeet（同）は採用していない。Sortformer v1（CC-BY-NC-4.0）は非商用なので候補から外した。pyannoteのモデルは取得にログインと利用規約への同意が要るので、カタログに載せられない。
 

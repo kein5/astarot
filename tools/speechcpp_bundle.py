@@ -23,7 +23,7 @@ except ImportError:
     from download_retry import retrying
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MANIFEST = ROOT/'docs/voice-stack/speechcpp-bundle-artifacts.json'
+DEFAULT_MANIFEST = ROOT/'tools/speechcpp-bundle-artifacts.json'
 NOTICES = ROOT/'licenses/speech.cpp'
 VERSION = '0.11.2'
 COMMIT = 'cc16a71e46ee3324ca07f9df4d90ce43622ae598'

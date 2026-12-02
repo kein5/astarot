@@ -182,7 +182,7 @@ fn the_core_s_own_time_from_a_final_to_the_chatbox_and_to_audible_speech() {
     // The translation is spoken by the multilingual server; Japanese needs a server of its own.
     let (japanese, english) = (FakeTts::speechcpp(0.2), FakeTts::speechcpp(0.2));
     // speech.cpp's Qwen3-TTS starts each speech with about 0.42 s below the audible threshold
-    // (docs/voice-stack/pipeline-latency-2026-11-18.md); the core skips it.
+    // (docs/records/pipeline-latency-2026-11-18.md); the core skips it.
     english.set_leading_silence(0.42);
     let socket = UdpSocket::bind(("127.0.0.2", 0)).unwrap();
     let saved = json!({

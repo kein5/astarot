@@ -63,8 +63,7 @@
 /tools/rust_licenses.py @kein5
 /tools/distribution_policy.py @kein5
 /tools/check_voice_distribution.py @kein5
-/docs/voice-stack/speechcpp-bundle-artifacts.json @kein5
-/docs/voice-stack/appimage-tools.json @kein5
+/tools/speechcpp-bundle-artifacts.json @kein5
 
 # The licenses and notices shipped with the packages.
 /LICENSE @kein5

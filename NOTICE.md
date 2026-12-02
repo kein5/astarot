@@ -340,7 +340,7 @@ RVC voice conversion uses two base models that VRCT-VOX does not ship. After
 the user agrees on the RVC runtime setup screen, the app fetches them from
 [lj1995/VoiceConversionWebUI](https://huggingface.co/lj1995/VoiceConversionWebUI)
 at a pinned revision and checks their sizes and SHA-256
-([record](docs/voice-stack/rvc-base-artifacts.proposal.json)). That repository
+([record](docs/records/rvc-base-artifacts.proposal.json)). That repository
 marks them MIT.
 
 | Model | Files | Upstream |
