@@ -556,7 +556,7 @@ impl Voice {
 
     /// The voice changer converts the microphone now: the avatar link's `rvc` (#382).
     pub(crate) fn conversion_active(&self) -> bool {
-        self.direct.health().active
+        converts(&self.direct.health())
     }
 
     fn status(&self) -> Value {
@@ -2002,6 +2002,12 @@ impl ServerOwners {
     }
 }
 
+/// Direct voice runs and converts: a microphone passed through is not converted, so the avatar's
+/// `ASTAROT/RVC` stays false then (#382).
+fn converts(health: &astarot_voice_conversion::direct::DirectHealth) -> bool {
+    health.active && health.mode == "converted"
+}
+
 fn with_voice(core: &Arc<Core>, handler: impl FnOnce(&Voice) -> Reply) -> Reply {
     match core.voice() {
         Some(voice) => handler(voice),
@@ -2101,6 +2107,18 @@ mod tests {
     /// A probe that must never run: an owned server's port is not probed.
     fn no_probe() -> Probe {
         Arc::new(|_: &Address, _: &Event| panic!("an owned server's port was probed"))
+    }
+
+    #[test]
+    fn the_avatar_hears_of_the_voice_changer_only_while_it_converts() {
+        let health = |active: bool, mode: &str| astarot_voice_conversion::direct::DirectHealth {
+            requested: true, active, pending: false, stopping: false, mode: mode.into(), source: None, generation: 1,
+            observation_id: "1".into(), error: None, conversion_state: None, conversion_verified: false, monitor_error: None,
+            round_trip_ms: None, conversion_device: None, conversion_latency_ms: None, conversion_block_ms: None,
+        };
+        assert!(converts(&health(true, "converted")));
+        assert!(!converts(&health(true, "passthrough")), "a microphone passed through is not converted");
+        assert!(!converts(&health(false, "converted")), "a conversion that does not run yet");
     }
 
     #[test]

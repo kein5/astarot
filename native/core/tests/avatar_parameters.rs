@@ -11,6 +11,7 @@ use common::net::eventually;
 use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::net::UdpSocket;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use astarot_adapters::osc::{OscArg, OscMessage, decode_packet};
 
@@ -131,6 +132,51 @@ fn the_avatar_gets_the_app_state_once_per_change_and_a_reset_when_a_part_goes() 
     let reset = [vec![bool_of("ASTAROT/Proxy", false)], all_off].concat();
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(900)), reset, "reset");
     assert_eq!(arrived(&run.vrchat, Duration::from_millis(600)), Vec::new());
+    run.ui.stop();
+}
+
+// A change the handler could not make, or one to the same address and port, keeps the destination,
+// and what the link sent there stays sent: nothing goes again, and a reset still due would still go.
+#[test]
+fn a_destination_change_that_failed_or_kept_the_destination_sends_nothing_again() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)).len(), 4);
+    // Receiving cannot start for VRChat on this PC: the handler goes back to the destination it had.
+    run.opened.last().receive_fails.store(true, Ordering::SeqCst);
+    assert_eq!(error_code(&ui.request("/set/data/osc_ip_address", Some(json!("127.0.0.1")))), "VALIDATION_CANNOT_SET_IP");
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), Vec::new());
+    // The same port again is the same destination: nothing goes again either.
+    let port = run.vrchat.local_addr().unwrap().port();
+    run.opened.last().receive_fails.store(false, Ordering::SeqCst);
+    assert_eq!(ui.ok("/set/data/osc_port", Some(json!(port))), port);
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), Vec::new(), "the same port again");
+    run.ui.stop();
+}
+
+// A send waits while the OSC handler changes its destination, and that change waits for the
+// receive thread: a toggle heard meanwhile must not wait for the send.
+#[test]
+fn a_toggle_is_heard_while_a_value_waits_to_be_sent() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    let osc = run.opened.last();
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)).len(), 4);
+    osc.hold_sends(true);
+    ui.ok("/set/data/avatar_parameters", Some(json!({ "names": { "rvc": "Badge/RVC" } })));
+    eventually("the renamed part's send waits", || osc.sends_waiting.load(Ordering::SeqCst) > 0);
+    let mark = ui.send("/get/data/avatar_parameters", None);
+    let (done, heard) = std::sync::mpsc::channel();
+    let ear = osc.clone();
+    std::thread::spawn(move || {
+        ear.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(true)]);
+        let _ = done.send(());
+    });
+    let heard = heard.recv_timeout(Duration::from_secs(1));
+    osc.hold_sends(false);
+    assert!(heard.is_ok(), "the toggle waited for the send");
+    eventually("the toggle asks for its switch", || !ui.on(mark, "/run/avatar_parameter_control").is_empty());
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), vec![bool_of("Badge/RVC", false), bool_of("ASTAROT/RVC", false)]);
     run.ui.stop();
 }
 

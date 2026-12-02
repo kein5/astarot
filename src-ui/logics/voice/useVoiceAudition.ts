@@ -26,6 +26,9 @@ const begin = async (card: Pick<AuditionView, "kind" | "profile" | "entry">, bod
     }, ANSWER_TIMEOUT_MS);
     const reply = await requestCommand("/run/start_voice_audition", body, SAYS_REFUSAL);
     const refusal = refusalOf(reply), sent = wasSent(reply);
+    // Only on this press's own card, as the wait's end: a press made after that wait ran out is not
+    // failed by this one's late refusal.
+    if (voiceAudition.get("audition") !== pending) return sent;
     if (refusal) fail(refusal.code);
     else if (!sent) fail("backend_unavailable");
     return sent;

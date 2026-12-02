@@ -85,6 +85,33 @@ test("a press refused, not sent or not answered in time is idle at once", async 
     assert.deepEqual([silent.stop().stop.phase, silent.errors, silent.said], ["idle", [], []]);
 });
 
+// A press whose wait ran out is idle, and the user presses again: the first press's late refusal or
+// lost line is not the second's, and says nothing; the second's own answer still ends it.
+test("a late reply of an earlier press leaves the press in flight as it is", async () => {
+    for (const late of [{ status: 409, result: { error_code: "voice_route_closed" } }, false] as const) {
+        const s = await setup();
+        void s.stop().press();
+        vi.advanceTimersByTime(shapes.STOP_ANSWER_MS);
+        assert.equal(s.stop().stop.phase, "idle");
+        const second = s.stop().press();
+        assert.deepEqual(s.stop().stop, { phase: "stopping", press: 2 });
+        s.answerPress(late);
+        await vi.advanceTimersByTimeAsync(0);
+        assert.deepEqual([s.stop().stop, s.errors, s.said], [{ phase: "stopping", press: 2 }, [], []], JSON.stringify(late));
+        s.answerPress({ status: 409, result: { error_code: "voice_route_not_ready" } });
+        await second;
+        assert.deepEqual([s.stop().stop, s.errors, s.said],
+            [{ phase: "idle", press: 2 }, ["voice_route_not_ready"], [["/run/stop_voice", "voice_route_not_ready"]]], "its own refusal ends it");
+    }
+    // With no press since, a refusal that comes after the wait ran out is still said.
+    const s = await setup();
+    const press = s.stop().press();
+    vi.advanceTimersByTime(shapes.STOP_ANSWER_MS);
+    s.answerPress({ status: 409, result: { error_code: "voice_route_closed" } });
+    await press;
+    assert.deepEqual([s.stop().stop, s.errors, s.said], [{ phase: "idle", press: 1 }, ["voice_route_closed"], [["/run/stop_voice", "voice_route_closed"]]]);
+});
+
 test("the stop is offered only while something it stops runs", () => {
     const idle = { status: {}, audition: { phase: "idle" }, check: { phase: "idle" } };
     assert.equal(shapes.somethingToStop(idle), false);

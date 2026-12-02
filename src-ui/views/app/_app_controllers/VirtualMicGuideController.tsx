@@ -126,7 +126,8 @@ export const VirtualMicGuideController = () => {
                         </div>
                     </dl>
                     <p>{outputOnCable ? t("virtual_mic.found.output_set", labels) : t("virtual_mic.found.output_unset", labels)}</p>
-                    {!outputOnCable && <p><Button onClick={openTtsSettings}>{t("virtual_mic.found.open_tts")}</Button></p>}
+                    {/* Not while a check runs, as Done: its late answer would fail a check started after it. */}
+                    {!outputOnCable && <p><Button disabled={running} onClick={openTtsSettings}>{t("virtual_mic.found.open_tts")}</Button></p>}
                 </section>
 
                 <section className={guideStyles.step} aria-labelledby="virtual-mic-test">

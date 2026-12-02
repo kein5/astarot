@@ -8,7 +8,7 @@ import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { componentName, componentOf, drawWith, find, findIn, hooks, loadModule, nodesIn, treeNode, unchecked, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
-import { loadBridgeRoutes } from "../../../../../../logics/test/bridgeHarness.ts";
+import { flush, loadBridgeRoutes } from "../../../../../../logics/test/bridgeHarness.ts";
 import * as translationCatalog from "../../../../../../logics/translation/translationCatalog.ts";
 import type { ApiItem, EngineItem, TranslationCatalog, TranslationProtocol, TranslationRuntime } from "../../../../../../logics/translation/translationCatalog.ts";
 import type { PendingCatalogChange } from "../../../../../../logics/translation/useTranslationCatalog.ts";
@@ -407,6 +407,38 @@ test("a change or a read that cannot be sent says the core is not there; only a 
     await use().send("/run/remove_translation_catalog_entry", { id: "tr-1", group: "engine" });
     assert.deepEqual(asked, ["/run/remove_translation_catalog_entry", "/get/data/translation_catalog"]);
     assert.deepEqual([use().pending, use().error], [null, "translation_catalog_failed"]);
+});
+
+// One change at a time: the reading after a change the core failed (500) may be refused while a
+// newer change waits for its answer. The refusal is said, and the change waits on.
+test("a refused or unsent reading of the catalog leaves a newer change waiting for its own answer", async () => {
+    const runtime = hooks(), waiting = new Map<string, ((answer: FeatureAnswer) => void)[]>();
+    const state = await loadModule<typeof import("../../../../../../logics/translation/translationCatalogState.ts")>(
+        new URL("../../../../../../logics/translation/translationCatalogState.ts", import.meta.url), runtime, { "./translationCatalog.ts": translationCatalog });
+    const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
+        new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
+            "./translationCatalogState.ts": state,
+            "../common/ipcClient.ts": { requestCommand: (endpoint: string) => new Promise(resolve => {
+                waiting.set(endpoint, [...waiting.get(endpoint) ?? [], answer => { resolve(replyOf(endpoint, answer)); }]);
+            }) },
+        });
+    const use = () => runtime.render(module.useTranslationCatalog);
+    // The core's answer to the oldest request of the endpoint still waiting.
+    const answer = (endpoint: string, given: FeatureAnswer) => waiting.get(endpoint)?.shift()?.(given);
+    const CATALOG = "/get/data/translation_catalog", pending = { endpoint: REGISTER, id: null, group: "api" };
+    for (const read of [{ status: 423, result: { error_code: "translation_catalog_busy" } }, false] as const) {
+        const failed = use().send("/run/use_translation_catalog_entry", { id: "tr-1", group: "engine" });
+        answer("/run/use_translation_catalog_entry", { status: 500, result: "Internal error" });
+        await failed;
+        const registering = use().send(REGISTER, { group: "api" });
+        answer(CATALOG, read);
+        await flush();
+        assert.deepEqual([use().pending, use().error, use().errorGroup],
+            [pending, read === false ? "backend_unavailable" : "translation_catalog_busy", "api"], JSON.stringify(read));
+        answer(REGISTER, { status: 400, result: { error_code: "translation_catalog_url_invalid" } });
+        await registering;
+        assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "translation_catalog_url_invalid", "api"], "its own answer ends it");
+    }
 });
 
 test("an entry added, used or removed makes the page read the translation settings it may have changed", async () => {

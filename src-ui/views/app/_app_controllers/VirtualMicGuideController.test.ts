@@ -172,6 +172,12 @@ test("while a check runs the meter follows it and the dialog cannot be put away"
     assert.ok(dialog);
     dialog.props.onOpenChange(false);
     assert.ok(!s.calls.includes("close"));
+    // TTS does not play into the cable: its settings wait too, as their button closes the guide and a
+    // check started after it would take the running check's late answer.
+    const unset = await setup(context, { notice: false, opened: true, current: status({ cables: [CABLE] }),
+        check: { ...IDLE, phase: "running", playback: CABLE.playback, level: 0.62 } });
+    const settings = unset.all(unset.render(), kitStandIns.Button).find(button => button.props.children === "virtual_mic.found.open_tts");
+    assert.equal(settings?.props.disabled, true);
 });
 
 for (const language of ["en", "ja"]) test(`${language}: the line about the output device says the state; the way to the settings is the button under it`, () => {

@@ -142,13 +142,18 @@ const Providers = ({ onStart }: { onStart: () => void }) => {
     const status = selected
         ? t("talk_ai.providers.status", { name: selected.name, state: t(`talk_ai.state.${cardState(selected, false, view)}`) })
         : undefined;
+    // A refused read of the catalog is said here, where the cards are missing for it (#1328), until
+    // the catalog is read; the fold opens for it, as for a partner not set up.
+    const refusal = view.catalogError;
     return (
-        <SetupSection title={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} status={status} needed={catalog !== null && !ready}>
+        <SetupSection title={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} status={status}
+            needed={(catalog !== null && !ready) || refusal !== null}>
             <section className={catalogStyles.container} aria-label={t("talk_ai.providers.title")} data-setting-id="talk_ai_providers">
+                {refusal && <p role="alert" className={styles.problem} data-catalog-refusal>{talkErrorText(t, refusal)}</p>}
                 {/* No layout switch here: two or three cards need no other layout (#1540). They
                     follow the layout chosen in the other catalogs. */}
                 {catalog === null
-                    ? <p>{t("talk_ai.providers.loading")}</p>
+                    ? !refusal && <p>{t("talk_ai.providers.loading")}</p>
                     : (["local", "api"] as const).map(group => {
                         const items = catalog.filter(item => item.cloud === (group === "api"));
                         if (items.length === 0) return null;

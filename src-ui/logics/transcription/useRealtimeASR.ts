@@ -167,8 +167,9 @@ const updateSettings = (value: RealtimeAsrSettings) => {
         }
         updateState(invalidated);
     }
+    // The error stays as it is: a request of the user's cleared it when it was sent, and the read
+    // after a save the core failed keeps that save's refusal on the page.
     realtimeASR.set("settings", value);
-    updateError(null);
 };
 const updateBuiltinVocabulary = (value: unknown) => {
     const terms = builtinTermsOf(value);
@@ -193,6 +194,11 @@ export function send(endpoint: string, data?: unknown): Promise<boolean>;
 export function send(endpoint: string, data: unknown, write: WriteOptions): Promise<Answer>;
 export async function send(endpoint: string, data?: unknown, write?: WriteOptions): Promise<boolean | Answer> {
     if (endpoint !== STATE) updateError(null);
+    return deliver(endpoint, data, write);
+}
+// A request sent without clearing the error: what send does after it, and the reads after a save
+// the core failed (500), which are not the user's and leave that save's refusal on the page.
+async function deliver(endpoint: string, data?: unknown, write?: WriteOptions): Promise<boolean | Answer> {
     if (!own(endpoint)) {
         const response = write ? lineOf(await requestCommand(endpoint, data, write)) : await sendCommand(endpoint, data);
         if (response === false) updateError("backend_unavailable");
@@ -202,7 +208,7 @@ export async function send(endpoint: string, data?: unknown, write?: WriteOption
     const refusal = refusalOf(reply);
     if (refusal) {
         updateError(refusal.code || "realtime_request_failed");
-        if (endpoint === "/set/data/realtime_asr_settings" && refusal.status === 500) void send(SETTINGS);
+        if (endpoint === "/set/data/realtime_asr_settings" && refusal.status === 500) void deliver(SETTINGS);
     } else if (!wasSent(reply)) updateError("backend_unavailable");
     return write ? lineOf(reply) : wasSent(reply);
 }

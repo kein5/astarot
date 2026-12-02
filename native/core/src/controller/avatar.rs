@@ -201,6 +201,13 @@ pub fn toggled(value: Option<&OscArg>) -> Option<bool> {
     }
 }
 
+/// A destination by its address and port. One address written two ways (`::1` and
+/// `0:0:0:0:0:0:0:1`) is one destination, so setting it again keeps what was sent there.
+fn destination_of(ip: String, port: Value) -> (String, Value) {
+    let ip = ip.parse::<std::net::IpAddr>().map_or(ip, |address| address.to_string());
+    (ip, port)
+}
+
 /// What the link keeps between looks.
 #[derive(Default)]
 struct LinkState {
@@ -212,6 +219,9 @@ struct LinkState {
     audible: bool,
     /// The OSC destination (`OSC_IP_ADDRESS`, `OSC_PORT`) the values in `sent` went to.
     destination: Option<(String, Value)>,
+    /// How many avatar changes were heard: a send that was under way at one is not taken as sent
+    /// to the new avatar.
+    avatars: u64,
 }
 
 /// The link's thread and the right to stop it.
@@ -252,6 +262,7 @@ impl Core {
             // toggles sets its switch as it loads.
             state.sent.clear();
             state.heard.clear();
+            state.avatars += 1;
             return;
         }
         let Some(name) = address.strip_prefix(AVATAR_PARAMETERS) else { return };
@@ -267,37 +278,59 @@ impl Core {
         }
     }
 
-    /// One look: what the avatar should have now, sent where it changed.
+    /// The OSC destination messages go to, as the settings name it.
+    fn avatar_destination(&self) -> (String, Value) {
+        destination_of(self.config().read(keys::OSC_IP_ADDRESS), self.config().read_json(keys::OSC_PORT))
+    }
+
+    /// One look: what the avatar should have now, sent where it changed. What to send is decided
+    /// under the state's lock and sent without it: a send waits while the OSC handler changes its
+    /// destination, and that change waits for VRChat's receive thread, which may be waiting for
+    /// this lock to hear a toggle (`avatar_heard`).
     fn avatar_look(&self) {
         let settings = self.avatar_settings();
         let Some(adapters) = self.adapters() else { return };
         let (active, rvc) = self.voice().map_or((false, false), |voice| (voice.speech_active(), voice.conversion_active()));
         let translating = self.config().read(keys::ENABLE_TRANSLATION);
         let proxy = self.talk_proxy_active();
-        let destination = (self.config().read(keys::OSC_IP_ADDRESS), self.config().read_json(keys::OSC_PORT));
+        let destination = self.avatar_destination();
+        let (avatars, wanted, sends) = {
+            let mut state = self.avatar.state();
+            // A new destination has none of the values: every one goes again.
+            if state.destination.as_ref() != Some(&destination) {
+                state.sent.clear();
+                state.destination = Some(destination.clone());
+            }
+            if !active {
+                state.audible = false;
+            }
+            // While the controls do not work, what the toggles said is forgotten: when they work
+            // again, a toggle's next value sets its switch.
+            if !settings.enabled || !settings.controls {
+                state.heard.clear();
+            }
+            let observed = Observed { speaking: active && state.audible, translating, rvc, proxy };
+            let wanted = desired(&settings, observed);
+            let sends = plan(&state.sent, &wanted);
+            (state.avatars, wanted, sends)
+        };
+        if sends.is_empty() {
+            return;
+        }
+        let delivered: Vec<(String, OscArg)> =
+            sends.into_iter().filter(|(name, value)| adapters.send_avatar_parameter(name, value.clone())).collect();
         let mut state = self.avatar.state();
-        // A new destination has none of the values: every one goes again.
-        if state.destination.as_ref() != Some(&destination) {
-            state.sent.clear();
-            state.destination = Some(destination);
+        // The avatar changed while sending: the next look sends everything to the new one. A new
+        // destination is seen by the next look, which sends everything there. A send that failed
+        // is not recorded, so the next look tries it again.
+        if state.avatars != avatars {
+            return;
         }
-        if !active {
-            state.audible = false;
-        }
-        // While the controls do not work, what the toggles said is forgotten: when they work
-        // again, a toggle's next value sets its switch.
-        if !settings.enabled || !settings.controls {
-            state.heard.clear();
-        }
-        let observed = Observed { speaking: active && state.audible, translating, rvc, proxy };
-        let wanted = desired(&settings, observed);
-        for (name, value) in plan(&state.sent, &wanted) {
-            if adapters.send_avatar_parameter(&name, value.clone()) {
-                if wanted.iter().any(|(wanted, _)| *wanted == name) {
-                    state.sent.insert(name, value);
-                } else {
-                    state.sent.remove(&name);
-                }
+        for (name, value) in delivered {
+            if wanted.iter().any(|(wanted, _)| *wanted == name) {
+                state.sent.insert(name, value);
+            } else {
+                state.sent.remove(&name);
             }
         }
     }
@@ -353,11 +386,11 @@ impl Core {
             }
         }
         let Some(adapters) = self.adapters() else { return };
-        let mut state = self.avatar.state();
-        for (name, value) in plan(&state.sent, &[]) {
+        // Sent without the state's lock, as a look sends.
+        let sent = std::mem::take(&mut self.avatar.state().sent);
+        for (name, value) in plan(&sent, &[]) {
             adapters.send_avatar_parameter(&name, value);
         }
-        state.sent.clear();
     }
 }
 
@@ -377,6 +410,16 @@ mod tests {
 
     fn with(value: Value) -> LinkSettings {
         LinkSettings::read(&value, &json!({ "avatar_parameters": true }))
+    }
+
+    #[test]
+    fn one_address_written_two_ways_is_one_destination() {
+        let port = json!(9000);
+        assert_eq!(destination_of("::1".into(), port.clone()), destination_of("0:0:0:0:0:0:0:1".into(), port.clone()));
+        assert_eq!(destination_of("127.0.0.1".into(), port.clone()).0, "127.0.0.1");
+        assert_ne!(destination_of("127.0.0.1".into(), port.clone()), destination_of("127.0.0.2".into(), port.clone()));
+        assert_ne!(destination_of("::1".into(), port.clone()), destination_of("::1".into(), json!(9001)));
+        assert_eq!(destination_of("fe80::1%eth0".into(), port).0, "fe80::1%eth0", "a scope is kept as it was written");
     }
 
     #[test]
