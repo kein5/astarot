@@ -43,8 +43,9 @@ enum Microphone {
     Fails(&'static str),
     /// A tone whose stop takes this long, as a device slow to let go.
     SlowToStop(Duration),
-    /// This many 20 ms parts of the tone at once, then nothing.
-    Burst(usize),
+    /// This many 20 ms parts of the tone at once, then nothing, or after this pause one block more
+    /// (four parts).
+    Burst(usize, Option<Duration>),
 }
 
 /// A route in memory with the managed route's rules: the OS gate mutes the output, and one block
@@ -114,7 +115,7 @@ impl VcRoute for Route {
             Microphone::Tone(fails) => Box::new(ToneCapture::new(fails.map(str::to_owned), callbacks)),
             Microphone::Fails(code) => Box::new(Failing { code, callbacks }),
             Microphone::SlowToStop(delay) => Box::new(SlowToStop { capture: ToneCapture::new(None, callbacks), delay: *delay }),
-            Microphone::Burst(parts) => Box::new(Burst { parts: *parts, callbacks }),
+            Microphone::Burst(parts, then) => Box::new(Burst { parts: *parts, then: *then, callbacks: Some(callbacks), later: None }),
         }
     }
     fn monitor_factory(&self) -> MonitorFactory {
@@ -195,19 +196,33 @@ impl Capture for SlowToStop {
     }
 }
 
-/// A microphone that hands over many parts at once (PipeWire's quanta can), then nothing.
+/// A microphone that hands over many parts at once (PipeWire's quanta can), then nothing, or one
+/// block more after a pause.
 struct Burst {
     parts: usize,
-    callbacks: CaptureCallbacks,
+    then: Option<Duration>,
+    callbacks: Option<CaptureCallbacks>,
+    later: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Capture for Burst {
     fn start(&mut self) -> astarot_audio_routing::Result<()> {
-        (self.callbacks.on_audio)(&tone().repeat(2 * self.parts));
+        let mut callbacks = self.callbacks.take().expect("one start");
+        (callbacks.on_audio)(&tone().repeat(2 * self.parts));
+        if let Some(pause) = self.then {
+            self.later = Some(std::thread::spawn(move || {
+                std::thread::sleep(pause);
+                (callbacks.on_audio)(&tone().repeat(2 * 4));
+            }));
+        }
         Ok(())
     }
     fn request_stop(&self) {}
-    fn stop(&mut self) {}
+    fn stop(&mut self) {
+        if let Some(later) = self.later.take() {
+            let _ = later.join();
+        }
+    }
 }
 
 /// A started session of `voice` on `route`.
@@ -286,7 +301,7 @@ fn silence_from_the_worker_is_played_as_silence_and_is_no_conversion() {
     let voice = Voice::new("silence");
     let route = Arc::new(Route::default());
     let process = start(&voice, Some(40), route.clone(), None);
-    eventually("an answer played", || !route.played().bytes.is_empty());
+    eventually("an answer played", || !route.played().bytes.is_empty() && process.health().state == "idle");
     let health = process.health();
     assert_eq!((health.state.as_str(), health.converted_blocks, health.conversion_verified), ("idle", 0, false));
     assert!(route.played().bytes.iter().all(|&b| b == 0));
@@ -312,7 +327,7 @@ fn a_worker_that_stops_answering_ends_the_session_once_its_block_is_too_old() {
     // wait first: the overrun of the test below.)
     clock_running();
     let began = Instant::now();
-    let (health, _) = failed_with(&Voice::new("stall"), Some(40), Route { microphone: Microphone::Burst(2), ..Route::default() });
+    let (health, _) = failed_with(&Voice::new("stall"), Some(40), Route { microphone: Microphone::Burst(2, None), ..Route::default() });
     assert_eq!(health.error.as_deref(), Some("vc_block_expired"));
     assert!(began.elapsed() < Duration::from_secs(5));
 }
@@ -329,8 +344,8 @@ fn a_worker_that_never_says_ready_is_given_up_at_the_routes_time() {
 fn a_stop_while_the_worker_loads_ends_the_session_without_an_error() {
     let voice = Voice::new("quiet");
     let process = start(&voice, Some(40), Arc::new(Route::default()), None);
-    // The worker is loading by now: the session waits for its ready packet.
-    std::thread::sleep(Duration::from_millis(300));
+    // The worker has started and is loading: the session waits for its ready packet.
+    eventually("the worker's start", || voice.asked_block() == "40");
     assert!(process.health().pending);
     let began = Instant::now();
     assert!(process.close(common::TIMEOUT));
@@ -389,25 +404,30 @@ fn a_microphone_that_fails_ends_the_session_with_the_code_it_is_shown_by() {
 fn blocks_handed_over_faster_than_the_worker_takes_them_overrun_the_managed_route() {
     // Two blocks at once: the second has no room to wait.
     clock_running();
-    let (health, _) = failed_with(&Voice::new("gpu"), Some(40), Route { microphone: Microphone::Burst(4), ..Route::default() });
+    let (health, _) = failed_with(&Voice::new("gpu"), Some(40), Route { microphone: Microphone::Burst(4, None), ..Route::default() });
     assert_eq!(health.error.as_deref(), Some("vc_capture_overrun"));
 }
 
 #[test]
 fn a_device_route_drops_the_blocks_a_slow_worker_would_answer_late_and_goes_on() {
     // Four blocks of 80 ms at once, to a worker that takes 300 ms for each: the voice stays in
-    // time by losing the blocks it could only play late, rather than falling behind.
+    // time by losing the blocks it could only play late, rather than falling behind. A block in
+    // time comes 1.5 s later: by its answer, the four were all taken from the queue.
     clock_running();
     let voice = Voice::new("slow:300");
-    let route = Arc::new(DeviceRoute(Route { microphone: Microphone::Burst(16), ..Route::default() }));
+    let microphone = Microphone::Burst(16, Some(Duration::from_millis(1500)));
+    let route = Arc::new(DeviceRoute(Route { microphone, ..Route::default() }));
     let process = start(&voice, Some(80), route.clone(), None);
-    eventually("one converted block", || process.health().converted_blocks == 1);
-    std::thread::sleep(Duration::from_millis(1000));
+    eventually("the block in time converted", || process.health().converted_blocks == 2);
     let health = process.health();
-    assert_eq!((health.state.as_str(), health.converted_blocks, health.error), ("converted", 1, None));
-    // A device route has no OS gate: muted until told otherwise, the answer is played as silence.
+    assert_eq!((health.state.as_str(), health.error.as_deref()), ("converted", None));
+    // One of the four reached the worker, and the block in time.
+    assert_eq!(std::fs::read_to_string(voice.runtime().join("blocks")).unwrap(), "2");
+    // The round trip shown is the worker's 300 ms.
+    assert!(health.round_trip_ms.is_some_and(|ms| (300..1000).contains(&ms)), "{health:?}");
+    // A device route has no OS gate: muted until told otherwise, the answers are played as silence.
     let played = route.0.played();
-    assert_eq!(played.bytes.len(), p::Block::from_ms(80).unwrap().pcm_bytes());
+    assert_eq!(played.bytes.len(), 2 * p::Block::from_ms(80).unwrap().pcm_bytes());
     assert!(played.bytes.iter().all(|&b| b == 0));
     assert!(process.close(common::TIMEOUT));
 }
@@ -426,21 +446,36 @@ fn speech_plays_through_the_conversion_in_place_of_the_microphone() {
     let route = Arc::new(Route::default());
     let process = start(&voice, Some(40), route.clone(), None);
     eventually("converting", || process.speaking_available() && process.health().converted_blocks >= 1);
-    // 600 ms in pieces: at most 0.4 s ahead of what plays, and back once all of it had time to.
-    let said = speech(600);
+    // 1.2 s at one level, then 40 ms at another and half a sample, in pieces of 80 ms.
+    let level = |value: i16, ms: usize| value.to_le_bytes().repeat(48 * ms);
+    let said = [level(5000, 1200), level(7000, 40), vec![1]].concat();
     let mut firsts = Vec::new();
+    let mut asked = Vec::new();
     let began = Instant::now();
-    let mut first = |_: i64, rate: u32| {
-        firsts.push(rate);
-        Ok(())
-    };
-    process.speak(&mut said.chunks(5000).map(|piece| Ok::<_, String>(piece.to_vec())), &|| Ok(()), &mut first).unwrap();
-    assert!(began.elapsed() >= Duration::from_millis(600), "{:?}", began.elapsed());
+    {
+        let mut pieces = said.chunks(7680).map(|piece| {
+            asked.push(began.elapsed());
+            Ok::<_, String>(piece.to_vec())
+        });
+        let mut first = |_: i64, rate: u32| {
+            firsts.push(rate);
+            Ok(())
+        };
+        process.speak(&mut pieces, &|| Ok(()), &mut first).unwrap();
+    }
+    let took = began.elapsed();
     assert_eq!(firsts, [p::RATE], "the first audio is told once");
-    // The worker's answer to the speech was played, a whole block of it.
+    // At most 0.4 s ahead of what plays: the 14th piece is asked for once 1.04 s of speech had
+    // been sent, about 0.56 s in.
+    assert!((Duration::from_millis(450)..Duration::from_millis(900)).contains(&asked[13]), "{asked:?}");
+    // Back once all of it had time to play, and its quarter of a second after.
+    assert!((Duration::from_millis(1240)..Duration::from_millis(2200)).contains(&took), "{took:?}");
+    // The worker's answers to the speech were played: a whole block of it, and its last part.
     let block = p::Block::from_ms(40).unwrap().pcm_bytes();
-    let answer = converted(&5000i16.to_le_bytes().repeat(block / 2));
+    let answer = converted(&level(5000, 40));
     eventually("the speech is heard", || route.played().bytes.chunks(block).any(|played| played == answer));
+    let last = converted(&level(7000, 20));
+    eventually("the speech's last part is heard", || route.played().bytes.chunks(PART).any(|played| played == last));
     // Whole pieces of 80 ms leave nothing over to send at the end.
     process.speak(&mut std::iter::once(Ok::<_, String>(speech(80)[..7680].to_vec())), &|| Ok(()), &mut |_, _| Ok(())).unwrap();
     assert!(process.close(common::TIMEOUT));

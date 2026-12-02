@@ -6,6 +6,7 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -133,6 +134,9 @@ fn a_setup_fetches_checks_and_puts_the_runtime_in_place() {
     fs::create_dir_all(folder.join(".cache")).unwrap();
     let served = Served::new();
     let runtime = small(&served, "rvc", "cpu");
+    // As a network gives them: a few bytes at a time.
+    served.pieces(LIBRARY, 7);
+    served.pieces(ASSET, 3);
     let setup = RuntimeSetup::new(options(dir.path(), &served, &runtime));
     let started = setup.start(&request(&runtime)).unwrap();
     let job_id = started["jobs"]["rvc"]["job_id"].as_str().unwrap().to_owned();
@@ -158,10 +162,16 @@ fn one_setup_runs_at_a_time_and_a_cancel_stops_it_where_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let served = Served::new();
     let runtime = small(&served, "rvc", "cpu");
-    served.hold(LIBRARY);
+    // The archive's first 10 bytes come, then nothing.
+    served.hold_after(LIBRARY, 10);
     let setup = RuntimeSetup::new(options(dir.path(), &served, &runtime));
     let job_id = setup.start(&request(&runtime)).unwrap()["jobs"]["rvc"]["job_id"].as_str().unwrap().to_owned();
-    eventually("the archive's download", || served.fetched() == [LIBRARY]);
+    // The job tells how far its step has come.
+    let size = runtime.libraries[0].size;
+    eventually("the first bytes counted", || {
+        let job = &setup.state()["jobs"]["rvc"];
+        job["phase"] == "libraries" && job["step"] == 1 && job["received_bytes"] == 10 && job["total_bytes"] == size
+    });
     assert_eq!(setup.start(&request(&runtime)).unwrap_err(), Code::VcRuntimeBusy);
     assert_eq!(setup.cancel("rvc", "another job").unwrap_err(), Code::StaleJob);
     assert_eq!(setup.cancel(ONNX_CUDA, &job_id).unwrap_err(), Code::StaleJob);
@@ -185,8 +195,7 @@ fn a_cancel_during_the_check_ends_the_workers_check() {
     fs::write(dir.path().join("rvc/probe-hold"), "").unwrap();
     let setup = RuntimeSetup::new(options(dir.path(), &served, &runtime));
     let job_id = setup.start(&request(&runtime)).unwrap()["jobs"]["rvc"]["job_id"].as_str().unwrap().to_owned();
-    eventually("the check", || setup.state()["jobs"]["rvc"]["phase"] == "verifying");
-    std::thread::sleep(Duration::from_millis(200));
+    eventually("the worker holding its check", || dir.path().join("rvc/probe-started").exists());
     let began = Instant::now();
     setup.cancel("rvc", &job_id).unwrap();
     assert_eq!(finished(&setup, "rvc")["phase"], "cancelled");
@@ -220,16 +229,18 @@ fn a_close_does_not_wait_past_its_time_for_a_download_that_cannot_be_stopped_yet
     let dir = tempfile::tempdir().unwrap();
     let served = Served::new();
     let runtime = small(&served, "rvc", "cpu");
+    let opening = Arc::new(AtomicBool::new(false));
     let slow: Arc<dyn Transport> = {
-        let served = served.clone();
+        let (served, opening) = (served.clone(), opening.clone());
         Arc::new(move |url: &str| {
+            opening.store(true, Ordering::SeqCst);
             std::thread::sleep(Duration::from_millis(800));
             served.open(url)
         })
     };
     let setup = RuntimeSetup::new(SetupOptions { transport: slow, ..options(dir.path(), &served, &runtime) });
     setup.start(&request(&runtime)).unwrap();
-    eventually("the libraries' step", || setup.state()["jobs"]["rvc"]["phase"] == "libraries");
+    eventually("the connection opening", || opening.load(Ordering::SeqCst));
     let began = Instant::now();
     assert!(!setup.close(Duration::from_millis(50)));
     assert!(began.elapsed() < Duration::from_millis(700));
@@ -327,13 +338,15 @@ fn what_an_earlier_run_already_has_is_not_fetched_again() {
     let (_, job) = set_up(options(dir.path(), &served, &runtime), &runtime);
     assert_eq!(job["phase"], "ready");
     assert!(served.fetched().is_empty(), "{:?}", served.fetched());
-    // One of the same size but other bytes is fetched again.
+    // Ones of the same sizes but other bytes are fetched again.
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("rvc");
     let served = Served::new();
     let runtime = small(&served, "rvc", "cpu");
     fs::create_dir_all(folder.join("downloads")).unwrap();
     fs::write(folder.join("downloads/ort.zip"), vec![0; runtime.libraries[0].size as usize]).unwrap();
+    fs::create_dir_all(folder.join("assets/rmvpe")).unwrap();
+    fs::write(folder.join("assets/rmvpe/rmvpe.onnx"), vec![0; NETWORK.len()]).unwrap();
     assert_eq!(set_up(options(dir.path(), &served, &runtime), &runtime).1["phase"], "ready");
     assert_eq!(served.fetched(), [LIBRARY, ASSET]);
     // Of two archives, the one unpacked before the second failed is not fetched again.
@@ -415,6 +428,41 @@ fn the_workers_check_decides_whether_a_runtime_is_ready_and_warns_when_its_gpu_c
 }
 
 #[test]
+fn a_record_of_finished_steps_that_is_not_this_setups_is_started_over() {
+    // Another version's steps, a record of the wrong shape, or a file that is not one at all:
+    // nothing is taken as finished, and the setup runs every step.
+    let served = Served::new();
+    let runtime = small(&served, "rvc", "cpu");
+    let version = runtime::version_of(&runtime);
+    for record in [json!({ "version": "0000000000000000", "steps": ["libraries", "assets"] }).to_string(), json!({ "version": version, "steps": "libraries" }).to_string(), "not json".into()] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("rvc")).unwrap();
+        fs::write(dir.path().join("rvc/.steps.json"), &record).unwrap();
+        let before = served.fetched().len();
+        assert_eq!(set_up(options(dir.path(), &served, &runtime), &runtime).1["phase"], "ready", "{record}");
+        assert_eq!(served.fetched()[before..], [LIBRARY, ASSET], "{record}");
+    }
+}
+
+#[test]
+fn a_step_that_fails_while_it_is_cancelled_ends_as_cancelled() {
+    // The archive's connection is slow to open and then refused; the cancel came meanwhile.
+    let dir = tempfile::tempdir().unwrap();
+    let served = Served::new();
+    let runtime = small(&served, "rvc", "cpu");
+    let refused: Arc<dyn Transport> = Arc::new(|_: &str| -> Result<Box<dyn astarot_ops::downloads::transport::Body>, astarot_ops::downloads::Error> {
+        std::thread::sleep(Duration::from_millis(500));
+        Err(astarot_ops::downloads::Error::Other("refused".into()))
+    });
+    let setup = RuntimeSetup::new(SetupOptions { transport: refused, ..options(dir.path(), &served, &runtime) });
+    let job_id = setup.start(&request(&runtime)).unwrap()["jobs"]["rvc"]["job_id"].as_str().unwrap().to_owned();
+    eventually("the libraries' step", || setup.state()["jobs"]["rvc"]["phase"] == "libraries");
+    setup.cancel("rvc", &job_id).unwrap();
+    let job = finished(&setup, "rvc");
+    assert_eq!((job["phase"].as_str(), job["error_code"].clone()), (Some("cancelled"), Value::Null));
+}
+
+#[test]
 fn libraries_the_app_has_loaded_take_their_place_at_its_next_start() {
     // On Windows the app's own ONNX Runtime keeps its folder until the app ends (#900): a repair
     // leaves the new libraries for the next start, and does not check them where they cannot run.
@@ -434,11 +482,13 @@ fn libraries_the_app_has_loaded_take_their_place_at_its_next_start() {
     let (setup, job) = set_up(windows(), &runtime);
     assert_eq!(job["phase"], "ready", "the first setup has nothing loaded yet");
     fs::write(folder.join("lib/earlier-only"), "").unwrap();
-    // A check now would fail: it must not run.
+    // A check now would fail: it must not run. The other steps still do.
     fs::write(folder.join("probe-exit"), "4").unwrap();
+    fs::remove_file(folder.join("assets/rmvpe/rmvpe.onnx")).unwrap();
     setup.start(&request(&runtime)).unwrap();
     let job = finished(&setup, "rvc");
     assert_eq!((job["phase"].as_str(), job["path"].clone()), (Some("restart_required"), json!(folder.to_string_lossy())));
+    assert_eq!(fs::read(folder.join("assets/rmvpe/rmvpe.onnx")).unwrap(), NETWORK);
     assert!(folder.join("lib/earlier-only").is_file(), "the libraries in use stay");
     assert!(folder.join("lib.part/libonnxruntime.so").is_file() && folder.join("lib.at-next-start.json").is_file());
     drop(setup);
@@ -491,6 +541,8 @@ fn llama_cpps_server_is_checked_by_listing_its_devices() {
     for (printed, phase, warning) in [
         (r#"test "$NO_COLOR" = 1 || exit 2; echo "Available devices:"; echo "  Vulkan0: A GPU""#, "ready", None),
         (r#"echo "Available devices:""#, "ready", Some("llamacpp_no_gpu")),
+        // A long log before the device: all of it is read.
+        (r#"i=0; while [ $i -lt 40 ]; do echo "load_backend: loaded a backend from a library of its own"; i=$((i+1)); done; echo "  Vulkan0: A GPU""#, "ready", None),
         (r#"echo "Vulkan0: A GPU"; exit 1"#, "failed", None),
     ] {
         let dir = tempfile::tempdir().unwrap();

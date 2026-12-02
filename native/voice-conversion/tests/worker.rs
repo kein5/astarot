@@ -92,18 +92,21 @@ fn a_packet_that_comes_after_the_caller_gave_up_is_not_taken() {
     let voice = Voice::new("gpu");
     let prepared = prepared(&voice, Some(40));
     let pipe = WorkerPipe::start(&prepared.worker, &prepared.args, None).unwrap();
-    // The worker's ready packet is waiting by the time the caller reads, then gives up.
-    std::thread::sleep(Duration::from_millis(500));
+    // The caller's first check lets the read go on once the worker has written its ready packet;
+    // the next one, made on the packet, gives up.
     let mut checks = 0;
     let read = pipe.read::<Caller>(TIMEOUT, &mut || {
         checks += 1;
-        if checks == 1 {
-            Ok(())
-        } else {
-            Err(Caller::Gone)
+        if checks > 1 {
+            return Err(Caller::Gone);
         }
+        eventually("the worker's start", || voice.asked_block() == "40");
+        std::thread::sleep(Duration::from_millis(100));
+        Ok(())
     });
     assert_eq!(read.unwrap_err(), Caller::Gone);
+    // The packet was taken and dropped: nothing more comes.
+    assert_eq!(pipe.read(Duration::from_millis(300), &mut fine).unwrap_err(), Code::VcWorkerStalled);
 }
 
 #[test]
@@ -118,6 +121,18 @@ fn a_worker_that_ends_is_the_end_of_its_pipe() {
     eventually("the worker's end", || pipe.exited());
     // Its input closed too: once a write has failed, nothing more is taken.
     eventually("a refused send", || pipe.send(vec![0; 64 * 1024]).is_err());
+    assert!(pipe.end());
+}
+
+#[test]
+fn nothing_is_read_from_a_worker_after_it_broke_the_pipes_contract() {
+    // Past bytes that are not a packet, the stream cannot be trusted to be in step again, even
+    // though a whole packet follows.
+    let voice = Voice::new("garbage");
+    let prepared = prepared(&voice, Some(40));
+    let mut pipe = WorkerPipe::start(&prepared.worker, &prepared.args, None).unwrap();
+    assert_eq!(pipe.read(TIMEOUT, &mut fine).unwrap_err(), Code::VcPacketInvalid);
+    assert_eq!(pipe.read(TIMEOUT, &mut fine).unwrap_err(), Code::VcWorkerEof);
     assert!(pipe.end());
 }
 
@@ -156,7 +171,10 @@ fn audition(prepared: &PreparedRvc, sample: &[u8]) -> (Result<(), Error>, Writte
 
 #[test]
 fn an_audition_converts_the_sample_in_blocks_at_its_pace_with_a_silent_tail() {
-    clock_running();
+    // The app's clock has run for longer than an answer may come after its block (2 s): each
+    // block is stamped with when it would have been captured.
+    monotonic_ns();
+    std::thread::sleep(Duration::from_millis(2100));
     let voice = Voice::new("gpu");
     let prepared = prepared(&voice, Some(40));
     let block = prepared.block.unwrap();
@@ -238,10 +256,15 @@ fn the_callers_own_failures_end_the_audition_as_they_are() {
 
 #[test]
 fn a_sample_longer_than_ten_seconds_is_refused() {
+    clock_running();
     let voice = Voice::new("gpu");
-    let (result, written) = audition(&prepared(&voice, Some(40)), &vec![0; MAX_SAMPLE_BYTES + 2]);
+    let prepared = prepared(&voice, Some(40));
+    let (result, written) = audition(&prepared, &vec![0; MAX_SAMPLE_BYTES + 2]);
     assert_eq!(result.unwrap_err(), Code::VoiceAuditionSampleInvalid);
     assert!(written.is_empty());
+    // Ten seconds are taken: the caller stops it after its first block.
+    let result = audition::convert_sample(&prepared, &mut || Ok(vec![1; MAX_SAMPLE_BYTES]), &mut |_, _| Err(Caller::Gone), &|| Ok(()));
+    assert_eq!(result, Err(Caller::Gone));
 }
 
 #[test]

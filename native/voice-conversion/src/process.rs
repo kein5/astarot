@@ -1260,14 +1260,35 @@ mod tests {
         let process = requested(40);
         assert!(process.offer_audio(&vec![0u8; PART]));
         std::thread::sleep(std::time::Duration::from_millis(2));
-        assert!(process.offer_audio(&vec![0u8; PART]));
+        // The last part, and 100 bytes (about 1 ms) after it.
+        assert!(process.offer_audio(&vec![0u8; PART + 100]));
         let arrived = astarot_audio_routing::sync::monotonic_ns() as i64;
         let state = process.shared.state.lock().unwrap();
         let block = &state.queue[0];
         let (start, end) = (block.info["start_ns"].as_i64().unwrap(), block.info["end_ns"].as_i64().unwrap());
-        assert!(end <= arrived, "the block ends {} ns in the future", end - arrived);
+        let after = 100 * 1_000_000_000 / 96_000;
+        assert!(end <= arrived - after, "the block ends {} ns after the audio that came after it began", end - (arrived - after));
         assert_eq!(end - start, 40_000_000);
         crate::protocol::require_fresh(end, arrived, crate::protocol::DEVICE_MAX_AGE_NS).expect("the block is fresh when it is queued");
+    }
+
+    #[test]
+    fn a_block_whose_last_part_came_late_is_stamped_from_when_its_first_part_began() {
+        // A part handed over late does not move the block's stamps forward: the block's age
+        // counts from when its audio began, so a block held up on its way is judged as old as it
+        // is.
+        clock_running();
+        let process = requested(40);
+        let before = monotonic_ns() as i64;
+        // A part, and 100 bytes (about 1 ms) after it.
+        assert!(process.offer_audio(&vec![0u8; PART + 100]));
+        let after = monotonic_ns() as i64;
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(process.offer_audio(&vec![0u8; PART - 100]));
+        let start = process.shared.state.lock().unwrap().queue[0].info["start_ns"].as_i64().unwrap();
+        // The first part began 20 ms, and the 100 bytes, before it arrived.
+        let back = 20_000_000 + 100 * 1_000_000_000 / 96_000;
+        assert!((before - back..=after - back).contains(&start), "{} ns off", start - (after - back));
     }
 
     #[test]
