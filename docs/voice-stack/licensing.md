@@ -720,6 +720,22 @@ On 2026-12-01, osv.dev published GHSA-ghv9-86vm-4v8m (Critical) for `cross-spawn
 - 7.1.2 came out on 2026-11-29, so it was public for 2 days on 2026-12-01. No release with the fix had been public for 14 days ([development guide](../development.md)): the first, 7.1.0, came out on 2026-11-28. Taking it is an exception to that rule.
 - 7.1.2 is the newest 7.x release. It also has the fix for GHSA-w3gc-668g-rf8f (fixed in 7.1.1), which osv.dev did not list yet on 2026-12-01, and a fix for 7.1.1's regression with batch files found on `PATH`. The package on npm has the same files as the `v7.1.2` tag of the source, apart from the tests.
 
+## terser 5.51.3 for the guide's animations (2026-12-02)
+
+On 2026-12-01, osv.dev published GHSA-6jpm-p5cq-9q44 (Medium) for `terser` before 5.51.3: with an input source map, terser copied the map's original sources into its output even with `includeSources: false`. The indirect `terser` 5.51.2 in `site/motion/package-lock.json`, the project that renders the guide's animations with Remotion, then failed the check of known vulnerabilities. It is a development dependency, so the release packages and NOTICE do not change.
+
+- `terser` comes through `terser-webpack-plugin` 5.6.1 (from `webpack`, which `@remotion/bundler` asks for). The plugin asks for ^5.31.1, so the lock file alone moves terser to 5.51.3, and no other package changes.
+- 5.51.3 came out on 2026-11-20, so it was public for 12 days on 2026-12-02. Taking it is an exception to the 14-day rule ([development guide](../development.md)), decided on 2026-12-02. 5.51.4, from the same day, only removes source maps that 5.51.3 shipped by mistake. The license (BSD-2-Clause) and the dependencies do not change.
+
+## Remotion 4.0.544 for the guide's animations (2026-12-02)
+
+On 2026-12-01, osv.dev also published GHSA-37g9-w4hg-h9qr (High) for `ws` 8.x before 8.23.0: a peer that keeps sending pings and stops reading can make the other end hold pongs until it runs out of memory. `site/motion/package-lock.json` has `ws` 8.21.0 through `@remotion/renderer`, which asks for exactly that version. On 2026-12-02, it was decided to update the Remotion packages and not to override `ws`.
+
+- `remotion`, `@remotion/bundler`, `@remotion/cli` and `@remotion/renderer` go from 4.0.543 to 4.0.544 together, and the other 26 `@remotion/` packages in the lock file follow. 4.0.544 came out on 2026-11-16, so it was public for 16 days on 2026-12-02 ([development guide](../development.md)). 4.0.545 and later had been public for less than 14 days.
+- Remotion 4.0.544 asks for exactly `mediabunny` 1.66.0, so `mediabunny` and its three encoders (`@mediabunny/aac-encoder`, `@mediabunny/flac-encoder`, `@mediabunny/mp3-encoder`) go from 1.64.0 to 1.66.0, which came out on 2026-11-13. They are MPL-2.0, as before. npm would also have moved 16 `@babel/` entries within their ranges. Remotion does not ask for that, so they keep their versions.
+- The Remotion License does not change. The lock file now names it (`SEE LICENSE IN LICENSE.md`) for ten `@remotion/` packages that had no license or `Remotion License` there before, and `@remotion/effects` stays `UNLICENSED`. All of them are development dependencies, so the release packages and NOTICE do not change.
+- This update does not fix GHSA-37g9-w4hg-h9qr. Every `@remotion/renderer` release up to 4.0.548, and its main branch on 2026-12-02, ask for exactly `ws` 8.21.0. The check of known vulnerabilities keeps failing on `ws` until a Remotion release asks for 8.23.0 or later.
+
 ## libpipewire in the AppImage (2026-11-25, #1205)
 
 The AppImage now carries `libpipewire-0.3.so.0`, the PipeWire client library, so that it starts on a system without PipeWire. The launcher uses this copy only when the host has no libpipewire of its own ([AppImage notes](appimage.md#run)). No other package format changes.
@@ -1497,6 +1513,22 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 - `package.json`の`overrides`で`npm-run-all2`の`cross-spawn`を7.1.2にし、`site/motion/package.json`でも`execa`の`cross-spawn`を同じく7.1.2にした。7.1.2は7.0.6と同じMITで、求める`which`、`path-key`、`shebang-command`も同じなので、ほかの依存は変わらない。
 - 7.1.2は2026-11-29に出ていて、2026-12-01の時点で公開から2日。直った版で公開から14日たったものはなく（[開発の手引き](../development.md)）、最初の7.1.0も2026-11-28に出た。この決まりの例外として取り込む。
 - 7.1.2は7.xでいちばん新しい版。2026-12-01の時点でosv.devにまだ載っていないGHSA-w3gc-668g-rf8f（7.1.1で直った）の修正と、`PATH`で見つかるバッチファイルについての7.1.1の不具合の修正も入っている。npmのパッケージのファイルは、試験を除いて、ソースの`v7.1.2`のタグと同じ。
+
+## 手引きのアニメーションのterser 5.51.3（2026-12-02）
+
+2026-12-01に、osv.devが`terser`の5.51.3の前までにGHSA-6jpm-p5cq-9q44（Medium）を公開した。入力のソースマップを渡すと、`includeSources: false`でも、terserがマップの元のソースを出力に写してしまう、というもの。これで、`site/motion/package-lock.json`（手引きのアニメーションをRemotionで作るプロジェクト）の間接の依存の`terser` 5.51.2が、既知の脆弱性の検査で落ちるようになった。開発の依存なので、配布物とNOTICEは変わらない。
+
+- `terser`は`terser-webpack-plugin` 5.6.1から入っている（`@remotion/bundler`が求める`webpack`の依存）。プラグインは^5.31.1を求めるので、lockファイルだけでterserを5.51.3にでき、ほかの依存は変わらない。
+- 5.51.3は2026-11-20に出ていて、2026-12-02の時点で公開から12日。14日の決まり（[開発の手引き](../development.md)）の例外として、2026-12-02の決定で取り込む。同じ日の5.51.4は、5.51.3が誤って含めたソースマップを外しただけ。ライセンス（BSD-2-Clause）と依存は変わらない。
+
+## 手引きのアニメーションのRemotion 4.0.544（2026-12-02）
+
+2026-12-01に、osv.devは`ws`の8.xの8.23.0の前までにもGHSA-37g9-w4hg-h9qr（High）を公開した。相手がpingを送り続けて読み取りを止めると、こちらがpongを溜め続けてメモリが尽きる、というもの。`site/motion/package-lock.json`の`ws` 8.21.0は`@remotion/renderer`から入っていて、rendererはちょうどこの版を求める。2026-12-02に、`ws`をoverrideで上げず、Remotionのパッケージを上げることに決まった。
+
+- `remotion`、`@remotion/bundler`、`@remotion/cli`、`@remotion/renderer`を、揃えて4.0.543から4.0.544にした。lockファイルにあるほかの26の`@remotion/`のパッケージも合わせて上がる。4.0.544は2026-11-16に出ていて、2026-12-02の時点で公開から16日（[開発の手引き](../development.md)）。4.0.545より新しい版は、公開から14日たっていなかった。
+- Remotion 4.0.544はちょうど`mediabunny` 1.66.0を求めるので、`mediabunny`と3つのエンコーダー（`@mediabunny/aac-encoder`、`@mediabunny/flac-encoder`、`@mediabunny/mp3-encoder`）が1.64.0から1.66.0（2026-11-13）に上がる。どれも前と同じMPL-2.0。npmは`@babel/`の16の項目も範囲の中で上げようとしたが、Remotionが求めるものではないので、版はそのままにした。
+- Remotion Licenseは変わらない。lockファイルでは、前はライセンスがないか`Remotion License`と書いてあった10の`@remotion/`のパッケージに、`SEE LICENSE IN LICENSE.md`と書かれるようになった。`@remotion/effects`は`UNLICENSED`のまま。どれも開発の依存なので、配布物とNOTICEは変わらない。
+- この更新では、GHSA-37g9-w4hg-h9qrは直らない。`@remotion/renderer`は4.0.548までのどの版も、2026-12-02の時点のmainブランチも、ちょうど`ws` 8.21.0を求める。Remotionの版が8.23.0以上を求めるようになるまで、既知の脆弱性の検査は`ws`で落ち続ける。
 
 ## AppImageのlibpipewire（2026-11-25、#1205）
 
