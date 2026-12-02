@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import i18next from "i18next";
-import { branchAt, readLocale } from "../test/locales.ts";
+import { branchAt, readLocale, textAt } from "../test/locales.ts";
 import type { LocaleBranch } from "../test/locales.ts";
-import { errorCodeOf, errorTextKeys, isErrorCode, resolveErrorText, voiceErrorText } from "./errorText.ts";
+import { errorCodeOf, errorTextKeys, isErrorCode, logNoticeWords, noticeWords, resolveErrorText, voiceErrorText } from "./errorText.ts";
 import type { Translate } from "./errorText.ts";
 
 test("a field's refusal is said in its code's words, or as could not be saved", () => {
@@ -58,6 +58,35 @@ test("the resolver asks for the keys in order, with the code only for the words 
     ]);
 });
 
+// The message log's notices (useMessage.ts): a failed recognition and a word the filter caught.
+test("the log says the first code with backend_errors words, for the side that failed, or the core's message", () => {
+    const have = new Set(["ASR_ERROR", "AUDIO_OPEN_ERROR", "TRANSCRIPTION_API_TIMEOUT", "TRANSCRIPTION_API_AUTH_FAILED"].map(code => `backend_errors.${code}`));
+    const asked: unknown[][] = [], checked: string[] = [];
+    const t: Translate = (key, params) => { asked.push([key, params]); return key; };
+    const exists = (key: string) => { checked.push(key); return have.has(key); };
+    const said = (codes: unknown[], source: unknown, message?: string) => logNoticeWords(codes, source, message)(t, exists);
+    // The engine's reason comes before the failure's code.
+    assert.equal(said(["TRANSCRIPTION_API_TIMEOUT", "ASR_ERROR"], "mic", "English"), "backend_errors.TRANSCRIPTION_API_TIMEOUT");
+    // A reason the locale has no words for gives way to the failure's code, said for the side that failed.
+    assert.equal(said(["TRANSCRIPTION_API_SOMETHING_NEW", "AUDIO_OPEN_ERROR"], "speaker", "English"), "backend_errors.AUDIO_OPEN_ERROR");
+    // A code's words outside backend_errors are a notice's (noticeWords), not the log's.
+    assert.equal(said(["TRANSCRIPTION_API_AUTH_FAILED", "ASR_ERROR"], "mic"), "backend_errors.TRANSCRIPTION_API_AUTH_FAILED");
+    assert.deepEqual(asked, [
+        ["backend_errors.TRANSCRIPTION_API_TIMEOUT", { context: "mic" }],
+        ["backend_errors.AUDIO_OPEN_ERROR", { context: "speaker" }],
+        ["backend_errors.TRANSCRIPTION_API_AUTH_FAILED", { context: "mic" }],
+    ]);
+    // With no code the locale has words for, the core's message. Only capitals, digits and "_" make a
+    // code: other text is never made into a key, not even a key the locale has (AUDIO_OPEN_ERROR_mic).
+    checked.length = 0;
+    have.add("backend_errors.AUDIO_OPEN_ERROR_mic");
+    assert.equal(said([undefined, "NOT_A_CODE"], "mic", "English default"), "English default");
+    assert.equal(said([undefined, undefined], undefined, "Detected by word filter: hello"), "Detected by word filter: hello");
+    assert.equal(said(["Detected by word filter: hello", "AUDIO_OPEN_ERROR_mic", "asr_error", 7], undefined), undefined);
+    assert.deepEqual(checked, ["backend_errors.NOT_A_CODE"]);
+    assert.equal(asked.length, 3);
+});
+
 // The voice codes: the voice pages and the main screen's notices (voiceErrorText).
 const locales: Record<string, LocaleBranch> = Object.fromEntries(["en", "ja"].map(language => [language, readLocale(language)]));
 const resources = Object.fromEntries(Object.entries(locales).map(([language, translation]) => [language, { translation }]));
@@ -103,6 +132,17 @@ for (const language of ["en", "ja"]) test(`${language}: the codes the UI makes a
     // The route's own setup codes come from voice_setup_errors.
     assert.equal(voiceErrorText("managed_setup_timeout", "RVC", t, exists, ["voice_setup_errors"]),
         t("voice_setup_errors.managed_setup_timeout"));
+});
+
+// An engine that refused the key stops recognition. The log says so; the notice's words for the
+// same code (a field's) say only that the key was refused.
+for (const language of ["en", "ja"]) test(`${language}: the log says an engine's refused key in its own words, not the notice's`, async () => {
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: language, fallbackLng: false, resources });
+    const t: Translate = (key, params) => i18n.t(key, params), exists = (key: string) => i18n.exists(key);
+    const logged = logNoticeWords(["TRANSCRIPTION_API_AUTH_FAILED", "ASR_ERROR"], "mic", "English default")(t, exists);
+    assert.equal(logged, textAt(locales[language], "backend_errors.TRANSCRIPTION_API_AUTH_FAILED"));
+    assert.notEqual(logged, noticeWords("TRANSCRIPTION_API_AUTH_FAILED", "English default")(t, exists));
 });
 
 test("an unknown code is shown as it is, with where to look", () => {
