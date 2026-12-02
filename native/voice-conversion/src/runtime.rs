@@ -715,6 +715,8 @@ fn python_json(value: &Value, out: &mut String) {
                     '\n' => out.push_str("\\n"),
                     '\r' => out.push_str("\\r"),
                     '\t' => out.push_str("\\t"),
+                    '\u{8}' => out.push_str("\\b"),
+                    '\u{c}' => out.push_str("\\f"),
                     c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
                         let mut units = [0u16; 2];
                         for unit in c.encode_utf16(&mut units) {
@@ -2275,5 +2277,19 @@ mod tests {
         assert!(folder.join("engine/weights/voice.pth").is_file(), "a user's model stays");
         assert!(!folder.join("engine/code.py").exists());
         assert!(folder.join("lib").is_dir());
+    }
+
+    #[test]
+    fn the_version_text_is_what_python_json_dumps_with_sorted_keys_writes() {
+        // `json.dumps(value, sort_keys=True)` of the same value, from Python 3.
+        let value = json!({
+            "b": [1, 2.5, null, true, false, -3],
+            "a": "q\" b\\ n\n r\r t\t bs\u{8} ff\u{c} c\u{1} us\u{1f} del\u{7f} ~ é 日 😀",
+            "c": {},
+            "d": [],
+        });
+        let mut text = String::new();
+        python_json(&value, &mut text);
+        assert_eq!(text, r#"{"a": "q\" b\\ n\n r\r t\t bs\b ff\f c\u0001 us\u001f del\u007f ~ \u00e9 \u65e5 \ud83d\ude00", "b": [1, 2.5, null, true, false, -3], "c": {}, "d": []}"#);
     }
 }
