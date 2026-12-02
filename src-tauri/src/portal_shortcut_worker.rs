@@ -393,6 +393,58 @@ mod tests {
         assert_eq!(ticket.result.try_recv().unwrap(), Err("portal_timeout".into()));
     }
 
+    /// A job dropped without an answer (its worker thread ended) is not waited for until its
+    /// deadline: the caller hears at once.
+    #[test]
+    fn a_job_dropped_unanswered_ends_its_callers_wait_at_once() {
+        let jobs = Mailbox::<u32, u32>::default();
+        let ticket = jobs.submit(1, Duration::from_secs(60));
+        drop(jobs.next());
+        assert_eq!(ticket.receive(), Err("portal_timeout".into()));
+        assert!(Instant::now() < ticket.operation.deadline);
+    }
+
+    /// The worker asks for its next job, here as good as always before there is one, and waits
+    /// for it; it gets the job submitted after it asked. Should the job come first, it takes it
+    /// at once, which the test accepts too: nothing here waits for a set time.
+    #[test]
+    fn the_worker_waits_for_a_job_submitted_after_it_asked() {
+        let jobs = Arc::new(Mailbox::<u32, u32>::default());
+        let (asking, asked) = mpsc::channel();
+        let worker = {
+            let jobs = Arc::clone(&jobs);
+            std::thread::spawn(move || {
+                asking.send(()).unwrap();
+                jobs.next().binding
+            })
+        };
+        asked.recv().unwrap();
+        let _ticket = jobs.submit(7, Duration::from_secs(60));
+        assert_eq!(worker.join().unwrap(), 7);
+    }
+
+    /// A connection that failed after its bind was given up does not hold back the next bind:
+    /// only the failure of a bind that is still wanted starts the wait before connecting again.
+    #[test]
+    fn a_failed_connection_for_an_abandoned_bind_does_not_hold_back_the_next() {
+        let jobs = Mailbox::default();
+        let state = Arc::new(FakeState::default());
+        let mut worker = Worker::default();
+        let abandoned = jobs.submit(1, Duration::from_secs(60));
+        let processed = worker.process(jobs.next(), |operation| {
+            operation.cancel();
+            Err::<FakePortal, _>("portal_unavailable".into())
+        });
+        assert_eq!(processed, Processed::Failed(Restore::NotNeeded));
+        assert_eq!(abandoned.receive(), Err("portal_cancelled".into()));
+        assert!(worker.retry.is_none());
+        assert_eq!(worker.backoff, RETRY_MIN);
+        let next = jobs.submit(2, Duration::from_secs(60));
+        assert_eq!(worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready))), Processed::Bound);
+        assert_eq!(next.receive(), Ok(2));
+        assert_eq!(state.opens.load(Ordering::Relaxed), 1);
+    }
+
     #[test]
     fn dropping_caller_cancels_its_operation() {
         let jobs = Mailbox::<u32, u32>::default();

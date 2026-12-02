@@ -350,6 +350,38 @@ mod tests {
         r.message = "長い文章".repeat(600);
         assert!(validate("quick_chat", &r).is_ok());
     }
+    /// A request's id names it in the retries and the acknowledgements: up to 64 ASCII letters,
+    /// digits and hyphens, as a UUID. Any other id is refused before its message is looked at.
+    #[test]
+    fn a_request_is_named_by_a_short_plain_id() {
+        let named = |id: &str| Request { id: id.into(), message: "こんにちは".into() };
+        let (longest, too_long) = ("x".repeat(64), "x".repeat(65));
+        for id in ["0f8b6c1e-2d3a-4b5c-8d9e-0a1b2c3d4e5f", "a", longest.as_str()] {
+            assert_eq!(validate("quick_chat", &named(id)), Ok(()), "{id}");
+        }
+        for id in ["", too_long.as_str(), "a b", "a_b", "../a", "ｉｄ", "a\n"] {
+            assert_eq!(validate("quick_chat", &named(id)), Err("quick_chat_invalid_request".into()), "{id:?}");
+            let empty = Request { id: id.into(), message: " ".into() };
+            assert_eq!(validate("quick_chat", &empty), Err("quick_chat_invalid_request".into()), "{id:?}");
+        }
+    }
+    /// The acknowledgements of the last 64 requests are kept for their retries; a retry of an
+    /// older one is a new request.
+    #[test]
+    fn the_last_64_acknowledgements_are_kept_for_retries() {
+        let mut queue = Mailbox::default();
+        let sent = |id: usize| Request { id: format!("q-{id}"), message: "こんにちは".into() };
+        for id in 0..=64 {
+            assert_eq!(queue.submit(sent(id), true), Ok(None));
+            assert!(queue.take().is_some());
+            assert!(queue.finish(&format!("q-{id}"), true).unwrap().accepted);
+        }
+        assert_eq!(queue.completed.len(), 64);
+        assert_eq!(queue.submit(sent(1), true), Ok(Some(Reply { id: "q-1".into(), accepted: true })));
+        assert_eq!(queue.submit(sent(64), true), Ok(Some(Reply { id: "q-64".into(), accepted: true })));
+        assert_eq!(queue.submit(sent(0), true), Ok(None), "forgotten, so taken as new");
+        assert_eq!(queue.take().map(|request| request.id), Some("q-0".to_string()));
+    }
     #[test]
     fn retries_deliver_once_and_replay_acknowledgement() {
         let mut queue = Mailbox::default();

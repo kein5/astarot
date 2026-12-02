@@ -1924,6 +1924,50 @@ mod tests {
         assert_eq!(sender_is("main", &[PANEL, HANDLE], true), Err("companion_forbidden".into()));
     }
 
+    /// What the main window reports to the tray and the panel (its switches, the menu's words)
+    /// comes from the main window only: the panel, the hexagram and the other windows cannot pass
+    /// for it.
+    #[test]
+    fn only_the_main_window_reports_to_the_tray() {
+        assert_eq!(from_main("main"), Ok(()));
+        for label in [PANEL, HANDLE, talk_ai::PILL, crate::settings_window::LABEL, "quick_chat", "vr_panel", "caption_overlay", "Main", ""] {
+            assert_eq!(from_main(label), Err("companion_forbidden".into()), "{label}");
+        }
+    }
+
+    /// Every edge and every place along it that the settings offer (the core's
+    /// TRAY_COMPANION_EDGE_LIST and TRAY_COMPANION_POSITION_LIST) is one of the hexagram's own,
+    /// each a different one, and the core's default is the hexagram's. A value the settings do not
+    /// offer (a config.json written by hand) is none, which `place_now` reads as the default.
+    #[test]
+    fn the_hexagram_knows_every_edge_and_place_along_it_the_settings_offer() {
+        let folder = tempfile::tempdir().unwrap();
+        let env = astarot_core::config::Environment {
+            version: "0.0.0".into(),
+            state_dir: folder.path().into(),
+            app_dir: folder.path().into(),
+            data_dir: folder.path().into(),
+            platform: astarot_core::config::Platform::current(),
+            compute_devices: vec![astarot_core::config::Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let defaults = astarot_core::config::schema::defaults(&env);
+        let offered = |key: &str| -> Vec<String> {
+            defaults[key].as_array().unwrap().iter().map(|value| value.as_str().unwrap().to_owned()).collect()
+        };
+        let edges: Vec<Edge> = offered("TRAY_COMPANION_EDGE_LIST").iter().map(|value| Edge::parse(value).expect(value)).collect();
+        assert_eq!(edges, [Edge::Right, Edge::Left, Edge::Top, Edge::Bottom]);
+        let places: Vec<Along> = offered("TRAY_COMPANION_POSITION_LIST").iter().map(|value| Along::parse(value).expect(value)).collect();
+        assert_eq!(places, [Along::Start, Along::Center, Along::End]);
+        assert_eq!(Edge::parse(defaults["TRAY_COMPANION_EDGE"].as_str().unwrap()), Some(Edge::default()));
+        assert_eq!(Along::parse(defaults["TRAY_COMPANION_POSITION"].as_str().unwrap()), Some(Along::default()));
+        for odd in ["", "Right", "middle", "centre", " left"] {
+            assert_eq!(Edge::parse(odd), None, "{odd:?}");
+            assert_eq!(Along::parse(odd), None, "{odd:?}");
+        }
+    }
+
     #[test]
     fn the_panel_reads_the_settings_from_the_core_and_the_switches_from_the_main_window() {
         let saved = astarot_core::config::bootstrap::BootstrapConfig::parse(r##"{"UI_LANGUAGE": "ja", "TRAY_COMPANION_EDGE": "top",
