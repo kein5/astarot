@@ -51,6 +51,14 @@ When a pull request changes this flow or the release flow, it updates the diagra
 
 Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities and licenses), and CodeQL code scanning. Pull requests to `main` must pass the required checks before merging.
 
+### CodeRabbit, SonarCloud and Bencher
+
+Three outside services also report on pull requests. None of their checks is among the required checks.
+
+- CodeRabbit reviews pull requests to `develop` automatically, then reviews the commits pushed after that. On a branch that receives many commits, it pauses these reviews and posts a note with the commands that resume them. It does not review draft pull requests. Its settings are in `.coderabbit.yaml`: it writes its reviews in Japanese and uses the `chill` profile. The same file asks it to look for bugs, logic errors, security issues and behavior regressions rather than style. Treat its comments as you would a review from a person: read all of them, and fix what each one points out or reply on its thread with why not. The `develop` ruleset requires every conversation to be resolved, so a pull request with an unresolved CodeRabbit thread cannot be merged.
+- SonarCloud analyzes pull requests and reports its quality gate result and the new findings in the `SonarCloud Code Analysis` check. Its settings, including which paths it analyzes, are in the SonarCloud project `kein5_astarot`, not in this repository. Fix each new finding that your change introduces, or sort it as a false positive or as accepted (not to be fixed), with the reason. In SonarCloud, a false positive takes the status False positive, and a finding left as it is takes Accepted. Setting a status needs permission on the SonarCloud project; if you do not have it, give the reason in the pull request.
+- Bencher keeps the history of the voice pipeline latency that CI measures ([pipeline latency tracking](docs/voice-stack/pipeline-latency-tracking.md)). On a pull request from a branch of this repository, the `Bencher Report (astarot)` check and a comment compare the pull request's times with `develop`. An alert does not fail CI and does not block the merge. The warning that `latency-p95` has no threshold is by design (#738). When a pull request shows a Bencher alert, check whether the slowdown is real or comes from variation on the runner or a flaky measurement before you merge. The [ci-triage skill](skills/ci-triage/SKILL.md) has the steps, and issue #1073 tracks flaky tests.
+
 ## Commit messages
 
 Commit messages follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/). The same rules apply to people and to AI agents ([AGENTS.md](AGENTS.md)).
@@ -237,6 +245,14 @@ flowchart TD
 - ブランドの素材は `docs/brand/astarot/` にあります。アプリのアイコンとアプリの中のロゴは `tools/astarot_app_assets.py` でそこから生成します。README のロゴはそこにある横長のロゴの PNG です。生成したファイルではなく `docs/brand/astarot/` の元のファイルを編集します（[ブランドの README](docs/brand/README.md)）。
 
 すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（既知の脆弱性とライセンス）、CodeQL のコードスキャンです。`main` への PR はマージの前に必須の検査に通らなければなりません。
+
+### CodeRabbit、SonarCloud、Bencher
+
+PR には外部の 3 つのサービスも結果を出します。3 つのサービスのチェックはどれも必須の検査に入っていません。
+
+- CodeRabbit は `develop` への PR を自動でレビューし、そのあとに push したコミットもレビューします。コミットが次々に push されるブランチではこのレビューを一時停止し、再開のコマンドを書いた通知を PR に出します。下書き（draft）の PR はレビューしません。`.coderabbit.yaml` の設定で、CodeRabbit はレビューを日本語で書き、`chill` のプロファイルを使います。同じ設定で、スタイルではなく不具合、ロジックの誤り、セキュリティの問題、振る舞いの退行を見るように指示しています。コメントは人のレビューと同じように扱います。全部読み、指摘を直すか、直さない理由をそのスレッドに返信します。`develop` のルールセットは会話がすべて解決済みであることを求めるので、CodeRabbit のスレッドが 1 つでも未解決なら PR はマージできません。
+- SonarCloud は PR を静的解析し、品質ゲートの結果と新しい指摘を `SonarCloud Code Analysis` のチェックに出します。解析するパスを含む設定はこのリポジトリではなく SonarCloud のプロジェクト `kein5_astarot` にあります。自分の変更で新しく出た指摘は直すか、理由を付けて誤検出か対応しないものに仕分けます。SonarCloud では、誤検出は False positive、対応しないものは Accepted の状態にします。状態を変えるには SonarCloud のプロジェクトでの権限が要ります。権限がなければ、理由を PR に書きます。
+- Bencher は CI が測る音声パイプラインの遅延を記録し続けます（[音声パイプラインの遅延の継続計測](docs/voice-stack/pipeline-latency-tracking.md)）。このリポジトリのブランチからの PR では、`Bencher Report (astarot)` のチェックとコメントが PR の時間を `develop` と比べます。アラートが出ても CI は失敗せず、マージも止まりません。`latency-p95` にしきい値がないという警告は設計どおりです（#738）。PR に Bencher のアラートが出たら、性能の低下が本物か、ランナーのばらつきやフレーキーな計測によるものかを確かめてからマージします。手順は [ci-triage スキル](skills/ci-triage/SKILL.md) にあり、フレーキーな試験は Issue #1073 で追跡しています。
 
 ## コミットメッセージ
 
