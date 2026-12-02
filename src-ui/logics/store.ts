@@ -323,7 +323,7 @@ export const { atomInstance: Atom_SpeakerNames, useHook: useStore_SpeakerNames, 
 // The core's default (MESSAGE_BOX_RATIO, docs/spec/reference/config-keys.md), so a new settings folder draws the
 // composer at the height the core then confirms: nothing moves at start (#912).
 export const { atomInstance: Atom_MessageInputBoxRatio, useHook: useStore_MessageInputBoxRatio, update: updateStore_MessageInputBoxRatio } = createAtomWithHook(10, "MessageInputBoxRatio");
-export const { atomInstance: Atom_MessageInputValue, useHook: useStore_MessageInputValue } = createAtomWithHook("", "MessageInputValue");
+export const { atomInstance: Atom_MessageInputValue, useHook: useStore_MessageInputValue, update: updateStore_MessageInputValue } = createAtomWithHook("", "MessageInputValue");
 
 
 

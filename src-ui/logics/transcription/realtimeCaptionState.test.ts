@@ -199,6 +199,44 @@ test("production realtime and message hooks preserve logs on polls and handle ca
     unsubscribe();
 });
 
+// #1622: a microphone final the core left for the user to send goes into the message box once, when
+// its outcome settles the row; another outcome, or the same one again, adds nothing.
+test("a held microphone final goes into the message box once, after what the box holds", async () => {
+    const runtime = hooks(), Atom_MessageLogs = runtime.jotai.atom<MessageLogs>({ state: "ok", data: [] });
+    const Atom_MessageInputValue = runtime.jotai.atom({ state: "ok", data: "Typed" });
+    const storeImports = {
+        Atom_MessageLogs, store: {},
+        useStore_MessageLogs: () => ({ currentMessageLogs: runtime.store.get(Atom_MessageLogs), updateMessageLogs() {} }),
+        useStore_MessageInputValue: () => ({ currentMessageInputValue: runtime.store.get(Atom_MessageInputValue), updateMessageInputValue() {} }),
+        updateStore_MessageLogs() {},
+        updateStore_MessageInputValue(update: (value: { data: string }) => string) {
+            runtime.store.set(Atom_MessageInputValue, value => ({ ...value, data: update(value) }));
+        },
+    };
+    const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
+        "@store": storeImports, "./realtimeCaptionState": captions, "../common/ipcClient.ts": { sendCommand: async () => true },
+    });
+    const { useMessage } = await loadModule<typeof import("../common/useMessage.ts")>(new URL("../common/useMessage.ts", import.meta.url), runtime, {
+        "@store": storeImports, "../transcription/useRealtimeASR": realtime,
+        "../transcription/realtimeCaptionState": captions, "./messageLogLimit": { keepRecentLogs }, i18next: {},
+    });
+    const render = () => runtime.render(() => ({ asr: realtime.useRealtimeASR(), messages: useMessage() }));
+    const box = () => runtime.store.get(Atom_MessageInputValue).data;
+    render().asr.updateState({ mic: { ...owner }, speaker: { ...owner } });
+    render().messages.updateRealtimeCaption({ ...payload, revision: 2, state: "final", text: "こんにちは" });
+    render().messages.updateRealtimeCaption({ ...payload, revision: 4, state: "outcome", outcome: "not_delivered", reason: "held" });
+    assert.equal(box(), "Typed こんにちは");
+    assert.equal(runtime.store.get(Atom_MessageLogs).data[0].status, "not_sent");
+    render().messages.updateRealtimeCaption({ ...payload, revision: 5, state: "outcome", outcome: "not_delivered", reason: "held" });
+    assert.equal(box(), "Typed こんにちは", "an outcome settles a row once");
+    render().messages.updateRealtimeCaption({ ...payload, item_id: "two", revision: 2, state: "final", text: "noise" });
+    render().messages.updateRealtimeCaption({ ...payload, item_id: "two", revision: 4, state: "outcome", outcome: "not_delivered", reason: "quiet" });
+    assert.equal(box(), "Typed こんにちは", "noise is not put in the box");
+    assert.equal(captions.heldCaptionText(
+        { rows: runtime.store.get(Atom_MessageLogs).data, retired: [] },
+        { ...payload, source: "speaker", state: "outcome", outcome: "not_delivered", reason: "held" }), null, "only the microphone's");
+});
+
 // The realtime recognition's store alone: what it sent, and whether the next command is sent.
 async function loadRealtime() {
     const runtime = hooks(), Atom_MessageLogs = runtime.jotai.atom<MessageLogs>({ state: "ok", data: [] });

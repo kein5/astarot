@@ -705,6 +705,15 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "mic_max_phrases",
     },
     {
+        // A recognized microphone line waits in the message box until the user sends it (#1622).
+        Category: "Transcription",
+        Base_Name: "EnableMicConfirmBeforeSend",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "mic_confirm_before_send",
+    },
+    {
         Category: "Transcription",
         Base_Name: "MicWordFilterList",
         default_value: [],

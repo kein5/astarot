@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (569: get 253, set 146, delete 13, enable 50, disable 53, run 54)
+## Requests (572: get 254, set 146, delete 13, enable 51, disable 54, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -159,6 +159,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/mic_vad_filter` | disable | accepted | useDevice.setSuccessMicVadFilter |  |
 | `/get/data/mic_word_filter` | get | accepted | useTranscription.updateFromBackendMicWordFilterList |  |
 | `/set/data/mic_word_filter` | set | accepted | useTranscription.setSuccessMicWordFilterList |  |
+| `/get/data/mic_confirm_before_send` | get | accepted | useTranscription.updateFromBackendEnableMicConfirmBeforeSend |  |
+| `/set/enable/mic_confirm_before_send` | enable | accepted | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
+| `/set/disable/mic_confirm_before_send` | disable | accepted | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
 | `/get/data/speaker_threshold` | get | accepted | useDevice.updateFromBackendSpeakerThreshold |  |
 | `/set/data/speaker_threshold` | set | accepted | useDevice.setSuccessSpeakerThreshold |  |
 | `/get/data/speaker_automatic_threshold` | get | accepted | useDevice.updateFromBackendEnableAutomaticSpeakerThreshold |  |
@@ -710,7 +713,7 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (61)
+## Routes only in the UI (62)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
@@ -726,6 +729,7 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/convert_message_to_romaji`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
+- `/set/data/mic_confirm_before_send`
 - `/set/data/mic_vad_filter`
 - `/set/data/notification_vrc_sfx`
 - `/set/data/obs_browser_source`
@@ -788,7 +792,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（569件: 取得 253、設定 146、削除 13、有効化 50、無効化 53、実行 54）
+## 要求（572件: 取得 254、設定 146、削除 13、有効化 51、無効化 54、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -935,6 +939,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/mic_vad_filter` | 無効化 | 可 | useDevice.setSuccessMicVadFilter |  |
 | `/get/data/mic_word_filter` | 取得 | 可 | useTranscription.updateFromBackendMicWordFilterList |  |
 | `/set/data/mic_word_filter` | 設定 | 可 | useTranscription.setSuccessMicWordFilterList |  |
+| `/get/data/mic_confirm_before_send` | 取得 | 可 | useTranscription.updateFromBackendEnableMicConfirmBeforeSend |  |
+| `/set/enable/mic_confirm_before_send` | 有効化 | 可 | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
+| `/set/disable/mic_confirm_before_send` | 無効化 | 可 | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
 | `/get/data/speaker_threshold` | 取得 | 可 | useDevice.updateFromBackendSpeakerThreshold |  |
 | `/set/data/speaker_threshold` | 設定 | 可 | useDevice.setSuccessSpeakerThreshold |  |
 | `/get/data/speaker_automatic_threshold` | 取得 | 可 | useDevice.updateFromBackendEnableAutomaticSpeakerThreshold |  |
@@ -1486,7 +1493,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（61件）
+## UIだけにあるルート（62件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -1502,6 +1509,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/convert_message_to_romaji`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
+- `/set/data/mic_confirm_before_send`
 - `/set/data/mic_vad_filter`
 - `/set/data/notification_vrc_sfx`
 - `/set/data/obs_browser_source`
