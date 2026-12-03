@@ -482,7 +482,10 @@ impl Session {
         self.inner.arrived.notify_all();
     }
 
-    /// Stops and waits up to `timeout` for the thread; false when it still runs.
+    /// Stops and waits up to `timeout` for the session to say that it ended; false when it has not.
+    /// The thread may still be writing why the session failed to the diagnostic log when this
+    /// returns (`main`): the caller does not wait for the log, and a cause can be lost
+    /// when the app exits right after.
     pub fn close(&self, timeout: Duration) -> bool {
         self.request_stop();
         let deadline = Instant::now() + timeout;
