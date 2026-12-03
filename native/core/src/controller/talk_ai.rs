@@ -15,6 +15,7 @@ use std::time::Duration;
 use crate::config::{Setting, keys};
 
 mod audio;
+mod avatar_cues;
 mod proxy;
 mod proxy_engine;
 mod screen;
@@ -81,6 +82,20 @@ pub(crate) fn valid_instructions(text: &str) -> bool {
     text.chars().count() <= INSTRUCTIONS_MAX_CHARS && !text.chars().any(|c| c.is_control() && c != '\n')
 }
 
+/// The longest path of the avatar's VRM file, in characters.
+pub(crate) const AVATAR_MODEL_MAX_CHARS: usize = 1024;
+/// The avatar's VRM file (#977): empty for none, or a path on the user's PC that ends in `.vrm`, on
+/// one line. The file is read only by the avatar's window, when it opens; whether it exists then is
+/// not checked here.
+pub(crate) fn valid_avatar_model(path: &str) -> bool {
+    path.is_empty()
+        || (path.chars().count() <= AVATAR_MODEL_MAX_CHARS
+            && !path.chars().any(char::is_control)
+            && path.trim() == path
+            && path.len() > 4
+            && path.get(path.len() - 4..).is_some_and(|end| end.eq_ignore_ascii_case(".vrm")))
+}
+
 /// Validate a local endpoint without resolving names. The web transport repeats the LAN check
 /// at connection time for plaintext connections.
 pub(crate) fn valid_local_url(url: &str) -> bool {
@@ -125,6 +140,8 @@ struct State {
     /// the audio.
     microphone: Option<super::microphone::TalkLease>,
     screen: Option<Arc<screen::Screen>>,
+    /// What the AI's avatar on the screen shows of this conversation (#977).
+    cues: Arc<avatar_cues::Cues>,
     phase: &'static str,
     error: Option<&'static str>,
 }
@@ -259,8 +276,10 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         }
     };
     session.stop();
+    let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+    let cues = Arc::new(avatar_cues::Cues::new(id, Arc::downgrade(core)));
     let state = Arc::new(Mutex::new(State {
-        id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+        id,
         provider: if local { VLLM_OMNI } else if is_gemini { GEMINI } else { OPENAI },
         destination: url.as_str().unwrap_or_default().to_owned(),
         local,
@@ -268,6 +287,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         audio: None,
         microphone: None,
         screen: None,
+        cues: Arc::clone(&cues),
         phase: "connecting",
         error: None,
     }));
@@ -278,6 +298,19 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let voice = Some(core.config().read(keys::TALK_AI_VOICE)).filter(|voice| !voice.is_empty());
     let on_update: astarot_talk_ai::session::OnUpdate = Box::new(move |update| {
             let report = matches!(update, Update::Event(Event::Ready) | Update::Closed(_));
+            // What the avatar hears of it, told after the state is let go (#977).
+            let cue = match &update {
+                Update::Event(Event::Ready) => Some(avatar_cues::Happening::Ready),
+                Update::Event(Event::UserSpeaking) => Some(avatar_cues::Happening::UserSpeaking),
+                Update::Event(Event::AnswerStarted) => Some(avatar_cues::Happening::Answering),
+                Update::Event(Event::Transcript { text, .. }) => Some(avatar_cues::Happening::Transcript(text.clone())),
+                Update::Event(Event::StopPlayback) => Some(avatar_cues::Happening::Quiet),
+                Update::Closed(_) => Some(avatar_cues::Happening::Closed),
+                _ => None,
+            };
+            if let Some(cue) = cue {
+                cues.hear(cue);
+            }
             let mut state = updated.lock().unwrap();
             match update {
                 Update::Event(Event::Ready) => state.phase = "ready",
@@ -453,6 +486,18 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/data/talk_ai_auth_key", OPEN, |core, data| {
         set_key(core, SECRET, data)
     });
+    // The AI's avatar on the screen (#977). Unlike the settings above, none of these ends a
+    // conversation: they change only what the avatar's window shows.
+    b.switch("talk_ai_avatar_overlay", keys::TALK_AI_AVATAR_OVERLAY, true);
+    for (name, key) in [
+        ("talk_ai_avatar_model", keys::TALK_AI_AVATAR_MODEL.as_json()),
+        ("talk_ai_avatar_corner", keys::TALK_AI_AVATAR_CORNER.as_json()),
+        ("talk_ai_avatar_size", keys::TALK_AI_AVATAR_SIZE.as_json()),
+    ] {
+        b.get(&format!("/get/data/{name}"), OPEN, key);
+        let set = super::settings::store(b.core, key, UiErrorCode::ValidationConfigValueInvalid);
+        b.add(&format!("/set/data/{name}"), OPEN, set);
+    }
     b.with("/get/data/talk_ai_status", OPEN, |core, _| ok(core.talk_ai_status()));
     b.with("/run/check_talk_ai_local_server", OPEN, |core, _| check_local(core));
     screen::add(b);

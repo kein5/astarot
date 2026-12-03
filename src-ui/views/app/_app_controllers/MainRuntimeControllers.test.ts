@@ -3,7 +3,7 @@ import { test } from "vitest";
 import { hooks, loadModule, nodesIn } from "../../../logics/test/hookHarness.ts";
 
 const ALWAYS = ["StartPythonController", "WindowCloseController", "GlobalHotKeyController", "QuickChatController", "SavedPhrasesController", "AvatarParametersController", "CaptionOverlayController",
-    "CompanionController", "IoFlowController", "ConfigPageCloseTriggerController", "VrPanelSyncController", "OcrSharedWindowController",
+    "AvatarOverlayController", "CompanionController", "IoFlowController", "ConfigPageCloseTriggerController", "VrPanelSyncController", "OcrSharedWindowController",
     "SettingsWindowController", "AppUpdateController", "VoiceSwitchNoticesController"];
 const SWITCHES = ["MicCaptureWaitController", "VrVoiceControlsController"];
 

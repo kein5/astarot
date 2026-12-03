@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as sharedWindow from "../configs/ocrSharedWindow.ts";
+import * as avatarCueShapes from "../avatarOverlay/cues.ts";
 import { atom } from "jotai/vanilla";
 import type { Atom, PrimitiveAtom, WritableAtom } from "jotai/vanilla";
 import type { ReactNode } from "react";
@@ -303,6 +304,8 @@ export const loadBridgeRoutes = async (
         // A saved phrase recorded into its audio (#1746).
         ["./savedPhrases/useSavedPhraseRecording", { "../common/ipcClient.ts": domainIpc, "./savedPhraseRecording.ts": savedPhraseRecordingShapes }],
         ["./avatarParameters/useAvatarParameterControl", { "./avatarParameters.ts": { avatarControlActions: {} } }],
+        // The cues of the AI's avatar on the screen (#977).
+        ["./avatarOverlay/useTalkAiAvatar", { "./cues.ts": avatarCueShapes }],
         ["./main/useMainFunction", {}], ["./main/useIsMainPageCompactMode", {}], ["./main/useMessageInputBoxRatio", { "@utils": utils }],
         // Why each main switch cannot be turned on yet, as the core answers it (#1333).
         ["./main/useSwitchBlocks", { "./switchBlocks.ts": switchBlocksModule, "../translation/useTranslationSetup": {}, "../ocr/useOcrSetup": {},

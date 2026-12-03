@@ -317,6 +317,11 @@ export interface SettingValues {
     TalkAiProxyLocalUrl: string;
     TalkAiProxyOptions: ProxyOptions;
     TalkAiProxyNoticeAck: number;
+    // The AI's avatar on the screen (#977).
+    TalkAiAvatarOverlay: boolean;
+    TalkAiAvatarModel: string;
+    TalkAiAvatarCorner: string;
+    TalkAiAvatarSize: number;
 
     // UsagePresets: the ids the user picked; null until the backend answers.
     UsagePresets: string[] | null;

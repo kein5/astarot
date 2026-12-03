@@ -849,6 +849,15 @@ Talk AI's local family connects to a vLLM-Omni server that the user sets up, and
 | vLLM-Omni | [vllm-project/vllm-omni](https://github.com/vllm-project/vllm-omni) v0.34.0 (commit `06a28821a7f72bdb436c3df656b10f67fded0846`, 2026-11-21), Apache-2.0. A Python server that the user installs with its own dependencies (vLLM, PyTorch and the GPU's libraries). The app only speaks to its `/v1/realtime` over a WebSocket |
 | Handling | Neither the model nor the server is bundled or downloaded: the model is about 70 GB in 16 bits, and the server needs a Python runtime (ADR-018). The card names the recommended model and the GPU memory, and the user gets both from their providers. Apache-2.0 puts no condition on recommending the model. If the project ever publishes a conversion of Qwen3-Omni, the conditions above apply. Moshi and Shizuku-Duplex, the voice-only candidates of #388, are not in the catalog (decision 7 of PR #969), and their licenses were not read again |
 
+## The AI's avatar on the screen (2026-12-04, #977)
+
+The avatar's window draws a VRM file the user chooses with three.js and pixiv's three-vrm. Both are bundled into the window's own page (`avatar-overlay.html`), so they are in the release packages; NOTICE says so.
+
+- npm dependencies: `three` 0.187.0 (MIT) and `@pixiv/three-vrm` 3.5.5 with its packages `@pixiv/three-vrm-core`, `-springbone`, `-materials-mtoon`, `-materials-v0compat`, `-materials-hdr-emissive-multiplier`, `-node-constraint` and the `@pixiv/types-*` type packages (all MIT). 0.187.0 came out on 2026-10-30 and 3.5.5 on 2026-07-09, so both were public for more than 14 days on 2026-12-04 ([development guide](../development.md)); three-vrm 3.6.0 (2026-11-24) and 3.6.1 (2026-12-01) were not.
+- npm development dependency: `@types/three` 0.187.0 (MIT), with its type-only dependencies `@tweenjs/tween.js`, `@types/stats.js`, `@types/webxr`, `fflate`, `meshoptimizer` (MIT) and `@dimforge/rapier3d-compat` (Apache-2.0). None of them is bundled.
+- No VRM model is bundled or downloaded. The user's file is read on the PC by the window only. A default model is left until one with clear rights is ready (#977).
+- Live2D (Cubism SDK) is not used. Its conditions are listed in the PR of #977 for the decision on whether to support it.
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -1698,3 +1707,12 @@ VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/v
 | MiniCPM-o 4.5 | [openbmb/MiniCPM-o-4_5](https://huggingface.co/openbmb/MiniCPM-o-4_5/tree/fb09628e98b1f55d8d5b863e0eccfcdd11bff499)@`fb09628e98b1f55d8d5b863e0eccfcdd11bff499`、合わせて20,048,635,820バイト。モデルカードは、重みとコードがApache-2.0だと書き（「Model License」の節）、メタデータも`apache-2.0`である。リポジトリにライセンスのファイルはない。以前のMiniCPMのモデルには独自のモデルのライセンスがあったので、後の版はライセンスを読み直す。#388では全二重の候補の記録に留める。声の対話が英語と中国語だけなので、カタログには載せない |
 | vLLM-Omni | [vllm-project/vllm-omni](https://github.com/vllm-project/vllm-omni)のv0.34.0（コミット`06a28821a7f72bdb436c3df656b10f67fded0846`、2026-11-21）、Apache-2.0。利用者が、その依存（vLLM、PyTorch、GPUのライブラリ）と一緒に入れるPythonのサーバーである。アプリは、その`/v1/realtime`とWebSocketで話すだけである |
 | 扱い | モデルもサーバーも、同梱せず取得もしない。モデルは16ビットで約70 GBあり、サーバーにはPythonの実行環境が要る（ADR-018）。カードは推奨のモデルとGPUのメモリを示し、利用者はどちらもそれぞれの提供元から取る。Apache-2.0には、モデルを推奨することへの条件はない。プロジェクトがQwen3-Omniの変換を公開するときは、上の条件に従う。#388の視覚のない候補のMoshiとShizuku-Duplexは、カタログに載せない（PR #969の判断7）。そのライセンスは読み直していない |
+
+## AIの姿（2026-12-04、#977）
+
+姿のウィンドウは、利用者が選んだVRMのファイルをthree.jsとpixivのthree-vrmで描く。どちらもウィンドウ専用のページ（`avatar-overlay.html`）に同梱するので、配布物に入る。NOTICEにそのことを書いた。
+
+- npmの依存：`three` 0.187.0（MIT）と、`@pixiv/three-vrm` 3.5.5とそのパッケージ（`@pixiv/three-vrm-core`、`-springbone`、`-materials-mtoon`、`-materials-v0compat`、`-materials-hdr-emissive-multiplier`、`-node-constraint`、型だけの`@pixiv/types-*`。どれもMIT）。0.187.0は2026-10-30に、3.5.5は2026-07-09に出ていて、2026-12-04の時点でどちらも公開から14日を過ぎている（[開発の手引き](../development.md)）。three-vrmの3.6.0（2026-11-24）と3.6.1（2026-12-01）はまだ過ぎていない。
+- npmの開発の依存：`@types/three` 0.187.0（MIT）と、型だけに使う依存の`@tweenjs/tween.js`、`@types/stats.js`、`@types/webxr`、`fflate`、`meshoptimizer`（MIT）、`@dimforge/rapier3d-compat`（Apache-2.0）。どれも同梱しない。
+- VRMのモデルは同梱も取得もしない。利用者のファイルはPCの上で姿のウィンドウだけが読む。既定のモデルは、権利のはっきりしたモデルを用意できるまで入れない（#977）。
+- Live2D（Cubism SDK）は使わない。対応するかの判断のため、条件は#977のPRに挙げた。

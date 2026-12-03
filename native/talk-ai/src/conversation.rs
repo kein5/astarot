@@ -115,6 +115,9 @@ pub enum Event {
     Transcript { item_id: String, text: String },
     /// The service heard the user start speaking.
     UserSpeaking,
+    /// The service started making an answer; its audio has not come yet (#977: the avatar
+    /// thinks). A service that says nothing before the audio (Gemini Live) never tells it.
+    AnswerStarted,
     /// The service finished an answer (it may still be playing).
     AnswerDone { status: Status },
     /// The service refused something; the conversation goes on.
@@ -239,8 +242,9 @@ impl Conversation {
             ProviderEvent::Interrupted => self.interrupt(false),
             ProviderEvent::ResponseStarted { response_id } => {
                 // An answer that comes while one still plays (one the app asked for) replaces it.
-                let effects = self.interrupt(false);
+                let mut effects = self.interrupt(false);
                 self.phase = Phase::Answering(Answer { response_id, ..Answer::default() });
+                effects.push(Effect::Tell(Event::AnswerStarted));
                 effects
             }
             ProviderEvent::AudioDelta { response_id, item_id, pcm } => self.on_audio(response_id, item_id, pcm),
@@ -544,6 +548,15 @@ mod tests {
         assert!(effects.contains(&Effect::Tell(Event::StopPlayback)));
         assert!(matches!(conversation.phase(), Phase::Answering(Answer { response_id, .. }) if response_id == "r2"));
         assert_eq!(conversation.step(audio("r2", "item_2", 10)).len(), 1);
+    }
+
+    #[test]
+    fn the_start_of_an_answer_is_told_before_its_audio() {
+        // #977: the avatar thinks from the start of an answer until its audio plays.
+        let mut conversation = ready(TurnTaking::Service);
+        assert_eq!(conversation.step(started("r1")), vec![Effect::Tell(Event::AnswerStarted)]);
+        // An answer that starts with its audio is not told twice.
+        assert_eq!(conversation.step(audio("r1", "item_1", 10)).len(), 1);
     }
 
     #[test]

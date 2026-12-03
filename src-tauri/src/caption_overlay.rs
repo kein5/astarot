@@ -699,8 +699,9 @@ pub(crate) fn show_without_focus(overlay: &WebviewWindow) -> Result<(), String> 
 
 /// Windows, and Linux where GTK draws on X11 (the AppImage, which uses XWayland on
 /// a Wayland desktop). Native Wayland gives a client no window that stays above a
-/// full-screen game; the layer-shell protocol would, and is not used yet.
-fn platform_supported() -> bool {
+/// full-screen game; the layer-shell protocol would, and is not used yet. The AI's avatar
+/// (#977) has the same needs.
+pub(crate) fn platform_supported() -> bool {
     #[cfg(target_os = "linux")]
     {
         !crate::quick_chat::native_wayland()

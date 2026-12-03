@@ -61,8 +61,8 @@ from = "Listening"
 to = "Answering"
 event = "ResponseStarted or its audio"
 event_ja = "ResponseStartedかその音声"
-effect = "Starts counting a new answer."
-effect_ja = "新しい回答を数え始めます。"
+effect = "Starts counting a new answer. A ResponseStarted also tells the app the answer started (`AnswerStarted`, #977)."
+effect_ja = "新しい回答を数え始めます。ResponseStartedのときは、回答が始まったこともアプリに伝えます（`AnswerStarted`、#977）。"
 
 [[transition]]
 id = "replace"

@@ -98,6 +98,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
             useCatalogLayout: () => options.layout ?? "list" },
         "./TalkAiDialogs": { TalkAiConsentDialog: "consent-dialog", TalkAiScreenDialog: "screen-dialog" },
         "./TalkAiProxy": { TalkAiProxy: "proxy-section" },
+        "./TalkAiAvatar": { TalkAiAvatar: "avatar-section" },
     });
     const runtimes = new Map<string, HookRuntime>();
     const runtimeOf = (part: TreeNode): HookRuntime => {

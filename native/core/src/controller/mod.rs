@@ -172,6 +172,8 @@ pub const RUN_MAPPING: &[(&str, &str)] = &[
     ("talk_ai_status", "/run/talk_ai_status"),
     // The proxy session's transcript, to the settings windows only (#1563).
     ("talk_ai_proxy_transcript", "/run/talk_ai_proxy_transcript"),
+    // What the AI's avatar on the screen shows, while it is on (#977).
+    ("talk_ai_avatar", "/run/talk_ai_avatar"),
     ("enable_osc_query", "/run/enable_osc_query"),
     // The core's own (#1384): what SteamVR holds of starting ASTAROT with itself, when SteamVR
     // comes or goes.

@@ -129,7 +129,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
 // it recognized.
-const CORE_ONLY_KEYS: [&str; 41] = [
+const CORE_ONLY_KEYS: [&str; 45] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -162,6 +162,10 @@ const CORE_ONLY_KEYS: [&str; 41] = [
     "TALK_AI_PROXY_LOCAL_URL",
     "TALK_AI_PROXY_OPTIONS",
     "TALK_AI_PROXY_NOTICE_ACK",
+    "TALK_AI_AVATAR_OVERLAY",
+    "TALK_AI_AVATAR_MODEL",
+    "TALK_AI_AVATAR_CORNER",
+    "TALK_AI_AVATAR_SIZE",
     "SETTINGS_WINDOW_GEOMETRY",
     "WEBSOCKET_SPEAKER_NAMES",
     "START_SPEECH_SERVERS_AT_LAUNCH",

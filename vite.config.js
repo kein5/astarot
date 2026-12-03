@@ -63,6 +63,8 @@ export default defineConfig(() => {
                     vr: path.resolve(__dirname, "src-ui/vr.html"),
                     quick_chat: path.resolve(__dirname, "src-ui/quick-chat.html"),
                     caption_overlay: path.resolve(__dirname, "src-ui/caption-overlay.html"),
+                    // The AI's avatar over the desktop (#977): the only page that loads three.js.
+                    avatar_overlay: path.resolve(__dirname, "src-ui/avatar-overlay.html"),
                     companion_panel: path.resolve(__dirname, "src-ui/companion-panel.html"),
                     companion_handle: path.resolve(__dirname, "src-ui/companion-handle.html"),
                     talk_ai_pill: path.resolve(__dirname, "src-ui/talk-ai-pill.html"),

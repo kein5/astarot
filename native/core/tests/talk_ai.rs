@@ -940,3 +940,109 @@ fn the_microphone_is_checked_against_the_answer_s_output_on_every_path() {
         ui.stop();
     }
 }
+
+#[test]
+fn the_avatar_hears_the_state_the_emotion_and_the_tone_only_while_it_is_on() {
+    // #977: what the AI's avatar shows comes on /run/talk_ai_avatar, from the conversation's events
+    // and the audio played, and nothing comes while the avatar is off.
+    use astarot_transcription::capture::Source;
+    use base64::Engine;
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+    use serde_json::Value;
+    use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
+    use tungstenite::Message;
+
+    // 80 ms of a 200 Hz tone at 24 kHz, as the service sends an answer's audio.
+    let pcm: Vec<u8> = (0..1920)
+        .flat_map(|n| ((0.3 * (2.0 * std::f32::consts::PI * 200.0 * n as f32 / 24_000.0).sin() * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let audio = base64::engine::general_purpose::STANDARD.encode(&pcm);
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (go, answer) = mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket.send(Message::text(r#"{"type":"session.created","session":{}}"#)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"], "session.update");
+        socket.send(Message::text(r#"{"type":"session.updated","session":{}}"#)).unwrap();
+        // The answer comes once the user's audio is sent (an answer before it is not played) and
+        // the test has turned the avatar on.
+        while serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"] != "input_audio_buffer.append" {}
+        answer.recv().unwrap();
+        socket.send(Message::text(r#"{"type":"response.created","response":{"id":"r1"}}"#)).unwrap();
+        socket.send(Message::text(r#"{"type":"response.output_audio_transcript.delta","item_id":"answer","delta":"やったね😆"}"#)).unwrap();
+        socket.send(Message::text(json!({ "type": "response.output_audio.delta", "response_id": "r1", "item_id": "answer", "delta": audio }).to_string())).unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+
+    let fake_capture = FakeCapture::new();
+    fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
+    fake_capture.set_default(Source::Mic, Some("talk-mic"));
+    let fake_voice = FakeVoice::new();
+    let mut setup = Setup::default();
+    setup.services.transcription.capture = fake_capture.factory();
+    setup.services.voice = fake_voice.platform();
+    let ui = Ui::with(setup);
+    ui.ready();
+    // The avatar's settings: off by default, and kept as they are checked.
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_overlay", None), false);
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_model", None), "");
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_corner", None), "bottom_right");
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_size", None), 40);
+    for (endpoint, value) in [
+        ("/set/data/talk_ai_avatar_model", json!("C:\\Avatars\\model.glb")),
+        ("/set/data/talk_ai_avatar_model", json!("a\nb.vrm")),
+        ("/set/data/talk_ai_avatar_corner", json!("top")),
+        ("/set/data/talk_ai_avatar_size", json!(81)),
+    ] {
+        let refused = ui.request(endpoint, Some(value));
+        assert_eq!(common::error_code(&refused), "VALIDATION_CONFIG_VALUE_INVALID", "{endpoint}");
+    }
+    assert_eq!(ui.ok("/set/data/talk_ai_avatar_model", Some(json!("C:\\Avatars\\モデル.VRM"))), "C:\\Avatars\\モデル.VRM");
+    assert_eq!(ui.ok("/set/data/talk_ai_avatar_corner", Some(json!("bottom_left"))), "bottom_left");
+    assert_eq!(ui.ok("/set/data/talk_ai_avatar_size", Some(json!(60))), 60);
+
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok("/set/enable/talk_ai", Some(json!({ "provider": "vllm_omni", "destination": address, "consent": {"audio": true} })));
+    let session_id = started["session_id"].clone();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(std::time::Instant::now() < deadline, "the conversation is not ready");
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/set/enable/talk_ai_audio", Some(json!({ "session_id": session_id, "indicator_visible": true })));
+    assert!(ui.on(0, "/run/talk_ai_avatar").is_empty(), "nothing while the avatar is off");
+
+    // Turning it on does not end the conversation.
+    let on = ui.send("/set/enable/talk_ai_avatar_overlay", None);
+    ui.wait_endpoint(on, "/set/enable/talk_ai_avatar_overlay");
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "ready");
+    go.send(()).unwrap();
+    let thinking = ui.wait_from(on, "thinking", |line| line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "thinking");
+    assert_eq!(thinking["result"]["session_id"], session_id);
+    let felt = ui.wait_from(on, "the emotion", |line| line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["emotion"] == "happy");
+    assert_eq!(felt["result"]["emotion_weight"], 1.0);
+    let spoken = ui.wait_from(on, "the tone", |line| line["endpoint"] == "/run/talk_ai_avatar" && !line["result"]["tone"].is_null());
+    let tone = &spoken["result"]["tone"];
+    assert_eq!((spoken["result"]["state"].as_str(), tone["frame_ms"].as_u64()), (Some("speaking"), Some(40)));
+    assert_eq!(tone["level"].as_array().unwrap().len(), 2);
+    for pitch in tone["pitch"].as_array().unwrap() {
+        assert!((pitch.as_f64().unwrap() - 200.0).abs() < 10.0, "{tone}");
+    }
+    // The notices carry no words of the conversation.
+    assert!(!spoken.to_string().contains("やったね"));
+    // After a pause in the audio the avatar listens again.
+    ui.wait_from(on, "listening again", |line| {
+        line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "listening" && line["result"]["emotion"] == "happy"
+    });
+    ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+    ui.stop();
+}

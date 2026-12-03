@@ -4,16 +4,18 @@ import { hooks, loadModule, stubGlobals } from "../logics/test/hookHarness.ts";
 import type { TreeNode } from "../logics/test/hookHarness.ts";
 
 // The pages of the small windows the shell opens beside the main one: the Talk AI pill, the caption
-// overlay and the hexagram at the screen's edge. Each draws its window's part into #root, and a page
+// overlay, the AI's avatar (#977) and the hexagram at the screen's edge. Each draws its window's part into #root, and a page
 // without #root draws nothing, as the VR panel's page does (vr/index.test.ts). Which of them puts the
 // saved theme in place first is in themedEntries.test.ts.
-const TalkAiPill = () => null, CaptionOverlay = () => null, CompanionHandle = () => null;
+const TalkAiPill = () => null, CaptionOverlay = () => null, AvatarOverlay = () => null, CompanionHandle = () => null;
 const entries = [
     { name: "the Talk AI pill", url: new URL("./talk_ai_pill/index.tsx", import.meta.url), part: TalkAiPill,
         dependencies: { "../../../locales/config": {}, "../app/_index_css/root.css": {}, "./TalkAiPill.tsx": { TalkAiPill },
             "../../logics/theme/startupTheme.ts": { applyStartupTheme: () => {} } } },
     { name: "the caption overlay", url: new URL("./caption_overlay/index.tsx", import.meta.url), part: CaptionOverlay,
         dependencies: { "./page.css": {}, "./CaptionOverlay": { CaptionOverlay } } },
+    { name: "the AI's avatar", url: new URL("./avatar_overlay/index.tsx", import.meta.url), part: AvatarOverlay,
+        dependencies: { "./page.css": {}, "./AvatarOverlay": { AvatarOverlay } } },
     { name: "the hexagram", url: new URL("./companion_handle/index.tsx", import.meta.url), part: CompanionHandle,
         dependencies: { "../../../locales/config": {}, "./CompanionHandle.tsx": { CompanionHandle } } },
 ];

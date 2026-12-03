@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 mod backend_host;
 mod app_update;
+mod avatar_overlay;
 mod caption_overlay;
 mod companion;
 mod path_picker;
@@ -325,6 +326,7 @@ pub fn run() {
         .manage(app_update::AppUpdateState::default())
         .manage(quick_chat::QuickChatState::default())
         .manage(caption_overlay::CaptionOverlayState::default())
+        .manage(avatar_overlay::AvatarOverlayState::default())
         .manage(portal_shortcuts::PortalShortcuts::default())
         .manage(portal_screencast::Screencast::default())
         .manage(vr_panel_state::VrPanelState::default())
@@ -346,6 +348,8 @@ pub fn run() {
             quick_chat::quick_chat_show, quick_chat::quick_chat_shortcut_platform,
             caption_overlay::caption_overlay_supported, caption_overlay::caption_overlay_set,
             caption_overlay::caption_overlay_update, caption_overlay::caption_overlay_snapshot,
+            avatar_overlay::avatar_overlay_set, avatar_overlay::avatar_overlay_cue,
+            avatar_overlay::avatar_overlay_snapshot, avatar_overlay::avatar_overlay_model, avatar_overlay::avatar_overlay_report,
             portal_shortcuts::portal_shortcuts_bind,
             portal_screencast::screencast_support, portal_screencast::screencast_start,
             portal_screencast::screencast_stop,
@@ -522,7 +526,7 @@ mod tests {
     fn only_the_windows_that_show_the_settings_restart_the_app() {
         assert!(restart_allowed("main"));
         assert!(restart_allowed(crate::settings_window::LABEL));
-        for label in ["vr_panel", "quick_chat", "caption_overlay", "companion_panel", ""] {
+        for label in ["vr_panel", "quick_chat", "caption_overlay", "avatar_overlay", "companion_panel", ""] {
             assert!(!restart_allowed(label), "{label}");
         }
     }
@@ -599,6 +603,7 @@ mod tests {
             include_str!("../capabilities/vrct_capability.json"),
             include_str!("../capabilities/quick-chat.json"),
             include_str!("../capabilities/caption-overlay.json"),
+            include_str!("../capabilities/avatar-overlay.json"),
             include_str!("../capabilities/vr-panel.json"),
             include_str!("../capabilities/companion.json"),
         ] {
