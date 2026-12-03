@@ -1123,11 +1123,15 @@ fn a_verification_waits_its_turn_and_can_be_cancelled_keeping_the_files() {
     let s = setup();
     start(&s.manager).unwrap();
     let path = model_path(&finish(&s.manager));
+    // The download's worker is done first: it would otherwise meet the hook below and hold the
+    // verification behind it.
+    let worker = s.manager.inner.state.lock().unwrap().worker.as_ref().map(|worker| worker.done.clone());
+    assert!(worker.is_none_or(|done| done.wait(Duration::from_secs(5))), "the download's worker ended");
     // The first verification ends but its worker is held, so the next one stays queued behind it.
     let release = Arc::new(Flag::default());
     let gate = release.clone();
     s.manager.hooks().before_lease_close = Some(Arc::new(move || {
-        gate.wait(Duration::from_secs(5));
+        gate.wait(Duration::from_secs(30));
     }));
     verify(&s.manager).unwrap();
     assert_eq!(phase(&finish(&s.manager)), "verified");
