@@ -43,7 +43,7 @@ If you do not have the archive locally, give `--download` instead of `--archive`
 One of the two builds is enough. With only the CPU build, inference runs only on the CPU. With only the Vulkan build you can still choose "CPU", but it needs the Vulkan loader (`libvulkan.so.1`). If the output folder already exists, the tool stops without overwriting it. With `--replace`, it keeps a build of the same version as it is and replaces only the parts of a different version.
 If you have already built a Linux candidate, you may copy `build/linux/build/speechcpp` and `build/linux/build/speechcpp-cpu` with `cp -a`.
 The app checks the version and the hashes at every start and does not accept symbolic links, so copy the files instead of linking them.
-If neither of the two is found or passes the check, starting the bundled server stops with `speech_bundle_missing_or_invalid`.
+If neither of the two is found or passes the check, starting the bundled server stops with `speech_bundle_missing_or_invalid`, and `error.log` gets a line for each folder that says which check it failed, such as `speech_server.bundle.speechcpp-cpu: hash_mismatch`.
 
 Models downloaded in a development launch are saved in `downloaded_models/` in the same folder as `config.json`. In a development build, unless `ASTAROT_CONFIG_DIR` is set, that folder is the one that holds the executable (such as `target/debug/` at the repository's root, which git does not track) (`folders` in `src-tauri/src/backend_host.rs`). The Python backend (up to 0.4) saved models in `src-python/downloaded_models/`.
 
@@ -259,7 +259,7 @@ python tools/speechcpp_bundle.py --variant linux-x64-cpu --archive /path/to/spee
 片方だけでも動く。CPU版だけなら推論はCPUだけになる。Vulkan版だけでも「CPU」を選べるが、Vulkanローダー（`libvulkan.so.1`）が要る。出力先がすでにあると、上書きせずに止まる。`--replace`を付けると、同じ版はそのまま残し、別の版の部品だけを置き換える。
 Linux候補をビルド済みなら、`build/linux/build/speechcpp`と`build/linux/build/speechcpp-cpu`を`cp -a`でコピーしてもよい。
 アプリは起動のたびに版とハッシュを検査し、シンボリックリンクは受け付けないので、リンクではなくコピーにする。
-2つとも見つからないか検査に合わないと、同梱サーバーの起動は`speech_bundle_missing_or_invalid`で止まる。
+2つとも見つからないか検査に合わないと、同梱サーバーの起動は`speech_bundle_missing_or_invalid`で止まる。`error.log`には、フォルダーごとに、どの検査に通らなかったかを言う行が入る（`speech_server.bundle.speechcpp-cpu: hash_mismatch`など）。
 
 開発起動で取得したモデルは、`config.json`と同じフォルダの`downloaded_models/`に保存される。開発用のビルドでは、`ASTAROT_CONFIG_DIR`を指定しなければ実行ファイルのあるフォルダ（リポジトリのルートの`target/debug/`など。gitの対象外）になる（`src-tauri/src/backend_host.rs`の`folders`）。0.4までのPythonバックエンドは`src-python/downloaded_models/`に保存していた。
 
