@@ -336,6 +336,10 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     // with nothing missing.
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, unanswered: true }], state({}), []), "unanswered");
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, answering: true }], state({}), []), null);
+    // A start the core did not take: the wait goes once no other start's answer is to come.
+    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, refused: true }, { id: "korean", job: null, answering: true }], state({}), []), null);
+    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, refused: true }, { id: "korean", job: "k", observed: "10" }],
+        state({ korean: { job_id: "k", phase: "ready" } }), []), "abandoned");
     assert.equal(setup.ocrWaitOnItsWay([{ id: "base", job: null, answering: true }], state({}), ["base"]), false, "its start's answer is to come: no download yet");
     // A later download or check of the model took the place of the dialog's: how that went is not known.
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), "abandoned");
@@ -362,6 +366,10 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     assert.deepEqual(setup.ocrWaitFor(["korean"], [{ id: "base", job: null }, both[1]], "korean"), [{ id: "korean", job: null, answering: true }]);
     // A model started while the readiness no longer lists it as missing is waited for all the same.
     assert.deepEqual(setup.ocrWaitFor(["korean"], null, "base"), [{ id: "korean", job: null }, { id: "base", job: null, answering: true }]);
+    // A refused start stays too, so that nothing arrives; starting that model again gives it a new wait.
+    const refusedWait = [{ id: "base", job: null, refused: true }, { id: "korean", job: null, answering: true }];
+    assert.deepEqual(setup.ocrWaitFor(["detector"], refusedWait, "detector"), [{ id: "detector", job: null, answering: true }, ...refusedWait]);
+    assert.deepEqual(setup.ocrWaitFor(["base"], refusedWait, "base"), [{ id: "base", job: null, answering: true }, refusedWait[1]]);
     // A model waited for once only: started again, or still missing.
     assert.deepEqual(setup.ocrWaitFor(["base"], [pending[0]], "base"), [{ id: "base", job: null, answering: true }]);
     assert.deepEqual(setup.ocrWaitFor(["korean"], [pending[0]], "base"), [{ id: "korean", job: null }, { id: "base", job: null, answering: true }]);
@@ -570,16 +578,17 @@ test("a start whose answer never came is said whatever became of the wait in the
         return (reply: IpcReply) => answer(reply);
     };
     const UNANSWERED = ["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"];
-    // Another model's start, refused, ended the wait first.
+    // Another model's start was refused first: the wait stays for the first start's answer alone.
     const afterRefusal = await fixture(context);
     afterRefusal.show();
     const first = pending(afterRefusal, "base");
     await afterRefusal.start("korean", Promise.resolve(refused));
-    assert.equal(afterRefusal.waiting(), null, "a start that made no job ends the wait");
+    assert.deepEqual(afterRefusal.waiting(), [{ id: "base", job: null, answering: true }, { id: "korean", job: null, refused: true }]);
     first({ ok: false, reason: "unconfirmed" });
     await settled();
     afterRefusal.render();
     assert.deepEqual(warnings(afterRefusal), [UNANSWERED]);
+    assert.equal(afterRefusal.waiting(), null);
     // The dialog closed before the answer, with the other model not on its way.
     const afterClose = await fixture(context);
     afterClose.show();
@@ -590,6 +599,12 @@ test("a start whose answer never came is said whatever became of the wait in the
     await settled();
     afterClose.render();
     assert.deepEqual(warnings(afterClose), [UNANSWERED]);
+    // With no other start's answer to come, a refused start ends the wait at once.
+    const alone1 = await fixture(context);
+    alone1.show();
+    alone1.models()?.onStart("base", Promise.resolve(refused));
+    await settled();
+    assert.equal(alone1.waiting(), null);
     // Another download the dialog started failed and ended the wait.
     const afterFailure = await fixture(context);
     afterFailure.show();
@@ -645,4 +660,29 @@ test("a start whose answer never came while the dialog was not drawn is said onc
     s.render(); s.render();
     assert.equal(s.setup().unanswered, 0);
     assert.deepEqual(s.events.filter(event => event[0] === "warning"), [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+});
+
+test("a refused start keeps the wait for another start's answer, also when it is started again", async context => {
+    const refused: IpcReply = { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } };
+    const s = await fixture(context);
+    s.show();
+    let answer!: (reply: IpcReply) => void;
+    s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    await s.start("korean", Promise.resolve(refused));
+    // The first model is reported here before its start's answer comes, and the refused one is
+    // started again, this time taken, and downloaded.
+    s.state.readiness = { required_models: ["base", "korean"], missing_models: ["korean"] };
+    s.render();
+    await s.start("korean", accepted("korean", "2", "11"));
+    assert.deepEqual(s.waiting(), [{ id: "korean", job: "2", observed: "11" }, { id: "base", job: null, answering: true }]);
+    s.state.jobs = { korean: { job_id: "2", phase: "ready" } };
+    s.state.readiness = { required_models: ["base", "korean"], missing_models: [] };
+    s.render(); s.render();
+    assert.equal(s.events.some(event => event[0] === "chat reading"), false, "the first start's answer is still to come");
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    s.render(); s.render();
+    assert.equal(s.waiting(), null);
+    assert.deepEqual(s.events.filter(event => event[0] === "warning" || event[0] === "chat reading"),
+        [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
 });
