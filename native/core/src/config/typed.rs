@@ -27,13 +27,15 @@
 //! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
 //! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
 //! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
-//! the talk AI's controller, and its names a list of names. Such a type reads the value with the
+//! the talk AI's controller, and its names a list of names. The direct voice settings are
+//! [`DirectSettings`], beside their check in `voice_settings`. Such a type reads the value with the
 //! setting's own normalization, or field by field where the check alone keeps the rules, and
 //! writes the form its check keeps, so `config.json` holds the same bytes. The other objects stay
 //! JSON, shaped by their checks.
 
 use super::{AvatarParameters, Config, ExperimentalFeatures, Invalid, MessageFormat};
 use crate::controller::talk_ai::ProxyOptions;
+use crate::voice_settings::DirectSettings;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -287,7 +289,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::{AvatarParameters, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting, SpeechServerSettings, VoiceSettings};
+            use super::{AvatarParameters, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting, SpeechServerSettings, VoiceSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -541,7 +543,7 @@ groups! {
         /// Text to speech: the engines, the voices and the servers.
         speech: VoiceSettings = VOICE_SETTINGS,
         /// The direct voice and its RVC model.
-        direct: Value = DIRECT_VOICE_SETTINGS,
+        direct: DirectSettings = DIRECT_VOICE_SETTINGS,
         /// The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's
         /// choice (#531).
         rvc_block_ms: i64 = RVC_BLOCK_MS,
@@ -801,6 +803,7 @@ mod tests {
         assert!(Vec::<Value>::from_stored(&json!({})).is_empty());
         assert_eq!(SpeechServerSettings::from_stored(&json!({ "version": 2 })), SpeechServerSettings::default());
         assert_eq!(VoiceSettings::from_stored(&json!({ "mode": 1 })), VoiceSettings::default());
+        assert_eq!(DirectSettings::from_stored(&json!("rvc")), DirectSettings::default());
     }
 
     #[test]
@@ -941,6 +944,53 @@ mod tests {
         options.per_minute = 0;
         assert!(config.write(keys::TALK_AI_PROXY_OPTIONS, options).is_err(), "out of its range");
         assert_eq!(config.talk_ai().proxy_options.per_minute, 6);
+        config.close();
+    }
+
+    #[test]
+    fn the_direct_voice_settings_read_field_by_field_and_keep_their_numbers_as_written() {
+        use crate::voice_settings::DirectMode;
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+
+        let stored = config.read_json(keys::DIRECT_VOICE_SETTINGS);
+        assert!(DirectSettings::holds(&stored));
+        assert_eq!(config.read(keys::DIRECT_VOICE_SETTINGS), DirectSettings::default());
+        assert_eq!(DirectSettings::default().to_stored().to_string(), stored.to_string());
+        // A field that is missing or of another type reads as its default; only "converted"
+        // converts.
+        let odd = DirectSettings::from_stored(&json!({ "mode": "original", "rvc_model": 1, "rvc_pitch": "3", "rvc_threads": -1, "rvc_highpass": "no" }));
+        assert_eq!(odd, DirectSettings::default());
+        assert_eq!(DirectSettings::from_stored(&json!({ "mode": "converted" })).mode, DirectMode::Converted);
+        assert_eq!(DirectSettings::from_stored(&json!([])), DirectSettings::default());
+
+        // The check keeps the numbers as they were written, and so does the type.
+        let written: Value = serde_json::from_str(r#"{"mode": "converted", "rvc_model": "/m/voice.pth", "rvc_pitch": -0, "rvc_index_rate": 0.50, "rvc_threads": 8}"#).unwrap();
+        let kept = config.write_json(keys::DIRECT_VOICE_SETTINGS, written).unwrap();
+        assert!(DirectSettings::holds(&kept));
+        let direct = config.read(keys::DIRECT_VOICE_SETTINGS);
+        assert_eq!((direct.mode, direct.rvc_model.as_str(), direct.rvc_threads), (DirectMode::Converted, "/m/voice.pth", 8));
+        assert_eq!((direct.rvc_pitch.to_string(), direct.rvc_index_rate.to_string()), ("-0".to_owned(), "0.50".to_owned()));
+        assert_eq!(direct.to_stored().to_string(), kept.to_string());
+        // A part of the value, or a field it does not have, is not the form the check keeps.
+        assert!(!DirectSettings::holds(&json!({ "mode": "converted" })));
+        let mut extra = kept.clone();
+        extra["beatrice_model"] = json!("/b.bin");
+        assert!(!DirectSettings::holds(&extra));
+
+        // Written through the type, the check keeps it as it is.
+        let mut changed = direct.clone();
+        changed.rvc_index = "/m/voice.index".into();
+        assert_eq!(config.write(keys::DIRECT_VOICE_SETTINGS, changed.clone()), Ok(changed.clone()));
+        assert_eq!(config.read_json(keys::DIRECT_VOICE_SETTINGS).to_string(), changed.to_stored().to_string());
+        assert_eq!(config.voice().direct, changed);
+        // A path the check refuses is not written.
+        let mut refused = changed.clone();
+        refused.rvc_model = "a\nb".into();
+        assert!(config.write(keys::DIRECT_VOICE_SETTINGS, refused).is_err());
+        assert_eq!(config.read(keys::DIRECT_VOICE_SETTINGS), changed);
         config.close();
     }
 }
