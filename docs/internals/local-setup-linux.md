@@ -54,7 +54,7 @@ This procedure downloads only the Python dependencies and does not run the downl
 Downloading Python and the package traffic need a network connection. For the system GTK/WebKitGTK dependencies, see [Tauri's official prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 Up to 0.4, `VRCT_DEV_VENV=.venv_linux` at app start selected this environment. The 0.5.0 app does not start Python, so it does not read this variable.
-`ASTAROT_CONFIG_DIR=/absolute/path/to/state` (the 0.6.x releases also read `VRCT_CONFIG_DIR`, its name up to 0.5.x) changes where `config.json`, the logs, `downloaded_models/` and `vc_runtimes/` are stored. Without it, the usual locations are used.
+`ASTAROT_CONFIG_DIR=/absolute/path/to/state` (its name up to 0.5.x, `VRCT_CONFIG_DIR`, is also read, with no version set for stopping) changes where `config.json`, the logs, `downloaded_models/` and `vc_runtimes/` are stored. Without it, the usual locations are used.
 It does not change the location of the bundled resources (`build/`) or the UI resources. You do not need to copy the existing settings into the test directory.
 Up to 0.4, turning on automatic model download under "Other" downloaded the built-in translation model at the next start. 0.5.0 stopped the download at start and removed the switch from Settings (the setting key remains for compatibility). Models are downloaded only through an explicit action on the consent screen.
 
@@ -271,7 +271,7 @@ Pythonの取得・package通信にはネットワークが必要。システム�
 [Tauri公式の準備手順](https://v2.tauri.app/start/prerequisites/)を参照。
 
 0.4までは、アプリの起動時に`VRCT_DEV_VENV=.venv_linux`でこの環境を選択できた。0.5.0のアプリはPythonを起動しないので、この変数を読まない。
-`ASTAROT_CONFIG_DIR=/absolute/path/to/state`は（0.5.xまでの名前`VRCT_CONFIG_DIR`も0.6.xの間は読む）、`config.json`、ログ、`downloaded_models/`、`vc_runtimes/`の保存先を変える。指定しなければ従来の保存先を使う。
+`ASTAROT_CONFIG_DIR=/absolute/path/to/state`は（0.5.xまでの名前`VRCT_CONFIG_DIR`も読む。やめる版は決めていない）、`config.json`、ログ、`downloaded_models/`、`vc_runtimes/`の保存先を変える。指定しなければ従来の保存先を使う。
 同梱資源（`build/`）とUI資源の場所は変えない。既存設定を試験用ディレクトリへコピーする必要はない。
 0.4までは「その他」のモデル自動取得をONにすると、次回起動時に内蔵翻訳のモデルを取得した。0.5.0では起動時の自動取得をやめ、スイッチも設定画面から外した（設定のキーは互換のために残る）。モデルの取得は、同意の画面からの明示の操作だけで行う。
 
