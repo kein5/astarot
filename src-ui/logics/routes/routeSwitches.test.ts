@@ -138,10 +138,11 @@ test("a preset turns its routes on, the others off, and every input to what they
     const running = sources({ translation: false, voice: { mode: "original", mic_mode: "original", conversion: "off" } },
         { transcription_send: on, tts: on, rvc: on });
     const changes = presetChanges(running, "translation");
-    // A preset says each listed route's translation; the voice's chatbox is already on and saved as
-    // translated, so it is left as it is.
+    // A preset says each listed route's translation. A route the core keeps a switch of is written
+    // though it shows as already so: a change of it may still be on its way.
     assert.deepEqual(changes, [
         { kind: "switch", id: "translation", on: true },
+        { kind: "route_switches", value: { mic_chatbox: { on: true, translate: true } } },
         { kind: "voice_settings", value: { mic_mode: "off" } },
         { kind: "voice_settings", value: { mode: "off" } },
         { kind: "route_switches", value: { speaker_caption: { on: true, translate: true } } },

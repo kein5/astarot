@@ -5,6 +5,7 @@ import type { Atom } from "jotai/vanilla";
 import { selectAtom } from "jotai/utils";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import { DEFAULT_CORE_ROUTES } from "./routeSwitches.ts";
+import type { CoreRouteSwitches } from "./routeSwitches.ts";
 
 // #1077: what the route window's presses do in the main window. A voice switch's press has no
 // direction, so an off presses one that is on or starting, never one that is stopping; "stop all"
@@ -14,13 +15,13 @@ type VoiceSwitch = { on: boolean; pending: boolean };
 const ok = <T>(data: T) => ({ state: "ok", data });
 
 async function setup({ tts = { on: false, pending: false }, rvc = { on: false, pending: false }, voiceState = {} as Record<string, unknown>,
-    mic = { state: "ok", data: false }, sendToVrc = true, routeAnswer = { ok: true } as { ok: boolean } | Promise<{ ok: boolean }> } = {}) {
+    mic = { state: "ok", data: false }, sendToVrc = true, routeAnswer = { ok: true } as { ok: boolean } | Promise<{ ok: boolean }>, listening = false, routes = DEFAULT_CORE_ROUTES as CoreRouteSwitches } = {}) {
     const runtime = hooks(), calls: unknown[][] = [];
     const memory = atom(ok({ translation: true, transcription_send: true, transcription_receive: true }));
-    const states = atom({ translation: ok(false), transcription_send: mic, transcription_receive: ok(false), ocr: ok(false) });
+    const states = atom({ translation: ok(false), transcription_send: mic, transcription_receive: ok(listening), ocr: ok(false) });
     const settings: Record<string, Atom<unknown>> = {
-        RouteSwitches: atom(ok(DEFAULT_CORE_ROUTES)), EnableSendMessageToVrc: atom(ok(sendToVrc)),
-        IsEnabledOverlaySmallLog: atom(ok(false)), IsEnabledOverlayLargeLog: atom(ok(false)),
+        RouteSwitches: atom(ok(routes)), EnableSendMessageToVrc: atom(ok(sendToVrc)),
+        IsEnabledOverlaySmallLog: atom(ok(listening)), IsEnabledOverlayLargeLog: atom(ok(false)),
     };
     const { runVrRouteAction } = await loadModule<typeof import("./useRouteControls.ts")>(new URL("./useRouteControls.ts", import.meta.url), runtime, {
         "jotai/utils": { selectAtom },
@@ -116,4 +117,21 @@ test("a press that waits for its route switch goes no further after stop all", a
     await view.settled();
     await view.settled();
     assert.equal(view.calls.length, before + 3, "nothing of the preset goes on after stop all");
+});
+// A preset after stop all writes its routes though they show as already so: a change of them that a
+// press stop all ended may still be on its way, and the core keeps the one sent last.
+test("a preset after stop all writes its routes, also those that show as already so", async () => {
+    const held = new Promise<{ ok: boolean }>(() => {});
+    // The others' voice shows on the subtitles; "voice changer" sends that route off and waits.
+    // Its route is saved as the accessibility preset wants it: on, without the translation.
+    const view = await setup({ routeAnswer: held, listening: true,
+        routes: { ...DEFAULT_CORE_ROUTES, speaker_caption: { on: true, translate: false } } });
+    view.runVrRouteAction({ preset: "voice_changer" });
+    await view.settled();
+    const before = view.calls.length;
+    view.runVrRouteAction({ stop_all: true });
+    view.runVrRouteAction({ preset: "accessibility" });
+    await view.settled();
+    const requests = view.calls.slice(before).filter(call => call[0] === "request").map(call => call[2]);
+    assert.deepEqual(requests[0], { speaker_caption: { on: true, translate: false } }, "the route is written again, after the off still on its way");
 });

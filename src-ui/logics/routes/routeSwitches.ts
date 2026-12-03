@@ -297,9 +297,13 @@ export const presetChanges = (s: RouteSources, presetId: string): RouteChange[] 
         if (id === "chat_chatbox" || UNAVAILABLE_ROUTES.includes(id)) continue;
         const route = preset.routes[id];
         if (route) {
-            // The route's own choice is compared, not what it takes now: with translation off as a
-            // whole, a route saved as translated would otherwise keep that and translate later.
-            if (!states[id].on || outputOf(id, s).translate !== route.translate) changes.push(...outputChanges(id, true, route.translate, s));
+            // A route the core keeps a switch of is written whatever it shows now: a change of it
+            // sent before (by a press "stop all" ended) may still be on its way, and this one,
+            // sent after, is the one the core keeps. The others compare the route's own choice,
+            // not what it takes now: with translation off as a whole, a route saved as translated
+            // would otherwise keep that and translate later.
+            const kept = id in CORE_ROUTE_OF;
+            if (kept || !states[id].on || outputOf(id, s).translate !== route.translate) changes.push(...outputChanges(id, true, route.translate, s));
         } else if (states[id].on && id !== "voice_rvc") {
             // Off, keeping the route's own translation choice. The voice changer is turned off
             // with the inputs below.
