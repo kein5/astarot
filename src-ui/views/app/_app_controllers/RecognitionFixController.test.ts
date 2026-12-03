@@ -307,6 +307,21 @@ test("for Mic input, the model that tells the language becomes Mic input's", asy
     assert.deepEqual(s.events, [["/run/apply_model_download", { id: "qwen3-asr-06b-q8", job_id: "new", expected: { model: "/models/reazonspeech.gguf" } }]]);
 });
 
+// The wait of an earlier fix may still be on (its apply has gone through, the saved settings are not
+// back yet): a fix opened meanwhile offers its model for its own input, with that input's saved path.
+test("a fix opened while another fix still waits offers its model for its own input", async context => {
+    const s = await fixture(context);
+    const mic = find(s.open(SEND, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
+    mic?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    await settled();
+    s.state.listening = "/models/listening.gguf";
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths: { model: "/models/qwen3-asr.gguf" } } };
+    s.render();
+    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null, "Mic input's settings are not back yet");
+    const listening = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
+    assert.deepEqual([listening?.props.expected, listening?.props.applySource], [{ asr: { model: "/models/listening.gguf" } }, "speaker"]);
+});
+
 test("the words exist in both languages with the same names to fill in", () => {
     for (const language of ["en", "ja"]) {
         const locale = readLocale(language);

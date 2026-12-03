@@ -89,7 +89,9 @@ export const RecognitionFixController = () => {
     // the same model, started elsewhere, is neither applied nor taken for it.
     const asr = speech?.profiles?.asr;
     const savedFor = (source: RecognitionFix["source"] | undefined) => (source === "speaker" ? asr?.listening_model : asr?.model) ?? "";
-    const saved = savedFor(waiting?.fix.source ?? request?.source);
+    // The path the dialog's offer expects is its own input's: the wait of an earlier fix keeps its
+    // own (waiting.expected), and may still be on while another fix is shown.
+    const saved = savedFor(request?.source);
     const followed = followedJob(waiting, downloads);
     const ours = followed === "gone" ? undefined : followed ?? undefined;
     const ready = ours?.phase === "ready" ? ours.job_id : null;
