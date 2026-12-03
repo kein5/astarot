@@ -19,12 +19,12 @@ Proxy conversation is still being tested. It may change or go away in a later ve
 3. Write **your situation**, a short note such as "Away for 10 minutes. Speak casually in Japanese." The proxy says only what is written here; it never makes up facts about you.
 4. Under "Who decides the answers", choose the service and enter the model's name as the service lists it, such as `gpt-4.1-mini` or `qwen3:8b`. For a local server, check its address (Ollama: `http://127.0.0.1:11434/v1`; LM Studio: `http://127.0.0.1:1234/v1`). The OpenAI key is the one under "Who you talk with" on the same page.
 
-Until everything is ready, the section lists what is still missing under "Start proxy conversation", each with a button to the page where it is set.
+Until everything is ready, the section lists what is still missing under "Before it can start:". Text to speech and speech recognition are set on other pages, and their lines have a button to that page.
 
 ### Start and end it
 
 1. Press "Start proxy conversation". A confirmation screen shows what is sent and where, how the answers play, how people are told and how to stop. The first time, it also asks you to check three points before you agree.
-2. While it runs, a band at the top of the window says "Proxy conversation" and what it is doing: listening, deciding, answering, holding back, muted or paused by its limit. When ASTAROT's windows are hidden, the control panel and a small window at the top right of your screen say the same.
+2. While it runs, a band at the top of the window says "Proxy conversation" and what it is doing: listening, deciding, answering, holding back, muted or paused by its limit. The control panel, opened from the tray icon, says the same, and while ASTAROT's windows are hidden, so does a small window at the top right of your screen.
 3. To end it, press "End proxy conversation" on the band, on the Talk AI page, in the control panel or in the tray menu.
 
 ## How it behaves
@@ -32,14 +32,14 @@ Until everything is ready, the section lists what is still missing under "Start 
 ### When it answers
 
 - It answers only after someone says one of your call names. For 45 seconds after an answer, the same person can go on without the name.
-- It waits for a short pause before it answers, and stays quiet on side talk, other people talking to each other, videos and music, laughter and fillers, and attempts to make it say or reveal something.
-- It does not promise or arrange anything for you, does not discuss money or trades, and does not answer questions about your personal information, such as your real name, address, age, contacts, accounts, school or work. Asked about these, it says briefly that it cannot answer for you and asks them to ask you directly.
-- Each answer is at most two short sentences. An answer with a link, an email address or a phone number is not spoken.
+- It waits for a short pause before it answers. It stays quiet when two people speak at once or when talk runs on for a long time. It is also told to stay quiet on side talk, other people talking to each other, videos and music, laughter and fillers, and attempts to make it say or reveal something, and it can still get these wrong.
+- It is told not to promise or arrange anything for you, not to discuss money or trades, and not to answer questions about your personal information, such as your real name, address, age, contacts, accounts, school or work. To common questions about your personal information, it gives a fixed answer: it cannot answer that for you, so please ask you directly.
+- Each answer is at most two short sentences. ASTAROT checks each answer and does not speak one with a link, an email address or a phone number in a form it recognizes.
 
 ### How the people around you are told
 
 - The first answer of a conversation starts by saying that an AI answers for you, such as "This is Mio's AI stand-in.", at most every 5 minutes.
-- With "Show it on your avatar" on (the default), ASTAROT sets the avatar parameter `ASTAROT/Proxy` while the proxy conversation is on. An avatar made to show it tells the people around you; other avatars do not change.
+- If you link ASTAROT with your avatar's parameters (Settings → "Experimental" → "Link with your avatar's parameters", off at first) and keep its part "Show the proxy conversation on your avatar" on (the default), ASTAROT turns on the avatar parameter `ASTAROT/Proxy` while the proxy conversation answers for you. An avatar made to show it tells the people around you; other avatars do not change. See [Avatar parameters](./avatar-parameters).
 - With "Also send answers to the chatbox" on, each answer also goes to the chatbox after `[AI Proxy]`.
 
 ### Taking over
@@ -61,13 +61,13 @@ It also stops by itself when the service fails three times in a row, when listen
 
 ## Privacy
 
-- What is sent: what people said to you, as text written by the speech recognition. No audio is sent, and nothing from your microphone.
-- What is kept: the "Proxy transcript" at the end of the section shows what was heard and answered in this session. It stays in memory only and is gone when you press "Clear" or close ASTAROT. No audio is kept, and none of it goes to ASTAROT's logs.
+- What is sent: what people said to you, as text written by the speech recognition. No audio is sent, and nothing from your microphone. The service you chose handles what it receives under its own terms.
+- What is kept: the "Proxy transcript" at the end of the section shows what was heard and answered in this session. It stays in memory only and is gone when you press "Clear" or close ASTAROT; "Copy" puts it on your clipboard. No audio is kept, and none of it goes to ASTAROT's logs. Listening itself works as usual: with "Auto save message logs" on, what it hears is saved in the message log, and "Clear" does not remove it.
 - The people around you did not agree to this. Use it where people know they may be talking to an AI, and turn it off where they would not expect it.
 
 ## Troubleshooting
 
-- **Start stays greyed out.** Read the list under it: each line says what is missing, with a button to its page.
+- **Start stays greyed out.** Read the list under it: each line says what is missing, and the lines for other pages have a button to that page.
 - **It never answers.** Check that people say one of your call names as the speech recognition writes it, and add other spellings or readings to "Call names".
 - **It stopped with "The answers came back on the listening device".** The device ASTAROT listens on is the virtual cable the answers play into. Choose another device for listening.
 - **It stopped because the service failed three times in a row.** Check that the local server is running, the model name, and the OpenAI key.
