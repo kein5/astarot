@@ -4,13 +4,12 @@ import { windowContext } from "@store";
 import type { AtomState } from "@store";
 import { useSettingValue } from "@logics_configs";
 import { useSetupNeeds } from "../../../../../../logics/main/useSetupNeeds";
-import { downloadProgress } from "../../../../../../logics/main/setupNeeds";
 import { useRecognitionState } from "../../../../../../logics/setup/useRecognitionState";
 import { useFirstRunSetup } from "../../../../../../logics/setup/useFirstRunSetup";
 import { hasSetupWork, setupSuggested, setupWork } from "../../../../../../logics/setup/firstRunSetup.ts";
 import { useStartupPlaceholder } from "../../../startupContext";
 import { useVrchatHint } from "../../../vrchatHintContext";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import * as styles from "./LogBox.css.ts";
 
 // The first screen of a session: a greeting and, in the main window, what the selected
@@ -130,18 +129,13 @@ const Setup = () => {
                 <Button tone={lead ? "primary" : "plain"} className={styles.setup_action} onClick={openSetup}>
                     {t("studio.setup_first_run_open")}</Button>
             </li>}
-            {rest.map(({ id, weight, action }) => {
-                const progress = downloadProgress(weight);
-                // "choose": the translation model cannot be downloaded yet, so another translator is offered.
-                return <li key={id}>
-                    <span>{t(action === "choose" ? "studio.setup_translation_unavailable" : `studio.setup_${id}`)}</span>
-                    {progress === null
-                        ? <Button className={styles.setup_action} onClick={() => start(id)}>
-                            {t(action === "settings" ? "studio.setup_open_settings"
-                                : action === "choose" ? "studio.setup_other_translator" : "model_downloads.review")}</Button>
-                        : <span role="status">{t(progress === "pending" ? "studio.setup_preparing" : "studio.setup_downloading", { progress })}</span>}
-                </li>;
-            })}
+            {/* "choose": the translation model cannot be downloaded yet, so another translator is offered. */}
+            {rest.map(({ id, action }) => <li key={id}>
+                <span>{t(action === "choose" ? "studio.setup_translation_unavailable" : `studio.setup_${id}`)}</span>
+                <Button className={styles.setup_action} onClick={() => start(id)}>
+                    {t(action === "settings" ? "studio.setup_open_settings"
+                        : action === "choose" ? "studio.setup_other_translator" : "model_downloads.review")}</Button>
+            </li>)}
         </ul>}
         {VrchatHint && <VrchatHint className={styles.hint} />}
     </>;

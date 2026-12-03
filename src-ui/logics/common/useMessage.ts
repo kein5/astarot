@@ -1,6 +1,7 @@
 import {
     uiRefs,
     updateStore_MessageLogs,
+    updateStore_MessageInputValue,
     useStore_MessageLogs,
     useStore_MessageInputValue,
     Atom_MessageLogs,
@@ -10,17 +11,18 @@ import type { AtomState } from "@store";
 import { getDefaultStore } from "jotai";
 import i18next from "i18next";
 import { realtimeStateAtom, realtimeRetiredAtom } from "../transcription/useRealtimeASR";
-import { applyRealtimeCaption } from "../transcription/realtimeCaptionState";
+import { applyRealtimeCaption, heldCaptionText } from "../transcription/realtimeCaptionState";
 import type { CaptionMessage, MessageLogContent, MessageLogRow, RealtimeCaptionPayload } from "../transcription/realtimeCaptionState";
 import { keepRecentLogs } from "./messageLogLimit";
 import { registerReceivers } from "../state/domainReceivers.ts";
+import { logNoticeWords } from "../errors/errorText.ts";
 
-import { useStdoutToPython } from "@useStdoutToPython";
-import type { StdoutResult } from "@useStdoutToPython";
+import { sendCommand } from "./ipcClient.ts";
 
 // A message of the backend for the log: the user's own (sent) or someone else's (received).
 // The texts are declared as the core sends them (docs/spec/data-and-persistence.md,
-// 「メッセージ」) and shown as they come; nothing here checks them.
+// 「メッセージ」), held to their shape where they come in (logics/ipc/codecs/messages.ts): the log
+// draws each text and maps its readings.
 export interface BackendMessage {
     id?: string;
     source?: unknown;
@@ -60,6 +62,19 @@ export const failSentMessageLog = (payload?: unknown) => {
         && (id === undefined || item.id === id) ? { ...item, status: "failed" } : item));
 };
 
+// A microphone line that waits for the user to send it (#1622): it goes into the message box after
+// what the box holds, a space between, so that nothing typed there is lost. It is sent from there as
+// typed text. The box keeps its focus as it is: the user may be in VRChat.
+export const withHeldLine = (box: string, line: string): string => {
+    const text = line.trim();
+    if (!text) return box;
+    const kept = box.trimEnd();
+    return kept ? `${kept} ${text}` : text;
+};
+const holdInMessageBox = (line: unknown) => {
+    if (typeof line === "string") updateStore_MessageInputValue(current => withHeldLine(current.data, line));
+};
+
 const addSystemMessageLog = (message: string | undefined) => {
     const uuid = crypto.randomUUID();
     const date = generateTimeData();
@@ -78,15 +93,15 @@ const addSystemMessageLog = (message: string | undefined) => {
 
 // The messages and notices the core sends for the log, registered for the log (domainReceivers.ts,
 // #1326). The words come from i18next, the instance the hooks' t reads.
+const t = (key: string, values?: Record<string, unknown>) => i18next.t(key, values);
 const messages = {
-    // A recognition failure names its code; the sidecar's `message` is English.
-    // The context picks the microphone or speaker wording when there is one. When the
-    // engine said why it failed (`cause`: a refused key, a rate limit, a timeout, a server
-    // error), that text is shown instead of the general one.
+    // A recognition failure names its code; the core's `message` is English. errorText.ts
+    // (logNoticeWords) chooses the words: the engine's reason for failing (`cause`: a refused key, a
+    // rate limit, a timeout, a server error) before the general text, for the microphone or the
+    // speaker when there are words for it.
     addSystemMessageLog_FromBackend: (payload: BackendNotice | null | undefined) => {
-        const known = (code: unknown): code is string => typeof code === "string" && /^[A-Z0-9_]+$/.test(code) && !!i18next.exists(`backend_errors.${code}`);
-        const code = [payload?.cause, payload?.error_code].find(known);
-        addSystemMessageLog(code ? i18next.t(`backend_errors.${code}`, { context: payload?.source }) : payload?.message);
+        const words = logNoticeWords([payload?.cause, payload?.error_code], payload?.source, payload?.message);
+        addSystemMessageLog(words(t, key => i18next.exists(key)));
     },
 
     updateSentMessageLogById: (payload: BackendMessage | null | undefined) => {
@@ -95,9 +110,12 @@ const messages = {
         updateStore_MessageLogs(updateItemById(payload.id, payload));
     },
 
+    // The recorder's line that waits in the message box (#1622) is a row not sent, which says so.
     addSentMessageLog: (payload: NewBackendMessage) => {
-        const message_object = generateMessageObject(payload, "sent");
+        const held = payload.delivery_reason === "held";
+        const message_object = generateMessageObject(payload, "sent", held ? "not_sent" : "ok");
         addMessageLog(message_object);
+        if (held) holdInMessageBox(payload.original.message);
     },
 
     addReceivedMessageLog: (payload: NewBackendMessage) => {
@@ -121,6 +139,8 @@ const messages = {
         if (after !== before) {
             atoms.set(Atom_MessageLogs, { ...logs, state: "ok", data: keepRecentLogs(after.rows) });
             atoms.set(realtimeRetiredAtom, after.retired);
+            // A microphone final left for the user to send (#1622) waits in the message box.
+            holdInMessageBox(heldCaptionText(after, payload));
         }
     },
 };
@@ -137,9 +157,9 @@ registerReceivers(getDefaultStore(), "message", {
 export const useMessage = () => {
     const { currentMessageLogs } = useStore_MessageLogs();
     const { currentMessageInputValue, updateMessageInputValue } = useStore_MessageInputValue();
-    const { asyncStdoutToPython } = useStdoutToPython();
 
-    const sendMessage = async (message: unknown, uuid: string = crypto.randomUUID()): Promise<StdoutResult> => {
+    // Whether the message was sent.
+    const sendMessage = async (message: unknown, uuid: string = crypto.randomUUID()): Promise<boolean> => {
         // Reset before validation/transport so empty and failed sends also stop typing.
         stopTyping();
         if (typeof message !== "string" || !message.trim()) return false;
@@ -159,7 +179,7 @@ export const useMessage = () => {
         });
         // Add before sending: even an immediate response must find its row.
         try {
-            const sent = await asyncStdoutToPython("/run/send_message_box", send_message_object);
+            const sent = await sendCommand("/run/send_message_box", send_message_object);
             if (sent === false) failSentMessageLog({ id: uuid });
             return sent;
         } catch {
@@ -172,14 +192,14 @@ export const useMessage = () => {
         const now = Date.now();
         if (now - uiRefs.last_executed_time_startTyping >= COOLDOWN) {
             uiRefs.last_executed_time_startTyping = now;
-            asyncStdoutToPython("/run/typing_message_box");
+            void sendCommand("/run/typing_message_box");
         }
     };
 
     const stopTyping = () => {
         // A best-effort indicator reset must not prevent sending or settling a row.
         try {
-            Promise.resolve(asyncStdoutToPython("/run/stop_typing_message_box")).catch(() => {});
+            Promise.resolve(sendCommand("/run/stop_typing_message_box")).catch(() => {});
         } catch { /* The transport can also fail before returning a promise. */ }
     };
 

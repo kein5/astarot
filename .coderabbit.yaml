@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "ja-JP"
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  collapse_walkthrough: true
+  path_instructions:
+    - path: "**"
+      instructions: >-
+        Focus on bugs, logic errors, security issues, and behavior regressions.
+        Skip style, naming, and formatting nits: CI already runs the type checker,
+        linters, and the test suites. Pull request descriptions in this repository
+        are written in Japanese, with the key points in English at the top of the
+        summary; the section headings give both languages. Descriptions written
+        before 2026-12-02 use full English sections followed by the same content in
+        full Japanese sections.
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "develop"
+    auto_incremental_review: true
+chat:
+  auto_reply: true

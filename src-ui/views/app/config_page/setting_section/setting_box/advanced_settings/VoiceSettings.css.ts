@@ -14,7 +14,6 @@ export const group_content = style({});
 // A part of the text-to-speech page under its subheading (#1266 ★17): the speech.cpp models on this
 // PC, or the external servers and engines; laid out as the forms' sections are.
 export const part = style({});
-export const quiet = style({});
 export const more = style({});
 export const problem_slot = style({});
 export const checkLabel = style({});
@@ -182,16 +181,7 @@ globalStyle(inForm("button"), {
     fontWeight: 500,
 });
 globalStyle(inForm("button:hover:enabled"), { background: vars.vox_secondary_hover });
-// The forms mark their primary action with the plain class name "primary" (className="primary"),
-// so it is matched globally; a module class would be renamed and never match.
-globalStyle(inForm("button.primary"), { background: "var(--primary_600_color, #a47af5)", color: "var(--vox_on_primary, #261633)" });
-globalStyle(inForm("button.primary:hover:enabled"), { background: "var(--primary_550_color, #b897f7)" });
-// A secondary action beside a primary one: an outline, not a filled button. With no fill, its
-// border is its only edge, so it is the field border (DESIGN.md "Colors": 3:1 on every ground).
-globalStyle(inForm(`button.${quiet}`), { background: "transparent", borderColor: vars.vox_field_border });
-globalStyle(inForm(`button.${quiet}:hover:enabled`), { background: vars.dark_850_color });
 globalStyle(inForm("button:active:enabled"), { background: vars.dark_925_color });
-globalStyle(inForm("button.primary:active:enabled"), { background: vars.primary_800_color });
 globalStyle(inForm(":focus-visible"), { outline: ".2rem solid var(--primary_200_color, #80cbc4)", outlineOffset: ".3rem" });
 // A control that cannot be used is half as strong, as in shadcn/ui (disabled:opacity-50).
 globalStyle(inForm(":disabled"), { opacity: .5, cursor: "not-allowed" });
@@ -449,7 +439,7 @@ globalStyle(link_button, { display: "inline-flex", alignItems: "center", minHeig
 // The shared GPU and memory group: space and a subheading, no frame.
 globalStyle(hardware, { display: "grid", gap: ".8rem", minWidth: 0, containerType: "inline-size" });
 // The select list's first frame (see the base-select rules for the form's select). The kit's
-// select has its own (kit/Field.css.ts).
+// select has its own (packages/segal/src/Field.css.ts).
 globalStyle(inForm("select:open::picker(select)"), {
     "@supports": { [BASE_SELECT]: { "@starting-style": { opacity: 0, transform: "translateY(-.6rem) scaleY(.94)" } } },
 });

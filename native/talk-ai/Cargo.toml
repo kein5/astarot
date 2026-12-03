@@ -3,6 +3,7 @@ name = "astarot-talk-ai"
 version = "0.0.0"
 description = "The talk AI's connection to a realtime conversation service over a WebSocket: OpenAI Realtime, as OpenAI and vLLM-Omni speak it, and Gemini Live, on one conversation state machine and session loop (ADR-018)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]
@@ -20,3 +21,6 @@ astarot-net-transport = { path = "../net-transport" }
 
 [dev-dependencies]
 proptest = { workspace = true, features = ["std"] }
+# The state machine's definition (tools/state_machines/talk-ai-conversation.toml), which
+# tests/state_machine.rs checks against the code.
+toml = { workspace = true }

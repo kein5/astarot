@@ -12,7 +12,7 @@ test("the LLM servers' hook asks for a check and waits for its answer", async ()
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useLLMConnection.ts")>(new URL("./useLLMConnection.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "./ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     const hook = runtime.render(subject.useLLMConnection);
     hook.checkConnection_LMStudio();
@@ -43,11 +43,24 @@ test("the flow panel's hooks give its state, open and close it, and give the reg
     assert.equal(receiverOf(runtime.store, "/get/data/gpu_memory")?.handler, gpus.updateGpuMemory);
 });
 
+test("a trace is kept in the flow panel's list, and an answer that is not one leaves the list as it is", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const flow = await loadModule<typeof import("../flow/useIoFlow.ts")>(new URL("../flow/useIoFlow.ts", import.meta.url), runtime,
+        { "@store": stores, "./ioFlow.ts": ioFlow });
+    const hook = runtime.render(flow.useIoFlow);
+    hook.addIoTrace({ id: "t1", input: "chat", stages: { translate: 80 }, outputs: { chatbox: { state: "sent", at_ms: 120 } } });
+    const kept = runtime.store.get(stores.Atom_IoTraces).data;
+    assert.deepEqual(kept.map(trace => trace.id), ["t1"]);
+    // No id, no trace: the list is the same one, so nothing that reads it is drawn again.
+    for (const answer of [{ input: "chat", stages: {}, outputs: {} }, null, undefined]) hook.addIoTrace(answer);
+    assert.equal(runtime.store.get(stores.Atom_IoTraces).data, kept);
+});
+
 test("the folders' hook sends the buttons' requests and gives the registered notices", async () => {
     const { runtime } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useOpenFolder.ts")>(new URL("./useOpenFolder.ts", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "./ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
         i18next: { t: (key: string) => key }, "./useNotificationStatus.ts": { notices: {} },
     });
     const hook = runtime.render(subject.useOpenFolder);
@@ -63,7 +76,7 @@ test("the version's hook asks for the version and waits for it, and gives the re
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useSoftwareVersion.ts")>(new URL("./useSoftwareVersion.ts", import.meta.url), runtime, {
-        "@store": stores, "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string) => { sent.push(endpoint); } }) },
+        "@store": stores, "./ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
     });
     const hook = runtime.render(subject.useSoftwareVersion);
     hook.getSoftwareVersion();
@@ -83,4 +96,26 @@ test("the VR panel's pointer goes on to the VR window, and none is sent as null"
     forwardVrPanelPointer({ x: 0.25, y: 0.5 });
     forwardVrPanelPointer(undefined);
     assert.deepEqual(emitted, [["vr-panel-pointer", { x: 0.25, y: 0.5 }], ["vr-panel-pointer", null]]);
+});
+
+test("whether the VR log is out of view and where the launcher's intro is reach the VR window's hooks", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const subject = await loadModule<typeof import("./useVrPanelPointer.ts")>(new URL("./useVrPanelPointer.ts", import.meta.url), runtime, {
+        "@store": stores, "@tauri-apps/api/event": { emit: () => {} },
+    });
+    const answer = (endpoint: string, value: unknown) => {
+        const receiver = receiverOf(runtime.store, endpoint);
+        assert.ok(receiver, endpoint);
+        receiver.receive(value, endpoint);
+    };
+    answer("/run/vr_panel_log_out_of_view", true);
+    answer("/run/vr_panel_launcher_intro", "playing");
+    const log = runtime.render(subject.useVrPanelLogOutOfView), intro = runtime.render(subject.useVrPanelLauncherIntro);
+    assert.equal(log.currentVrPanelLogOutOfView.data, true);
+    assert.equal(intro.currentVrPanelLauncherIntro.data, "playing");
+    // What they give to change it is the window's own state, which the VR window mirrors.
+    log.updateVrPanelLogOutOfView(false);
+    intro.updateVrPanelLauncherIntro("idle");
+    assert.equal(runtime.store.get(stores.Atom_VrPanelLogOutOfView).data, false);
+    assert.equal(runtime.render(subject.useVrPanelLauncherIntro).currentVrPanelLauncherIntro.data, "idle");
 });

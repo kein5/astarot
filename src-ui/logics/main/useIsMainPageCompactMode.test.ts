@@ -24,8 +24,8 @@ async function fixture(saved: boolean, context: TestContext) {
     let selector: unknown = {};
     let list = false;
     const logic = await loadModule<typeof import("./useIsMainPageCompactMode.ts")>(new URL("./useIsMainPageCompactMode.ts", import.meta.url), runtime, {
-        "@store": store, "@useStdoutToPython": { useStdoutToPython: () => ({
-            asyncStdoutToPython: (endpoint: string) => requests.push(endpoint) }) },
+        "@store": store, "../common/ipcClient.ts": {
+            sendCommand: (endpoint: string) => requests.push(endpoint) },
     });
     const { SidebarSection } = await loadModule<typeof import("../../views/app/main_page/sidebar_section/SidebarSection.tsx")>(new URL("../../views/app/main_page/sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@store": store, "@logics_main": logic, "./logo/Logo": { Logo: "logo" },
@@ -109,6 +109,11 @@ for (const saved of [false, true]) {
         // The translator popover is portaled to the body; pressing inside it belongs to the rail.
         s.document.dispatch("pointerdown", { target: { nodeType: 1, closest: (selector: string) => selector === "[data-translator-selector]" ? {} : null } });
         assert.equal(s.render().button.props["aria-expanded"], true);
+        // Other keys, and an Escape that a part inside the rail already took (a list it closed), leave it open.
+        s.document.dispatch("keydown", { key: "Enter", defaultPrevented: false });
+        s.document.dispatch("keydown", { key: "Escape", defaultPrevented: true });
+        assert.equal(s.render().button.props["aria-expanded"], true);
+        assert.deepEqual(s.document.focused, []);
         s.document.dispatch("keydown", { key: "Escape", defaultPrevented: false });
         assert.equal(s.render().button.props["aria-expanded"], false);
         assert.deepEqual(s.document.focused, ["[data-sidebar-toggle]"], "focus goes back to the toggle");
@@ -166,6 +171,21 @@ for (const saved of [false, true]) {
         assert.equal(tree.button.props["aria-expanded"], false, "the selector's back button and search field are not under the rail");
         assert.doesNotMatch(tree.sidebar.props.className, /isOverlay/);
         assert.deepEqual(s.requests, [], "never saved");
+    });
+
+    test(`a language selector opened in a wide window leaves the rail as saved (${saved})`, async context => {
+        const s = await fixture(saved, context);
+        s.setNarrow(false);
+        s.render();
+        const opener = find(s.render().language, node => node.type === kitStandIns.Button);
+        assert.ok(opener);
+        opener.props.onClick();
+        assert.deepEqual(s.selector(), { your_language: true, target_language: false, target_key: "1" });
+        const tree = s.render();
+        assert.equal(tree.button.props["aria-expanded"], !saved, "the rail beside the conversation stays as it was");
+        assert.equal(Boolean(find(tree.sidebar, node => node.type === "readout")), saved);
+        assert.deepEqual(s.requests, [], "never saved");
+        assert.equal(s.saved(), saved);
     });
 
     test(`asking for the translator list shows the full rail (${saved})`, async context => {

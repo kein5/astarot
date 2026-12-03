@@ -230,6 +230,8 @@ codes! {
     SpeechServerProtocol = "speech_server_protocol" => failure(SpeechServer),
     SpeechServerReadiness = "speech_server_readiness" => failure(SpeechServer),
     SpeechServerModelTasks = "speech_server_model_tasks" => failure(SpeechServer),
+    /// #517: speech.cpp could not read a model file (not GGUF, or cut short).
+    SpeechServerModelUnreadable = "speech_server_model_unreadable" => failure(SpeechServer),
     SpeechServerLowLatencyRequiresGpuIrodori = "speech_server_low_latency_requires_gpu_irodori" => failure(SpeechServer),
     SpeechBundleMissingOrInvalid = "speech_bundle_missing_or_invalid" => failure(SpeechServer),
     SpeechServerCleanupUnconfirmed = "speech_server_cleanup_unconfirmed" => failure(SpeechServer),

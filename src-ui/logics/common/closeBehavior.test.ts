@@ -64,3 +64,43 @@ test("a core that cannot be asked means closing quits", async context => {
     assert.equal(value, false);
     runtime.unmount();
 });
+
+test("an answer or a failure that comes late changes nothing: after a newer question, or after the window went", async context => {
+    const listeners = new Map<string, () => void>();
+    Reflect.set(globalThis, "window", {
+        addEventListener: (name: string, fn: () => void) => listeners.set(name, fn),
+        removeEventListener: (name: string, fn: () => void) => { if (listeners.get(name) === fn) listeners.delete(name); },
+    });
+    context.onTestFinished(() => { Reflect.deleteProperty(globalThis, "window"); });
+    const runtime = hooks();
+    // Each question waits until the test answers it.
+    const asked: { resolve: (value: unknown) => void; reject: (reason: unknown) => void }[] = [];
+    const { useCloseHides } = await load(runtime, () => new Promise((resolve, reject) => asked.push({ resolve, reject })));
+    let value: CloseHides | undefined;
+    const Probe = () => { value = useCloseHides(); return null; };
+    const focus = async () => { listeners.get("focus")?.(); await flush(); };
+    const answer = async (index: number, how: "resolve" | "reject", result: unknown) => {
+        asked[index][how](result);
+        await flush();
+        runtime.render(Probe);
+    };
+    runtime.render(Probe);
+    await flush();
+    await focus();
+    await answer(1, "resolve", true);
+    assert.equal(value, true);
+    await answer(0, "resolve", false);
+    assert.equal(value, true, "the answer to the older question is dropped");
+    await focus();
+    await focus();
+    await answer(3, "resolve", true);
+    await answer(2, "reject", new Error("no core"));
+    assert.equal(value, true, "the older question's failure is dropped");
+    await focus();
+    await focus();
+    runtime.unmount();
+    await answer(5, "resolve", false);
+    await answer(4, "reject", new Error("no core"));
+    assert.equal(value, true, "nothing changes after the window went");
+    assert.equal(asked.length, 6);
+});

@@ -57,21 +57,18 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         const optional = name.endsWith("_auth_key") || /^selected_.*_model$/.test(name) || name === "selected_transcription_engine";
         validators[`/get/data/${name}`] = optional ? value => value === null || validate(value) : validate;
     }
+    // The language settings, the VR panel's layout and the flow panel's map are checked by their
+    // codecs below.
     const specific: InitializationValidators = {
-        selected_your_languages: matches(initialLanguages()),
-        selected_target_languages: matches(initialLanguages(true)),
-        selected_translation_engines: matches({ 1: "", 2: "", 3: "" }),
-        selected_tab_no: value => tabs.includes(value as string),
-        selectable_translation_engines: Array.isArray,
-        selectable_language_list: Array.isArray,
         selected_translation_compute_device: record,
         virtual_mic_notice: boolean,
         first_run_setup: boolean,
+        first_run_setup_auto_open: boolean,
         virtual_mic_status: record,
         hotkeys: value => record(value) && ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
             "toggle_transcription_send", "toggle_transcription_receive",
             "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc", "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn",
-            ...SAVED_PHRASE_IDS].every(key =>
+            "talk_ai_resume", ...SAVED_PHRASE_IDS].every(key =>
             value[key] === null || (Array.isArray(value[key]) && value[key].every(string))),
         // The usage presets: ids the UI filters itself (usagePresets.ts, pickedPresets).
         usage_presets: value => Array.isArray(value) && value.every(string),

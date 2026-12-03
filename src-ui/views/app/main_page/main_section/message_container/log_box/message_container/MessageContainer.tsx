@@ -5,7 +5,7 @@ import * as styles from "./MessageContainer.css.ts";
 import * as speakerStyles from "./SpeakerNames.css.ts";
 import { SpeakerNamesEditor, speakerInk, speakersText } from "./SpeakerNames.tsx";
 import { MessageSubMenuContainer } from "./message_sub_menu_container/MessageSubMenuContainer";
-import { Tooltip } from "../../../../../../common_components/tooltip/Tooltip";
+import { Tooltip } from "astarot-segal";
 import { windowContext } from "@store";
 import type { MessageActions } from "../../../../../../../logics/common/MessageActions";
 import type { SessionSpeakerNames } from "../../../../../../../logics/common/speakerNames.ts";
@@ -22,8 +22,9 @@ type MessageContainerProps = MessageLogRow & {
     showResendButton: boolean;
 };
 
-// The realtime outcomes whose row says why the message was not sent.
-const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered"];
+// The reasons a row of the user's own says why the message was not sent: realtime outcomes, and
+// "held" for a line put in the message box for the user to send (#1622), from either recognition.
+const NOT_SENT_REASONS: readonly unknown[] = ["expired", "revoked", "superseded", "filtered", "quiet", "held"];
 
 // `speaker_names`: the names given to the voices of this row's session (#447). `continues`: the
 // row goes on with the voices of the row above, so who spoke is shown there only (read aloud
@@ -40,7 +41,7 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
     // The resend button is there only with the actions (showResendButton), and only on a row of
     // the user's own, whose text is always there.
     const resendFunction = () => {
-        sendMessage?.(messages.original.message);
+        void sendMessage?.(messages.original.message);
     };
     const editFunction = () => {
         updateMessageInputValue?.(messages.original.message ?? "");
@@ -74,9 +75,10 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
     const is_vrchat_off = is_sent_message && status === "ok" && (realtime?.reason ?? delivery_reason) === "vrchat_off";
     // It left while no VRChat with OSC on was found (#1515): "Sent" would read as received.
     const is_vrchat_missing = !is_vrchat_off && sentWhileVrchatMissing({ id, messages, status, category, realtime, delivery_reason, vrchat_presence });
-    const not_sent_key = NOT_SENT_REASONS.includes(realtime?.reason)
-        ? `not_sent_${realtime?.reason}` : "not_sent";
-    const category_text = is_realtime && is_not_sent
+    const not_sent_reason = realtime?.reason ?? delivery_reason;
+    const not_sent_key = NOT_SENT_REASONS.includes(not_sent_reason)
+        ? `not_sent_${not_sent_reason}` : "not_sent";
+    const category_text = is_not_sent && (is_realtime || is_sent_message)
         ? t(`main_page.message_log.${is_sent_message ? not_sent_key : "processing_stopped"}`)
         : is_realtime && is_failed
         ? t(`main_page.message_log.${is_sent_message ? "send_unconfirmed" : "processing_failed"}`)
@@ -92,10 +94,11 @@ export const MessageContainer = memo(function MessageContainer({ id, messages, s
         : t("main_page.message_log.received");
     // Who spoke, where the server told the voices apart: "A", or "A・B" when two share a caption,
     // with the names the user gave them.
-    const speakers_text = !is_sent_message && speakers?.length ? speakersText(t, speakers, speaker_names) : null;
+    const shown_speakers = !is_sent_message && speakers?.length ? speakers : null;
+    const speakers_text = shown_speakers ? speakersText(t, shown_speakers, speaker_names) : null;
     const can_name = !!speakers_text && !!nameSpeakers && !!realtime?.namespace && !windowContext.is_vr_panel;
     // Only the label takes the voice's color; the words keep the log's (#1036).
-    const speaker_ink = speakers_text ? speakerInk(speakers) : undefined;
+    const speaker_ink = shown_speakers ? speakerInk(shown_speakers[0]) : undefined;
     const speaker_style = speaker_ink ? { color: speaker_ink } : undefined;
     const closeNaming = () => {
         setIsNaming(false);

@@ -4,7 +4,7 @@ import { useConsentDialog } from "../../../../logics/common/useConsentDialog";
 import * as styles from "./ModalController.css.ts";
 import { useStore_OpenedQuickSetting } from "@store";
 import { Updater } from "@setting_box";
-import { Button, useAppear } from "../../../kit/index.ts";
+import { Button, useAppear } from "astarot-segal";
 
 // A modal dialog for the update page, opened from the update button of the top bar (the subtitle
 // overlay switches in place since #939, its settings on the captions and VR page). It closes with its button, Escape
@@ -38,13 +38,5 @@ export const ModalController = ({ fallback }: { fallback?: RefObject<HTMLElement
     );
 };
 
-const QuickSettingsController = () => {
-    const { currentOpenedQuickSetting } = useStore_OpenedQuickSetting();
-
-    switch (currentOpenedQuickSetting.data) {
-        case "update_software":
-            return <Updater />;
-        default:
-            return null;
-    }
-};
+// The one quick setting is the update page: the dialog is drawn only while it is open.
+const QuickSettingsController = () => <Updater />;

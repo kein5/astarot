@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
+use astarot_speech_server::server::{Hooks, Launch, SpeechServer, Stage, State};
 use astarot_speech_server::settings::{normalize_settings, start_options, Profile, StartOptions};
 use astarot_speech_server::{codes, SpeechServers};
 
@@ -128,6 +128,30 @@ fn listening_takes_mic_inputs_model_until_it_has_its_own() {
     assert_eq!((same.listening_model(), same.listening_apart()), ("/m/ja.gguf", false));
     let own = row("/m/qwen3-asr.gguf");
     assert_eq!((own.model.as_str(), own.listening_model(), own.listening_apart()), ("/m/ja.gguf", "/m/qwen3-asr.gguf", true));
+}
+
+// A downloaded model replaces one file of a profile's own row (#1477); Listening's model is the asr
+// row's `listening_model`, and a field that holds no file is not one to replace.
+#[test]
+fn a_file_of_a_profiles_own_row_can_be_replaced() {
+    let mut settings = normalize_settings(&json!({"profiles": {"asr": {"model": "/m/ja.gguf", "vad_model": "/m/vad.gguf"}}})).unwrap();
+    let vad = settings.file_mut(Profile::Asr, "vad_model").unwrap();
+    assert_eq!(vad, "/m/vad.gguf");
+    *vad = "/d/vad.gguf".into();
+    for (field, path) in [("model", "/d/asr.gguf"), ("diarization_model", "/d/who.gguf"), ("listening_model", "/d/qwen3.gguf")] {
+        *settings.file_mut(Profile::Asr, field).unwrap() = path.into();
+    }
+    *settings.file_mut(Profile::Multilingual, "voice_file").unwrap() = "/d/voice.gguf".into();
+    let asr = settings.profile(Profile::Asr);
+    assert_eq!(
+        [&asr.model, &asr.vad_model, &asr.diarization_model, &asr.listening_model, &asr.voice_file],
+        ["/d/asr.gguf", "/d/vad.gguf", "/d/who.gguf", "/d/qwen3.gguf", ""]
+    );
+    assert_eq!(settings.profile(Profile::Multilingual).voice_file, "/d/voice.gguf");
+    assert_eq!(normalize_settings(&settings.to_json()).unwrap(), settings, "the change is what the file holds");
+    for (profile, field) in [(Profile::AsrListening, "model"), (Profile::Asr, "device"), (Profile::Japanese, "low_latency"), (Profile::Japanese, "engine")] {
+        assert!(settings.file_mut(profile, field).is_none(), "{profile:?} {field}");
+    }
 }
 
 #[test]
@@ -264,6 +288,27 @@ fn a_server_becomes_ready_then_stops_and_reaps_its_child() {
         assert_eq!(*listeners.lock().unwrap(), expected);
         assert_eq!(server.start().err(), Some(codes::SINGLE_USE));
     }
+}
+
+// #1393: a switch that waits for a server says how far its start has come. The stage is there
+// only while the server prepares: launching until its process runs, then loading.
+#[test]
+fn a_preparing_server_says_how_far_its_start_has_come() {
+    let folder = Folder::new();
+    let loading = server(Profile::Japanese, options(&folder, "wait", Profile::Japanese, None));
+    assert_eq!(loading.health().stage, None);
+    loading.start().unwrap();
+    assert!(loading.health().stage.is_some(), "{:?}", loading.health());
+    wait_for(|| loading.pid().is_some());
+    assert_eq!((loading.health().state, loading.health().stage), (State::Preparing, Some(Stage::Loading)));
+    loading.stop();
+    assert_eq!(loading.health().stage, None);
+    assert!(loading.close(SECOND));
+    let ready = server(Profile::Japanese, options(&folder, "tts", Profile::Japanese, None));
+    ready.start().unwrap();
+    assert_eq!(settled(&ready), State::Ready);
+    assert_eq!(ready.health().stage, None);
+    assert!(ready.close(SECOND));
 }
 
 #[test]
@@ -454,6 +499,55 @@ fn an_engine_failure_is_named_without_what_the_engine_printed() {
         assert!(!format!("{health:?}").contains("/private/"));
         assert!(server.close(SECOND));
     }
+}
+
+// #517: a model file speech.cpp cannot read is told apart from other exits, and the field that
+// holds it is named, never its path.
+#[test]
+fn a_model_file_the_engine_cannot_read_is_named_by_its_field() {
+    let folder = Folder::new();
+    let place = folder.0.to_string_lossy().into_owned();
+    let failed = |profile: Profile, options: StartOptions| {
+        let server = server(profile, options);
+        server.start().unwrap();
+        assert_eq!(settled(&server), State::Failed);
+        let health = server.health();
+        assert!(!format!("{health:?}").contains(&place), "{health:?}");
+        assert!(server.close(SECOND));
+        (health.error_code, health.unreadable)
+    };
+    assert_eq!(failed(Profile::Asr, options(&folder, "unreadable", Profile::Asr, None)), (Some(codes::MODEL_UNREADABLE), Some("model")));
+    let mut cut = options(&folder, "asr", Profile::Asr, None);
+    cut.vad_model = folder.gguf("vad_cut");
+    assert_eq!(failed(Profile::Asr, cut), (Some(codes::MODEL_UNREADABLE), Some("vad_model")));
+    // Listening's own model is the `model` of its server's options.
+    let listening = options(&folder, "unreadable", Profile::AsrListening, None);
+    assert_eq!(failed(Profile::AsrListening, listening), (Some(codes::MODEL_UNREADABLE), Some("model")));
+    // Another exit names no file.
+    assert_eq!(failed(Profile::Asr, options(&folder, "crash", Profile::Asr, None)), (Some(codes::EXITED), None));
+}
+
+// #517: the hub hands the owner the file of the failed run's own options, and of that run only.
+#[test]
+fn the_hub_gives_the_failed_runs_file_and_no_other_runs() {
+    let folder = Folder::new();
+    let hub = SpeechServers::new(launch(SECOND), None);
+    let damaged = options(&folder, "unreadable", Profile::Asr, None);
+    let path = damaged.model.clone();
+    hub.start(Profile::Asr, damaged, hub.profile_state(Profile::Asr).generation).unwrap();
+    let run = hub.current_run(Profile::Asr).unwrap();
+    wait_for(|| hub.profile_state(Profile::Asr).health.state == State::Failed);
+    assert_eq!(hub.unreadable_file(Profile::Asr, run), Some(path));
+    assert_eq!(hub.unreadable_file(Profile::Asr, run + 1), None, "another run");
+    assert_eq!(hub.unreadable_file(Profile::Japanese, run), None, "another profile");
+    // A newer run with other files: the failed run's file is no longer the profile's.
+    // The failed run's end is told after its state shows it: start again once the hub takes it.
+    let crash = options(&folder, "crash", Profile::Asr, None);
+    wait_for(|| hub.start(Profile::Asr, crash.clone(), hub.profile_state(Profile::Asr).generation).is_ok());
+    wait_for(|| hub.current_run(Profile::Asr) != Some(run) && hub.profile_state(Profile::Asr).health.state == State::Failed);
+    assert_eq!(hub.unreadable_file(Profile::Asr, run), None);
+    assert_eq!(hub.unreadable_file(Profile::Asr, hub.current_run(Profile::Asr).unwrap()), None, "it did not fail so");
+    assert!(hub.close(SECOND));
 }
 
 #[test]

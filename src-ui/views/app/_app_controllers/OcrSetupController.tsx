@@ -9,8 +9,8 @@ import { useOpenSettings } from "../../../logics/common/useOpenSettings";
 import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import { OcrModels } from "../config_page/setting_section/setting_box/ocr/OcrModels";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // What the models' readiness says (/get/data/ocr_model_readiness): the models the reading language
 // needs, and those of them not on the PC.
@@ -30,7 +30,7 @@ export const OcrSetupController = () => {
     const { open, setOpen, waiting, setWaiting } = useOcrSetup();
     const { currentOcrModelReadiness, getOcrModelReadiness } = useOcr();
     const { state: downloads } = useModelDownloads();
-    const { setOcrCapture } = useMainFunction();
+    const { switches: { ocr: { set: setOcrCapture } } } = useMainFunction();
     const { showNotification_Success } = useNotificationStatus();
     // The settings: their window in the app (#1236), the page in a browser.
     const openSettingsAt = useOpenSettings();

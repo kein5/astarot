@@ -1,6 +1,6 @@
 """Every program the app starts gets the host's environment back under the AppImage (#924, item 22).
 
-`packaging/appimage/AppRun` points `LD_LIBRARY_PATH`, `PATH` and the GTK and WebKit variables at the
+`tools/appimage/AppRun` points `LD_LIBRARY_PATH`, `PATH` and the GTK and WebKit variables at the
 AppImage's own libraries for the GUI, and keeps the host's values beside them. A program the app
 starts (speech.cpp, the RVC worker, the audio helpers, the clipboard tools, `xdg-open`) is not part
 of the GUI: started with the GUI's values, it may load the AppImage's libraries first and fail. The
@@ -27,8 +27,11 @@ SITES = {
     "native/core/src/controller/files.rs": "appimage::restore_host_environment(",
     "native/core/src/gpu_memory/linux.rs": "appimage::restore_host_environment(",
     "native/ops/src/downloads/hardware.rs": "appimage::restore_host_environment(",
-    # speech.cpp's and llama.cpp's servers and their listings; `astarot-llama-server` uses it too.
-    "native/speech-server/src/devices.rs": "appimage::restore_host_environment(",
+    # speech.cpp's and llama.cpp's servers and their listings: `astarot-server-runner`'s `command`,
+    # which `astarot-speech-server` and `astarot-llama-server` both use (#1478).
+    "native/server-runner/src/start.rs": "appimage::restore_host_environment(",
+    # In-app VOICEVOX's worker (ADR-019), measuring and reading aloud.
+    "native/tts/src/in_app_voicevox.rs": "appimage::restore_host_environment(",
     "native/voice-conversion/src/runtime.rs": "appimage::restore_host_environment(",
     "native/voice-conversion/src/worker.rs": "appimage::restore_host_environment(",
     "src-tauri/src/portal_screencast.rs": "appimage::restore_host_environment(",

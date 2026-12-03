@@ -4,9 +4,9 @@
 
 ## 現在の状態
 
-- アプリのローカル翻訳のエンジンです（2026-11-16 に決定。[core-integration.md](../../docs/voice-stack/core-integration.md) の「決まったこと」）。中核（`native/core`）の機能 `onnx-translation`（既定でオン）の裏にあり、アプリ（`src-tauri`）でも有効です。
-- ONNX Runtime は実行時に読み込みます（`ort` の `load-dynamic`）。ビルドでは何も取得もリンクもしません。配布物には公式の CPU 版 1.31.0 が入っています（`_internal/onnxruntime`）。GPU で動かすための CUDA 版と DirectML 版は同梱せず、利用者が同意してから取得します（2026-11-19。[core-integration.md](../../docs/voice-stack/core-integration.md) の「判断が要ること」の 2）。ライブラリが見つからないときはモデルを読み込めません（`translation_runtime_missing`。中核では `TRANSLATION_MODEL_LOAD_FAILED`）。
-- モデルは `tools/translation_onnx/export.py` で作ります。カタログから取得できるのは M2M100 418M、NLLB-200 distilled 600M、NLLB-200 distilled 1.3B の int8 版です。公開とカタログの項目の作成には `tools/translation_onnx/publish.py` を使い、項目は `native/ops/data/translation_models.json` に置きます。
+- アプリのローカル翻訳のエンジンです（2026-11-16 に決定。[core-integration.md](../../docs/internals/core-integration.md) の「決まったこと」）。中核（`native/core`）の機能 `onnx-translation`（既定でオン）の裏にあり、アプリ（`src-tauri`）でも有効です。
+- ONNX Runtime は実行時に読み込みます（`ort` の `load-dynamic`）。ビルドでは何も取得もリンクもしません。配布物には公式の CPU 版 1.31.0 が入っています（`_internal/onnxruntime`）。GPU で動かすための CUDA 版と DirectML 版は同梱せず、利用者が同意してから取得します（2026-11-19。[core-integration.md](../../docs/internals/core-integration.md) の「判断が要ること」の 2）。ライブラリが見つからないときはモデルを読み込めません（`translation_runtime_missing`。中核では `TRANSLATION_MODEL_LOAD_FAILED`）。
+- モデルは `tools/translation_onnx/export.py` で作ります。カタログから取得できるのは M2M100 418M、M2M100 1.2B、NLLB-200 distilled 600M、NLLB-200 distilled 1.3B の int8 版です。公開とカタログの項目の作成には `tools/translation_onnx/publish.py` を使い、項目は `native/ops/data/translation_models.json` に置きます。
 
 ## 対象モデル
 
@@ -56,7 +56,7 @@ DirectML は、乱数の小さなモデル（`tools/translation_onnx/tiny.py`）
 - `export.py` は `Reshape` を `allowzero=0` で書き出します。DirectML は `allowzero=1` を断ります。2026-11-18 より前に作ったフォルダは DirectML では動きません。
 - キャッシュ付きのステップでは、原文の側のキーと値（`present.<層>.encoder.*`。行のない出力）を求めません。DirectML にこれを求めると、同じ実行のロジットとキャッシュがおかしな値になりました。
 
-詳しくは [ローカル翻訳の GPU と公開の準備](../../docs/voice-stack/local-translation-gpu-2026-11-18.md) にあります。
+詳しくは [ローカル翻訳の GPU と公開の準備](../../docs/records/local-translation-gpu-2026-11-18.md) にあります。
 
 ## 量子化の形
 

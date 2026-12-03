@@ -25,6 +25,6 @@ the project's final native-library inventory and redistribution audit before pub
   https://github.com/AppImage/appimagetool/tree/1.9.1
 
 Exact downloaded build-tool hashes, asset IDs and URLs are recorded in
-`docs/voice-stack/appimage-tools.json` and the external AppImage manifest.
+`tools/appimage/appimage-tools.json` and the external AppImage manifest.
 The project supplies its own AppRun/sidecar scripts. No update information,
 signing credential or automatic publisher is embedded by this build.

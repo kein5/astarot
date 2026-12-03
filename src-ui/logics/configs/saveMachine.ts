@@ -89,9 +89,10 @@ export const saveStep = <V>(machine: SaveMachine<V>, event: SaveEvent<V>): SaveM
 
 // What a field says when its save did not go through: a refusal in the words its code has (the
 // notice it no longer raises, #1328), or "could not be saved" without one, also when the save could
-// not be sent or no answer came in time.
-export const saveFailureText = (t: TranslateKeys, failure: SaveFailure | null): string | null =>
-    failure ? resolveErrorText(t, errorCodeOf(failure.reason === "refused" ? failure.result : undefined), "setting") : null;
+// not be sent or no answer came in time. `first` names the field's own lists, looked in before
+// backend_errors, for a code whose general words do not fit the field.
+export const saveFailureText = (t: TranslateKeys, failure: SaveFailure | null, first?: readonly string[]): string | null =>
+    failure ? resolveErrorText(t, errorCodeOf(failure.reason === "refused" ? failure.result : undefined), "setting", first && { first }) : null;
 
 // How long a save waits for its answer before it says it could not be confirmed.
 export const SAVE_ANSWER_MS = 5000;

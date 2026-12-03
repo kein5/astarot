@@ -16,6 +16,8 @@ test("a turned-off target or another language is not the same language", () => {
     assert.equal(isSameLanguageSelected(slot("English", "United States"), { 1: slot("Japanese", "Japan"), 2: slot("English", "United Kingdom", false) }), false);
     assert.equal(isSameLanguageSelected(slot("", ""), { 1: slot("", "") }), false);
     assert.equal(isSameLanguageSelected(undefined, undefined), false);
+    // A preset tab the targets do not hold yet (the sidebar passes the tab's entry as it is).
+    assert.equal(isSameLanguageSelected(slot("English", "United States"), undefined), false);
 });
 
 test("the sidebar uses this rule", () => {

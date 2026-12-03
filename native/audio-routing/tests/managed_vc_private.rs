@@ -1,5 +1,5 @@
 //! The devices of a conversion on the managed route (decision 11 in
-//! `docs/voice-stack/core-integration.md`) on a private PipeWire graph: the binding to the
+//! `docs/internals/core-integration.md`) on a private PipeWire graph: the binding to the
 //! managed VC input, the capture of the microphone and the output into the VC input.
 //!
 //! Ignored by default: it starts `pipewire`, `wireplumber` and `pw-loopback` of its own. The

@@ -1,5 +1,6 @@
-import { sendOrRequest } from "../common/ipcClient.ts";
-import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
+import { lineOf, requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { sameValue } from "../common/polledState.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { voice } from "./useVoice.ts";
@@ -9,7 +10,7 @@ import type { SpeechServerProfile } from "../catalog/index.ts";
 // The speech server replies of the core, as far as this hook reads them. They are not checked
 // here, but for the state rows below; the settings pages read the other fields.
 
-// The catalog's (logics/catalog/modelKinds.ts).
+// The catalog's (logics/catalog/speechServers.ts).
 export type SpeechProfile = SpeechServerProfile;
 // A server the state lists: one for each settings profile, and Listening's own recognition server
 // (#1242), which runs the asr profile's settings with Listening's model and has no profile of its own.
@@ -32,6 +33,7 @@ export interface SpeechServerProfileSettings extends AsrProfile {
 
 // /get/data/speech_server_settings: one profile for each server.
 export interface SpeechServerSettings {
+    readonly profile_order: readonly SpeechProfile[];
     readonly profiles: Readonly<Record<SpeechProfile, SpeechServerProfileSettings>>;
     readonly [key: string]: unknown;
 }
@@ -101,7 +103,9 @@ export const updateError = (value: string | null) => {
     speechServers.set("error", value);
     if (value) speechServers.set("pending", {});
 };
-const updateSettings = (value: SpeechServerSettings | null) => { speechServers.set("settings", value); speechServers.set("error", null); };
+// The error stays as it is: a request of the user's cleared it when it was sent, and the read after a
+// save the core failed keeps that save's refusal on the page.
+const updateSettings = (value: SpeechServerSettings | null) => { speechServers.set("settings", value); };
 const updateDevices = (value: SpeechServerDevices | null | undefined) => {
     if (!value || !Array.isArray(value.devices)) return;
     speechServers.set("devices", value.devices);
@@ -141,24 +145,40 @@ const backendStopped = () => {
     });
 };
 const reset = () => speechServers.reset();
+const STATE = "/get/data/speech_server_state", SETTINGS = "/get/data/speech_server_settings";
 // data: what the page sends; a settings form sends its draft as it is.
-// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327).
-export const send = async (endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<SentLine> => {
-    if (!["/get/data/speech_server_state", "/get/data/speech_server_devices"].includes(endpoint)) speechServers.set("error", null);
+// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327), and gets the
+// answer; a command without it gives only whether it was sent. The settings page says a refusal of
+// any of these requests, the reads too (errors/featureRefusal.ts): the state is read again after
+// it, and the settings after a save the core failed (500), which may have been made in part.
+export function send(endpoint: string, data?: SpeechServerRequestData | null): Promise<boolean>;
+export function send(endpoint: string, data: SpeechServerRequestData | null | undefined, write: WriteOptions): Promise<Answer>;
+export async function send(endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
+    if (![STATE, "/get/data/speech_server_devices"].includes(endpoint)) speechServers.set("error", null);
+    return deliver(endpoint, data, write);
+}
+// A request sent without clearing the error: what send does after it, and the reads after a refusal,
+// which are not the user's and leave the refusal on the page.
+async function deliver(endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
     if (["/run/start_speech_server", "/run/stop_speech_server"].includes(endpoint)) {
         const known = servers.find(name => name === data?.profile);
         const generation = (known ? speechServers.get("state")[known]?.generation : undefined) ?? -1;
         speechServers.set("pending", { ...speechServers.get("pending"), [`${data?.profile}`]: { generation } });
     }
-    const response = await sendOrRequest(endpoint, data, write);
-    if (response === false) updateError("backend_unavailable");
-    return response;
-};
+    const reply = await requestCommand(endpoint, data, { ...write, ...SAYS_REFUSAL });
+    const refusal = refusalOf(reply);
+    if (refusal) {
+        updateError(refusal.code || "speech_server_request_failed");
+        if (endpoint !== STATE) void deliver(STATE);
+        if (endpoint === "/set/data/speech_server_settings" && refusal.status === 500) void deliver(SETTINGS);
+    } else if (!wasSent(reply)) updateError("backend_unavailable");
+    return write ? lineOf(reply) : wasSent(reply);
+}
 // The core has started: the settings and the servers' state are asked for again.
 const ready = () => {
     reset();
-    void send("/get/data/speech_server_settings");
-    void send("/get/data/speech_server_state");
+    void send(SETTINGS);
+    void send(STATE);
 };
 
 speechServers.receive({
@@ -172,7 +192,7 @@ speechServers.receive({
 speechServers.lifecycle({ backendStopped, backendReady: ready });
 // Asked while a server prepares, runs or stops, while a start or stop waits, and while the TTS
 // switch is starting a bundled server (the voice status says so).
-speechServers.poll({ every: 500, fields: ["state", "pending"], watch: [voice.atoms.status], ask: () => send("/get/data/speech_server_state"),
+speechServers.poll({ every: 500, fields: ["state", "pending"], watch: [voice.atoms.status], ask: () => send(STATE),
     busy: () => Object.values(speechServers.get("state")).some(row => row !== undefined && ["preparing", "ready", "stopping"].includes(row.state))
         || Object.keys(speechServers.get("pending")).length > 0 || voice.get("status").tts_server_starting === true });
 

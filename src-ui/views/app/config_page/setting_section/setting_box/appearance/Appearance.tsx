@@ -27,6 +27,7 @@ import {
 } from "../_components";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { HintDescriptions } from "../_components/hint/Hint";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
 import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMenu";
 
 import {
@@ -44,6 +45,12 @@ export const Appearance = () => {
     // it stays in sight with them. The system tray, where the app lives in every run, and the
     // hexagram overlay, which has a switch, are two sections of their own outside 「詳細設定」
     // (#355, decided on 2026-11-29).
+    // The uses picked (#1571): in VR the hexagram at a screen edge, a desktop interaction, goes into
+    // 「詳細設定」 unless it is on (the system tray stays: the app lives there in every run, #1453).
+    // Captions and reading support takes the log's text size, the font and the reading aids out of
+    // 「詳細設定」. "Everything" shows the page as it was.
+    const scope = usePresetScope();
+    const legible = scope.accessibility;
     // Reviewed against #614: the rows' descriptions are their labels' hints.
     return (
         <HintDescriptions>
@@ -54,14 +61,25 @@ export const Appearance = () => {
                 <UiScalingContainer />
                 <ThemeContainer />
             </div>
+            {legible && <div>
+                <SectionLabelComponent sub label={t("config_page.appearance.section_label_display_more")} />
+                <MessageLogUiScalingContainer />
+                <FontFamilyContainer />
+            </div>}
+            {legible && <div>
+                <SectionLabelComponent sub label={t("config_page.others.section_label_reading_aids")} />
+                <ConvertMessageToHiraganaContainer />
+                <ConvertMessageToRomajiContainer />
+            </div>}
             <SystemTray />
-            <TrayCompanion />
+            {scope.hexagram && <TrayCompanion />}
             <AdvancedSection status={t("config_page.advanced_status.appearance", {
                 log: currentMessageLogUiScaling.data ?? "-", transparency: currentTransparency.data ?? "-" })}>
+                {!scope.hexagram && <TrayCompanion />}
                 <div>
                     <SectionLabelComponent sub label={t("config_page.appearance.section_label_display_more")} />
-                    <MessageLogUiScalingContainer />
-                    <FontFamilyContainer />
+                    {!legible && <MessageLogUiScalingContainer />}
+                    {!legible && <FontFamilyContainer />}
                     <TransparencyContainer />
                 </div>
                 <div>
@@ -70,11 +88,11 @@ export const Appearance = () => {
                     <ShowResendButtonContainer />
                     <AutoClearMessageInputBoxContainer />
                 </div>
-                <div>
+                {!legible && <div>
                     <SectionLabelComponent sub label={t("config_page.others.section_label_reading_aids")} />
                     <ConvertMessageToHiraganaContainer />
                     <ConvertMessageToRomajiContainer />
-                </div>
+                </div>}
             </AdvancedSection>
         </div>
         </HintDescriptions>
@@ -187,7 +205,7 @@ const FontFamilyContainer = () => {
     const { currentSelectedFontFamily, setSelectedFontFamily } = useAppearance();
 
     const selectFunction = (selected_data: DropdownSelection) => {
-        setSelectedFontFamily(selected_data.selected_id);
+        void setSelectedFontFamily(selected_data.selected_id);
     };
     const { currentSelectableFontFamilyList } = useStore_SelectableFontFamilyList();
     // A saved font missing from this system (the default is a Windows font)

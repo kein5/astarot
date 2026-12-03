@@ -502,9 +502,11 @@ const HOTKEY_ACTIONS: [&str; 9] = [
 ];
 
 /// Talk AI's hotkeys (#1501, decided on 2026-11-29 in PR #1497 ★2): ending the conversation,
-/// stopping the answer and ending the user's turn on a server that waits for it. None is bound by
-/// default, and none starts a conversation: a start always asks for consent first (ADR-018).
-pub const TALK_AI_HOTKEYS: [&str; 3] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"];
+/// stopping the answer and ending the user's turn on a server that waits for it, and resuming a
+/// proxy session that holds back or that its limit paused (#1565, decided in PR #1644 ★1 (b)).
+/// None is bound by default, and none starts a conversation: a start always asks for consent
+/// first (ADR-018).
+pub const TALK_AI_HOTKEYS: [&str; 4] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"];
 
 fn hotkeys_default() -> Value {
     Value::Object(
@@ -561,6 +563,116 @@ fn saved_phrases() -> Check {
     })
 }
 
+/// The avatar link's parameters (#382, `AVATAR_PARAMETERS.names`): what each part is called in the
+/// avatar, below `/avatar/parameters/`, by default. The two languages are prefixes: a language's
+/// toggle is the prefix, `/` and its BCP-47 tag (`ASTAROT/Lang/Mine/ja-JP`). `proxy` is the badge
+/// of the talk AI's proxy conversation (#1566), true while it answers for the user.
+pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 9] = [
+    ("speaking", "ASTAROT/Speaking"),
+    ("translating", "ASTAROT/Translating"),
+    ("rvc", "ASTAROT/RVC"),
+    ("toggle_translation", "ASTAROT/Toggle/Translation"),
+    ("toggle_tts", "ASTAROT/Toggle/TTS"),
+    ("toggle_captions", "ASTAROT/Toggle/Captions"),
+    ("your_language", "ASTAROT/Lang/Mine"),
+    ("target_language", "ASTAROT/Lang/Theirs"),
+    ("proxy", "ASTAROT/Proxy"),
+];
+
+/// The avatar link's parts: what it sends of the app's state, whether the avatar's toggles work
+/// the app, and whether it shows the proxy conversation's badge (#1566, on by default as decided in
+/// PR #1649, ★2 (a)). The link itself is the experimental feature `avatar_parameters`
+/// (`EXPERIMENTAL_FEATURES`).
+const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 3] = [("state", true), ("controls", true), ("proxy", true)];
+
+/// The longest avatar parameter name, in characters.
+pub const AVATAR_PARAMETER_MAX_CHARS: usize = 64;
+
+/// A parameter name the avatar link can use: empty (that part sends or hears nothing), or up to
+/// [`AVATAR_PARAMETER_MAX_CHARS`] of ASCII letters, digits, `_`, `-`, `.` and `/`, with no `/` at
+/// either end and no empty step. OSC's pattern characters and spaces are left out.
+pub fn is_valid_avatar_parameter_name(name: &str) -> bool {
+    name.is_empty()
+        || (name.len() <= AVATAR_PARAMETER_MAX_CHARS
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+            && !name.starts_with('/')
+            && !name.ends_with('/')
+            && !name.contains("//"))
+}
+
+fn avatar_parameters_default() -> Value {
+    let mut value: Map<String, Value> = AVATAR_PARAMETER_SWITCHES.iter().map(|(part, on)| (part.to_string(), json!(on))).collect();
+    let names: Map<String, Value> = AVATAR_PARAMETER_NAMES.iter().map(|(part, name)| (part.to_string(), json!(name))).collect();
+    value.insert("names".into(), Value::Object(names));
+    Value::Object(value)
+}
+
+/// `AVATAR_PARAMETERS` (#382): `{state, controls, proxy, names: {part: name}}`. A request
+/// changes what it names and keeps the rest, in `names` too. An unknown field or part, a switch that
+/// is not a bool or a name [`is_valid_avatar_parameter_name`] refuses, refuses the whole request.
+/// So does a name that two parts would have after it: the link would send that parameter both
+/// values in turn. A saved file keeps what it can read, and a name that an earlier part has (in the
+/// order of [`AVATAR_PARAMETER_NAMES`]) is emptied there, which turns that part off. Empty names
+/// may repeat.
+fn avatar_parameters() -> Check {
+    validated(|value, ctx| {
+        let value = value.as_object()?;
+        let current = ctx.get("AVATAR_PARAMETERS");
+        let default = avatar_parameters_default();
+        let kept = |field: &str| current.get(field).filter(|v| v.is_boolean()).cloned().unwrap_or_else(|| default[field].clone());
+        let mut new = Map::new();
+        for (part, _) in AVATAR_PARAMETER_SWITCHES {
+            new.insert(part.to_string(), kept(part));
+        }
+        let mut names = Map::new();
+        for (part, name) in AVATAR_PARAMETER_NAMES {
+            let current = current.get("names").and_then(|names| names.get(part)).and_then(Value::as_str);
+            let name = current.filter(|name| is_valid_avatar_parameter_name(name)).unwrap_or(name);
+            names.insert(part.to_string(), json!(name));
+        }
+        for (field, given) in value {
+            if field == "names" {
+                let Some(given) = given.as_object() else {
+                    if ctx.loading {
+                        continue;
+                    }
+                    return None;
+                };
+                for (part, name) in given {
+                    let valid = AVATAR_PARAMETER_NAMES.iter().any(|(known, _)| known == part)
+                        && name.as_str().is_some_and(is_valid_avatar_parameter_name);
+                    if valid {
+                        names.insert(part.clone(), name.clone());
+                    } else if !ctx.loading {
+                        return None;
+                    }
+                }
+            } else if AVATAR_PARAMETER_SWITCHES.iter().any(|(known, _)| known == field) && given.is_boolean() {
+                new.insert(field.clone(), given.clone());
+            } else if !ctx.loading {
+                return None;
+            }
+        }
+        let mut taken: Vec<String> = Vec::new();
+        for (part, _) in AVATAR_PARAMETER_NAMES {
+            let name = names.get(part).and_then(Value::as_str).unwrap_or_default().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            if taken.contains(&name) {
+                if !ctx.loading {
+                    return None;
+                }
+                names.insert(part.to_string(), json!(""));
+            } else {
+                taken.push(name);
+            }
+        }
+        new.insert("names".into(), Value::Object(names));
+        Some(Value::Object(new))
+    })
+}
+
 fn hotkeys() -> Check {
     validated(|value, ctx| {
         let value = value.as_object()?;
@@ -581,14 +693,15 @@ fn hotkeys() -> Check {
 /// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
 /// (`src-ui/logics/configs/experimentalFeatures.ts`), and its test keeps the two lists equal. Up to
 /// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
-/// `saved_phrases` is #445, and `talk_ai_proxy` the talk AI's proxy conversation (#1563). A feature that graduates leaves both lists, and a switch it keeps gets a
-/// key of its own, which [`super::Config`] fills from a saved value here: the tray companion
-/// (`tray_companion`) lives in the tray in every run, and its hexagram is `TRAY_COMPANION_HEXAGRAM`.
-/// Talk AI (`talk_ai`, #388) kept no switch: its conversations ask for consent each time. A saved id
-/// that is no longer listed is dropped when the file is loaded.
+/// `saved_phrases` is #445, `talk_ai_proxy` the talk AI's proxy conversation (#1563), and
+/// `avatar_parameters` the avatar link (#382). A feature that graduates leaves both lists, and a
+/// switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value here: the
+/// tray companion (`tray_companion`) lives in the tray in every run, and its hexagram is
+/// `TRAY_COMPANION_HEXAGRAM`. Talk AI (`talk_ai`, #388) kept no switch: its conversations ask for
+/// consent each time. A saved id that is no longer listed is dropped when the file is loaded.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["saved_phrases", "talk_ai_proxy"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["saved_phrases", "talk_ai_proxy", "avatar_parameters"];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())
@@ -768,6 +881,8 @@ pub fn keys() -> Vec<Key> {
         immediate("HOTKEYS", hotkeys()),
         immediate("SAVED_PHRASES", saved_phrases()),
         immediate("EXPERIMENTAL_FEATURES", experimental_features()),
+        // Core only (#382): the avatar parameters the app sends to VRChat and hears from it.
+        immediate("AVATAR_PARAMETERS", avatar_parameters()),
         key("TALK_AI_SCREEN_INTERVAL_MS", int_in(250, 10_000)),
         key("TALK_AI_SCREEN_LONG_EDGE", int_in(256, 2048)),
         key("TALK_AI_SCREEN_DETAIL", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("auto" | "low" | "high")))),
@@ -778,6 +893,9 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_voice))),
         key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
+        // Whether the user's own server takes pictures of the screen (#388): off until the user says
+        // its model takes images, as Qwen3-Omni does.
+        key("TALK_AI_LOCAL_VISION", b()),
         // Proxy conversation (#1563, the experimental feature `talk_ai_proxy`): the user's call
         // names, their note about their situation, the engine and its model, and the limits.
         key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| crate::controller::talk_ai::valid_proxy_names(v))),
@@ -865,6 +983,9 @@ pub fn keys() -> Vec<Key> {
         // Core only (#559): OSCQuery (receiving VRChat's parameters, the mDNS advertisement and
         // the discovery of VRChat) runs; off, messages are still sent.
         key("OSC_QUERY", b()),
+        // Core only (#1662): the app looks for VRChat on this PC when the UI asks. Off, for uses
+        // outside VRChat, the answer is unknown without asking, and the UI warns of nothing.
+        key("VRCHAT_PRESENCE_CHECK", b()),
         key("AUTO_CLEAR_MESSAGE_BOX", b()),
         // Whether the app looks for a new version at start (#343; the UI reads it).
         key("CHECK_SOFTWARE_UPDATES", b()),
@@ -923,6 +1044,10 @@ pub fn keys() -> Vec<Key> {
         // again (ADR-014, 2.8): set when the core retires the units of the old names.
         key("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
         key("FIRST_RUN_SETUP_PENDING", b()),
+        // The first-run setup opens by itself once, on a new install, after the usage data notice
+        // (#1572, decision ★6 (a)): true until then. An update keeps it off
+        // (Config::migrate_first_run_setup_auto_open).
+        key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -941,6 +1066,9 @@ pub fn keys() -> Vec<Key> {
         key("SELECTED_CUSTOM_WHISPER_MODEL", in_populated("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST")),
         key("SELECTED_DEEPGRAM_MODEL", in_populated("SELECTABLE_DEEPGRAM_MODEL_LIST")),
         key("MIC_WORD_FILTER", word_filter()),
+        // Core only (#1622): a microphone line waits in the message box, to be sent from there as
+        // typed text, instead of being sent as it is recognized.
+        key("MIC_CONFIRM_BEFORE_SEND", b()),
         key("SELECTED_TRANSLATION_ENGINES", translation_engines_check()),
         key("SELECTED_YOUR_LANGUAGES", languages_check("SELECTED_YOUR_LANGUAGES", "your")),
         key("SELECTED_TARGET_LANGUAGES", languages_check("SELECTED_TARGET_LANGUAGES", "target")),
@@ -1083,11 +1211,13 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("HOTKEYS", hotkeys_default()),
         ("SAVED_PHRASES", saved_phrases_default()),
         ("EXPERIMENTAL_FEATURES", experimental_features_default()),
+        ("AVATAR_PARAMETERS", avatar_parameters_default()),
         ("TALK_AI_PROVIDER", json!("openai")),
         ("TALK_AI_SCREEN_INTERVAL_MS", json!(1000)),
         ("TALK_AI_SCREEN_LONG_EDGE", json!(1024)),
         ("TALK_AI_SCREEN_DETAIL", json!("auto")),
         ("TALK_AI_LOCAL_URL", json!("ws://127.0.0.1:8000/v1/realtime")),
+        ("TALK_AI_LOCAL_VISION", json!(false)),
         ("TALK_AI_GEMINI_MODEL", json!("")),
         ("TALK_AI_VOICE", json!("")),
         ("TALK_AI_INSTRUCTIONS", json!("")),
@@ -1155,6 +1285,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OSC_IP_ADDRESS", json!("127.0.0.1")),
         ("OSC_PORT", json!(9000)),
         ("OSC_QUERY", json!(true)),
+        ("VRCHAT_PRESENCE_CHECK", json!(true)),
         ("AUTO_CLEAR_MESSAGE_BOX", json!(true)),
         ("CHECK_SOFTWARE_UPDATES", json!(true)),
         ("START_SPEECH_SERVERS_AT_LAUNCH", json!(false)),
@@ -1202,6 +1333,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("VIRTUAL_MIC_NOTICE_PENDING", json!(true)),
         ("MANAGED_ROUTE_RENAME_NOTICE_PENDING", json!(false)),
         ("FIRST_RUN_SETUP_PENDING", json!(true)),
+        ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),
@@ -1217,6 +1349,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SELECTED_CUSTOM_WHISPER_MODEL", Value::Null),
         ("SELECTED_DEEPGRAM_MODEL", Value::Null),
         ("MIC_WORD_FILTER", json!([])),
+        ("MIC_CONFIRM_BEFORE_SEND", json!(false)),
         ("SELECTED_TRANSLATION_ENGINES", Value::Object(selected_engines)),
         ("SELECTED_YOUR_LANGUAGES", Value::Object(your)),
         ("SELECTED_TARGET_LANGUAGES", Value::Object(target)),

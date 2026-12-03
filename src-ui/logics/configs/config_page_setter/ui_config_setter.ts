@@ -4,6 +4,7 @@ import { createAtomWithHook } from "@store";
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 import { settingPendingControl } from "../../common/pendingRequestRecovery.ts";
 import vr_layout from "../../../views/vr/vr_layout.json";
+import { DEFAULT_AVATAR_PARAMETERS } from "../../avatarParameters/avatarParameters.ts";
 import { EMPTY_SAVED_PHRASES } from "../../savedPhrases/savedPhrases.ts";
 
 import {
@@ -704,6 +705,15 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "mic_max_phrases",
     },
     {
+        // A recognized microphone line waits in the message box until the user sends it (#1622).
+        Category: "Transcription",
+        Base_Name: "EnableMicConfirmBeforeSend",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "mic_confirm_before_send",
+    },
+    {
         Category: "Transcription",
         Base_Name: "MicWordFilterList",
         default_value: [],
@@ -1301,6 +1311,26 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_only",
         base_endpoint_name: "vrchat_osc_presence",
     },
+    // The avatar link (#382, logics/avatarParameters/avatarParameters.ts): what goes to the user's
+    // own avatar and what its toggles do. A set names what it changes.
+    {
+        Category: "Others",
+        Base_Name: "AvatarParameters",
+        default_value: DEFAULT_AVATAR_PARAMETERS,
+        ui_template_id: "object",
+        logics_template_id: "get_set",
+        base_endpoint_name: "avatar_parameters",
+    },
+    {
+        // Whether the app looks for VRChat on this PC (#1662). Off, for uses outside VRChat, the
+        // presence is not asked and nothing says that VRChat was not found.
+        Category: "Others",
+        Base_Name: "EnableVrchatPresenceCheck",
+        default_value: true,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "vrchat_presence_check",
+    },
     {
         Category: "Others",
         Base_Name: "EnableVrcMicMuteSync",
@@ -1623,6 +1653,8 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "talk_ai_local_url",
     },
+    // Whether that server is shown the screen: off until the user says its model takes images.
+    { Category: "TalkAi", Base_Name: "TalkAiLocalVision", default_value: false, ui_template_id: "toggle", logics_template_id: "toggle_enable_disable", base_endpoint_name: "talk_ai_local_vision" },
     {
         Category: "TalkAi",
         Base_Name: "TalkAiScreenIntervalMs",
@@ -1665,12 +1697,11 @@ export const SETTINGS_ARRAY = [
     { Category: "TalkAi", Base_Name: "TalkAiProxyModel", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_model" },
     // An OpenAI-compatible server on the PC or in the LAN (Ollama's by default).
     { Category: "TalkAi", Base_Name: "TalkAiProxyLocalUrl", default_value: "http://127.0.0.1:11434/v1", ui_template_id: "input", logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_local_url" },
-    // The return after a step-in, the budget, the unattended limit, the quiet greeting, the chatbox and
-    // the avatar's badge (#1566).
+    // The return after a step-in, the budget, the unattended limit, the quiet greeting and the chatbox.
     {
         Category: "TalkAi",
         Base_Name: "TalkAiProxyOptions",
-        default_value: { resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false, avatar_parameter: true },
+        default_value: { resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false },
         ui_template_id: "object",
         logics_template_id: "get_set",
         base_endpoint_name: "talk_ai_proxy_options",
@@ -1722,19 +1753,16 @@ function asSettingUpdate(update: unknown): unknown {
 }
 
 const settingAtoms = new Map<SettingName, Atom<unknown>>();
-const settingUpdates = new Map<SettingName, SettingUpdate>();
+// SETTINGS_ARRAY lists every SettingName once, so each name has its update.
+const settingUpdates: Record<string, SettingUpdate> = {};
 for (const setting_data of SETTINGS_ARRAY) {
     const { atomInstance, update } = createAtomWithHook(setting_data.default_value, setting_data.Base_Name, { pending_control: settingPendingControl(setting_data) });
     settingAtoms.set(setting_data.Base_Name, atomInstance);
-    settingUpdates.set(setting_data.Base_Name, asSettingUpdate(update));
+    settingUpdates[setting_data.Base_Name] = asSettingUpdate(update);
 }
 
 // A setting's update outside React, by its name.
-const updateOf = (baseName: SettingName): SettingUpdate => {
-    const update = settingUpdates.get(baseName);
-    if (!update) throw new TypeError(`No setting is named ${baseName}`);
-    return update;
-};
+const updateOf = (baseName: SettingName): SettingUpdate => settingUpdates[baseName];
 
 // The answers of the core each category's settings take (#1326), registered for the category as
 // its hook is named without "use" (useTranslation's are translation's, domainReceivers.ts): the
@@ -1811,21 +1839,12 @@ function buildCategoryApiFromSettings(settings: SettingFields, settingsArray: re
             }
         });
 
+        // A downloadable weight's answers (settingAnswers.ts), which every such setting has.
+        // updateFromBackend is a common one.
         if (s.logics_template_id === "weight_download_status") {
-            const updateDownloadProgressKey = `updateDownloadProgress${base}`;
-            const updateDownloadedKey = `updateDownloaded${base}`;
-            const pendingKey = `pending${base}`;
-            const downloadedKey = `downloaded${base}`;
-            const downloadKey = `download${base}`;
-
-            if (typeof settings[updateDownloadProgressKey] === "function") api[updateDownloadProgressKey] = settings[updateDownloadProgressKey];
-            if (typeof settings[updateDownloadedKey] === "function") api[updateDownloadedKey] = settings[updateDownloadedKey];
-            if (typeof settings[pendingKey] === "function") api[pendingKey] = settings[pendingKey];
-            if (typeof settings[downloadedKey] === "function") api[downloadedKey] = settings[downloadedKey];
-            if (typeof settings[downloadKey] === "function") api[downloadKey] = settings[downloadKey];
-
-            const updateFromBackendKey = `updateFromBackend${base}`;
-            if (typeof settings[updateFromBackendKey] === "function") api[updateFromBackendKey] = settings[updateFromBackendKey];
+            for (const prop of ["updateDownloaded", "downloaded"]) {
+                api[`${prop}${base}`] = settings[`${prop}${base}`];
+            }
         }
     }
     return { ...api, ...extraFunctions };

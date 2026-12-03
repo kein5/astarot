@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
 import { translator_status } from "../../logics/ui_configs.ts";
 import { LOCAL_TRANSLATION_ENGINE, translatorLabel } from "../../logics/main/translatorLabel.ts";
-import { Combobox, type ComboboxProps } from "../kit/index.ts";
+import { Combobox, type ComboboxProps } from "astarot-segal";
 import * as styles from "./Catalog.css.ts";
 
 // A choice of one among many, found by typing (#1369): the select field's look on a button that

@@ -63,7 +63,7 @@ fn mirror_hand(position: &Value) -> Value {
 }
 
 /// The subtitle fonts: the system's. No font is bundled; the family chosen in the settings
-/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/voice-stack/core-integration.md`).
+/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/internals/core-integration.md`).
 pub fn default_fonts(_environment: &crate::config::Environment) -> Arc<FontLibrary> {
     Arc::new(FontLibrary::new(Vec::new()))
 }

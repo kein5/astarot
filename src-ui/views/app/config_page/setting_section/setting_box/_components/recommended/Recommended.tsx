@@ -1,7 +1,7 @@
 import { useI18n } from "@useI18n";
 import { createLanguageNames } from "../../../../../../../logics/common/languageNames";
 import type { RecommendationReason } from "../../../../../../../logics/voice/recommendedModels";
-import { Badge } from "../../../../../../kit/index.ts";
+import { Badge } from "astarot-segal";
 import { Hint } from "../hint/Hint";
 import * as styles from "./Recommended.css.ts";
 
@@ -24,6 +24,7 @@ export const useRecommendationReason = () => {
             ? t(reason.screen ? "recommended.reason.language_screen" : "recommended.reason.language",
                 { language: names.fromCode(reason.language, reason.language) ?? reason.language })
             : reason.kind === "detects" ? t("recommended.reason.detects", { count: reason.count })
+            : reason.kind === "accuracy" ? t(reason.gpu ? "recommended.reason.accuracy_gpu" : "recommended.reason.accuracy", { model: reason.model })
             : t(`recommended.reason.${reason.kind}`);
         return `${why}\n${t("recommended.advice")}`;
     };

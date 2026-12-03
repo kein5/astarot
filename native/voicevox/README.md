@@ -64,4 +64,4 @@ Set `ASTAROT_VOICEVOX_DEVICE=gpu` to try the GPU route (Windows, with the Direct
 
 ## Building
 
-`python tools/build_voicevox_worker.py` (`mise run build:voicevox-worker`) builds the worker into `build/` with the `release-lto` profile. The release builds (`bat/build.bat`, `tools/build_linux.py`) run it, and `tools/app_resources.py` stages it in `_internal/build/`.
+`python tools/build_voicevox_worker.py` (`mise run build:voicevox-worker`) builds the worker into `build/` with the `release-lto` profile. The release builds (`tools/build.bat`, `tools/build_linux.py`) run it, and `tools/app_resources.py` stages it in `_internal/build/`.

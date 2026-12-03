@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,6 +127,16 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertNotIn("--no-hashes", output)
         self.assertIn("check_python_lock.py", output)
         self.assertLess(output.index("check_python_lock.py"), output.index("export --quiet --frozen"))
+
+    def test_python_setups_install_wheels_only(self):
+        # Building a source distribution would run the package's own scripts; CI installs with
+        # --no-build too (tests/voice/test_security_regressions.py).
+        for args in (("--scope", "headless"), ("--scope", "browser"),
+                     ("--scope", "browser", "--python", sys.executable)):
+            code, output = self.call("setup", *args, "--dry-run")
+            self.assertEqual(code, 0, output)
+            install = next(line for line in output.splitlines() if line.startswith("[Python dependencies]"))
+            self.assertIn(" --no-build ", install, args)
 
     def test_setup_cannot_inherit_disabled_hash_verification(self):
         with patch.dict(os.environ, {"UV_NO_VERIFY_HASHES": "1"}):
@@ -396,6 +407,92 @@ class DeveloperCLITests(unittest.TestCase):
         # setUp writes a package-lock.json; site/ and the other workspaces have none here.
         self.assertEqual(argv[1:], ["scan", "source", "--config", "osv-scanner.toml", "--lockfile", "uv.lock",
                                     "--lockfile", "package-lock.json", "--lockfile", "Cargo.lock"])
+
+    def git(self, *args):
+        # A Git hook's variables would point git at the repository that runs these tests.
+        environment = {key: value for key, value in os.environ.items() if key not in self.dev.GIT_LOCATION}
+        subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=self.root, env=environment,
+                       check=True, capture_output=True)
+
+    def vulns_plan(self, *extra):
+        args = self.dev.parser().parse_args(["check", "--scope", "vulns", *extra])
+        # As from another repository's hook: the plan still reads the checkout at root.
+        elsewhere = str(self.root / "elsewhere")
+        with patch.dict(os.environ, {"GIT_DIR": elsewhere, "GIT_WORK_TREE": elsewhere}):
+            (step,) = self.dev.checks_plan(args, self.root)
+        return step
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_vulnerability_check_on_a_pull_request_fails_only_when_it_changes_a_dependency_file(self):
+        # The decision of 2026-12-02: an advisory published after a pull request's base fails only
+        # the pull requests that change a lock file, a manifest or osv-scanner.toml. On the others
+        # osv-scanner's "found" (exit 1) warns; its errors (127) still fail.
+        (self.root / ".gitignore").write_text("node_modules/\n")
+        self.git("init", "-q", "-b", "develop")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "user.name", "tester")
+        self.git("add", ".")
+        self.git("commit", "-q", "--no-verify", "-m", "chore: start")
+        self.git("branch", "base")
+        (self.root / "docs").mkdir()
+        (self.root / "docs/notes.md").write_text("notes\n")
+        self.git("add", ".")
+        self.git("commit", "-q", "--no-verify", "-m", "docs: add notes")
+        # A package.json that .gitignore leaves out (node_modules/) is not a change.
+        (self.root / "node_modules/some").mkdir(parents=True)
+        (self.root / "node_modules/some/package.json").write_text("{}")
+        step = self.vulns_plan("--base", "base")
+        self.assertEqual(step.warn_on, (1,))
+        self.assertIn("develop and the daily run fail", step.warning)
+        # A manifest anywhere, added or not yet, and the list of exceptions.
+        for name, add in (("native/app/Cargo.toml", True), ("site/motion/package.json", True),
+                          ("osv-scanner.toml", True), ("native/new/Cargo.toml", False)):
+            with self.subTest(name=name):
+                (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.root / name).write_text("")
+                if add:
+                    self.git("add", name)
+                step = self.vulns_plan("--base", "base")
+                self.assertEqual(step.warn_on, ())
+                self.assertIn(name, step.name)
+                if add:
+                    self.git("rm", "-q", "--cached", name)
+                (self.root / name).unlink()
+        # A line break in a path is shown escaped, so that it cannot start a line in CI's log.
+        if os.name != "nt":
+            (self.root / "odd\nname").mkdir()
+            (self.root / "odd\nname/package.json").write_text("{}")
+            step = self.vulns_plan("--base", "base")
+            self.assertIn("odd\\x0aname/package.json", step.name)
+            self.assertNotIn("\n", step.name)
+            shutil.rmtree(self.root / "odd\nname")
+        (self.root / "pyproject.toml").write_text('[project]\nname = "astarot"\n')
+        self.assertEqual(self.vulns_plan("--base", "base").warn_on, ())
+        # The commands of the commits and secrets scopes read the same checkout as the plan.
+        with patch.dict(os.environ, {"GIT_DIR": "elsewhere", "GIT_INDEX_FILE": "elsewhere"}):
+            self.assertFalse(set(self.dev.GIT_LOCATION) & set(self.dev.child_environment()))
+        # Without --base, as on a push or the daily run, every finding fails.
+        self.assertEqual(self.vulns_plan().warn_on, ())
+        self.assertEqual(self.vulns_plan("--base", "base", "--dry-run").warn_on, ())
+
+    def test_a_step_that_may_warn_goes_on_but_its_other_failures_stop_the_plan(self):
+        marker = self.root / "later-ran"
+        later = self.dev.Step("later", [sys.executable, "-c", f"open({str(marker)!r}, 'w').close()"])
+        warns = self.dev.Step("found", [sys.executable, "-c", "raise SystemExit(1)"], warn_on=(1,),
+                              warning="Found, 100% known.")
+        output = io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), contextlib.redirect_stdout(output):
+            code = self.dev.execute([warns, later], self.root, dry_run=False)
+        self.assertEqual(code, 0)
+        self.assertTrue(marker.exists())
+        self.assertIn("WARNING: found (child exit 1). Found, 100% known.", output.getvalue())
+        self.assertIn("::warning::Found, 100%25 known.", output.getvalue())
+        marker.unlink()
+        broken = self.dev.Step("error", [sys.executable, "-c", "raise SystemExit(127)"], warn_on=(1,), warning="x")
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = self.dev.execute([broken, later], self.root, dry_run=False)
+        self.assertEqual(code, 1)
+        self.assertFalse(marker.exists())
 
     def test_each_vulnerability_exception_says_why_and_when_to_look_again(self):
         # osv-scanner.toml (#835): a notice that cannot be fixed now is listed with its reason

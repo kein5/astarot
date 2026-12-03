@@ -20,7 +20,7 @@ their providers after the user's consent (see "RVC base models" below). Voice re
 bundled. Mia2026 is validation-only. The Seed-VC integration
 (`integrations/seed_vc/`, files marked GPL-3.0-only) was carried by builds up
 to 0.4.x and left the repository with the Python backend in 0.6.0. Engine dependencies
-and weights have their own licenses. See [voice licensing](docs/voice-stack/licensing.md) for component
+and weights have their own licenses. See [voice licensing](docs/internals/licensing.md) for component
 boundaries, original sources, and unresolved binary distribution obligations.
 Do not infer the complete stack's license from the main MIT license alone.
 
@@ -92,7 +92,7 @@ The app's components are aligned with the components of
 their parts, `data-slot` names, sizes and state styles follow shadcn/ui's
 Radix and native components, translated from Tailwind into vanilla-extract
 and drawn in the ASTAROT colors. No shadcn/ui package is a dependency. The
-first aligned components are the settings kit in `src-ui/views/kit/`.
+first aligned components are the settings kit, now Segal in `packages/segal/`.
 shadcn/ui is licensed under the MIT License:
 
 ```text
@@ -150,9 +150,9 @@ selected one from Hugging Face into `weights/ctranslate2/`. Since 0.5.0 the
 builds contain no CTranslate2: the app neither downloads nor reads these
 weights, and removes those earlier versions downloaded after start-up. Local
 translation now runs on ONNX Runtime (`native/translate-onnx`, see "Rust crates
-in VRCT-VOX builds" below); its ONNX conversions of M2M100 418M and NLLB-200
-distilled 600M and 1.3B are offered through the consented model catalog (see
-that section). The setting keeps the values
+in VRCT-VOX builds" below); its ONNX conversions of M2M100 418M and 1.2B and
+NLLB-200 distilled 600M and 1.3B are offered through the consented model catalog
+(see that section). The setting keeps the values
 in the table, which now select the ONNX conversion of the same model, and
 Settings → Translation shows the license next to each model.
 
@@ -256,8 +256,9 @@ when the user chose its device for translation; chat reading then uses it too.
 The RVC worker (`astarot-rvc-worker`) also loads the DirectML build, in its own
 process, when it converts through DirectML.
 No translation model is bundled: the int8 ONNX conversions of M2M100 418M
-(MIT, the default; `kein5/m2m100_418M-onnx-int8`, with the MIT licence text in
-`LICENSE`) and NLLB-200 distilled 600M and 1.3B (CC-BY-NC-4.0;
+and 1.2B (MIT; 418M is the default; `kein5/m2m100_418M-onnx-int8`,
+`kein5/m2m100_1.2B-onnx-int8`, each with the MIT licence text in `LICENSE`)
+and NLLB-200 distilled 600M and 1.3B (CC-BY-NC-4.0;
 `kein5/nllb-200-distilled-600M-onnx-int8`,
 `kein5/nllb-200-distilled-1.3B-onnx-int8`) are offered only through the
 consented model catalog, pinned by revision, size and SHA-256 in
@@ -269,7 +270,7 @@ never the default and downloads only after the user has also ticked a separate
 acknowledgement that names its license and allows only non-commercial use; the
 backend refuses the download without it. Selecting an NLLB-200 model keeps its
 own license confirmation. The planned entries are recorded in
-`docs/voice-stack/licensing.md`.
+`docs/internals/licensing.md`.
 
 A decoder-only translation LLM such as TranslateGemma runs on llama.cpp's
 `llama-server` (ADR-015), which is not bundled either. The app offers its
@@ -331,7 +332,7 @@ BSD-3-Clause) and from mecab-unidic-NEologd (Toshinori Sato, Apache-2.0). When
 dictionary ships in `_internal/build/sudachi/` with the distribution's `LEGAL`
 and `LICENSE-2.0.txt`, which carry these notices. Builds include the full
 edition, which `tools/sudachi_dictionary.py` fetches from the official release
-at a pinned version, size and SHA-256 (`docs/voice-stack/core-integration.md`,
+at a pinned version, size and SHA-256 (`docs/internals/core-integration.md`,
 item 3; issue #924).
 
 ## RVC base models
@@ -340,13 +341,53 @@ RVC voice conversion uses two base models that VRCT-VOX does not ship. After
 the user agrees on the RVC runtime setup screen, the app fetches them from
 [lj1995/VoiceConversionWebUI](https://huggingface.co/lj1995/VoiceConversionWebUI)
 at a pinned revision and checks their sizes and SHA-256
-([record](docs/voice-stack/rvc-base-artifacts.proposal.json)). That repository
+([record](docs/records/rvc-base-artifacts.proposal.json)). That repository
 marks them MIT.
 
 | Model | Files | Upstream |
 |---|---|---|
 | HuBERT feature extractor (`hubert_base`) | `config.json`, `pytorch_model.bin` | [ContentVec](https://github.com/auspicious3000/contentvec) (MIT), built on [fairseq](https://github.com/facebookresearch/fairseq)'s HuBERT (MIT), as credited by [RVC](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI) |
 | RMVPE pitch extractor | `rmvpe.onnx` | [RMVPE](https://github.com/Dream-High/RMVPE) (Apache-2.0); weights trained by yxlllc and RVC-Boss |
+
+## VOICEVOX CORE for in-app TTS
+
+In-app VOICEVOX (ADR-019) runs VOICEVOX CORE in the fork's own worker,
+`astarot-voicevox-worker` (`native/voicevox`, MIT), which the Windows and Linux
+release packages ship; its Rust dependencies are listed with the app's (see
+"Rust crates in VRCT-VOX builds" below). VOICEVOX's own files are not bundled.
+After the user agrees in Settings, the app fetches them from their GitHub
+releases at pinned versions and checks their sizes and SHA-256
+([model downloads](docs/internals/model-downloads.md)):
+
+| Component | Version | License or terms |
+|---|---|---|
+| C API of [voicevox_core](https://github.com/VOICEVOX/voicevox_core) | 0.17.1 | MIT; its `LICENSE` is kept beside it as `voicevox_core-LICENSE` |
+| [voicevox_onnxruntime](https://github.com/VOICEVOX/onnxruntime-builder) (the DirectML build on Windows, the CPU build on Linux) | 1.17.3 | VOICEVOX ONNX Runtime 利用規約 (a credit is required; decompiling and reverse engineering are forbidden), kept beside it as `voicevox_onnxruntime-TERMS.txt` with its third-party notices |
+| Open JTalk system dictionary ([r9y9/open_jtalk](https://github.com/r9y9/open_jtalk)) | 1.11 (release v1.11.1) | BSD-3-Clause; its `COPYING` is kept beside it as `open_jtalk_dic-COPYING` |
+| Voice model `0.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | [VOICEVOX 音声モデル 利用規約](https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt) and each character's own terms: [四国めたん and ずんだもん](https://zunko.jp/con_ongen_kiyaku.html), [春日部つむぎ](https://tsumugi-official.studio.site/rule), [雨晴はう](https://amehau.com/?page_id=225) |
+| Voice models `6.vvm`, `7.vvm`, `15.vvm`, `16.vvm`, `17.vvm`, `18.vvm` and `20.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and each character's own terms: [No.7](https://voiceseven.com/#j0200) (`6.vvm`), [後鬼](https://ついなちゃん.com/voicevox_terms/) (`7.vvm`, `16.vvm`), [青山龍星](https://www.virvoxproject.com/voicevoxの利用規約), [もち子さん](https://vtubermochio.wixsite.com/mochizora/利用規約) and [小夜/SAYO](https://316soramegu.wixsite.com/sayo-official/guideline) with more styles of ずんだもん (`15.vvm`), [Voidoll](https://blog.nicovideo.jp/niconews/224589.html) (`17.vvm`), [ぞん子](https://zonko.zone-energy.jp/guideline) and 中部つるぎ (`18.vvm`, the latter under the terms of ずんだもん), [ユーレイちゃん](https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/) (`20.vvm`) |
+
+<!-- writing-exempt-start: the credits exactly as the voices' terms write them -->
+Credits: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ,
+VOICEVOX:雨晴はう, VOICEVOX:No.7, VOICEVOX:後鬼, VOICEVOX:青山龍星,
+VOICEVOX:もち子(cv 明日葉よもぎ), VOICEVOX:小夜/SAYO, VOICEVOX:Voidoll(CV:丹下桜),
+VOICEVOX:ぞん子, VOICEVOX:中部つるぎ, VOICEVOX:ユーレイちゃん(CV:神崎零).
+<!-- writing-exempt-end -->
+
+The app shows the credit of the chosen character below the voice choice, on
+the download consent screen and in "About ASTAROT". Speech in the voice of
+雨晴はう is not passed through the voice conversion, as that character's terms
+forbid audio that VOICEVOX did not generate directly.
+
+`TERMS.txt` limits the use of seven characters. Individuals may use No.7 and
+ユーレイちゃん only for non-commercial purposes. Use of 青山龍星, もち子さん, 後鬼
+and Voidoll in which a company takes part, and commercial use of ぞん子, need
+the rights holder's confirmation first. The use allowed for もち子さん leaves
+out audio works, voice material and games. Before a voice model with such a
+character downloads, the app asks the user to acknowledge each of these
+limits, and the voice choice repeats them for the chosen character.
+VOICEVOX ENGINE (LGPL-3.0) is not used, bundled or downloaded; connecting to a
+VOICEVOX ENGINE that the user installs (ADR-008) conveys nothing.
 
 ## Windows installer download component
 

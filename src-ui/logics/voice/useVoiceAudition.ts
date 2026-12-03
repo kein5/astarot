@@ -1,4 +1,5 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { QUIET_REFUSAL, SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { IDLE_AUDITION, RVC_AUDITION_SECONDS, RVC_AUDITION_SOURCE, auditionAfterFailure, auditionAfterState, auditionSentence } from "./voiceAudition.ts";
 import type { AuditionProfile, AuditionView, RvcAuditionValues } from "./voiceAudition.ts";
@@ -23,8 +24,13 @@ const begin = async (card: Pick<AuditionView, "kind" | "profile" | "entry">, bod
     setTimeout(() => {
         if (voiceAudition.get("audition") === pending) fail("voice_audition_unconfirmed");
     }, ANSWER_TIMEOUT_MS);
-    const sent = await sendCommand("/run/start_voice_audition", body);
-    if (sent === false) fail("backend_unavailable");
+    const reply = await requestCommand("/run/start_voice_audition", body, SAYS_REFUSAL);
+    const refusal = refusalOf(reply), sent = wasSent(reply);
+    // Only on this press's own card, as the wait's end: a press made after that wait ran out is not
+    // failed by this one's late refusal.
+    if (voiceAudition.get("audition") !== pending) return sent;
+    if (refusal) fail(refusal.code);
+    else if (!sent) fail("backend_unavailable");
     return sent;
 };
 // A TTS card: the profile's fixed sentence.
@@ -35,8 +41,11 @@ const start = (profile: AuditionProfile) =>
 const startRvc = (entry: string, values: RvcAuditionValues, input: unknown) =>
     begin({ kind: "rvc", profile: null, entry }, { kind: "rvc", entry, source: RVC_AUDITION_SOURCE, input, seconds: RVC_AUDITION_SECONDS,
         pitch: values.pitch, index_rate: values.index_rate });
-const stop = () => sendCommand("/run/stop_voice_audition");
-const poll = () => sendCommand("/get/data/voice_audition_state");
+// A press's refusal is said on its card (errors/featureRefusal.ts); a failed stop or poll leaves the
+// card as it is, and nothing says it.
+const quietly = async (endpoint: string) => wasSent(await requestCommand(endpoint, undefined, QUIET_REFUSAL));
+const stop = () => quietly("/run/stop_voice_audition");
+const poll = () => quietly("/get/data/voice_audition_state");
 
 const reset = () => voiceAudition.reset();
 // The engine stopped: an audition in progress ended with it.

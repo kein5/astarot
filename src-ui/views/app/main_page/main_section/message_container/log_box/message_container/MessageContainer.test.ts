@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { readFile } from "node:fs/promises";
-import { hooks, loadModule, find, unchecked, findIn, windowState } from "../../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, findIn, windowState, nodesIn, treeNode, setRef, draw, componentName } from "../../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../../logics/test/hookHarness.ts";
 import { applyRealtimeCaption } from "../../../../../../../logics/transcription/realtimeCaptionState.ts";
 import { encodeLogUpdate, decodeLogUpdate } from "../../../../../../../logics/common/vrPanelWire.ts";
@@ -27,7 +27,8 @@ const load = async (runtime: HookRuntime, store: { is_vr_panel: boolean }, t: Tr
         "../../../../../../theme/vars.css.ts": { vars: Object.fromEntries(["a", "b", "c", "d"].map(voice => [`vox_speaker_${voice}`, `var(--vox_speaker_${voice})`])) },
     });
     const row = await loadModule<RowModule>(new URL("./MessageContainer.tsx", import.meta.url), runtime, {
-        "@store": windowState(store), "./message_sub_menu_container/MessageSubMenuContainer": {}, "./SpeakerNames.tsx": speakerNames, ...i18n,
+        "@store": windowState(store), "./message_sub_menu_container/MessageSubMenuContainer": { MessageSubMenuContainer: "sub-menu" },
+        "./SpeakerNames.tsx": speakerNames, ...i18n,
     });
     return { ...row, speakerNames };
 };
@@ -140,6 +141,14 @@ test("the naming form keeps each name within what the core takes and closes on E
     inputs()[0].props.onChange({ target: { value: "a\u0007b" } });
     form = runtime.render(speakerNames.SpeakerNamesEditor, props);
     assert.equal(findIn(form, node => node.type === "button" && node.props.type === "submit").props.disabled, true);
+    // Enter in a field submits the form even so: nothing is saved and the form stays open.
+    let prevented = false;
+    form.props.onSubmit({ preventDefault() { prevented = true; } });
+    assert.deepEqual([saved.length, closed.length, prevented], [1, 1, true], "the page is not sent anywhere either");
+    // Other keys are typed into the names; only Escape closes.
+    const typed = { key: "a", prevented: false, preventDefault() { this.prevented = true; }, stopPropagation() {} };
+    form.props.onKeyDown(typed);
+    assert.deepEqual([closed.length, typed.prevented], [1, false]);
     form.props.onKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
     assert.equal(closed.length, 2);
     assert.equal(saved.length, 1);
@@ -168,6 +177,10 @@ test("realtime outcomes render the same row and labels in desktop and VR log mir
             ["not_delivered", "revoked", "not_sent_revoked", "processing_stopped"],
             ["not_delivered", "superseded", "not_sent_superseded", "processing_stopped"],
             ["not_delivered", "filtered", "not_sent_filtered", "processing_stopped"],
+            // #1516: a microphone final too quiet to be speech.
+            ["not_delivered", "quiet", "not_sent_quiet", "processing_stopped"],
+            // #1622: a microphone final put in the message box for the user to send.
+            ["not_delivered", "held", "not_sent_held", "processing_stopped"],
             ["failed", "processing_failed", "send_unconfirmed", "processing_failed"],
         ] as const) {
             const settled = applyRealtimeCaption(pending, { ...event, revision: 3, state: "outcome", outcome, reason }, {});
@@ -261,6 +274,154 @@ test("a typed message kept out of the chatbox by the setting says so, quietly an
     assert.equal(label({ status: "pending", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.sending");
     assert.equal(label({ status: "failed", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.send_unconfirmed");
     assert.equal(label({ status: "ok", category: "received", delivery_reason: "vrchat_off" }).props.children, "main_page.message_log.received");
+});
+
+test("#1622: the recorder's line put in the message box says it was not sent, as a realtime final does", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const row = { id: "spoken", category: "sent", created_at: "12:00",
+        messages: { original: { message: "Hello", transliteration: [] }, translations: [] } };
+    const label = (props: object) => findIn(runtime.render(MessageContainer.type, rowProps({ ...row, ...props })),
+        node => typeof node.props?.children === "string" && node.props.children.startsWith("main_page.message_log."));
+    const held = label({ status: "not_sent", delivery_reason: "held" });
+    assert.equal(held.props.children, "main_page.message_log.not_sent_held");
+    assert.match(held.props.className, /not_sent/);
+    assert.equal(label({ status: "not_sent" }).props.children, "main_page.message_log.not_sent", "another reason is not named");
+    assert.equal(label({ status: "ok", delivery_reason: "held" }).props.children, "main_page.message_log.sent", "only a row not sent says it");
+});
+
+// A row's words drawn with the row's own parts (OriginalMessage, WithTranslatedMessages and the
+// readings), as React draws them: these parts keep no hooks.
+const drawn = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(drawn);
+    const element = treeNode(node);
+    if (!element) return node;
+    if (typeof element.type === "function") return drawn(draw(element));
+    return { ...element, props: { ...element.props, children: drawn(element.props.children) } };
+};
+// What a reading draws: its tag, its words, the reading above it and the one shown on hover.
+const readings = (tree: unknown) => nodesIn(tree).filter(node => node.type === "ruby" || (node.type === "span" && node.key !== null && node.key !== undefined))
+    .map(node => {
+        const words = [node.props.children].flat();
+        const rt = words.map(treeNode).find(child => child?.type === "rt");
+        return [node.type, words.find(child => typeof child === "string"), rt?.props.children ?? null, node.props.title ?? null];
+    });
+
+test("the readings go over the words: hiragana as ruby, romaji on hover where both are asked for, none over kana or other scripts", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const row = (transliteration: unknown[]) => drawn(runtime.render(MessageContainer.type, rowProps({ id: "typed", category: "sent", status: "ok",
+        created_at: "12:00", messages: { original: { message: "東京に", transliteration }, translations: [] } })));
+    // Both readings asked for (the core's tokens carry hira and hepburn).
+    assert.deepEqual(readings(row([{ orig: "東京", hira: "とうきょう", hepburn: "toukyou" }, { orig: "に", hira: "に", hepburn: "ni" },
+        { orig: "Hello", hira: "", hepburn: "" }])), [
+        ["ruby", "東京", "とうきょう", "toukyou"],
+        ["span", "に", null, "ni"],
+        ["span", "Hello", null, null],
+    ]);
+    // Hiragana only: the core leaves hepburn out; kana needs no reading over it.
+    assert.deepEqual(readings(row([{ orig: "東京", hira: "とうきょう" }, { orig: "に", hira: "に" }])),
+        [["ruby", "東京", "とうきょう", null], ["span", "に", null, null]]);
+    // Romaji only: the core leaves hira out; the romaji goes over the words.
+    assert.deepEqual(readings(row([{ orig: "東京", hepburn: "toukyou" }])), [["ruby", "東京", "toukyou", null]]);
+    // No readings: the words as they are.
+    const plain = row([]);
+    assert.deepEqual(readings(plain), []);
+    assert.equal(findIn(plain, node => node.type === "p" && node.props.className === "message_main").props.children, "東京に");
+});
+
+test("a translated row shows the original small above each translation, each with its own readings", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const tree = drawn(runtime.render(MessageContainer.type, rowProps({ id: "heard", category: "received", status: "ok", created_at: "12:00",
+        messages: { original: { message: "Hello", transliteration: [] }, translations: [
+            { message: "こんにちは", transliteration: [{ orig: "こんにちは", hira: "こんにちは", hepburn: "konnichiha" }] },
+            { message: "안녕하세요", transliteration: [] },
+        ] } })));
+    assert.equal(findIn(tree, node => node.props?.className === "message_second").props.children, "Hello");
+    const translations = nodesIn(tree).filter(node => node.type === "p" && node.props.className === "message_main");
+    assert.equal(translations.length, 2);
+    assert.deepEqual(readings(translations[0]), [["span", "こんにちは", null, "konnichiha"]]);
+    assert.equal(translations[1].props.children, "안녕하세요");
+});
+
+test("the user's own row offers resend and edit on hover; after a resend it stays hidden until the pointer comes back", async () => {
+    const runtime = hooks(), store = { is_vr_panel: false }, sent: unknown[] = [], edited: unknown[] = [];
+    const { MessageContainer } = await load(runtime, store);
+    const row = rowProps({ id: "typed", category: "sent", status: "ok", created_at: "12:00", showResendButton: true,
+        messages: { original: { message: "Hello", transliteration: [] }, translations: [] },
+        sendMessage: (message: string) => { sent.push(message); }, updateMessageInputValue: (message: string) => { edited.push(message); } });
+    const menu = (tree: TreeNode) => findIn(tree, node => node.type === "sub-menu").props;
+    let tree = runtime.render(MessageContainer.type, row);
+    assert.equal(menu(tree).is_shown, false, "drawn, for the keyboard, but not shown");
+    tree.props.onMouseEnter();
+    tree = runtime.render(MessageContainer.type, row);
+    assert.equal(menu(tree).is_shown, true);
+    menu(tree).resendFunction();
+    menu(tree).editFunction();
+    assert.deepEqual([sent, edited], [["Hello"], ["Hello"]], "the same words go out again, or back into the composer");
+    // A completed hold hides the buttons; they stay hidden while the pointer is still on the row.
+    menu(tree).setIsHovered(false);
+    tree = runtime.render(MessageContainer.type, row);
+    assert.equal(menu(tree).is_shown, false);
+    tree.props.onMouseEnter();
+    tree = runtime.render(MessageContainer.type, row);
+    assert.equal(menu(tree).is_shown, false);
+    tree.props.onMouseLeave();
+    tree = runtime.render(MessageContainer.type, row);
+    tree.props.onMouseEnter();
+    assert.equal(menu(runtime.render(MessageContainer.type, row)).is_shown, true, "back on the row, they show again");
+    // Not on the VR panel (a laser could resend by mistake), nor without the actions, nor on a heard row.
+    store.is_vr_panel = true;
+    assert.equal(find(runtime.render(MessageContainer.type, row), node => node.type === "sub-menu"), null);
+    store.is_vr_panel = false;
+    assert.equal(find(runtime.render(MessageContainer.type, rowProps({ ...row, showResendButton: false })), node => node.type === "sub-menu"), null);
+    assert.equal(find(runtime.render(MessageContainer.type, rowProps({ ...row, category: "received" })), node => node.type === "sub-menu"), null);
+});
+
+test("closing the naming form gives the focus back to the speakers' button", async () => {
+    const runtime = hooks();
+    const { MessageContainer, speakerNames } = await load(runtime, { is_vr_panel: false }, japanese);
+    const focused: string[] = [];
+    const row = rowProps(heard({ nameSpeakers() {} }));
+    const render = () => runtime.render(MessageContainer.type, row, tree => {
+        const who = find(tree, node => node.type === "button");
+        if (who) setRef(who, { focus: () => { focused.push("who"); } });
+    });
+    findIn(render(), node => node.type === "button").props.onClick();
+    const editor = findIn(render(), node => node.type === speakerNames.SpeakerNamesEditor);
+    editor.props.onClose();
+    const tree = render();
+    assert.equal(find(tree, node => node.type === speakerNames.SpeakerNamesEditor), null);
+    assert.equal(findIn(tree, node => node.type === "button").props["aria-expanded"], false);
+    assert.deepEqual(focused, ["who"]);
+});
+
+test("a system row, a chat read from the screen and a translated row each say what they are and draw their words their own way", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const original = { original: { message: "こんにちは", transliteration: [] }, translations: [] };
+    const translated = { ...original, translations: [{ message: "Hello", transliteration: [] }] };
+    const draw = (props: object): TreeNode => runtime.render(MessageContainer.type, rowProps({ id: "row", status: "ok", created_at: "12:00",
+        messages: original, ...props }));
+    const label = (tree: TreeNode) => findIn(tree, node => typeof node.props?.children === "string" && node.props.children.startsWith("main_page.message_log."));
+    const body = (tree: TreeNode): TreeNode => findIn(tree, node => typeof node.props?.className === "string" && node.props.className.startsWith("message_box")).props.children;
+
+    // A message from the app itself: its words as they are, in the system row's look.
+    const system = draw({ category: "system", messages: translated });
+    assert.equal(system.props.className, "container system_message");
+    assert.equal(label(system).props.children, "main_page.message_log.system");
+    assert.deepEqual([body(system).type, body(system).props], ["p", { className: "message_main_system", children: "こんにちは" }]);
+    // A chat read from the screen (OCR) says where it came from, in a label of its own look.
+    const ocr = draw({ category: "received", source: "ocr" });
+    assert.equal(ocr.props.className, "container received_message");
+    assert.deepEqual([label(ocr).props.children, /ocr_category/.test(label(ocr).props.className)], ["main_page.message_log.received_ocr", true]);
+    assert.deepEqual([componentName(body(ocr)), body(ocr).props.messages], ["OriginalMessage", original]);
+    const heardRow = draw({ category: "received" });
+    assert.deepEqual([label(heardRow).props.children, /ocr_category/.test(label(heardRow).props.className)], ["main_page.message_log.received", false]);
+    // A row with a translation shows the original as the second line and the translations under it.
+    const withTranslation = draw({ category: "received", messages: translated });
+    assert.deepEqual([componentName(body(withTranslation)), body(withTranslation).props.messages], ["WithTranslatedMessages", translated]);
 });
 
 // #1515: "Sent" only means that a message left. One that left while no VRChat with OSC on was found

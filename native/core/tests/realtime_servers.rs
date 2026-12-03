@@ -279,6 +279,122 @@ fn the_end_of_the_run_does_not_wait_for_a_switch_that_waits_for_its_server() {
     run.ui.stop();
 }
 
+// #1393: while a switch waits for the server it started, the source's state says how far the
+// start has come (`server_stage`), and the other source's says nothing. The source's stop, which
+// does not wait behind the switch's start as its OFF does, ends the wait as a stale start and
+// leaves no stage behind; the next ON waits again, and once the server is ready the stage gives
+// way to the session's own state.
+#[test]
+fn a_switch_that_waits_for_its_server_says_how_far_it_has_come() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    let stages = || {
+        let state = run.ui.ok("/get/data/realtime_asr_state", None);
+        (state["mic"]["server_stage"].clone(), state["speaker"]["server_stage"].clone())
+    };
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("Mic input's wait says the model loads", || stages() == (json!("loading"), Value::Null));
+    run.ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "mic" })));
+    let answer = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_stale_start", "{answer}");
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    common::net::eventually("the cancelled start's server stops", || run.state()["asr"]["state"] == "stopped");
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("the next ON waits again", || stages() == (json!("loading"), Value::Null));
+    std::fs::write(run.models.path().join("asr_gate.gguf.go"), b"").unwrap();
+    run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    run.ui.stop();
+}
+
+// #1393: a start refused while its switch waited for its server (here the server fails to load its
+// model) leaves no stage behind: the switch says its refusal, not a wait.
+#[test]
+fn a_refused_start_leaves_no_stage_behind() {
+    let run = Run::start("asr_oom", "");
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_out_of_memory", "{answer}");
+    let state = run.ui.ok("/get/data/realtime_asr_state", None);
+    assert_eq!((state["mic"]["server_stage"].clone(), state["speaker"]["server_stage"].clone()), (Value::Null, Value::Null), "{state}");
+    run.ui.stop();
+}
+
+/// Points Mic input's model at `path` and saves the settings, as the Settings page does.
+fn use_mic_model(run: &Run, path: &str) {
+    let mut settings = run.ui.ok("/get/data/speech_server_settings", None);
+    settings.as_object_mut().unwrap().remove("profile_order");
+    settings["profiles"]["asr"]["model"] = json!(path);
+    run.ui.ok("/set/data/speech_server_settings", Some(settings));
+}
+
+/// The file of the catalog's first recognition model where a download publishes it, written with
+/// `content`, and that model's id.
+fn published_recognizer(run: &Run, content: &[u8]) -> (String, String) {
+    let catalog = run.ui.ok("/get/data/model_download_catalog", None);
+    let row = catalog["models"].as_array().unwrap().iter().find(|row| row["target"] == "asr").unwrap().clone();
+    let folder = Path::new(row["destination"].as_str().unwrap()).to_path_buf();
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(row["artifacts"][0]["filename"].as_str().unwrap());
+    std::fs::write(&path, content).unwrap();
+    (row["id"].as_str().unwrap().to_owned(), path.to_str().unwrap().to_owned())
+}
+
+fn unreadable(run: &Run) -> Value {
+    run.ui.ok("/get/data/model_download_state", None)["unreadable"].clone()
+}
+
+// #517: a model file speech.cpp cannot read refuses the switch with its own reason, not the general
+// one, and when the catalog published that file, its download is marked to be got again. Nothing is
+// downloaded or removed: the download asks for the consent first. (The stand-in reads a file that
+// begins with "GGUF DAMAGED" as speech.cpp reads one cut short.)
+#[test]
+fn a_model_file_the_server_cannot_read_is_named_and_its_download_marked() {
+    let run = Run::start("asr_mic", "");
+    // A model of one's own: the reason, and nothing to mark.
+    let own = run.models.path().join("asr_own.gguf");
+    std::fs::write(&own, b"GGUF DAMAGED").unwrap();
+    use_mic_model(&run, own.to_str().unwrap());
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_unreadable", "{answer}");
+    assert_eq!(unreadable(&run), json!([]));
+
+    // The catalog's file: marked by the time the switch is refused.
+    let (id, path) = published_recognizer(&run, b"GGUF DAMAGED");
+    use_mic_model(&run, &path);
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_unreadable", "{answer}");
+    assert_eq!(unreadable(&run), json!([id]));
+    assert_eq!(std::fs::read(&path).unwrap(), b"GGUF DAMAGED", "the file stays as it is");
+    run.ui.stop();
+}
+
+// #517: a catalog file that does not begin as GGUF (damaged at its start) is refused before any
+// server starts, as before, and its download is marked too.
+#[test]
+fn a_downloaded_file_that_is_not_gguf_is_refused_and_its_download_marked() {
+    let run = Run::start("asr_mic", "");
+    let (id, path) = published_recognizer(&run, b"\0\0\0\0 not a model");
+    use_mic_model(&run, &path);
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_invalid", "{answer}");
+    assert_eq!(unreadable(&run), json!([id]));
+    run.ui.stop();
+}
+
+// #517: a server that ends because it cannot read its model marks the download whoever started it,
+// here Settings' Start, with no switch waiting for it.
+#[test]
+fn a_server_started_from_settings_marks_the_download_it_cannot_read() {
+    let run = Run::start("asr_mic", "");
+    let (id, path) = published_recognizer(&run, b"GGUF DAMAGED");
+    use_mic_model(&run, &path);
+    let generation = run.state()["asr"]["generation"].clone();
+    run.ui.ok("/run/start_speech_server", Some(json!({ "profile": "asr", "generation": generation })));
+    common::net::eventually("the download is marked", || unreadable(&run) == json!([id]));
+    assert_eq!(run.state()["asr"]["error_code"], "speech_server_model_unreadable");
+    run.ui.stop();
+}
+
 /// A local Talk AI service that says it is ready and then listens until the run ends.
 fn talk_service() -> String {
     use tungstenite::Message;

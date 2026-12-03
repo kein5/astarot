@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { VoiceSettings as VoiceSettingsValue } from "../../../../../../logics/voice/useVoice";
-import * as voiceErrorTextModule from "../../../../../../logics/voice/voiceErrorText.ts";
 import { find, findIn, hooks, kitStandIns, loadModule } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 
@@ -37,11 +36,10 @@ async function setup(initial: VoiceSettingsValue = {}) {
             useSettingsDraft: () => ({ draft, setDraft, saving: false, dirty: false, submit: () => {}, navigationDialog: null }),
         },
         "../tts/GenerationOptions": { GenerationOptions: "generation-options", validGenerationOptions: () => true, currentModelOptions: () => null },
-        "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true },
+        "../tts/InAppVoicevox": { InAppVoicevoxSetup: "in-app-voicevox-setup", VOICEVOX_CORE: "voicevox_core", useInAppVoicevoxOffered: () => true }, "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true },
         "../device/VoiceRouteSettings": { VoiceRouteSummary: "route" },
         "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" },
         "./StopVoiceButton": { StopVoiceButton: "stop-voice" },
-        "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorTextModule,
         "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
         "./StatusLine": { StatusLine: "status" },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },

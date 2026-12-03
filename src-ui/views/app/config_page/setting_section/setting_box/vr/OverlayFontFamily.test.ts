@@ -4,20 +4,22 @@ import { hooks, loadModule } from "../../../../../../logics/test/hookHarness.ts"
 import { missingLanguagesText } from "../../../../../../logics/common/fontLanguages.ts";
 
 interface Options {
+    // false: the settings and the font list have not been read yet.
+    loaded?: boolean;
     selected?: string;
     missing?: string[];
     open?: boolean;
     fonts?: Record<string, string>;
 }
 
-async function render({ selected = "", missing = [], open = true, fonts = { "Noto Sans": "Noto Sans" } }: Options = {}) {
+async function render({ loaded = true, selected = "", missing = [], open = true, fonts = { "Noto Sans": "Noto Sans" } }: Options = {}) {
     const runtime = hooks(), asked: boolean[] = [], chosen: unknown[] = [];
     const { OverlayFontFamily } = await loadModule<typeof import("./OverlayFontFamily.tsx")>(new URL("./OverlayFontFamily.tsx", import.meta.url), runtime, {
-        "@store": { useStore_SelectableFontFamilyList: () => ({ currentSelectableFontFamilyList: { data: fonts } }) },
+        "@store": { useStore_SelectableFontFamilyList: () => ({ currentSelectableFontFamilyList: { data: loaded ? fonts : undefined } }) },
         "@logics_configs": { useVr: () => ({
-            currentOverlayFontFamily: { data: selected, state: "ok" },
+            currentOverlayFontFamily: { data: loaded ? selected : undefined, state: loaded ? "ok" : "pending" },
             setOverlayFontFamily: (value: unknown) => chosen.push(value),
-            currentOverlayFontMissingLanguages: { data: missing },
+            currentOverlayFontMissingLanguages: { data: loaded ? missing : undefined },
             getOverlayFontMissingLanguages: () => asked.push(true),
         }) },
         "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: open } }) },
@@ -54,4 +56,11 @@ test("a warning says when no font here can show a language, asked for when the s
 
     const closed = await render({ open: false });
     assert.equal(closed.asked.length, 0);
+});
+
+test("before the settings and the fonts are read, the list holds the automatic choice alone and warns of nothing", async () => {
+    const early = await render({ loaded: false });
+    assert.deepEqual(early.props.list, { "": "config_page.vr.overlay_font_family.auto" });
+    assert.deepEqual([early.props.selected_id, early.props.state], ["", "pending"]);
+    assert.deepEqual(early.props.add_warnings, []);
 });

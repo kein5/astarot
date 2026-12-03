@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
 import { useTalkAi, useSaveButtonLogic } from "@logics_configs";
-import type { WriteOptions } from "@useStdoutToPython";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import { useTalkAiProxy } from "../../../../../../logics/talk_ai/useTalkAiProxy.ts";
 import { errorKeys, isActive } from "../../../../../../logics/talk_ai/talkAi.ts";
 import {
-    MISSING_PAGES, READOUT_TONES, canResume, canStopAnswer, choicesOf, clockTime, namesFromText, namesText, proxyReadout, readOptions, transcriptText,
+    MISSING_PAGES, PROXY_REFUSALS, READOUT_TONES, canResume, canStopAnswer, choicesOf, clockTime, localUrlProblem, modelProblem, namesFromText,
+    namesProblem, namesText, noteProblem, proxyReadout, readOptions, transcriptText, typingBubbles,
 } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
+import { useSomeoneSpeaking } from "../../../../../../logics/talk_ai/useSomeoneSpeaking.ts";
 import type { ProxyEntry, ProxyOptions, ProxyReadout } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
 import { SectionLabelComponent } from "../_components";
 import { Lead } from "../_components/lead/Lead";
@@ -19,7 +21,7 @@ import { SetupSection } from "../_components/setup_section/SetupSection";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { EntryWithSaveButtonContainer } from "../_templates/Templates";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Select, SelectOption, Switch } from "../../../../../kit/index.ts";
+import { Badge, Button, Select, SelectOption, Switch } from "astarot-segal";
 import { TalkAiProxyDialog } from "./TalkAiProxyDialog";
 import * as styles from "./TalkAi.css.ts";
 
@@ -65,18 +67,22 @@ export const TalkAiProxy = () => {
                     <p className={styles.status} data-proxy-state={state}>{readoutWords(t, state, talk.status.error)}</p>
                 </EnvReadout>
                 {open && <p className={styles.note}>{t("talk_ai.proxy.locked")}</p>}
-                {otherOpen && <p className={styles.note}>{t("talk_ai.proxy.other_open")}</p>}
+                {/* Start and End stay where they are, as the conversation's do: the outline End is
+                    the pair of the filled Start and waits while no session is open (DESIGN.md
+                    "Button looks", #912). */}
                 <div className={`${catalogStyles.actions} ${catalogStyles.control_column}`}>
-                    {open
-                        ? <Button tone="quiet" disabled={view.pending === "stop"} onClick={() => void stop()}>{t("talk_ai.proxy.stop")}</Button>
-                        : <Button tone="primary" disabled={!canStart} onClick={() => setConsenting(true)}>{t("talk_ai.proxy.start")}</Button>}
+                    <Button tone="primary" disabled={!canStart} onClick={() => setConsenting(true)}>{t("talk_ai.proxy.start")}</Button>
+                    <Button tone="quiet" disabled={!open || view.pending === "stop"} onClick={() => void stop()}>{t("talk_ai.proxy.stop")}</Button>
                     {open && canStopAnswer(state) && <Button onClick={() => void stopAnswer()}>{t("talk_ai.proxy.stop_answer")}</Button>}
                     {open && canResume(state) && <Button onClick={() => void resume()}>{t("talk_ai.proxy.resume")}</Button>}
                 </div>
-                {/* What a disabled Start waits for, each reason with the page it is set on. */}
-                {!open && missing.length > 0 && <div className={catalogStyles.control_column} data-proxy-missing>
-                    <p className={styles.reason}>{t("talk_ai.proxy.needs")}</p>
-                    <ul className={styles.missing}>
+                {/* What else keeps Start waiting, under it in the control column (#1096). */}
+                {otherOpen && <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t("talk_ai.proxy.other_open")}</p>}
+                {/* What a disabled Start waits for, under it in the control column, each reason with
+                    the page it is set on under its words. */}
+                {!open && missing.length > 0 && <div data-proxy-missing>
+                    <p className={`${styles.reason} ${catalogStyles.control_column}`}>{t("talk_ai.proxy.needs")}</p>
+                    <ul className={`${styles.missing} ${catalogStyles.control_column}`}>
                         {missing.map(code => <li key={code} className={styles.missingItem}>
                             <span>{t([`talk_ai.proxy.missing.${code}`, `talk_ai.errors.${code}`, "talk_ai.errors.other"], { code })}</span>
                             {MISSING_PAGES[code] === "tts" && <PageLinkButton tab="tts" />}
@@ -89,7 +95,7 @@ export const TalkAiProxy = () => {
             </div>
             <Engine locked={open} />
             <Limits locked={open} />
-            <Transcript />
+            <Transcript state={state} />
             {consenting && readiness && <TalkAiProxyDialog readiness={readiness} onClose={() => setConsenting(false)} />}
         </section>
     );
@@ -100,26 +106,25 @@ const readoutWords = (t: TFunction, state: ProxyReadout, error: string | null): 
     ? t("talk_ai.proxy.state.failed", { reason: t(errorKeys(error ?? "other"), { code: error ?? "-" }) })
     : t(`talk_ai.proxy.state.${state}`);
 
-// The call names and the user's note, which change with the user's situation.
+// The call names and the user's note, which change with the user's situation. A value the field's
+// check refuses is not sent; what is wrong is said under the field, as a refusal by the core is.
 const Situation = ({ locked }: { locked: boolean }) => {
     const { t } = useI18n();
     const { currentTalkAiProxyNames, setTalkAiProxyNames, currentTalkAiProxyInstructions, setTalkAiProxyInstructions } = useTalkAi();
-    const [more, setMore] = useState(false);
-    // The names as typed, saved as a list of at most five.
-    const saveNames = (value: unknown, write: WriteOptions) => {
-        const parsed = namesFromText(typeof value === "string" ? value : "");
-        setMore(parsed.more);
-        return setTalkAiProxyNames(parsed.names, write);
-    };
+    // The names as typed, saved as a list.
     const names = useSaveButtonLogic({
         variable: namesText(currentTalkAiProxyNames.data),
         state: currentTalkAiProxyNames.state,
-        setFunction: (value: unknown, write: WriteOptions) => saveNames(value, write),
+        setFunction: (value: unknown, write: WriteOptions) => setTalkAiProxyNames(namesFromText(typeof value === "string" ? value : ""), write),
+        validate: value => { const key = namesProblem(value); return key ? t(key, { count: namesFromText(value).length }) : null; },
+        refusals: PROXY_REFUSALS.names,
     });
     const note = useSaveButtonLogic({
         variable: currentTalkAiProxyInstructions.data,
         state: currentTalkAiProxyInstructions.state,
         setFunction: (value: unknown, write: WriteOptions) => setTalkAiProxyInstructions(value, write),
+        validate: value => { const key = noteProblem(value); return key ? t(key, { count: [...value].length }) : null; },
+        refusals: PROXY_REFUSALS.instructions,
     });
     return <>
         <EntryWithSaveButtonContainer setting_id="talk_ai.proxy.names" label={t("talk_ai.proxy.names.label")} desc={t("talk_ai.proxy.names.desc")}
@@ -127,7 +132,6 @@ const Situation = ({ locked }: { locked: boolean }) => {
             state={locked ? "pending" : currentTalkAiProxyNames.state}
             onChangeFunction={names.onChangeFunction} saveFunction={names.saveFunction} leaveFunction={names.leaveFunction}
             onRevert={names.revert} error={names.error} />
-        {more && <p className={styles.note}>{t("talk_ai.proxy.names.more")}</p>}
         <EntryWithSaveButtonContainer setting_id="talk_ai.proxy.instructions" label={t("talk_ai.proxy.instructions.label")}
             desc={t("talk_ai.proxy.instructions.desc")}
             variable={typeof note.variable === "string" ? note.variable : ""} state={locked ? "pending" : currentTalkAiProxyInstructions.state}
@@ -146,11 +150,15 @@ const Engine = ({ locked }: { locked: boolean }) => {
         variable: currentTalkAiProxyModel.data,
         state: currentTalkAiProxyModel.state,
         setFunction: (value: unknown, write: WriteOptions) => setTalkAiProxyModel(value, write),
+        validate: value => { const key = modelProblem(value); return key ? t(key) : null; },
+        refusals: PROXY_REFUSALS.model,
     });
     const url = useSaveButtonLogic({
         variable: currentTalkAiProxyLocalUrl.data,
         state: currentTalkAiProxyLocalUrl.state,
         setFunction: (value: unknown, write: WriteOptions) => setTalkAiProxyLocalUrl(value, write),
+        validate: value => { const key = localUrlProblem(value); return key ? t(key) : null; },
+        refusals: PROXY_REFUSALS.local_url,
     });
     const named = typeof currentTalkAiProxyModel.data === "string" && currentTalkAiProxyModel.data !== "";
     const status = t("talk_ai.proxy.engine.status", {
@@ -189,34 +197,39 @@ const choiceWords = (t: TFunction, name: NumberOption, value: number): string =>
     return t("talk_ai.proxy.count_value", { count: value });
 };
 
-// The limits (★5 (a), ★10 (a)) and the options (★1 (a), ★4 (a)): the quiet greeting, the chatbox
-// and the avatar's badge (#1566). Set once to taste: folded, with the values in use on the fold's line.
+// The limits (★5 (a), ★10 (a)) and the two options (★1 (a), ★4 (a)), set once to taste: folded,
+// with the values in use on the fold's line. Each row is found by the settings search by its label
+// (catalog/settings.ts), which opens the fold on its way. A choice or a switch saves at once, and a
+// switch shows on only once the core has taken it.
 const Limits = ({ locked }: { locked: boolean }) => {
     const { t } = useI18n();
     const { currentTalkAiProxyOptions, setTalkAiProxyOptions } = useTalkAi();
     const options = readOptions(currentTalkAiProxyOptions.data);
     const busy = locked || currentTalkAiProxyOptions.state === "pending";
     const change = (field: Partial<ProxyOptions>) => void setTalkAiProxyOptions(field);
-    const numberRow = (name: NumberOption) => <FormRow key={name} label={t(`talk_ai.proxy.${name === "auto_stop_minutes" ? "auto_stop" : name}.label`)}
-        description={t(`talk_ai.proxy.${name === "auto_stop_minutes" ? "auto_stop" : name}.desc`)}>
+    const choice = (name: NumberOption) =>
         <Select value={String(options[name])} disabled={busy} onChange={event => change({ [name]: Number(event.target.value) })}>
             {choicesOf(name, options[name]).map(value => <SelectOption key={value} value={String(value)}>{choiceWords(t, name, value)}</SelectOption>)}
-        </Select>
-    </FormRow>;
-    const switchRow = (name: "quiet_greeting" | "chatbox" | "avatar_parameter") => <FormRow key={name} label={t(`talk_ai.proxy.${name}.label`)} description={t(`talk_ai.proxy.${name}.desc`)}>
-        <Switch checked={options[name]} disabled={busy} aria-label={t(`talk_ai.proxy.${name}.label`)} onCheckedChange={on => change({ [name]: on })} />
-    </FormRow>;
+        </Select>;
+    const toggle = (name: "quiet_greeting" | "chatbox", label: string) =>
+        <Switch checked={options[name]} disabled={busy} aria-label={label} onCheckedChange={on => change({ [name]: on })} />;
     const summary = t("talk_ai.proxy.summary", {
         resume: options.resume_seconds,
         per_minute: options.per_minute,
         auto_stop: choiceWords(t, "auto_stop_minutes", options.auto_stop_minutes),
     });
-    return <div data-setting-id="talk_ai_proxy_limits">
-        <AdvancedSection status={summary}>
-            {(["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop_minutes"] as const).map(numberRow)}
-            {(["quiet_greeting", "chatbox", "avatar_parameter"] as const).map(switchRow)}
-        </AdvancedSection>
-    </div>;
+    return <AdvancedSection status={summary}>
+        <FormRow label={t("talk_ai.proxy.resume_seconds.label")} description={t("talk_ai.proxy.resume_seconds.desc")}>{choice("resume_seconds")}</FormRow>
+        <FormRow label={t("talk_ai.proxy.per_minute.label")} description={t("talk_ai.proxy.per_minute.desc")}>{choice("per_minute")}</FormRow>
+        <FormRow label={t("talk_ai.proxy.per_ten_minutes.label")} description={t("talk_ai.proxy.per_ten_minutes.desc")}>{choice("per_ten_minutes")}</FormRow>
+        <FormRow label={t("talk_ai.proxy.auto_stop.label")} description={t("talk_ai.proxy.auto_stop.desc")}>{choice("auto_stop_minutes")}</FormRow>
+        <FormRow label={t("talk_ai.proxy.quiet_greeting.label")} description={t("talk_ai.proxy.quiet_greeting.desc")}>
+            {toggle("quiet_greeting", t("talk_ai.proxy.quiet_greeting.label"))}
+        </FormRow>
+        <FormRow label={t("talk_ai.proxy.chatbox.label")} description={t("talk_ai.proxy.chatbox.desc")}>
+            {toggle("chatbox", t("talk_ai.proxy.chatbox.label"))}
+        </FormRow>
+    </AdvancedSection>;
 };
 
 // Who said a line, in the transcript's words.
@@ -225,22 +238,38 @@ const whoSaid = (t: TFunction, entry: ProxyEntry): string => entry.role === "pro
     : entry.speaker ? t("talk_ai.proxy.transcript.heard_speaker", { speaker: entry.speaker }) : t("talk_ai.proxy.transcript.heard");
 
 // What the proxy heard and answered in this session (★7 (a)): in the core's memory only, folded at
-// the end, with Copy and Clear.
-const Transcript = () => {
+// the end, with Copy and Clear. A conversation of bubbles (decided on 2026-12-03): what was heard
+// on the left, the proxy's answers, spoken in the user's voice, on the right as the main log puts
+// what the user sends. Bubbles of three dots end it while someone around speaks and while the
+// proxy decides its answer; they say what is under way, never the words.
+const Transcript = ({ state }: { state: ProxyReadout }) => {
     const { t, i18n } = useI18n();
     const { view, clearTranscript } = useTalkAiProxy();
     const { entries, silent } = view.transcript;
+    const typing = typingBubbles(state, useSomeoneSpeaking());
     const copy = () => { void navigator.clipboard?.writeText(transcriptText(view.transcript, entry => whoSaid(t, entry), i18n?.language)).catch(() => {}); };
     return <div data-setting-id="talk_ai_proxy_transcript">
         <SetupSection title={t("talk_ai.proxy.transcript.title")} desc={t("talk_ai.proxy.transcript.desc")}
             status={t("talk_ai.proxy.transcript.status", { count: entries.length, silent })}>
-            {entries.length === 0
+            {entries.length === 0 && typing.length === 0
                 ? <p className={styles.note}>{t("talk_ai.proxy.transcript.empty")}</p>
                 : <ol className={styles.transcript}>
-                    {entries.map(entry => <li key={entry.id} className={styles.line} data-role={entry.role}>
-                        <span className={styles.time}>{clockTime(entry.atMs, i18n?.language)}</span>
-                        <span className={styles.who}>{whoSaid(t, entry)}</span>
-                        <span>{entry.text}{entry.outcome && entry.outcome !== "spoken" && ` (${t(`talk_ai.proxy.transcript.outcome.${entry.outcome}`)})`}</span>
+                    {entries.map(entry => <li key={entry.id} className={styles.turn} data-role={entry.role}>
+                        <p className={styles.turnMeta}>
+                            {/* The proxy's own answers carry its badge, so they are told from what was heard at a glance. */}
+                            {entry.role === "proxy"
+                                ? <Badge>{whoSaid(t, entry)}</Badge>
+                                : <span className={styles.who}>{whoSaid(t, entry)}</span>}
+                            <span className={styles.time}>{clockTime(entry.atMs, i18n?.language)}</span>
+                        </p>
+                        <p className={styles.bubble}>{entry.text}</p>
+                        {entry.outcome && entry.outcome !== "spoken" &&
+                            <p className={styles.outcome}>{t(`talk_ai.proxy.transcript.outcome.${entry.outcome}`)}</p>}
+                    </li>)}
+                    {typing.map(side => <li key={`typing-${side}`} className={styles.turn} data-role={side} data-typing>
+                        <span className={`${styles.bubble} ${styles.typing}`} role="img" aria-label={t(`talk_ai.proxy.transcript.typing.${side}`)}>
+                            <span className={styles.dot} /><span className={styles.dot} /><span className={styles.dot} />
+                        </span>
                     </li>)}
                 </ol>}
             {silent > 0 && <p className={styles.note}>{t("talk_ai.proxy.transcript.silent", { count: silent })}</p>}

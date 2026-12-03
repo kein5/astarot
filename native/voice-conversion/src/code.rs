@@ -107,7 +107,6 @@ codes! {
 
     // The pipe's contract ("VVC1", `protocol`) and the worker's end of it.
     VcSessionInvalid = "vc_session_invalid" => Pipe;
-    VcEngineInvalid = "vc_engine_invalid" => Pipe;
     VcReadyInvalid = "vc_ready_invalid" => Pipe;
     VcInputInvalid = "vc_input_invalid" => Pipe;
     VcOutputInvalid = "vc_output_invalid" => Pipe;

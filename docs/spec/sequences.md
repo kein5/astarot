@@ -10,7 +10,7 @@ The exchanges in typical scenes. This is not every scene: the ones chosen show s
 sequenceDiagram
   autonumber
   participant UI as UI (main)
-  participant S as Sidecar
+  participant S as Core
   participant Net as Network
   UI->>S: backend_start (from 0.5.0 the core inside the app, up to 0.4 bin/vrct-vox-sidecar)
   Note over S: The receiver and 3 workers start first.<br/>Requests with status False are held back with 423
@@ -33,7 +33,7 @@ sequenceDiagram
   end
 ```
 
-- When the sidecar writes a line other than a warning to stderr, the UI shows a persistent notification.
+- When the core writes a line other than a warning to stderr, the UI shows a persistent notification.
 - `/run/enable_ai_models` is false only when the translation engine of the selected tab is CTranslate2 and its built-in model is missing. The UI shows no notification in that case. While the conversation is empty, the conversation area shows what is missing, together with a way to set it up ([Initialization, offline use and missing capabilities](cross-cutting.md#初期化中オフライン能力の不足)).
 - For the branches on a failed spawn and on failed initialization items, and for how remounts and manual retries are handled, see [Startup and initialization](ipc-protocol.md#起動と初期化).
 
@@ -44,7 +44,7 @@ sequenceDiagram
   autonumber
   participant P as Settings screen
   participant UI as UI (logic)
-  participant S as Sidecar
+  participant S as Core
   participant F as config.json
   P->>UI: Change a value (a switch, or a field on Enter or when focus leaves it)
   UI->>UI: Set the value to pending
@@ -66,7 +66,7 @@ When the languages or the translation engine change, these notifications arrive 
 ```mermaid
 sequenceDiagram
   participant UI
-  participant S as Sidecar
+  participant S as Core
   UI->>S: /set/data/selected_target_languages
   opt A language the engine does not support
     S-->>UI: /run/selected_your_languages, /run/selected_target_languages
@@ -86,7 +86,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant UI as UI
-  participant S as Sidecar
+  participant S as Core
   participant T as Translation engine
   participant V as VRChat (OSC)
   participant W as WebSocket, OBS
@@ -129,7 +129,7 @@ For the row's state when sending fails, see [the data format of conversation mes
 sequenceDiagram
   autonumber
   participant UI
-  participant S as Sidecar
+  participant S as Core
   participant Mic as Microphone
   participant E as Speech recognition engine
   participant V as VRChat (OSC)
@@ -166,7 +166,7 @@ sequenceDiagram
   autonumber
   participant UI
   participant R as Receiver thread
-  participant S as Sidecar (worker)
+  participant S as Core (worker)
   participant Srv as Speech server
   participant Out as Output device
   UI->>S: /run/enable_tts {generation}
@@ -199,7 +199,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant P as Settings screen
-  participant S as Sidecar
+  participant S as Core
   participant C as Cloud service
   P->>S: /set/data/groq_whisper_auth_key (Enter, or focus leaving the key field)
   S->>C: Get the model list (Deepgram checks with /v1/auth/token)
@@ -233,7 +233,7 @@ Starting and stopping classic transcription and the volume meter, Auto selection
 sequenceDiagram
   autonumber
   participant UI as UI（main）
-  participant S as サイドカー
+  participant S as 中核
   participant Net as ネットワーク
   UI->>S: backend_start（0.5.0 からアプリの中の中核。0.4 までは bin/vrct-vox-sidecar）
   Note over S: 受信とワーカー3本が先に動く。<br/>status False の要求は423で待たせる
@@ -256,7 +256,7 @@ sequenceDiagram
   end
 ```
 
-- サイドカーのstderrに警告以外の行が出たら、UIは消えない通知を出す。
+- 中核のstderrに警告以外の行が出たら、UIは消えない通知を出す。
 - `/run/enable_ai_models`が偽になるのは、選択中のタブの翻訳エンジンがCTranslate2で、その内蔵モデルがないときだけである。UIはこのとき通知を出さない。足りないものは、会話が空のあいだ、用意する入口と一緒に会話欄へ表示する（[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)）。
 - spawn失敗と初期化項目の失敗の分岐、再マウントと手動再試行の扱いは[起動と初期化](ipc-protocol.md#起動と初期化)を参照する。
 
@@ -267,7 +267,7 @@ sequenceDiagram
   autonumber
   participant P as 設定画面
   participant UI as UI（ロジック）
-  participant S as サイドカー
+  participant S as 中核
   participant F as config.json
   P->>UI: 値を変える（スイッチ、またはEnterか欄を離れたときの文字の欄）
   UI->>UI: 値を pending にする
@@ -289,7 +289,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   participant UI
-  participant S as サイドカー
+  participant S as 中核
   UI->>S: /set/data/selected_target_languages
   opt エンジンが対応しない言語
     S-->>UI: /run/selected_your_languages、/run/selected_target_languages
@@ -309,7 +309,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant UI as UI
-  participant S as サイドカー
+  participant S as 中核
   participant T as 翻訳エンジン
   participant V as VRChat（OSC）
   participant W as WebSocket・OBS
@@ -352,7 +352,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant UI
-  participant S as サイドカー
+  participant S as 中核
   participant Mic as マイク
   participant E as 音声認識エンジン
   participant V as VRChat（OSC）
@@ -389,7 +389,7 @@ sequenceDiagram
   autonumber
   participant UI
   participant R as 受信スレッド
-  participant S as サイドカー（ワーカー）
+  participant S as 中核（ワーカー）
   participant Srv as 音声サーバー
   participant Out as 出力デバイス
   UI->>S: /run/enable_tts {generation}
@@ -422,7 +422,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant P as 設定画面
-  participant S as サイドカー
+  participant S as 中核
   participant C as クラウドのサービス
   P->>S: /set/data/groq_whisper_auth_key（Enterか、キーの欄を離れたとき）
   S->>C: モデル一覧の取得（Deepgram は /v1/auth/token で確認）

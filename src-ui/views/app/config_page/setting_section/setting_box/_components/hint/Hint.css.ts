@@ -1,6 +1,6 @@
 import { globalStyle, keyframes, style } from "@vanilla-extract/css";
 import { vars } from "../../../../../../theme/vars.css.ts";
-import { tooltipContent } from "../../../../../../common_css/mixins.ts";
+import { tooltipContent } from "astarot-segal/styles";
 
 const appear = keyframes({ from: { opacity: 0 }, to: { opacity: 1 } });
 
@@ -33,7 +33,7 @@ export const focus_mark = style({
 // label would cover the field being used: it opens above the label instead.
 const above = { top: "auto", bottom: "calc(100% + .6rem)" } as const;
 
-// The bubble, the app's one tooltip look (tooltipContent, shared with common_components/tooltip):
+// The bubble, the app's one tooltip look (tooltipContent, shared with Segal's Tooltip):
 // anchored to the label line that holds it ([data-hint-host] is positioned), under it. The look
 // makes it as wide as its words up to a reading measure, not as narrow as its host: an option's
 // label is a few characters wide, and its bubble would be a column of single words.

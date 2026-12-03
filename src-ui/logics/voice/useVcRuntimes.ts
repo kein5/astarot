@@ -1,4 +1,5 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { sameSnapshot } from "../common/polledState.ts";
 import type { ObservedSnapshot } from "../common/polledState.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
@@ -25,7 +26,8 @@ export interface VcRuntimeEntry {
 
 // /get/data/vc_runtime_catalog.
 export interface VcRuntimeCatalog {
-    readonly runtimes?: readonly VcRuntimeEntry[];
+    readonly roles: { readonly onnx_cuda: string; readonly onnx_directml: string; readonly translation_llm: string };
+    readonly runtimes: readonly VcRuntimeEntry[];
     readonly [key: string]: unknown;
 }
 
@@ -62,13 +64,17 @@ const updateState = (value: VcRuntimeState | null | undefined) => {
 };
 const acknowledge = (value: VcRuntimeState | null | undefined) => { updateState(value); vcRuntimes.set("pending", false); };
 export const updateError = (value: string | null) => { vcRuntimes.set("error", value); vcRuntimes.set("pending", false); };
+// The setup page says a refusal of any of these requests, the reads too (errors/featureRefusal.ts).
 const send = async (endpoint: string, data?: unknown): Promise<void> => {
     const command = endpoint.startsWith("/run/");
     if (command) {
         if (vcRuntimes.get("pending")) return;
         vcRuntimes.set("error", null); vcRuntimes.set("pending", true);
     }
-    if (!await sendCommand(endpoint, data) && command) updateError("backend_unavailable");
+    const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
+    const refusal = refusalOf(reply);
+    if (refusal) updateError(refusal.code || "vc_runtime_failed");
+    else if (!wasSent(reply) && command) updateError("backend_unavailable");
 };
 const reset = () => vcRuntimes.reset();
 const backendStopped = () => {

@@ -20,9 +20,11 @@ Status: Accepted (2026-11-14). On Windows, checked with the real RVC on this PC.
 Date: 2026-11-14
 Related: [ADR-004](adr-004-audio-integration-boundaries.md), [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-006](adr-006-external-source-health.md)
 
+> **Term note** (2026-12-03): The sentence in "What was asked" that names who asked said "the user". It meant the maintainer, so it now says "the maintainer". The rest of the body was not changed.
+
 ## What was asked
 
-On 2026-11-14 the user asked: "We should make TTS and RVC work with translation in between too."
+On 2026-11-14 the maintainer asked: "We should make TTS and RVC work with translation in between too."
 
 - **TTS**: already possible. For typed text, setting "Chat voice" to "Translated text" speaks the translation. For what is said into the microphone, setting "Realtime microphone speech" to "Speak the confirmed translation" speaks the confirmed translation of the realtime captions.
 - **RVC and Seed-VC**: not possible. Only microphone audio goes into the conversion; TTS audio flows to the output without going through the conversion.
@@ -85,9 +87,11 @@ Status: 採用（2026-11-14）。WindowsではこのPCの実物のRVCで確か�
 Date: 2026-11-14
 Related: [ADR-004](adr-004-audio-integration-boundaries.md)、[ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-006](adr-006-external-source-health.md)
 
+> **呼び名の注記**（2026-12-03）：「求められていること」で依頼した人を書いた文は「利用者」と書いていた。保守担当者のことなので「保守担当者」に直した。ほかの本文は変えていない。
+
 ## 求められていること
 
-利用者は2026-11-14に「TTSとRVCも翻訳を挟めるようにしよう」と依頼した。
+保守担当者は2026-11-14に「TTSとRVCも翻訳を挟めるようにしよう」と依頼した。
 
 - **TTS**: すでにできる。入力した文は「読み上げ」を「翻訳文」にすると訳文を読む。マイクの発言は「Realtimeマイクの発声」を「確定した翻訳を読み上げる」にすると、リアルタイム字幕の確定した訳文を読む。
 - **RVCとSeed-VC**: できない。変換に入るのはマイクの音声だけで、読み上げの音声は変換を通らずに出力へ流れる。

@@ -1,5 +1,6 @@
 import { sameValue } from "../common/polledState.ts";
 import { speakerLabels } from "../common/speakerLabels.ts";
+import { ui_configs } from "../ui_configs.ts";
 
 export type CaptionSource = "mic" | "speaker";
 export type RealtimeCaptionStage = "partial" | "final" | "translated" | "discarded" | "outcome";
@@ -13,6 +14,12 @@ export type RealtimeSession = {
     state?: string;
     // The microphone's open has run 3 s and not returned (#1300).
     capture_waiting?: boolean;
+    // While the source's switch waits for the bundled server it started, how far its start has come
+    // (serverWait.ts, #1393); null otherwise.
+    server_stage?: unknown;
+    // How loud the input is while the session runs: the RMS of the loudest block sent in the last
+    // 500 ms, on the scale of the threshold meter; null otherwise (#1516).
+    level?: number | null;
     [key: string]: unknown;
 };
 export type RealtimeSessions = Partial<Record<CaptionSource, RealtimeSession>>;
@@ -103,6 +110,15 @@ const live = (p: CaptionIdentity, active: RealtimeSessions): boolean | undefined
     return owner?.requested && owner.generation === p.generation && owner.namespace === p.namespace;
 };
 
+// The text of the microphone row an outcome left waiting for the message box (#1622: the user checks
+// each line before it is sent), once the outcome is on the row; null for any other caption.
+export const heldCaptionText = (current: RealtimeCaptionLog, payload: RealtimeCaptionPayload | null | undefined): string | null => {
+    if (payload?.state !== "outcome" || payload.source !== "mic" || payload.reason !== "held") return null;
+    const row = current.rows.find(item => item.id === idFor(payload));
+    const text = row?.realtime?.reason === "held" ? row.messages?.original?.message : null;
+    return typeof text === "string" ? text : null;
+};
+
 export const mergeRealtimeState = (current: RealtimeSessions, incoming: Partial<Record<CaptionSource, RealtimeSession | null>> | null | undefined): RealtimeSessions => {
     let result = current;
     for (const source of sources) {
@@ -191,5 +207,42 @@ export const pruneRealtimeCaptions = (current: RealtimeCaptionLog, activeNamespa
 // repeated the switches under other names, with a stop of its own. The switch keeps the room of the
 // longest of them (CAPTION_SWITCH_STATUSES, #1364).
 export const CAPTION_SWITCH_STATUSES = ["realtime.state_starting", "realtime.switch_failed"] as const;
-export const captionSwitchStatus = (session: RealtimeSession | undefined): typeof CAPTION_SWITCH_STATUSES[number] | null =>
-    session?.state === "starting" ? "realtime.state_starting" : session?.state === "failed" ? "realtime.switch_failed" : null;
+// Mic input also says while its captions listen (#1516), so that a microphone that hears nothing is
+// told from speech that is not recognised. Listening, named for what it does, needs no such words.
+export const MIC_SWITCH_STATUSES = [...CAPTION_SWITCH_STATUSES, "realtime.state_hearing"] as const;
+export const captionSwitchStatus = (session: RealtimeSession | undefined, source: CaptionSource = "speaker"): typeof MIC_SWITCH_STATUSES[number] | null => {
+    if (session?.state === "starting") return "realtime.state_starting";
+    if (session?.state === "failed") return "realtime.switch_failed";
+    return session?.state === "ready" && source === "mic" ? "realtime.state_hearing" : null;
+};
+
+// How full Mic input's small meter is while its captions listen (#1516): the level on the scale of
+// the threshold meter (0 to mic_threshold_max, as the device page draws it), 0 to 1. null while the
+// captions do not run or the core reports no level.
+export const listeningLevel = (session: RealtimeSession | undefined, max: number = ui_configs.mic_threshold_max): number | null =>
+    onMeter(session?.state === "ready" ? session.level : null, max);
+
+const isLevel = (level: unknown): level is number => typeof level === "number" && Number.isFinite(level);
+// A level on the threshold meter's scale, 0 to 1; null for what is not a level.
+const onMeter = (level: unknown, max: number): number | null => isLevel(level) && max > 0 ? Math.min(1, Math.max(0, level / max)) : null;
+
+// What the recorder hears while it recognises in place of realtime captions (#1622: Windows with a
+// cloud engine), as /get/data/recorder_level reports it: each source's loudest audio of the last
+// 500 ms on the threshold meter's scale, null while its recorder does not recognise.
+export type RecorderLevels = Partial<Record<CaptionSource, number | null>>;
+export const recorderLevelsOf = (value: unknown): RecorderLevels => {
+    const levels: RecorderLevels = {};
+    for (const source of ["mic", "speaker"] as const) {
+        const level: unknown = value && typeof value === "object" ? Reflect.get(value, source) : undefined;
+        if (isLevel(level) && level >= 0) levels[source] = level;
+    }
+    return levels;
+};
+
+// Mic input's words and meter, from realtime captions while they run and otherwise from the
+// recorder while it recognises the microphone (#1622): the same words, and the same meter on the
+// same scale, whichever of the two listens.
+export const micInputStatus = (session: RealtimeSession | undefined, recorder: number | null | undefined): typeof MIC_SWITCH_STATUSES[number] | null =>
+    captionSwitchStatus(session, "mic") ?? (isLevel(recorder) ? "realtime.state_hearing" : null);
+export const micInputLevel = (session: RealtimeSession | undefined, recorder: number | null | undefined, max: number = ui_configs.mic_threshold_max): number | null =>
+    micInputStatus(session, recorder) === "realtime.state_hearing" ? listeningLevel(session, max) ?? onMeter(recorder, max) : null;

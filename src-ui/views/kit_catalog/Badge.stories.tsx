@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Badge, type BadgeProps } from "../kit/index.ts";
+import { Badge, type BadgeProps } from "astarot-segal";
 import { Example, T } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

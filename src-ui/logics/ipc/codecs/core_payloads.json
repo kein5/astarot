@@ -2,7 +2,7 @@
   "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",
   "answers": {
     "/get/data/model_download_catalog": {
-      "catalog_version": "2026-11-21.1",
+      "catalog_version": "2026-12-03.2",
       "models": [
         {
           "id": "irodori-v41-f16",
@@ -48,6 +48,7 @@
             "recommended_for": [
               "ja"
             ],
+            "stronger": [],
             "memory_bytes": 2040000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "medium",
@@ -120,6 +121,7 @@
               "ru",
               "zh"
             ],
+            "stronger": [],
             "memory_bytes": 1370000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -349,6 +351,9 @@
               "yue",
               "zh"
             ],
+            "stronger": [
+              "qwen3-asr-1.7b"
+            ],
             "memory_bytes": 1000000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -500,6 +505,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 840000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -651,6 +657,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 750000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -802,6 +809,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 670000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -923,6 +931,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 2340000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "medium",
@@ -1044,6 +1053,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1850000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "medium",
@@ -1165,6 +1175,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1580000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1286,6 +1297,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1320000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1353,6 +1365,9 @@
             "recommended_for": [
               "ja"
             ],
+            "stronger": [
+              "parakeet-tdt_ctc-0.6b-ja"
+            ],
             "memory_bytes": 790000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1418,6 +1433,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1380000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1483,6 +1499,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 640000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1548,6 +1565,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 560000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1613,6 +1631,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 480000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1676,6 +1695,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 770000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1739,6 +1759,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1350000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1802,6 +1823,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 620000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1865,6 +1887,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 530000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -1928,6 +1951,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 460000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2059,6 +2083,7 @@
               "sl",
               "uk"
             ],
+            "stronger": [],
             "memory_bytes": 1370000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2180,6 +2205,7 @@
               "uk"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 780000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2301,6 +2327,7 @@
               "uk"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 630000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2422,6 +2449,7 @@
               "uk"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 540000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2543,6 +2571,7 @@
               "uk"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 470000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2606,6 +2635,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 794568950,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2669,6 +2699,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1385126953,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2732,6 +2763,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 654982513,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2795,6 +2827,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 569083167,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2858,6 +2891,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 493921239,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -2999,6 +3033,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 19756849562,
             "memory_measured_on": "NVIDIA H100 (Vulkan)",
             "tier": "heavy",
@@ -3140,6 +3175,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 66142496358,
             "memory_measured_on": "NVIDIA H100 (Vulkan)",
             "tier": "heavy",
@@ -3281,6 +3317,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 35862976922,
             "memory_measured_on": "NVIDIA H100 (Vulkan)",
             "tier": "heavy",
@@ -3331,6 +3368,7 @@
             "summary": "silero_vad",
             "languages": [],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": null,
             "memory_measured_on": null,
             "tier": null,
@@ -3381,6 +3419,7 @@
             "summary": "nemotron_diarization",
             "languages": [],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": null,
             "memory_measured_on": null,
             "tier": null,
@@ -3435,6 +3474,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1330000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -3497,6 +3537,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 1030000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "light",
@@ -3550,6 +3591,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 2030000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "medium",
@@ -3605,6 +3647,7 @@
               "ja"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 4123168604,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "medium",
@@ -3666,6 +3709,7 @@
               "zh"
             ],
             "recommended_for": [],
+            "stronger": [],
             "memory_bytes": 2440000000,
             "memory_measured_on": "Apple M5 (Metal)",
             "tier": "medium",
@@ -4068,6 +4112,83 @@
           "restrictions": []
         },
         {
+          "id": "m2m100-1-2b-onnx-int8",
+          "target": "translation",
+          "name": "M2M100 1.2B · int8",
+          "provider": "Meta / VRCT-VOX",
+          "repo": "kein5/m2m100_1.2B-onnx-int8",
+          "revision": "2206a31b009dbda3572ec85e44b49ebd6f5b50e1",
+          "license": "MIT",
+          "licenses": [
+            "https://huggingface.co/kein5/m2m100_1.2B-onnx-int8/blob/2206a31b009dbda3572ec85e44b49ebd6f5b50e1/README.md",
+            "https://huggingface.co/kein5/m2m100_1.2B-onnx-int8/blob/2206a31b009dbda3572ec85e44b49ebd6f5b50e1/LICENSE"
+          ],
+          "notice": "translation_m2m100_1_2b",
+          "artifacts": [
+            {
+              "filename": "manifest.json",
+              "size": 9504,
+              "sha256": "413901f6cda0b080d6c7281eae143c603800f0d80f9f5c27e017a93285092a91",
+              "role": "manifest",
+              "remote": []
+            },
+            {
+              "filename": "decoder_model_merged_quantized.onnx",
+              "size": 609467774,
+              "sha256": "9f8abc001800df671e24687d35ba4d630f57a61dfc1e4f2454db80b046c8c4cd",
+              "role": "decoder",
+              "remote": []
+            },
+            {
+              "filename": "encoder_model_quantized.onnx",
+              "size": 506574686,
+              "sha256": "320d82d8ca70c3820d0986f45b654424b8feb16a445524d52da26d90e74b580f",
+              "role": "encoder",
+              "remote": []
+            },
+            {
+              "filename": "tokenizer.json",
+              "size": 14694138,
+              "sha256": "8829d6a6593a07e732769df78393f8724edbcd401a091afa8ae58944fffc91f6",
+              "role": "tokenizer",
+              "remote": []
+            },
+            {
+              "filename": "vocab.json",
+              "size": 2458026,
+              "sha256": "732227c79c616054e3111ac02aeac8fd134502c0a83a26f84c95ccd9bfc1f68a",
+              "role": "vocabulary",
+              "remote": []
+            },
+            {
+              "filename": "vocabulary.data",
+              "size": 131186688,
+              "sha256": "ad02d2373e9e957289da714d59e8421a7d19642fb7502bb76074d641b5ddb728",
+              "role": "weights",
+              "remote": []
+            }
+          ],
+          "total_bytes": 1264390816,
+          "destination": "<state>/downloaded_models/m2m100-1-2b-onnx-int8/2206a31b009dbda3572ec85e44b49ebd6f5b50e1",
+          "source": "https://huggingface.co/kein5/m2m100_1.2B-onnx-int8/tree/2206a31b009dbda3572ec85e44b49ebd6f5b50e1",
+          "guidance": {
+            "tier": "translation",
+            "reference_memory_bytes": 2401570816,
+            "validation": {
+              "state": "passed",
+              "scope": "translation_onnx_cpu_linux",
+              "device": "AMD Ryzen 9 9950X3D",
+              "sampled_peak_bytes": 2401570816
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "sources": [
+            "https://huggingface.co/kein5/m2m100_1.2B-onnx-int8/tree/2206a31b009dbda3572ec85e44b49ebd6f5b50e1"
+          ],
+          "restrictions": []
+        },
+        {
           "id": "m2m100-418m-onnx-int8",
           "target": "translation",
           "name": "M2M100 418M · int8",
@@ -4301,8 +4422,837 @@
           "restrictions": [
             "non_commercial"
           ]
+        },
+        {
+          "id": "voicevox-vvm-0",
+          "target": "voicevox",
+          "name": "VOICEVOX 0.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://zunko.jp/con_ongen_kiyaku.html",
+            "https://tsumugi-official.studio.site/rule",
+            "https://amehau.com/?page_id=225"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "0.vvm",
+              "size": 59308488,
+              "sha256": "ecd35374d4182cd883cba5040376f7f888cc6ba248b1c2f4cea07cdb34bb1318",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59308488,
+          "destination": "<state>/downloaded_models/voicevox-vvm-0/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "no_voice_conversion"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "7ffcb7ce-00ec-4bdc-82cd-45a8889e43ff",
+              "name": "四国めたん",
+              "credit": "VOICEVOX:四国めたん",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 2,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 0,
+                  "name": "あまあま"
+                },
+                {
+                  "id": 6,
+                  "name": "ツンツン"
+                },
+                {
+                  "id": 4,
+                  "name": "セクシー"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9",
+              "name": "ずんだもん",
+              "credit": "VOICEVOX:ずんだもん",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 3,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 1,
+                  "name": "あまあま"
+                },
+                {
+                  "id": 7,
+                  "name": "ツンツン"
+                },
+                {
+                  "id": 5,
+                  "name": "セクシー"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "35b2c544-660e-401e-b503-0e14c635303a",
+              "name": "春日部つむぎ",
+              "credit": "VOICEVOX:春日部つむぎ",
+              "terms": "https://tsumugi-official.studio.site/rule",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 8,
+                  "name": "ノーマル"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "3474ee95-c274-47f9-aa1a-8322163d96f1",
+              "name": "雨晴はう",
+              "credit": "VOICEVOX:雨晴はう",
+              "terms": "https://amehau.com/?page_id=225",
+              "restrictions": [
+                "no_voice_conversion"
+              ],
+              "styles": [
+                {
+                  "id": 10,
+                  "name": "ノーマル"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-6",
+          "target": "voicevox",
+          "name": "VOICEVOX 6.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://voiceseven.com/#j0200"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "6.vvm",
+              "size": 59304854,
+              "sha256": "975d29f225cf605b0e75a0bb66f3f952821b16bbfa49a3a9b96a7688bf21abbe",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59304854,
+          "destination": "<state>/downloaded_models/voicevox-vvm-6/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "personal_non_commercial"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "044830d2-f23b-44d6-ac0d-b5d733caa900",
+              "name": "No.7",
+              "credit": "VOICEVOX:No.7",
+              "terms": "https://voiceseven.com/#j0200",
+              "restrictions": [
+                "personal_non_commercial"
+              ],
+              "styles": [
+                {
+                  "id": 29,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 30,
+                  "name": "アナウンス"
+                },
+                {
+                  "id": 31,
+                  "name": "読み聞かせ"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-7",
+          "target": "voicevox",
+          "name": "VOICEVOX 7.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://ついなちゃん.com/voicevox_terms/"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "7.vvm",
+              "size": 58326212,
+              "sha256": "d8e3bc97610805901fb7647226a233fe15056f30d1f91d270895c60198625569",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 58326212,
+          "destination": "<state>/downloaded_models/voicevox-vvm-7/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0f56c2f2-644c-49c9-8989-94e11f7129d0",
+              "name": "後鬼",
+              "credit": "VOICEVOX:後鬼",
+              "terms": "https://ついなちゃん.com/voicevox_terms/",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 27,
+                  "name": "人間ver."
+                },
+                {
+                  "id": 28,
+                  "name": "ぬいぐるみver."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-15",
+          "target": "voicevox",
+          "name": "VOICEVOX 15.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://zunko.jp/con_ongen_kiyaku.html",
+            "https://www.virvoxproject.com/voicevoxの利用規約",
+            "https://vtubermochio.wixsite.com/mochizora/利用規約",
+            "https://316soramegu.wixsite.com/sayo-official/guideline"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "15.vvm",
+              "size": 67265793,
+              "sha256": "c29b0c0f8e332fcedc2a5de4b4426feb75fc9f587c314da99af8dbc964287221",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 67265793,
+          "destination": "<state>/downloaded_models/voicevox-vvm-15/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission",
+            "no_audio_works"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9",
+              "name": "ずんだもん",
+              "credit": "VOICEVOX:ずんだもん",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 75,
+                  "name": "ヘロヘロ"
+                },
+                {
+                  "id": 76,
+                  "name": "なみだめ"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "4f51116a-d9ee-4516-925d-21f183e2afad",
+              "name": "青山龍星",
+              "credit": "VOICEVOX:青山龍星",
+              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 13,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 81,
+                  "name": "熱血"
+                },
+                {
+                  "id": 82,
+                  "name": "不機嫌"
+                },
+                {
+                  "id": 83,
+                  "name": "喜び"
+                },
+                {
+                  "id": 84,
+                  "name": "しっとり"
+                },
+                {
+                  "id": 85,
+                  "name": "かなしみ"
+                },
+                {
+                  "id": 86,
+                  "name": "囁き"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "9f3ee141-26ad-437e-97bd-d22298d02ad2",
+              "name": "もち子さん",
+              "credit": "VOICEVOX:もち子(cv 明日葉よもぎ)",
+              "terms": "https://vtubermochio.wixsite.com/mochizora/利用規約",
+              "restrictions": [
+                "company_use_needs_permission",
+                "no_audio_works"
+              ],
+              "styles": [
+                {
+                  "id": 20,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 66,
+                  "name": "セクシー／あん子"
+                },
+                {
+                  "id": 77,
+                  "name": "泣き"
+                },
+                {
+                  "id": 78,
+                  "name": "怒り"
+                },
+                {
+                  "id": 79,
+                  "name": "喜び"
+                },
+                {
+                  "id": 80,
+                  "name": "のんびり"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "a8cc6d22-aad0-4ab8-bf1e-2f843924164a",
+              "name": "小夜/SAYO",
+              "credit": "VOICEVOX:小夜/SAYO",
+              "terms": "https://316soramegu.wixsite.com/sayo-official/guideline",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 46,
+                  "name": "ノーマル"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-16",
+          "target": "voicevox",
+          "name": "VOICEVOX 16.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://ついなちゃん.com/voicevox_terms/"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "16.vvm",
+              "size": 59303880,
+              "sha256": "545a2365dbb3f457d2ee9e24b45313968aa4c8351d513f3a79d9922a17569cab",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59303880,
+          "destination": "<state>/downloaded_models/voicevox-vvm-16/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0f56c2f2-644c-49c9-8989-94e11f7129d0",
+              "name": "後鬼",
+              "credit": "VOICEVOX:後鬼",
+              "terms": "https://ついなちゃん.com/voicevox_terms/",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 87,
+                  "name": "人間（怒り）ver."
+                },
+                {
+                  "id": 88,
+                  "name": "鬼ver."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-17",
+          "target": "voicevox",
+          "name": "VOICEVOX 17.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://blog.nicovideo.jp/niconews/224589.html"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "17.vvm",
+              "size": 59304258,
+              "sha256": "eb96b6c71fa80f905a86ec7f221f10fbf31f84c0675f919a25d198d8561e3f9a",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59304258,
+          "destination": "<state>/downloaded_models/voicevox-vvm-17/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0ebe2c7d-96f3-4f0e-a2e3-ae13fe27c403",
+              "name": "Voidoll",
+              "credit": "VOICEVOX:Voidoll(CV:丹下桜)",
+              "terms": "https://blog.nicovideo.jp/niconews/224589.html",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 89,
+                  "name": "ノーマル"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-18",
+          "target": "voicevox",
+          "name": "VOICEVOX 18.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://zonko.zone-energy.jp/guideline",
+            "https://zunko.jp/con_ongen_kiyaku.html"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "18.vvm",
+              "size": 62519486,
+              "sha256": "33e5177ebbe1ec5829769c1017f1294641dbf22c43cd2af4896ae0738a14ed13",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 62519486,
+          "destination": "<state>/downloaded_models/voicevox-vvm-18/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "commercial_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0156da66-4300-474a-a398-49eb2e8dd853",
+              "name": "ぞん子",
+              "credit": "VOICEVOX:ぞん子",
+              "terms": "https://zonko.zone-energy.jp/guideline",
+              "restrictions": [
+                "commercial_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 90,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 91,
+                  "name": "低血圧"
+                },
+                {
+                  "id": 92,
+                  "name": "覚醒"
+                },
+                {
+                  "id": 93,
+                  "name": "実況風"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "4614a7de-9829-465d-9791-97eb8a5f9b86",
+              "name": "中部つるぎ",
+              "credit": "VOICEVOX:中部つるぎ",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 94,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 95,
+                  "name": "怒り"
+                },
+                {
+                  "id": 96,
+                  "name": "ヒソヒソ"
+                },
+                {
+                  "id": 97,
+                  "name": "おどおど"
+                },
+                {
+                  "id": 98,
+                  "name": "絶望と敗北"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-20",
+          "target": "voicevox",
+          "name": "VOICEVOX 20.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "20.vvm",
+              "size": 60535324,
+              "sha256": "fcfa6438d71df86c2013a8f285224fb96b632c4f07486d9855474f3df9a50a09",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 60535324,
+          "destination": "<state>/downloaded_models/voicevox-vvm-20/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "personal_non_commercial"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "462cd6b4-c088-42b0-b357-3816e24f112e",
+              "name": "ユーレイちゃん",
+              "credit": "VOICEVOX:ユーレイちゃん(CV:神崎零)",
+              "terms": "https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/",
+              "restrictions": [
+                "personal_non_commercial"
+              ],
+              "styles": [
+                {
+                  "id": 102,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 103,
+                  "name": "甘々"
+                },
+                {
+                  "id": 104,
+                  "name": "哀しみ"
+                },
+                {
+                  "id": 105,
+                  "name": "ささやき"
+                },
+                {
+                  "id": 106,
+                  "name": "ツクモちゃん"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "kinds": [
+        {
+          "id": "japanese",
+          "speech": true,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "multilingual",
+          "speech": true,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "asr",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "vad",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "diarization",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".gguf"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "rvc",
+          "speech": false,
+          "user_files": [
+            {
+              "role": "model",
+              "suffix": ".pth"
+            },
+            {
+              "role": "index",
+              "suffix": ".index"
+            }
+          ],
+          "pathless": false
+        },
+        {
+          "id": "ocr",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
+        },
+        {
+          "id": "translation",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
+        },
+        {
+          "id": "voicevox",
+          "speech": false,
+          "user_files": [],
+          "pathless": true
         }
       ]
+    },
+    "/get/data/vc_runtime_catalog": {
+      "runtimes": [
+        {
+          "id": "llamacpp-vulkan",
+          "name": "llama.cpp · Vulkan",
+          "version": "3c04d34039c52017",
+          "license": "MIT, Apache-2.0 WITH LLVM-exception",
+          "licenses": [
+            "https://github.com/ggml-org/llama.cpp/blob/b12125/LICENSE",
+            "https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/openmp/LICENSE.TXT"
+          ],
+          "notice": "llamacpp_vulkan",
+          "download_bytes": 37683656,
+          "disk_bytes": 140000000,
+          "destination": "<state>/vc_runtimes/llamacpp-vulkan",
+          "gpu_ready": false,
+          "requires_gpu": false,
+          "device": "vulkan"
+        }
+      ],
+      "roles": {
+        "onnx_cuda": "onnxruntime-cuda",
+        "onnx_directml": "onnxruntime-directml",
+        "translation_llm": "llamacpp-vulkan"
+      }
     },
     "/get/data/voice_settings": {
       "mode": "off",
@@ -4351,7 +5301,12 @@
       "sharevox_speed": "1.0",
       "sharevox_volume": "1.0",
       "sharevox_pitch": "0.0",
-      "sharevox_intonation": "1.0"
+      "sharevox_intonation": "1.0",
+      "voicevox_core_device": "gpu",
+      "voicevox_core_speed": "1.0",
+      "voicevox_core_volume": "1.0",
+      "voicevox_core_pitch": "0.0",
+      "voicevox_core_intonation": "1.0"
     },
     "/get/data/speech_server_settings": {
       "version": 1,
@@ -4383,7 +5338,12 @@
           "device": "auto",
           "low_latency": false
         }
-      }
+      },
+      "profile_order": [
+        "japanese",
+        "multilingual",
+        "asr"
+      ]
     },
     "/get/data/direct_voice_state": {
       "requested": false,
@@ -4469,6 +5429,853 @@
         "ready": false,
         "reason": "rvc_model",
         "action": "rvc"
+      }
+    },
+    "/get/data/io_flow": {
+      "voice": {
+        "on": false,
+        "recognition": {
+          "realtime": false,
+          "engine": null
+        },
+        "translation": {
+          "on": false,
+          "source": "Japanese",
+          "targets": []
+        },
+        "outputs": [
+          {
+            "id": "chatbox",
+            "on": true,
+            "reason": null,
+            "content": "original"
+          },
+          {
+            "id": "speech",
+            "on": false,
+            "reason": "mic_speech_off",
+            "path": null,
+            "language": null
+          },
+          {
+            "id": "live_voice",
+            "on": true,
+            "reason": null,
+            "carried": "vrchat_mic",
+            "engine": null,
+            "during_speech": null
+          },
+          {
+            "id": "desktop_caption",
+            "on": false,
+            "reason": "setting_off"
+          },
+          {
+            "id": "vr_log",
+            "on": false,
+            "reason": "setting_off"
+          },
+          {
+            "id": "clipboard",
+            "on": false,
+            "reason": "setting_off"
+          },
+          {
+            "id": "websocket",
+            "on": false,
+            "reason": "setting_off"
+          }
+        ]
+      },
+      "chat": {
+        "on": true,
+        "translation": {
+          "on": false,
+          "source": "Japanese",
+          "targets": []
+        },
+        "outputs": [
+          {
+            "id": "chatbox",
+            "on": true,
+            "reason": null,
+            "content": "original"
+          },
+          {
+            "id": "speech",
+            "on": false,
+            "reason": "chat_speech_off",
+            "path": null,
+            "content": null,
+            "language": null
+          },
+          {
+            "id": "desktop_caption",
+            "on": false,
+            "reason": "setting_off"
+          },
+          {
+            "id": "vr_log",
+            "on": false,
+            "reason": "setting_off"
+          },
+          {
+            "id": "websocket",
+            "on": false,
+            "reason": "setting_off"
+          }
+        ]
+      },
+      "conversion_round_trip_ms": null
+    },
+    "/get/data/selected_tab_no": "1",
+    "/get/data/selected_your_languages": {
+      "1": {
+        "1": {
+          "language": "Japanese",
+          "country": "Japan",
+          "enable": true
+        }
+      },
+      "2": {
+        "1": {
+          "language": "Japanese",
+          "country": "Japan",
+          "enable": true
+        }
+      },
+      "3": {
+        "1": {
+          "language": "Japanese",
+          "country": "Japan",
+          "enable": true
+        }
+      }
+    },
+    "/get/data/selected_target_languages": {
+      "1": {
+        "1": {
+          "language": "English",
+          "country": "United States",
+          "enable": true
+        },
+        "2": {
+          "language": "English",
+          "country": "United States",
+          "enable": false
+        },
+        "3": {
+          "language": "English",
+          "country": "United States",
+          "enable": false
+        }
+      },
+      "2": {
+        "1": {
+          "language": "English",
+          "country": "United States",
+          "enable": true
+        },
+        "2": {
+          "language": "English",
+          "country": "United States",
+          "enable": false
+        },
+        "3": {
+          "language": "English",
+          "country": "United States",
+          "enable": false
+        }
+      },
+      "3": {
+        "1": {
+          "language": "English",
+          "country": "United States",
+          "enable": true
+        },
+        "2": {
+          "language": "English",
+          "country": "United States",
+          "enable": false
+        },
+        "3": {
+          "language": "English",
+          "country": "United States",
+          "enable": false
+        }
+      }
+    },
+    "/get/data/selected_translation_engines": {
+      "1": "CTranslate2",
+      "2": "CTranslate2",
+      "3": "CTranslate2"
+    },
+    "/get/data/selectable_translation_engines": [],
+    "/get/data/selectable_language_list": [
+      {
+        "language": "Afrikaans",
+        "country": "South Africa"
+      },
+      {
+        "language": "Albanian",
+        "country": "Albania"
+      },
+      {
+        "language": "Amharic",
+        "country": "Ethiopia"
+      },
+      {
+        "language": "Arabic",
+        "country": "Algeria"
+      },
+      {
+        "language": "Arabic",
+        "country": "Bahrain"
+      },
+      {
+        "language": "Arabic",
+        "country": "Egypt"
+      },
+      {
+        "language": "Arabic",
+        "country": "Israel"
+      },
+      {
+        "language": "Arabic",
+        "country": "Iraq"
+      },
+      {
+        "language": "Arabic",
+        "country": "Jordan"
+      },
+      {
+        "language": "Arabic",
+        "country": "Kuwait"
+      },
+      {
+        "language": "Arabic",
+        "country": "Lebanon"
+      },
+      {
+        "language": "Arabic",
+        "country": "Mauritania"
+      },
+      {
+        "language": "Arabic",
+        "country": "Morocco"
+      },
+      {
+        "language": "Arabic",
+        "country": "Oman"
+      },
+      {
+        "language": "Arabic",
+        "country": "Qatar"
+      },
+      {
+        "language": "Arabic",
+        "country": "Saudi Arabia"
+      },
+      {
+        "language": "Arabic",
+        "country": "Palestine"
+      },
+      {
+        "language": "Arabic",
+        "country": "Syria"
+      },
+      {
+        "language": "Arabic",
+        "country": "Tunisia"
+      },
+      {
+        "language": "Arabic",
+        "country": "United Arab Emirates"
+      },
+      {
+        "language": "Arabic",
+        "country": "Yemen"
+      },
+      {
+        "language": "Armenian",
+        "country": "Armenia"
+      },
+      {
+        "language": "Azerbaijani",
+        "country": "Azerbaijan"
+      },
+      {
+        "language": "Basque",
+        "country": "Spain"
+      },
+      {
+        "language": "Bengali",
+        "country": "Bangladesh"
+      },
+      {
+        "language": "Bengali",
+        "country": "India"
+      },
+      {
+        "language": "Bosnian",
+        "country": "Bosnia and Herzegovina"
+      },
+      {
+        "language": "Bulgarian",
+        "country": "Bulgaria"
+      },
+      {
+        "language": "Burmese",
+        "country": "Myanmar"
+      },
+      {
+        "language": "Catalan",
+        "country": "Spain"
+      },
+      {
+        "language": "Chinese Simplified",
+        "country": "China"
+      },
+      {
+        "language": "Chinese Simplified",
+        "country": "Hong Kong"
+      },
+      {
+        "language": "Chinese Traditional",
+        "country": "Taiwan"
+      },
+      {
+        "language": "Chinese Traditional",
+        "country": "Hong Kong"
+      },
+      {
+        "language": "Croatian",
+        "country": "Croatia"
+      },
+      {
+        "language": "Czech",
+        "country": "Czech Republic"
+      },
+      {
+        "language": "Danish",
+        "country": "Denmark"
+      },
+      {
+        "language": "Dutch",
+        "country": "Belgium"
+      },
+      {
+        "language": "Dutch",
+        "country": "Netherlands"
+      },
+      {
+        "language": "English",
+        "country": "Australia"
+      },
+      {
+        "language": "English",
+        "country": "Canada"
+      },
+      {
+        "language": "English",
+        "country": "Ghana"
+      },
+      {
+        "language": "English",
+        "country": "Hong Kong"
+      },
+      {
+        "language": "English",
+        "country": "India"
+      },
+      {
+        "language": "English",
+        "country": "Ireland"
+      },
+      {
+        "language": "English",
+        "country": "Kenya"
+      },
+      {
+        "language": "English",
+        "country": "New Zealand"
+      },
+      {
+        "language": "English",
+        "country": "Nigeria"
+      },
+      {
+        "language": "English",
+        "country": "Philippines"
+      },
+      {
+        "language": "English",
+        "country": "Singapore"
+      },
+      {
+        "language": "English",
+        "country": "South Africa"
+      },
+      {
+        "language": "English",
+        "country": "Tanzania"
+      },
+      {
+        "language": "English",
+        "country": "United Kingdom"
+      },
+      {
+        "language": "English",
+        "country": "United States"
+      },
+      {
+        "language": "Estonian",
+        "country": "Estonia"
+      },
+      {
+        "language": "Filipino",
+        "country": "Philippines"
+      },
+      {
+        "language": "Finnish",
+        "country": "Finland"
+      },
+      {
+        "language": "French",
+        "country": "Belgium"
+      },
+      {
+        "language": "French",
+        "country": "Canada"
+      },
+      {
+        "language": "French",
+        "country": "France"
+      },
+      {
+        "language": "French",
+        "country": "Switzerland"
+      },
+      {
+        "language": "Galician",
+        "country": "Spain"
+      },
+      {
+        "language": "Georgian",
+        "country": "Georgia"
+      },
+      {
+        "language": "German",
+        "country": "Austria"
+      },
+      {
+        "language": "German",
+        "country": "Germany"
+      },
+      {
+        "language": "German",
+        "country": "Switzerland"
+      },
+      {
+        "language": "Greek",
+        "country": "Greece"
+      },
+      {
+        "language": "Gujarati",
+        "country": "India"
+      },
+      {
+        "language": "Hebrew",
+        "country": "Israel"
+      },
+      {
+        "language": "Hindi",
+        "country": "India"
+      },
+      {
+        "language": "Hungarian",
+        "country": "Hungary"
+      },
+      {
+        "language": "Icelandic",
+        "country": "Iceland"
+      },
+      {
+        "language": "Indonesian",
+        "country": "Indonesia"
+      },
+      {
+        "language": "Italian",
+        "country": "Italy"
+      },
+      {
+        "language": "Italian",
+        "country": "Switzerland"
+      },
+      {
+        "language": "Japanese",
+        "country": "Japan"
+      },
+      {
+        "language": "Kannada",
+        "country": "India"
+      },
+      {
+        "language": "Kazakh",
+        "country": "Kazakhstan"
+      },
+      {
+        "language": "Khmer",
+        "country": "Cambodia"
+      },
+      {
+        "language": "Korean",
+        "country": "South Korea"
+      },
+      {
+        "language": "Lao",
+        "country": "Laos"
+      },
+      {
+        "language": "Latvian",
+        "country": "Latvia"
+      },
+      {
+        "language": "Lithuanian",
+        "country": "Lithuania"
+      },
+      {
+        "language": "Macedonian",
+        "country": "North Macedonia"
+      },
+      {
+        "language": "Malay",
+        "country": "Malaysia"
+      },
+      {
+        "language": "Malayalam",
+        "country": "India"
+      },
+      {
+        "language": "Mongolian",
+        "country": "Mongolia"
+      },
+      {
+        "language": "Nepali",
+        "country": "Nepal"
+      },
+      {
+        "language": "Norwegian",
+        "country": "Norway"
+      },
+      {
+        "language": "Persian",
+        "country": "Iran"
+      },
+      {
+        "language": "Polish",
+        "country": "Poland"
+      },
+      {
+        "language": "Portuguese",
+        "country": "Brazil"
+      },
+      {
+        "language": "Portuguese",
+        "country": "Portugal"
+      },
+      {
+        "language": "Romanian",
+        "country": "Romania"
+      },
+      {
+        "language": "Russian",
+        "country": "Russia"
+      },
+      {
+        "language": "Serbian",
+        "country": "Serbia"
+      },
+      {
+        "language": "Sinhala",
+        "country": "Sri Lanka"
+      },
+      {
+        "language": "Slovak",
+        "country": "Slovakia"
+      },
+      {
+        "language": "Slovenian",
+        "country": "Slovenia"
+      },
+      {
+        "language": "Spanish",
+        "country": "Argentina"
+      },
+      {
+        "language": "Spanish",
+        "country": "Bolivia"
+      },
+      {
+        "language": "Spanish",
+        "country": "Chile"
+      },
+      {
+        "language": "Spanish",
+        "country": "Colombia"
+      },
+      {
+        "language": "Spanish",
+        "country": "Costa Rica"
+      },
+      {
+        "language": "Spanish",
+        "country": "Dominican Republic"
+      },
+      {
+        "language": "Spanish",
+        "country": "Ecuador"
+      },
+      {
+        "language": "Spanish",
+        "country": "El Salvador"
+      },
+      {
+        "language": "Spanish",
+        "country": "Guatemala"
+      },
+      {
+        "language": "Spanish",
+        "country": "Honduras"
+      },
+      {
+        "language": "Spanish",
+        "country": "Mexico"
+      },
+      {
+        "language": "Spanish",
+        "country": "Nicaragua"
+      },
+      {
+        "language": "Spanish",
+        "country": "Panama"
+      },
+      {
+        "language": "Spanish",
+        "country": "Paraguay"
+      },
+      {
+        "language": "Spanish",
+        "country": "Peru"
+      },
+      {
+        "language": "Spanish",
+        "country": "Puerto Rico"
+      },
+      {
+        "language": "Spanish",
+        "country": "Spain"
+      },
+      {
+        "language": "Spanish",
+        "country": "United States"
+      },
+      {
+        "language": "Spanish",
+        "country": "Uruguay"
+      },
+      {
+        "language": "Spanish",
+        "country": "Venezuela"
+      },
+      {
+        "language": "Sundanese",
+        "country": "Indonesia"
+      },
+      {
+        "language": "Swahili",
+        "country": "Kenya"
+      },
+      {
+        "language": "Swahili",
+        "country": "Tanzania"
+      },
+      {
+        "language": "Swedish",
+        "country": "Sweden"
+      },
+      {
+        "language": "Tamil",
+        "country": "India"
+      },
+      {
+        "language": "Tamil",
+        "country": "malaysia"
+      },
+      {
+        "language": "Tamil",
+        "country": "Singapore"
+      },
+      {
+        "language": "Tamil",
+        "country": "Sri Lanka"
+      },
+      {
+        "language": "Telugu",
+        "country": "India"
+      },
+      {
+        "language": "Thai",
+        "country": "Thailand"
+      },
+      {
+        "language": "Turkish",
+        "country": "Turkey"
+      },
+      {
+        "language": "Ukrainian",
+        "country": "Ukraine"
+      },
+      {
+        "language": "Urdu",
+        "country": "India"
+      },
+      {
+        "language": "Urdu",
+        "country": "Pakistan"
+      },
+      {
+        "language": "Uzbek",
+        "country": "Uzbekistan"
+      },
+      {
+        "language": "Vietnamese",
+        "country": "Vietnam"
+      }
+    ],
+    "/get/data/vr_panel_layout": {
+      "atlas": [
+        1628,
+        880
+      ],
+      "regions": {
+        "panel": [
+          0,
+          0,
+          900,
+          700
+        ],
+        "launcher": [
+          10,
+          708,
+          880,
+          128
+        ],
+        "popup": [
+          908,
+          0,
+          720,
+          640
+        ],
+        "toolbar": [
+          908,
+          656,
+          720,
+          96
+        ],
+        "tooltip": [
+          908,
+          760,
+          360,
+          120
+        ]
+      },
+      "tooltip_epoch": 0
+    },
+    "/run/send_message_box": {
+      "id": "<id>",
+      "original": {
+        "message": "",
+        "transliteration": []
+      },
+      "translations": []
+    },
+    "/run/swap_your_language_and_target_language": {
+      "your": {
+        "1": {
+          "1": {
+            "language": "English",
+            "country": "United States",
+            "enable": true
+          }
+        },
+        "2": {
+          "1": {
+            "language": "Japanese",
+            "country": "Japan",
+            "enable": true
+          }
+        },
+        "3": {
+          "1": {
+            "language": "Japanese",
+            "country": "Japan",
+            "enable": true
+          }
+        }
+      },
+      "target": {
+        "1": {
+          "1": {
+            "language": "Japanese",
+            "country": "Japan",
+            "enable": true
+          },
+          "2": {
+            "language": "English",
+            "country": "United States",
+            "enable": false
+          },
+          "3": {
+            "language": "English",
+            "country": "United States",
+            "enable": false
+          }
+        },
+        "2": {
+          "1": {
+            "language": "English",
+            "country": "United States",
+            "enable": true
+          },
+          "2": {
+            "language": "English",
+            "country": "United States",
+            "enable": false
+          },
+          "3": {
+            "language": "English",
+            "country": "United States",
+            "enable": false
+          }
+        },
+        "3": {
+          "1": {
+            "language": "English",
+            "country": "United States",
+            "enable": true
+          },
+          "2": {
+            "language": "English",
+            "country": "United States",
+            "enable": false
+          },
+          "3": {
+            "language": "English",
+            "country": "United States",
+            "enable": false
+          }
+        }
       }
     }
   }

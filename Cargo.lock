@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "astarot"
-version = "0.0.0"
+version = "0.7.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-core",
@@ -155,6 +155,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tempfile",
+ "toml 1.2.1+spec-1.1.0",
  "webkit2gtk",
  "webview2-com",
  "windows",
@@ -195,6 +196,7 @@ dependencies = [
  "libc",
  "pipewire",
  "serde_json",
+ "toml 1.2.1+spec-1.1.0",
  "windows",
  "windows-core",
 ]
@@ -207,6 +209,7 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-core",
  "astarot-ops",
+ "astarot-test-fakes",
  "astarot-transcription",
  "astarot-translation",
  "astarot-voice-conversion",
@@ -223,17 +226,20 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-llama-server",
+ "astarot-model-catalog",
  "astarot-ocr-runtime",
  "astarot-onnx-runtime",
  "astarot-openvr-client",
  "astarot-ops",
  "astarot-speech-server",
  "astarot-talk-ai",
+ "astarot-test-fakes",
  "astarot-transcription",
  "astarot-translate-onnx",
  "astarot-translation",
  "astarot-tts",
  "astarot-voice-conversion",
+ "astarot-voicevox",
  "astarot-vr-overlay",
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -260,7 +266,7 @@ name = "astarot-llama-server"
 version = "0.0.0"
 dependencies = [
  "astarot-ops",
- "astarot-speech-server",
+ "astarot-server-runner",
  "serde_json",
 ]
 
@@ -350,14 +356,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "astarot-speech-server"
+name = "astarot-server-runner"
 version = "0.0.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-net-transport",
+ "serde_json",
+]
+
+[[package]]
+name = "astarot-speech-server"
+version = "0.0.0"
+dependencies = [
  "astarot-ops",
+ "astarot-server-runner",
  "serde_json",
  "sha2 0.11.1",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
@@ -368,7 +383,16 @@ dependencies = [
  "base64 0.23.1",
  "proptest",
  "serde_json",
+ "toml 1.2.1+spec-1.1.0",
  "tungstenite",
+]
+
+[[package]]
+name = "astarot-test-fakes"
+version = "0.0.0"
+dependencies = [
+ "astarot-audio-routing",
+ "astarot-ops",
 ]
 
 [[package]]
@@ -412,7 +436,10 @@ name = "astarot-tts"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-model-catalog",
  "astarot-net-transport",
+ "astarot-ops",
+ "astarot-voicevox",
  "libc",
  "serde",
  "serde_json",
@@ -428,6 +455,8 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-ops",
+ "astarot-test-fakes",
+ "astarot-voicevox",
  "crc32fast",
  "flate2",
  "libc",

@@ -10,12 +10,13 @@ use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
 use astarot_ops::process::OwnedChild;
+use astarot_server_runner::command;
+use astarot_server_runner::http::{request, Body, Cancel};
 use serde_json::Value;
 
 use crate::builds::{choose, Builds};
 use crate::bundle::{pinned, Build, Pins};
-use crate::devices::{command, device_rows, Environment};
-use crate::http::{request, Body, Cancel};
+use crate::devices::{device_rows, Environment};
 use crate::settings::{Profile, StartOptions};
 use crate::standby::{self, LowLatencyStandby};
 use crate::warmup::warm_up;
@@ -31,43 +32,59 @@ const LINE_LIMIT: usize = 65536;
 #[cfg(windows)]
 const DLL_NOT_FOUND: u32 = 0xC000_0135;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    Stopped,
-    Preparing,
-    Ready,
-    Stopping,
-    Failed,
+/// The states of a server, the same for every server of the app (#1478).
+pub use astarot_server_runner::State;
+
+/// How far a start has come while the server prepares (#1393), for a switch that waits for it
+/// to say. The stages come in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    /// The build is chosen and asked for its devices; the server's process does not run yet.
+    Launching,
+    /// The process runs: it loads its model, then answers the checks and warms up.
+    Loading,
 }
 
-impl State {
+impl Stage {
     pub fn name(self) -> &'static str {
         match self {
-            State::Stopped => "stopped",
-            State::Preparing => "preparing",
-            State::Ready => "ready",
-            State::Stopping => "stopping",
-            State::Failed => "failed",
+            Stage::Launching => "launching",
+            Stage::Loading => "loading",
         }
+    }
+
+    /// The stage of a server in `state` whose process was `launched` or not.
+    fn of(state: State, launched: bool) -> Option<Stage> {
+        (state == State::Preparing).then_some(if launched { Stage::Loading } else { Stage::Launching })
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
     pub state: State,
+    /// While the state is [`State::Preparing`], how far the start has come; None otherwise.
+    pub stage: Option<Stage>,
     /// `http://127.0.0.1:<port>` while the server is ready.
     pub base_url: Option<String>,
     pub error_code: Option<Code>,
     pub low_latency: Option<standby::Health>,
     /// Why this start runs other than asked, for the user ([`codes::CPU_FALLBACK`]).
     pub notice: Option<Code>,
+    /// With [`codes::MODEL_UNREADABLE`], the file speech.cpp could not read, as the name of its
+    /// field in the start options ([`UNREADABLE_FIELDS`]), never its path. None when the failure
+    /// named none of them.
+    pub unreadable: Option<&'static str>,
 }
 
 impl Health {
     pub(crate) fn stopped() -> Health {
-        Health { state: State::Stopped, base_url: None, error_code: None, low_latency: None, notice: None }
+        Health { state: State::Stopped, stage: None, base_url: None, error_code: None, low_latency: None, notice: None, unreadable: None }
     }
 }
+
+/// The fields of [`StartOptions`] that name a model file the server loads, as
+/// [`Health::unreadable`] names them.
+pub const UNREADABLE_FIELDS: [&str; 4] = ["model", "vad_model", "diarization_model", "voice_file"];
 
 /// Where the executable comes from.
 #[derive(Clone, Debug)]
@@ -208,6 +225,25 @@ impl SpeechServer {
         self.inner.profile
     }
 
+    /// The path of the file [`Health::unreadable`] names, from this server's own start options:
+    /// the file its owner gave it, never what the server printed. None unless it failed with
+    /// [`codes::MODEL_UNREADABLE`] and named one of its fields.
+    pub(crate) fn unreadable_file(&self) -> Option<String> {
+        let shared = self.inner.shared.lock().unwrap();
+        if shared.health.error_code != Some(codes::MODEL_UNREADABLE) {
+            return None;
+        }
+        let options = &shared.options;
+        let path = match shared.health.unreadable? {
+            "model" => &options.model,
+            "vad_model" => &options.vad_model,
+            "diarization_model" => &options.diarization_model,
+            "voice_file" => &options.voice_file,
+            _ => return None,
+        };
+        Some(path.clone())
+    }
+
     pub fn health(&self) -> Health {
         self.inner.health()
     }
@@ -304,14 +340,33 @@ fn strip_ansi(line: &[u8]) -> Vec<u8> {
 }
 
 /// speech.cpp prints a failure as "speech: <category>: ..." or "speech: <category> (<option>): ...".
-/// These two categories have a next step of their own for the user.
+/// These three categories have a next step of their own for the user: `model_file` is a model file
+/// it cannot read ("cannot read <path> as a GGUF file", "cannot read the tensor <name> of <path>;
+/// the file is shorter than its header says"), which a download again fixes (#517).
 fn engine_failure(line: &[u8]) -> Option<Code> {
-    [(&b"speech: out_of_memory"[..], codes::OUT_OF_MEMORY), (&b"speech: device"[..], codes::DEVICE_FAILED)]
+    [
+        (&b"speech: out_of_memory"[..], codes::OUT_OF_MEMORY),
+        (&b"speech: device"[..], codes::DEVICE_FAILED),
+        (&b"speech: model_file"[..], codes::MODEL_UNREADABLE),
+    ]
         .into_iter()
         .find_map(|(prefix, code)| {
             let rest = line.strip_prefix(prefix)?;
             (rest.starts_with(b":") || rest.starts_with(b" (")).then_some(code)
         })
+}
+
+/// Which model file of `options` a `model_file` failure names (#517): the field whose path the
+/// line holds, the longest when one path holds another. speech.cpp writes the path as it was
+/// given. Only the field's name leaves here; the line and the path go nowhere.
+fn unreadable_field(line: &[u8], options: &StartOptions) -> Option<&'static str> {
+    let paths = [&options.model, &options.vad_model, &options.diarization_model, &options.voice_file];
+    UNREADABLE_FIELDS
+        .into_iter()
+        .zip(paths)
+        .filter(|(_, path)| !path.is_empty() && line.windows(path.len()).any(|window| window == path.as_bytes()))
+        .max_by_key(|(_, path)| path.len())
+        .map(|(field, _)| field)
 }
 
 /// The Linux dynamic loader could not find the Vulkan loader the Vulkan build links:
@@ -357,6 +412,8 @@ impl Inner {
         let shared = self.shared.lock().unwrap();
         let mut health = shared.health.clone();
         health.low_latency = shared.standby.as_ref().map(|standby| standby.health());
+        // The process id is there once the process was launched.
+        health.stage = Stage::of(health.state, shared.pid.is_some());
         health
     }
 
@@ -574,6 +631,11 @@ impl Inner {
                     if exit_error != codes::OUT_OF_MEMORY {
                         exit_error = code;
                     }
+                    if code == codes::MODEL_UNREADABLE {
+                        let mut shared = self.shared.lock().unwrap();
+                        let field = unreadable_field(&line, &shared.options);
+                        shared.health.unreadable = shared.health.unreadable.or(field);
+                    }
                 }
                 if exited || self.shared.lock().unwrap().health.state == State::Ready || warm.is_some() {
                     continue;
@@ -652,7 +714,7 @@ impl Inner {
 }
 
 /// The shortest speech the detection model of a server counts, in ms (decision 85 of
-/// `docs/voice-stack/core-integration.md`): Python's VAD took 64 ms; speech.cpp's default is
+/// `docs/internals/core-integration.md`): Python's VAD took 64 ms; speech.cpp's default is
 /// 250 ms, which left short replies unrecognised.
 pub const MIN_SPEECH_MS: u32 = 64;
 
@@ -680,6 +742,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_preparing_server_has_a_stage_and_its_process_moves_it_to_loading() {
+        assert_eq!(Stage::of(State::Preparing, false), Some(Stage::Launching));
+        assert_eq!(Stage::of(State::Preparing, true), Some(Stage::Loading));
+        for state in [State::Stopped, State::Ready, State::Stopping, State::Failed] {
+            assert_eq!((Stage::of(state, false), Stage::of(state, true)), (None, None), "{state:?}");
+        }
+        assert!(Stage::Launching < Stage::Loading);
+        assert_eq!((Stage::Launching.name(), Stage::Loading.name()), ("launching", "loading"));
+    }
+
+    #[test]
     fn a_server_with_a_detection_model_counts_speech_from_64_ms() {
         // Decision 85 (c): the VAD of realtime captions and of the recorder.
         let options = |vad: &str| StartOptions { model: "/m/asr.gguf".into(), vad_model: vad.into(), device: "auto".into(), ..Default::default() };
@@ -704,13 +777,45 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_engine_categories_are_mapped() {
+    fn only_the_three_engine_categories_are_mapped() {
         assert_eq!(engine_failure(b"speech: out_of_memory: cannot allocate"), Some(codes::OUT_OF_MEMORY));
         assert_eq!(engine_failure(b"speech: device (--device): no device"), Some(codes::DEVICE_FAILED));
         assert_eq!(engine_failure(b"speech: device: failed"), Some(codes::DEVICE_FAILED));
         assert_eq!(engine_failure(b"speech: devices: x"), None);
         assert_eq!(engine_failure(b"note speech: device: x"), None);
         assert_eq!(engine_failure(b"speech: model: x"), None);
+        // The lines speech.cpp 0.11.2 prints for a file that is not GGUF and for one cut short.
+        assert_eq!(
+            engine_failure(b"speech: model_file: cannot read /m/asr.gguf as a GGUF file; check that it is a model file and that the download is complete"),
+            Some(codes::MODEL_UNREADABLE)
+        );
+        assert_eq!(
+            engine_failure(b"speech: model_file: cannot read the tensor encoder.2.weight of /m/vad.gguf; the file is shorter than its header says"),
+            Some(codes::MODEL_UNREADABLE)
+        );
+        assert_eq!(engine_failure(b"speech: model_files: x"), None);
+        // A file that cannot be opened at all is another category, which the settings' check finds first.
+        assert_eq!(engine_failure(b"speech: io: cannot open /m/asr.gguf; check the path and that the file can be read"), None);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_named_by_its_field_and_never_by_its_path() {
+        let options = StartOptions {
+            model: "/m/a.gguf".into(),
+            vad_model: "/m/a.gguf.vad.gguf".into(),
+            diarization_model: "/m/日本語 v1.gguf".into(),
+            device: "auto".into(),
+            ..Default::default()
+        };
+        let line = |path: &str| format!("speech: model_file: cannot read {path} as a GGUF file; check that it is a model file").into_bytes();
+        assert_eq!(unreadable_field(&line("/m/a.gguf"), &options), Some("model"));
+        // One path holds the other: the longer one is the file.
+        assert_eq!(unreadable_field(&line("/m/a.gguf.vad.gguf"), &options), Some("vad_model"));
+        let cut = "speech: model_file: cannot read the tensor x of /m/日本語 v1.gguf; the file is shorter than its header says";
+        assert_eq!(unreadable_field(cut.as_bytes(), &options), Some("diarization_model"));
+        assert_eq!(unreadable_field(&line("/other/x.gguf"), &options), None);
+        // An empty field names nothing, though every line holds "".
+        assert_eq!(unreadable_field(&line("/other/x.gguf"), &StartOptions::default()), None);
     }
 
     #[test]

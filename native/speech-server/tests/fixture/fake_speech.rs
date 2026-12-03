@@ -183,6 +183,10 @@ fn main() {
         eprint!("{message}{}", if newline { "\n" } else { "" });
         std::process::exit(1);
     };
+    // A VAD model cut short, in speech.cpp 0.11.2's words (#517).
+    if stem(args.get(3)) == "vad_cut" {
+        fail(&format!("speech: model_file: cannot read the tensor encoder.2.weight of {}; the file is shorter than its header says", args[3]), true);
+    }
     match mode.as_str() {
         "crash" => std::process::exit(1),
         "oom" => fail("speech: out_of_memory: cannot allocate /private/model.gguf on Vulkan0", true),
@@ -192,6 +196,8 @@ fn main() {
         "oom_unterminated" => fail("speech: out_of_memory: cannot allocate /private/model.gguf on Vulkan0", false),
         "device" => fail("speech: device: the device Vulkan0 failed to compute a graph: /private/model.gguf", true),
         "device_option" => fail("speech: device (--device): no device is named /private/Vulkan9", true),
+        // speech.cpp 0.11.2's words for a model file that is not GGUF (#517).
+        "unreadable" => fail(&format!("speech: model_file: cannot read {} as a GGUF file; check that it is a model file and that the download is complete", args[2]), true),
         "wait" => {
             std::thread::sleep(Duration::from_secs(30));
             return;

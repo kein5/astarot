@@ -1,3 +1,4 @@
+import { CORE_RUNTIME_ROLES } from "../../../../../../logics/test/coreAnswers.ts";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
@@ -7,7 +8,6 @@ import * as routeState from "../../../../../../logics/voice/routeState.ts";
 import * as rvcStartOptions from "../../../../../../logics/voice/rvcStartOptions.ts";
 import * as directVoiceDraft from "../../../../../../logics/voice/directVoiceDraft.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
-import * as voiceErrorText from "../../../../../../logics/voice/voiceErrorText.ts";
 import * as voiceAudition from "../../../../../../logics/voice/voiceAudition.ts";
 import * as conversionLatency from "../../../../../../logics/voice/conversionLatency.ts";
 import * as fileDrop from "../../../../../../logics/common/fileDrop.ts";
@@ -62,7 +62,7 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
     // leaving a page with edits through it.
     closeWithTest(context, runtime);
     stubGlobals(context, { window: eventTarget() });
-    const voice: Voice = { settings: { routing: "managed", monitor: "off" }, route: { ready: true }, error: null,
+    const voice: Voice = { settings: { routing: "managed", monitor: "off" }, route: { phase: "muted", ready: true }, error: null,
         directState: { observation_id: "1", settings: rvcSaved }, directOwner: null, directPending: null,
         directSources: { sources: [microphone] }, directError: null, selectedSource: "mic-1", ...given };
     const send = (endpoint: string, value?: unknown) => {
@@ -74,15 +74,15 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
         setSelectedSource: (value: string) => { sent.push(["select", value]); voice.selectedSource = value; } };
     // The kit's Button, TextField, Select and Switch as the elements they stand for, with the props the
     // page gives them: a field marked wrong carries `invalid`, which the kit turns into aria-invalid.
-    const ui = { "../../../../../kit/index.ts": { Button: "button", TextField: "input", Select: "select", SelectOption: "option", Switch: "switch" }, "@useI18n": { useI18n: () => ({ t, i18n: { exists: (name: string) => (options.known ?? []).includes(name) } }) } };
-    const { useSettingsDraft } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
+    const ui = { "astarot-segal": { Button: "button", TextField: "input", Select: "select", SelectOption: "option", Switch: "switch" }, "@useI18n": { useI18n: () => ({ t, i18n: { exists: (name: string) => (options.known ?? []).includes(name) } }) } };
+    const { useSettingsDraft, ifDrafted } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
         ...ui, "./draftRebase": draftRebase,
         
     });
     // The form saves by itself (#1111): the tests read the form where they read the save bar's
     // entry, and save it as focus leaving it does.
     let last: { value: ReturnType<typeof useSettingsDraft>; saved: unknown; canSave: unknown } | undefined;
-    const drafts = { useSettingsDraft: (...args: Parameters<typeof useSettingsDraft>) => {
+    const drafts = { ifDrafted, useSettingsDraft: (...args: Parameters<typeof useSettingsDraft>) => {
         const value = useSettingsDraft(...args);
         last = { value, saved: args[0], canSave: args[3]?.canSave };
         return value;
@@ -109,9 +109,8 @@ async function directVoice(context: TestContext, given: Partial<Voice> = {}, opt
         "../../../../../../logics/voice/conversionLatency": conversionLatency,
         "../../../../../../logics/common/pathExample": { pathExample: (file: string) => `/path/${file}` },
         "../../../../../../logics/voice/rvcStartOptions": rvcStartOptions,
-        "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ catalog: options.directml ? { runtimes: [{ id: rvcStartOptions.DIRECTML_RUNTIME }] } : { runtimes: [] } }) },
+        "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ catalog: options.directml ? { roles: CORE_RUNTIME_ROLES, runtimes: [{ id: "onnxruntime-directml" }] } : { runtimes: [] } }) },
         "../../../../../../logics/voice/voiceAudition": voiceAudition,
-        "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorText,
     });
     let props: DirectVoiceSettingsProps = { variant: "all" };
     const draw = (next: Partial<DirectVoiceSettingsProps> = {}) => {
@@ -381,7 +380,7 @@ test("where the DirectML runtime is offered, the worker can use it and the setup
     const setup = findIn(tree, node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
     const lead = findIn(setup, node => node.type === "lead").props;
     assert.deepEqual([lead.text, lead.details], ["voice_ui.rvc_directml_lead", "voice_ui.rvc_directml_details"]);
-    assert.deepEqual(ofType(setup, "runtime").map(node => node.props.engine), ["rvc", rvcStartOptions.DIRECTML_RUNTIME]);
+    assert.deepEqual(ofType(setup, "runtime").map(node => node.props.engine), ["rvc", "onnxruntime-directml"]);
     assert.equal(ofType(setup, "runtime")[1].props.disabled, false);
     const plain = await directVoice(context);
     assert.equal(find(plain.open({ variant: "rvc" }), node => node.type === "lead"), null);
@@ -395,7 +394,7 @@ test("the setup gives the runtime and the default voices first, and folds the fi
     const setup = findIn(v.open({ variant: "rvc" }), node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
     const parts = nodesIn(setup).map(node => node.type === "fold" ? `fold ${node.props.summary}` : node.type === "runtime" ? `runtime ${node.props.engine}` : String(node.type))
         .filter(part => part.startsWith("runtime") || ["downloads", "lead", "fold speech_servers.own_model"].includes(part));
-    assert.deepEqual(parts, ["runtime rvc", "downloads", "lead", `runtime ${rvcStartOptions.DIRECTML_RUNTIME}`, "fold speech_servers.own_model"]);
+    assert.deepEqual(parts, ["runtime rvc", "downloads", "lead", "runtime onnxruntime-directml", "fold speech_servers.own_model"]);
     const fold = findIn(setup, node => node.type === "fold");
     assert.deepEqual([fold.props.size, fold.props["data-own-model"]], ["link", "rvc"]);
     // What one's own files need is inside: the link, the drop zone and the three paths.
@@ -458,8 +457,8 @@ test("Start says the first thing it waits for: the route, the input, the setup, 
         assert.deepEqual(await reason({}, "rvc", saved), blocked("voice_ui.start_needs_setup"), JSON.stringify(saved));
     }
     assert.deepEqual(await reason({}, "rvc", { rvc_model: "VOICE.PTH", rvc_index: "v.INDEX", rvc_index_rate: 0.5 }), { disabled: false, reason: null }, "the file types in any case");
-    assert.deepEqual(await reason({ route: { ready: false } }), blocked("voice_ui.start_waiting_route"));
-    assert.deepEqual(await reason({ route: { ready: true, pending: true } }), blocked("voice_ui.start_waiting_route"));
+    assert.deepEqual(await reason({ route: { phase: "unavailable", ready: false } }), blocked("voice_ui.start_waiting_route"));
+    assert.deepEqual(await reason({ route: { phase: "confirming", ready: true, pending: true } }), blocked("voice_ui.start_waiting_route"));
     assert.deepEqual(await reason({ directSources: { sources: [microphone], error: "lost" } }), blocked("voice_ui.start_input_unavailable"));
     assert.deepEqual(await reason({ directState: { active: true, requested: true } }), blocked("hidden"), "running: no line under the button");
     assert.deepEqual(await reason({ directPending: { id: "x" } }), blocked("hidden"));
@@ -792,7 +791,7 @@ test("while the input runs, the RVC selection and the DirectML runtime wait, and
     const busy = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, mode: "passthrough" }, pending: true } }, { directml: true });
     const tree = busy.open({ variant: "rvc" });
     assert.equal(buttonNamed(tree, "voice_ui.select_rvc").props.disabled, true);
-    assert.deepEqual(ofType(tree, "runtime").map(node => [node.props.engine, node.props.disabled]), [["rvc", true], [rvcStartOptions.DIRECTML_RUNTIME, true]]);
+    assert.deepEqual(ofType(tree, "runtime").map(node => [node.props.engine, node.props.disabled]), [["rvc", true], ["onnxruntime-directml", true]]);
     const edit = async (field: string, value: string) => {
         const v = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, rvc_index: "v.index" } } });
         v.open({ variant: "rvc" });

@@ -26,7 +26,7 @@ export const SettingBox = () => {
     const { currentSelectedConfigTabId } = useStore_SelectedConfigTabId();
     const tab = currentSelectedConfigTabId.data;
     // A page of an experimental feature (settingsMenu.ts, FEATURE_TABS) is drawn only while it is on.
-    const feature = typeof tab === "string" ? FEATURE_TABS[tab] : undefined;
+    const feature = FEATURE_TABS[tab];
     const page = settingPage(tab);
     return feature === undefined ? page : <FeaturePage feature={feature}>{page}</FeaturePage>;
 };
@@ -57,7 +57,7 @@ const PAGES: Readonly<Record<SettingsPageId, ComponentType>> = {
     about_vrct: AboutVrct,
 };
 
-const settingPage = (tab: unknown) => {
+const settingPage = (tab: string) => {
     // The VRChat page holds the old "others" page.
     const id = tab === "others" ? "vrchat" : tab;
     if (!isSettingsPageId(id)) return null;

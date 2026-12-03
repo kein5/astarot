@@ -38,7 +38,7 @@ async function pathField() {
 }
 
 // The button alone, pressed, with what it asked the picker and what it said back.
-async function pickButton(answer: () => PickedPath | Promise<PickedPath>, props: { pick?: PathPick; disabled?: boolean } = {}) {
+async function pickButton(answer: () => PickedPath | Promise<PickedPath>, props: { pick?: PathPick; disabled?: boolean; current?: string | null } = {}) {
     const { runtime, module, asked } = await load(answer);
     const picked: string[] = [], unavailable: string[] = [];
     const draw = () => runtime.render(module.PathPickButton, { pick: GGUF, label: "Model GGUF path", current: "/models/old.gguf",
@@ -125,4 +125,12 @@ test("a disabled button opens nothing, and one picker opens at a time", async ()
     assert.deepEqual(slow.picked, ["/picked.gguf"]);
     slow.draw().props.onClick();
     assert.equal(slow.asked.length, 2, "the picker opens again once it closed");
+});
+
+// A file of any kind (an advanced setting's path), for a field that holds no path yet.
+test("a file of any kind is picked with no kinds to show, from no folder of its own when the field is empty", async () => {
+    const b = await pickButton(() => ({ ok: true, path: "/picked/any.bin" }), { pick: { kind: "file" }, current: null });
+    await b.press();
+    assert.deepEqual(b.asked, [[{ kind: "file" }, null, 'path_picker.choose_file_for:{"field":"Model GGUF path"}', 'path_picker.filter:{"patterns":""}']]);
+    assert.deepEqual(b.picked, ["/picked/any.bin"]);
 });

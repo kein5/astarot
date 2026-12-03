@@ -5,6 +5,7 @@
 
 mod common;
 
+use astarot_core::config::Platform;
 use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 
@@ -410,6 +411,172 @@ fn the_overlay_objects_are_answered_and_saved_field_by_field() {
     ui.stop();
 }
 
+/// The objects that the speech servers', the speech's and the direct voice's settings take
+/// (#1476): what each request is answered, refused with and saved as. Answers and saved values
+/// are compared as text, so the order of the fields and whether a number is whole count too.
+#[test]
+fn the_voice_and_speech_server_settings_are_answered_and_saved_field_by_field() {
+    // On Linux: the speech settings' check applies the rules of the core's platform.
+    let ui = Ui::with(Setup { platform: Platform::Linux, ..Setup::default() });
+    ui.ready();
+    let send = |endpoint: &str, data: Value| {
+        let answer = ui.request(endpoint, Some(data));
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"].to_string())
+    };
+    let taken = |result: &str| (200, result.to_string());
+
+    // The speech servers: `version` 1 and a row for each of the three profiles. A missing
+    // `version`, row or field takes its default, not the saved value; an unknown one, or one of
+    // the wrong type, refuses the object. The `profile_order` the page reads back is left out.
+    let servers = "/set/data/speech_server_settings";
+    let answer = |japanese: &str, multilingual: &str, asr: &str| {
+        format!(r#"{{"version":1,"profiles":{{"japanese":{japanese},"multilingual":{multilingual},"asr":{asr}}},"profile_order":["japanese","multilingual","asr"]}}"#)
+    };
+    let row = r#"{"model":"","vad_model":"","diarization_model":"","listening_model":"","voice_file":"","device":"auto","low_latency":false}"#;
+    let japanese = r#"{"model":"/m/ja.gguf","vad_model":"","diarization_model":"","listening_model":"","voice_file":"/v/ja.wav","device":"gpu","low_latency":true}"#;
+    let asr = r#"{"model":"/m/asr.gguf","vad_model":"/m/vad.gguf","diarization_model":"/m/diar.gguf","listening_model":"/m/listen.gguf","voice_file":"","device":"Vulkan0","low_latency":false}"#;
+    let changed = answer(japanese, row, asr);
+    let every = json!({
+        "profile_order": ["asr"],
+        "version": 1,
+        "profiles": {
+            "asr": { "listening_model": "/m/listen.gguf", "model": "/m/asr.gguf", "vad_model": "/m/vad.gguf", "diarization_model": "/m/diar.gguf", "device": "Vulkan0" },
+            "japanese": { "model": "/m/ja.gguf", "voice_file": "/v/ja.wav", "low_latency": true, "device": "gpu" },
+        },
+    });
+    assert_eq!(send(servers, every), taken(&changed));
+    let servers_refused = (400, r#"{"error_code":"speech_server_settings_invalid"}"#.to_string());
+    let profile = |name: &str, fields: Value| json!({ "profiles": { name: fields } });
+    for bad in [
+        json!(null),
+        json!("profiles"),
+        json!([]),
+        json!({ "running": true }),
+        json!({ "version": 2 }),
+        json!({ "version": 1.0 }),
+        json!({ "version": true }),
+        json!({ "version": "1" }),
+        json!({ "profiles": [] }),
+        json!({ "profiles": null }),
+        profile("asr_listening", json!({})),
+        profile("asr", json!(null)),
+        profile("asr", json!({ "language": "en" })),
+        profile("asr", json!({ "model": 5 })),
+        profile("asr", json!({ "device": null })),
+        profile("asr", json!({ "device": "Vulkan100" })),
+        profile("asr", json!({ "model": "a\nb" })),
+        profile("asr", json!({ "model": "m".repeat(4097) })),
+        profile("asr", json!({ "voice_file": "/v.wav" })),
+        profile("japanese", json!({ "low_latency": "true" })),
+        profile("japanese", json!({ "vad_model": "/m/vad.gguf" })),
+        profile("multilingual", json!({ "low_latency": true })),
+    ] {
+        assert_eq!(send(servers, bad.clone()), servers_refused, "{bad}");
+    }
+    assert_eq!(send("/get/data/speech_server_settings", Value::Null), taken(&changed));
+    assert_eq!(send(servers, json!({ "profile_order": 5 })), taken(&answer(row, row, row)));
+    let multilingual = r#"{"model":"/m/multi.gguf","vad_model":"","diarization_model":"","listening_model":"","voice_file":"","device":"cpu","low_latency":false}"#;
+    let servers_saved = answer(row, multilingual, row);
+    assert_eq!(send(servers, json!({ "profiles": { "multilingual": { "device": "cpu", "model": "/m/multi.gguf" } }, "profile_order": null })), taken(&servers_saved));
+
+    // The speech: some of its fields, each a string. A missing field keeps the saved value, and
+    // the saved order of the fields stays; an unknown field, a value that is not a string or a
+    // value the check refuses refuses the change.
+    let voice = "/set/data/voice_settings";
+    let voice_first = ui.ok("/get/data/voice_settings", None);
+    let voice_refused = (400, r#"{"error_code":"VOICE_SETTINGS_INVALID","message":"Invalid voice settings; select an output and local server.","data":null}"#.to_string());
+    let with = |saved: &Value, fields: &[(&str, &str)]| {
+        let mut value = saved.clone();
+        for (name, text) in fields {
+            value[*name] = json!(text);
+        }
+        value
+    };
+    assert_eq!(send(voice, json!({})), taken(&voice_first.to_string()));
+    let voice_changed = with(&voice_first, &[("mode", "original"), ("output_device", "Speakers"), ("multilingual_voice", "alba"), ("monitor_volume", "50")]);
+    assert_eq!(send(voice, json!({ "monitor_volume": "50", "multilingual_voice": "alba", "mode": "original", "output_device": "Speakers" })), taken(&voice_changed.to_string()));
+    for bad in [
+        json!(null),
+        json!("original"),
+        json!([]),
+        json!({ "unknown": "x" }),
+        json!({ "multilingual_voice": "ryan", "unknown": "x" }),
+        json!({ "mode": 1 }),
+        json!({ "monitor_volume": 50 }),
+        json!({ "monitor": null }),
+        json!({ "monitor": true }),
+        json!({ "monitor_volume": "101" }),
+        json!({ "output_device": "" }),
+        json!({ "japanese_url": "http://example.com" }),
+        json!({ "multilingual_voice": " " }),
+    ] {
+        assert_eq!(send(voice, bad.clone()), voice_refused, "{bad}");
+    }
+    assert_eq!(send("/get/data/voice_settings", Value::Null), taken(&voice_changed.to_string()));
+    let voice_saved = with(&voice_changed, &[("multilingual_voice", "ryan")]);
+    assert_eq!(send(voice, json!({ "multilingual_voice": "ryan" })), taken(&voice_saved.to_string()));
+
+    // The direct voice: its fields over the defaults, not the saved value. An unknown field or
+    // one of the wrong type or out of range refuses the object, and so does Seed-VC, first.
+    let direct = "/set/data/direct_voice_settings";
+    let direct_settings = |data: Value| {
+        let answer = ui.request(direct, Some(data));
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"]["settings"].to_string())
+    };
+    let direct_changed = r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"/m/voice.onnx","rvc_index":"","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"cuda","rvc_threads":64,"rvc_highpass":false}"#;
+    let every = json!({
+        "rvc_highpass": false, "rvc_pitch": -24, "mode": "converted", "rvc_index_rate": 1, "rvc_threads": 64, "rvc_device": "cuda",
+        "rvc_model": "/m/voice.onnx",
+    });
+    assert_eq!(direct_settings(every), taken(direct_changed));
+    let direct_refused = (400, r#"{"error_code":"vc_settings_invalid"}"#.to_string());
+    for bad in [
+        json!(null),
+        json!("passthrough"),
+        json!([]),
+        json!({ "unknown": 1 }),
+        json!({ "engine": "other" }),
+        json!({ "engine": null }),
+        json!({ "mode": "live" }),
+        json!({ "mode": 1 }),
+        json!({ "rvc_pitch": 25 }),
+        json!({ "rvc_pitch": -25 }),
+        json!({ "rvc_pitch": 1.0 }),
+        json!({ "rvc_pitch": "1" }),
+        json!({ "rvc_index_rate": 1.5 }),
+        json!({ "rvc_index_rate": -0.1 }),
+        json!({ "rvc_index_rate": true }),
+        json!({ "rvc_index_rate": "0.5" }),
+        json!({ "rvc_threads": -1 }),
+        json!({ "rvc_threads": 65 }),
+        json!({ "rvc_threads": 1.0 }),
+        json!({ "rvc_device": "tpu" }),
+        json!({ "rvc_highpass": 1 }),
+        json!({ "rvc_model": "a\nb" }),
+        json!({ "runtime": "r".repeat(4097) }),
+        json!({ "reference": null }),
+    ] {
+        assert_eq!(send(direct, bad.clone()), direct_refused, "{bad}");
+    }
+    let retired = (400, format!(r#"{{"error_code":"vc_engine_unavailable","settings":{direct_changed}}}"#));
+    for seed_vc in [json!({ "engine": "seed-vc" }), json!({ "engine": "seed-vc", "unknown": 1 }), json!({ "engine": "seed-vc", "rvc_pitch": 99 })] {
+        assert_eq!(send(direct, seed_vc.clone()), retired, "{seed_vc}");
+    }
+    let direct_saved = r#"{"mode":"passthrough","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"","rvc_index":"","rvc_pitch":3,"rvc_index_rate":0.0,"rvc_device":"auto","rvc_threads":2,"rvc_highpass":true}"#;
+    assert_eq!(direct_settings(json!({ "rvc_threads": 2, "rvc_pitch": 3 })), taken(direct_saved));
+
+    ui.ok("/run/shutdown", None);
+    let file = ui.saved();
+    assert_eq!(file["SPEECH_SERVER_SETTINGS"].to_string(), servers_saved.replace(r#","profile_order":["japanese","multilingual","asr"]"#, ""));
+    // The fields 0.5 added are left out while they hold their defaults.
+    let direct_file = r#"{"mode":"passthrough","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"","rvc_index":"","rvc_pitch":3,"rvc_index_rate":0.0,"rvc_threads":2}"#;
+    assert_eq!(file["DIRECT_VOICE_SETTINGS"].to_string(), direct_file);
+    for (name, text) in [("mode", "original"), ("output_device", "Speakers"), ("multilingual_voice", "ryan"), ("monitor_volume", "50")] {
+        assert_eq!(file["VOICE_SETTINGS"][name], text, "{name}");
+    }
+    ui.stop();
+}
+
 #[test]
 fn the_old_whisper_weights_are_left_alone() {
     // Up to 0.5 the settings showed the Whisper weights of 0.2 and earlier and removed them on
@@ -457,8 +624,9 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The listed features start off; the check itself is also tested
     // with made-up ids in src/config/schema.rs.
     // The tray companion and Talk AI graduated (#355, #388): every id saved for them is dropped.
-    // The saved phrases (#445) and the talk AI's proxy conversation (#1563) are on trial.
-    let off = json!({ "saved_phrases": false, "talk_ai_proxy": false });
+    // The saved phrases (#445), the talk AI's proxy conversation (#1563) and the avatar link (#382)
+    // are on trial.
+    let off = json!({ "saved_phrases": false, "talk_ai_proxy": false, "avatar_parameters": false });
     let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "graduated_long_ago": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/experimental_features"], off, "an id no longer listed is dropped");
@@ -470,7 +638,7 @@ fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The tray companion and Talk AI graduated (#355, #388): their old ids are not features any more.
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "tray_companion": true }))), off);
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai": true }))), off);
-    let on = json!({ "saved_phrases": true, "talk_ai_proxy": false });
+    let on = json!({ "saved_phrases": true, "talk_ai_proxy": false, "avatar_parameters": false });
     assert_eq!(ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": true }))), on);
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], on);
@@ -531,6 +699,31 @@ fn the_usage_environment_starts_at_both_and_takes_one_of_three() {
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/usage_environment"], json!("both"));
     assert_eq!(snapshot["/get/data/usage_presets"], json!(["nonverbal"]));
+    ui.stop();
+}
+
+#[test]
+fn the_first_run_setup_opens_by_itself_once_on_a_new_install_only() {
+    // A new install (#1572, ★6 (a)): it opens by itself after the usage data notice, once.
+    let ui = Ui::with(Setup::default());
+    let snapshot = ui.ready();
+    assert_eq!(snapshot["/get/data/first_run_setup_auto_open"], json!(true));
+    assert_eq!(snapshot["/get/data/first_run_setup"], json!(true), "the suggestion is a key of its own");
+    assert_eq!(ui.ok("/set/disable/first_run_setup_auto_open", None), json!(false));
+    assert_eq!(ui.ok("/get/data/first_run_setup_auto_open", None), json!(false));
+    assert_eq!(ui.ok("/get/data/first_run_setup", None), json!(true), "opening it by itself does not end the suggestion");
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["FIRST_RUN_SETUP_AUTO_OPEN"], json!(false));
+    ui.stop();
+    // An update: the app was used already, so it stays as it was, opened from the first screen (#935).
+    let ui = Ui::with(Setup { saved: Some(json!({ "UI_LANGUAGE": "ja" })), ..Setup::default() });
+    assert_eq!(ui.ready()["/get/data/first_run_setup_auto_open"], json!(false));
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["FIRST_RUN_SETUP_AUTO_OPEN"], json!(false), "the migration was saved");
+    ui.stop();
+    // A file that could not be read is a new start.
+    let ui = Ui::with(Setup { raw: Some("{not json".into()), ..Setup::default() });
+    assert_eq!(ui.ready()["/get/data/first_run_setup_auto_open"], json!(true));
     ui.stop();
 }
 
@@ -655,7 +848,7 @@ fn the_tray_companions_hexagram_is_a_switch_of_its_own_and_starts_off() {
     assert_eq!(ui.ok("/get/data/tray_companion_hexagram", None), json!(true));
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false, "talk_ai_proxy": false }));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false, "talk_ai_proxy": false, "avatar_parameters": false }));
     ui.stop();
 }
 
@@ -667,10 +860,10 @@ fn a_tray_companion_turned_on_while_it_was_experimental_keeps_its_hexagram() {
     let ui = Ui::with(Setup { saved: Some(json!({ "EXPERIMENTAL_FEATURES": { "tray_companion": true, "talk_ai": true } })), ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/tray_companion_hexagram"], json!(true));
-    assert_eq!(snapshot["/get/data/experimental_features"], json!({ "saved_phrases": false, "talk_ai_proxy": false }));
+    assert_eq!(snapshot["/get/data/experimental_features"], json!({ "saved_phrases": false, "talk_ai_proxy": false, "avatar_parameters": false }));
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["TRAY_COMPANION_HEXAGRAM"], json!(true));
-    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false, "talk_ai_proxy": false }));
+    assert_eq!(ui.saved()["EXPERIMENTAL_FEATURES"], json!({ "saved_phrases": false, "talk_ai_proxy": false, "avatar_parameters": false }));
     ui.stop();
 
     // Off there, absent, or a file that names the setting itself: nothing is carried over.

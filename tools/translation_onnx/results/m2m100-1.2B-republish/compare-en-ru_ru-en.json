@@ -1,0 +1,88 @@
+{
+  "model": "m2m100_1.2B",
+  "app_weight": "m2m100_1.2B-ct2-int8",
+  "app_repository": "jncraton/m2m100_1.2B-ct2-int8",
+  "onnx": "m2m100_1.2B-onnx-int8",
+  "ct2_model": "the app's pinned model",
+  "onnx_files": {
+    "decoder_model_merged_quantized.onnx": "9f8abc001800df671e24687d35ba4d630f57a61dfc1e4f2454db80b046c8c4cd",
+    "encoder_model_quantized.onnx": "320d82d8ca70c3820d0986f45b654424b8feb16a445524d52da26d90e74b580f",
+    "tokenizer.json": "8829d6a6593a07e732769df78393f8724edbcd401a091afa8ae58944fffc91f6",
+    "vocab.json": "732227c79c616054e3111ac02aeac8fd134502c0a83a26f84c95ccd9bfc1f68a",
+    "vocabulary.data": "ad02d2373e9e957289da714d59e8421a7d19642fb7502bb76074d641b5ddb728"
+  },
+  "sentences_per_direction": 100,
+  "test_set": "wmt20 (sacrebleu), first sentences of each direction",
+  "environment": {
+    "machine": "x86_64",
+    "system": "Linux",
+    "processor": "AMD Ryzen 9 9950X3D 16-Core Processor",
+    "ctranslate2_compute_type": "int8",
+    "threads": 4,
+    "packages": {
+      "ctranslate2": "4.9.0",
+      "transformers": "5.22.1",
+      "tokenizers": "0.23.3",
+      "sentencepiece": "0.2.3",
+      "sacrebleu": "2.6.0"
+    }
+  },
+  "directions": {
+    "en-ru": {
+      "app": {
+        "bleu": 15.92,
+        "chrf": 45.34
+      },
+      "onnx": {
+        "bleu": 15.9,
+        "chrf": 45.73
+      },
+      "same_translation": 56,
+      "chrf_onnx_against_app": 94.49,
+      "source_ids_differ": 0,
+      "decode_differs": 0,
+      "app_failed": 0,
+      "onnx_failed": 0,
+      "onnx_errors": [],
+      "app_seconds": 408.0,
+      "onnx_seconds": 417.2,
+      "onnx_backend": "{\"backend\":\"cpu\",\"fallback\":null,\"variant\":\"int8\"}",
+      "bleu_difference": -0.02,
+      "chrf_difference": 0.39
+    },
+    "ru-en": {
+      "app": {
+        "bleu": 35.35,
+        "chrf": 64.49
+      },
+      "onnx": {
+        "bleu": 36.15,
+        "chrf": 64.15
+      },
+      "same_translation": 58,
+      "chrf_onnx_against_app": 94.5,
+      "source_ids_differ": 0,
+      "decode_differs": 0,
+      "app_failed": 0,
+      "onnx_failed": 0,
+      "onnx_errors": [],
+      "app_seconds": 165.9,
+      "onnx_seconds": 130.4,
+      "onnx_backend": "{\"backend\":\"cpu\",\"fallback\":null,\"variant\":\"int8\"}",
+      "bleu_difference": 0.8,
+      "chrf_difference": -0.34
+    }
+  },
+  "totals": {
+    "sentences": 200,
+    "same": 114,
+    "source_ids_differ": 0,
+    "decode_differs": 0,
+    "app_failed": 0,
+    "onnx_failed": 0,
+    "app_seconds": 573.9,
+    "onnx_seconds": 547.6,
+    "mean_bleu_difference": 0.39,
+    "mean_chrf_difference": 0.02
+  }
+}

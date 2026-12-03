@@ -1,4 +1,5 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { audioRequest, isActive, readCatalog, readKey, readSources, screenRequest, sessionRequest, startRequest, IDLE_STATUS } from "./talkAi.ts";
 import type { AnswerOutput, AudioChoice, ScreenSource, TalkProvider } from "./talkAi.ts";
@@ -12,13 +13,24 @@ export const talkAiSession = createDomainStore<{ view: TalkView }>("talkAiSessio
 
 const set = (next: (view: TalkView) => TalkView) => talkAiSession.set("view", next);
 const current = () => talkAiSession.get("view");
+// Talk AI says a refusal of its requests on its page, the reads too (errors/featureRefusal.ts). Its
+// settings are not among them: a refused setting is said under its field or as a notice.
+const request = async (endpoint: string, data?: unknown) => {
+    const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
+    const refusal = refusalOf(reply);
+    if (refusal) fail(refusal.code || "talk_request_failed", endpoint);
+    return reply;
+};
+// A press: one that could not be sent is said on the page as well.
 const send = async (endpoint: string, data?: unknown) => {
-    const sent = await sendCommand(endpoint, data);
-    if (sent === false) set(view => refused(view, "backend_unavailable", endpoint));
+    const sent = wasSent(await request(endpoint, data));
+    if (!sent) set(view => refused(view, "backend_unavailable", endpoint));
     return sent;
 };
+// A read of what the page shows: the catalog, the kept keys, the screens, the status.
+export const read = async (endpoint: string) => wasSent(await request(endpoint));
 
-const updateCatalog = (value: unknown) => set(view => ({ ...view, catalog: readCatalog(value) }));
+const updateCatalog = (value: unknown) => set(view => ({ ...view, catalog: readCatalog(value), catalogError: null }));
 const updateKey = (value: unknown) => set(view => ({ ...view, key: readKey(value) ?? view.key }));
 const answerKey = (value: unknown) => set(view => ({ ...view, pending: null, error: null, key: readKey(value) ?? view.key }));
 const updateGeminiKey = (value: unknown) => set(view => ({ ...view, geminiKey: readKey(value) ?? view.geminiKey }));
@@ -31,7 +43,7 @@ const answerCheck = (value: unknown) => set(view => checked(view, value));
 // A refused request. A voice that could not start leaves a session nobody talks in: it ends.
 export const fail = (code: string, endpoint: string) => {
     set(view => refused(view, code, endpoint));
-    if (endpoint === AUDIO) void sendCommand(STOP);
+    if (endpoint === AUDIO) void request(STOP);
 };
 
 // Starts a conversation the user consented to, with the voice to start once it is ready.
@@ -105,7 +117,7 @@ const checkLocal = (destination: string) => {
 const setOutput = (output: AnswerOutput) => set(view => ({ ...view, output }));
 const setSource = (source: ScreenSource) => set(view => ({ ...view, source }));
 const clearError = () => set(view => ({ ...view, error: null }));
-const poll = () => sendCommand(STATUS);
+const poll = () => read(STATUS);
 const reset = () => talkAiSession.reset();
 // The engine stopped, and the conversation with it.
 const backendStopped = () => set(view => ({ ...view, status: IDLE_STATUS, pending: null, partner: null, audio: null, screen: null, check: null }));
@@ -147,5 +159,5 @@ talkAiActions.endTurn = () => { if (current().status.manual_turns) void endTurn(
 
 export const useTalkAiSession = () => ({
     view: talkAiSession.useValue("view"), start, sendAudio, share, sendScreen, stop, stopScreen, interrupt, endTurn, setKey, checkLocal, setOutput, setSource,
-    clearError, poll, updateCatalog, updateKey, answerKey, updateSources, updateStatus, answer, fail, reset, backendStopped,
+    clearError, poll, read, updateCatalog, updateKey, answerKey, updateSources, updateStatus, answer, fail, reset, backendStopped,
 });

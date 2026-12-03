@@ -450,6 +450,53 @@ fn complete_cache_is_reverified_and_a_damaged_one_is_downloaded_again() {
     }
 }
 
+fn unreadable(m: &Downloads) -> Vec<String> {
+    let state = m.state();
+    let listed = state.get("unreadable").and_then(Json::as_array).expect("every answer lists them");
+    listed.iter().map(|id| id.as_str().unwrap().to_string()).collect()
+}
+
+// #517: a published file speech.cpp could not read is listed until its files are verified again,
+// and it is left where it is: getting it again is a download, which asks for the consent.
+#[test]
+fn a_file_speech_cpp_cannot_read_is_listed_until_its_files_are_verified_again() {
+    let s = setup();
+    assert!(unreadable(&s.manager).is_empty());
+    start(&s.manager).unwrap();
+    let path = model_path(&finish(&s.manager));
+    // Not a file of the catalog's: a model of one's own, or a path beside the published one.
+    assert_eq!(s.manager.mark_unreadable(&s.root.join("mine.gguf")), None);
+    assert_eq!(s.manager.mark_unreadable(&path.with_file_name("other.gguf")), None);
+    assert!(unreadable(&s.manager).is_empty());
+
+    fs::write(&path, b"bad cache").unwrap();
+    assert_eq!(s.manager.mark_unreadable(&path).as_deref(), Some("test-model"));
+    assert_eq!(s.manager.mark_unreadable(&path), None, "recorded already");
+    assert_eq!(unreadable(&s.manager), ["test-model"], "listed once");
+    // The same file by another spelling of its path.
+    let spelled = path.parent().unwrap().join("..").join(path.parent().unwrap().file_name().unwrap()).join("model.gguf");
+    assert_eq!(s.manager.mark_unreadable(&spelled), None, "the same entry, recorded already");
+    assert_eq!(fs::read(&path).unwrap(), b"bad cache", "nothing is removed by the mark");
+    assert_eq!(s.opened.lock().unwrap().len(), 1, "nothing is downloaded by the mark");
+    // A check that finds the files changed leaves it listed.
+    check(&s.manager).unwrap_err();
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
+
+    // The download the user agrees to replaces the damaged folder and verifies the new files.
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert_eq!(fs::read(&path).unwrap(), CONTENT);
+    assert!(unreadable(&s.manager).is_empty());
+
+    // A check whose files match ends it too. A file that is gone is marked as well.
+    fs::rename(&path, path.with_extension("moved")).unwrap();
+    assert_eq!(s.manager.mark_unreadable(&path).as_deref(), Some("test-model"));
+    fs::rename(path.with_extension("moved"), &path).unwrap();
+    check(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert!(unreadable(&s.manager).is_empty());
+}
+
 #[test]
 fn a_damaged_cache_holding_anything_else_is_kept_and_fails() {
     let s = setup();
@@ -1046,4 +1093,18 @@ fn every_answer_carries_the_files_on_the_pc() {
     assert_eq!(on_pc(&applied), Some(files.clone()));
     assert_eq!(on_pc(&s.manager.cancel("test-model", text(&job, "job_id")).unwrap()), Some(files.clone()));
     assert_eq!(on_pc(&s.manager.state()), Some(files));
+}
+
+/// The catalog's answer sends the kinds of model (#1579), in the targets' order, so the UI keeps no
+/// list of its own.
+#[test]
+fn the_catalog_sends_each_kind_with_what_the_app_does_with_it() {
+    let s = setup();
+    let kinds = serde_json::to_value(s.manager.catalog()).unwrap()["kinds"].clone();
+    let ids: Vec<&str> = kinds.as_array().unwrap().iter().map(|kind| kind["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["japanese", "multilingual", "asr", "vad", "diarization", "rvc", "ocr", "translation", "voicevox"]);
+    assert_eq!(kinds[0], json!({"id": "japanese", "speech": true, "user_files": [{"role": "model", "suffix": ".gguf"}], "pathless": false}));
+    assert_eq!(kinds[5], json!({"id": "rvc", "speech": false, "user_files": [{"role": "model", "suffix": ".pth"}, {"role": "index", "suffix": ".index"}], "pathless": false}));
+    assert_eq!(kinds[7], json!({"id": "translation", "speech": false, "user_files": [], "pathless": true}));
+    assert_eq!(kinds[8], json!({"id": "voicevox", "speech": false, "user_files": [], "pathless": true}));
 }

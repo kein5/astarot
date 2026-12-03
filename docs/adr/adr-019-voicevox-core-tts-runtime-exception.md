@@ -3,12 +3,27 @@ date: 2026-11-23
 status: accepted
 era: rust-core
 validity: current
-implementation_status: pending
-implementation_checked: 2026-11-30
+implementation_status: implemented
+implementation_checked: 2026-12-03
+implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機（Intel Iris Xe と RTX 3060 Ti の PC）では、2026-12-03 にアプリを通して DirectML の経路の読み上げを確かめた（Issue #1747）。読み込まれた DirectML.dll は System32 の 1.15.6 で、古い 1.13.1 をワーカーとアプリの隣に置いても一度も読み込まれなかった。VRChat を動かしていない条件で実時間の 8.57 倍で合成し、出力先のループバックに音声が届いた。計算に使われた GPU は RTX 3060 Ti で、VOICEVOX CORE のログが示す GPU とは違った（本文の冒頭の計測の注記）。制限のあるキャラクターを含む VVM（6、7、15、16、17、18、20.vvm、決定の 4）は Issue #1747 で入った。TERMS.txt が制限する使い方を人物ごとの制限の種類にし、取得の前に種類ごとに確認を求め、声の選択でも示す。"
 evidence:
   - docs/adr/adr-019-voicevox-core-tts-runtime-exception.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
   - docs/adr/adr-008-external-speech-engines.md
+  - native/voicevox/src/bin/voicevox_worker.rs
+  - native/voicevox/src/synthesis.rs
+  - native/voicevox/tests/real_runtime.rs
+  - native/tts/src/in_app_voicevox.rs
+  - native/tts/tests/in_app_voicevox_real.rs
+  - native/model-catalog/src/voicevox.rs
+  - native/voice-conversion/src/runtime.rs
+  - native/core/src/controller/voice/voicevox.rs
+  - src-ui/views/app/config_page/setting_section/setting_box/tts/InAppVoicevox.tsx
+  - src-ui/logics/voice/modelRestrictions.ts
+  - tests/integration/inAppVoicevox.spec.ts
+  - tools/distribution_policy.py
+  - NOTICE.md
+  - docs/internals/licensing.md
 ---
 # ADR-019: Build VOICEVOX CORE into TTS with a dedicated worker that loads its C API dynamically (an exception to ADR-012)
 
@@ -17,7 +32,9 @@ evidence:
 Status: Accepted (2026-11-23, the record of the decision in Issue #1061). In-app Japanese TTS with VOICEVOX CORE becomes a managed exception to ADR-012, and the chosen setup is a thin Rust child process that dynamically loads the official C API and `voicevox_onnxruntime`. Whether to start the full implementation is decided separately, after seeing the results of PoCs on real Windows and Linux hardware.
 Date: 2026-11-23
 Decision owners: The repository's maintainers
-Related: Issue #1061, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../voice-stack/licensing.md), [model downloads](../voice-stack/model-downloads.md), `NOTICE.md`
+Related: Issue #1061, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../internals/licensing.md), [model downloads](../internals/model-downloads.md), `NOTICE.md`
+
+> **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011). The layout at the time of writing is that of 0.6.0 (`rust-core`), in which the Rust core (`native/core`) runs inside the app process, and OCR, local translation and RVC use Microsoft's official ONNX Runtime `1.31.0`. The upstream versions used in the evaluation are `voicevox_core` `0.17.1`, `voicevox_onnxruntime` `1.17.3` (a stable release), `voicevox_vvm` `0.17.1`, and the Open JTalk system dictionary `v1.11.1`.
 
@@ -31,6 +48,8 @@ In this ADR, "the app" means the app in this repository. Its display name is AST
 > - **The representative pack**: `0.vvm` stays the representative pack, and Amehare Hau (雨晴はう) stays selectable. `TERMS.txt` (`0.16.1` to `0.17.1`) has no entry for this character, so the app links to the character's own terms and shows their conditions (no R18 use, no audio that VOICEVOX did not generate directly). A catalog restriction kind means "no voice conversion" and is set per character: for such a character, the route from TTS into voice conversion is off, and the screen says why.
 > - **Credits in VRChat**: besides the four places of item 6, the voice choice suggests putting the credit in the VRChat profile or a similar place.
 > - **Distribution**: the GitHub release bundles only the worker; the C API, `voicevox_onnxruntime`, the dictionary and the VVMs are downloaded after consent. The SignPath Foundation's conditions do not allow proprietary components in a signed package, and `voicevox_onnxruntime` and the VVMs are proprietary. The Microsoft Store version leaves out in-app VOICEVOX until its handling in the Store is decided, and offers only the external engines of ADR-008.
+
+> **Measurement note** (2026-12-03, Issue #1747): The VOICEVOX CORE log can name a GPU that DirectML does not compute on. On the Windows PC of the measurements, which has an Intel Iris Xe and an NVIDIA GeForce RTX 3060 Ti, the log said that DirectML uses GPU 0 and that GPU 0 is the Iris Xe, but the load appeared on the RTX 3060 Ti every time. The order in which DXGI lists the GPUs seems not to match the GPU that DirectML uses. The worker cannot choose the GPU either: the initialize options of the C API have only the acceleration mode and the number of CPU threads. So in the data of the 2026-11-29 measurements, the runs `smoke_igpu` and `smoke_rtx` both ran on the RTX 3060 Ti, although the name of the first says the integrated GPU. The 1.76 times in the decision note above was measured on the RTX 3060 Ti, and this does not change. To tell which GPU does the work, look at the load on each GPU that the OS shows, not at the log.
 
 ## 1. Context
 
@@ -79,7 +98,7 @@ Based on the maintainers' decision of 2026-11-23 (Issue #1061), this ADR sets th
 6. **Licenses, consent and credit display (2.6 and 2.7 of ADR-012)**:
    - `VOICEVOX ENGINE` (LGPL-3.0) is not used, so no LGPL obligations arise.
    - To follow the own terms of `voicevox_onnxruntime` and of `.vvm` (credit is required, the voice library terms must be passed on to users, reverse engineering is forbidden), neither is bundled in the MIT distribution, and both are downloaded only after explicit consent.
-   - Credits are shown in these four places: (a) directly below the voice selection on the settings screen (the exact credit string of the selected character and a link to its terms), (b) the download consent screen (`TERMS.txt`, links to the terms of the included characters, and a clear statement that credit is required), (c) the "About ASTAROT" screen (VOICEVOX attribution text shown directly in `AboutVrct.tsx`), and (d) `NOTICE.md` and the license register (`docs/voice-stack/licensing.md`).
+   - Credits are shown in these four places: (a) directly below the voice selection on the settings screen (the exact credit string of the selected character and a link to its terms), (b) the download consent screen (`TERMS.txt`, links to the terms of the included characters, and a clear statement that credit is required), (c) the "About ASTAROT" screen (VOICEVOX attribution text shown directly in `AboutVrct.tsx`), and (d) `NOTICE.md` and the license register (`docs/internals/licensing.md`).
 7. **Realtime behavior and safety (2.6 of ADR-012)**:
    - Inference runs in the dedicated child process, not in audio callbacks or on the UI thread. Explicit cancel, mute and stop take effect at once, even during synthesis.
    - A crash or a timeout of the worker does not drag down the main app, the audio route, mute or other engines. On a failure, the app reports an error and keeps silent, and does not silently switch to the original voice or to another engine.
@@ -160,7 +179,9 @@ Revisit this exception ADR when any of the following applies.
 Status: 採用（2026-11-23、Issue #1061 の決定の記録）。VOICEVOX CORE によるアプリ内日本語読み上げを ADR-012 の管理対象の例外とし、薄い Rust 子プロセスから公式 C API と `voicevox_onnxruntime` を動的ロードする構成を採る。実装の本着手は、Windows と Linux の実機 PoC の結果を見てから別途判断する。
 Date: 2026-11-23
 Decision owners: リポジトリの保守担当者
-Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../voice-stack/licensing.md)、[モデルの取得](../voice-stack/model-downloads.md)、`NOTICE.md`
+Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../internals/licensing.md)、[モデルの取得](../internals/model-downloads.md)、`NOTICE.md`
+
+> **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）である。書いた時点の構成は、Rust の中核（`native/core`）がアプリのプロセスの中で動き、OCR・ローカル翻訳・RVC に Microsoft 公式の ONNX Runtime `1.31.0` を使う 0.6.0 の構成（`rust-core`）である。評価に使った上流の版は `voicevox_core` `0.17.1`、`voicevox_onnxruntime` `1.17.3`（正式版）、`voicevox_vvm` `0.17.1`、Open JTalk システム辞書 `v1.11.1` である。
 
@@ -174,6 +195,8 @@ Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[A
 > - **代表パック**：`0.vvm` を代表パックのままにし、雨晴はうも選べるままにする。`TERMS.txt`（`0.16.1`〜`0.17.1`）にはこの人物の項目がないので、本人の規約へのリンクと、その条件（R18 の利用の禁止、VOICEVOX で直接生成していない音声の禁止）を示す。カタログに「声質変換に使わない」という制限の種類を持たせ、人物ごとに付ける。この制限のある人物では、読み上げから声質変換への経路を止め、その理由を画面に示す。
 > - **VRChat でのクレジット**：6 の 4 か所に加えて、声の選択の近くに、VRChat のプロフィールなどへクレジットを書く案内を出す。
 > - **配布**：GitHub のリリースに同梱するのはワーカーだけで、C API、`voicevox_onnxruntime`、辞書、VVM は同意のあとで取得する。SignPath Foundation の条件は、署名するパッケージに独自の部品を入れることを認めず、`voicevox_onnxruntime` と VVM は独自の部品である。Microsoft Store 版は、Store での扱いが決まるまでアプリ内の VOICEVOX を外し、ADR-008 の外部エンジンだけにする。
+
+> **計測の注記**（2026-12-03、Issue #1747）：VOICEVOX CORE のログが示す GPU と、DirectML が計算に使う GPU は、違うことがある。計測に使った Windows の PC（Intel Iris Xe と NVIDIA GeForce RTX 3060 Ti）では、ログは DirectML に GPU 0 を使い、GPU 0 は Iris Xe だと示したが、負荷は毎回 RTX 3060 Ti に出た。DXGI が GPU を並べる順と、DirectML が実際に使う GPU が一致していないとみられる。ワーカーの側でも GPU は選べない。C API の初期化のオプションには、加速の方式と CPU のスレッド数しかない。このため、2026-11-29 の計測のデータの `smoke_igpu` と `smoke_rtx` は、前者の名前は内蔵 GPU を指すが、どちらも RTX 3060 Ti で動いていた。上の決定の注記の 1.76 倍が RTX 3060 Ti で測った値であることは変わらない。計算に使われている GPU は、ログではなく、OS が示す GPU ごとの負荷で見分ける。
 
 ## 1. Context（背景）
 
@@ -222,7 +245,7 @@ ADR-012 の 2.3（手順 1〜3）に沿って、speech.cpp への統合と既存
 6. **ライセンス、同意、クレジット表示（ADR-012 の 2.6・2.7）**:
    - `VOICEVOX ENGINE`（LGPL-3.0）を使わないため、LGPL の義務は発生しない。
    - `voicevox_onnxruntime` と `.vvm` の独自規約（クレジット表記必須、音声ライブラリ規約の利用者への継承義務、リバースエンジニアリング禁止）を守るため、どちらも MIT の配布物へ同梱せず、明示の同意を得てから取得する。
-   - クレジット表示は次の 4 箇所へ配置する。(a) 設定画面の声選択欄の直下（選択中キャラクターの正確なクレジット文字列と規約リンク）、(b) ダウンロード同意画面（`TERMS.txt` と収録キャラクター規約リンク、クレジット必須の明示）、(c) 「ASTAROT について」画面（`AboutVrct.tsx` への VOICEVOX 帰属文言の直接表示）、(d) `NOTICE.md` とライセンス台帳（`docs/voice-stack/licensing.md`）。
+   - クレジット表示は次の 4 箇所へ配置する。(a) 設定画面の声選択欄の直下（選択中キャラクターの正確なクレジット文字列と規約リンク）、(b) ダウンロード同意画面（`TERMS.txt` と収録キャラクター規約リンク、クレジット必須の明示）、(c) 「ASTAROT について」画面（`AboutVrct.tsx` への VOICEVOX 帰属文言の直接表示）、(d) `NOTICE.md` とライセンス台帳（`docs/internals/licensing.md`）。
 7. **リアルタイム性と安全性（ADR-012 の 2.6）**:
    - 推論は専用子プロセス内で行い、音声コールバックや UI スレッドに置かない。明示の取り消し・ミュート・停止は合成中でも即応する。
    - ワーカーの異常終了やタイムアウトでアプリ本体、音声経路、ミュート、他エンジンを巻き込まない。失敗時はエラーを通知して無音を保ち、元の声や別エンジンへ黙って切り替えない。

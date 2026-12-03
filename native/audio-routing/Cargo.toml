@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Audio device enumeration, identity, default following and voice routing for ASTAROT"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]
@@ -26,6 +26,11 @@ astarot-error-codes = { path = "../error-codes" }
 # The helpers and system tools it runs, owned so that none outlives its owner (#1348).
 astarot-ops = { path = "../ops" }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# The mute control's definition (tools/state_machines/voice-route.toml), which
+# src/voice_route/tests/conformance.rs checks against the code.
+toml = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }

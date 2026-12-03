@@ -1,9 +1,10 @@
 [package]
 name = "astarot"
-version = "0.0.0"
+# package.json's version: tools/update_version.py writes it here and in Cargo.lock.
+version = "0.7.0"
 description = "ASTAROT: speech, voice conversion and translated chat"
-authors = ["misyaguziya"]
 edition = "2024"
+license.workspace = true
 # Never published: cargo-deny (deny.toml) treats it as this repository's own code.
 publish = false
 
@@ -14,7 +15,7 @@ publish = false
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "astarot_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 # The executable's name, named here rather than left to the package's: the packages ship it, the
 # window class and the Windows firewall rules follow it, and tauri.conf.json's mainBinaryName
@@ -39,7 +40,7 @@ font-kit = "=0.14.3"
 # `pipewire` lists and watches the audio devices through libpipewire-0.3 (its development
 # files and libclang are needed to build); it changes nothing on Windows. `onnx-translation`
 # is the local translation on ONNX Runtime, loaded at run time like chat reading's (nothing is
-# linked or fetched at build time; see docs/voice-stack/core-integration.md, decisions 1 and 2).
+# linked or fetched at build time; see docs/internals/core-integration.md, decisions 1 and 2).
 astarot-core = { path = "../native/core", features = ["pipewire", "onnx-translation"] }
 # The names the app goes by outside its code (ADR-014): folders, the app ID, environment variables.
 astarot-app-identity = { path = "../native/app-identity" }
@@ -53,6 +54,15 @@ base64 = { workspace = true }
 # Already locked through tauri-plugin-updater; the AppImage replacement's tests use a folder of
 # their own.
 tempfile = { workspace = true }
+# Already locked through tauri-build; the hexagram's definition (tools/state_machines/tray-hexagram.toml)
+# is read with it and checked against the code (src/companion/machine/conformance.rs).
+toml = { workspace = true }
+
+# Tauri's mock runtime (`tauri::test`), for the tests of the code that is generic over `Runtime`
+# (decision 4 of the plan to raise the Rust coverage, 2026-12-01). The `test` feature adds no crate.
+# Not on Windows, where a test binary that makes windows on it did not start (see `ui_state::mock`).
+[target.'cfg(not(windows))'.dev-dependencies]
+tauri = { version = "=2.12.5", features = ["test"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "=2.4.1"

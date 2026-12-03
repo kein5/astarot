@@ -16,11 +16,11 @@ evidence:
 Status: Accepted (2026-11-17). Sets the development principles, the division of responsibilities by function and the rules for adopting new models and runtimes. Existing code does not change.
 Date: 2026-11-17
 Decision owners: The repository maintainers
-Related: Issue #507, [ADR 001 to 003](README.md), [ADR-004](adr-004-audio-integration-boundaries.md), [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-007](adr-007-translated-speech-through-voice-conversion.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Core integration](../voice-stack/core-integration.md), [Inference runtime comparison](../voice-stack/inference-runtime-comparison.md), `AGENTS.md`, `NOTICE.md`
+Related: Issue #507, [ADR 001 to 003](README.md), [ADR-004](adr-004-audio-integration-boundaries.md), [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-007](adr-007-translated-speech-through-voice-conversion.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Core integration](../internals/core-integration.md), [Inference runtime comparison](../records/inference-runtime-comparison.md), `AGENTS.md`, `NOTICE.md`
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT, decided in ADR-011, and identifiers such as the executable name and the app ID remain VRCT-VOX.
 
-> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. The files that the body names by file name only, `core-integration.md`, `model-downloads.md` and `release-candidates.md`, are still in `docs/voice-stack/` ([Core integration](../voice-stack/core-integration.md), [Model downloads](../voice-stack/model-downloads.md), [Release candidates](../voice-stack/release-candidates.md)). The body has not been rewritten.
+> **Migration note** (2026-11-18, Issue #587): This ADR was written while it was in `docs/voice-stack/`. The files that the body names by file name only, `core-integration.md`, `model-downloads.md` and `release-candidates.md`, are now in `docs/internals/` ([Core integration](../internals/core-integration.md), [Model downloads](../internals/model-downloads.md), [Release candidates](../internals/release-candidates.md)). The folder was renamed from `docs/voice-stack/` on 2026-12-02, and the path of the license ledger in 2.7 was changed to `docs/internals/licensing.md` at the same time. The rest of the body has not been rewritten.
 
 ## 1. Context
 
@@ -39,7 +39,7 @@ The app combines speech recognition, text to speech, voice conversion, captions,
 | Function | Current implementation |
 |---|---|
 | Speech recognition (including realtime), text to speech | The bundled speech.cpp server |
-| Speaker diarization | Nemotron 3 Diarization loaded into the same speech.cpp server ([Speaker diarization selection](../voice-stack/speaker-diarization-2026-11-13.md)) |
+| Speaker diarization | Nemotron 3 Diarization loaded into the same speech.cpp server ([Speaker diarization selection](../records/speaker-diarization-2026-11-13.md)) |
 | VAD for recordings | There is a hook for it (`vrct_transcription::vad`), but the engine is undecided. For now, recordings are split by volume (item 13 of `core-integration.md`) |
 | Speech enhancement, AI noise removal | Not implemented |
 | Voice conversion (RVC) | An in-house Rust implementation, `native/rvc-runtime`. It runs in a separate process, `vrct-rvc-worker`, and infers with ONNX Runtime (`ort`). The ONNX Runtime and CUDA libraries and the HuBERT and RMVPE weights are downloaded after consent (`NOTICE.md`) |
@@ -157,7 +157,7 @@ New models, runtimes and components meet the following.
 
 ### 2.7 Responsibility for licenses and verification
 
-- **Licenses**: The change that adds a model, engine, runtime or other distributed file (the PR, or the exception ADR for an exception) is responsible for checking its license and whether it may be redistributed. The results go in `NOTICE.md`, `docs/voice-stack/licensing.md` and the model catalog.
+- **Licenses**: The change that adds a model, engine, runtime or other distributed file (the PR, or the exception ADR for an exception) is responsible for checking its license and whether it may be redistributed. The results go in `NOTICE.md`, `docs/internals/licensing.md` and the model catalog.
 - **Windows and Linux verification**: A change adopted into the product states its results on both OSes in the PR. If it cannot be checked on one OS, write "not verified", and check it during release candidate verification (`release-candidates.md`) before it goes into a stable release.
 
 ## 3. Alternatives considered
@@ -167,7 +167,7 @@ New models, runtimes and components meet the following.
 | Mixed runtimes | Pick the best runtime for each feature case by case | The costs in section 1.1 grow with every feature. The reasons for each choice and the conditions for revisiting it are not recorded either |
 | Everything on GGML | Move OCR and translation to speech.cpp or GGML as well | OCR and translation are outside speech.cpp's scope and do not fit the upstream design. It would throw away the current implementation and verification on ONNX Runtime |
 | No principle, keep things as they are | Keep the existing setup and decide on each new model case by case | The current setup stays, but there is no criterion that stops new models from adding runtimes |
-| Rust runtimes other than ONNX Runtime (tract, rten, candle, burn) | Run OCR, translation and VAD on a different runtime | In the [inference runtime comparison](../voice-stack/inference-runtime-comparison.md), ONNX Runtime was the only one that ran every model. The option of moving VAD alone to another runtime remains undecided in item 53 of `core-integration.md` |
+| Rust runtimes other than ONNX Runtime (tract, rten, candle, burn) | Run OCR, translation and VAD on a different runtime | In the [inference runtime comparison](../records/inference-runtime-comparison.md), ONNX Runtime was the only one that ran every model. The option of moving VAD alone to another runtime remains undecided in item 53 of `core-integration.md` |
 
 ## 4. Consequences
 
@@ -246,7 +246,7 @@ Revisit this ADR or an exception ADR when:
 - upstream changes its policy, or decides not to accept a proposal
 - a model or runtime in use is upgraded to a new version
 - performance or quality gets worse on real hardware
-- the license, the redistribution terms or the download source changes (for example, the DirectML build of ONNX Runtime no longer being updated; see the [inference runtime comparison](../voice-stack/inference-runtime-comparison.md))
+- the license, the redistribution terms or the download source changes (for example, the DirectML build of ONNX Runtime no longer being updated; see the [inference runtime comparison](../records/inference-runtime-comparison.md))
 - a serious vulnerability is found in a runtime
 - the range of supported OSes or GPUs changes
 
@@ -266,11 +266,11 @@ Revisit this ADR or an exception ADR when:
 Status: 採用（2026-11-17）。開発の原則、機能ごとの責務の分担、新しいモデルとランタイムの採用規則を定める。既存のコードは変えない。
 Date: 2026-11-17
 Decision owners: リポジトリの保守担当者
-Related: Issue #507、[ADR 001〜003](README.md)、[ADR-004](adr-004-audio-integration-boundaries.md)、[ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-007](adr-007-translated-speech-through-voice-conversion.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md)、[中核の統合](../voice-stack/core-integration.md)、[推論ランタイムの比較](../voice-stack/inference-runtime-comparison.md)、`AGENTS.md`、`NOTICE.md`
+Related: Issue #507、[ADR 001〜003](README.md)、[ADR-004](adr-004-audio-integration-boundaries.md)、[ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-007](adr-007-translated-speech-through-voice-conversion.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md)、[中核の統合](../internals/core-integration.md)、[推論ランタイムの比較](../records/inference-runtime-comparison.md)、`AGENTS.md`、`NOTICE.md`
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ADR-011 で決めた ASTAROT で、実行ファイル名やアプリ ID などの識別子は VRCT-VOX のままである。
 
-> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。本文でファイル名だけを書いた `core-integration.md`、`model-downloads.md`、`release-candidates.md` は、いまも `docs/voice-stack/` にある（[中核の統合](../voice-stack/core-integration.md)、[モデルの取得](../voice-stack/model-downloads.md)、[配布候補](../voice-stack/release-candidates.md)）。本文は書き換えていない。
+> **移行の注記**（2026-11-18、Issue #587）：この ADR は `docs/voice-stack/` にあったときに書いた。本文でファイル名だけを書いた `core-integration.md`、`model-downloads.md`、`release-candidates.md` は、いまは `docs/internals/` にある（[中核の統合](../internals/core-integration.md)、[モデルの取得](../internals/model-downloads.md)、[配布候補](../internals/release-candidates.md)）。フォルダーの名前は 2026-12-02 に `docs/voice-stack/` から変え、そのときに 2.7 のライセンス台帳のパスも `docs/internals/licensing.md` に直した。ほかの本文は書き換えていない。
 
 ## 1. Context（背景）
 
@@ -289,7 +289,7 @@ Related: Issue #507、[ADR 001〜003](README.md)、[ADR-004](adr-004-audio-integ
 | 機能 | 現在の実装 |
 |---|---|
 | 音声認識（リアルタイムを含む）、読み上げ | 同梱の speech.cpp のサーバ |
-| 話者分離 | 同じ speech.cpp のサーバに Nemotron 3 Diarization を読み込む（[話者分離の選定](../voice-stack/speaker-diarization-2026-11-13.md)） |
+| 話者分離 | 同じ speech.cpp のサーバに Nemotron 3 Diarization を読み込む（[話者分離の選定](../records/speaker-diarization-2026-11-13.md)） |
 | 録音の VAD | 差し込む口（`vrct_transcription::vad`）はあるが、エンジンは未決。今は音量で区切る（`core-integration.md` の 13） |
 | 音声強調、AI のノイズ除去 | 実装なし |
 | 声質変換（RVC） | 自前の Rust 実装 `native/rvc-runtime`。別プロセスの `vrct-rvc-worker` で動き、ONNX Runtime（`ort`）で推論する。ONNX Runtime と CUDA のライブラリと HuBERT、RMVPE の重みは、同意を得てから取得する（`NOTICE.md`） |
@@ -407,7 +407,7 @@ ASR、TTS、VAD、話者に関わるモデル、音声強調、VC の新しい�
 
 ### 2.7 ライセンスと検証の責任
 
-- **ライセンス**: モデル、エンジン、ランタイム、その他の配布物ごとに、ライセンスと再配布の可否を確かめるのは、それを足す変更（PR、例外なら例外の ADR）である。結果は `NOTICE.md`、`docs/voice-stack/licensing.md`、モデルのカタログに書く。
+- **ライセンス**: モデル、エンジン、ランタイム、その他の配布物ごとに、ライセンスと再配布の可否を確かめるのは、それを足す変更（PR、例外なら例外の ADR）である。結果は `NOTICE.md`、`docs/internals/licensing.md`、モデルのカタログに書く。
 - **Windows と Linux の検証**: 製品に採用する変更は、両方の OS での結果を PR に書く。片方の OS で確かめられないときは「未確認」と書き、リリース候補の確認（`release-candidates.md`）で確かめてから正式版に入れる。
 
 ## 3. Alternatives considered（検討した案）
@@ -417,7 +417,7 @@ ASR、TTS、VAD、話者に関わるモデル、音声強調、VC の新しい�
 | ランタイムの混在 | 機能ごとに一番よいランタイムをその都度選ぶ | 1.1 のコストが機能の数だけ増える。選んだ理由と見直す条件も残らない |
 | すべて GGML にする | OCR と翻訳も speech.cpp や GGML に移す | OCR と翻訳は speech.cpp の扱う範囲の外にあり、上流の設計に合わない。ONNX Runtime で動いている今の実装と検証を捨てることになる |
 | 原則を決めず、今のまま | 既存の構成を保ち、新しいモデルはその都度判断する | 今の構成は保てるが、新しいモデルでランタイムが増えるのを止める基準がない |
-| ONNX Runtime 以外の Rust のランタイム（tract、rten、candle、burn） | OCR、翻訳、VAD を別のランタイムで動かす | [推論ランタイムの比較](../voice-stack/inference-runtime-comparison.md)では、全部のモデルが動いたのは ONNX Runtime だけだった。VAD だけを別にする案は `core-integration.md` の 53 で未決のまま |
+| ONNX Runtime 以外の Rust のランタイム（tract、rten、candle、burn） | OCR、翻訳、VAD を別のランタイムで動かす | [推論ランタイムの比較](../records/inference-runtime-comparison.md)では、全部のモデルが動いたのは ONNX Runtime だけだった。VAD だけを別にする案は `core-integration.md` の 53 で未決のまま |
 
 ## 4. Consequences（結果）
 
@@ -496,7 +496,7 @@ ONNX Runtime 系の OCR とローカル翻訳は、2.2 の分担どおりなの�
 - 上流が方針を変えたとき、または提案を受け入れないと決めたとき
 - 使っているモデルやランタイムの版を上げるとき
 - 実機で性能や品質が悪くなったとき
-- ライセンス、再配布の条件、取得元が変わったとき（たとえば DirectML 版の ONNX Runtime の更新が止まっていること。[推論ランタイムの比較](../voice-stack/inference-runtime-comparison.md)）
+- ライセンス、再配布の条件、取得元が変わったとき（たとえば DirectML 版の ONNX Runtime の更新が止まっていること。[推論ランタイムの比較](../records/inference-runtime-comparison.md)）
 - ランタイムに深刻な脆弱性が見つかったとき
 - 対応する OS や GPU の範囲を変えるとき
 

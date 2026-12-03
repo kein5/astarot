@@ -1,7 +1,7 @@
 import * as styles from "./ExperimentalFeatures.css.ts";
 import { useI18n } from "@useI18n";
 import { useExperimentalFeatures, useVr } from "@logics_configs";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../../../../../logics/common/ipcClient.ts";
 import RedoSvg from "@images/redo.svg?react";
 import CheckMarkSvg from "@images/check_mark.svg?react";
 import {
@@ -17,6 +17,7 @@ import { ActionButtonContainer, SwitchContainer } from "../_templates/Templates"
 import { SectionLabelComponent } from "../_components";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { PagePointer } from "../_components/page_pointer/PagePointer";
+import { AvatarParametersSettings } from "./AvatarParameters";
 
 type Current = { state?: string; data?: unknown };
 
@@ -36,7 +37,6 @@ type VrPanelProps = { current: Current; toggle: () => unknown; resetLauncher: ()
 // off until the user turns it on here (Issue #361).
 export const ExperimentalFeatures = () => {
     const { currentIsEnabledOverlayVrPanel, toggleIsEnabledOverlayVrPanel } = useVr();
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentExperimentalFeatures, setExperimentalFeatures } = useExperimentalFeatures();
     return (
         <ExperimentalFeatureList
@@ -44,7 +44,7 @@ export const ExperimentalFeatures = () => {
             current={currentExperimentalFeatures}
             setValues={setExperimentalFeatures}
             vrPanel={{ current: currentIsEnabledOverlayVrPanel, toggle: toggleIsEnabledOverlayVrPanel,
-                resetLauncher: () => asyncStdoutToPython("/run/vr_launcher_reset") }}
+                resetLauncher: () => sendCommand("/run/vr_launcher_reset") }}
         />
     );
 };
@@ -81,6 +81,8 @@ export const ExperimentalFeatureList = ({ features, current, setValues, vrPanel 
                                 (DESIGN.md "Roles in settings", #1266 K-4). */}
                             {id === "saved_phrases" && enabled && <PagePointer label={t("config_page.experimental_features.items.saved_phrases.page.label")}
                                 description={t("config_page.experimental_features.items.saved_phrases.page.desc")} tab="saved_phrases" />}
+                            {/* The avatar link's parts and parameter names (#382), set where it is turned on. */}
+                            {id === "avatar_parameters" && enabled && <AvatarParametersSettings />}
                         </div>
                     );
                 })}

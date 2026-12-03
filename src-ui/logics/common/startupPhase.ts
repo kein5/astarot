@@ -1,6 +1,3 @@
-import { downloadProgress } from "../main/setupNeeds.ts";
-import type { DownloadProgress, ModelWeight } from "../main/setupNeeds.ts";
-
 // The sidecar session's BackendStartupState (see sidecarSession.ts).
 export type BackendStartupState = "starting" | "running" | "failed" | "stopped";
 
@@ -46,17 +43,3 @@ export const describeStartupFailure = (detail: unknown): StartupFailure => {
     const message = typeof detail === "string" ? detail : (detail as StartupFailureDetail | null | undefined)?.message;
     return { kind: "spawn", message: typeof message === "string" && message.trim() ? message.trim().slice(0, 200) : null };
 };
-
-// One model the engine fetches before it is ready.
-export interface StartupDownload {
-    kind: "translation";
-    id: unknown;
-    progress: DownloadProgress;
-}
-
-// Models the engine fetches before it is ready: the translation model, when
-// AUTO_DOWNLOAD_MODELS is on. Same "pending" / percentage reading as the first
-// screen's setup list. "kind" names the model in the startup list.
-export const startupDownloads = ({ translationWeights }: { translationWeights?: readonly (ModelWeight | null | undefined)[] | null }): StartupDownload[] => (translationWeights || [])
-    .map((weight): StartupDownload => ({ kind: "translation", id: weight?.id, progress: downloadProgress(weight) }))
-    .filter(item => item.progress !== null);

@@ -95,4 +95,4 @@ WindowsとLinuxの欄は実機で確かめた範囲です。どちらの版も�
 
 結果に入るのはアプリとOSのバージョン、CPUとGPUの名前、メモリの量、GPUのドライバのバージョン、モデルの名前、計った時間とずれだけです。ユーザー名、ファイルの場所、読み上げた文や聞き取った文は入りません。アプリは何も送りません。送るかどうかは全文を見てから選べます。
 
-このページの根拠は開発者向けの[対応環境の検証の記録](https://github.com/kein5/astarot/blob/develop/docs/voice-stack/platform-verification.md)にあります。
+このページの根拠は開発者向けの[対応環境の検証の記録](https://github.com/kein5/astarot/blob/develop/docs/internals/platform-verification.md)にあります。

@@ -10,8 +10,9 @@ import { Description } from "../_components/description/Description";
 import { SetupSection } from "../_components/setup_section/SetupSection";
 import type { VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import type { DraftState } from "../../../../../../logics/voice/useSettingsDraft";
-import type { Translate } from "../../../../../../logics/voice/voiceErrorText.ts";
-import { Button, Select, SelectOptGroup, SelectOption, TextField } from "../../../../../kit/index.ts";
+import type { Translate } from "../../../../../../logics/errors/errorText.ts";
+import { Button, Select, SelectOptGroup, SelectOption, TextField } from "astarot-segal";
+import { InAppVoicevoxVoice, VOICEVOX_CORE, useInAppVoicevoxOffered } from "./InAppVoicevox";
 
 export type TtsEngineId = "voicevox" | "coeiroink" | "aivis" | "sharevox";
 // url: the setting that holds the engine's address; example: its own address.
@@ -66,15 +67,17 @@ export const COEIROINK_DEFAULTS: Readonly<Record<string, string>> = { ...Object.
 
 // How an engine with the VOICEVOX API reads: the Scale fields of its AudioQuery, one set per
 // engine. The defaults are the engines' own, and the core leaves a field at its default as the
-// engine wrote it (native/tts/src/settings.rs, AUDIO_QUERY_RANGES; ADR-008 5.2).
-export const AUDIO_QUERY_ENGINES: readonly TtsEngineId[] = ["voicevox", "aivis", "sharevox"];
+// engine wrote it (native/tts/src/settings.rs, AUDIO_QUERY_RANGES; ADR-008 5.2). In-app VOICEVOX
+// (ADR-019) reads with the same fields.
+export type AudioQueryEngine = TtsEngineId | typeof VOICEVOX_CORE;
+export const AUDIO_QUERY_ENGINES: readonly AudioQueryEngine[] = ["voicevox", "aivis", "sharevox", VOICEVOX_CORE];
 const SCALE_NUMBERS: readonly (Omit<ReadingNumber, "key"> & { readonly name: string })[] = [
     { name: "speed", min: 0.5, max: 2, step: 0.05, fallback: "1.0" },
     { name: "volume", min: 0, max: 2, step: 0.05, fallback: "1.0" },
     { name: "pitch", min: -0.15, max: 0.15, step: 0.01, fallback: "0.0" },
     { name: "intonation", min: 0, max: 2, step: 0.05, fallback: "1.0" },
 ];
-export const audioQueryNumbers = (engine: TtsEngineId) => SCALE_NUMBERS.map(item => ({ ...item, key: `${engine}_${item.name}` }));
+export const audioQueryNumbers = (engine: AudioQueryEngine) => SCALE_NUMBERS.map(item => ({ ...item, key: `${engine}_${item.name}` }));
 const AUDIO_QUERY_NUMBERS = AUDIO_QUERY_ENGINES.flatMap(audioQueryNumbers);
 
 const validNumber = ({ key, min, max }: ReadingNumber, draft: VoiceSettings) => {
@@ -111,7 +114,7 @@ const numberFields = <F extends ReadingNumber>({ t, numbers, label, value, set, 
 
 // The reading of VOICEVOX, AivisSpeech or SHAREVOX, each with its own values.
 export interface AudioQueryOptionsProps {
-    engine: TtsEngineId;
+    engine: AudioQueryEngine;
     draft: VoiceSettings;
     setDraft: TtsDraftSetter;
     // Saves at once (#1111): the reset is a choice, not typing.
@@ -126,7 +129,7 @@ export const AudioQueryOptions = ({ engine, draft, setDraft, resetDraft = setDra
     const value = (key: string) => draft[key] ?? defaults[key];
     const set = (key: string, text: string) => setDraft(current => ({ ...current, [key]: text }));
     const changed = numbers.some(item => value(item.key) !== item.fallback);
-    const name = TTS_ENGINES[engine].name;
+    const name = isTtsEngine(engine) ? TTS_ENGINES[engine].name : t("voice_ui.engine.voicevox_core");
     return <SetupSection title={t("voice_ui.engine.audio_query.title", { engine: name })}
         desc={t("voice_ui.engine.audio_query.description", { engine: name })}
         status={t("voice_ui.engine.audio_query.status", { speed: value(`${engine}_speed`) })}>
@@ -181,13 +184,17 @@ export const TtsEngine = ({ draft, setDraft, resetDraft, saved, part }: TtsEngin
     const [linkError, setLinkError] = useState<string | null>(null);
     const engine = draft.japanese_engine || "speechcpp";
     const spec = ttsEngineSpec(engine), terms = spec?.terms;
+    const inApp = engine === VOICEVOX_CORE;
+    // In-app VOICEVOX only where the package ships its worker. A saved choice stays in the list,
+    // and its voice part says that this package does not include it.
+    const inAppOffered = useInAppVoicevoxOffered() || inApp;
     const url = spec ? draft[spec.url] ?? "" : "";
     const check = () => send("/get/data/tts_engine_voices", { engine, url });
     const choice = part !== "details", details = part !== "choice";
     // Check when an engine is chosen or the page opens with one; a typed URL is checked with the
     // button. The part with the engine's settings checks it; the choice alone does not.
     // biome-ignore lint/correctness/useExhaustiveDependencies: only the engine starts a check (see above), not the typed URL.
-    useEffect(() => { if (spec && details) check(); }, [engine]);
+    useEffect(() => { if (spec && details) void check(); }, [engine]);
 
     const choose = (value: string) => setDraft(current => {
         // A voice belongs to its engine. Coming back to the saved engine brings its saved voice back.
@@ -206,19 +213,27 @@ export const TtsEngine = ({ draft, setDraft, resetDraft, saved, part }: TtsEngin
     const voices = result?.connected ? result.voices ?? [] : [];
     const speakers = [...new Set(voices.map(voice => voice.speaker))];
     const voiceKnown = voices.some(voice => voice.id === draft.engine_voice_id);
-    // The engine as one that reads with the VOICEVOX API, if it is one.
-    const audioQuery = AUDIO_QUERY_ENGINES.find(item => item === engine);
+    // The engine as one that reads with the VOICEVOX API, if it is one (in-app VOICEVOX's are with its voice).
+    const audioQuery = spec && AUDIO_QUERY_ENGINES.find(item => item === engine);
     const state = !result || result.pending ? "checking" : result.connected ? "connected" :
         result.error_code === "tts_engine_url_invalid" ? "url_invalid" : "not_connected";
 
     return <>
         {/* The description follows the chosen engine: AI voice needs a speech server, the others are installed by the user. */}
-        {choice && <FormRow label={t("voice_ui.engine.label")} description={t(spec ? "voice_ui.engine.description" : "voice_ui.engine.description_speechcpp")}>
+        {choice && <FormRow label={t("voice_ui.engine.label")} description={t(inApp ? "voice_ui.engine.description_voicevox_core" : spec ? "voice_ui.engine.description" : "voice_ui.engine.description_speechcpp")}>
             <Select aria-label={t("voice_ui.engine.label")} value={engine} onChange={event => choose(event.target.value)}>
                 <SelectOption value="speechcpp">{t("voice_ui.engine.speechcpp")}</SelectOption>
+                {/* In-app VOICEVOX (ADR-019), apart from the VOICEVOX installed on the PC below it. */}
+                {inAppOffered && <SelectOption value={VOICEVOX_CORE}>{t("voice_ui.engine.voicevox_core")}</SelectOption>}
                 {Object.entries(TTS_ENGINES).map(([id, item]) => <SelectOption key={id} value={id}>{item.name}</SelectOption>)}
             </Select>
         </FormRow>}
+        {/* In-app VOICEVOX's voice, where it reads and how, with the engine's choice: it has no
+            address to set among the external engines. */}
+        {choice && inApp && <>
+            <InAppVoicevoxVoice draft={draft} setDraft={setDraft} />
+            <AudioQueryOptions key={VOICEVOX_CORE} engine={VOICEVOX_CORE} draft={draft} setDraft={setDraft} resetDraft={resetDraft} />
+        </>}
         {details && spec && <>
             <p>
                 <a href={spec.site} target="_blank" rel="noreferrer" onClick={event => open(event, spec.site)}>{t("voice_ui.engine.site", { engine: spec.name })}</a>

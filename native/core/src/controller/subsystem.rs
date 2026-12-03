@@ -7,7 +7,7 @@
 //! [`Core::shutdown`] stops the parts phase by phase, in [`ShutdownPhase`]'s order, and the parts of
 //! one phase in the order `subsystems` lists them.
 
-use super::{Core, adapters, audio_devices, downloads, gpu_check, lock_order, messages, ocr, overlay, readiness, speech, steamvr, talk_ai, transcription, translation, voice};
+use super::{Core, adapters, audio_devices, avatar, downloads, gpu_check, lock_order, messages, ocr, overlay, readiness, speech, steamvr, talk_ai, transcription, translation, voice};
 use crate::config::Config;
 use std::sync::{Arc, OnceLock};
 
@@ -229,6 +229,18 @@ impl Subsystem for steamvr::SteamVr {
     }
 }
 
+impl Subsystem for avatar::AvatarLink {
+    fn name(&self) -> &'static str {
+        "avatar_link"
+    }
+    fn shutdown_phases(&self) -> &'static [ShutdownPhase] {
+        &[Outputs]
+    }
+    fn shutdown(&self, core: &Core, _phase: ShutdownPhase) {
+        core.stop_avatar_link();
+    }
+}
+
 impl Subsystem for Arc<Config> {
     fn name(&self) -> &'static str {
         "settings"
@@ -245,7 +257,7 @@ impl Core {
     /// Every part of the core that stops at the end of the run, in the order they stop within
     /// a phase. Every field of `Core` is named below: the parts, and the others with why nothing
     /// of them outlives the run.
-    pub(crate) fn subsystems(&self) -> [&dyn Subsystem; 15] {
+    pub(crate) fn subsystems(&self) -> [&dyn Subsystem; 16] {
         let Core {
             config,
             // Each line is written as it comes.
@@ -274,6 +286,7 @@ impl Core {
             audio,
             vr,
             steamvr,
+            avatar,
             ocr,
             transcription,
             voice,
@@ -290,7 +303,7 @@ impl Core {
             microphone: _,
             readiness,
         } = self;
-        [readiness, gpu_check, talk_ai, transcription, voice, speech, translation, ops, audio, ocr, adapters, messages, vr, steamvr, config]
+        [readiness, gpu_check, talk_ai, transcription, voice, speech, translation, ops, audio, ocr, avatar, adapters, messages, vr, steamvr, config]
     }
 
     /// The parts in the order of the stop: `(phase, name)` for each phase a part stops in.
@@ -356,6 +369,7 @@ mod tests {
             (Providers, "downloads"),
             (Providers, "audio_devices"),
             (Outputs, "ocr"),
+            (Outputs, "avatar_link"),
             (Outputs, "adapters"),
             (Outputs, "conversation_log"),
             (Outputs, "vr_overlay"),
@@ -372,6 +386,7 @@ mod tests {
             }
         }
         assert!(at(Users, "talk_ai") < at(Users, "transcription"), "Talk AI lets the microphone go before the recognition stops");
+        assert!(at(Outputs, "avatar_link") < at(Outputs, "adapters"), "the avatar link resets what it sent while OSC still sends");
         assert_eq!(at(Users, "feature_readiness"), 0, "the switches' needs are not sent again while the parts stop");
         for writer in ["ocr", "adapters", "conversation_log", "vr_overlay", "steamvr"] {
             assert!(at(Outputs, writer) < at(Settings, "settings"), "{writer} may write a setting as it stops: saved after");

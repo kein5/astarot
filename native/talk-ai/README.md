@@ -29,8 +29,11 @@ newest stays in the conversation by default (`Options::keep_images`).
 | Key | `Authorization: Bearer` | Optional |
 | Turns | Server VAD by default: the service answers and cancels an answer the user cuts into by itself | The app ends each turn (`Talk::end_turn`) |
 | Instructions | In the session | Read only from `response.create`, so they go there too |
+| Pictures | `conversation.item.create` with `input_image` (a JPEG as a data URL) and the `detail` the user chose | The same item without `detail`. It passes `input_image` on to the model it serves, so the core sends pictures only once the user says that model takes images (#388) |
 
-What was checked of each service's protocol, and where, is in the pull request of stage 1.
+What was checked of each service's protocol, and where, is in the pull request of stage 1. The
+pictures of vLLM-Omni were checked later, in the code of v0.34.0 (`entrypoints/openai/realtime/`)
+and in its realtime example, which sends the same data URL.
 
 ## Interrupting an answer
 
@@ -43,7 +46,7 @@ came.
 ## Proxy conversation
 
 `src/proxy/` is the proxy conversation mode (#980, #1093; the design is
-`docs/voice-stack/talk-ai-proxy-conversation-2026-11-30.md`): the talk AI listens to the
+`docs/design/talk-ai-proxy-conversation-2026-11-30.md`): the talk AI listens to the
 people around the user and answers them on the user's behalf. It is pure, like
 `src/conversation.rs`: no I/O and no clock; the core gives it the time.
 

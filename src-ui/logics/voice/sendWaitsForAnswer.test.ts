@@ -5,10 +5,13 @@ import * as polledState from "../common/polledState.ts";
 import * as routeState from "./routeState.ts";
 import * as pendingVoiceRequest from "./pendingVoiceRequest.ts";
 import * as realtimeCaptionState from "../transcription/realtimeCaptionState.ts";
+import { SAYS_REFUSAL } from "../errors/featureRefusal.ts";
+import { voiceActionNotices } from "../test/featureAnswers.ts";
 
 // #1327: a page that reads the answer to its request says so (AWAIT_ANSWER), and the hook that
-// sends passes that on (ipcClient.sendOrRequest, #1326); a request that does not say so is only
-// sent, as before.
+// sends passes that on to requestCommand and gives the answer (#1326); a request that does not say
+// so gives only whether it was sent. Either waits for its answer and says its own refusal on its
+// page (errors/featureRefusal.ts, #1328).
 for (const [file, hookName, endpoint] of [
     ["./useVoice.ts", "useVoice", "/set/data/voice_settings"],
     ["./useSpeechServers.ts", "useSpeechServers", "/set/data/speech_server_settings"],
@@ -19,9 +22,12 @@ for (const [file, hookName, endpoint] of [
         const awaitAnswer = { awaited: true };
         const dependencies = {
             "../common/polledState.ts": polledState, "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest,
-            "./realtimeCaptionState": realtimeCaptionState,
+            "./realtimeCaptionState": realtimeCaptionState, "./voiceActionNotice.ts": voiceActionNotices(),
             "@store": { Atom_MessageLogs: "logs" },
-            "../common/ipcClient.ts": { sendOrRequest: async (...args: unknown[]) => { sent.push(args); return true; } },
+            "../common/ipcClient.ts": {
+                sendCommand: async (...args: unknown[]) => { sent.push(["send", ...args]); return true; },
+                requestCommand: async (...args: unknown[]) => { sent.push(["request", ...args]); return { ok: true, endpoint, status: 200, result: args[1] }; },
+            },
         };
         const voice = await loadModule(new URL("./useVoice.ts", import.meta.url), runtime, dependencies);
         const module: Record<string, unknown> = file === "./useVoice.ts" ? voice
@@ -31,9 +37,9 @@ for (const [file, hookName, endpoint] of [
         const hook = runtime.render(() => Reflect.apply(useHook, undefined, []));
         const send = Reflect.get(hook, "send");
         assert.ok(typeof send === "function");
-        await send(endpoint, { a: 1 }, awaitAnswer);
-        await send(endpoint, { a: 2 });
-        assert.deepEqual(sent, [[endpoint, { a: 1 }, awaitAnswer], [endpoint, { a: 2 }, undefined]]);
+        assert.deepEqual(await send(endpoint, { a: 1 }, awaitAnswer), { endpoint, status: 200, result: { a: 1 } });
+        assert.equal(await send(endpoint, { a: 2 }), true);
+        assert.deepEqual(sent, [["request", endpoint, { a: 1 }, { ...awaitAnswer, ...SAYS_REFUSAL }], ["request", endpoint, { a: 2 }, SAYS_REFUSAL]]);
         runtime.unmount();
     });
 }

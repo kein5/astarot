@@ -196,6 +196,11 @@ pub fn read_wav(data: &[u8]) -> Result<(Vec<u8>, u32, u16), SpeechError> {
 /// message (`None` until the first WAV gives its rate); it shrinks.
 fn wav_frames(data: &[u8], budget: &mut Option<u64>) -> Result<Vec<AudioFrame>, SpeechError> {
     let (pcm, rate, channels) = read_wav(data)?;
+    pcm_frames(&pcm, rate, channels, budget)
+}
+
+/// The frames of about 0.2 s of 16-bit PCM, within the message's budget as [`wav_frames`].
+fn pcm_frames(pcm: &[u8], rate: u32, channels: u16, budget: &mut Option<u64>) -> Result<Vec<AudioFrame>, SpeechError> {
     let frame_bytes = 2 * channels as usize;
     let samples = (pcm.len() / frame_bytes) as u64;
     if samples == 0 {
@@ -449,18 +454,21 @@ impl EngineClient {
                 put(&sender, Item::End, &producer);
             })
             .map_err(|_| SpeechError::new(Code::TtsEngineSynthesisFailed))?;
-        Ok(Box::new(EngineFrames { receiver, token: token.clone(), inner, pending: Vec::new(), budget: None, done: false }))
+        Ok(Box::new(EngineFrames::new(receiver, token.clone(), inner)))
     }
 }
 
-enum Item {
+/// What a producer hands to the frames of one message: a sentence's WAV (an installed engine), a
+/// part's mono PCM at a rate (in-app VOICEVOX), a failure or the end.
+pub(crate) enum Item {
     Wav(Vec<u8>),
+    Pcm(Vec<u8>, u32),
     Error(SpeechError),
     End,
 }
 
 /// Hand one item over, waiting while the reader is behind. False once cancelled.
-fn put(sender: &SyncSender<Item>, mut item: Item, token: &CancelToken) -> bool {
+pub(crate) fn put(sender: &SyncSender<Item>, mut item: Item, token: &CancelToken) -> bool {
     loop {
         if token.is_set() {
             return false;
@@ -476,7 +484,9 @@ fn put(sender: &SyncSender<Item>, mut item: Item, token: &CancelToken) -> bool {
     }
 }
 
-struct EngineFrames {
+/// The frames of one message, from what its producer hands over. `inner` stops the producer when
+/// the message is cancelled or its playback ends early.
+pub(crate) struct EngineFrames {
     receiver: Receiver<Item>,
     token: CancelToken,
     inner: CancelToken,
@@ -486,6 +496,10 @@ struct EngineFrames {
 }
 
 impl EngineFrames {
+    pub(crate) fn new(receiver: Receiver<Item>, token: CancelToken, inner: CancelToken) -> Self {
+        Self { receiver, token, inner, pending: Vec::new(), budget: None, done: false }
+    }
+
     fn fail(&mut self, error: SpeechError) -> Option<Result<AudioFrame, SpeechError>> {
         self.done = true;
         self.inner.cancel();
@@ -509,6 +523,10 @@ impl Iterator for EngineFrames {
             }
             match self.receiver.recv_timeout(Duration::from_millis(50)) {
                 Ok(Item::Wav(wav)) => match wav_frames(&wav, &mut self.budget) {
+                    Ok(frames) => self.pending = frames,
+                    Err(error) => return self.fail(error),
+                },
+                Ok(Item::Pcm(pcm, rate)) => match pcm_frames(&pcm, rate, 1, &mut self.budget) {
                     Ok(frames) => self.pending = frames,
                     Err(error) => return self.fail(error),
                 },

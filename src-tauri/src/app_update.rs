@@ -760,7 +760,7 @@ fn outcome_of(code: &str) -> UpdateOutcome {
     if code == "update_signature_invalid" { UpdateOutcome::VerifyFailed } else { UpdateOutcome::DownloadFailed }
 }
 
-/// The updater behind the core's update endpoints (`docs/voice-stack/core-integration.md`,
+/// The updater behind the core's update endpoints (`docs/internals/core-integration.md`,
 /// decision 20): the same install kinds, channel, release list, check and signed download as
 /// the update page. The calls come on the core's own threads, never on the async runtime.
 pub struct CoreUpdates<R: Runtime> {
@@ -910,6 +910,50 @@ mod tests {
         assert_eq!(names(dir.path()), ["ASTAROT.AppImage"]);
     }
 
+    /// A new file left under the first staged name (a replacement that stopped part way in an
+    /// earlier run with the same process id) neither stops the replacement nor is overwritten:
+    /// the next name is taken, and the start after removes what was left.
+    #[cfg(unix)]
+    #[test]
+    fn a_staged_name_already_taken_gives_way_to_the_next() {
+        let (dir, path) = appimage(b"\x7fELF old");
+        let left = dir.path().join(format!(".ASTAROT.AppImage.update-{}-0", std::process::id()));
+        std::fs::write(&left, b"\x7fELF half").unwrap();
+        replace_appimage(&path, b"\x7fELF new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"\x7fELF new");
+        assert_eq!(std::fs::read(&left).unwrap(), b"\x7fELF half");
+        assert_eq!(names(dir.path()).len(), 2, "{:?}", names(dir.path()));
+    }
+
+    /// The folder is flushed after the rename only when it can be opened. One the user may write
+    /// to but not read (`-wx`) cannot be, and the AppImage is replaced all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_read_still_gets_the_new_appimage() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = appimage(b"\x7fELF old");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+        let replaced = replace_appimage(&path, b"\x7fELF new");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        replaced.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"\x7fELF new");
+        assert_eq!(names(dir.path()), ["ASTAROT.AppImage"]);
+    }
+
+    /// A step after the new file is written fails (here the rename, as a folder holds the
+    /// AppImage's name): the new file goes with it, and nothing else changes.
+    #[cfg(unix)]
+    #[test]
+    fn a_replacement_that_fails_after_writing_takes_its_new_file_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ASTAROT.AppImage");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("kept"), b"x").unwrap();
+        assert!(replace_appimage(&path, b"\x7fELF new").is_err());
+        assert_eq!(names(dir.path()), ["ASTAROT.AppImage"], "the staged file was left");
+        assert_eq!(names(&path), ["kept"]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn what_a_stopped_replacement_left_goes_and_nothing_else() {
@@ -1050,6 +1094,69 @@ mod tests {
         assert_eq!(InstallKind::Unsupported.checking_target(), None);
     }
 
+    /// What `app_update_info` tells the update page of each kind (docs/spec/external-interfaces.md,
+    /// "App updates"). The page explains each copy that only reports by its kind's name
+    /// (Updater.tsx), so no two kinds share one. A copy has a `platforms` key of latest.json
+    /// exactly when it checks.
+    #[test]
+    fn each_install_kind_tells_the_update_page_its_name_and_what_updating_can_do() {
+        let kinds = [
+            (InstallKind::Development, "development", "disabled"),
+            (InstallKind::WindowsInstaller, "windows_installer", "install"),
+            (InstallKind::WindowsPortable, "windows_portable", "manual"),
+            (InstallKind::AppImage, "appimage", "install"),
+            (InstallKind::AppImageReadOnly, "appimage_read_only", "manual"),
+            (InstallKind::LinuxArchive, "linux_archive", "manual"),
+            (InstallKind::PackageManager("deb".into()), "package_manager", "package_manager"),
+            (InstallKind::Unsupported, "unsupported", "disabled"),
+        ];
+        let mut names = std::collections::HashSet::new();
+        for (kind, name, mode) in kinds {
+            assert_eq!((kind.name(), kind.mode()), (name, mode), "{kind:?}");
+            assert!(names.insert(kind.name()), "{name} twice");
+            assert_eq!(kind.target().is_some(), kind.checks(), "{kind:?}");
+        }
+    }
+
+    /// One check or install at a time (#1017): another is refused with update_busy until the
+    /// first one ends, however it ends.
+    #[test]
+    fn a_second_check_or_install_waits_for_the_first_to_end() {
+        let state = AppUpdateState::default();
+        let first = acquire(&state).unwrap();
+        assert_eq!(acquire(&state).err(), Some("update_busy".to_string()));
+        drop(first);
+        let second = acquire(&state).unwrap();
+        assert_eq!(acquire(&state).err(), Some("update_busy".to_string()));
+        drop(second);
+        assert!(acquire(&state).is_ok());
+    }
+
+    /// The update page tells apart a release this copy cannot update from and a download whose
+    /// signature does not hold; every other failure is a failed check or download. (A minisign
+    /// failure is a signature one too; its error comes from a crate this one does not name.)
+    #[test]
+    fn a_release_without_this_copys_files_and_a_bad_signature_have_codes_of_their_own() {
+        use base64::Engine;
+        use tauri_plugin_updater::Error;
+        for error in [Error::ReleaseNotFound, Error::TargetNotFound("linux-x86_64".into()),
+            Error::TargetsNotFound(vec!["linux-x86_64".into(), "linux-x86_64-appimage".into()])] {
+            assert_eq!(check_error_code(&error), "update_metadata_missing", "{error}");
+            assert_eq!(download_error_code(&error), "update_download_failed", "{error}");
+        }
+        let not_base64 = base64::engine::general_purpose::STANDARD.decode("not base64!").unwrap_err();
+        for error in [Error::Base64(not_base64), Error::SignatureUtf8("\u{fffd}".into()),
+            Error::SignedVersionMismatch { signed: "0.6.0".into(), announced: "0.7.0".into() }, Error::MissingSignedVersion] {
+            assert_eq!(download_error_code(&error), "update_signature_invalid", "{error}");
+            assert_eq!(check_error_code(&error), "update_check_failed", "{error}");
+        }
+        for error in [Error::Network("connection reset".into()), Error::Io(std::io::Error::other("disk full")),
+            Error::InsecureTransportProtocol, Error::InvalidUpdaterFormat] {
+            assert_eq!(check_error_code(&error), "update_check_failed", "{error}");
+            assert_eq!(download_error_code(&error), "update_download_failed", "{error}");
+        }
+    }
+
     #[test]
     fn beta_takes_the_newest_release_with_metadata_of_either_kind() {
         let releases = vec![
@@ -1128,6 +1235,17 @@ mod tests {
         assert_eq!(kind.mode(), "disabled");
     }
 
+    /// Without the running binary's folder (`current_exe` failed and gave an empty path) a copy
+    /// cannot tell how it was installed, and never checks.
+    #[test]
+    fn a_copy_that_cannot_find_its_own_folder_never_checks() {
+        for executable in [Path::new(""), Path::new("/")] {
+            let kind = detect_install(executable, None, false);
+            assert_eq!(kind, InstallKind::Unsupported, "{executable:?}");
+            assert_eq!(kind.mode(), "disabled");
+        }
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let directory = std::env::temp_dir().join(format!("vrct-vox-update-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
@@ -1198,5 +1316,89 @@ mod tests {
         let engine = base64::engine::general_purpose::STANDARD;
         let text = String::from_utf8(engine.decode(updater["pubkey"].as_str().unwrap()).unwrap()).unwrap();
         assert!(text.starts_with("untrusted comment: minisign public key: 1178836E5C9F510B\n"), "{text}");
+    }
+
+    /// An app of version `version` on Tauri's mock runtime, with the update state and the shell's
+    /// view of the core (which every window's first paint reads) the app keeps.
+    #[cfg(not(windows))]
+    fn mock_app(version: &str) -> tauri::App<tauri::test::MockRuntime> {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.package_info_mut().version = version.parse().unwrap();
+        let saved = astarot_core::config::bootstrap::BootstrapConfig::default();
+        tauri::test::mock_builder()
+            .manage(AppUpdateState::default())
+            .manage(crate::ui_state::UiState::from_saved(&saved))
+            .build(context)
+            .unwrap()
+    }
+
+    #[cfg(not(windows))]
+    fn window(app: &tauri::App<tauri::test::MockRuntime>, label: &str) -> WebviewWindow<tauri::test::MockRuntime> {
+        crate::webview_environment::window(app, label, tauri::WebviewUrl::default()).build().unwrap()
+    }
+
+    /// Nothing was asked of the update state: no channel's check is pending and none runs.
+    #[cfg(not(windows))]
+    fn untouched(app: &tauri::App<tauri::test::MockRuntime>) -> bool {
+        let state = app.state::<AppUpdateState>();
+        let pending = state.pending.lock().unwrap();
+        pending.channel.is_none() && pending.update.is_none() && !state.busy.load(Ordering::SeqCst)
+    }
+
+    /// The tests are a debug build, which never checks ([`detect_install`]). The update page of the
+    /// main window and of the settings window (#1236) is told so, with the running version and its
+    /// channel, and a check or an install is refused before the update state or the network is used.
+    #[cfg(not(windows))]
+    #[test]
+    #[cfg_attr(not(debug_assertions), ignore = "a release build of the tests is a copy that checks for updates over the network")]
+    fn a_debug_build_tells_the_update_page_it_never_checks_and_refuses_to() {
+        let app = mock_app("0.8.0-beta.2");
+        for label in ["main", crate::settings_window::LABEL] {
+            let page = window(&app, label);
+            let info = serde_json::to_value(app_update_info(page.clone(), app.handle().clone()).unwrap()).unwrap();
+            assert_eq!(info, json!({ "kind": "development", "mode": "disabled", "channel": "beta", "current_version": "0.8.0-beta.2",
+                "package_manager": null }), "{label}");
+            let check = tauri::async_runtime::block_on(app_update_check(page.clone(), app.handle().clone(), app.state(), Some("stable".into())));
+            assert_eq!(check.err(), Some("update_unsupported".into()), "{label}");
+            let install = tauri::async_runtime::block_on(app_update_install(page, app.handle().clone(), app.state(), Channel::new(|_| Ok(()))));
+            assert_eq!(install, Err("update_unsupported".into()), "{label}");
+        }
+        assert!(untouched(&app));
+        let stable = mock_app("0.8.0");
+        let info = app_update_info(window(&stable, "main"), stable.handle().clone()).unwrap();
+        assert_eq!((info.channel, info.current_version.as_str()), ("stable", "0.8.0"));
+    }
+
+    /// Only the main window and the settings window's Updater page (#1236) may ask about updates,
+    /// whatever the copy is.
+    #[cfg(not(windows))]
+    #[test]
+    fn only_the_main_window_and_the_settings_window_may_ask_about_updates() {
+        let app = mock_app("0.8.0");
+        for label in ["quick_chat", "companion_panel", "vr_panel", "caption_overlay", "Main"] {
+            let other = window(&app, label);
+            assert_eq!(app_update_info(other.clone(), app.handle().clone()).err(), Some("update_forbidden".into()), "{label}");
+            let check = tauri::async_runtime::block_on(app_update_check(other.clone(), app.handle().clone(), app.state(), None));
+            assert_eq!(check.err(), Some("update_forbidden".into()), "{label}");
+            let install = tauri::async_runtime::block_on(app_update_install(other, app.handle().clone(), app.state(), Channel::new(|_| Ok(()))));
+            assert_eq!(install, Err("update_forbidden".into()), "{label}");
+        }
+        assert!(untouched(&app));
+    }
+
+    /// The core's update endpoints in a copy that never checks (the tests are a debug build): the
+    /// start-up hears that there is no update and the version list is empty, on either channel,
+    /// without the update state or the network.
+    #[cfg(not(windows))]
+    #[test]
+    #[cfg_attr(not(debug_assertions), ignore = "a release build of the tests is a copy that checks for updates over the network")]
+    fn the_cores_update_endpoints_find_nothing_in_a_copy_that_never_checks() {
+        let app = mock_app("0.8.0");
+        let updates = CoreUpdates::new(app.handle().clone());
+        for channel in ["stable", "beta"] {
+            assert_eq!(updates.check(channel), no_update(), "{channel}");
+            assert!(updates.releases(channel).is_empty(), "{channel}");
+        }
+        assert!(untouched(&app));
     }
 }

@@ -15,10 +15,12 @@ import type { ProxyView } from "../../../../../../logics/talk_ai/talkAiProxy.ts"
 const t = (key: string | string[]) => Array.isArray(key) ? key[0] : key;
 const READY = { backend: "local" as const, providerName: "Local server", destination: "http://127.0.0.1:11434/v1", cloud: false, missing: [], noticeAcknowledged: true };
 
-async function section(context: TestContext, status: Record<string, unknown>, proxy: Partial<ProxyView> = {}) {
+async function section(context: TestContext, status: Record<string, unknown>, proxy: Partial<ProxyView> = {}, someoneSpeaking = false) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const asked: string[] = [];
+    // What each text field asked of useSaveButtonLogic: its check and its words for the core's refusals.
+    const fields: Array<{ validate?: (value: string) => string | null; refusals?: readonly string[] }> = [];
     const setting = (data: unknown) => ({ state: "ok", data });
     const module = await loadModule<typeof import("./TalkAiProxy.tsx")>(new URL("./TalkAiProxy.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
@@ -31,7 +33,10 @@ async function section(context: TestContext, status: Record<string, unknown>, pr
                 currentTalkAiProxyLocalUrl: setting("http://127.0.0.1:11434/v1"), setTalkAiProxyLocalUrl: async () => {},
                 currentTalkAiProxyOptions: setting({ auto_stop_minutes: 0 }), setTalkAiProxyOptions: async (value: unknown) => { asked.push(JSON.stringify(value)); },
             }),
-            useSaveButtonLogic: (request: { variable: unknown }) => ({ variable: request.variable, onChangeFunction: "change", saveFunction: "save", leaveFunction: "leave", revert: "revert", error: null }),
+            useSaveButtonLogic: (request: { variable: unknown; validate?: (value: string) => string | null; refusals?: readonly string[] }) => {
+                fields.push(request);
+                return { variable: request.variable, onChangeFunction: "change", saveFunction: "save", leaveFunction: "leave", revert: "revert", error: null };
+            },
         },
         "../../../../../../logics/talk_ai/useTalkAiSession.ts": { useTalkAiSession: () => ({ view: { ...INITIAL_VIEW, status: talkAi.readStatus(status) } }) },
         "../../../../../../logics/talk_ai/useTalkAiProxy.ts": { useTalkAiProxy: () => ({ view: { ...INITIAL_PROXY_VIEW, ...proxy },
@@ -39,6 +44,7 @@ async function section(context: TestContext, status: Record<string, unknown>, pr
             resume: async () => { asked.push("resume"); }, clearTranscript: async () => { asked.push("clear"); } }) },
         "../../../../../../logics/talk_ai/talkAi.ts": talkAi,
         "../../../../../../logics/talk_ai/talkAiProxy.ts": talkAiProxy,
+        "../../../../../../logics/talk_ai/useSomeoneSpeaking.ts": { useSomeoneSpeaking: () => someoneSpeaking },
         "../_components": { SectionLabelComponent: "section-label" },
         "../_components/lead/Lead": { Lead: "lead" },
         "../_components/form_row/FormRow": { FormRow: "row" },
@@ -52,7 +58,7 @@ async function section(context: TestContext, status: Record<string, unknown>, pr
     const drawAll = (node: unknown): TreeNode[] => nodesIn(node).flatMap(part => typeof part.type === "function" ? [part, ...drawAll(drawWith(runtime, part))] : [part]);
     const tree = () => drawAll(runtime.render(module.TalkAiProxy));
     const buttons = () => tree().filter(node => node.type === kitStandIns.Button).map(node => ({ words: node.props.children, disabled: node.props.disabled === true, press: node.props.onClick }));
-    return { tree, buttons, asked };
+    return { tree, buttons, asked, fields };
 }
 
 test("a start waits for what it needs, each reason with the page it is set on", async context => {
@@ -60,6 +66,7 @@ test("a start waits for what it needs, each reason with the page it is set on", 
     const page = await section(context, {}, { readiness: { ...READY, missing } });
     const start = page.buttons().find(button => button.words === "talk_ai.proxy.start");
     assert.ok(start?.disabled, "Start waits");
+    assert.ok(page.buttons().find(button => button.words === "talk_ai.proxy.stop")?.disabled, "End is in its place, and waits for a session");
     const list = page.tree().find(node => node.props?.["data-proxy-missing"]);
     assert.ok(list);
     const reasons = nodesIn(list).filter(node => node.type === "li");
@@ -84,8 +91,10 @@ test("an open session locks its settings, and offers Stop the answer or Resume a
     const open = (proxy_state: string) => section(context, { session_id: 7, mode: "proxy", phase: "ready", proxy_state }, { readiness: READY });
     const answering = await open("answering");
     const words = answering.buttons().map(button => button.words);
-    assert.ok(words.includes("talk_ai.proxy.stop") && words.includes("talk_ai.proxy.stop_answer"));
-    assert.ok(!words.includes("talk_ai.proxy.start") && !words.includes("talk_ai.proxy.resume"));
+    // Start and End keep their places: Start waits, End is the one to press.
+    assert.deepEqual(words.slice(0, 2), ["talk_ai.proxy.start", "talk_ai.proxy.stop"]);
+    assert.deepEqual(answering.buttons().slice(0, 2).map(button => button.disabled), [true, false]);
+    assert.ok(words.includes("talk_ai.proxy.stop_answer") && !words.includes("talk_ai.proxy.resume"));
     answering.buttons().find(button => button.words === "talk_ai.proxy.stop_answer")?.press();
     assert.ok(answering.asked.includes("stop_answer"));
     const entries = answering.tree().filter(node => node.type === "entry");
@@ -101,18 +110,42 @@ test("an open session locks its settings, and offers Stop the answer or Resume a
 test("a conversation with the talk AI keeps the proxy from starting", async context => {
     const page = await section(context, { session_id: 3, mode: "direct", phase: "ready" }, { readiness: READY });
     assert.ok(page.buttons().find(button => button.words === "talk_ai.proxy.start")?.disabled);
-    assert.ok(page.tree().some(node => node.props?.children === "talk_ai.proxy.other_open"));
+    // The reason is under Start, as the conversation's own reasons are (#1096).
+    const tree = page.tree();
+    const reason = tree.findIndex(node => node.props?.children === "talk_ai.proxy.other_open");
+    const start = tree.findIndex(node => node.type === kitStandIns.Button && node.props.children === "talk_ai.proxy.start");
+    assert.ok(reason > start && start >= 0, "the reason follows Start");
 });
 
-test("the transcript shows who said what and what became of an answer, with Copy and Clear", async context => {
+test("each field checks its value before it is sent, and says a refusal by the core in its own words", async context => {
+    const page = await section(context, {}, { readiness: READY });
+    page.tree();
+    const field = (list: string) => page.fields.find(request => request.refusals?.[0] === list);
+    const names = field("talk_ai.proxy.names.errors");
+    assert.equal(names?.validate?.("みお, Mio"), null);
+    assert.equal(names?.validate?.("a, b, c, d, e, f"), "talk_ai.proxy.names.errors.over_limit");
+    assert.equal(field("talk_ai.proxy.instructions.errors")?.validate?.("あ".repeat(1001)), "talk_ai.proxy.instructions.errors.too_long");
+    assert.equal(field("talk_ai.proxy.model.errors")?.validate?.("qwen3 8b"), "talk_ai.proxy.model.errors.talk_settings_invalid");
+    assert.equal(field("talk_ai.proxy.local_url.errors")?.validate?.("ws://127.0.0.1:11434"), "talk_ai.proxy.local_url.errors.talk_settings_invalid");
+    assert.equal(field("talk_ai.proxy.local_url.errors")?.validate?.("http://127.0.0.1:11434/v1"), null);
+});
+
+test("the transcript is a conversation of bubbles: who said what, and what became of an answer, with Copy and Clear", async context => {
     const transcript = talkAiProxy.readTranscript({ session_id: 7, silent: 2, entries: [
         { id: 1, at_ms: 0, role: "heard", speaker: "A", text: "みお、いる？", outcome: null },
         { id: 2, at_ms: 1000, role: "proxy", text: "席を外しています。", outcome: "yielded" },
     ] });
     const page = await section(context, {}, { readiness: READY, transcript });
     const lines = page.tree().filter(node => node.type === "li" && node.props["data-role"]);
+    // What was heard and what the proxy answered, each a bubble on its side (decided on 2026-12-03).
     assert.deepEqual(lines.map(line => line.props["data-role"]), ["heard", "proxy"]);
+    // The words in the bubble, and under the proxy's what became of its answer.
+    const said = (line: TreeNode) => nodesIn(line).filter(node => node.type === "p" && typeof node.props.children === "string").map(node => node.props.children);
+    assert.deepEqual(lines.map(said), [["みお、いる？"], ["席を外しています。", "talk_ai.proxy.transcript.outcome.yielded"]]);
     assert.ok(find(lines[0], node => node.props?.children === "talk_ai.proxy.transcript.heard_speaker"));
+    assert.equal(page.tree().some(node => node.props?.["data-typing"]), false, "nothing under way, no dots");
+    // The proxy's answer carries its badge; what was heard does not.
+    assert.deepEqual(lines.map(line => find(line, node => node.type === kitStandIns.Badge)?.props.children ?? null), [null, "talk_ai.proxy.transcript.proxy"]);
     assert.ok(page.tree().some(node => node.props?.children === "talk_ai.proxy.transcript.silent"));
     page.buttons().find(button => button.words === "talk_ai.proxy.transcript.clear")?.press();
     assert.ok(page.asked.includes("clear"));
@@ -120,14 +153,29 @@ test("the transcript shows who said what and what became of an answer, with Copy
     assert.ok(empty.buttons().find(button => button.words === "talk_ai.proxy.transcript.clear")?.disabled);
 });
 
+test("bubbles of three dots end the transcript while someone speaks and while the proxy decides, without the words", async context => {
+    const open = (proxy_state: string, speaking: boolean) =>
+        section(context, { session_id: 7, mode: "proxy", phase: "ready", proxy_state }, { readiness: READY }, speaking);
+    const typing = (page: Awaited<ReturnType<typeof section>>) =>
+        page.tree().filter(node => node.type === "li" && node.props["data-typing"]).map(node => node.props["data-role"]);
+    assert.deepEqual(typing(await open("thinking", true)), ["heard", "proxy"]);
+    assert.deepEqual(typing(await open("listening", true)), ["heard"]);
+    assert.deepEqual(typing(await open("answering", false)), []);
+    // Each is named for screen readers by what is under way.
+    const deciding = (await open("thinking", false)).tree().find(node => node.props?.role === "img");
+    assert.equal(deciding?.props["aria-label"], "talk_ai.proxy.transcript.typing.proxy");
+    // No session: nobody's speech is shown as under way.
+    assert.deepEqual(typing(await section(context, {}, { readiness: READY }, true)), []);
+});
+
 test("the limits are folded with the values in use, and a change sends only its field", async context => {
     const page = await section(context, {}, { readiness: READY });
     const fold = page.tree().find(node => node.type === "advanced");
     assert.equal(fold?.props.status, "talk_ai.proxy.summary");
     const rows = nodesIn(fold).filter(node => node.type === "row");
-    assert.equal(rows.length, 7);
-    // #1566: the avatar's badge is on unless turned off.
-    assert.equal(find(rows[6], node => node.type === kitStandIns.Switch)?.props.checked, true);
+    // Each row by the label the settings search finds it by (catalog/settings.ts).
+    assert.deepEqual(rows.map(row => row.props.label), ["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop", "quiet_greeting", "chatbox"]
+        .map(name => `talk_ai.proxy.${name}.label`));
     const chatbox = find(rows[5], node => node.type === kitStandIns.Switch);
     chatbox?.props.onCheckedChange(true);
     assert.ok(page.asked.includes(JSON.stringify({ chatbox: true })));

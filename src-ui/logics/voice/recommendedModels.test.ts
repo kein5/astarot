@@ -10,11 +10,11 @@ import { DEFAULT_TRANSLATION_WEIGHT } from "../setup/translationSetup.ts";
 
 const asr = (id: string, recommended: string[], detects: boolean, extra: object = {}) => ({ id, target: "asr", name: `${id} · Q8_0`, total_bytes: 1,
     profile: { summary: id, languages: ["ja", "en", "ko"], recommended_for: recommended, memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" },
-    speech: { name: id, label: id, type: "q8_0", default: true, detects }, ...extra });
+    speech: { name: id, label: id, type: "q8_0", default: true, languages: detects ? ["ja", "en", "ko"] : ["ja"], detects }, ...extra });
 const voice = (id: string, target: string, recommended: string[]) => ({ id, target, name: `${id} · F16`, total_bytes: 1,
     profile: { summary: id, languages: [], recommended_for: recommended, memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" } });
 const catalog = { catalog_version: "v1", models: [
-    asr("reazon", ["ja"], false), asr("qwen", ["en", "ko"], true), asr("qwen-q4", [], true, { speech: { name: "qwen", label: "qwen", type: "q4_k", default: false, detects: true } }),
+    asr("reazon", ["ja"], false), asr("qwen", ["en", "ko"], true), asr("qwen-q4", [], true, { speech: { name: "qwen", label: "qwen", type: "q4_k", default: false, languages: ["ja", "en", "ko"], detects: true } }),
     voice("irodori", "japanese", ["ja"]), voice("qwen-tts", "multilingual", ["en", "de"]),
     { id: "m2m100-418m-onnx-int8", target: "translation", name: "M2M100 418M · int8", total_bytes: 1 },
 ] };
@@ -69,4 +69,25 @@ test("a catalog's recommended rows are found by id: the recognition models, the 
     assert.equal(marks.has("qwen-q4"), false, "only the recommended file of a model");
     assert.deepEqual([...catalogRecommendations(catalog, "en", null).keys()], ["qwen", "qwen-tts", "m2m100-418m-onnx-int8"]);
     assert.equal(catalogRecommendations(undefined, "ja", null).size, 0);
+});
+
+// #517: a model recommended in place of speech.cpp's says why: its model card measured it more
+// accurate than speech.cpp's, and, when it is larger, the GPU has room for it.
+test("a model recommended in place of speech.cpp's says it was measured more accurate", async () => {
+    const { CORE_ANSWERS } = await import("../test/coreAnswers.ts");
+    const core = CORE_ANSWERS["/get/data/model_download_catalog"] as Parameters<typeof recognitionRecommendation>[0];
+    const GiB = 1024 ** 3;
+    const pc = { hardware: { phase: "ready" as const, measured_at_ms: 1, devices: [
+        { name: "Vulkan0", description: "GPU", kind: "gpu" as const, memory_total: 12 * GiB, memory_free: 12 * GiB }] }, deviceMode: "auto" };
+    assert.deepEqual(recognitionRecommendation(core, "ja", null), { id: "parakeet-tdt-ctc-06b-ja-q8", reason: { kind: "accuracy", model: "ReazonSpeech v2", gpu: false } });
+    assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"], pc), { id: "qwen3-asr-17b-q8", reason: { kind: "accuracy", model: "Qwen3-ASR 0.6B", gpu: true } });
+    // Without room for it, speech.cpp's own, for telling the language.
+    assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"]), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
+    assert.deepEqual(listeningRecommendation(core, "ja", null, pc), { id: "qwen3-asr-17b-q8", reason: { kind: "accuracy", model: "Qwen3-ASR 0.6B", gpu: true } });
+    assert.deepEqual(listeningRecommendation(core, "ja", null), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
+    // The catalog's marks are the same models.
+    const marked = catalogRecommendations(core, "ja", null, pc);
+    assert.equal(marked.get("parakeet-tdt-ctc-06b-ja-q8")?.reason.kind, "accuracy");
+    assert.equal(marked.get("qwen3-asr-17b-q8")?.reason.kind, "accuracy");
+    assert.equal(marked.has("reazonspeech-v2-q8"), false);
 });

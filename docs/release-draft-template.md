@@ -24,6 +24,6 @@ Before publishing this draft (tools/changelog.py puts the English part of this l
 - モデルと実行環境のライセンスと、対応するプラットフォームを確かめます。利用者の声のモデルは同梱していません。
 - TTSとRVCの実機での結果は記録した機器と構成にだけ当てはまります。Windowsの実機での受け入れ試験はインストーラーのビルドとは別です。
 - インストーラーはこのリリースの`ASTAROT.zip`を使います（0.5までのアプリがGPU版を求めたときも同じです）。この名前を変えず、名前の決まった資産`ASTAROT_setup.exe`も残します。`VRCT-VOX_cuda.zip`はもうありません。
-- 0.7.xまでのリリースは、古いリンクが切れないように各ファイルを0.6.xまでの名前でも載せます（`VRCT-VOX.zip`、`VRCT-VOX_setup.exe`、`VRCT-VOX-<version>-linux-x64-release.*`）。写しは元と同じバイト列で、それぞれに`.sha256`と`SHA256SUMS`の行があります（`tools/release_candidate.py`）。どの写しも元のファイルと並んでいることを確かめます。
+- 0.7.xまでのリリースは、古いリンクが切れないように各ファイルを0.6.xまでの名前でも載せます（`VRCT-VOX.zip`、`VRCT-VOX_setup.exe`、`VRCT-VOX-<version>-linux-x64-release.*`）。写しは元と同じバイト列で、それぞれに`SHA256SUMS`の行があり、`VRCT-VOX.zip`には`.sha256`もあります（`tools/release_candidate.py`）。どの写しも元のファイルと並んでいることを確かめます。
 - アプリ内の更新はこのリリースを公開したあと、その`latest.json`を読みます（安定版の利用者のアプリは最新の安定版のものを読みます）。下書きに`latest.json`があり、`windows-x86_64`（`ASTAROT_setup.exe`）と`linux-x86_64`（`ASTAROT-<version>-linux-x64-release.AppImage`）の項目を持ち、写しを1つも挙げていないことを確かめます。
 - 設定とデータは、Linuxでは0.6.0から`astarot`の下にあります（初回の起動で`vrct-vox`から移します）。Windowsではインストール先のフォルダーにあります（既定は`%LOCALAPPDATA%\ASTAROT`です。0.7.0からはインストーラーが0.5.0以前のインストールも`%LOCALAPPDATA%\VRCT-VOX`からそこへ移します）。キャッシュのフォルダーはありません。

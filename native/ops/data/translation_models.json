@@ -1,6 +1,57 @@
 {
   "models": [
     {
+      "id": "m2m100-1-2b-onnx-int8",
+      "name": "M2M100 1.2B · int8",
+      "provider": "Meta / VRCT-VOX",
+      "repo": "kein5/m2m100_1.2B-onnx-int8",
+      "revision": "2206a31b009dbda3572ec85e44b49ebd6f5b50e1",
+      "license": "MIT",
+      "licenses": [
+        "https://huggingface.co/kein5/m2m100_1.2B-onnx-int8/blob/2206a31b009dbda3572ec85e44b49ebd6f5b50e1/README.md",
+        "https://huggingface.co/kein5/m2m100_1.2B-onnx-int8/blob/2206a31b009dbda3572ec85e44b49ebd6f5b50e1/LICENSE"
+      ],
+      "notice": "translation_m2m100_1_2b",
+      "artifacts": [
+        {
+          "filename": "manifest.json",
+          "size": 9504,
+          "sha256": "413901f6cda0b080d6c7281eae143c603800f0d80f9f5c27e017a93285092a91",
+          "role": "manifest"
+        },
+        {
+          "filename": "decoder_model_merged_quantized.onnx",
+          "size": 609467774,
+          "sha256": "9f8abc001800df671e24687d35ba4d630f57a61dfc1e4f2454db80b046c8c4cd",
+          "role": "decoder"
+        },
+        {
+          "filename": "encoder_model_quantized.onnx",
+          "size": 506574686,
+          "sha256": "320d82d8ca70c3820d0986f45b654424b8feb16a445524d52da26d90e74b580f",
+          "role": "encoder"
+        },
+        {
+          "filename": "tokenizer.json",
+          "size": 14694138,
+          "sha256": "8829d6a6593a07e732769df78393f8724edbcd401a091afa8ae58944fffc91f6",
+          "role": "tokenizer"
+        },
+        {
+          "filename": "vocab.json",
+          "size": 2458026,
+          "sha256": "732227c79c616054e3111ac02aeac8fd134502c0a83a26f84c95ccd9bfc1f68a",
+          "role": "vocabulary"
+        },
+        {
+          "filename": "vocabulary.data",
+          "size": 131186688,
+          "sha256": "ad02d2373e9e957289da714d59e8421a7d19642fb7502bb76074d641b5ddb728",
+          "role": "weights"
+        }
+      ]
+    },
+    {
       "id": "m2m100-418m-onnx-int8",
       "name": "M2M100 418M · int8",
       "provider": "Meta / VRCT-VOX",

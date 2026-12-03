@@ -105,11 +105,10 @@ export const isTrace = (trace: TraceCandidate | null | undefined): trace is Trac
     && typeof trace.outputs === "object" && trace.outputs !== null;
 
 // Newest last. A trace that comes again (speech started) replaces its earlier copy in place.
-export const mergeTrace = (traces: Trace[] | null | undefined, trace: TraceCandidate | null | undefined): Trace[] | null | undefined => {
+export const mergeTrace = (traces: Trace[], trace: TraceCandidate | null | undefined): Trace[] => {
     if (!isTrace(trace)) return traces;
-    const list = Array.isArray(traces) ? traces : [];
-    const index = list.findIndex(row => row.id === trace.id);
-    const next = index < 0 ? [...list, trace] : list.map((row, at) => at === index ? trace : row);
+    const index = traces.findIndex(row => row.id === trace.id);
+    const next = index < 0 ? [...traces, trace] : traces.map((row, at) => at === index ? trace : row);
     return next.slice(-TRACE_KEEP);
 };
 

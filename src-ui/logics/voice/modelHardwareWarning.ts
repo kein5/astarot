@@ -30,7 +30,7 @@ const GiB = 1024 ** 3;
 // reviewed 2026-11-20 from what was measured rather than the makers' minimums). The OS: Windows 11
 // used 5.3 GB on an 8 GB laptop just after start (25H2; 4.1 GB on 26H2). VRChat: in VR with a
 // browser open, whole PCs used 17.9-21.1 GB with 32 GB or more and were held to 12.6-14.3 GB with
-// 16 GB, so VRChat took about 8 GB or more. docs/voice-stack/model-downloads.md has the sources.
+// 16 GB, so VRChat took about 8 GB or more. docs/internals/model-downloads.md has the sources.
 export const RAM_RESERVE = { os: 5 * GiB, vrchat: 8 * GiB };
 const RESERVED_RAM = RAM_RESERVE.os + RAM_RESERVE.vrchat;
 // VRChat's share of the GPU's memory (decided 2026-11-20).
@@ -65,12 +65,14 @@ const UNPLACED_PROVIDERS = ["openvino"];
 // has not arrived), else the probe's name of the GPU the provider uses. The provider numbers the
 // GPUs it sees in the system's order, which the probe's order follows on the PCs checked so far.
 // null when that GPU is not among the probe's rows: then nothing is compared.
+const isIndex = (value: unknown): value is number => Number.isSafeInteger(value);
+
 export function translationDeviceMode(device: TranslationDevice, hardware: HardwareState | null | undefined): string | null {
-    const provider = device && typeof device === "object" ? device.device : null;
-    if (!provider || provider === "cpu") return "cpu";
+    const setting = device && typeof device === "object" ? device : null;
+    if (!setting?.device || setting.device === "cpu") return "cpu";
+    const provider = setting.device;
     if (hardware?.phase !== "ready" || UNPLACED_PROVIDERS.includes(provider)) return null;
-    const index = Number.isSafeInteger(device && typeof device === "object" ? device.device_index : null)
-        ? (device as { device_index: number }).device_index : 0;
+    const index = isIndex(setting.device_index) ? setting.device_index : 0;
     const vendor = PROVIDER_VENDORS[provider];
     const gpus = hardware.devices.filter(row => (row.kind === "gpu" || row.kind === "igpu")
         && (!vendor || vendor.test(row.description ?? "")));
@@ -100,4 +102,23 @@ export function hardwareWarning(model: WarnedModel, hardware: HardwareState | nu
     if (required === null || !positive(gpu.memory_total)) return null;
     return required * ALLOWANCE + RESERVED_GPU > gpu.memory_total
         ? { reason: "low_memory", required, available: gpu.memory_total, device: gpu, reserve: RESERVED_GPU } : null;
+}
+
+// Whether the GPU the speech engine runs on is known to hold every model of `models` at once
+// (#517): each one's memory with the same 25% allowance, and VRChat's share of the GPU kept back
+// once, as hardwareWarning compares. Unlike the warning, not knowing says no: without the probe,
+// without a separate GPU (an integrated one shares the PC's memory), or for a model without a
+// figure, a model is never recommended for its size.
+export function gpuHasRoom(models: readonly WarnedModel[], hardware: HardwareState | null | undefined,
+    { deviceMode = "auto" }: { deviceMode?: string } = {}): boolean {
+    if (hardware?.phase !== "ready" || deviceMode === "cpu") return false;
+    const gpu = engineGpu(hardware, deviceMode);
+    if (gpu?.kind !== "gpu" || !positive(gpu.memory_total)) return false;
+    let needed = RESERVED_GPU;
+    for (const model of models) {
+        const required = requiredMemory(model);
+        if (required === null) return false;
+        needed += required * ALLOWANCE;
+    }
+    return needed <= gpu.memory_total;
 }

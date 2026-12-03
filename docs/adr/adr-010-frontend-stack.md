@@ -4,11 +4,12 @@ status: accepted
 era: python-sidecar
 validity: current
 implementation_status: partial
-implementation_checked: 2026-11-23
-implementation_note: src-ui の TypeScript への移行は第 7 段まで済み、JavaScript のファイルは残っていない（第 8 段の仕上げは未着手）。スタイルは vanilla-extract（.css.ts）に移り終わり、SCSS Modules のファイルは残っていない（#957）。Radix UI は @radix-ui/react-visually-hidden と @radix-ui/react-switch を使っている。
+implementation_checked: 2026-12-03
+implementation_note: src-ui の TypeScript への移行は第 7 段まで済み、JavaScript のファイルは残っていない（第 8 段の仕上げは未着手）。スタイルは vanilla-extract（.css.ts）に移り終わり、SCSS Modules のファイルは残っていない（#957）。Radix UI は、画面の部品のキット Segal（packages/segal）が @radix-ui/react-popover、@radix-ui/react-switch、@radix-ui/react-toggle、@radix-ui/react-toggle-group を使い、src-ui が @radix-ui/react-visually-hidden を使っている。
 evidence:
   - docs/typescript-migration.md
   - package.json
+  - packages/segal/package.json
   - src-ui/views
 ---
 # ADR-010: Frontend stack (keep React and Vite, adopt TypeScript and vanilla-extract)

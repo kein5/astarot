@@ -39,14 +39,14 @@ pub(crate) const BACKENDS: &str = "org.freedesktop.impl.portal.desktop";
 const BIND_TIMEOUT: Duration = Duration::from_secs(180);
 /// The actions the main window binds, and what the desktop's dialog says each does. The saved
 /// phrases' slots (#445) are SAVED_PHRASE_IDS in native/core/src/config/schema.rs.
-const ACTIONS: [(&str, &str); 20] = [
+const ACTIONS: [(&str, &str); 21] = [
     ("open_quick_chat", "Open the quick chat window"),
     ("toggle_vrct_visibility", "Minimize or restore ASTAROT"),
     ("toggle_translation", "Turn translation on or off"),
     ("toggle_transcription_send", "Turn microphone input on or off"),
     ("toggle_transcription_receive", "Turn listening on or off"),
     ("stop_voice", "Stop speech and clear the queue"),
-    ("toggle_voice_mute", "Mute or unmute the ASTAROT voice"),
+    ("toggle_voice_mute", "Mute or unmute ASTAROT's audio output"),
     ("toggle_tts", "Turn TTS on or off"),
     ("toggle_rvc", "Turn RVC on or off"),
     // Talk AI's (TALK_AI_HOTKEYS in native/core/src/config/schema.rs, #1501). None starts a
@@ -54,6 +54,7 @@ const ACTIONS: [(&str, &str); 20] = [
     ("talk_ai_stop", "End the Talk AI conversation"),
     ("talk_ai_interrupt", "Stop the Talk AI answer"),
     ("talk_ai_end_turn", "Tell Talk AI you are done speaking"),
+    ("talk_ai_resume", "Resume the proxy conversation"),
     ("saved_phrase_1", "Send saved phrase 1"),
     ("saved_phrase_2", "Send saved phrase 2"),
     ("saved_phrase_3", "Send saved phrase 3"),
@@ -95,6 +96,17 @@ pub(crate) fn failure(code: &str) -> impl Fn(zbus::Error) -> String + '_ {
 const SYMBOL_KEYS: [(char, &str); 11] = [
     ('`', "grave"), ('-', "minus"), ('=', "equal"), ('[', "bracketleft"), (']', "bracketright"),
     ('\\', "backslash"), (';', "semicolon"), ('\'', "apostrophe"), (',', "comma"), ('.', "period"), ('/', "slash"),
+];
+
+/// The keys the UI records by the browser's name (`KeyboardEvent.key`) that xkbcommon names
+/// otherwise. The shortcuts specification takes the names of xkbcommon-keysyms.h without
+/// `XKB_KEY_`, and these browser names are not among them. Each becomes the keysym WebKitGTK reads
+/// as that name, under the name the header lists first for it; the header calls `Page_Up` and
+/// `Page_Down` deprecated aliases of `Prior` and `Next`. `Escape`, `Tab`, `Home`, `End`, `Insert`,
+/// `Delete`, `Pause` and the F keys have the same name in both.
+const KEYSYM_NAMES: [(&str, &str); 8] = [
+    ("PageUp", "Prior"), ("PageDown", "Next"), ("Backspace", "BackSpace"), ("PrintScreen", "Print"),
+    ("ScrollLock", "Scroll_Lock"), ("NumLock", "Num_Lock"), ("CapsLock", "Caps_Lock"), ("ContextMenu", "Menu"),
 ];
 
 /// What Shift types on a US layout, and the key. Shortcuts saved before the UI recorded the key
@@ -147,7 +159,8 @@ fn trigger(keys: &[String]) -> Option<String> {
                         "ArrowDown" => "Down".to_owned(),
                         "ArrowLeft" => "Left".to_owned(),
                         "ArrowRight" => "Right".to_owned(),
-                        _ if other.chars().all(|c| c.is_ascii_alphanumeric()) => other.to_owned(),
+                        _ if other.chars().all(|c| c.is_ascii_alphanumeric()) => KEYSYM_NAMES.iter()
+                            .find(|(browser, _)| *browser == other).map_or(other, |(_, keysym)| *keysym).to_owned(),
                         _ => return None,
                     },
                 });
@@ -893,6 +906,93 @@ mod tests {
         assert_eq!(qt_key(&keys(&["Ctrl", "+"])), None);
         assert_eq!(qt_text(100_663_377), "Ctrl+Shift+Q");
         assert_eq!(qt_text(QT_META | QT_ALT | 0x0100_0031), "Meta+Alt+F2");
+    }
+
+    /// The keys the UI records by name (KeyboardEvent.key, HotkeysEntry.tsx) become the shortcuts
+    /// specification's names for the portal; a name that is not a plain word is refused.
+    #[test]
+    fn named_keys_become_the_portals_key_names() {
+        for (name, portal) in [("Space", "space"), ("Enter", "Return"), ("ArrowUp", "Up"), ("ArrowDown", "Down"),
+            ("ArrowLeft", "Left"), ("ArrowRight", "Right"), ("F12", "F12"), ("Escape", "Escape"), ("Home", "Home")] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), Some(format!("CTRL+{portal}")), "{name}");
+        }
+        // The browser's names that xkbcommon-keysyms.h does not have, by the keysym WebKitGTK reads
+        // as each, under its canonical name there.
+        for (name, portal) in [("PageUp", "Prior"), ("PageDown", "Next"), ("Backspace", "BackSpace"),
+            ("PrintScreen", "Print"), ("ScrollLock", "Scroll_Lock"), ("NumLock", "Num_Lock"), ("CapsLock", "Caps_Lock"),
+            ("ContextMenu", "Menu")] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), Some(format!("CTRL+{portal}")), "{name}");
+        }
+        assert_eq!(trigger(&keys(&["Shift", "Alt", "PageDown"])).as_deref(), Some("SHIFT+ALT+Next"));
+        // Names that are the same in both stay as they are.
+        for name in ["Tab", "End", "Insert", "Delete", "Pause", "F1", "F24"] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), Some(format!("CTRL+{name}")), "{name}");
+        }
+        for name in ["Num Lock", "Page-Up", "Fünf"] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), None, "{name}");
+        }
+    }
+
+    /// KDE is given each named key the UI records as its Qt key, and the key KDE kept reads back
+    /// in the UI's own names. A key KDE kept that the UI cannot name shows as `?`.
+    #[test]
+    fn named_keys_go_to_kde_and_read_back_in_the_uis_names() {
+        let named = QT_NAMED.iter().map(|(name, _)| (*name).to_owned());
+        let functions = (1..=35).map(|n| format!("F{n}"));
+        for name in named.chain(functions) {
+            let combined = qt_key(&keys(&["Ctrl", "Alt", &name])).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(qt_text(combined), format!("Ctrl+Alt+{name}"));
+        }
+        assert_eq!(qt_key(&keys(&["Ctrl", "Pause"])), None);
+        assert_eq!(qt_key(&keys(&["Ctrl", "F36"])), None);
+        // One key besides the modifiers, as for the portal.
+        assert_eq!(qt_key(&keys(&["Ctrl", "A", "B"])), None);
+        // Print (Qt::Key_Print), set in KDE's own settings.
+        assert_eq!(qt_text(QT_CTRL | 0x0100_0009), "Ctrl+?");
+    }
+
+    #[test]
+    fn this_apps_own_file_follows_the_binary_and_anyone_elses_stays() {
+        let directory = applications();
+        let file = directory.path().join("io.github.kein5.astarot.desktop");
+        // The AppImage moved: the file this app wrote names the new place.
+        std::fs::write(&file, desktop_entry("/home/user/Downloads/ASTAROT.AppImage")).unwrap();
+        write_desktop_file(directory.path(), "/home/user/Applications/ASTAROT.AppImage").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), desktop_entry("/home/user/Applications/ASTAROT.AppImage"));
+        // A packager's or the user's file under the same name, without the marker, is theirs.
+        let theirs = "[Desktop Entry]\nType=Application\nName=ASTAROT\nExec=astarot %U\n";
+        std::fs::write(&file, theirs).unwrap();
+        write_desktop_file(directory.path(), "/opt/astarot/astarot").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+    }
+
+    /// A file under the name that cannot be read may be anyone's: it is not replaced.
+    #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = applications();
+        let file = directory.path().join("io.github.kein5.astarot.desktop");
+        let theirs = "[Desktop Entry]\nType=Application\nName=ASTAROT\nExec=astarot %U\n";
+        std::fs::write(&file, theirs).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root reads it anyway, and then finds it is not this app's.
+        let readable = std::fs::read_to_string(&file).is_ok();
+        let written = write_desktop_file(directory.path(), "/opt/astarot/astarot");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+        assert_eq!(written, if readable { Ok(()) } else { Err("portal_desktop_file_failed".to_owned()) });
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_leaves_the_one_there() {
+        let directory = applications();
+        let file = directory.path().join("io.github.kein5.astarot.desktop");
+        let before = desktop_entry("/home/user/Downloads/ASTAROT.AppImage");
+        std::fs::write(&file, &before).unwrap();
+        // The file is written beside it first; here a folder holds that name.
+        std::fs::create_dir(directory.path().join(".io.github.kein5.astarot.desktop.tmp")).unwrap();
+        assert_eq!(write_desktop_file(directory.path(), "/opt/astarot/astarot"), Err("portal_desktop_file_failed".to_owned()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
     }
 
     #[test]

@@ -88,8 +88,8 @@ export const readinessSummary = (readiness: OcrReadiness | null | undefined): Re
 
 export type RuntimeSummary = ReadinessSummary & { tone: "failed" | "active" | "warning" };
 
-export const runtimeSummary = (runtime: OcrRuntime | null | undefined): RuntimeSummary | null => {
-    if (!runtime || runtime.state === "stopped") return null;
+// What a worker that has not stopped is doing.
+const runningSummary = (runtime: OcrRuntime): RuntimeSummary => {
     // Linux: the window the user shared is gone and none is found by name. Say what to do
     // instead of the general capture failure.
     const lost = runtime.state === "retrying" && runtime.stage === "capture" && runtime.shared_window === "ended";
@@ -99,6 +99,9 @@ export const runtimeSummary = (runtime: OcrRuntime | null | undefined): RuntimeS
     const tone = runtime.state === "retrying" ? "failed" : state === "reading" ? "active" : "warning";
     return { key: `config_page.ocr.runtime.${state}`, params: {}, ok: state === "reading", tone };
 };
+
+export const runtimeSummary = (runtime: OcrRuntime | null | undefined): RuntimeSummary | null =>
+    !runtime || runtime.state === "stopped" ? null : runningSummary(runtime);
 
 export type DetectorStatus = { model: string; installed: boolean; on: boolean; preferred: boolean; key: string };
 
@@ -120,7 +123,7 @@ export const detectorStatus = (readiness: OcrReadiness | null | undefined, enabl
 export type CaptureStatusSummary =
     | { key: string; tone: "neutral" }
     | (ReadinessSummary & { sourceKey: string; tone: "neutral" | "warning" })
-    | (Partial<RuntimeSummary> & { sourceKey: string | null });
+    | (RuntimeSummary & { sourceKey: string | null });
 
 // One readout combines the worker's actual source and runtime state. Readiness
 // describes how to start when stopped; it cannot override a running failure.
@@ -133,5 +136,5 @@ export const captureStatusSummary = (status: OcrRuntime | null | undefined, read
     // A shared window is still the "window" source; the label tells which window is read.
     const source = status.source === "window" && status.shared_window === "active" ? "shared" : status.source;
     const sourceKey = (["window", "vr", "shared"] as readonly unknown[]).includes(source) ? `config_page.ocr.capture_source.${source}` : null;
-    return { ...runtimeSummary(status), sourceKey };
+    return { ...runningSummary(status), sourceKey };
 };

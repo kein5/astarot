@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { createLanguageMutationCoordinator } from "./languageMutationCoordinator.ts";
-import type { LanguageMutationRequest, LanguageMutationResponse } from "./languageMutationCoordinator.ts";
+import type { LanguageMutationResponse, LanguageMutationWrite } from "./languageMutationCoordinator.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
 const snapshot = { tab: "1", your: { 1: "Japanese" }, target: { 1: "English" }, selectedEngines: { 1: "CTranslate2" } };
-const request = (requestId: string, source = "vr", endpoint = "/set/data/selected_target_languages"): LanguageMutationRequest => ({ requestId, source, endpoint, expectedSnapshot: snapshot });
+const request = (requestId: string, source = "vr"): LanguageMutationWrite => ({ requestId, source, endpoint: "/set/data/selected_target_languages", expectedSnapshot: snapshot });
 const setup = () => createLanguageMutationCoordinator(() => {});
 
 test("push notifications and GETs cannot complete a language save", () => {

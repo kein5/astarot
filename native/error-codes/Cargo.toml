@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "The stable error codes ASTAROT answers and reports with, their metadata, and the privacy-safe causes it logs"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]

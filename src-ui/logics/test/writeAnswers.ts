@@ -1,5 +1,5 @@
-import { createInFlightRequests } from "../common/inFlightRequests.ts";
-import type { IpcFailure, IpcReply } from "../common/inFlightRequests.ts";
+import { createInFlightRequests, lineOf } from "../common/inFlightRequests.ts";
+import type { Answer, IpcFailure, IpcReply } from "../common/inFlightRequests.ts";
 import type { BackendResponse } from "../common/pendingRequestRecovery.ts";
 
 // A stand-in for the core's answers in the tests of forms that wait for the answer to their save.
@@ -9,13 +9,12 @@ import type { BackendResponse } from "../common/pendingRequestRecovery.ts";
 export interface WaitingWrite {
     endpoint: string;
     requestId: string;
-    // As the legacy adapter gives it (useStdoutToPython.ts): the answer, or false without one.
-    response: Promise<BackendResponse | false>;
+    // How the request ended, as requestCommand gives it.
+    reply: Promise<IpcReply>;
+    // As the forms read it (lineOf): the answer, or false without one.
+    response: Promise<Answer>;
     end(reason: IpcFailure): void;
 }
-
-const lineOf = (reply: IpcReply): BackendResponse | false =>
-    reply.ok || reply.reason === "refused" ? { endpoint: reply.endpoint, status: reply.status, result: reply.result } : false;
 
 export function createWriteAnswers() {
     const requests = createInFlightRequests(), waiting = new Map<string, string[]>();
@@ -30,7 +29,7 @@ export function createWriteAnswers() {
             const requestId = `write-${++count}`;
             const request = requests.begin(requestId, endpoint);
             waiting.set(endpoint, [...(waiting.get(endpoint) ?? []), requestId]);
-            return { endpoint, requestId, response: request.reply.then(lineOf),
+            return { endpoint, requestId, reply: request.reply, response: request.reply.then(lineOf),
                 end: reason => { forget(endpoint, requestId); request.end(reason); } };
         },
         // The core's answer to the oldest write waiting on the endpoint; a read of the setting

@@ -30,7 +30,7 @@ const slot = (enable = true) => ({ language: "Japanese", country: "Japan", enabl
 // The saved phrases' slots are hotkeys too (#445).
 const HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send",
     "toggle_transcription_receive", "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc",
-    "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn",
+    "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume",
     ...Array.from({ length: 8 }, (_, index) => `saved_phrase_${index + 1}`)];
 
 test("the language selections start empty, with only the first slot of each tab on", () => {
@@ -109,6 +109,23 @@ test("the start-up values that no setting describes have their own checks", () =
     }
     for (const name of ["speech_server_settings", "realtime_asr_settings", "model_download_catalog"]) {
         assert.equal(check(name, {}), false, name);
+    }
+});
+
+test("the usage presets, the catalogs' layout and the theme are kept only in the shape the UI reads", () => {
+    const valid = createInitializationValidators([]);
+    const check = (name: string, value: unknown) => valid[`/get/data/${name}`](value);
+    // Preset ids the UI does not know are kept here; the UI filters them itself.
+    assert.deepEqual([["basic", "nonverbal"], [], ["future_preset"]].map(value => check("usage_presets", value)), [true, true, true]);
+    assert.deepEqual([["basic", 2], "basic", null].map(value => check("usage_presets", value)), [false, false, false]);
+    assert.deepEqual(["grid", "list", "table", "", null].map(value => check("catalog_layout", value)), [true, true, false, false, false]);
+    const theme = { preset: "midnight", custom: { base: "#14203A", accent: "#6ea8fe" } };
+    assert.equal(check("theme", theme), true);
+    assert.equal(check("theme", { ...theme, preset: "a_preset_from_a_newer_version" }), true, "an unknown preset is kept");
+    for (const bad of [null, [], { ...theme, preset: 1 }, { ...theme, custom: null },
+        { ...theme, custom: { ...theme.custom, base: "#14203" } }, { ...theme, custom: { ...theme.custom, accent: "rgb(1,2,3)" } },
+        { ...theme, custom: { base: "#14203a" } }]) {
+        assert.equal(check("theme", bad), false, JSON.stringify(bad));
     }
 });
 

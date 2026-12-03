@@ -2,12 +2,12 @@ import { useState } from "react";
 import { useI18n } from "@useI18n";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
-import { seconds } from "../../../../../../logics/talk_ai/talkAi.ts";
+import { seconds, unencryptedOverLan } from "../../../../../../logics/talk_ai/talkAi.ts";
 import type { DETAIL_CHOICES } from "../../../../../../logics/talk_ai/talkAi.ts";
 import type { AnswerOutput, ScreenSource, TalkProvider } from "../../../../../../logics/talk_ai/talkAi.ts";
-import * as dialogStyles from "../_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import * as styles from "./TalkAi.css.ts";
 
 // The consents of Talk AI (ADR-018, 2.4). Each is asked anew: at every start for the voice, and
@@ -103,6 +103,8 @@ export const TalkAiScreenDialog = ({ provider, source, interval, edge, detail, o
                 <div className={dialogStyles.fact}><dt>{t("talk_ai.consent.stop")}</dt><dd>{t("talk_ai.screen_consent.stop_value")}</dd></div>
             </dl>
             {source === "monitor" && <p>{t("talk_ai.screen_consent.monitor")}</p>}
+            {/* A server of one's own on the LAN over ws:// (#388): the pictures cross the network unencrypted. */}
+            {unencryptedOverLan(provider.destination) && <p data-warning="unencrypted">{t("talk_ai.screen_consent.unencrypted")}</p>}
             <DialogFooter>
                 <Button autoFocus onClick={cancel}>{t("talk_ai.consent.cancel")}</Button>
                 <Button tone="primary" onClick={agree}>{t("talk_ai.screen_consent.agree")}</Button>

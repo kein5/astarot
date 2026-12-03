@@ -1,8 +1,12 @@
 //! Owns the bundled speech.cpp server processes: start, stop, restart and liveness. llama.cpp's
-//! server for a translation LLM is hosted apart, by `astarot-llama-server` (#1349), with this
-//! crate's loopback client ([`http`]), start environment ([`devices::command`]) and device rules.
+//! server for a translation LLM is hosted apart, by `astarot-llama-server` (#1349). The loopback
+//! client, the start environment, the server states and the device rules both use are in
+//! `astarot-server-runner` (#1478). Its own API and the core name some of them, so this crate
+//! re-exports those at their old paths: [`State`], [`devices::Environment`], the device rules in
+//! [`devices`] and [`settings::is_named_gpu`]. It uses the client and `command` without
+//! re-exporting them.
 //!
-//! Codename: Sargatanas (#689; the table is in `docs/voice-stack/project-rename.md`).
+//! Codename: Sargatanas (#689; the table is in `docs/internals/project-rename.md`).
 //!
 //! The behaviour follows `src-python/models/speech_server/`, which this crate is to
 //! replace (issue #276): the same settings file, the same states and the same fixed
@@ -12,13 +16,14 @@
 //! Nothing in this crate logs or returns what the server prints, a model path, text
 //! or audio. A failure is one of the fixed codes in [`codes`]. The one exception is
 //! [`check`]: a run of the command line hands its stdout (the recognized text) to the caller,
-//! which compares it and drops it.
+//! which compares it and drops it. [`SpeechServers::unreadable_file`] hands its owner back a
+//! path of the owner's own start options (the file a failed run could not read, #517), never
+//! anything the server printed.
 
 pub mod builds;
 pub mod bundle;
 pub mod check;
 pub mod devices;
-pub mod http;
 pub mod profiles;
 pub mod server;
 pub mod servers;
@@ -26,7 +31,7 @@ pub mod settings;
 pub mod standby;
 pub mod warmup;
 
-pub use server::{Health, Hooks, SpeechServer, State};
+pub use server::{Health, Hooks, SpeechServer, Stage, State};
 pub use servers::SpeechServers;
 pub use profiles::{Capability, SpeechProfileSpec, WarmUp, PROFILES};
 pub use settings::{Profile, StartOptions};
@@ -44,6 +49,11 @@ pub mod codes {
     pub const START_TIMEOUT: &str = "speech_server_start_timeout";
     pub const READINESS: &str = "speech_server_readiness";
     pub const MODEL_TASKS: &str = "speech_server_model_tasks";
+    /// speech.cpp could not read one of the model files it was given (its `model_file` failure):
+    /// the file is not GGUF, or is shorter than its header says (#517). Which file it was is
+    /// [`crate::Health::unreadable`]; a download of the file again is the fix when it came from
+    /// the catalog.
+    pub const MODEL_UNREADABLE: &str = "speech_server_model_unreadable";
     pub const PROTOCOL: &str = "speech_server_protocol";
     pub const EXITED: &str = "speech_server_exited";
     pub const OUT_OF_MEMORY: &str = "speech_server_out_of_memory";

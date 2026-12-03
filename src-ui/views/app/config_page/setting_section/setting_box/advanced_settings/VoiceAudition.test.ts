@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as shapes from "../../../../../../logics/voice/voiceAudition.ts";
 
 interface CardOptions {
     monitor?: string;
-    server?: string;
     muted?: boolean;
     // A live conversion running (direct voice in converted mode).
     converting?: boolean;
+    // The direct voice's state as the core says it, in place of the one `converting` makes.
+    direct?: Record<string, unknown>;
     audition?: shapes.AuditionView;
 }
 
@@ -33,15 +34,16 @@ const inTooltip = (tree: TreeNode | null) => {
     return { button, words, tip: tree.props.title };
 };
 
-// The audition's button and note on a TTS or RVC card (#415), with the voice, the servers and the
-// audition as the card reads them.
-async function card(context: TestContext, { monitor = "on", server = "ready", muted = false, converting = false, audition = shapes.IDLE_AUDITION }: CardOptions = {}) {
-    const runtime = hooks(), pressed: unknown[][] = [];
+// The audition's button and note on a TTS or RVC card (#415), with the voice and the audition as the
+// card reads them. The servers' state is not read: a press starts a stopped server (#1398 ★2), and
+// the note asks for the servers' state once while the press waits for it (`asked`).
+async function card(context: TestContext, { monitor = "on", muted = false, converting = false, direct, audition = shapes.IDLE_AUDITION }: CardOptions = {}) {
+    const runtime = hooks(), pressed: unknown[][] = [], asked: unknown[][] = [];
     context.onTestFinished(() => runtime.unmount());
     const module = await loadModule<typeof import("./VoiceAudition.tsx")>(new URL("./VoiceAudition.tsx", import.meta.url), runtime, {
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: { monitor }, route: { requested_muted: muted }, status: {},
-            directState: converting ? { mode: "converted", requested: true } : { mode: "passthrough", requested: true } }) },
-        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: { japanese: { state: server } } }) },
+            directState: direct ?? (converting ? { mode: "converted", requested: true } : { mode: "passthrough", requested: true }) }) },
+        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ send: (...request: unknown[]) => asked.push(request) }) },
         "../../../../../../logics/voice/useVoiceAudition": { useVoiceAudition: () => ({ audition,
             start: (profile: string) => pressed.push(["start", profile]), startRvc: (entry: string, values: unknown, input: unknown) => pressed.push(["startRvc", entry, values, input]),
             stop: () => pressed.push(["stop"]) }) },
@@ -56,21 +58,23 @@ async function card(context: TestContext, { monitor = "on", server = "ready", mu
         inTooltip(runtime.render(module.AuditionButton, { target: "rvc", status, entry, values, input }));
     const rvcNote = (status = "downloaded", values: shapes.RvcAuditionValues | null = VALUES, entry = MODEL, input: unknown = MIC) =>
         runtime.render(module.AuditionNote, { target: "rvc", status, entry, values, input });
-    return { button, note, rvcButton, rvcNote, pressed };
+    return { button, note, rvcButton, rvcNote, pressed, asked };
 }
 
 const tts = (view: Partial<shapes.AuditionView>): shapes.AuditionView => ({ ...shapes.IDLE_AUDITION, kind: "tts", profile: "japanese", ...view });
 const rvc = (view: Partial<shapes.AuditionView>): shapes.AuditionView => ({ ...shapes.IDLE_AUDITION, kind: "rvc", entry: MODEL, ...view });
 
-test("the model in use with its server running plays on a press, and nothing plays by itself", async context => {
+// #1398 ★2 (decided on 2026-11-28): the server need not run; the press starts it.
+test("the model in use plays on a press, whatever its server's state, and nothing plays by itself", async context => {
     const c = await card(context);
     const drawn = c.button();
     assert.ok(drawn);
     const { button } = drawn;
-    assert.equal(button.type, "button");
+    // The kit's Button, as the catalog cards' others (#1636 ★2).
+    assert.equal(button.type, kitStandIns.Button);
     assert.equal(drawn.words, "voice_audition.play");
     // Ready to play: the plain look, and nothing waits.
-    assert.deepEqual([button.props.className, button.props["aria-disabled"], button.props["aria-busy"]], [undefined, undefined, undefined]);
+    assert.deepEqual([button.props.tone, button.props["aria-disabled"], button.props["aria-busy"]], ["plain", undefined, undefined]);
     // What the sample does: the app's tooltip and the button's description, no longer a native title.
     assert.equal(drawn.tip, "voice_audition.tooltip");
     assert.equal(button.props["data-voice-audition"], "japanese");
@@ -81,7 +85,7 @@ test("the model in use with its server running plays on a press, and nothing pla
 });
 
 test("other cards and other uses say why instead of showing a dead button", async context => {
-    const cases: [CardOptions, string, string][] = [[{}, "downloaded", "not_in_use"], [{ server: "stopped" }, "in_use", "server_stopped"],
+    const cases: [CardOptions, string, string][] = [[{}, "downloaded", "not_in_use"],
         [{ monitor: "off" }, "in_use", "monitor_off"], [{ muted: true }, "in_use", "muted"]];
     for (const [options, status, reason] of cases) {
         const c = await card(context, options);
@@ -113,11 +117,24 @@ test("a press waiting for the engine keeps its focus and ignores presses; one pl
     const stop = playing.button();
     assert.ok(stop);
     assert.deepEqual([stop.words, stop.tip], ["voice_audition.stop", "voice_audition.tooltip"]);
-    // The stop is the quiet look of the forms, and it does not wait.
-    assert.deepEqual([stop.button.props.className, stop.button.props["aria-disabled"], stop.button.props["aria-busy"]], ["quiet", undefined, undefined]);
+    // The stop is the kit's quiet look, and it does not wait.
+    assert.deepEqual([stop.button.props.tone, stop.button.props["aria-disabled"], stop.button.props["aria-busy"]], ["quiet", undefined, undefined]);
     stop.button.props.onClick();
     assert.deepEqual(playing.pressed, [["stop"]]);
     assert.equal(playing.note(), null);
+    // While the press waits for the server it started (#1398 ★2), the card says so and offers the stop.
+    const starting = await card(context, { audition: tts({ phase: "playing", stage: "starting", run: 4 }) });
+    const startingStop = starting.button();
+    assert.ok(startingStop);
+    assert.equal(startingStop.words, "voice_audition.stop");
+    const said = starting.note();
+    assert.ok(said);
+    assert.deepEqual([said.type, said.props.role, said.props["data-voice-audition-note"], said.props.children], ["p", "status", "starting", "voice_audition.starting"]);
+    // The servers' rows learn of the server it started: their state is asked for, once.
+    assert.deepEqual(starting.asked, [["/get/data/speech_server_state"]]);
+    assert.deepEqual(playing.asked, []);
+    // Once it reads, the note goes.
+    assert.equal((await card(context, { audition: tts({ phase: "playing", stage: "preparing", run: 4 }) })).note(), null);
     // Another profile's audition, or an RVC card's, leaves this card as it is.
     for (const audition of [tts({ phase: "playing", profile: "multilingual", run: 3 }), rvc({ phase: "playing", stage: "playing", run: 3 })]) {
         const other = await card(context, { audition });
@@ -133,8 +150,10 @@ test("a refused or failed audition says why on the card it was pressed on, until
     const alert = c.note();
     assert.ok(alert);
     assert.equal(alert.props.role, "alert");
-    // Its own text, or the general one when the code has none (the test's t() returns the keys).
-    assert.deepEqual(alert.props.children, ["voice_audition.errors.voice_audition_server_not_ready", "voice_audition.errors.voice_audition_failed"]);
+    // Its own text, the servers' text for a server the press started (#1398 ★2), or the general one
+    // when the code has neither (the test's t() returns the keys).
+    assert.deepEqual(alert.props.children, ["voice_audition.errors.voice_audition_server_not_ready", "speech_servers.errors.voice_audition_server_not_ready",
+        "voice_audition.errors.voice_audition_failed"]);
     // Cards that are not in use keep their own note.
     const own = c.note("downloaded");
     assert.ok(own);
@@ -174,9 +193,20 @@ test("an RVC card says why it cannot play: the form's values, a conversion, no i
         // Its own wording first; the monitor and the mute share the TTS cards'.
         assert.deepEqual(note.props.children, [`voice_audition.rvc_blocked.${reason}`, `voice_audition.blocked.${reason}`]);
     }
-    // Input forwarding without conversion does not hold the worker, and no TTS server is needed.
-    const forwarding = await card(context, { converting: false, server: "stopped" });
+    // Input forwarding without conversion does not hold the worker.
+    const forwarding = await card(context, { converting: false });
     assert.ok(forwarding.rvcButton());
+});
+
+test("an RVC card waits while a conversion starts or stops, and plays once none runs", async context => {
+    // The core holds the conversion's worker from the moment it is asked for until it has stopped.
+    for (const direct of [{ mode: "converted", requested: false, pending: true }, { mode: "converted", requested: false, stopping: true }]) {
+        const c = await card(context, { direct });
+        assert.equal(c.rvcButton(), null, JSON.stringify(direct));
+        assert.deepEqual(c.rvcNote()?.props.children, ["voice_audition.rvc_blocked.conversion_running", "voice_audition.blocked.conversion_running"]);
+    }
+    const stopped = await card(context, { direct: { mode: "converted", requested: false, pending: false, stopping: false } });
+    assert.equal(stopped.rvcButton()?.words, "voice_audition.play");
 });
 
 test("an RVC audition says it records, then prepares, until the converted voice plays, and its failure names its code", async context => {

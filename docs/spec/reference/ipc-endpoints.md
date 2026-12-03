@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (561: get 249, set 145, delete 13, enable 49, disable 51, run 54)
+## Requests (575: get 255, set 146, delete 13, enable 52, disable 55, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -119,6 +119,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/mic_max_phrases` | set | accepted | useTranscription.setSuccessMicMaxWords |  |
 | `/get/data/hotkeys` | get | accepted | useHotkeys.updateHotkeys |  |
 | `/set/data/hotkeys` | set | accepted | useHotkeys.setSuccessHotkeys |  |
+| `/get/data/avatar_parameters` | get | accepted | useOthers.updateFromBackendAvatarParameters |  |
+| `/set/data/avatar_parameters` | set | accepted | useOthers.setSuccessAvatarParameters |  |
 | `/get/data/saved_phrases` | get | accepted | useSavedPhrases.updateFromBackendSavedPhrases | masked in the log |
 | `/set/data/saved_phrases` | set | accepted | useSavedPhrases.setSuccessSavedPhrases | masked in the log |
 | `/get/data/experimental_features` | get | accepted | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
@@ -157,6 +159,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/mic_vad_filter` | disable | accepted | useDevice.setSuccessMicVadFilter |  |
 | `/get/data/mic_word_filter` | get | accepted | useTranscription.updateFromBackendMicWordFilterList |  |
 | `/set/data/mic_word_filter` | set | accepted | useTranscription.setSuccessMicWordFilterList |  |
+| `/get/data/mic_confirm_before_send` | get | accepted | useTranscription.updateFromBackendEnableMicConfirmBeforeSend |  |
+| `/set/enable/mic_confirm_before_send` | enable | accepted | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
+| `/set/disable/mic_confirm_before_send` | disable | accepted | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
 | `/get/data/speaker_threshold` | get | accepted | useDevice.updateFromBackendSpeakerThreshold |  |
 | `/set/data/speaker_threshold` | set | accepted | useDevice.setSuccessSpeakerThreshold |  |
 | `/get/data/speaker_automatic_threshold` | get | accepted | useDevice.updateFromBackendEnableAutomaticSpeakerThreshold |  |
@@ -180,6 +185,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/virtual_mic_notice` | disable | accepted | useVirtualMic.updateNotice |  |
 | `/get/data/first_run_setup` | get | accepted | useFirstRunSetup.updateNotice |  |
 | `/set/disable/first_run_setup` | disable | accepted | useFirstRunSetup.updateNotice |  |
+| `/get/data/first_run_setup_auto_open` | get | accepted | useFirstRunSetup.updateAutoOpen |  |
+| `/set/disable/first_run_setup_auto_open` | disable | accepted | useFirstRunSetup.updateAutoOpen |  |
 | `/get/data/overlay_vr_panel_opacity` | get | accepted | useVr.updateFromBackendOverlayVrPanelOpacity |  |
 | `/get/data/overlay_vr_panel_anchor` | get | accepted | useVr.updateFromBackendOverlayVrPanelAnchor |  |
 | `/get/data/overlay_vr_panel_locked` | get | accepted | useVr.updateFromBackendOverlayVrPanelLocked |  |
@@ -297,6 +304,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/enable/send_message_to_vrc` | enable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/set/disable/send_message_to_vrc` | disable | accepted | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/get/data/vrchat_osc_presence` | get | accepted | useOthers.updateFromBackendVrchatOscPresence |  |
+| `/get/data/vrchat_presence_check` | get | accepted | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
+| `/set/enable/vrchat_presence_check` | enable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
+| `/set/disable/vrchat_presence_check` | disable | accepted | useOthers.setSuccessEnableVrchatPresenceCheck |  |
 | `/set/data/osc_ip_address` | set | accepted | useAdvancedSettings.setSuccessOscIpAddress |  |
 | `/set/data/osc_port` | set | accepted | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | enable | accepted | useAdvancedSettings.setSuccessEnableOscQuery |  |
@@ -366,6 +376,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/talk_ai_catalog` | get | accepted | useTalkAiSession.updateCatalog |  |
 | `/get/data/talk_ai_provider` | get | accepted | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | get | accepted | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
+| `/get/data/talk_ai_local_vision` | get | accepted | useTalkAi.updateFromBackendTalkAiLocalVision |  |
 | `/set/data/talk_ai_provider` | set | accepted | useTalkAi.setSuccessTalkAiProvider |  |
 | `/get/data/talk_ai_gemini_model` | get | accepted | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
 | `/get/data/talk_ai_voice` | get | accepted | useTalkAi.updateFromBackendTalkAiVoice |  |
@@ -376,6 +387,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/talk_ai_gemini_auth_key` | get | accepted | useTalkAiSession.updateGeminiKey | masked in the log |
 | `/set/data/talk_ai_gemini_auth_key` | set | accepted | useTalkAiSession.answerGeminiKey | masked in the log |
 | `/set/data/talk_ai_local_url` | set | accepted | useTalkAi.setSuccessTalkAiLocalUrl |  |
+| `/set/enable/talk_ai_local_vision` | enable | accepted | useTalkAi.setSuccessTalkAiLocalVision |  |
+| `/set/disable/talk_ai_local_vision` | disable | accepted | useTalkAi.setSuccessTalkAiLocalVision |  |
 | `/get/data/talk_ai_auth_key` | get | accepted | useTalkAiSession.updateKey | masked in the log |
 | `/set/data/talk_ai_auth_key` | set | accepted | useTalkAiSession.answerKey | masked in the log |
 | `/get/data/talk_ai_status` | get | accepted | useTalkAiSession.updateStatus |  |
@@ -539,6 +552,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/transcription_receive` | disable | waits | useMainFunction.updateTranscriptionReceiveStatus |  |
 | `/set/enable/check_speaker_threshold` | enable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/set/disable/check_speaker_threshold` | disable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
+| `/get/data/recorder_level` | get | accepted | useRealtimeASR.updateRecorderLevel |  |
 | `/set/data/groq_whisper_auth_key` | set | accepted | useTranscription.setSuccessGroqWhisperAuthKey | masked in the log |
 | `/set/data/openai_whisper_auth_key` | set | accepted | useTranscription.setSuccessOpenAIWhisperAuthKey | masked in the log |
 | `/set/data/custom_whisper_auth_key` | set | accepted | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
@@ -580,7 +594,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/gpu_memory` | get | accepted | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
 
-## Notifications (core to UI, 93)
+## Notifications (core to UI, 94)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `tests/run_mapping.rs`).
 
@@ -679,10 +693,11 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
+| `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
 ## Endpoints with no receiver in the UI (16)
 
-If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend`, and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
+If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
 
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
@@ -701,15 +716,11 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (65)
+## Routes only in the UI (63)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
-- `/get/data/ctranslate2_weight`
-- `/run/download_ctranslate2_weight`
-- `/run/download_progress_ctranslate2_weight`
 - `/run/io_trace`
-- `/run/pending_ctranslate2_weight`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
 - `/set/data/auto_download_models`
@@ -719,9 +730,9 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/clipboard`
 - `/set/data/convert_message_to_hiragana`
 - `/set/data/convert_message_to_romaji`
-- `/set/data/ctranslate2_weight`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
+- `/set/data/mic_confirm_before_send`
 - `/set/data/mic_vad_filter`
 - `/set/data/notification_vrc_sfx`
 - `/set/data/obs_browser_source`
@@ -763,9 +774,11 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/speaker_vad_filter`
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
+- `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
+- `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
 - `/set/disable/tray_companion_wheel_hint_shown`
@@ -783,7 +796,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（561件: 取得 249、設定 145、削除 13、有効化 49、無効化 51、実行 54）
+## 要求（575件: 取得 255、設定 146、削除 13、有効化 52、無効化 55、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -890,6 +903,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/mic_max_phrases` | 設定 | 可 | useTranscription.setSuccessMicMaxWords |  |
 | `/get/data/hotkeys` | 取得 | 可 | useHotkeys.updateHotkeys |  |
 | `/set/data/hotkeys` | 設定 | 可 | useHotkeys.setSuccessHotkeys |  |
+| `/get/data/avatar_parameters` | 取得 | 可 | useOthers.updateFromBackendAvatarParameters |  |
+| `/set/data/avatar_parameters` | 設定 | 可 | useOthers.setSuccessAvatarParameters |  |
 | `/get/data/saved_phrases` | 取得 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
 | `/set/data/saved_phrases` | 設定 | 可 | useSavedPhrases.setSuccessSavedPhrases | ログで伏せる |
 | `/get/data/experimental_features` | 取得 | 可 | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
@@ -928,6 +943,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/mic_vad_filter` | 無効化 | 可 | useDevice.setSuccessMicVadFilter |  |
 | `/get/data/mic_word_filter` | 取得 | 可 | useTranscription.updateFromBackendMicWordFilterList |  |
 | `/set/data/mic_word_filter` | 設定 | 可 | useTranscription.setSuccessMicWordFilterList |  |
+| `/get/data/mic_confirm_before_send` | 取得 | 可 | useTranscription.updateFromBackendEnableMicConfirmBeforeSend |  |
+| `/set/enable/mic_confirm_before_send` | 有効化 | 可 | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
+| `/set/disable/mic_confirm_before_send` | 無効化 | 可 | useTranscription.setSuccessEnableMicConfirmBeforeSend |  |
 | `/get/data/speaker_threshold` | 取得 | 可 | useDevice.updateFromBackendSpeakerThreshold |  |
 | `/set/data/speaker_threshold` | 設定 | 可 | useDevice.setSuccessSpeakerThreshold |  |
 | `/get/data/speaker_automatic_threshold` | 取得 | 可 | useDevice.updateFromBackendEnableAutomaticSpeakerThreshold |  |
@@ -951,6 +969,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/virtual_mic_notice` | 無効化 | 可 | useVirtualMic.updateNotice |  |
 | `/get/data/first_run_setup` | 取得 | 可 | useFirstRunSetup.updateNotice |  |
 | `/set/disable/first_run_setup` | 無効化 | 可 | useFirstRunSetup.updateNotice |  |
+| `/get/data/first_run_setup_auto_open` | 取得 | 可 | useFirstRunSetup.updateAutoOpen |  |
+| `/set/disable/first_run_setup_auto_open` | 無効化 | 可 | useFirstRunSetup.updateAutoOpen |  |
 | `/get/data/overlay_vr_panel_opacity` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelOpacity |  |
 | `/get/data/overlay_vr_panel_anchor` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelAnchor |  |
 | `/get/data/overlay_vr_panel_locked` | 取得 | 可 | useVr.updateFromBackendOverlayVrPanelLocked |  |
@@ -1068,6 +1088,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/enable/send_message_to_vrc` | 有効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/set/disable/send_message_to_vrc` | 無効化 | 可 | useOthers.setSuccessEnableSendMessageToVrc |  |
 | `/get/data/vrchat_osc_presence` | 取得 | 可 | useOthers.updateFromBackendVrchatOscPresence |  |
+| `/get/data/vrchat_presence_check` | 取得 | 可 | useOthers.updateFromBackendEnableVrchatPresenceCheck |  |
+| `/set/enable/vrchat_presence_check` | 有効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
+| `/set/disable/vrchat_presence_check` | 無効化 | 可 | useOthers.setSuccessEnableVrchatPresenceCheck |  |
 | `/set/data/osc_ip_address` | 設定 | 可 | useAdvancedSettings.setSuccessOscIpAddress |  |
 | `/set/data/osc_port` | 設定 | 可 | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableOscQuery |  |
@@ -1137,6 +1160,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_catalog` | 取得 | 可 | useTalkAiSession.updateCatalog |  |
 | `/get/data/talk_ai_provider` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
+| `/get/data/talk_ai_local_vision` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalVision |  |
 | `/set/data/talk_ai_provider` | 設定 | 可 | useTalkAi.setSuccessTalkAiProvider |  |
 | `/get/data/talk_ai_gemini_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
 | `/get/data/talk_ai_voice` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiVoice |  |
@@ -1147,6 +1171,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_gemini_auth_key` | 取得 | 可 | useTalkAiSession.updateGeminiKey | ログで伏せる |
 | `/set/data/talk_ai_gemini_auth_key` | 設定 | 可 | useTalkAiSession.answerGeminiKey | ログで伏せる |
 | `/set/data/talk_ai_local_url` | 設定 | 可 | useTalkAi.setSuccessTalkAiLocalUrl |  |
+| `/set/enable/talk_ai_local_vision` | 有効化 | 可 | useTalkAi.setSuccessTalkAiLocalVision |  |
+| `/set/disable/talk_ai_local_vision` | 無効化 | 可 | useTalkAi.setSuccessTalkAiLocalVision |  |
 | `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
 | `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |
 | `/get/data/talk_ai_status` | 取得 | 可 | useTalkAiSession.updateStatus |  |
@@ -1310,6 +1336,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/transcription_receive` | 無効化 | 待つ | useMainFunction.updateTranscriptionReceiveStatus |  |
 | `/set/enable/check_speaker_threshold` | 有効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/set/disable/check_speaker_threshold` | 無効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
+| `/get/data/recorder_level` | 取得 | 可 | useRealtimeASR.updateRecorderLevel |  |
 | `/set/data/groq_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessGroqWhisperAuthKey | ログで伏せる |
 | `/set/data/openai_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessOpenAIWhisperAuthKey | ログで伏せる |
 | `/set/data/custom_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |
@@ -1351,7 +1378,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
-## 通知（中核からUIへ、93件）
+## 通知（中核からUIへ、94件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`tests/run_mapping.rs`）。
 
@@ -1450,10 +1477,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
+| `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
 ## UIに受信先がないエンドポイント（16件）
 
-200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`が処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
+200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
@@ -1472,15 +1500,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（65件）
+## UIだけにあるルート（63件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
-- `/get/data/ctranslate2_weight`
-- `/run/download_ctranslate2_weight`
-- `/run/download_progress_ctranslate2_weight`
 - `/run/io_trace`
-- `/run/pending_ctranslate2_weight`
 - `/run/realtime_caption`
 - `/set/data/auto_clear_message_box`
 - `/set/data/auto_download_models`
@@ -1490,9 +1514,9 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/clipboard`
 - `/set/data/convert_message_to_hiragana`
 - `/set/data/convert_message_to_romaji`
-- `/set/data/ctranslate2_weight`
 - `/set/data/logger_feature`
 - `/set/data/mic_automatic_threshold`
+- `/set/data/mic_confirm_before_send`
 - `/set/data/mic_vad_filter`
 - `/set/data/notification_vrc_sfx`
 - `/set/data/obs_browser_source`
@@ -1534,9 +1558,11 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/speaker_vad_filter`
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
+- `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
+- `/set/data/vrchat_presence_check`
 - `/set/data/websocket_server`
 - `/set/data/websocket_speaker_names`
 - `/set/disable/tray_companion_wheel_hint_shown`

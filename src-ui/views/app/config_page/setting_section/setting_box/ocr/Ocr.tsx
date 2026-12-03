@@ -170,7 +170,7 @@ const OcrSourceLanguage_Box = () => {
         list[currentOcrSourceLanguage.data] = label(currentOcrSourceLanguage.data);
     }
     const selectFunction = (selected_data: DropdownSelection) => {
-        setOcrSourceLanguage(selected_data.selected_id);
+        void setOcrSourceLanguage(selected_data.selected_id);
     };
 
     return (

@@ -125,7 +125,7 @@ impl Packets {
 /// only delays the output, which comes later by the crossfade and the search: at 80 ms, half the
 /// block (40 ms) and the search came to 50 ms, and this comes to 30 ms. A 20 ms packet is as long
 /// as the crossfade, the most a `Layout` accepts; until 2026-11-28 (#928) it had half the block,
-/// 10 ms (docs/voice-stack/rvc-low-latency-2026-11-20.md).
+/// 10 ms (docs/records/rvc-low-latency-2026-11-20.md).
 const GPU_CROSSFADE: usize = 2;
 
 /// CPU: the only layout of the Phase 2 measurements in which every block of a CPU took
@@ -160,7 +160,7 @@ const CPU_TIMED_BLOCKS: usize = 2;
 /// timed on the shortest, and the shortest it converts in time with [`AUTO_HEADROOM`] is used;
 /// the last when none is. A longer block delays the voice by as much again and leaves the GPU
 /// idle longer, which lowers its clock, so the shortest that keeps up is the one wanted
-/// (docs/voice-stack/rvc-low-latency-2026-11-20.md).
+/// (docs/records/rvc-low-latency-2026-11-20.md).
 const AUTO_BLOCK_MS: [u32; 7] = [40, 60, 80, 100, 120, 160, 200];
 /// The GPU's time for a block converted back to back, times this, must fit in the packet. At
 /// the microphone's pace the round trip's p95 was 1.2 to 1.4 times that time (an RTX 3060 Ti

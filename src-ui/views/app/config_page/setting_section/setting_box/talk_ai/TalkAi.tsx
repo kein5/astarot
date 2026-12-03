@@ -4,7 +4,6 @@ import type { TFunction } from "i18next";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
 import { useExperimentalFeature, useTalkAi, useSaveButtonLogic } from "@logics_configs";
 import { openai_auth_key_url } from "@ui_configs";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
@@ -12,7 +11,8 @@ import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSess
 import type { TalkView } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import type { KeySlot } from "../../../../../../logics/talk_ai/talkView.ts";
 import {
-    DETAIL_CHOICES, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, isActive, isProxy, isScreenSource, seconds, virtualMicDevice,
+    DETAIL_CHOICES, INSTRUCTIONS_REFUSALS, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, instructionsProblem, isActive, isProxy,
+    isScreenSource, seconds, virtualMicDevice,
 } from "../../../../../../logics/talk_ai/talkAi.ts";
 import type { TalkKey, TalkProvider } from "../../../../../../logics/talk_ai/talkAi.ts";
 import { SectionLabelComponent } from "../_components";
@@ -28,7 +28,7 @@ import { EntryWithSaveButtonContainer } from "../_templates/Templates";
 import { CatalogFacts, CatalogList, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import type { CatalogLayout } from "../advanced_settings/catalogLayout";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
+import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, Switch, TextField } from "astarot-segal";
 import { TalkAiConsentDialog, TalkAiScreenDialog } from "./TalkAiDialogs";
 import { TalkAiProxy } from "./TalkAiProxy";
 import * as styles from "./TalkAi.css.ts";
@@ -50,20 +50,20 @@ export const talkErrorText = (t: TFunction, code: string, local = false): string
 // (#1564), an experimental feature, has its section right under the conversation's while it is on.
 export const TalkAi = () => {
     const { t } = useI18n();
-    const { asyncStdoutToPython } = useStdoutToPython();
-    const { view } = useTalkAiSession();
+    const { view, read } = useTalkAiSession();
     const { settings } = useVoice();
     const proxy = useExperimentalFeature("talk_ai_proxy");
     const selected = useSelected(view);
     // The consent for a start, asked from the conversation's Start or from the chosen card's (#1540).
     const [consenting, setConsenting] = useState(false);
     const virtualMic = virtualMicDevice(settings);
-    // Asked again when the page opens: the key may have been set, and the local address changed.
+    // Asked again when the page opens: the key may have been set, and the local address changed. A
+    // refusal is said on the page (read is the same function on every render).
     useEffect(() => {
         for (const endpoint of ["/get/data/talk_ai_catalog", "/get/data/talk_ai_auth_key", "/get/data/talk_ai_screen_sources", "/get/data/talk_ai_status"]) {
-            void asyncStdoutToPython(endpoint);
+            void read(endpoint);
         }
-    }, []);
+    }, [read]);
     return (
         <HintDescriptions>
             <div className={styles.container} data-setting-id="talk_ai">
@@ -143,13 +143,18 @@ const Providers = ({ onStart }: { onStart: () => void }) => {
     const status = selected
         ? t("talk_ai.providers.status", { name: selected.name, state: t(`talk_ai.state.${cardState(selected, false, view)}`) })
         : undefined;
+    // A refused read of the catalog is said here, where the cards are missing for it (#1328), until
+    // the catalog is read; the fold opens for it, as for a partner not set up.
+    const refusal = view.catalogError;
     return (
-        <SetupSection title={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} status={status} needed={catalog !== null && !ready}>
+        <SetupSection title={t("talk_ai.providers.title")} desc={t("talk_ai.providers.intro")} status={status}
+            needed={(catalog !== null && !ready) || refusal !== null}>
             <section className={catalogStyles.container} aria-label={t("talk_ai.providers.title")} data-setting-id="talk_ai_providers">
+                {refusal && <p role="alert" className={styles.problem} data-catalog-refusal>{talkErrorText(t, refusal)}</p>}
                 {/* No layout switch here: two or three cards need no other layout (#1540). They
                     follow the layout chosen in the other catalogs. */}
                 {catalog === null
-                    ? <p>{t("talk_ai.providers.loading")}</p>
+                    ? !refusal && <p>{t("talk_ai.providers.loading")}</p>
                     : (["local", "api"] as const).map(group => {
                         const items = catalog.filter(item => item.cloud === (group === "api"));
                         if (items.length === 0) return null;
@@ -167,7 +172,7 @@ const Providers = ({ onStart }: { onStart: () => void }) => {
                                     {/* Gemini Live's own key and the model the user names (#1504). */}
                                     {items.some(item => item.id === "gemini") && <><KeyRow slot="gemini" /><GeminiModelRow /></>}
                                 </>
-                                : <LocalUrlRow />}</div>
+                                : <><LocalUrlRow /><LocalVisionRow /></>}</div>
                         </div>;
                     })}
             </section>
@@ -241,8 +246,8 @@ const checkLine = (t: TFunction, item: TalkProvider, view: TalkView) => {
     return problem ? <p role="alert" className={styles.problem} data-check="no_answer">{problem}</p> : null;
 };
 
-const keyState = (key: TalkKey | null): string => key === null ? "common.loading"
-    : !key.configured ? "talk_ai.key.none" : key.stored ? "talk_ai.key.stored" : "talk_ai.key.memory";
+// Where a kept key is. Both callers ask only for a key the core has.
+const keyState = (key: TalkKey): string => key.stored ? "talk_ai.key.stored" : "talk_ai.key.memory";
 
 // An API key: OpenAI's, or Gemini Live's (#1504). It is only written: the core never gives it back,
 // so the field starts empty and the line under the label says where a kept one is. It saves by
@@ -300,7 +305,7 @@ const LocalUrlRow = () => {
         setting_id="talk_ai.local_url"
         label={t("talk_ai.local_url.label")}
         desc={t("talk_ai.local_url.desc")}
-        variable={typeof variable === "string" ? variable : ""}
+        variable={variable}
         state={locked ? "pending" : currentTalkAiLocalUrl.state}
         onChangeFunction={onChangeFunction}
         saveFunction={saveFunction}
@@ -309,6 +314,23 @@ const LocalUrlRow = () => {
         error={error}
         remove_border_bottom={true}
     />;
+};
+
+// Whether the user's own server is shown the screen (#388). vLLM-Omni passes a picture on to the
+// model it serves, and only the user knows whether that model takes images, as Qwen3-Omni does: it
+// is off until they say so, and the card's badges follow it. Like the address, it waits while a
+// conversation runs (the core ends one when it changes). The kit's switch in a form row, as the proxy's
+// switches are: the forms' rule for labels (VoiceSettings.css.ts) would lay out a settings switch's
+// own label as a row of two columns here.
+const LocalVisionRow = () => {
+    const { t } = useI18n();
+    const { view } = useTalkAiSession();
+    const { currentTalkAiLocalVision, toggleTalkAiLocalVision } = useTalkAi();
+    const busy = useLocked(view) || currentTalkAiLocalVision.state === "pending";
+    return <div data-setting-id="talk_ai_local_vision"><FormRow label={t("talk_ai.local_vision.label")} description={t("talk_ai.local_vision.desc")}>
+        <Switch checked={currentTalkAiLocalVision.data === true} disabled={busy} aria-label={t("talk_ai.local_vision.label")}
+            onCheckedChange={() => toggleTalkAiLocalVision()} />
+    </FormRow></div>;
 };
 
 // Gemini Live's model, by Google's name for it (#1504). The app ships none: the user names one from
@@ -324,7 +346,7 @@ const GeminiModelRow = () => {
         setFunction: setTalkAiGeminiModel,
     });
     return <EntryWithSaveButtonContainer setting_id="talk_ai.gemini_model" label={t("talk_ai.gemini_model.label")} desc={t("talk_ai.gemini_model.desc")}
-        variable={typeof variable === "string" ? variable : ""} state={locked ? "pending" : currentTalkAiGeminiModel.state}
+        variable={variable} state={locked ? "pending" : currentTalkAiGeminiModel.state}
         onChangeFunction={onChangeFunction} saveFunction={saveFunction} leaveFunction={leaveFunction} onRevert={revert} error={error}
         remove_border_bottom={true} />;
 };
@@ -343,10 +365,14 @@ const Behavior = () => {
         state: currentTalkAiVoice.state,
         setFunction: setTalkAiVoice,
     });
+    // Instructions the field's check refuses are not sent; what is wrong is said under the field, in
+    // the words a refusal by the core is said in too.
     const instructions = useSaveButtonLogic({
         variable: currentTalkAiInstructions.data,
         state: currentTalkAiInstructions.state,
         setFunction: setTalkAiInstructions,
+        validate: value => { const key = instructionsProblem(value); return key ? t(key, { count: [...value].length }) : null; },
+        refusals: INSTRUCTIONS_REFUSALS,
     });
     const voiceName = typeof currentTalkAiVoice.data === "string" && currentTalkAiVoice.data !== "" ? currentTalkAiVoice.data : t("talk_ai.voice.default");
     const given = typeof currentTalkAiInstructions.data === "string" && currentTalkAiInstructions.data !== "";
@@ -354,11 +380,11 @@ const Behavior = () => {
         <SetupSection title={t("talk_ai.behavior.title")} desc={t("talk_ai.behavior.desc")}
             status={t("talk_ai.behavior.status", { voice: voiceName, instructions: t(given ? "talk_ai.instructions.given" : "talk_ai.instructions.none") })}>
             <EntryWithSaveButtonContainer setting_id="talk_ai.voice" label={t("talk_ai.voice.label")} desc={t("talk_ai.voice.desc")}
-                variable={typeof voice.variable === "string" ? voice.variable : ""} state={locked ? "pending" : currentTalkAiVoice.state}
+                variable={voice.variable} state={locked ? "pending" : currentTalkAiVoice.state}
                 onChangeFunction={voice.onChangeFunction} saveFunction={voice.saveFunction} leaveFunction={voice.leaveFunction}
                 onRevert={voice.revert} error={voice.error} />
             <EntryWithSaveButtonContainer setting_id="talk_ai.instructions" label={t("talk_ai.instructions.label")} desc={t("talk_ai.instructions.desc")}
-                variable={typeof instructions.variable === "string" ? instructions.variable : ""} state={locked ? "pending" : currentTalkAiInstructions.state}
+                variable={instructions.variable} state={locked ? "pending" : currentTalkAiInstructions.state}
                 onChangeFunction={instructions.onChangeFunction} saveFunction={instructions.saveFunction} leaveFunction={instructions.leaveFunction}
                 onRevert={instructions.revert} error={instructions.error} remove_border_bottom={true} />
         </SetupSection>
@@ -439,10 +465,10 @@ const Conversation = ({ onStart }: { onStart: () => void }) => {
 };
 
 // The screen settings in use, on one line: "Every 1 s · 1024 px · Auto".
-const screenSummary = (t: TFunction, interval: unknown, edge: unknown, detail: unknown) => t("talk_ai.screen.summary", {
+const screenSummary = (t: TFunction, interval: unknown, edge: unknown, detail: typeof DETAIL_CHOICES[number]) => t("talk_ai.screen.summary", {
     seconds: seconds(Number(interval)),
     px: Number(edge),
-    detail: t(`talk_ai.screen.detail_short.${DETAIL_CHOICES.find(choice => choice === detail) ?? "auto"}`),
+    detail: t(`talk_ai.screen.detail_short.${detail}`),
 });
 
 // Showing the screen: where it is taken from and the consent of its own, in sight. How often, how

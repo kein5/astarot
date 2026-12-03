@@ -221,6 +221,29 @@ export const sessionRequest = (sessionId: number) => ({ session_id: sessionId })
 export const errorKeys = (code: string, local = false): string[] =>
     [...(local ? [`talk_ai.errors_local.${code}`] : []), `talk_ai.errors.${code}`, "talk_ai.errors.other"];
 
+// The rule of the instructions (talk_ai.rs valid_instructions, #1504), which the proxy's note shares
+// (prompt.rs valid_note): at most 1,000 characters, on lines, with no other control character. It
+// gives the core's refusal code for a text that breaks it, or too_long for one that is only too
+// long, so its words can say the length; null for a text the core takes.
+export const INSTRUCTIONS_MAX_CHARS = 1000;
+// Control characters (Unicode's Cc), which Rust's char::is_control matches.
+const CONTROL = /\p{Cc}/u;
+export const instructionsRule = (value: string): "too_long" | "talk_settings_invalid" | null => {
+    const chars = [...value];
+    if (chars.length > INSTRUCTIONS_MAX_CHARS) return "too_long";
+    return chars.some(char => char !== "\n" && CONTROL.test(char)) ? "talk_settings_invalid" : null;
+};
+
+// The instructions field's check before a value is sent (DESIGN.md: a value a field refuses is never
+// sent, and what is wrong is said under it): the key of its words, or null. They are in the field's
+// own list under the core's code, so the core's refusal is said in them too (INSTRUCTIONS_REFUSALS),
+// not in backend_errors' words for talk_settings_invalid, which are about the server's address.
+export const INSTRUCTIONS_REFUSALS = ["talk_ai.instructions.errors"] as const;
+export const instructionsProblem = (value: string): string | null => {
+    const problem = instructionsRule(value);
+    return problem && `talk_ai.instructions.errors.${problem}`;
+};
+
 // The choices of the screen settings (#969, decision 5). The core takes any value in its range;
 // one saved outside these (by hand in config.json) is offered too, so it is shown as it is.
 export const INTERVAL_CHOICES_MS: readonly number[] = Object.freeze([500, 1000, 2000, 5000, 10000]);
@@ -240,3 +263,16 @@ export const choicesWith = (choices: readonly number[], current: unknown, range:
 
 // Seconds for the interval's words: 500 → "0.5", 1000 → "1".
 export const seconds = (ms: number): string => String(Math.round(ms / 100) / 10);
+
+// A server of one's own reached with ws:// on another machine of the LAN: nothing encrypts what goes
+// over the network to it, so whoever can watch that network can see it (#388). An address of this PC
+// stays on it, and wss:// is encrypted.
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+export const unencryptedOverLan = (destination: string): boolean => {
+    try {
+        const url = new URL(destination);
+        return url.protocol === "ws:" && !LOOPBACK.test(url.hostname);
+    } catch {
+        return false;
+    }
+};

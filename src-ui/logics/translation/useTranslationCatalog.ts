@@ -1,4 +1,5 @@
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { translationCatalog } from "./translationCatalogState.ts";
 import type { TranslationCatalog } from "./translationCatalog.ts";
 
@@ -11,12 +12,15 @@ export interface TranslationCatalogRequestData {
 
 export type { PendingCatalogChange } from "./translationCatalogState.ts";
 
-// The catalog as the backend sends it. Only the two groups are checked, as before.
-const hasGroups = (value: Partial<TranslationCatalog> | null | undefined): value is TranslationCatalog =>
-    Array.isArray(value?.engine) && Array.isArray(value?.api);
-
 const updateCatalog = (value: Partial<TranslationCatalog> | null | undefined) => {
-    if (hasGroups(value)) translationCatalog.set("catalog", value);
+    if (!Array.isArray(value?.engine) || !Array.isArray(value.api)) return;
+    translationCatalog.set("catalog", {
+        ...value,
+        engine: value.engine,
+        api: value.api,
+        runtimes: value.runtimes ?? [],
+        protocols: value.protocols ?? [],
+    });
 };
 // The answer to adding, using or removing an entry: the catalog as it is now.
 const acknowledge = (value: Partial<TranslationCatalog> | null | undefined) => {
@@ -28,25 +32,38 @@ export const fail = (code: string | null | undefined) => {
     translationCatalog.set("error", code || "translation_catalog_failed");
     translationCatalog.set("pending", null);
 };
+// A reading of the catalog that failed: it is said, and a change that waits for its answer (a newer
+// one than the change the reading came after, say) waits on, one change at a time.
+const failRead = (code: string | null | undefined) => translationCatalog.set("error", code || "translation_catalog_failed");
 const reset = () => translationCatalog.reset();
-// One change at a time: the buttons wait for the answer.
+const CATALOG = "/get/data/translation_catalog";
+// One change at a time: the buttons wait for the answer. The catalog says a refusal of any of its
+// requests, the reading too (errors/featureRefusal.ts).
 export const send = async (endpoint: string, data?: TranslationCatalogRequestData): Promise<void> => {
-    if (endpoint.startsWith("/run/")) {
+    const change = endpoint.startsWith("/run/");
+    if (change) {
         if (translationCatalog.get("pending")) return;
         translationCatalog.set("error", null);
         translationCatalog.set("pending", { endpoint, id: data?.id ?? null, group: data?.group ?? null });
         translationCatalog.set("changedGroup", data?.group ?? null);
     }
-    if (!await sendCommand(endpoint, data)) {
-        // A reading that did not go out is the catalog's own, not a group's.
-        if (!endpoint.startsWith("/run/")) translationCatalog.set("changedGroup", null);
-        fail("backend_unavailable");
+    const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
+    const refusal = refusalOf(reply);
+    const failed = change ? fail : failRead;
+    if (refusal) {
+        failed(refusal.code);
+        // A change that failed in the core may have been made in part: the catalog is read again.
+        if (change && refusal.status === 500) void send(CATALOG);
+    } else if (!wasSent(reply)) {
+        // A reading that did not go out is the catalog's own, not a group's, unless a change waits.
+        if (!change && !translationCatalog.get("pending")) translationCatalog.set("changedGroup", null);
+        failed("backend_unavailable");
     }
 };
 // The core has started: the catalog is asked for again.
 const ready = () => {
     reset();
-    void send("/get/data/translation_catalog");
+    void send(CATALOG);
 };
 
 translationCatalog.receive({

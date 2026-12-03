@@ -7,7 +7,7 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { detectingAsr, firstLanguage, languageSettingId, retriesServer, withLanguage } from "../../../logics/transcription/recognitionFix";
+import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, languageSettingId, retriesServer, stillLoads, withLanguage } from "../../../logics/transcription/recognitionFix";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
 import { useRealtimeASR } from "../../../logics/transcription/useRealtimeASR";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
@@ -19,9 +19,9 @@ import { createLanguageNames } from "../../../logics/common/languageNames.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings";
 import { ModelDownloads } from "../config_page/setting_section/setting_box/advanced_settings/ModelDownloads";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as fixStyles from "./RecognitionFixController.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // Where Settings shows the speech.cpp models and servers (Transcription.tsx).
 const MODELS_SETTING_ID = "speechcpp_section";
@@ -37,15 +37,17 @@ const MODELS_SETTING_ID = "speechcpp_section";
 //   recognition model, which the bundled server gives the switches, and the switch is turned on.
 // - the bundled server (#1308 N-14): its failure in the switch's words, with another try for a
 //   server that was busy, slow or gone, and the server's settings for one whose model, device or
-//   driver failed.
+//   driver failed. A model file the server could not use that the catalog downloaded (#517) is
+//   offered to download again, through the catalog's review; once it is back in place and applied,
+//   the switch is turned on.
 // Either way, "Open the setting" leads to the exact setting instead.
 export const RecognitionFixController = () => {
     const { t, i18n } = useI18n();
     const { request, setRequest, waiting, setWaiting } = useRecognitionFix();
     const { settings: realtime, send: sendRealtime } = useRealtimeASR();
     const { settings: speech, send: sendSpeech } = useSpeechServers();
-    const { catalog, state: downloads, error: downloadError, send: sendDownload } = useModelDownloads();
-    const { setTranscriptionSend, setTranscriptionReceive } = useMainFunction();
+    const { catalog, state: downloads, error: downloadError, pending, send: sendDownload } = useModelDownloads();
+    const { switches } = useMainFunction();
     const { showNotification_Success, showNotification_Error } = useNotificationStatus();
     const { openSetup } = useFirstRunSetup();
     const openSettings = useOpenSettings();
@@ -56,13 +58,17 @@ export const RecognitionFixController = () => {
     const [linkFailed, setLinkFailed] = useState(false);
     // The language chosen here, until the saved settings come back with it.
     const chosen = useRef<{ fix: RecognitionFix; language: string } | null>(null);
-    const turnOn = (fix: RecognitionFix) => (fix.source === "mic" ? setTranscriptionSend : setTranscriptionReceive)(true);
+    const turnOn = (fix: RecognitionFix) => switches[fix.source === "mic" ? "transcription_send" : "transcription_receive"].set(true);
 
     useEffect(() => () => { setRequest(null); }, [setRequest]);
     // A new refusal offers its own first language.
     useEffect(() => { if (request) { setLanguage(firstLanguage(request.languages, i18n.language)); setLinkFailed(false); } }, [request]);
     const offersModel = !!request && request.auto && realtime?.server === "bundled";
-    useEffect(() => { if (offersModel && !catalog) sendDownload("/get/data/model_download_catalog"); }, [offersModel, !!catalog]);
+    // A model file the server could not use (#517): the catalog, and the download state, which the
+    // core marked before it refused the switch.
+    const fileFailed = !!request && request.kind === "server" && FILE_REASONS.includes(request.reason);
+    useEffect(() => { if ((offersModel || fileFailed) && !catalog) void sendDownload("/get/data/model_download_catalog"); }, [offersModel, fileFailed, !!catalog]);
+    useEffect(() => { if (fileFailed) void sendDownload("/get/data/model_download_state"); }, [request]);
 
     // The language is saved: the switch is turned on again, as the user asked for it.
     useEffect(() => {
@@ -80,26 +86,44 @@ export const RecognitionFixController = () => {
     const saved = savedFor(waiting?.fix.source ?? request?.source);
     const job = waiting ? downloads.jobs[waiting.model] : undefined;
     const ours = job?.job_id && job.job_id !== waiting?.before ? job : undefined;
-    const ready = ours?.phase === "ready" ? ours.job_id ?? null : null;
+    const ready = ours?.phase === "ready" ? ours.job_id : null;
     const applied = useRef<string | null>(null);
+    // Sent once no other request of the downloads waits for its answer (the start's, while a poll
+    // already shows the job ready): the sender drops a request then, and it would not be sent again.
+    const busy = !!pending?.length;
     useEffect(() => {
-        if (!ready || !waiting || applied.current === ready) return;
+        if (!ready || !waiting || applied.current === ready || busy) return;
         applied.current = ready;
-        sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
-            ...(waiting.fix.source === "speaker" && { source: "speaker" }) });
-    }, [ready]);
-    const arrived = !!waiting && saved !== "" && saved !== waiting.expected;
-    const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled";
+        const source = waiting.again ? waiting.source : waiting.fix.source === "speaker" ? "speaker" : undefined;
+        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
+            ...(source && { source }) });
+    }, [ready, busy]);
+    // A model downloaded again keeps its path: it is back once its apply has gone through (#517).
+    const arrived = !!waiting && (waiting.again ? ours?.phase === "applied" : saved !== "" && saved !== waiting.expected);
+    // A start the core refused made no job (the send clears the error, a refusal sets it): the wait
+    // ends there, so that a later download of the same model, from elsewhere, is not taken for it
+    // and turns no switch on.
+    // No answer in time (request_unconfirmed) is not a refusal: the start may have gone through, and
+    // its job is still awaited.
+    const notStarted = !!waiting && !ours && !!downloadError && downloadError !== "request_unconfirmed";
+    const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled" || notStarted;
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
     // model it loaded until it is stopped (#1149 links the server to the switches).
-    const refused = !!waiting && !!ready && applied.current === ready && !arrived && downloadError ? downloadError : null;
+    // No answer in time is not a refusal either: the apply may have gone through, which its job's
+    // phase says once the state is read again.
+    const refused = !!waiting && !!ready && applied.current === ready && !arrived && downloadError && downloadError !== "request_unconfirmed"
+        ? downloadError : null;
     useEffect(() => {
         if (!waiting) return;
         if (arrived) {
             const fix = waiting.fix;
             setWaiting(null);
-            showNotification_Success(t("recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
-            turnOn(fix);
+            showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
+            // A model downloaded again turns the switch on only while the captions still use the
+            // bundled server and it still loads that file: the input may have been given another
+            // model, or another server, meanwhile.
+            const used = realtime?.server === "bundled" && !!waiting.field && stillLoads(fix.source, waiting.field, waiting.expected, asr);
+            if (!waiting.again || used) turnOn(fix);
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own card says why
         } else if (refused) {
@@ -114,7 +138,7 @@ export const RecognitionFixController = () => {
     const sharing = useRef<RecognitionFix | null>(null);
     useEffect(() => {
         const fix = sharing.current;
-        if (!fix || (asr?.listening_model ?? "") !== "") return;
+        if (!fix || asr?.listening_model !== "") return;
         sharing.current = null;
         turnOn(fix);
     }, [asr?.listening_model]);
@@ -133,27 +157,28 @@ export const RecognitionFixController = () => {
         try { await openUrl(installUrl); setLinkFailed(false); } catch { setLinkFailed(true); }
     };
     const names = createLanguageNames(i18n.language);
-    const chooseLanguage = () => {
-        if (!realtime || !language) return;
+    // Only with the saved settings and a language; the button is disabled without them.
+    const chooseLanguage = realtime && language ? () => {
         chosen.current = { fix, language };
         close();
         setRequest(null);
-        sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
-    };
+        void sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
+    } : undefined;
     const detecting = offersModel ? detectingAsr(catalog) : null;
+    const damaged = damagedModels(fix, catalog, downloads.unreadable, asr);
     // The name of Mic input's model, for the offer to share it: its catalog entry's, if it is one.
     const micName = (() => {
         const id = Object.entries(downloads.downloaded ?? {}).find(([, paths]) => !!asr?.model && paths?.model === asr.model)?.[0];
         const entry = id ? catalog?.models.find(model => model.id === id) : undefined;
         return entry ? familyLabel(entry) : t("recognition_fix.mic_model");
     })();
-    const share = () => {
-        if (!speech || !asr) return;
+    // Only with the saved settings of the servers; the button is disabled without them.
+    const share = speech && asr ? () => {
         sharing.current = fix;
         close();
         setRequest(null);
-        sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
-    };
+        void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
+    } : undefined;
     const detectBody = fix.source === "speaker" ? "recognition_fix.detect_body_listening" : "recognition_fix.detect_body";
     // Named by its title, without a description, as the other dialogs of the kit (D-23, D-43).
     return <div className={`${styles.container} ${dialogStyles.host}`}>
@@ -174,16 +199,26 @@ export const RecognitionFixController = () => {
                     </select>
                 </label>
                 <div className={fixStyles.languageAction}>
-                    <Button tone="primary" disabled={!realtime || !language} onClick={chooseLanguage}>{t("recognition_fix.use_language")}</Button>
+                    <Button tone="primary" disabled={!chooseLanguage} onClick={chooseLanguage}>{t("recognition_fix.use_language")}</Button>
                 </div>
             </div>}
             {/* A model that tells the language, through the catalog's review: its size and license
                 are shown and agreed to before anything is downloaded. */}
             {detecting && <section data-recognition-fix-model aria-label={t("recognition_fix.detect_heading")}>
                 <h3>{t("recognition_fix.detect_heading")}</h3>
-                <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech?.languages?.length ?? 0 })}</p>
+                <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech.languages.length })}</p>
                 <ModelDownloads targets={["asr"]} only={[detecting.id]} expected={{ asr: { model: saved } }}
                     onStart={id => setWaiting({ fix, model: id, before: downloads.jobs[id]?.job_id ?? null, expected: saved })} />
+            </section>}
+            {/* A model the catalog downloaded whose file the server could not use (#517): its review
+                shows the size and license before it is downloaded again, in the same place. */}
+            {damaged.length > 0 && <section data-recognition-fix-damaged aria-label={t("recognition_fix.damaged_heading")}>
+                <h3>{t("recognition_fix.damaged_heading")}</h3>
+                <p>{t("recognition_fix.damaged_body", { name })}</p>
+                {damaged.map(model => <ModelDownloads key={model.entry.id} targets={[model.entry.target]} only={[model.entry.id]}
+                    expected={{ [model.entry.target]: { model: model.expected } }}
+                    onStart={id => setWaiting({ fix, model: id, before: downloads.jobs[id]?.job_id ?? null, expected: model.expected, again: true,
+                        field: model.field, ...(model.source && { source: model.source }) })} />)}
             </section>}
             {fix.kind === "bundle" && linkFailed && <p role="alert">{t("model_downloads.link_error")} <code>{installUrl}</code></p>}
             <DialogFooter>
@@ -191,12 +226,12 @@ export const RecognitionFixController = () => {
                 {/* A missing or broken bundle is not fixed in the settings: only installing again fixes it. */}
                 {fix.kind === "bundle" && <Button tone="primary" onClick={openInstallGuide}>{t("recognition_fix.open_install_guide")}</Button>}
                 {/* For a server whose model, device or driver failed, the setting is the fix itself. */}
-                {fix.kind !== "bundle" && <Button tone={fix.kind === "server" && !retriesServer(fix) ? "primary" : undefined}
+                {fix.kind !== "bundle" && <Button tone={fix.kind === "server" && !retriesServer(fix) && damaged.length === 0 ? "primary" : undefined}
                     onClick={() => openSetting(fix.kind === "language" ? languageSettingId(fix.source) : MODELS_SETTING_ID)}>
                     {t("recognition_fix.open_setting")}</Button>}
                 {retriesServer(fix) && <Button tone="primary" onClick={() => { cancel(); turnOn(fix); }}>{t("recognition_fix.turn_on_again")}</Button>}
                 {fix.kind === "models" && <Button tone="primary" onClick={() => { cancel(); openSetup(); }}>{t("recognition_fix.get_models")}</Button>}
-                {fix.kind === "share" && <Button tone="primary" disabled={!speech || !asr} onClick={share}>{t("recognition_fix.use_shared", { model: micName })}</Button>}
+                {fix.kind === "share" && <Button tone="primary" disabled={!share} onClick={share}>{t("recognition_fix.use_shared", { model: micName })}</Button>}
             </DialogFooter>
         </Dialog>
     </div>;

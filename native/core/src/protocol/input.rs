@@ -10,8 +10,16 @@
 //! unknown field refuses the object (the input is `Option<T>`, and `None` refuses it), and the
 //! endpoint's rule says what a field of the wrong type does. The overlays' settings and the VR
 //! page's window and layout messages are decoded this way.
+//!
+//! The speech servers', the speech's and the direct voice's settings have a normalization of
+//! their own, which `config.json` is read with too, and their inputs make their settings with it:
+//! there a missing field takes its default or keeps the saved value, as each endpoint did, and an
+//! unknown field or one of the wrong type refuses the object.
 
 use super::coerce::{python_float, python_int, python_str, truthy};
+use crate::voice_settings::{RETIRED_ENGINE, normalize_direct};
+use astarot_speech_server::settings::{Settings as SpeechServerSettings, normalize_settings};
+use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Number, Value, json};
 
 /// How an endpoint reads the value its request carries.
@@ -423,6 +431,72 @@ impl FromRequest for Option<RenderedLayout> {
     }
 }
 
+/// The bundled speech servers' settings as the Settings page sends them
+/// (`/set/data/speech_server_settings`): the settings it read, given back with the
+/// `profile_order` it was answered with, which is left out whatever its value. The rest is
+/// [`normalize_settings`]'s: `version` 1 and a row of each profile, where a missing `version`, row
+/// or field takes its default, not the saved value. An unknown or misplaced field, one of the
+/// wrong type or a device that is not one refuses the object (`None`).
+impl FromRequest for Option<SpeechServerSettings> {
+    fn from_request(data: &Value) -> Self {
+        let mut fields = data.clone();
+        if let Some(object) = fields.as_object_mut() {
+            object.remove("profile_order");
+        }
+        normalize_settings(&fields).ok()
+    }
+}
+
+/// A change of the speech settings (`/set/data/voice_settings`): some of [`VoiceSettings`]'s
+/// fields, each a string. An unknown field, or a value that is not a string, refuses the change
+/// (`None`); a field the change leaves out keeps the saved value. What each string may be, on the
+/// core's platform, is the settings' check, which the handler applies to the settings the change
+/// makes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VoiceSettingsChange(Map<String, Value>);
+
+impl FromRequest for Option<VoiceSettingsChange> {
+    fn from_request(data: &Value) -> Self {
+        // The settings' fields: each one of theirs, and a string.
+        VoiceSettings::read_fields(data).ok()?;
+        Some(VoiceSettingsChange(data.as_object()?.clone()))
+    }
+}
+
+impl ObjectSetting for VoiceSettingsChange {
+    fn setting(&self, saved: &Value) -> Value {
+        let mut value = saved.clone();
+        if let Some(fields) = value.as_object_mut() {
+            for (name, given) in &self.0 {
+                fields.insert(name.clone(), given.clone());
+            }
+        }
+        value
+    }
+}
+
+/// The direct voice's settings as the RVC page sends them (`/set/data/direct_voice_settings`).
+/// Unless the engine is Seed-VC, an unknown field, or one of the wrong type or out of its range,
+/// refuses the object (`None`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DirectVoiceSettings {
+    /// The engine Seed-VC, which ran on Python and ended with it (decision 10): refused before
+    /// any other field is read, and nothing is saved.
+    Retired,
+    /// The settings as [`normalize_direct`] makes them: the request's fields over the defaults,
+    /// not the saved value.
+    Settings(Value),
+}
+
+impl FromRequest for Option<DirectVoiceSettings> {
+    fn from_request(data: &Value) -> Self {
+        if data.get("engine").and_then(Value::as_str) == Some(RETIRED_ENGINE) {
+            return Some(DirectVoiceSettings::Retired);
+        }
+        normalize_direct(data).map(DirectVoiceSettings::Settings)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -637,6 +711,114 @@ mod tests {
         assert_eq!(layout(json!([-1, 5_000_000_000_i64])), Some(RenderedLayout { width: -1, height: 5_000_000_000 }));
         for refused in [json!([900]), json!([900, 700, 1]), json!([900.0, 700]), json!([900, true]), json!([u64::MAX, 1]), json!({ "width": 900 })] {
             assert_eq!(layout(refused.clone()), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_speech_servers_settings_leave_out_the_profile_order_and_default_a_missing_field() {
+        let decode = |data: Value| Option::<SpeechServerSettings>::from_request(&data).map(|settings| settings.to_json());
+        let defaults = SpeechServerSettings::default().to_json();
+        for empty in [json!({}), json!({ "version": 1 }), json!({ "profile_order": 5 }), json!({ "profile_order": ["asr"], "profiles": {} })] {
+            assert_eq!(decode(empty.clone()).as_ref(), Some(&defaults), "{empty}");
+        }
+        // A missing row or field takes its default, whatever was saved; the order is the settings'.
+        let given = decode(json!({ "profiles": { "asr": { "device": "Vulkan0", "model": "/m/asr.gguf" } }, "profile_order": null })).unwrap();
+        assert_eq!(
+            given["profiles"]["asr"].to_string(),
+            r#"{"model":"/m/asr.gguf","vad_model":"","diarization_model":"","listening_model":"","voice_file":"","device":"Vulkan0","low_latency":false}"#
+        );
+        assert_eq!(given["profiles"]["japanese"], defaults["profiles"]["japanese"]);
+        assert_eq!(decode(json!({ "profiles": { "japanese": { "low_latency": true } } })).unwrap()["profiles"]["japanese"]["low_latency"], true);
+        let profile = |name: &str, fields: Value| json!({ "profiles": { name: fields } });
+        for refused in [
+            json!(null),
+            json!("profiles"),
+            json!([]),
+            json!({ "running": true }),
+            json!({ "version": 2 }),
+            json!({ "version": 1.0 }),
+            json!({ "version": true }),
+            json!({ "profiles": [] }),
+            profile("asr_listening", json!({})),
+            profile("asr", json!(null)),
+            profile("asr", json!({ "profile_order": [] })),
+            profile("asr", json!({ "model": 5 })),
+            profile("asr", json!({ "device": "Vulkan100" })),
+            profile("asr", json!({ "model": "a\nb" })),
+            profile("asr", json!({ "voice_file": "/v.wav" })),
+            profile("japanese", json!({ "low_latency": "true" })),
+            profile("japanese", json!({ "vad_model": "/m/vad.gguf" })),
+            profile("multilingual", json!({ "low_latency": true })),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_speech_settings_change_names_some_fields_and_keeps_the_others() {
+        let decode = |data: Value| Option::<VoiceSettingsChange>::from_request(&data);
+        for refused in [
+            json!(null),
+            json!("original"),
+            json!([]),
+            json!({ "unknown": "x" }),
+            json!({ "mode": "original", "unknown": "x" }),
+            json!({ "mode": 1 }),
+            json!({ "monitor": null }),
+            json!({ "monitor": true }),
+            json!({ "monitor_volume": 50 }),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+        let saved = VoiceSettings::default().to_value();
+        assert_eq!(decode(json!({})).unwrap().setting(&saved).to_string(), saved.to_string());
+        // The fields in place, in the saved order. A string the check refuses is carried: the
+        // check refuses the settings it makes.
+        let change = decode(json!({ "monitor_volume": "101", "mode": "original" })).unwrap();
+        let made = change.setting(&saved);
+        let mut expected = saved.clone();
+        expected["mode"] = json!("original");
+        expected["monitor_volume"] = json!("101");
+        assert_eq!(made.to_string(), expected.to_string());
+        assert_eq!(VoiceSettings::read_fields(&made).ok().map(|settings| (settings.mode, settings.monitor_volume)), Some(("original".into(), "101".into())));
+        assert!(VoiceSettings::from_value(&made).is_err(), "the volume is out of range");
+    }
+
+    #[test]
+    fn the_direct_voices_settings_are_over_the_defaults_and_refuse_seed_vc_first() {
+        let decode = |data: Value| Option::<DirectVoiceSettings>::from_request(&data);
+        for retired in [json!({ "engine": "seed-vc" }), json!({ "engine": "seed-vc", "unknown": 1 }), json!({ "engine": "seed-vc", "rvc_pitch": 99 })] {
+            assert_eq!(decode(retired.clone()), Some(DirectVoiceSettings::Retired), "{retired}");
+        }
+        let settings = |data: Value| match decode(data) {
+            Some(DirectVoiceSettings::Settings(settings)) => settings.to_string(),
+            other => panic!("not settings: {other:?}"),
+        };
+        // A missing field takes its default, whatever was saved; a whole number stays whole.
+        assert_eq!(
+            settings(json!({ "rvc_index_rate": 1, "rvc_pitch": -24, "mode": "converted" })),
+            r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"","rvc_index":"","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"auto","rvc_threads":0,"rvc_highpass":true}"#
+        );
+        assert_eq!(settings(json!({})), crate::voice_settings::default_direct().to_string());
+        for refused in [
+            json!(null),
+            json!("seed-vc"),
+            json!([]),
+            json!({ "unknown": 1 }),
+            json!({ "engine": "other" }),
+            json!({ "engine": null }),
+            json!({ "mode": "live" }),
+            json!({ "rvc_pitch": 25 }),
+            json!({ "rvc_pitch": 1.0 }),
+            json!({ "rvc_index_rate": true }),
+            json!({ "rvc_index_rate": 1.5 }),
+            json!({ "rvc_threads": 65 }),
+            json!({ "rvc_threads": -1 }),
+            json!({ "rvc_device": "tpu" }),
+            json!({ "rvc_highpass": 1 }),
+            json!({ "rvc_model": "a\nb" }),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Speech synthesis for ASTAROT: requests to a local speech.cpp server, one
 //! bounded speech worker, and the hand-off of streamed PCM to an output.
 //!
-//! Codename: Forau (#689; the table is in `docs/voice-stack/project-rename.md`).
+//! Codename: Forau (#689; the table is in `docs/internals/project-rename.md`).
 //!
 //! This is the Rust counterpart of `src-python/models/tts/`. It keeps the same
 //! settings format, the same error codes and the same queueing, interruption and
@@ -24,6 +24,7 @@ pub mod engines;
 pub mod error;
 pub mod events;
 mod http;
+pub mod in_app_voicevox;
 pub mod listener;
 pub mod message_hook;
 pub mod model_options;

@@ -14,7 +14,7 @@
 //! `realtime_mute_during_translation_revokes_every_late_output`,
 //! `mic_mute_does_not_revoke_other_sources`, `vrc_mute_sync_off_leaves_mic_delivery_unchanged`,
 //! `realtime_muted_captions_and_new_results_after_unmute`). Text admitted before a mute stays
-//! undelivered once the mute is lifted (decision 55 of `docs/voice-stack/core-integration.md`).
+//! undelivered once the mute is lifted (decision 55 of `docs/internals/core-integration.md`).
 //! The translation is DeepL on `FakeProviders`, held until the test releases it; recognition is
 //! `common::fake_asr` with the devices of `common::fake_capture`, and OSC is `common::fake_osc`.
 //!

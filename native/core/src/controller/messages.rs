@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
-use crate::config::{Setting, keys};
+use crate::config::{MessageFormat, Setting, keys};
 
 // ------------------------------------------------------------------------- readings
 
@@ -37,7 +37,7 @@ use crate::config::{Setting, keys};
 pub type ReadingsSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn Tokenizer> + Send + Sync>;
 
 /// The SudachiDict system dictionary inside the shipped files (decision 3 in
-/// `docs/voice-stack/core-integration.md`).
+/// `docs/internals/core-integration.md`).
 pub const READINGS_DICTIONARY: &str = "build/sudachi/system.dic";
 
 /// Sudachi with the dictionary shipped beside the app, opened on the first message that asks
@@ -278,6 +278,10 @@ impl OverlayMessage {
 pub(crate) struct Voices {
     pub session: String,
     pub speakers: Vec<String>,
+    /// For a final of the listening device, how long its sound lasted as loud as the listening
+    /// threshold (#1516), for proxy conversation, which does not take one with too little voice
+    /// (#1561). `None` for the microphone and for a final the server did not place in the audio.
+    pub voiced_ms: Option<u64>,
 }
 
 /// What a realtime microphone final needs to become speech after its translation: the voice
@@ -422,7 +426,7 @@ pub(crate) struct Snapshot {
     pub romaji: bool,
     pub send_only_translated: bool,
     pub overlay_only_translated: bool,
-    pub format_parts: Value,
+    pub format_parts: MessageFormat,
     pub multi_target: bool,
     pub history_generation: u64,
 }
@@ -457,7 +461,7 @@ impl Snapshot {
             romaji: config.read(keys::CONVERT_MESSAGE_TO_ROMAJI),
             send_only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
             overlay_only_translated: config.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES),
-            format_parts: config.read_json(format_key),
+            format_parts: config.read(format_key),
             multi_target: spec.multi_target,
             history_generation: generation,
         }
@@ -495,7 +499,7 @@ impl Snapshot {
 /// What a message is admitted with: its settings and its place in the chatbox order
 /// (`MessageSnapshot.capture` and `chatbox_order.admit()`). A realtime final takes it when it
 /// arrives, before it waits for translation (decision 80 in
-/// `docs/voice-stack/core-integration.md`); other messages when the pipeline takes them.
+/// `docs/internals/core-integration.md`); other messages when the pipeline takes them.
 #[derive(Clone, Debug)]
 pub(crate) struct Admitted {
     pub snapshot: Snapshot,
@@ -504,20 +508,15 @@ pub(crate) struct Admitted {
 }
 
 /// `messageFormatter`: the original and the translations joined as the format parts say.
-pub fn format_message(parts: &Value, translations: &[String], message: &str) -> String {
-    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let message_part = format!("{}{message}{}", text(&parts["message"]["prefix"]), text(&parts["message"]["suffix"]));
-    let translation_part = format!(
-        "{}{}{}",
-        text(&parts["translation"]["prefix"]),
-        translations.join(&text(&parts["translation"]["separator"])),
-        text(&parts["translation"]["suffix"])
-    );
+pub fn format_message(parts: &MessageFormat, translations: &[String], message: &str) -> String {
+    let message_part = format!("{}{message}{}", parts.message.prefix, parts.message.suffix);
+    let translation = &parts.translation;
+    let translation_part = format!("{}{}{}", translation.prefix, translations.join(&translation.separator), translation.suffix);
     if !translations.is_empty() && !message.is_empty() {
-        if parts["translation_first"] == true {
-            format!("{translation_part}{}{message_part}", text(&parts["separator"]))
+        if parts.translation_first {
+            format!("{translation_part}{}{message_part}", parts.separator)
         } else {
-            format!("{message_part}{}{translation_part}", text(&parts["separator"]))
+            format!("{message_part}{}{translation_part}", parts.separator)
         }
     } else if !translations.is_empty() {
         translation_part
@@ -552,6 +551,30 @@ pub fn word_filtered(words: &Value, text: &str) -> bool {
         }
     }
     false
+}
+
+/// What happens to a recognized microphone line while the user checks each line before it is
+/// sent (#1622).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MicLineCheck {
+    /// It waits in the message box, to be sent from there as typed text.
+    Held,
+    /// The word filter takes it, as it takes a line while lines are not checked.
+    Filtered,
+}
+
+/// The row of a microphone line that waits in the message box for the user to send it (#1622):
+/// its text, no translations, and why it was not sent.
+fn held_line(message: &str, id: Option<&str>) -> Value {
+    let mut held = json!({
+        "original": { "message": message, "transliteration": [] },
+        "translations": [],
+        "delivery_reason": "held",
+    });
+    if let Some(id) = id {
+        held["id"] = json!(id);
+    }
+    held
 }
 
 fn language_payload(languages: &Value) -> Value {
@@ -610,6 +633,27 @@ impl Core {
             guard.clone(),
         );
         guard.is_none_or(|g| g()) && !self.shutdown_requested()
+    }
+
+    /// While the user checks each recognized microphone line before it is sent
+    /// (`MIC_CONFIRM_BEFORE_SEND`, #1622), whether a line waits in the message box, to be sent from
+    /// there as typed text, or the word filter takes it, as before. `None` while lines are not
+    /// checked.
+    pub(crate) fn mic_line_check(&self, text: &str) -> Option<MicLineCheck> {
+        let config = self.config();
+        if !config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+            return None;
+        }
+        Some(if word_filtered(&config.read_json(keys::MIC_WORD_FILTER), text) {
+            MicLineCheck::Filtered
+        } else {
+            MicLineCheck::Held
+        })
+    }
+
+    /// The word filter took a recognized line: the log says so (`/run/word_filter`).
+    pub(crate) fn word_filter_took(&self, message: &str) {
+        self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
     }
 
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
@@ -695,7 +739,11 @@ impl Core {
         // Proxy conversation hears the people around on the listening device, and yields when the
         // user speaks (#1563). Nothing of either goes anywhere from there but to the proxy.
         if spec.kind == "speaker" && guard.as_ref().is_none_or(|g| g()) {
-            self.proxy_heard(message, voices.map_or(&[][..], |voices| voices.speakers.as_slice()));
+            self.proxy_heard(
+                message,
+                voices.map_or(&[][..], |voices| voices.speakers.as_slice()),
+                voices.and_then(|voices| voices.voiced_ms),
+            );
         } else if mic {
             self.proxy_user_spoke();
         }
@@ -718,7 +766,16 @@ impl Core {
 
         if spec.word_filter && word_filtered(&config.read_json(keys::MIC_WORD_FILTER), message) {
             if current() {
-                self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
+                self.word_filter_took(message);
+            }
+            return None;
+        }
+        // The recorder's microphone line waits in the message box while the user checks each line
+        // before it is sent (#1622): its row says so, and nothing else is done with it here. A
+        // realtime final was held or filtered when it arrived (`Core::mic_line_check`).
+        if mic && spec.push.is_some() && config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+            if let Some(name) = spec.push.filter(|_| current()) {
+                self.notify(name, held_line(message, id.as_deref()));
             }
             return None;
         }
@@ -1429,13 +1486,13 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 mod tests {
     use super::*;
 
-    fn parts(first: bool) -> Value {
-        json!({
+    fn parts(first: bool) -> MessageFormat {
+        <MessageFormat as crate::config::SettingValue>::from_stored(&json!({
             "message": { "prefix": "", "suffix": "" },
             "separator": "\n",
             "translation": { "prefix": "(", "separator": " / ", "suffix": ")" },
             "translation_first": first,
-        })
+        }))
     }
 
     #[test]

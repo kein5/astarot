@@ -3,7 +3,7 @@ import type { ThemeSetting } from "../theme/themes.ts";
 import type { ProxyState } from "../talk_ai/talkAi.ts";
 import type { StopPhase } from "../voice/stopVoice.ts";
 import { isSavedPhraseId, type SavedPhraseId } from "../savedPhrases/savedPhrases.ts";
-import { FEATURE_SWITCHES, featureLabelKey, type CompanionFeatureId, type FeatureSwitchId } from "../catalog/index.ts";
+import { FEATURE_SWITCHES, featureLabelKey, featureOfCompanion, type CompanionFeatureId, type FeatureSwitchId, type ToggledSwitchId } from "../catalog/index.ts";
 
 // The tray companion (Issue #355), with its hexagram's setting TRAY_COMPANION_HEXAGRAM. The main window
 // reports only the six switches and the words the tray menu needs (companionReport, `Report` in
@@ -16,7 +16,9 @@ export type Language = (typeof LANGUAGES)[number];
 
 // blocked: its main switch is greyed out with a reason (logics/main/switchBlocks.ts), so turning it
 // on is refused; pressing it still asks, and the main window says why (#562).
-export type Switch = { on: boolean; pending: boolean; blocked: boolean };
+// muted: Mic input is on while Mute is on, and says that it still recognizes (#1529); only the
+// microphone's switch has it, and a shell that does not say it means not.
+export type Switch = { on: boolean; pending: boolean; blocked: boolean; muted?: boolean };
 
 export type MenuLabels = {
     // settings: the item that opens the settings window (#1236).
@@ -147,7 +149,7 @@ const toSwitch = (value: StoreValue, blocked = false): Switch => ({ on: value?.d
 // What the main window reports (#1352): each switch as its main page shows it, the menu's words
 // in the UI language, Talk AI's open conversation (#1501), and Stop speech and Mute (#1521).
 export type CompanionReport = { menu: MenuLabels; talk_ai: TalkAiState; voice: VoiceState } & Record<Feature, Switch>;
-export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, talkAi = NO_TALK_AI, stop, mute, t }: {
+export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, blocked = {}, micMuted = false, talkAi = NO_TALK_AI, stop, mute, t }: {
     mic: StoreValue;
     translation: StoreValue;
     listening?: StoreValue;
@@ -157,6 +159,8 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
     rvc?: Partial<Switch>;
     // The switches whose main switch is greyed out now (activeSwitchBlock).
     blocked?: Partial<Record<Feature, boolean>>;
+    // Mic input is on while Mute is on (micMuted, logics/voice/useVoiceControls.ts).
+    micMuted?: boolean;
     // companionTalkAi (logics/talk_ai/talkAi.ts).
     talkAi?: TalkAiState;
     // The top bar's Stop speech and Mute, as the logic works them out (useVoiceControls.ts, #1521).
@@ -164,7 +168,7 @@ export const companionReport = ({ mic, translation, listening, ocr, tts, rvc, bl
     mute?: { known: boolean; muted: boolean; resumeBlocked: boolean };
     t: (key: string) => string;
 }): CompanionReport => ({
-    mic: toSwitch(mic, blocked.mic === true),
+    mic: { ...toSwitch(mic, blocked.mic === true), muted: micMuted },
     translation: toSwitch(translation, blocked.translation === true),
     listening: toSwitch(listening, blocked.listening === true),
     ocr: toSwitch(ocr, blocked.ocr === true),
@@ -202,10 +206,8 @@ export const onCount = (status: CompanionStatus | null): number =>
     status ? FEATURES.filter(feature => status[feature]?.on === true).length : 0;
 
 export type Toggles = {
-    toggleTranscriptionSend: () => void;
-    toggleTranslation: () => void;
-    toggleTranscriptionReceive?: () => void;
-    toggleOcrCapture?: () => void;
+    // The main switches the core turns, by the catalog's id (useMainFunction's switches, #1580).
+    switches?: Partial<Readonly<Record<ToggledSwitchId, { readonly toggle: () => void }>>>;
     // The main page's own handlers, with their checks and notices; null before it has rendered.
     toggleTts?: (() => unknown) | null;
     toggleRvc?: (() => unknown) | null;
@@ -260,17 +262,14 @@ export const runAction = (action: unknown, toggles: Toggles): boolean => {
         toggles.setEdge(edge);
         return true;
     }
-    const run: Record<ToggleAction, (() => unknown) | null | undefined> = {
-        toggle_mic: toggles.toggleTranscriptionSend,
-        toggle_translation: toggles.toggleTranslation,
-        toggle_listening: toggles.toggleTranscriptionReceive,
-        toggle_ocr: toggles.toggleOcrCapture,
-        toggle_tts: toggles.toggleTts,
-        toggle_rvc: toggles.toggleRvc,
-    };
-    const toggle = typeof action === "string" && Object.hasOwn(run, action) ? run[action as ToggleAction] : undefined;
+    // A switch's action names it by its tray companion id (the catalog's companion): the core's own
+    // switch, or the main page's voice switch.
+    const feature = typeof action === "string" && action.startsWith("toggle_") ? featureOfCompanion(action.slice("toggle_".length)) : undefined;
+    if (!feature) return false;
+    const voice: Readonly<Record<string, (() => unknown) | null | undefined>> = { tts: toggles.toggleTts, rvc: toggles.toggleRvc };
+    const toggle = feature.toggle !== null ? toggles.switches?.[feature.id]?.toggle : voice[feature.id];
     if (!toggle) return false;
-    if (toggles.refuse?.((action as ToggleAction).slice("toggle_".length) as Feature)) return false;
+    if (toggles.refuse?.(feature.companion)) return false;
     toggle();
     return true;
 };

@@ -26,7 +26,8 @@
 //! read only to give the recognition's character error rate. No recognised, translated or
 //! expected text and no audio is printed or written: only times, counts and error rates.
 //! `--bmf` also writes the summary's percentiles in Bencher Metric Format, the format CI sends to
-//! Bencher (`tests/bmf`, `docs/voice-stack/pipeline-latency-tracking.md`).
+//! Bencher (`tests/bmf`, `docs/internals/pipeline-latency-tracking.md`).
+//! `tools/pipeline_latency_real.py` runs it the way the hand measurement sent to Bencher does (#738).
 //!
 //! Times are the monotonic clock's (`astarot_tts::clock::monotonic_ns`), the clock of the flow
 //! panel's trace. "End of speech" is when the block holding the clip's last voiced sample
@@ -580,6 +581,13 @@ fn main() {
         line: Arc::new(move |line: String| {
             let at = monotonic_ns();
             if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                // A measurement that stops says why: the code and the reason, never a text.
+                if value["status"].as_u64().is_some_and(|status| status != 200) {
+                    eprintln!(
+                        "[pipeline] the core answered {} with {} {} ({})",
+                        value["endpoint"], value["status"], value["result"]["error_code"], value["result"]["details"]["reason"]
+                    );
+                }
                 lines.0.lock().unwrap().lines.push((at, value));
                 lines.1.notify_all();
             }

@@ -120,5 +120,45 @@ mod tests {
         assert_eq!(py_round(0.123455, 5), 0.12345); // 0.123455 is just below the half
         assert_eq!(py_round(2.675, 2), 2.67);
         assert_eq!(py_round(0.5, 0), 0.0);
+        // Python returns infinities and NaN unchanged.
+        assert_eq!(py_round(f64::INFINITY, 2), f64::INFINITY);
+        assert_eq!(py_round(f64::NEG_INFINITY, 2), f64::NEG_INFINITY);
+        assert!(py_round(f64::NAN, 2).is_nan());
+    }
+
+    // The expected sums and means are what NumPy 1.26.4 returned for the same arrays.
+
+    #[test]
+    fn float32_sums_are_pairwise_like_numpy() {
+        // Fewer than eight values are added in order.
+        assert_eq!(pairwise_sum_f32(&[0.1; 5]), 0.5);
+        // From eight on there are eight running sums, so many small values are not lost
+        // against a large one as they are when added one by one.
+        let mut values = vec![1e-8f32; 101];
+        values[0] = 1.0;
+        assert_eq!(pairwise_sum_f32(&values) as f64, 1.0000008344650269);
+        assert_eq!(values.iter().sum::<f32>(), 1.0);
+        // Past 128 values each half is summed on its own.
+        let mut values = vec![1e-8f32; 300];
+        values[0] = 1.0;
+        assert_eq!(pairwise_sum_f32(&values) as f64, 1.0000029802322388);
+    }
+
+    #[test]
+    fn the_mean_of_doubles_sums_pairwise_like_numpy() {
+        let values: Vec<f64> = (0..300).map(|i| 0.1 * (i % 7) as f64).collect();
+        assert_eq!(np_mean(&values), 0.29900000000000004);
+        assert_eq!(values.iter().sum::<f64>() / 300.0, 0.2989999999999999); // in order
+        assert_eq!(np_mean(&[0.1, 0.2, 0.3]), 0.20000000000000004);
+        assert!(np_mean(&[]).is_nan());
+    }
+
+    #[test]
+    fn numpy_s_round_scales_then_rounds_half_to_even() {
+        assert_eq!(np_round(0.125, 2), 0.12);
+        assert_eq!([np_round(2.5, 0), np_round(3.5, 0)], [2.0, 4.0]);
+        // Python's round() gives 2.67: it rounds the exact binary value, just below 2.675.
+        assert_eq!(np_round(2.675, 2), 2.68);
+        assert_eq!(np_round(0.123455, 5), 0.12346);
     }
 }

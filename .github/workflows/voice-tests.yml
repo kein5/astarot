@@ -63,7 +63,7 @@ jobs:
       # not given (decision 89) and, heard through the managed microphone, keeps speech audible
       # while it suppresses the direct voice; a conversion on the managed route captures its
       # microphone and plays into the managed VC input (decision 11;
-      # docs/voice-stack/core-integration.md).
+      # docs/internals/core-integration.md).
       # libclang: the crate binds libpipewire-0.3.
       - name: Voice gate helper and managed conversion devices on a private PipeWire graph
         if: runner.os == 'Linux'
@@ -163,7 +163,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       # The time the voice pipeline adds of its own, on stand-ins for the engines (#738;
-      # docs/voice-stack/pipeline-latency-tracking.md). A measurement: its result never fails the
+      # docs/internals/pipeline-latency-tracking.md). A measurement: its result never fails the
       # job. pipeline-latency.yml sends it to Bencher once this workflow has finished.
       - name: Measure the pipeline's own time
         if: ${{ !cancelled() }}
@@ -234,6 +234,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/develop' }}
       - run: cargo test --locked --manifest-path native/net-transport/Cargo.toml
       - run: cargo test --locked --manifest-path native/ops/Cargo.toml
+      # What the speech.cpp servers and llama.cpp's server share: the loopback client, the start
+      # environment, the server states and the device rules (#1478).
+      - run: cargo test --locked --manifest-path native/server-runner/Cargo.toml
       - run: cargo test --locked --manifest-path native/speech-server/Cargo.toml
       # llama.cpp's server of a translation LLM, hosted apart from the speech.cpp servers (#1349).
       - run: cargo test --locked --manifest-path native/llama-server/Cargo.toml

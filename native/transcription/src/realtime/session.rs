@@ -55,6 +55,54 @@ fn gated(block: &[i16]) -> std::borrow::Cow<'_, [i16]> {
     if pcm::rms(block) < SILENCE_RMS { std::borrow::Cow::Owned(vec![0; block.len()]) } else { std::borrow::Cow::Borrowed(block) }
 }
 
+/// How far back the level a session reports reaches (#1516): the screens read the state every
+/// 500 ms while a source runs.
+const LEVEL_WINDOW: Duration = Duration::from_millis(500);
+/// How much of the audio sent a session keeps the levels of, for the utterances the server
+/// places in it (#1516): a minute, longer than the server takes to finish one.
+const KEPT_LEVELS: Duration = Duration::from_secs(60);
+
+/// The audio a session sent, as the RMS of each block from where it starts in the session's
+/// audio (#1516), so that the blocks of an utterance the server places can be found again.
+#[derive(Default)]
+struct Sent {
+    blocks: VecDeque<(u64, u16)>,
+    samples: u64,
+}
+
+impl Sent {
+    fn push(&mut self, block: &[i16]) -> u16 {
+        let level = u16::try_from(pcm::rms(block)).unwrap_or(u16::MAX);
+        self.blocks.push_back((self.samples, level));
+        self.samples += block.len() as u64;
+        let kept = u64::from(RATE) * KEPT_LEVELS.as_secs();
+        while self.blocks.front().is_some_and(|(start, _)| self.samples - start > kept) {
+            self.blocks.pop_front();
+        }
+        level
+    }
+
+    /// The levels of the blocks that start from `start_ms` and before `end_ms` of the session's
+    /// audio (the server's `audio_start_ms` and `audio_end_ms`).
+    fn between(&self, start_ms: f64, end_ms: f64) -> Vec<u16> {
+        let at = |ms: f64| (ms.max(0.0) * f64::from(RATE) / 1000.0) as u64;
+        let (from, to) = (at(start_ms), at(end_ms));
+        self.blocks.iter().filter(|(start, _)| (from..to).contains(start)).map(|(_, level)| *level).collect()
+    }
+}
+
+/// How long an utterance's sound lasted (#1516): from the start of its first block as loud as
+/// `threshold` to the end of its last, in milliseconds, with `levels` in blocks of 20 ms
+/// ([`Update::levels`]). Pauses between them count, as the energy listener counts a phrase's
+/// sound (`phrase_threshold`).
+pub fn sound_ms(levels: &[u16], threshold: u32) -> u32 {
+    let loud = |level: &u16| u32::from(*level) >= threshold;
+    match (levels.iter().position(loud), levels.iter().rposition(loud)) {
+        (Some(first), Some(last)) => ((last - first + 1) * 20) as u32,
+        _ => 0,
+    }
+}
+
 /// The code for a microphone that never started delivering (#1300): an open that did not finish in
 /// time (the capture's own code), or one that opened and delivered nothing. The screen tells it as
 /// no audio arriving, with Windows' microphone question as a possible cause. It is not a device
@@ -68,7 +116,7 @@ const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 
 /// The code a failed open is told by (#1300). Windows holds a microphone's open until its
 /// permission question is answered, and refuses the microphone when the question was left
-/// unanswered or another of its questions is open (docs/voice-stack/local-setup-windows.md): the
+/// unanswered or another of its questions is open (docs/internals/local-setup-windows.md): the
 /// first ends in [`NEVER_STARTED`], the second in `asr_capture_stream_create_failed`, and the screen
 /// has words for both. Any other failure stays `realtime_capture_failed`.
 fn open_failure(code: &str) -> &'static str {
@@ -84,7 +132,7 @@ fn open_failure(code: &str) -> &'static str {
 pub struct Options {
     pub base_url: String,
     /// The recognition model, as the server listed it when the start was checked. The session
-    /// does not ask for the list again (decision 81 in `docs/voice-stack/core-integration.md`):
+    /// does not ask for the list again (decision 81 in `docs/internals/core-integration.md`):
     /// a model the server no longer has is refused when the session connects.
     pub model: speechcpp::Model,
     /// A code, or "auto".
@@ -107,7 +155,7 @@ pub struct Options {
 }
 
 /// How long a session waits for the server. The app keeps [`Limits::default`], Python's values;
-/// tests shorten them (decision 81 in `docs/voice-stack/core-integration.md`).
+/// tests shorten them (decision 81 in `docs/internals/core-integration.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Connecting to `/v1/realtime`, each read while the session is set up, and the setup as a
@@ -189,6 +237,8 @@ struct Inner {
     ingress: Mutex<Ingress>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     finished: AtomicBool,
+    /// The level of each block sent in the last [`LEVEL_WINDOW`], with when it was sent (#1516).
+    recent: Mutex<VecDeque<(Instant, u16)>>,
 }
 
 /// A single-use session. Clone it to share.
@@ -303,6 +353,7 @@ impl Session {
                 ingress: Mutex::new(Ingress { frames: VecDeque::new(), samples: 0, reason: None }),
                 thread: Mutex::new(None),
                 finished: AtomicBool::new(false),
+                recent: Mutex::new(VecDeque::new()),
             }),
         }
     }
@@ -320,7 +371,8 @@ impl Session {
         self.inner.status.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `{source, state, namespace, error_code, capture_waiting}`.
+    /// `{source, state, namespace, error_code, capture_waiting, level}`. `level` is the RMS of
+    /// the loudest block sent in the last 500 ms while the session runs, else null (#1516).
     pub fn health(&self) -> Value {
         let status = self.status().clone();
         json!({
@@ -329,7 +381,23 @@ impl Session {
             "namespace": status.namespace,
             "error_code": status.error,
             "capture_waiting": capture_waiting(self.inner.source, status.opening.map(|since| since.elapsed())),
+            "level": (status.state == "ready").then(|| self.level()),
         })
+    }
+
+    /// The loudest block sent in the last [`LEVEL_WINDOW`] (#1516).
+    fn level(&self) -> u16 {
+        let recent = self.inner.recent.lock().unwrap_or_else(|e| e.into_inner());
+        recent.iter().filter(|(sent, _)| sent.elapsed() <= LEVEL_WINDOW).map(|(_, level)| *level).max().unwrap_or(0)
+    }
+
+    fn heard(&self, level: u16) {
+        let mut recent = self.inner.recent.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        recent.push_back((now, level));
+        while recent.front().is_some_and(|(sent, _)| now.duration_since(*sent) > LEVEL_WINDOW) {
+            recent.pop_front();
+        }
     }
 
     pub fn state(&self) -> &'static str {
@@ -685,6 +753,10 @@ impl Session {
             }
             let mut resampler = Resampler::new(48000, RATE);
             let mut pending_since: HashMap<String, Instant> = HashMap::new();
+            let mut sent = Sent::default();
+            // Where the server placed each utterance in the audio (`audio_start_ms`, then
+            // `audio_end_ms`), for its final's levels (#1516). At most 16, the newest kept.
+            let mut placed: VecDeque<(String, f64, Option<f64>)> = VecDeque::new();
             let mut first_result_seen = false;
             let opened = Instant::now();
             let mut last_audio: Option<Instant> = None;
@@ -718,7 +790,9 @@ impl Session {
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
-                        let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(&gated(block))) });
+                        let block = gated(block);
+                        self.heard(sent.push(&block));
+                        let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(&block)) });
                         socket.send(Message::text(message.to_string())).map_err(|_| Failure::Realtime("send_failed"))?;
                     }
                 }
@@ -731,6 +805,7 @@ impl Session {
                 if event["type"] == "session.updated" {
                     self.check_config(&event, options, diarization)?;
                 }
+                place(&mut placed, &event);
                 let updates = events.accept(&event).map_err(|_| Failure::Realtime("invalid_event"))?;
                 let mut first_result = false;
                 for mut update in updates {
@@ -742,6 +817,14 @@ impl Session {
                             continue;
                         }
                         update.text.clear();
+                    }
+                    if let Some(at) = placed.iter().position(|(item, _, _)| *item == update.item_id)
+                        && (update.is_final || update.state == "discarded")
+                    {
+                        let (_, start, end) = placed.remove(at).expect("found above");
+                        if update.is_final {
+                            update.levels = sent.between(start, end.unwrap_or(f64::MAX));
+                        }
                     }
                     if update.is_final {
                         first_result |= !first_result_seen;
@@ -780,6 +863,28 @@ impl Session {
             self.fail("realtime_capture_stop_failed");
         }
         result
+    }
+}
+
+/// Keeps where the server placed an utterance (#1516): `speech_started` says where its speech
+/// starts in the session's audio, `speech_stopped` where it stops.
+fn place(placed: &mut VecDeque<(String, f64, Option<f64>)>, event: &Value) {
+    let Some(item) = event["item_id"].as_str() else { return };
+    match event["type"].as_str() {
+        Some("input_audio_buffer.speech_started") => {
+            let Some(start) = event["audio_start_ms"].as_f64() else { return };
+            placed.retain(|(placed, _, _)| placed != item);
+            placed.push_back((item.to_string(), start, None));
+            while placed.len() > 16 {
+                placed.pop_front();
+            }
+        }
+        Some("input_audio_buffer.speech_stopped") => {
+            if let (Some(end), Some(row)) = (event["audio_end_ms"].as_f64(), placed.iter_mut().find(|(placed, _, _)| placed == item)) {
+                row.2 = Some(end);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -838,6 +943,67 @@ mod tests {
         let speech: Vec<i16> = (0..480).map(|i| if i % 2 == 0 { 3000 } else { -3000 }).collect();
         assert_eq!(gated(&speech).as_ref(), speech.as_slice());
         assert!(gated(&[]).is_empty());
+    }
+
+    // #1516: an utterance's sound lasts from its first block as loud as the threshold to its last.
+    #[test]
+    fn the_sound_of_an_utterance_lasts_from_its_first_loud_block_to_its_last() {
+        assert_eq!(sound_ms(&[], 300), 0);
+        assert_eq!(sound_ms(&[0, 120, 299, 0], 300), 0);
+        assert_eq!(sound_ms(&[0, 300, 0], 300), 20);
+        assert_eq!(sound_ms(&[0, 900, 40, 0, 0, 800, 0], 300), 100, "a pause between counts");
+        assert_eq!(sound_ms(&[900; 15], 300), 300);
+        assert_eq!(sound_ms(&[900; 15], 0), 300, "a threshold of 0 takes every block");
+    }
+
+    // #1516: the blocks sent are found again where the server placed an utterance, by the time
+    // they start at in the session's audio; a minute of them is kept.
+    #[test]
+    fn the_levels_of_an_utterance_are_the_blocks_sent_where_the_server_placed_it() {
+        let mut sent = Sent::default();
+        for level in [0i16, 100, 200, 300, 400] {
+            let block = vec![level; 480];
+            assert_eq!(sent.push(&block), level.unsigned_abs());
+        }
+        assert_eq!(sent.between(20.0, 60.0), vec![100, 200]);
+        assert_eq!(sent.between(0.0, f64::MAX), vec![0, 100, 200, 300, 400]);
+        assert_eq!(sent.between(-5.0, 10.0), vec![0]);
+        assert!(sent.between(100.0, 200.0).is_empty());
+        for _ in 0..3000 {
+            sent.push(&[0; 480]);
+        }
+        assert!(sent.between(0.0, 100.0).is_empty(), "older than a minute");
+        assert_eq!(sent.blocks.len(), 3000);
+    }
+
+    #[test]
+    fn the_server_places_an_utterance_with_its_start_and_then_its_end() {
+        let mut placed = VecDeque::new();
+        place(&mut placed, &json!({ "type": "input_audio_buffer.speech_started", "item_id": "a", "audio_start_ms": 120 }));
+        place(&mut placed, &json!({ "type": "input_audio_buffer.speech_started", "item_id": "b" }));
+        place(&mut placed, &json!({ "type": "input_audio_buffer.speech_stopped", "item_id": "a", "audio_end_ms": 900.5 }));
+        place(&mut placed, &json!({ "type": "input_audio_buffer.speech_stopped", "item_id": "c", "audio_end_ms": 10 }));
+        assert_eq!(placed, VecDeque::from([("a".to_string(), 120.0, Some(900.5))]), "an utterance without a start is not placed");
+        for i in 0..20 {
+            place(&mut placed, &json!({ "type": "input_audio_buffer.speech_started", "item_id": format!("i{i}"), "audio_start_ms": i }));
+        }
+        assert_eq!(placed.len(), 16);
+        assert_eq!(placed.front().map(|row| row.0.as_str()), Some("i4"), "the newest are kept");
+    }
+
+    // #1516: the screens read how loud the microphone is while its session runs, and nothing else.
+    #[test]
+    fn a_running_session_reports_its_loudest_recent_block() {
+        let session = session();
+        assert_eq!(session.health()["level"], Value::Null, "not while it starts");
+        session.status().state = "ready";
+        assert_eq!(session.health()["level"], 0);
+        session.heard(40);
+        session.heard(700);
+        session.heard(90);
+        assert_eq!(session.health()["level"], 700);
+        session.inner.recent.lock().unwrap().iter_mut().for_each(|(sent, _)| *sent -= Duration::from_secs(1));
+        assert_eq!(session.health()["level"], 0, "older than half a second");
     }
 
     #[test]

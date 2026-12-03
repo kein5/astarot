@@ -35,22 +35,31 @@ const readyForRvc = (s: Setup) => {
 
 test("the text to speech switch is on, waiting or unknown as the core reports it", async () => {
     const s = await setup();
-    assert.deepEqual(s.read(s.controls.ttsSwitchAtom), { on: false, pending: false, known: false, serverStarting: false });
+    assert.deepEqual(s.read(s.controls.ttsSwitchAtom), { on: false, pending: false, known: false, serverStage: null });
     s.voice.set("status", { tts_generation: 3, tts_enabled: true });
-    assert.deepEqual(s.read(s.controls.ttsSwitchAtom), { on: true, pending: false, known: true, serverStarting: false });
+    assert.deepEqual(s.read(s.controls.ttsSwitchAtom), { on: true, pending: false, known: true, serverStage: null });
     // Turning off: the core is stopping the speech.
     s.voice.set("status", { tts_generation: 3, tts_enabled: true, tts_stopping: true });
     assert.equal(s.read(s.controls.ttsSwitchAtom).pending, true);
-    // Turning on: an ON waits, and its bundled server is starting.
-    s.voice.set("status", { tts_generation: 3, tts_server_starting: true });
+    // Turning on: an ON waits, and its bundled server is starting, as far as the core says (#1393).
+    s.voice.set("status", { tts_generation: 3, tts_server_starting: true, tts_server_stage: "loading" });
     s.voice.set("ttsPending", { intent: true, generation: 3 });
-    assert.deepEqual(s.read(s.controls.ttsSwitchAtom), { on: false, pending: true, known: true, serverStarting: true });
+    assert.deepEqual(s.read(s.controls.ttsSwitchAtom), { on: false, pending: true, known: true, serverStage: "loading" });
+    for (const stage of ["launching", "connecting"]) {
+        s.voice.set("status", { tts_generation: 3, tts_server_starting: true, tts_server_stage: stage });
+        assert.equal(s.read(s.controls.ttsSwitchAtom).serverStage, stage);
+    }
+    // A stage the core does not name, or none, is the first.
+    for (const stage of [undefined, null, "warming"]) {
+        s.voice.set("status", { tts_generation: 3, tts_server_starting: true, tts_server_stage: stage });
+        assert.equal(s.read(s.controls.ttsSwitchAtom).serverStage, "launching", String(stage));
+    }
     // An OFF on its way says nothing of a server starting, nor an ON whose server is not starting.
     s.voice.set("ttsPending", { intent: false, generation: 3 });
-    assert.equal(s.read(s.controls.ttsSwitchAtom).serverStarting, false);
+    assert.equal(s.read(s.controls.ttsSwitchAtom).serverStage, null);
     s.voice.set("ttsPending", { intent: true, generation: 3 });
-    s.voice.set("status", { tts_generation: 3, tts_server_starting: false });
-    assert.equal(s.read(s.controls.ttsSwitchAtom).serverStarting, false);
+    s.voice.set("status", { tts_generation: 3, tts_server_starting: false, tts_server_stage: "loading" });
+    assert.equal(s.read(s.controls.ttsSwitchAtom).serverStage, null);
 });
 
 test("the voice changer switch is on only while direct voice converts with RVC", async () => {
@@ -58,9 +67,9 @@ test("the voice changer switch is on only while direct voice converts with RVC",
     s.voice.set("directState", { observation_id: "1", requested: true });
     // Another producer has the input (passthrough or another engine): not the voice changer's.
     s.voice.set("directOwner", "passthrough");
-    assert.deepEqual(s.read(s.controls.rvcSwitchAtom), { on: false, pending: false, known: true, serverStarting: false });
+    assert.deepEqual(s.read(s.controls.rvcSwitchAtom), { on: false, pending: false, known: true, serverStage: null });
     s.voice.set("directOwner", "rvc");
-    assert.deepEqual(s.read(s.controls.rvcSwitchAtom), { on: true, pending: false, known: true, serverStarting: false });
+    assert.deepEqual(s.read(s.controls.rvcSwitchAtom), { on: true, pending: false, known: true, serverStage: null });
     for (const waiting of [{ pending: true }, { stopping: true }]) {
         s.voice.set("directState", { observation_id: "1", ...waiting });
         assert.equal(s.read(s.controls.rvcSwitchAtom).pending, true, JSON.stringify(waiting));
@@ -84,7 +93,7 @@ test("a poll that changes nothing the switches show keeps the same state, so not
     s.voice.set("ttsPending", { intent: true, generation: 3 });
     const waiting = s.read(s.controls.vrVoiceControlsAtom);
     s.voice.set("status", { tts_generation: 3, tts_enabled: true, queued: 0, observation_id: "3", tts_server_starting: true });
-    assert.equal(s.read(s.controls.ttsSwitchAtom).serverStarting, true);
+    assert.equal(s.read(s.controls.ttsSwitchAtom).serverStage, "launching");
     assert.equal(s.read(s.controls.vrVoiceControlsAtom), waiting);
     s.voice.set("ttsPending", null);
     s.voice.set("status", { tts_generation: 4, tts_enabled: false, queued: 0, observation_id: "4" });
@@ -237,18 +246,18 @@ test("mute toggles as the core reports it, and resume waits for the route to be 
     assert.deepEqual(s.read(s.controls.voiceMuteAtom), { known: false, muted: false, resumeBlocked: false });
     s.controls.voiceControls.toggleMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined]);
-    s.voice.set("route", { requested_muted: true, ready: true, pending: false });
+    s.voice.set("route", { phase: "muted", requested_muted: true, ready: true, pending: false });
     assert.deepEqual(s.read(s.controls.voiceMuteAtom), { known: true, muted: true, resumeBlocked: false });
     s.controls.voiceControls.toggleMute();
     assert.deepEqual(s.sent.at(-1), ["/run/resume_voice", undefined]);
-    for (const route of [{ requested_muted: true, ready: false, pending: false }, { requested_muted: true, ready: true, pending: true }]) {
+    for (const route of [{ phase: "unavailable", requested_muted: true, ready: false, pending: false }, { phase: "confirming", requested_muted: true, ready: true, pending: true }]) {
         s.voice.set("route", route);
         assert.equal(s.read(s.controls.voiceMuteAtom).resumeBlocked, true);
         const before = s.sent.length;
         s.controls.voiceControls.toggleMute();
         assert.equal(s.sent.length, before, JSON.stringify(route));
     }
-    s.voice.set("route", { requested_muted: false, ready: false });
+    s.voice.set("route", { phase: "confirming", requested_muted: false, ready: false });
     s.controls.voiceControls.toggleMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined], "muting never waits");
 });
@@ -261,15 +270,15 @@ test("the tray's mute only mutes and its unmute only unmutes, as the core report
     assert.equal(s.sent.length, 0, "not muted: nothing to unmute");
     s.controls.voiceControls.pressMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined], "no reported state: a plain mute");
-    s.voice.set("route", { requested_muted: true, ready: true, pending: false });
+    s.voice.set("route", { phase: "muted", requested_muted: true, ready: true, pending: false });
     s.controls.voiceControls.pressMute();
     assert.equal(s.sent.length, 1, "already muted: mute asks nothing");
     s.controls.voiceControls.pressUnmute();
     assert.deepEqual(s.sent.at(-1), ["/run/resume_voice", undefined]);
-    s.voice.set("route", { requested_muted: true, ready: false, pending: false });
+    s.voice.set("route", { phase: "unavailable", requested_muted: true, ready: false, pending: false });
     s.controls.voiceControls.pressUnmute();
     assert.equal(s.sent.length, 2, "unmuting waits for the route to be ready, as the button does");
-    s.voice.set("route", { requested_muted: false, ready: true, pending: false });
+    s.voice.set("route", { phase: "open", requested_muted: false, ready: true, pending: false });
     s.controls.voiceControls.pressMute();
     assert.deepEqual(s.sent.at(-1), ["/run/mute_voice", undefined]);
 });

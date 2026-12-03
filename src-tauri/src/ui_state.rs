@@ -222,6 +222,19 @@ mod tests {
         assert_eq!(heard.lock().unwrap().len(), count);
     }
 
+    /// A run that starts while the settings window is closed is told to the window when it opens:
+    /// opening its view answers the session.
+    #[test]
+    fn a_settings_window_opened_after_the_run_started_learns_its_session_when_it_opens() {
+        let state = UiState::from_saved(&BootstrapConfig::default());
+        state.begin_run("a");
+        state.announce_run("a");
+        let heard: Arc<Mutex<Vec<ViewMessage>>> = Arc::default();
+        let keep = Arc::clone(&heard);
+        assert_eq!(state.open_view(Box::new(move |message| keep.lock().unwrap().push(message))), Some("a".into()));
+        assert!(heard.lock().unwrap().is_empty(), "the run was announced before the view opened");
+    }
+
     fn change(generation: u64, slices: &Slices) -> UiChange {
         UiChange {
             generation,
@@ -274,5 +287,53 @@ mod tests {
         let page = include_str!("../../src-ui/logics/savedPhrases/savedPhrases.ts");
         let max = astarot_core::ui_snapshot::SAVED_PHRASE_LABEL_MAX_CHARS;
         assert!(page.contains(&format!("SAVED_PHRASE_LABEL_MAX_CHARS = {max};")), "savedPhrases.ts cuts at {max}");
+    }
+
+    /// A window made or a command answered reads what the shell holds now: the saved settings at
+    /// launch, then each change the run sends, whether it reads them in place or takes a copy.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_window_reads_what_the_shell_holds_now() {
+        let app = mock::app(r#"{"UI_LANGUAGE": "ja", "TRAY_COMPANION_EDGE": "left"}"#);
+        assert_eq!(slices(&app).appearance.language, "ja");
+        assert_eq!(with_slices(&app, |slices| slices.companion.edge.clone()), "left");
+        assert!(!with_slices(&app, |slices| slices.status.ready), "no run yet");
+        let mut live = slices(&app);
+        live.appearance.language = "en".into();
+        live.status.ready = true;
+        mock::run_sends(&app, &live);
+        assert_eq!(slices(app.handle()), live);
+        assert_eq!(with_slices(app.handle(), |slices| (slices.appearance.language.clone(), slices.status.ready)), ("en".into(), true));
+    }
+}
+
+/// Test support: an app on Tauri's mock runtime (`tauri::test`) for the code that is generic over
+/// `Runtime`, and the changes a run of the core sends it.
+///
+/// Not on Windows. There the test binary that made windows on the mock runtime did not start: it
+/// ended with STATUS_ENTRYPOINT_NOT_FOUND before any test ran, a function its DLLs lack. The
+/// window code it then links likely asks for Common Controls 6, which only a manifest provides, and
+/// tauri-build puts the manifest in the app's executable only.
+#[cfg(all(test, not(windows)))]
+pub(crate) mod mock {
+    use super::{Changed, Slices, UiChange, UiState};
+    use astarot_core::config::bootstrap::BootstrapConfig;
+    use tauri::test::MockRuntime;
+    use tauri::{App, Manager, Runtime};
+
+    /// An app whose shell holds what `saved`, the text of a config.json, holds, as the app's does at
+    /// launch.
+    pub(crate) fn app(saved: &str) -> App<MockRuntime> {
+        let app = tauri::test::mock_app();
+        app.manage(UiState::from_saved(&BootstrapConfig::parse(saved)));
+        app
+    }
+
+    /// A run of the core sends `slices` as its next change, and the shell takes it.
+    pub(crate) fn run_sends<R: Runtime, M: Manager<R>>(manager: &M, slices: &Slices) {
+        let state = manager.state::<UiState>();
+        let generation = state.begin_run("mock") + 1;
+        let change = UiChange { generation, changed: Changed::NOTHING, slices: slices.clone(), line: None };
+        assert!(state.take("mock", &change).is_some(), "the shell takes the run's change");
     }
 }

@@ -201,6 +201,7 @@ impl<P: Backend> Worker<P> {
     /// cancelled in the desktop's dialog, times out or fails leaves no key at all, the unchanged
     /// ones included (Issue #423). Bind what was in force before again. A newer bind replaces
     /// both, so a superseded one restores nothing, and that newer bind cancels a restore too.
+    /// A failed attempt leaves nothing bound, so the keys before are always bound anew.
     ///
     /// The restore asks nothing again: a desktop shows its dialog only for actions it has not
     /// seen, and these are the ones the last successful bind had (KDE Plasma 6.8 and GNOME 51,
@@ -213,9 +214,6 @@ impl<P: Backend> Worker<P> {
         let Some((binding, _)) = previous else { return Restore::NotNeeded };
         if failed.superseded() {
             return Restore::NotNeeded;
-        }
-        if self.bound.as_ref().is_some_and(|(bound, _)| *bound == binding) {
-            return Restore::Restored;
         }
         let renewed = failed.renewed();
         match self.attempt(&binding, &renewed, open) {
@@ -393,6 +391,99 @@ mod tests {
         assert_eq!(ticket.result.try_recv().unwrap(), Err("portal_timeout".into()));
     }
 
+    /// A job dropped without an answer (its worker thread ended) is not waited for until its
+    /// deadline: the caller hears at once.
+    #[test]
+    fn a_job_dropped_unanswered_ends_its_callers_wait_at_once() {
+        let jobs = Mailbox::<u32, u32>::default();
+        let ticket = jobs.submit(1, Duration::from_secs(60));
+        drop(jobs.next());
+        assert_eq!(ticket.receive(), Err("portal_timeout".into()));
+        assert!(Instant::now() < ticket.operation.deadline);
+    }
+
+    /// The worker asks for its next job, here as good as always before there is one, and waits
+    /// for it; it gets the job submitted after it asked. Should the job come first, it takes it
+    /// at once, which the test accepts too: nothing here waits for a set time.
+    #[test]
+    fn the_worker_waits_for_a_job_submitted_after_it_asked() {
+        let jobs = Arc::new(Mailbox::<u32, u32>::default());
+        let (asking, asked) = mpsc::channel();
+        let worker = {
+            let jobs = Arc::clone(&jobs);
+            std::thread::spawn(move || {
+                asking.send(()).unwrap();
+                jobs.next().binding
+            })
+        };
+        asked.recv().unwrap();
+        let _ticket = jobs.submit(7, Duration::from_secs(60));
+        assert_eq!(worker.join().unwrap(), 7);
+    }
+
+    /// A connection that failed after its bind was given up does not hold back the next bind:
+    /// only the failure of a bind that is still wanted starts the wait before connecting again.
+    #[test]
+    fn a_failed_connection_for_an_abandoned_bind_does_not_hold_back_the_next() {
+        let jobs = Mailbox::default();
+        let state = Arc::new(FakeState::default());
+        let mut worker = Worker::default();
+        let abandoned = jobs.submit(1, Duration::from_secs(60));
+        let processed = worker.process(jobs.next(), |operation| {
+            operation.cancel();
+            Err::<FakePortal, _>("portal_unavailable".into())
+        });
+        assert_eq!(processed, Processed::Failed(Restore::NotNeeded));
+        assert_eq!(abandoned.receive(), Err("portal_cancelled".into()));
+        assert!(worker.retry.is_none());
+        assert_eq!(worker.backoff, RETRY_MIN);
+        let next = jobs.submit(2, Duration::from_secs(60));
+        assert_eq!(worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready))), Processed::Bound);
+        assert_eq!(next.receive(), Ok(2));
+        assert_eq!(state.opens.load(Ordering::Relaxed), 1);
+    }
+
+    /// A newer bind that comes while the keys in force before are bound again decides what is
+    /// bound: the restore it overtook reports nothing, so the main window is not told that no key
+    /// works.
+    #[test]
+    fn a_restore_overtaken_by_a_newer_bind_reports_nothing() {
+        let jobs = Mailbox::default();
+        let state = Arc::new(FakeState::default());
+        let mut worker = Worker::default();
+        let first = jobs.submit(1, Duration::from_secs(60));
+        worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready)));
+        assert_eq!(first.receive(), Ok(1));
+        // The change is refused, and the newer bind arrives while the first set is bound again.
+        state.refused.store(2, Ordering::Relaxed);
+        let changed = jobs.submit(2, Duration::from_secs(60));
+        let processed = worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Supersede)));
+        assert_eq!(processed, Processed::Failed(Restore::NotNeeded));
+        assert_eq!(changed.receive(), Err("portal_cancelled".into()));
+        assert!(worker.bound.is_none());
+    }
+
+    /// A connection lost while the desktop bound the keys keeps nothing: the bind fails, and the
+    /// next one connects again.
+    #[test]
+    fn a_connection_lost_during_the_bind_keeps_nothing() {
+        struct LostPortal;
+        impl Backend for LostPortal {
+            type Binding = u32;
+            type Assigned = u32;
+            fn alive(&self) -> bool { false }
+            fn bind(&mut self, binding: &u32, _: &Operation) -> Result<u32, String> { Ok(*binding) }
+            fn close(&mut self) {}
+        }
+        let jobs = Mailbox::default();
+        let mut worker = Worker::default();
+        let ticket = jobs.submit(1, Duration::from_secs(60));
+        assert_eq!(worker.process(jobs.next(), |_| Ok(LostPortal)), Processed::Failed(Restore::NotNeeded));
+        assert_eq!(ticket.receive(), Err("portal_unavailable".into()));
+        assert!(worker.bound.is_none());
+        assert!(worker.portal.is_none());
+    }
+
     #[test]
     fn dropping_caller_cancels_its_operation() {
         let jobs = Mailbox::<u32, u32>::default();
@@ -407,8 +498,10 @@ mod tests {
         let jobs = Mailbox::<u32, u32>::default();
         let state = Arc::new(FakeState::default());
         let mut worker = Worker::default();
+        let mut waits = Vec::new();
         for _ in 0..6 {
             let ticket = jobs.submit(1, Duration::from_secs(1));
+            waits.push(worker.backoff);
             worker.process(jobs.next(), |_| {
                 state.opens.fetch_add(1, Ordering::Relaxed);
                 Err::<FakePortal, _>("portal_unavailable".into())
@@ -423,6 +516,9 @@ mod tests {
             worker.retry.as_mut().unwrap().0 = Instant::now();
         }
         assert_eq!(state.opens.load(Ordering::Relaxed), 6);
+        // The wait each failure sets before the next connection: 0.25 s, then twice the last, up to 2 s.
+        let ms = Duration::from_millis;
+        assert_eq!(waits, [ms(250), ms(500), ms(1000), ms(2000), ms(2000), ms(2000)]);
         let retry = jobs.submit(1, Duration::from_secs(1));
         worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready)));
         assert_eq!(retry.receive(), Ok(1));

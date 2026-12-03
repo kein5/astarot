@@ -24,7 +24,7 @@ use crate::protocol::Reply;
 use crate::protocol::input::Trimmed;
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError, Weak};
 use astarot_audio_routing::identity::{Device, capture_key};
 use astarot_transcription::providers::{self, Candidate, Engine, Recognizer};
 use astarot_transcription::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
@@ -226,6 +226,20 @@ impl Transcription {
         let epoch = self.epochs[index(source)].load(Ordering::SeqCst);
         let area = Arc::downgrade(self);
         Arc::new(move || area.upgrade().is_some_and(|area| area.epochs[index(source)].load(Ordering::SeqCst) == epoch))
+    }
+
+    /// How loud a source's recorder hears its device while it recognises (#1622): the loudest
+    /// piece of audio in the last half second ([`Recorder::level`]). `None` while it does not
+    /// recognise (off, the volume meter alone, or realtime captions in its place), and while it is
+    /// being changed: a start or a stop can wait seconds for an engine, and the screens do not.
+    fn recorder_level(&self, source: Source) -> Option<u32> {
+        let legacy = match self.legacy[index(source)].try_lock() {
+            Ok(legacy) => legacy,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        let recorder = legacy.recorder.as_ref().filter(|recorder| legacy.transcript && recorder.running())?;
+        Some(recorder.level())
     }
 
     /// `stop_for_handoff`: stops the recorder; false when its device was not confirmed released
@@ -1186,6 +1200,12 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.with(&format!("/set/enable/check_{s}_threshold"), OPEN, move |core, _| core.set_enable_check(source));
         b.with(&format!("/set/disable/check_{s}_threshold"), OPEN, move |core, _| core.set_disable_check(source));
     }
+    // Mic input's meter while the recorder recognises the microphone (#1622), read every 500 ms as
+    // realtime captions' `level` is.
+    b.with("/get/data/recorder_level", OPEN, |core, _| {
+        let area = &core.transcription;
+        ok(json!({ "mic": area.recorder_level(Source::Mic), "speaker": area.recorder_level(Source::Speaker) }))
+    });
     b.command("/set/data/groq_whisper_auth_key", OPEN, |core, key| {
         let base = core.services().transcription.endpoints.groq.clone();
         core.set_transcription_key("Groq_Whisper", key, base)

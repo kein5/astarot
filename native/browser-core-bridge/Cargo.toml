@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "The integration tests' host, not part of the app: connects the screens in a browser to the backend core over a WebSocket, with stand-ins for the devices and services (tests/integration, ADR-017)"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 # A test tool: never part of an application build or package.
@@ -24,3 +24,5 @@ astarot-ops = { path = "../ops" }
 astarot-transcription = { path = "../transcription" }
 astarot-translation = { path = "../translation", features = ["sudachi"] }
 astarot-voice-conversion = { path = "../voice-conversion" }
+# The outputs, microphone and downloads of the core's voice stand-in (tests/common/fake_voice.rs).
+astarot-test-fakes = { path = "../test-fakes" }

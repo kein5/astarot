@@ -1,5 +1,8 @@
-import { sendOrRequest } from "../common/ipcClient.ts";
-import type { SentLine, WriteOptions } from "../common/ipcClient.ts";
+import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
+import type { Refusal } from "../errors/featureRefusal.ts";
+import { sayRefusedVoiceAction } from "./voiceActionNotice.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { pendingAfterVoiceFailure, stoppedVoiceStatus, stoppedDirectState } from "./pendingVoiceRequest.ts";
 import type { PendingVoiceRequest } from "./pendingVoiceRequest.ts";
@@ -23,6 +26,8 @@ export interface VoiceStatus extends RouteSnapshot {
     queued?: number;
     tts_enabled?: unknown;
     tts_server_starting?: unknown;
+    // How far that server's start has come (serverWait.ts, #1393).
+    tts_server_stage?: unknown;
 }
 
 // The saved direct voice settings in its state. The RVC fields are what the main switch
@@ -230,21 +235,18 @@ const updateDevices = (value: VoiceOutputDevices) => voice.set("devices", value)
 export const updateError = (value: string | null) => voice.set("error", value);
 const setSelectedSource = voice.setters.selectedSource;
 const setDirectDraftBlocked = voice.setters.directDraftBlocked;
-export const updateTtsError = (value: string | null, endpoint?: string, status?: number) => {
+// A refusal of a switch, whatever its status, ends the wait of a request in the same direction:
+// a refused ON ends the ON's wait and a refused OFF the OFF's, never a newer one the other way.
+// endpoint: the request the core refused. The notice that an answer is late names none and ends no wait.
+export const updateTtsError = (value: string | null, endpoint?: string) => {
     // OFF while a bundled server was starting cancels that ON; nothing to report.
     if (value === "tts_enable_cancelled") return;
     voice.set("ttsError", value);
-    if (endpoint !== undefined && status !== undefined && [404, 423, 500].includes(status))
-        voice.set("ttsPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
-    if (value && endpoint === "/run/enable_tts" && voice.get("ttsPending")?.intent)
-        voice.set("ttsPending", null);
+    if (endpoint !== undefined) voice.set("ttsPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
 };
-export const updateDirectError = (value: string | null, endpoint?: string, status?: number) => {
+export const updateDirectError = (value: string | null, endpoint?: string) => {
     voice.set("directError", value);
-    if (endpoint !== undefined && status !== undefined && [404, 423, 500].includes(status))
-        voice.set("directPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
-    if (value && endpoint === "/run/start_direct_voice" && voice.get("directPending")?.intent)
-        voice.set("directPending", null);
+    if (endpoint !== undefined) voice.set("directPending", pending => pendingAfterVoiceFailure(pending, endpoint) ?? null);
 };
 // The Device page Mic choice (backend `preferred`) is the default input. Follow it
 // until another input is picked here; never retarget an input that is running.
@@ -287,9 +289,46 @@ const updateDirectState = (value: DirectVoiceState | null | undefined) => {
         if (reported === "voice_request_unconfirmed" || reported === "backend_unavailable") voice.set("directError", null);
     }
 };
+const TTS_COMMANDS = ["/run/enable_tts", "/run/disable_tts"];
+// The top bar's stop and the route's mute and resume, whose refusal is said where the user is as well.
+const VOICE_ACTIONS = ["/run/stop_voice", "/run/mute_voice", "/run/resume_voice"];
+const STATUS = "/get/data/voice_status", DIRECT_STATE = "/get/data/direct_voice_state";
+// The voice's own requests, whose refusal its pages say (errors/featureRefusal.ts): the text to
+// speech switch, direct voice, the voice's settings, status, route and devices, and the mute. A
+// model's options and an engine's voices are not among them: their refusal is a notice.
+const saysOwnRefusal = (endpoint: string) => TTS_COMMANDS.includes(endpoint) || endpoint.includes("direct_voice")
+    || endpoint.includes("/voice_") || VOICE_ACTIONS.includes(endpoint);
+// A refusal of one of them, given to the page that shows it. The switch reads the status again; a
+// direct voice request the core may have changed reads its state again, and a save the core failed
+// (500), which may have been made in part, reads the settings again. A refused mute is also said
+// where the user is.
+const refused = ({ endpoint, status, code }: Refusal) => {
+    if (TTS_COMMANDS.includes(endpoint)) {
+        updateTtsError(code || "voice_request_failed", endpoint);
+        void send(STATUS);
+    } else if (endpoint.includes("direct_voice")) {
+        updateDirectError(code || "source_bridge_request_failed", endpoint);
+        if ([404, 423, 500].includes(status) && endpoint !== DIRECT_STATE) void send(DIRECT_STATE);
+    } else {
+        const value = code || "voice_request_failed";
+        updateError(value);
+        if (VOICE_ACTIONS.includes(endpoint)) sayRefusedVoiceAction(endpoint, value);
+        if (endpoint === "/set/data/voice_settings" && status === 500) void send("/get/data/voice_settings");
+    }
+};
+const deliver = async (endpoint: string, data: VoiceRequestData | null | undefined, write: WriteOptions | undefined): Promise<boolean | Answer> => {
+    if (!saysOwnRefusal(endpoint)) return write ? lineOf(await requestCommand(endpoint, data, write)) : sendCommand(endpoint, data);
+    const reply = await requestCommand(endpoint, data, { ...write, ...SAYS_REFUSAL });
+    const refusal = refusalOf(reply);
+    if (refusal) refused(refusal);
+    return write ? lineOf(reply) : wasSent(reply);
+};
 // data: what the page sends; a settings form sends its draft as it is.
-// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327).
-export const send = async (endpoint: string, data?: VoiceRequestData | null, write?: WriteOptions): Promise<SentLine> => {
+// `write`: a request whose caller reads its answer says so (AWAIT_ANSWER, #1327), and gets the
+// answer; a command without it gives only whether it was sent.
+export function send(endpoint: string, data?: VoiceRequestData | null): Promise<boolean>;
+export function send(endpoint: string, data: VoiceRequestData | null | undefined, write: WriteOptions): Promise<Answer>;
+export async function send(endpoint: string, data?: VoiceRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
     if (endpoint === "/get/data/tts_model_options") {
         const request_id = `ui-${Date.now()}-${++optionsSequence}`;
         data = { ...data, request_id };
@@ -332,7 +371,7 @@ export const send = async (endpoint: string, data?: VoiceRequestData | null, wri
         };
         setTimeout(confirm, 5000);
     } else if (endpoint.startsWith("/set/") || endpoint === "/run/mute_voice" || endpoint === "/run/resume_voice") report(null);
-    const ok = await sendOrRequest(endpoint, data, write);
+    const ok = await deliver(endpoint, data, write);
     if (ok === false) {
         // A delayed transport failure must not clear a newer command's owner.
         if (pendingTarget && voice.get(pendingTarget) === pendingRequest) voice.set(pendingTarget, null);
@@ -345,7 +384,7 @@ export const send = async (endpoint: string, data?: VoiceRequestData | null, wri
         report("backend_unavailable");
     }
     return ok;
-};
+}
 const backendStopped = () => {
     voice.set("ttsPending", null); voice.set("directPending", null);
     voice.set("status", stoppedVoiceStatus);
@@ -386,9 +425,9 @@ voice.receive({
 voice.lifecycle({ backendStopped, backendReady: ready });
 // Once the voice settings came: the status, the route and direct voice, at once and every second.
 voice.poll({ every: 1000, now: true, fields: ["settings"], busy: () => voice.get("settings") !== null, ask: () => {
-    void send("/get/data/voice_status");
+    void send(STATUS);
     void send("/get/data/voice_route");
-    void send("/get/data/direct_voice_state");
+    void send(DIRECT_STATE);
 } });
 
 export const useVoice = () => ({

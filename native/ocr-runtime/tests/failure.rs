@@ -78,6 +78,8 @@ fn a_failure_keeps_the_error_s_kind_never_its_text() {
         (Error::Io(std::io::Error::other(private)), "ocr: io (io Other)"),
         (Error::Format { kind: "ONNX model", detail: private.into() }, "ocr.format: onnx_model"),
         (Error::Unsupported { kind: "PNG", detail: private.into() }, "ocr.unsupported: png"),
+        // A kind without a name of its own is logged as it is.
+        (Error::Format { kind: "zip", detail: private.into() }, "ocr.format: zip"),
         (Error::Invalid(private.into()), "ocr: invalid_input"),
         (Error::Backend(private.into()), "ocr: backend"),
         (Error::ModelsMissing(vec![private.into()]), "ocr: models_missing"),

@@ -38,7 +38,7 @@ The counts are kept in this table, not on the shields. Record each result on rea
 
 The SERGULATH suite and `tools/native_acceptance.py` run on real hardware (a Windows PC and a Steam Frame, or a Linux desktop), so they do not update on each push to `develop`. They run at milestones, such as the check on real hardware after a beta is published and before a stable release.
 
-The first E2E shield is added when the results of the SERGULATH check on real hardware after `0.7.0-beta.1` is published are in. When the results on real hardware get old, the shield's text carries the date of the last check, so that readers can tell how current it is (for example, `passing (2026-11-24)`).
+The first E2E shield is added once the results of a SERGULATH run on real hardware are recorded. As of 2026-12-03 no result is recorded for any version from `0.7.0-beta.1` to `0.7.0` (none in the issues and pull requests of this repository, in [Issue #550](https://github.com/kein5/astarot/issues/550) or in `docs/testing/badges/`), so the README has no E2E shield. When the results on real hardware get old, the shield's text carries the date of the last check, so that readers can tell how current it is (for example, `passing (2026-11-24)`).
 
 ## Line coverage and mutation score
 
@@ -62,7 +62,7 @@ The shields for test status, line coverage and mutation score add no outside ser
 - **How they are made and published** (in this order)
   1. On a push to `develop` (or a manual run), `.github/workflows/voice-tests.yml` runs `headless` (`npm run test:coverage` and `tools/test_badges.py ui`) and `rust-coverage` (`tools/rust_coverage.py --json` and `tools/test_badges.py rust-coverage`), and uploads the JSON as artifacts.
   2. When `voice-tests.yml` completes, `.github/workflows/publish-badges.yml` runs. `tools/test_badges.py publish` collects the artifacts, the result of each job and the latest result of `app-tests-windows.yml`, and writes them to the `badges` branch through the GitHub Git Data API. It makes no commit when nothing changed.
-- **The first run**: once this is merged into `develop`, a push to `develop` runs `voice-tests.yml` and then `publish-badges.yml`, which create the `badges` branch and the four JSON files. To make them again by hand, run `gh workflow run publish-badges.yml --repo kein5/astarot --ref develop -f run_id=<run ID of voice-tests>`.
+- **Making them again by hand**: the `badges` branch already exists, and each run of `publish-badges.yml` updates its files. To make them again by hand, run `gh workflow run publish-badges.yml --repo kein5/astarot --ref develop -f run_id=<run ID of voice-tests>`.
 
 ### 2. JSON updated by hand at milestones (`docs/testing/badges/`)
 
@@ -113,7 +113,7 @@ ASTAROTのテストは、単体テスト・結合テスト・E2Eテストの3種
 
 SERGULATH実機スイートと`tools/native_acceptance.py`は実機（Windows PC＋Steam Frame、またはLinuxデスクトップ）で実行するため、`develop`へのpushごとには自動更新されません。ベータ公開後の実機確認や安定版リリース前などの節目で実行します。
 
-E2Eシールドは、`0.7.0-beta.1`公開後のSERGULATH実機確認の結果がそろった時点で初版を追加します。実機結果が古くなる場合は、シールドの文言に最後の確認日を含めて鮮度を追えるようにします（例：`passing (2026-11-24)`）。
+E2Eシールドは、SERGULATH実機スイートの結果を記録した時点で初版を追加します。2026-12-03の時点で、`0.7.0-beta.1`から`0.7.0`までのどの版についても結果の記録はなく（このリポジトリのIssueとPR、[Issue #550](https://github.com/kein5/astarot/issues/550)、`docs/testing/badges/`のどこにもありません）、READMEにE2Eシールドはありません。実機結果が古くなる場合は、シールドの文言に最後の確認日を含めて鮮度を追えるようにします（例：`passing (2026-11-24)`）。
 
 ## 行カバレッジとミューテーション率
 
@@ -137,7 +137,7 @@ E2Eシールドは、`0.7.0-beta.1`公開後のSERGULATH実機確認の結果が
 - **生成と公開の仕組み**（次の順で更新します）
   1. `.github/workflows/voice-tests.yml`が`develop`へのpush（または手動実行）で`headless`（`npm run test:coverage`と`tools/test_badges.py ui`）と`rust-coverage`（`tools/rust_coverage.py --json`と`tools/test_badges.py rust-coverage`）を実行し、JSONをアーティファクトとして出力します。
   2. `voice-tests.yml`の完了を受けて`.github/workflows/publish-badges.yml`が動き、`tools/test_badges.py publish`でアーティファクトと各ジョブの合否・`app-tests-windows.yml`の最新結果を集計し、GitHub Git Data APIで`badges`ブランチへ書き込みます（変更が無ければコミットしません）。
-- **初回の起動**：この仕組みを`develop`へマージすると、`develop`へのpushで`voice-tests.yml`→`publish-badges.yml`が順に動き、`badges`ブランチと4つのJSONが作られます。手動で作り直すときは`gh workflow run publish-badges.yml --repo kein5/astarot --ref develop -f run_id=<voice-testsのrun ID>`を実行します。
+- **手動で作り直す**：`badges`ブランチはすでにあり、`publish-badges.yml`が動くたびにそのファイルを更新します。手動で作り直すときは`gh workflow run publish-badges.yml --repo kein5/astarot --ref develop -f run_id=<voice-testsのrun ID>`を実行します。
 
 ### 2. 節目・手動更新のJSON（`docs/testing/badges/`）
 

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Chat-bubble OCR and VRChat frame capture for ASTAROT (codename Humots)"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]
@@ -22,7 +22,7 @@ download-binaries = ["ort/download-binaries", "ort/tls-native", "ort/copy-dylibs
 # Load the ONNX Runtime library at run time instead (native/onnx-runtime): `ORT_DYLIB_PATH`,
 # else the library the app ships, else `onnxruntime.dll` / `libonnxruntime.so` by name. A
 # missing library makes the engine unavailable instead of failing the build or the start of the
-# process. The application core uses this (docs/voice-stack/core-integration.md, item 2).
+# process. The application core uses this (docs/internals/core-integration.md, item 2).
 load-dynamic = ["astarot-onnx-runtime/load-dynamic"]
 
 [dependencies]
@@ -44,7 +44,9 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 caseless = "=0.2.2"
 thiserror = { workspace = true }
-# python-bidi 0.6.11 (what RapidOCR reorders Arabic with) wraps this exact version.
+# The bidirectional class of each character, for the display order of right-to-left lines
+# (rec.rs). The reordering itself follows python-bidi 0.6.11's `bidi.algorithm`, which RapidOCR
+# calls, and not this crate, which applies the rules of a later Unicode version.
 unicode-bidi = "=0.3.18"
 
 [target.'cfg(target_os = "linux")'.dependencies]

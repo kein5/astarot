@@ -5,11 +5,12 @@ era: python-sidecar
 validity: current
 validity_note: 12 節は追記案（レビュー待ち）として書かれたままで、採否の記録はない。
 implementation_status: partial
-implementation_checked: 2026-11-23
-implementation_note: アプリの表示名は ASTAROT に移した（tauri.conf.json の productName）。識別子の移行（P2）は ADR-014 で決め、0.6.0 から順に移している。アプリ ID と実行ファイル名は vrct-vox のまま。
+implementation_checked: 2026-12-03
+implementation_note: アプリの表示名は ASTAROT に移した（tauri.conf.json の productName）。識別子の移行（P2）は ADR-014 で決め、0.6.0 から順に移している（残りは ADR-014 の注記）。0.7.0 からアプリ ID は io.github.kein5.astarot、実行ファイル名は astarot になった（tauri.conf.json の identifier と mainBinaryName、Cargo.toml の [[bin]]）。
 evidence:
   - src-tauri/tauri.conf.json
-  - docs/voice-stack/project-rename.md
+  - src-tauri/Cargo.toml
+  - docs/internals/project-rename.md
 ---
 # ADR-011: The ASTAROT name, a unified brand and multimodal accessibility as product policy
 
@@ -18,7 +19,9 @@ evidence:
 Status: **Accepted (product policy and brand specification). Assets regenerated. Display migration (P1): the app's display is implemented on develop; the documents and the site are in progress. Identifier migration (P2): not started.**
 Date: 2026-11-16
 Reference: `docs/brand/astarot/symbol-light.svg` (the canonical symbol, rebuilt with uniform geometry)
-Related: `PRODUCT.md`, `DESIGN.md`, `AGENTS.md`, `docs/brand/README.md`, `docs/voice-stack/project-rename.md`, `docs/adr/adr-010-frontend-stack.md`, `docs/adr/README.md`
+Related: `PRODUCT.md`, `DESIGN.md`, `AGENTS.md`, `docs/brand/README.md`, `docs/internals/project-rename.md`, `docs/adr/adr-010-frontend-stack.md`, `docs/adr/README.md`
+
+> **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
 ## 1. Background and purpose
 
@@ -125,7 +128,7 @@ The `VRCT-VOX` icons, logos and feature glyphs that were directly under `docs/br
 
 ## 6. Strong constraints on the migration
 
-1. The current identifiers in `docs/voice-stack/project-rename.md` (for example `vrct-vox`, `vrct-vox-sidecar`, `io.github.kein5.vrct-vox`, `VRCT_*`, the XDG settings and data locations, virtual microphone and service names) are **not changed without a migration plan**.
+1. The current identifiers in `docs/internals/project-rename.md` (for example `vrct-vox`, `vrct-vox-sidecar`, `io.github.kein5.vrct-vox`, `VRCT_*`, the XDG settings and data locations, virtual microphone and service names) are **not changed without a migration plan**.
 2. Rebranding work does not remove the rights notices of upstream VRCT, the MIT license or the notice duties for derivative works. It does not let the app be mistaken for the original product.
 3. Protect the backend's IPC/OSC contracts, the audio routes, mute and immediate stop, consent to model downloads, independent control of TTS and RVC, translation, captions and compatibility with existing settings.
 4. A design change must not turn on new features without permission. Visual accessibility and the legality and safety of features are verified separately.
@@ -188,8 +191,8 @@ Status: **proposed addition (awaiting review)**. If it is adopted, remove "propo
 
 ### Consequences (proposed)
 
-- The inventory of places where the display name appears is in [astarot-rename-inventory.md](../voice-stack/astarot-rename-inventory.md).
-- The order, effects and check items for changing the repository name are in [repository-rename.md](../voice-stack/repository-rename.md).
+- The inventory of places where the display name appears is in [astarot-rename-inventory.md](../records/astarot-rename-inventory.md).
+- The order, effects and check items for changing the repository name are in [repository-rename.md](../records/repository-rename.md).
 - Changing the name changes the GitHub Pages URL. GitHub does not redirect the old URL. Help links in 0.4.x apps will stop opening, so decide how to handle that before changing the name.
 - After the name changes, do not create a repository named `kein5/VRCT-VOX` again. Doing so stops GitHub's redirect and breaks updates and installation for 0.4.x.
 - Following item 5 of section 6, reflect the change in `PRODUCT.md`, `DESIGN.md`, `AGENTS.md` and the spec catalog when P1 starts.
@@ -201,7 +204,9 @@ Status: **proposed addition (awaiting review)**. If it is adopted, remove "propo
 Status: **採用（製品方針・ブランド仕様）／素材再生成済み・表示の移行（P1）はアプリの表示を develop に実装済みで、文書とサイトは作業中・識別子の移行（P2）は未着手**
 Date: 2026-11-16
 Reference: `docs/brand/astarot/symbol-light.svg`（均一な幾何で作り直したシンボルの正本）
-Related: `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`、`docs/brand/README.md`、`docs/voice-stack/project-rename.md`、`docs/adr/adr-010-frontend-stack.md`、`docs/adr/README.md`
+Related: `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`、`docs/brand/README.md`、`docs/internals/project-rename.md`、`docs/adr/adr-010-frontend-stack.md`、`docs/adr/README.md`
+
+> **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 
 ## 1. 背景と目的
 
@@ -310,7 +315,7 @@ PNGの小さな本文・サブタイトルは利用環境に応じて代替書�
 
 ## 6. 移行上の強い制約
 
-1. `docs/voice-stack/project-rename.md` の現行識別子（例：`vrct-vox`、`vrct-vox-sidecar`、`io.github.kein5.vrct-vox`、`VRCT_*`、XDG 設定・データ保存先、仮想マイク・サービス名等）は **移行計画なしに変更しない**。
+1. `docs/internals/project-rename.md` の現行識別子（例：`vrct-vox`、`vrct-vox-sidecar`、`io.github.kein5.vrct-vox`、`VRCT_*`、XDG 設定・データ保存先、仮想マイク・サービス名等）は **移行計画なしに変更しない**。
 2. リブランド作業は上流 VRCT の権利表示、MIT ライセンスおよび派生物の表示義務を消さない。本家製品と誤認させない。
 3. バックエンドの IPC/OSC 契約、音声経路、ミュートと即時停止、モデル取得の同意、TTS と RVC の独立制御、翻訳、字幕、既存設定の互換性を守る。
 4. デザイン変更が新機能の無断有効化を伴ってはならない。視覚的なアクセシビリティと、機能の適法性・安全性は別々に検証する。
@@ -374,8 +379,8 @@ PNGの小さな本文・サブタイトルは利用環境に応じて代替書�
 
 ### 帰結（案）
 
-- 表示名が出てくる場所の棚卸しは [astarot-rename-inventory.md](../voice-stack/astarot-rename-inventory.md) にある。
-- リポジトリ名の変更の順序、影響、確認の項目は [repository-rename.md](../voice-stack/repository-rename.md) にある。
+- 表示名が出てくる場所の棚卸しは [astarot-rename-inventory.md](../records/astarot-rename-inventory.md) にある。
+- リポジトリ名の変更の順序、影響、確認の項目は [repository-rename.md](../records/repository-rename.md) にある。
 - 名前を変えると、GitHub Pages の URL が変わる。古い URL は GitHub が転送しない。0.4.x のアプリのヘルプのリンクが開けなくなるので、扱いを決めてから名前を変える。
 - 名前を変えた後、`kein5/VRCT-VOX` という名前のリポジトリを作り直さない。作ると、GitHub の転送が止まり、0.4.x の更新とインストールが切れる。
 - 6節5項に従い、P1 を始めるときに `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`、仕様のカタログに反映する。

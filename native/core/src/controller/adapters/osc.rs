@@ -18,10 +18,10 @@ use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::net::IpAddr;
 use std::sync::{Arc, Weak};
-use astarot_adapters::osc::{OscArg, OscError, PARAMETER_MUTE_SELF, Target, uses_osc_query};
+use astarot_adapters::osc::{ANY_BELOW, AVATAR_PARAMETERS, OscArg, OscError, PARAMETER_MUTE_SELF, Target, uses_osc_query};
 use crate::config::keys;
 
-const AVATAR_CHANGE: &str = "/avatar/change";
+pub(crate) const AVATAR_CHANGE: &str = "/avatar/change";
 
 /// VRChat's mute as last known, and which query result still counts.
 #[derive(Default)]
@@ -45,6 +45,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/enable/send_message_to_vrc", OPEN, |core, _| with(core, |a| a.set_send_message_to_vrc(true)));
     b.with("/set/disable/send_message_to_vrc", OPEN, |core, _| with(core, |a| a.set_send_message_to_vrc(false)));
     b.with("/get/data/vrchat_osc_presence", OPEN, |core, _| with(core, |a| ok(a.vrchat_presence())));
+    b.switch("vrchat_presence_check", keys::VRCHAT_PRESENCE_CHECK, true);
     b.with("/set/data/osc_ip_address", OPEN, |core, data| with(core, |a| a.set_osc_ip_address(data)));
     b.with("/set/data/osc_port", OPEN, |core, data| with(core, |a| a.set_osc_port(data)));
     b.with("/set/enable/osc_query", OPEN, |core, _| with(core, |a| a.set_osc_query(true)));
@@ -218,8 +219,12 @@ impl Adapters {
         ok(self.config.read_json(keys::SEND_MESSAGE_TO_VRC))
     }
 
-    /// `getVrchatOscPresence`: "found", "not_found", or "unknown" when this PC cannot tell.
+    /// `getVrchatOscPresence`: "found", "not_found", or "unknown" when this PC cannot tell. With
+    /// the check turned off (#1662), "unknown" without asking discovery or VRChat.
     fn vrchat_presence(&self) -> Value {
+        if !self.config.read(keys::VRCHAT_PRESENCE_CHECK) {
+            return json!("unknown");
+        }
         let presence = self.osc().and_then(|osc| osc.vrchat_presence());
         json!(match presence {
             Some(true) => "found",
@@ -319,11 +324,21 @@ impl Adapters {
         );
     }
 
-    /// What VRChat sends that mute sync listens to.
+    /// What VRChat sends that mute sync and the avatar link listen to. The avatar link hears every
+    /// avatar parameter (#382); it reads the ones the user named.
     fn targets(self: &Arc<Self>) -> Vec<(String, Target)> {
         let mute: Weak<Self> = Arc::downgrade(self);
         let avatar = mute.clone();
+        let parameters = mute.clone();
         vec![
+            (
+                format!("{AVATAR_PARAMETERS}{ANY_BELOW}"),
+                Arc::new(move |address: &str, args: &[OscArg]| {
+                    if let Some(adapters) = parameters.upgrade() {
+                        adapters.hear_avatar(address, args);
+                    }
+                }),
+            ),
             (
                 PARAMETER_MUTE_SELF.to_string(),
                 Arc::new(move |_address: &str, args: &[OscArg]| {
@@ -336,6 +351,7 @@ impl Adapters {
                 AVATAR_CHANGE.to_string(),
                 Arc::new(move |_address: &str, _args: &[OscArg]| {
                     if let Some(adapters) = avatar.upgrade() {
+                        adapters.hear_avatar(AVATAR_CHANGE, &[]);
                         adapters.on_avatar_change();
                     }
                 }),
@@ -489,8 +505,6 @@ impl Adapters {
 
     /// An avatar loaded: hold back and ask again (VRChat resends its parameters then).
     fn on_avatar_change(self: &Arc<Self>) {
-        // Counted whatever mute sync does: the parameters the app holds go again (#1566).
-        self.avatar_changes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.with_mute(|state| {
             if !self.current(state, state.generation) {
                 return;

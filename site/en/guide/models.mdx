@@ -13,7 +13,7 @@ A model that is already on your PC is used when you press its card: its files ar
 
 Speech recognition models are chosen for each input instead, under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)". Their cards download them and say which input uses each ("In use (Mic input)", "In use (Listening)"). A downloaded speech recognition model is put in the settings by itself only while Mic input has none; it then becomes Mic input's model, and speech.cpp is selected as the speech recognition engine if none was.
 
-The [first setup](./first-setup) screen can also choose the speech recognition, translation and text to speech models for each feature and download them in one go.
+[First-run setup](./first-setup) can also choose the speech recognition, translation and text to speech models for each feature and download them in one go.
 
 ![The review of a model download and its terms](/screenshots/en/model-consent.webp)
 
@@ -46,6 +46,7 @@ Downloaded files are checked by size and SHA-256 before use. They come only from
 | Finding where someone speaks | Silero VAD v6.2 · F32 | 1.2 MB | MIT |
 | Telling speakers apart (optional) | Nemotron 3 Diarization · Q8_0 | about 106 MB | OpenMDW-1.1 |
 | Local translation (default) | M2M100 418M · int8 | 0.47 GiB | MIT |
+| Local translation | M2M100 1.2B · int8 | 1.18 GiB | MIT |
 | Local translation | NLLB-200 distilled 600M · int8 | 0.60 GiB | CC-BY-NC-4.0 (non-commercial) |
 | Local translation | NLLB-200 distilled 1.3B · int8 | 1.31 GiB | CC-BY-NC-4.0 (non-commercial) |
 | Voice changer (RVC) | Saisho Utane · RVC v2 | 0.31 GiB | CC BY 4.0 (credit required) |

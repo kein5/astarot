@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { companionReport } from "../companion/status.ts";
 import {
-    IDLE_STATUS, INTERVAL_CHOICES_MS, companionTalkAi, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, errorKeys, isActive, readCatalog, readCheck, readKey,
-    readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
+    IDLE_STATUS, INSTRUCTIONS_MAX_CHARS, INSTRUCTIONS_REFUSALS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith,
+    companionTalkAi, errorKeys, instructionsProblem, isActive, isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest,
+    seconds, sessionRequest, startRequest, unencryptedOverLan, virtualMicDevice,
 } from "./talkAi.ts";
-import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, refused, withStatus } from "./talkView.ts";
+import { saveFailureText } from "../configs/saveMachine.ts";
+import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, partnerIsLocal, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
 import { FEATURE_TABS, SETTINGS_MENU_TABS, isTabAvailable } from "../configs/settingsMenu.ts";
 import { ALWAYS_SHOWN_TABS, isTabShown } from "../configs/usagePresets.ts";
@@ -37,6 +39,48 @@ test("a status the core did not send in its shape is no session, and nothing sho
     assert.equal(isActive(readStatus({ session_id: 3, phase: "failed", error: "talk_unreachable" })), false);
     // The idle status the core sends has no session.
     assert.equal(isActive(readStatus({ session_id: null, phase: "ready" })), false);
+});
+
+// #1501: the tray companion is told fixed flags and the partner's name, never what was said.
+test("the tray is told the flags of an open conversation and its partner's name, and nothing of one that is not open", () => {
+    const flags = { sending_audio: true, sending_screen: true, share_output: true, manual_turns: true };
+    assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: "OpenAI Realtime", phase: "ready", ...flags })),
+        { active: true, ready: true, ...flags, provider_name: "OpenAI Realtime", proxy: false, proxy_state: null });
+    // Connecting, with a status from before the core named its partner: open, not ready, no name.
+    assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: 5, phase: "connecting", ...flags })),
+        { active: true, ready: false, ...flags, provider_name: "", proxy: false, proxy_state: null });
+    const off = { active: false, ready: false, sending_audio: false, sending_screen: false, share_output: false, manual_turns: false, provider_name: "",
+        proxy: false, proxy_state: null };
+    assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: "OpenAI Realtime", phase: "failed", ...flags })), off);
+    assert.deepEqual(companionTalkAi(IDLE_STATUS), off);
+});
+
+// #388: only ws:// to another machine crosses the network unencrypted; this PC's own address stays
+// on it, wss:// is encrypted, and an address that cannot be read is not called unencrypted.
+test("only ws:// to another machine of the LAN is unencrypted on the network", () => {
+    for (const address of ["ws://192.168.1.20:8000/v1/realtime", "ws://10.0.0.2/v1/realtime", "ws://server.lan:8000/v1/realtime", "WS://192.168.1.20/v1/realtime"]) {
+        assert.equal(unencryptedOverLan(address), true, address);
+    }
+    for (const address of ["ws://127.0.0.1:8000/v1/realtime", "ws://127.10.0.1/v1/realtime", "ws://localhost:8000/v1/realtime", "ws://LOCALHOST/v1/realtime",
+        "ws://[::1]:8000/v1/realtime", "wss://192.168.1.20/v1/realtime", "wss://api.openai.com/v1/realtime", "", "not an address"]) {
+        assert.equal(unencryptedOverLan(address), false, address);
+    }
+});
+
+test("the screen's source is one of the three the core takes", () => {
+    assert.deepEqual(["window", "vr", "monitor", "screen", "", null, 1].map(isScreenSource), [true, true, true, false, false, false, false]);
+});
+
+test("the conversation is with a server of the user's own only when the catalog says its entry is not a cloud service", () => {
+    const catalog = readCatalog([OPENAI, VLLM]);
+    const view = (provider_id: string | null, list: typeof catalog | null = catalog) =>
+        ({ status: readStatus({ session_id: 3, phase: "ready", provider_id }), catalog: list });
+    assert.equal(partnerIsLocal(view("vllm_omni")), true);
+    assert.equal(partnerIsLocal(view("openai")), false);
+    // An entry the catalog no longer has, no partner, or no catalog yet: not said to be local.
+    assert.equal(partnerIsLocal(view("gone")), false);
+    assert.equal(partnerIsLocal(view(null)), false);
+    assert.equal(partnerIsLocal(view("vllm_omni", null)), false);
 });
 
 test("the catalog keeps the entries it can read, with the local entry's model and GPU memory", () => {
@@ -137,6 +181,34 @@ test("every code the core and the connection send has words in both languages", 
     for (const language of ["en", "ja"]) {
         const texts = load(readFileSync(new URL(`../../../locales/${language}.yml`, import.meta.url), "utf8")) as { talk_ai: { errors: Record<string, string> } };
         for (const code of codes) assert.ok(code in texts.talk_ai.errors, `${language}: ${code}`);
+    }
+});
+
+// #1504: the instructions' field checks the core's rule (talk_ai.rs valid_instructions) before it
+// sends, and says the core's refusal in the field's own words, not in backend_errors' sentence about
+// the server's ws:// address. The proxy's note keeps the same rule (prompt.rs valid_note).
+test("the instructions take 1,000 characters on lines and no other control character, and are refused in their own words", async () => {
+    for (const [path, name] of [["native/core/src/controller/talk_ai.rs", "INSTRUCTIONS_MAX_CHARS"], ["native/talk-ai/src/proxy/prompt.rs", "NOTE_MAX_CHARS"]] as const)
+        assert.match(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"), new RegExp(`const ${name}: usize = ${INSTRUCTIONS_MAX_CHARS};`), path);
+    assert.equal(instructionsProblem(""), null);
+    assert.equal(instructionsProblem(`${"あ".repeat(INSTRUCTIONS_MAX_CHARS - 1)}\n`), null);
+    assert.equal(instructionsProblem("😀".repeat(INSTRUCTIONS_MAX_CHARS)), null, "characters, not UTF-16 units");
+    assert.equal(instructionsProblem("あ".repeat(INSTRUCTIONS_MAX_CHARS + 1)), "talk_ai.instructions.errors.too_long");
+    for (const text of ["Answer\tbriefly", "bell\u0007", "one\r\ntwo", "next\u0085line"])
+        assert.equal(instructionsProblem(text), "talk_ai.instructions.errors.talk_settings_invalid", JSON.stringify(text));
+    // Too long and with a tab: the length is said, as its words give the count.
+    assert.equal(instructionsProblem(`\t${"あ".repeat(INSTRUCTIONS_MAX_CHARS)}`), "talk_ai.instructions.errors.too_long");
+    // A refusal by the core is said in the field's words, before backend_errors'.
+    const t = (keys: string | string[]) => [keys].flat().join("|");
+    assert.equal(saveFailureText(t, { reason: "refused", result: { error_code: "talk_settings_invalid" } }, INSTRUCTIONS_REFUSALS),
+        "talk_ai.instructions.errors.talk_settings_invalid|backend_errors.talk_settings_invalid|config_page.auto_save.save_failed");
+    const { load } = await import("js-yaml");
+    for (const language of ["en", "ja"]) {
+        const texts = load(readFileSync(new URL(`../../../locales/${language}.yml`, import.meta.url), "utf8")) as
+            { talk_ai: { instructions: { errors: Record<string, string> } } };
+        const words = texts.talk_ai.instructions.errors;
+        assert.match(words.too_long, /\{\{count\}\}/, language);
+        assert.ok(words.talk_settings_invalid && !words.talk_settings_invalid.includes("ws://"), language);
     }
 });
 

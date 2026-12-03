@@ -114,6 +114,26 @@ fn the_links_the_app_shows_can_be_opened() {
         // The licenses of llama.cpp's server for the translation LLMs (ADR-015).
         "https://github.com/ggml-org/llama.cpp/blob/b12125/LICENSE",
         "https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/openmp/LICENSE.TXT",
+        // In-app VOICEVOX (ADR-019): the licenses and terms of its runtime and voice models, and
+        // each character's own terms page.
+        "https://github.com/VOICEVOX/voicevox_core/blob/0.17.1/LICENSE",
+        "https://github.com/VOICEVOX/onnxruntime-builder/releases/tag/voicevox_onnxruntime-1.17.3",
+        "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+        "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+        "https://github.com/r9y9/open_jtalk/blob/v1.11.1/src/mecab-naist-jdic/COPYING",
+        "https://zunko.jp/con_ongen_kiyaku.html",
+        "https://tsumugi-official.studio.site/rule",
+        "https://amehau.com/?page_id=225",
+        // The terms pages of the characters whose use TERMS.txt limits, and of the others in
+        // their packs, as TERMS.txt writes them (Issue #1747).
+        "https://voiceseven.com/#j0200",
+        "https://ついなちゃん.com/voicevox_terms/",
+        "https://www.virvoxproject.com/voicevoxの利用規約",
+        "https://vtubermochio.wixsite.com/mochizora/利用規約",
+        "https://316soramegu.wixsite.com/sayo-official/guideline",
+        "https://blog.nicovideo.jp/niconews/224589.html",
+        "https://zonko.zone-energy.jp/guideline",
+        "https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/",
         // The virtual cable's download page in the virtual microphone guide (#321).
         "https://vb-audio.com/Cable/",
         // The GPU report's new issue, with the report filled in (#288).
@@ -141,6 +161,10 @@ fn other_urls_and_other_schemes_are_refused() {
         "https://github.com/ggml-org/other",
         "https://vb-audio.com/Cable/../../other",
         "https://vb-audio.com/Voicemeeter/",
+        // Only the terms pages themselves of the VOICEVOX characters.
+        "https://voiceseven.com/other",
+        "https://www.virvoxproject.com/voicevoxの利用規約/../../other",
+        "https://ついなちゃん.com/mail/",
         "https://huggingface.co@example.com/",
         "https://twitter.com/someone_else",
         // The original VRCT's developers' pages, which About no longer links to (#1097, #1224).

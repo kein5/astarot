@@ -18,14 +18,6 @@ import { useLatestAsync } from "../../../logics/common/useLatestAsync.ts";
 // Where the native side says the window was dropped; placementOf checks it.
 type DroppedPlacement = { x?: unknown; y?: unknown } | null;
 
-// stampLines gives every line it was given a stamp; one missing stops here, as reading the
-// time of a missing stamp did.
-const stampOf = (stamps: ReadonlyMap<string, CaptionStamp>, id: string): CaptionStamp => {
-    const stamp = stamps.get(id);
-    if (!stamp) throw new TypeError("a caption line has no stamp");
-    return stamp;
-};
-
 // Captions over the desktop: opens the overlay window while the setting is on
 // and hands it the last rows of the message log. The window only draws; what
 // it shows and for how long is decided here. The flow strip (where the user's
@@ -89,14 +81,14 @@ export const CaptionOverlayController = () => {
     // The handlers are the latest render's, with its settings.
     useTauriListener<DroppedPlacement>("caption-overlay-moved", ({ payload }) => {
         const dropped = placementOf(payload);
-        if (dropped) setOverlayDesktopPlacement(dropped);
+        if (dropped) void setOverlayDesktopPlacement(dropped);
     }, { enabled: supported, onError: () => {} });
     useTauriListener("caption-overlay-font-step", ({ payload }) => {
         const from = asked.current.sizes.at(-1) ?? settings.font_size;
         const next = steppedFontSize(from, payload);
         if (next === from) return;
         asked.current.sizes.push(next);
-        setOverlayDesktopSettings({ ...settings, font_size: next });
+        void setOverlayDesktopSettings({ ...settings, font_size: next });
     }, { enabled: supported, onError: () => {} });
 
     useEffect(() => {
@@ -110,9 +102,9 @@ export const CaptionOverlayController = () => {
             })
             : [];
         const stamped = stampLines(stamps.current, lines, Date.now(), settings.display_duration * 1000);
-        stamps.current = stamped;
+        stamps.current = stamped.stamps;
         const snapshot: CaptionSnapshot = {
-            lines: lines.map(line => ({ ...line, until: stampOf(stamped, line.id).until })),
+            lines: stamped.lines,
             position: settings.position, font_size: settings.font_size, opacity: settings.opacity,
             font_family: currentSelectedFontFamily.data,
             ...(flowShown ? { flow: stripItems(currentIoTraces.data, count, t), flow_note: flowNote(currentIoFlow.data, t) } : {}),

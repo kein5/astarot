@@ -1,0 +1,17 @@
+[package]
+name = "astarot-test-fakes"
+version = "0.0.0"
+description = "Stand-ins the tests of more than one crate share: outputs and a microphone in memory, downloads served from memory, small archives, and the stand-in workers' programs"
+edition = "2024"
+rust-version = "1.92"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_test_fakes"
+
+# The traits the stand-ins are written against. Only tests name this crate (and the integration
+# tests' host, which is not part of the app either), so it is never part of an application build.
+[dependencies]
+astarot-audio-routing = { path = "../audio-routing", default-features = false }
+astarot-ops = { path = "../ops" }

@@ -10,8 +10,8 @@ import { useRecognitionState } from "../../../logics/setup/useRecognitionState";
 import { useFirstRunSetup } from "../../../logics/setup/useFirstRunSetup";
 import { localRecognitionState } from "../../../logics/setup/firstRunSetup.ts";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // The engine the user chose, and the request it answers.
 type Selection = { engine: string; request: TranscriptionConsentRequest };
@@ -20,7 +20,7 @@ export const TranscriptionConsentController = () => {
     const { t } = useI18n();
     const { request, setRequest } = useTranscriptionConsent();
     const { currentSelectedTranscriptionEngine, setSelectedTranscriptionEngine } = useTranscription();
-    const { setTranscriptionSend, setTranscriptionReceive } = useMainFunction();
+    const { switches } = useMainFunction();
     const openSettingsAt = useOpenSettings();
     const { server, paths } = useRecognitionState();
     const { openSetup } = useFirstRunSetup();
@@ -45,7 +45,7 @@ export const TranscriptionConsentController = () => {
         // reported by the switch itself, with the way to download it after consent.
         setRequest(null);
         // The request is the one the choice answers (checked above).
-        (waiting.request.endpoint.endsWith("_send") ? setTranscriptionSend : setTranscriptionReceive)(true);
+        switches[waiting.request.endpoint.endsWith("_send") ? "transcription_send" : "transcription_receive"].set(true);
     }, [request, choice, currentSelectedTranscriptionEngine.data, currentSelectedTranscriptionEngine.state]);
 
     if (!request) return null;

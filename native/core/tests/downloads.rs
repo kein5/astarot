@@ -202,10 +202,79 @@ fn the_catalog_lists_each_entry_with_its_size_destination_and_sources() {
         assert_eq!(row["total_bytes"], sizes);
         let destination = PathBuf::from(row["destination"].as_str().unwrap());
         assert_eq!(destination, root.join(row["id"].as_str().unwrap()).join(row["revision"].as_str().unwrap()));
-        assert!(row["source"].as_str().unwrap().starts_with("https://huggingface.co/"));
-        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with("https://huggingface.co/")));
+        // A VOICEVOX voice model comes from its GitHub release (ADR-019), the rest from Hugging Face.
+        let host = if row["target"] == "voicevox" { "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/" } else { "https://huggingface.co/" };
+        assert!(row["source"].as_str().unwrap().starts_with(host), "{row}");
+        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with(host)));
     }
+    let voicevox = models.iter().find(|row| row["id"] == "voicevox-vvm-0").expect("the representative pack");
+    assert_eq!(voicevox["restrictions"], json!(["no_voice_conversion"]));
+    let voices = voicevox["voices"].as_array().unwrap();
+    assert_eq!(voices.iter().map(|v| v["credit"].as_str().unwrap()).collect::<Vec<_>>(), ["VOICEVOX:四国めたん", "VOICEVOX:ずんだもん", "VOICEVOX:春日部つむぎ", "VOICEVOX:雨晴はう"]);
+    assert_eq!(voices[3]["restrictions"], json!(["no_voice_conversion"]));
+    assert_eq!(voices[1]["styles"][0], json!({ "id": 3, "name": "ノーマル" }));
+    // A pack with characters whose terms restrict their use (Issue #1747): the row carries the kinds
+    // of its characters, and each voice its own.
+    let mixed = models.iter().find(|row| row["id"] == "voicevox-vvm-15").expect("the pack of 青山龍星 and もち子さん");
+    assert_eq!(mixed["restrictions"], json!(["company_use_needs_permission", "no_audio_works"]));
+    let kinds: Vec<(&str, &Value)> = mixed["voices"].as_array().unwrap().iter().map(|v| (v["name"].as_str().unwrap(), &v["restrictions"])).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("ずんだもん", &json!([])),
+            ("青山龍星", &json!(["company_use_needs_permission"])),
+            ("もち子さん", &json!(["company_use_needs_permission", "no_audio_works"])),
+            ("小夜/SAYO", &json!([])),
+        ]
+    );
+    assert_eq!(mixed["voices"][2]["credit"], "VOICEVOX:もち子(cv 明日葉よもぎ)");
     assert!(!root.exists(), "listing creates no folder");
+    ui.stop();
+}
+
+/// A VOICEVOX pack that holds a character whose terms restrict its use downloads only with each of
+/// its kinds acknowledged (Issue #1747). A refused start fetches and writes nothing.
+#[test]
+fn a_voice_pack_with_restricted_characters_asks_for_each_of_their_restrictions() {
+    let ui = Ui::start();
+    let acknowledging = |acknowledged: Value| json!({ "id": "voicevox-vvm-15", "consent": true, "catalog_version": CATALOG_VERSION, "acknowledged": acknowledged });
+    for (data, code) in [
+        (consent("voicevox-vvm-15"), "model_download_restriction_unacknowledged"),
+        (acknowledging(json!(["company_use_needs_permission"])), "model_download_restriction_unacknowledged"),
+        (acknowledging(json!(["no_audio_works"])), "model_download_restriction_unacknowledged"),
+        // A kind of another pack's characters is not this pack's.
+        (acknowledging(json!(["company_use_needs_permission", "no_audio_works", "personal_non_commercial"])), "download_request_invalid"),
+    ] {
+        assert_eq!(failure(&ui.request("/run/start_model_download", Some(data.clone()))), (400, code), "{data}");
+    }
+    assert_eq!(jobs(&ui), json!({}));
+    assert!(!root(&ui).exists(), "a refused start writes nothing");
+    ui.stop();
+}
+
+/// The kinds of model the catalog sends (#1579) are what the core does with each: a voice of text
+/// to speech has a synthesis server of its name, a model of one's own takes the files the
+/// registration checks, and a kind that holds no path is applied without one.
+#[test]
+fn the_catalog_sends_the_kinds_the_core_works_with() {
+    use astarot_ops::downloads::{catalog, user_models};
+    use astarot_speech_server::profiles::{Capability, PROFILES};
+    let ui = Ui::start();
+    let catalog_answer = ui.ok("/get/data/model_download_catalog", None);
+    let kinds = catalog_answer["kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), catalog::KINDS.len());
+    for (sent, kind) in kinds.iter().zip(&catalog::KINDS) {
+        assert_eq!(sent["id"], kind.id);
+        let synthesis = PROFILES.iter().any(|spec| spec.name == kind.id && spec.capability == Capability::Synthesis);
+        assert_eq!(sent["speech"], synthesis, "{}: a voice has a synthesis server of its name", kind.id);
+        if synthesis {
+            assert_eq!(catalog::speech_field(kind.id), Some((kind.id, "model")), "{}", kind.id);
+        }
+        let files: Vec<(&str, &str)> = sent["user_files"].as_array().unwrap().iter().map(|f| (f["role"].as_str().unwrap(), f["suffix"].as_str().unwrap())).collect();
+        assert_eq!(files, user_models::suffixes(kind.id), "{}", kind.id);
+        assert_eq!(sent["pathless"], kind.pathless);
+        assert_eq!(kind.pathless, catalog::speech_field(kind.id).is_none() && kind.id != "rvc", "{}: a kind with a path has a field for it", kind.id);
+    }
     ui.stop();
 }
 

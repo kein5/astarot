@@ -15,7 +15,7 @@ use serde::{Serialize, Serializer};
 use super::speechcpp;
 use crate::url::quote;
 
-pub const CATALOG_VERSION: &str = "2026-11-21.1";
+pub const CATALOG_VERSION: &str = "2026-12-03.2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {
@@ -65,8 +65,12 @@ impl Model {
     }
 
     /// What the user acknowledges for this entry apart from the general consent
-    /// ([`restrictions_for`] its target and license).
+    /// ([`restrictions_for`] its target and license; for a VOICEVOX voice model, the
+    /// restrictions of its characters).
     pub fn restrictions(&self) -> Vec<&'static str> {
+        if self.target == VOICEVOX_TARGET {
+            return voicevox::find_pack(&self.id).map(|pack| pack.restrictions()).unwrap_or_default();
+        }
         restrictions_for(&self.target, &self.license)
     }
 }
@@ -84,11 +88,21 @@ pub fn restrictions_for(target: &str, license: &str) -> Vec<&'static str> {
 /// before a download starts (`acknowledged` of `/run/start_model_download`), in the order they
 /// are listed. `non_commercial`: a Creative Commons NonCommercial license (CC-BY-NC-4.0 and its
 /// -SA and -ND variants). `gemma_terms`: the Gemma Terms of Use, whose Prohibited Use Policy
-/// binds whoever uses the model, not only who distributes it (ADR-015). A new kind is added
-/// here, in [`catalog.py`]'s `RESTRICTIONS` and in the UI's texts.
-///
-/// [`catalog.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/catalog.py
-pub const RESTRICTIONS: [&str; 2] = ["non_commercial", "gemma_terms"];
+/// binds whoever uses the model, not only who distributes it (ADR-015). Then the kinds of the
+/// VOICEVOX characters' terms ([`voicevox::RESTRICTIONS`], ADR-019): `no_voice_conversion`, a
+/// character whose terms forbid audio that VOICEVOX did not generate directly, whose speech the app
+/// keeps out of the voice conversion; and the uses `TERMS.txt` restricts (Issue #1747):
+/// `personal_non_commercial`, `company_use_needs_permission`, `commercial_use_needs_permission` and
+/// `no_audio_works`. A new kind is added here and in the UI's texts.
+pub const RESTRICTIONS: [&str; 7] = [
+    "non_commercial",
+    "gemma_terms",
+    voicevox::NO_VOICE_CONVERSION,
+    voicevox::PERSONAL_NON_COMMERCIAL,
+    voicevox::COMPANY_USE_NEEDS_PERMISSION,
+    voicevox::COMMERCIAL_USE_NEEDS_PERMISSION,
+    voicevox::NO_AUDIO_WORKS,
+];
 
 /// The words of one part of a license string, in upper case.
 fn license_words(part: &str) -> Vec<String> {
@@ -106,7 +120,9 @@ pub fn license_restrictions(license: &str) -> Vec<&'static str> {
     let gemma = parts.iter().any(|words| words.concat().contains("GEMMATERMS") || words.as_slice() == ["GEMMA"]);
     RESTRICTIONS.into_iter().filter(|kind| match *kind {
         "non_commercial" => non_commercial,
-        _ => gemma,
+        "gemma_terms" => gemma,
+        // A character's terms, never a license string's (`Model::restrictions`).
+        _ => false,
     }).collect()
 }
 
@@ -120,12 +136,15 @@ pub fn license_restrictions(license: &str) -> Vec<&'static str> {
 // `model_downloads.notice_translation`) unless the entry names one of [`TRANSLATION_NOTICES`],
 // and nothing goes into the settings when it is applied: the local translation finds verified
 // downloads by catalog id, as chat reading does.
-pub use astarot_model_catalog::{DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, TARGETS, TRANSLATION_TARGET};
+pub use astarot_model_catalog::{
+    kind, voicevox, Kind, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, KINDS, TARGETS, TRANSLATION_TARGET, VOICEVOX_TARGET,
+};
 
 /// The notices a translation entry may name (`model_downloads.notice_<notice>` in locales/):
-/// the general one, and one per model whose download review says more, such as the size and
-/// memory of an NLLB-200 model next to its non-commercial licence.
-pub const TRANSLATION_NOTICES: [&str; 3] = [TRANSLATION_TARGET, "translation_nllb_600m", "translation_nllb_1_3b"];
+/// the general one, and one per model whose download review says more, such as the memory of an
+/// NLLB-200 model next to its non-commercial licence, or of M2M100 1.2B, which is not the default.
+pub const TRANSLATION_NOTICES: [&str; 4] =
+    [TRANSLATION_TARGET, "translation_nllb_600m", "translation_nllb_1_3b", "translation_m2m100_1_2b"];
 /// The roles of a translation entry's files. `manifest` is required: it names the rest. `data`
 /// (the weights of a graph over 2 GB, `<graph>.onnx_data`) may come once per graph.
 pub const TRANSLATION_ROLES: [&str; 7] = ["manifest", "encoder", "decoder", "tokenizer", "vocabulary", "weights", "data"];
@@ -199,7 +218,7 @@ pub fn translation_models() -> Vec<Model> {
 
 /// Whether a catalog entry may name this target.
 pub fn known_target(target: &str) -> bool {
-    TARGETS.contains(&target) || target == TRANSLATION_TARGET
+    TARGETS.contains(&target) || target == TRANSLATION_TARGET || target == VOICEVOX_TARGET
 }
 
 /// Where an applied file goes: (speech server profile, settings field). RVC is separate.
@@ -278,11 +297,19 @@ pub fn catalog() -> Vec<Model> {
     models.extend(speechcpp::asr_models());
     models.extend(astarot_model_catalog::AFTER_RECOGNIZERS.iter().map(Model::from));
     models.extend(translation_models());
+    // The VOICEVOX voice models of in-app VOICEVOX (ADR-019), last.
+    models.extend(voicevox::VOICE_PACKS.iter().map(|pack| Model::from(&pack.model)));
     models
 }
 
-/// `https://huggingface.co/<repo>/resolve/<revision>/<path>`, the path quoted.
+/// `https://huggingface.co/<repo>/resolve/<revision>/<path>`, the path quoted. A VOICEVOX voice
+/// model comes from its GitHub release instead: `https://github.com/<repo>/releases/download/
+/// <tag>/<filename>`, which answers with a redirect to `release-assets.githubusercontent.com`.
 pub fn artifact_url(model: &Model, artifact: &Artifact) -> String {
+    if model.target == VOICEVOX_TARGET {
+        let release = voicevox::find_pack(&model.id).map_or("", |pack| pack.release);
+        return format!("https://github.com/{}/releases/download/{}/{}", model.repo, quote(release, ""), quote(&artifact.filename, ""));
+    }
     let (repo, revision, path) = match &artifact.remote {
         Some(r) => (r.repo.as_str(), r.revision.as_str(), r.path.as_str()),
         None => (model.repo.as_str(), model.revision.as_str(), artifact.filename.as_str()),
@@ -323,8 +350,13 @@ pub fn validate_catalog(catalog: &[Model]) -> Result<(), &'static str> {
             return Err("catalog_invalid");
         }
         ids.insert(model.id.clone());
+        // A VOICEVOX voice model is one of the reviewed packs: they hold its release and characters.
+        if model.target == VOICEVOX_TARGET && voicevox::find_pack(&model.id).is_none_or(|pack| Model::from(&pack.model) != *model || pack.release.is_empty()) {
+            return Err("catalog_invalid");
+        }
         let (suffixes, roles): (&[&str], &[&str]) = match model.target.as_str() {
             "ocr" => (&["onnx", "yml"], &["det", "rec", "dict", "detector"]),
+            VOICEVOX_TARGET => (&["vvm"], &["model"]),
             // Graphs over 2 GB keep their weights in `<graph>.onnx_data` (or `.data`).
             TRANSLATION_TARGET => (&["onnx", "json", "onnx_data", "data"], &TRANSLATION_ROLES),
             _ => (&["gguf", "pth", "index"], &["model", "index"]),
@@ -473,10 +505,15 @@ mod translation_tests {
             assert!(restrictions_for(target, "Gemma Terms of Use + MIT").is_empty(), "{target}");
         }
         // So none of the speech, voice and chat-reading models the catalog offers carries one,
-        // Irodori-TTS v4 Large included, though its license still names the Gemma terms.
-        let restricted: Vec<(String, Vec<&str>)> =
-            catalog().into_iter().filter(|m| m.target != TRANSLATION_TARGET && !m.restrictions().is_empty()).map(|m| (m.id.clone(), m.restrictions())).collect();
-        assert_eq!(restricted, []);
+        // Irodori-TTS v4 Large included, though its license still names the Gemma terms. The
+        // VOICEVOX voice models carry their characters' restrictions instead.
+        let restricted: Vec<(String, Vec<&str>)> = catalog()
+            .into_iter()
+            .filter(|m| m.target != TRANSLATION_TARGET && !m.restrictions().is_empty())
+            .map(|m| (m.id.clone(), m.restrictions()))
+            .collect();
+        let packs: Vec<(String, Vec<&str>)> = voicevox::VOICE_PACKS.iter().map(|pack| (pack.model.id.to_owned(), pack.restrictions())).collect();
+        assert_eq!(restricted, packs);
         let irodori = catalog().into_iter().find(|m| m.id == "irodori-v4-large-q8").unwrap();
         assert_eq!(license_restrictions(&irodori.license), ["gemma_terms"]);
         assert_eq!(irodori.restrictions(), Vec::<&str>::new());
@@ -572,3 +609,55 @@ mod validation_tests {
     }
 }
 
+/// The VOICEVOX voice models (ADR-019): GitHub releases, `.vvm` files, the reviewed packs only.
+#[cfg(test)]
+mod voicevox_tests {
+    use super::*;
+
+    fn pack() -> Model {
+        catalog().into_iter().find(|m| m.id == "voicevox-vvm-0").unwrap()
+    }
+
+    #[test]
+    fn the_voice_model_comes_from_its_github_release() {
+        let entry = pack();
+        assert_eq!(entry.target, VOICEVOX_TARGET);
+        assert_eq!(artifact_url(&entry, &entry.artifacts[0]), "https://github.com/VOICEVOX/voicevox_vvm/releases/download/0.17.1/0.vvm");
+        assert_eq!(validate_catalog(&catalog()), Ok(()));
+        assert!(!license_restrictions(&entry.license).contains(&voicevox::NO_VOICE_CONVERSION), "a character's terms, not a license string");
+    }
+
+    #[test]
+    fn only_a_reviewed_pack_may_name_the_target() {
+        let entry = pack();
+        // An entry the packs do not hold, or one that differs from its pack, is refused: the
+        // release and the characters come from the pack.
+        assert_eq!(validate_catalog(&[Model { id: "voicevox-vvm-99".into(), ..entry.clone() }]), Err("catalog_invalid"));
+        let mut changed = entry.clone();
+        changed.artifacts[0].size += 1;
+        assert_eq!(validate_catalog(&[changed]), Err("catalog_invalid"));
+        let mut other_file = entry.clone();
+        other_file.artifacts[0].filename = "0.onnx".into();
+        assert_eq!(validate_catalog(&[other_file]), Err("catalog_invalid"));
+        assert_eq!(validate_catalog(&[entry]), Ok(()));
+    }
+
+    // Every pack comes from the same release by its own file, and carries the restrictions of its
+    // characters, which the download asks for apart from the consent (Issue #1747).
+    #[test]
+    fn every_pack_comes_from_the_release_with_its_characters_restrictions() {
+        let entries: Vec<Model> = catalog().into_iter().filter(|m| m.target == VOICEVOX_TARGET).collect();
+        assert_eq!(entries.len(), voicevox::VOICE_PACKS.len());
+        for entry in &entries {
+            let file = &entry.artifacts[0].filename;
+            assert_eq!(artifact_url(entry, &entry.artifacts[0]), format!("https://github.com/VOICEVOX/voicevox_vvm/releases/download/0.17.1/{file}"));
+            assert!(entry.restrictions().iter().all(|kind| RESTRICTIONS.contains(kind)), "{}", entry.id);
+        }
+        let mixed = entries.iter().find(|m| m.id == "voicevox-vvm-15").unwrap();
+        assert_eq!(mixed.restrictions(), [voicevox::COMPANY_USE_NEEDS_PERMISSION, voicevox::NO_AUDIO_WORKS]);
+        assert!(license_restrictions(&mixed.license).is_empty(), "the characters' terms, not the license string");
+        for kind in voicevox::RESTRICTIONS {
+            assert!(RESTRICTIONS.contains(&kind), "{kind}");
+        }
+    }
+}

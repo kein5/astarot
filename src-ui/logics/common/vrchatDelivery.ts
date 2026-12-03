@@ -5,7 +5,8 @@ import type { MessageLogRow } from "../transcription/realtimeCaptionState";
 // (#1515). Whether VRChat was found is noted on the row once, when it is first seen sent, from the
 // presence the main window knows then (useVrchatPresence); a later answer does not change it, so a
 // message sent before VRChat started still says so after it starts, and one sent while VRChat
-// was there still says "Sent" after it is closed.
+// was there still says "Sent" after it is closed. While the check is turned off (#1662), a row is
+// noted "check_off" and says "Sent": the app claims nothing about VRChat then.
 
 // The field the row keeps the presence in: the readout's state when the row was first seen sent.
 export const VRCHAT_PRESENCE_FIELD = "vrchat_presence";

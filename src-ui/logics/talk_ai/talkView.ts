@@ -14,6 +14,7 @@ export const KEY = "/set/data/talk_ai_auth_key";
 // Gemini Live's key, kept apart from OpenAI's (#1504).
 export const GEMINI_KEY = "/set/data/talk_ai_gemini_auth_key";
 export const STATUS = "/get/data/talk_ai_status";
+export const CATALOG = "/get/data/talk_ai_catalog";
 // Whether the user's own server answers at its address, asked from its card (#1524).
 export const CHECK = "/run/check_talk_ai_local_server";
 
@@ -39,6 +40,9 @@ export interface TalkView {
     status: TalkStatus;
     // The last refusal or failure, with the request it answered (an endpoint), for the page.
     error: { code: string; endpoint: string } | null;
+    // Why the catalog could not be read, until it is read: kept apart from `error`, which a refusal
+    // of another read made with it when the page opens would replace while the list stays empty.
+    catalogError: string | null;
     pending: TalkRequest | null;
     // Whom the conversation this window starts is with, until the core's status names it
     // (partnerName): the entry chosen when this window started it.
@@ -55,7 +59,7 @@ export interface TalkView {
 }
 
 export const INITIAL_VIEW: TalkView = Object.freeze({
-    catalog: null, key: null, geminiKey: null, sources: [], status: IDLE_STATUS, error: null, pending: null, partner: null,
+    catalog: null, key: null, geminiKey: null, sources: [], status: IDLE_STATUS, error: null, catalogError: null, pending: null, partner: null,
     audio: null, screen: null, output: "headphones", source: "window", check: null,
 });
 
@@ -94,6 +98,7 @@ export const refused = (view: TalkView, code: string, endpoint: string): TalkVie
     ...view,
     pending: null,
     error: { code, endpoint },
+    catalogError: endpoint === CATALOG ? code : view.catalogError,
     audio: endpoint === START || endpoint === AUDIO ? null : view.audio,
     partner: endpoint === START && !isActive(view.status) ? null : view.partner,
     screen: endpoint === SCREEN ? null : view.screen,

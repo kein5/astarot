@@ -9,6 +9,8 @@ import { ctranslate2_weight_type_status, retired_weight_names } from "../ui_conf
 export type CatalogOrigin = "builtin" | "user";
 export type EntryStatus = "ok" | "missing" | "unsupported";
 
+// An entry's runtime and protocol stay strings: an entry saved by an earlier version may name one
+// this version does not run, which the core marks "unsupported".
 export type EngineItem = {
     id: string;
     origin: CatalogOrigin;
@@ -49,8 +51,9 @@ export type ApiItem = {
 export type TranslationCatalog = {
     engine: EngineItem[];
     api: ApiItem[];
-    runtimes: string[];
-    protocols: string[];
+    // The names of the core's lists this PC offers (TRANSLATION_RUNTIMES, TRANSLATION_PROTOCOLS).
+    runtimes: TranslationRuntime[];
+    protocols: TranslationProtocol[];
     // The translation-models folder of earlier versions holds a folder: the translation page
     // points to the add form. Only whether; never which.
     retired_folder_used?: boolean;
@@ -69,8 +72,17 @@ export const LLAMACPP = "llamacpp";
 // The devices the form offers; the backend also takes a Vulkan device by name (`Vulkan1`).
 export const LLAMA_DEVICES = ["auto", "cpu"] as const;
 
-export type EngineForm = { name: string; folder: string; runtime: string; languages: string; device?: string };
-export type ApiForm = { name: string; url: string; model: string; auth_key: string; protocol: string };
+// The names the core knows (RUNTIMES and PROTOCOLS in native/ops/src/downloads/translation_catalog.rs):
+// the runtimes an engine entry runs on and the protocols an API entry speaks.
+export const TRANSLATION_RUNTIMES = ["onnx", LLAMACPP] as const;
+export type TranslationRuntime = (typeof TRANSLATION_RUNTIMES)[number];
+export const TRANSLATION_PROTOCOLS = ["openai_compatible"] as const;
+export type TranslationProtocol = (typeof TRANSLATION_PROTOCOLS)[number];
+
+// runtime and protocol are one of the names the core lists (TranslationCatalog's runtimes and
+// protocols), which the form starts with and offers.
+export type EngineForm = { name: string; folder: string; runtime: TranslationRuntime; languages: string; device?: string };
+export type ApiForm = { name: string; url: string; model: string; auth_key: string; protocol: TranslationProtocol };
 type Checked<T> = { request: T } | { problem: string };
 
 const checkName = (name: string): string | { problem: string } => {
@@ -86,7 +98,7 @@ export const languageCodes = (text: string): string[] | null => {
     return codes.every(code => LANGUAGE_CODE.test(code)) ? codes : null;
 };
 
-type EngineRequest = { group: "engine"; name: string; runtime: string; folder?: string; file?: string; languages: string[]; device?: string };
+type EngineRequest = { group: "engine"; name: string; runtime: TranslationRuntime; folder?: string; file?: string; languages: string[]; device?: string };
 
 // The request for /run/register_translation_catalog_entry of an engine entry. A `llamacpp`
 // entry names a .gguf file in `file` (not `folder`) and its device. The form keeps either path
@@ -94,7 +106,7 @@ type EngineRequest = { group: "engine"; name: string; runtime: string; folder?: 
 export function engineRequest(form: EngineForm): Checked<EngineRequest> {
     const name = checkName(form.name);
     if (typeof name !== "string") return name;
-    const runtime = form.runtime || "onnx";
+    const runtime = form.runtime;
     const llamacpp = runtime === LLAMACPP;
     const folder = cleanPath(form.folder);
     if (!folder) return { problem: llamacpp ? "file_missing" : "folder_missing" };
@@ -109,7 +121,7 @@ export function engineRequest(form: EngineForm): Checked<EngineRequest> {
 
 // The request for /run/register_translation_catalog_entry of an API entry. The key goes to
 // the backend once, which keeps it in the secret store; it is never shown again.
-export function apiRequest(form: ApiForm): Checked<{ group: "api"; name: string; protocol: string; url: string; model: string; auth_key: string }> {
+export function apiRequest(form: ApiForm): Checked<{ group: "api"; name: string; protocol: TranslationProtocol; url: string; model: string; auth_key: string }> {
     const name = checkName(form.name);
     if (typeof name !== "string") return name;
     const url = form.url.trim();
@@ -119,7 +131,7 @@ export function apiRequest(form: ApiForm): Checked<{ group: "api"; name: string;
     if ([...model].length > MODEL_LIMIT) return { problem: "model_long" };
     const auth_key = form.auth_key.trim();
     if (!auth_key) return { problem: "key_missing" };
-    return { request: { group: "api", name, protocol: form.protocol || "openai_compatible", url, model, auth_key } };
+    return { request: { group: "api", name, protocol: form.protocol, url, model, auth_key } };
 }
 
 // A user's local weight (`user:<id>`), as the settings name it.

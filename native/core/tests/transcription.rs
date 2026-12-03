@@ -180,6 +180,31 @@ fn a_recognised_utterance_reaches_the_ui_the_chatbox_and_the_log_but_not_the_dia
 }
 
 #[test]
+fn a_recognised_utterance_waits_for_the_message_box_while_lines_are_checked_before_they_are_sent() {
+    // #1622: the recorder's line goes to the UI as a row that says it waits in the message box,
+    // untranslated, and nowhere else. The speaker is not held.
+    let run = start(cloud_and(json!({ "MIC_CONFIRM_BEFORE_SEND": true, "LOGGER_FEATURE": true })));
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[quiet(200), speech(900), quiet(1200)]);
+    let message = run.heard(mark, "/run/transcription_send_mic_message")["result"].clone();
+    assert_eq!(message, json!({
+        "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "delivery_reason": "held",
+    }));
+    assert_eq!(run.chatbox_text(Duration::from_millis(500)), None, "a held line reached the chatbox");
+    assert!(run.ui.on(mark, "/run/io_trace").is_empty(), "a held line went on through the outputs");
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Speaker, &[quiet(200), speech(900), quiet(1200)]);
+    let received = run.heard(mark, "/run/transcription_receive_speaker_message")["result"].clone();
+    assert_eq!(received["original"]["message"], "こんにちは");
+    assert!(received.get("delivery_reason").is_none(), "{received}");
+    run.ui.stop();
+}
+
+#[test]
 fn an_utterance_the_engine_did_not_understand_is_written_at_once_without_text() {
     // `test_no_match_and_provider_failure_remain_visible` (decision 15): a call that heard
     // nothing is not left to the summary.
@@ -298,6 +323,28 @@ fn the_volume_meter_reports_levels_and_needs_a_device() {
     let mark = run.ui.send("/set/enable/check_mic_threshold", None);
     assert_eq!(run.ui.wait_endpoint(mark, "/set/enable/check_mic_threshold")["result"], false);
     assert_eq!(error_code(&run.heard(mark, "/run/error_device")), "DEVICE_NO_MIC");
+    run.ui.stop();
+}
+
+#[test]
+fn mic_input_reports_how_loud_the_recorder_hears_the_microphone() {
+    // #1622: Mic input's meter on the recorder, as realtime captions report theirs (#1516): the
+    // loudest audio of the last half second, on the volume meter's scale, while it recognises.
+    let run = start(cloud());
+    let levels = || run.ui.ok("/get/data/recorder_level", None);
+    assert_eq!(levels(), json!({ "mic": null, "speaker": null }));
+    // The volume meter alone recognises nothing: no level here, the meter has its own.
+    assert_eq!(run.ui.ok("/set/enable/check_mic_threshold", None), true);
+    assert_eq!(levels()["mic"], Value::Null);
+    assert_eq!(run.ui.ok("/set/disable/check_mic_threshold", None), false);
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    assert_eq!(levels()["mic"], 0, "nothing heard yet");
+    run.capture.hear(Source::Mic, &[speech(900), quiet(1200)]);
+    eventually("the speech's level", || levels()["mic"] == 3000);
+    eventually("quiet again", || levels()["mic"] == 0);
+    assert_eq!(levels()["speaker"], Value::Null);
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    assert_eq!(levels(), json!({ "mic": null, "speaker": null }));
     run.ui.stop();
 }
 

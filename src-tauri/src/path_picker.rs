@@ -347,7 +347,16 @@ pub async fn pick_file(window: tauri::WebviewWindow) -> Result<Option<String>, S
 
 #[cfg(test)]
 mod tests {
-    use super::{FileFilter, checked_filters, containing_directory, gtk_patterns, initial_directory, windows_spec};
+    use super::{FileFilter, Pick, checked_filters, containing_directory, gtk_patterns, initial_directory, windows_spec};
+
+    /// A picker that cannot open says which kind it was: the field then asks for a folder's or a
+    /// file's full path (pickPath.ts, docs/spec/external-interfaces.md).
+    #[test]
+    fn a_picker_that_cannot_open_says_whether_it_was_for_a_folder_or_a_file() {
+        assert_eq!(Pick::Folder.unavailable(), "folder_picker_unavailable");
+        assert_eq!(Pick::File(Vec::new()).unavailable(), "file_picker_unavailable");
+        assert_eq!(Pick::File(vec![filter("Models", &["gguf"])]).unavailable(), "file_picker_unavailable");
+    }
 
     #[test]
     fn initial_directory_accepts_only_existing_folders() {

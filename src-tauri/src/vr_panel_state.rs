@@ -188,6 +188,24 @@ mod tests {
         assert!(PANEL_EVENTS.iter().all(|event| event.starts_with("vr-panel-")));
     }
 
+    /// A thread that panicked while it held the state leaves it unusable: the panel and the main
+    /// window are told so, and forgetting the channel when the panel goes does not panic in turn.
+    #[test]
+    fn a_state_left_by_a_panic_answers_unavailable_and_clears_quietly() {
+        let state = Arc::new(VrPanelState::default());
+        let holder = Arc::clone(&state);
+        let panicked = std::thread::spawn(move || {
+            let _held = holder.channel.lock().unwrap();
+            panic!("a panic while the state is held");
+        })
+        .join();
+        assert!(panicked.is_err());
+        state.clear();
+        let (channel, _) = recording();
+        assert_eq!(state.subscribe(VR_PANEL, channel), Err("vr_panel_state_unavailable".to_string()));
+        assert_eq!(state.push(MAIN, serde_json::json!(1)), Err("vr_panel_state_unavailable".to_string()));
+    }
+
     #[test]
     fn a_channel_that_fails_is_dropped() {
         let state = VrPanelState::default();

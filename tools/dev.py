@@ -11,7 +11,7 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
 import shutil
@@ -27,20 +27,36 @@ GROUPS = {"quick": ("tooling", "node", "lint"),
           "all": ("tooling", "node", "ui", "voice", "lint", "rust", "integration", "workflows", "crates", "links", "hooks")}
 # The native crates with tests of their own, tested one by one (each with its own package selected,
 # so that Cargo turns on only the features it asks for).
-NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/speech-server", "native/ops", "native/audio-routing", "native/adapters", "native/translation",
+NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-runner", "native/speech-server",
+                 "native/ops", "native/audio-routing", "native/adapters", "native/translation",
                  "native/transcription", "native/openvr-client", "native/onnx-runtime", "native/vr-overlay", "native/voice-conversion",
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai", "native/error-codes", "native/model-catalog",
                  "native/llama-server", "native/voicevox")
 # The members of the root Cargo workspace (Cargo.toml, #1353), which share one Cargo.lock: the
-# Tauri app, the crates above and the integration tests' host (check --scope integration builds it).
+# Tauri app, the crates above, the integration tests' host (check --scope integration builds it)
+# and the stand-ins the crates' tests share (native/test-fakes: no tests of its own; the tests of
+# the crates above build it).
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
-CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge")
+CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge", "native/test-fakes")
 # The lock files osv-scanner reads, named so that it never wanders into node_modules or target/.
 # tools/translation_onnx/requirements.txt is left out: it pins a local torch build (+cpu) that
 # osv-scanner cannot resolve, and nothing from it ships.
 OSV_LOCKFILES = ("uv.lock", "package-lock.json", "site/package-lock.json", "site/motion/package-lock.json",
                  "Cargo.lock")
+# The files that decide what osv-scanner finds: the lock files and the manifests they are made from,
+# by name wherever they are (each Cargo.toml of the workspace, each package.json), and its list of
+# exceptions. With --base, a finding fails the check only when one of them changed since then; on
+# other changes it is a warning, because they did not bring it in (the decision of 2026-12-02).
+# Without --base, as on pushes and the daily run, a finding fails.
+DEPENDENCY_FILES = ("Cargo.toml", "Cargo.lock", "package.json", "package-lock.json", "pyproject.toml", "uv.lock")
+OSV_CONFIG = "osv-scanner.toml"
+# osv-scanner's exit code when it finds a known vulnerability; its other failures are errors (127).
+OSV_FOUND = 1
+# What a Git hook sets to point git at its repository. No child gets them, so that git, cog and
+# gitleaks read the checkout at root even when dev.py runs from another repository's hook.
+GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")
 SETUP_SCOPES = ("headless", "ui", "browser", "rust", "resources", "integration", "hooks")
 # The integration tests (ADR-017): the core's host for the screens in a browser, and the browsers.
 INTEGRATION_HOST = "native/browser-core-bridge"
@@ -59,9 +75,10 @@ LINT_PATHS = [
     "tests/voice", "tools/private_pipewire.py", "tools/build_voice_gate.py",
     "tools/check_voice_distribution.py", "tools/release_candidate.py", "tools/native_acceptance.py",
     "tools/prepare_release.py", "tools/release_automation.py", "tools/changelog.py", "tools/dev.py", "tools/build_linux.py",
-    "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/app_resources.py",
-    "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/spec_diagrams.py",
-    "tools/rvc_worker_bench.py", "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
+    "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/rust_coverage_ledger.py",
+    "tools/app_resources.py", "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/spec_diagrams.py",
+    "tools/rvc_worker_bench.py", "tools/pipeline_latency_real.py", "tools/update_channels.py", "tools/mutation_changed.py",
+    "tests/devtools",
 ]
 
 
@@ -73,6 +90,9 @@ class DevError(Exception):
 class Step:
     name: str
     argv: list[str]
+    # Exit codes that only warn: the step is reported with this message, and the plan goes on.
+    warn_on: tuple[int, ...] = ()
+    warning: str = ""
 
 
 def child_environment():
@@ -80,7 +100,7 @@ def child_environment():
     # variables under their ASTAROT names and the VRCT names of 0.5.x alike.
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("ASTAROT_", "VRCT_")) and key not in (
-               "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH", "PYTHONHOME")}
+               "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH", "PYTHONHOME", *GIT_LOCATION)}
     # ORT_DISABLE_TELEMETRY: the onnxruntime wheel (1.32) otherwise writes a device id under
     # ~/.cache/Microsoft and sends usage events when a test creates a session (#574).
     env.update(HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1", ORT_DISABLE_TELEMETRY="1",
@@ -115,6 +135,13 @@ def execute(steps, root, *, dry_run):
             result = subprocess.run(argv, cwd=root, env=child_environment(), check=False)
         except OSError as exc:
             raise DevError(f"Cannot run {argv[0]}: {exc}") from exc
+        if result.returncode in step.warn_on:
+            print(f"WARNING: {step.name} (child exit {result.returncode}). {step.warning}", flush=True)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # A workflow command: GitHub shows the warning on the run and on the pull request.
+                message = step.warning.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::warning::{message}", flush=True)
+            continue
         if result.returncode:
             print(f"FAILED: {step.name} (child exit {result.returncode}).", flush=True)
             return 1
@@ -205,6 +232,8 @@ def checks_plan(args, root):
                     "tools/i18n_gate/check.mjs"]))
                 # The rules of docs/writing/ that a pattern can check, in every document git
                 # tracks; the findings already there are in tools/writing_gate/baseline.json.
+                # Only an error stops here (the form of an exemption, the release notes' line
+                # breaks); the other rules print warnings and pass (decision of 2026-12-02).
                 steps.append(Step("writing gate", ["node", "--disable-warning=ExperimentalWarning",
                     "tools/writing_gate/check.mjs"]))
             if scope == "ui":
@@ -263,7 +292,7 @@ def checks_plan(args, root):
                 if os.environ.get("GITHUB_ACTIONS") == "true" else []), "."]))
         elif scope == "crates":
             # Licenses, banned crates and sources, as deny.toml allows them (the license ledger,
-            # docs/voice-stack/licensing.md), for every member of the workspace at once: a license,
+            # docs/internals/licensing.md), for every member of the workspace at once: a license,
             # exception or source that no member uses fails too. Known vulnerabilities are
             # osv-scanner's.
             steps.append(Step("cargo-deny", ["cargo-deny", "--frozen", "--manifest-path", "Cargo.toml",
@@ -281,8 +310,23 @@ def checks_plan(args, root):
             # Known vulnerabilities (osv.dev) of every lock file: this asks osv.dev over the network.
             # Exceptions go in osv-scanner.toml with a reason and a day to look again (#835).
             lockfiles = [name for name in OSV_LOCKFILES if args.dry_run or (root / name).is_file()]
-            steps.append(Step("osv-scanner", ["osv-scanner", "scan", "source", "--config", "osv-scanner.toml",
-                *(flag for name in lockfiles for flag in ("--lockfile", name))]))
+            argv = ["osv-scanner", "scan", "source", "--config", OSV_CONFIG,
+                    *(flag for name in lockfiles for flag in ("--lockfile", name))]
+            if args.base is None:
+                steps.append(Step("osv-scanner", argv))
+            elif args.dry_run:
+                steps.append(Step(f"osv-scanner, failing only if a dependency file changed since {args.base}", argv))
+            elif changed := dependency_changes(args, root):
+                # The paths come from the commits: a control character in one (a line break) would
+                # start a line of its own in CI's log, where GitHub reads workflow commands.
+                shown = ", ".join(re.sub(r"[\x00-\x1f\x7f]", lambda c: f"\\x{ord(c[0]):02x}", path) for path in changed)
+                steps.append(Step(f"osv-scanner, dependency files changed: {shown}", argv))
+            else:
+                steps.append(Step("osv-scanner, no dependency file changed", argv, warn_on=(OSV_FOUND,),
+                    warning="osv-scanner found known vulnerabilities (the table above). They only warn here, "
+                            "because no lock file, dependency manifest or osv-scanner.toml changed since the "
+                            "base. Pushes to develop and the daily run fail on them until a pull request fixes "
+                            "them (the ci-triage skill)."))
         elif scope == "secrets":
             # Keys and tokens in the commits after --base, as gitleaks finds them with
             # .gitleaks.toml and .gitleaksignore. --redact keeps a found value out of the output.
@@ -291,6 +335,19 @@ def checks_plan(args, root):
         elif scope == "commits":
             steps.append(Step("new commits", ["cog", "check", f"{commit_base(args, root, 'commits')}..HEAD"]))
     return steps
+
+
+def dependency_changes(args, root):
+    """The dependency files (DEPENDENCY_FILES, by name) and osv-scanner.toml that differ from the
+    merge base of --base: in the commits after it, not yet committed, or new and not yet added
+    (files .gitignore leaves out, such as node_modules/, are not)."""
+    base = commit_base(args, root, "vulns")
+    changed = probe(["git", "diff", "--name-only", "--no-renames", "-z", base, "--"], root)
+    untracked = probe(["git", "ls-files", "--others", "--exclude-standard", "-z"], root)
+    if changed.returncode or untracked.returncode:
+        raise DevError("Cannot list the files changed since --base.")
+    return sorted({path for path in (changed.stdout + "\0" + untracked.stdout).split("\0")
+                   if path and (PurePosixPath(path).name in DEPENDENCY_FILES or path == OSV_CONFIG)})
 
 
 def commit_base(args, root, scope):
@@ -416,6 +473,8 @@ def doctor(args, root, *, preflight=False):
         needed_tools.add("hk")
     if "vulns" in selected:
         needed_tools.add("osv-scanner")
+        if getattr(args, "base", None):
+            needed_tools.add("git")
     if "secrets" in selected:
         needed_tools.update(("gitleaks", "git"))
     pinned = pinned_versions(root)
@@ -536,13 +595,16 @@ def setup(args, root):
                 (target / OWNER_FILE).write_text(OWNER, encoding="utf8")
     # The export is a complete transitive set. Owned environments are synced
     # to it exactly; an explicit existing environment only gains packages.
+    # --no-build takes wheels only, as CI does: building a source distribution
+    # would run the package's own scripts. A Python or system that the lock's
+    # wheels do not cover stops here instead of building one.
     method = "install" if args.python else "sync"
     return execute([
         Step("verify Python lock", [sys.executable, str(root / "tools/check_python_lock.py"), str(root / "uv.lock")]),
         Step("locked requirements", [*uv, "export", "--quiet", "--frozen", "--no-header",
             "--no-annotate", "--format", "requirements-txt", "--no-emit-project", *groups,
             "--output-file", requirement]),
-        Step("Python dependencies", [*uv, "pip", method, "--python", python,
+        Step("Python dependencies", [*uv, "pip", method, "--no-build", "--python", python,
             *([] if method == "sync" else ["-r"]), requirement]),
     ], root, dry_run=args.dry_run)
 
@@ -559,7 +621,9 @@ def parser():
         if command == "doctor":
             sub.add_argument("--json", action="store_true", help="Machine-readable diagnostics; missing prerequisites exit 2")
         else:
-            sub.add_argument("--base", help="Local Git ref for the commits and secrets scopes; uses its merge base with HEAD")
+            sub.add_argument("--base", help="Local Git ref for the commits, secrets and vulns scopes; uses its merge base "
+                             "with HEAD. With vulns, a finding fails only if a lock file, a dependency manifest or "
+                             "osv-scanner.toml changed since then, and warns otherwise")
             sub.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
     sub = commands.add_parser("setup", help="Explicitly install development dependencies (no system installs)")
     sub.add_argument("--scope", choices=SETUP_SCOPES, default="headless")

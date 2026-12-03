@@ -111,7 +111,7 @@ class WriteTest(unittest.TestCase):
             rl.write(output, crates, "x86_64-unknown-linux-gnu")
             self.assertEqual((output / "shared-1.0.0/LICENSE").read_text(), "shared LICENSE\n")
             self.assertFalse((output / "app-0.0.0").exists())
-            self.assertIn("| app | 0.0.0 | VRCT-VOX | astarot |", (output / "README.md").read_text(encoding="utf-8"))
+            self.assertIn("| app | 0.0.0 | ASTAROT | astarot |", (output / "README.md").read_text(encoding="utf-8"))
             self.assertEqual(rl.missing_files(output), [])
             (output / "shared-1.0.0/LICENSE").unlink()
             self.assertEqual(rl.missing_files(output), ["shared-1.0.0/LICENSE"])

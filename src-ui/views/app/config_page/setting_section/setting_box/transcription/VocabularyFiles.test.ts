@@ -56,6 +56,7 @@ test("a file is not read before the built-in terms are known", async () => {
     const s = await setup(undefined, null);
     assert.equal(s.button("realtime.vocabulary_import").disabled, true);
     assert.equal(s.button("realtime.vocabulary_export").disabled, false);
+    assert.equal(findIn(s.render(), node => node.type === "input").props.onChange, undefined, "the picker takes no file without them");
 });
 
 test("import opens the browser's file picker behind the button, which keyboard focus skips", async () => {
@@ -107,4 +108,26 @@ test("a failed write-out says so", async () => {
         assert.deepEqual(s.lines(), ["realtime.vocabulary_export_failed"]);
         assert.equal(find(s.render(), node => node.type === kitStandIns.Button && node.props.children === "realtime.vocabulary_export_open"), null);
     }
+});
+
+test("a write-out the core answers without naming the file says it failed", async () => {
+    // The result is the file's name in an object (/run/export_vocabulary); a bare name, none, or a
+    // name that is not text is not one.
+    for (const result of [null, "vocabulary-20261120-153000.txt", { file: 7 }, {}]) {
+        const s = await setup({ status: 200, result });
+        s.button("realtime.vocabulary_export").onClick();
+        await s.settle();
+        assert.deepEqual(s.lines(), ["realtime.vocabulary_export_failed"], JSON.stringify(result));
+        assert.equal(findIn(s.render(), node => node.props?.role === "status").props.className, "status problem");
+        assert.equal(find(s.render(), node => node.type === kitStandIns.Button && node.props.children === "realtime.vocabulary_export_open"), null);
+    }
+});
+
+test("a pick that hands no file reads nothing and says nothing", async () => {
+    const s = await setup();
+    const target = { files: [], value: "" };
+    findIn(s.render(), node => node.type === "input").props.onChange({ target });
+    await s.settle();
+    assert.deepEqual([s.given, s.lines()], [[], []]);
+    assert.equal(findIn(s.render(), node => node.props?.role === "status").props.className, "status");
 });

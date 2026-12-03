@@ -14,7 +14,19 @@ use astarot_net_transport::{Cancel, ClientConfig, Stream};
 use super::Error;
 use crate::url;
 
-pub const HOSTS: [&str; 6] = ["huggingface.co", "cdn-lfs.huggingface.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co", "cas-bridge.xethub.hf.co", "us.aws.cdn.hf.co"];
+/// Hugging Face, and GitHub's release downloads for the VOICEVOX voice models (ADR-019):
+/// `github.com` answers a release asset with a redirect to `release-assets.githubusercontent.com`,
+/// which serves the file.
+pub const HOSTS: [&str; 8] = [
+    "huggingface.co",
+    "cdn-lfs.huggingface.co",
+    "cdn-lfs-us-1.hf.co",
+    "cdn-lfs-eu-1.hf.co",
+    "cas-bridge.xethub.hf.co",
+    "us.aws.cdn.hf.co",
+    "github.com",
+    "release-assets.githubusercontent.com",
+];
 pub const USER_AGENT: &str = "ASTAROT-model-download/1";
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 /// As `PublicRedirect.max_redirections`.
