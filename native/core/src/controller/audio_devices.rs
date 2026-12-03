@@ -141,15 +141,17 @@ struct SourceState {
     generation: AtomicU64,
 }
 
-/// The crate's diagnostics, into the core's log (fixed messages and codes only). Why a failure
-/// happened goes there through the sink of `astarot-error-codes` instead ([`Core::new`], #1796).
-///
-/// [`Core::new`]: super::Core::new
+/// The crate's diagnostics, into the core's log (fixed messages and codes only).
 struct LogReporter(Arc<Log>);
 
 impl Reporter for LogReporter {
     fn log(&self, message: &str) {
         self.0.step(message, None);
+    }
+    /// Why a failure the device manager saw happened goes to this core's `error.log` (#1350), not
+    /// to whichever log the process-wide sink points at (#1796).
+    fn diagnostic(&self, code: &str, cause: &crate::errors::DiagnosticCause) {
+        self.0.diagnostic(code, cause);
     }
 }
 

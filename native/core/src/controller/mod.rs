@@ -241,12 +241,14 @@ pub struct Core {
 
 impl Core {
     pub fn new(config: Arc<Config>, log: Arc<Log>, output: Arc<dyn Output>, services: Services) -> Arc<Self> {
-        // The crates below the core write why a failure happened through the process-wide sink of
-        // `astarot-error-codes`; it writes to this log (#1350, #1796).
-        astarot_error_codes::set_cause_sink(Arc::clone(&log) as Arc<dyn astarot_error_codes::CauseSink>);
         let transcription = transcription::Transcription::new(&config);
         let speech = speech::SpeechServers::new((services.speech_server_launch)(config.environment()));
         let translation = translation::Translators::new(&services.translation, config.environment());
+        // The crates below the core write why a failure happened through the process-wide sink of
+        // `astarot-error-codes`; it writes to this log (#1350, #1796). It is pointed here, where
+        // the audio route's reporter was pointed before, after the host's own factories have run:
+        // a start that stops in one of them leaves the sink where it was.
+        astarot_error_codes::set_cause_sink(Arc::clone(&log) as Arc<dyn astarot_error_codes::CauseSink>);
         let audio = audio_devices::AudioDevices::new(Arc::clone(&config), Arc::clone(&output), Arc::clone(&log), Arc::clone(&services.audio));
         Arc::new(Self {
             config,
