@@ -247,8 +247,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         return path ? usedBy?.[path] ?? [] : [];
     };
     const status = (entry: ModelCatalogRow): DownloadStatus => {
-        if (!chosenElsewhere(entry.target)) return downloadStatus(entry, state.jobs[entry.id], state.downloaded, expected?.[entry.target]);
-        const shown = downloadStatus(entry, state.jobs[entry.id], state.downloaded, undefined);
+        if (!chosenElsewhere(entry.target)) return downloadStatus(entry, state.jobs[entry.id], state.downloaded, expected?.[entry.target], state.unreadable);
+        const shown = downloadStatus(entry, state.jobs[entry.id], state.downloaded, undefined, state.unreadable);
         return shown === "downloaded" && sourcesOf(entry).length ? "in_use" : shown;
     };
     // A download taken here is applied once it is ready (#1308 ★3, decided on 2026-11-28), as the
@@ -312,8 +312,9 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // One card: the chosen file of a model, its facts and its download. `version` is the catalog's.
     const card = (target: string, family: CatalogFamily<ModelCatalogRow>, version: string) => {
         const hint = advice[target];
+        // A file a server could not use is shown first, as the one in use is: it is the one to get again (#517).
         const current = family.rows.find(entry => entry.id === choices[family.key])
-            ?? firstVariant(family.rows, hint.recommended, entry => status(entry) === "in_use");
+            ?? firstVariant(family.rows, hint.recommended, entry => ["in_use", "unreadable"].includes(status(entry)));
         const job = state.jobs[current.id];
         const shownStatus = status(current);
         const downloaded = ["downloaded", "in_use"].includes(shownStatus);
@@ -405,6 +406,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         // Its card chooses it for an input while it is on the PC (or checked and not applied) and
         // an input does not use it yet: its "Use this model" opens the menu of the two inputs.
         const choosesInput = choosesAbove && !!inputs && !changed && (downloaded || shownStatus === "ready") && usedFor.length < 2;
+        // A server could not use its file (#517): its download, reviewed, gets it again in the same place.
+        const unreadableHint = shownStatus === "unreadable" && <p>{t("model_catalog.unreadable")}</p>;
         const useHint = downloaded && !prepared && !job && (!choosesAbove || shownStatus === "downloaded") &&
             <p>{t(!choosesAbove ? "model_catalog.use_hint" : inputs ? "model_catalog.choose_input" : "model_catalog.choose_above")}</p>;
         // The card's main action is pressed anywhere on it (#1254): a model on the PC is used (a
@@ -466,7 +469,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             description: current.profile?.summary && t(`model_downloads.summary.${current.profile.summary}`),
             warning: warning && <WarningNote warning={warning} />, guidance: factsGuidance,
             factsSummary: variantLabel(current) !== current.name ? t("model_catalog.layout.facts_of", { file: variantLabel(current) }) : undefined,
-            before: file, after: manualChoice, run, notes: <>{useHint}{auditionNote}{guidanceFold}</> });
+            before: file, after: manualChoice, run, notes: <>{unreadableHint}{useHint}{auditionNote}{guidanceFold}</> });
     };
 
     return <section ref={section} tabIndex={-1} className={styles.container} aria-label={t("model_downloads.title")}>

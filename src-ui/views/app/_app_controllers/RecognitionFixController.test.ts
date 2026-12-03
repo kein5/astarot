@@ -28,6 +28,8 @@ async function fixture(context: TestContext) {
         // The download state's models on the PC, none until the first state arrives; and whether the
         // speech servers' settings have arrived.
         downloaded: { "reazonspeech-v2-q8": { model: "/models/reazonspeech.gguf" } } as Record<string, { model: string }> | undefined,
+        // The models on the PC a server could not use (#517).
+        unreadable: [] as string[],
         speechRead: true,
     };
     // What the words were asked for with.
@@ -54,7 +56,7 @@ async function fixture(context: TestContext) {
         "../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({
             settings: state.speechRead ? { profiles: { asr: { model: state.saved, listening_model: state.listening } } } : null,
             send: (endpoint: string, value: unknown) => events.push([endpoint, value]) }) },
-        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog, state: { jobs: state.jobs, downloaded: state.downloaded }, error: state.error,
+        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog, state: { jobs: state.jobs, downloaded: state.downloaded, unreadable: state.unreadable }, error: state.error,
             send: (endpoint: string, value?: unknown) => events.push(value === undefined ? [endpoint] : [endpoint, value]) }) },
         "../../../logics/voice/modelCatalog": { familyLabel: (entry: { speech?: { label?: string } }) => entry.speech?.label },
         "../../../logics/setup/useFirstRunSetup": { useFirstRunSetup: () => ({ openSetup: () => events.push(["setup"]) }) },
@@ -249,7 +251,7 @@ test("the words exist in both languages with the same names to fill in", () => {
         const locale = readLocale(language);
         for (const key of ["title", "models_body", "get_models", "language_auto_body", "language_body", "language_label", "use_language",
             "detect_heading", "detect_body", "detect_body_listening", "open_setting", "close", "model_ready", "server_running",
-            "share_body", "use_shared", "mic_model", "turn_on_again", "bundle_body", "open_install_guide"]) {
+            "share_body", "use_shared", "mic_model", "turn_on_again", "bundle_body", "open_install_guide", "damaged_heading", "damaged_body", "model_back"]) {
             assert.equal(typeof localeAt(locale, `recognition_fix.${key}`), "string", `${language} ${key}`);
         }
         assert.match(String(localeAt(locale, "recognition_fix.title")), /\{\{name\}\}/);
@@ -271,6 +273,9 @@ test("a server that was busy is tried again from the dialog; one whose model fai
     assert.deepEqual(s.events, [["close"], ["receive", true]]);
     s.events.length = 0;
     tree = s.open(SEND, { reason: "speech_server_model_invalid" });
+    // A file the server could not use (#517): the download state is read, which may name it.
+    assert.deepEqual(s.events, [["/get/data/model_download_state"]]);
+    s.events.length = 0;
     assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", "primary"]]);
     s.click("open_setting");
     assert.deepEqual(s.events, [["close"], ["tab", "transcription"], ["config_page", true], ["reveal", { setting_id: "speechcpp_section" }]]);
@@ -431,4 +436,47 @@ test("the offer to share names Mic input's model, and waits for the speech serve
     assert.deepEqual(s.buttons(tree).map(([label]) => label), ["recognition_fix.close", "recognition_fix.open_setting", "recognition_fix.use_shared"]);
     s.state.speechRead = true;
     assert.equal(button(s.render())?.props.disabled, false);
+});
+
+// #517: a model file the server could not use, which the catalog downloaded and the core marked, is
+// offered to download again through the catalog's review; it goes back in the same place, so it is
+// done once its apply has gone through, and the switch is turned on.
+test("a damaged model the catalog downloaded is downloaded again, applied in place, and the switch turned on", async context => {
+    const s = await fixture(context);
+    const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
+        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
+    s.state.catalog = { models: [QWEN, REAZON] };
+    s.state.unreadable = ["reazonspeech-v2-q8"];
+    const tree = s.open(SEND, { reason: "speech_server_model_unreadable" });
+    assert.deepEqual(nodesIn(find(tree, node => node.type === kitStandIns.DialogHeader)).filter(node => node.type === "p").map(node => node.props.children),
+        ["realtime_toggle.speech_server_model_unreadable"]);
+    const section = find(tree, node => !!node.props?.["data-recognition-fix-damaged"]);
+    assert.ok(section);
+    const card = find(section, node => node.type === "model-downloads");
+    assert.deepEqual([card?.props.targets, card?.props.only, card?.props.expected],
+        [["asr"], ["reazonspeech-v2-q8"], { asr: { model: "/models/reazonspeech.gguf" } }]);
+    // Its review is the main action: the setting is not.
+    assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", undefined]]);
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "old", phase: "applied" } };
+    card?.props.onStart("reazonspeech-v2-q8");
+    s.events.length = 0;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["/run/apply_model_download", { id: "reazonspeech-v2-q8", job_id: "new", expected: { model: "/models/reazonspeech.gguf" } }]]);
+    // The path does not change: the apply's phase says it is back.
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+});
+
+test("a damaged model of one's own is not offered a download: its setting is the fix", async context => {
+    const s = await fixture(context);
+    s.state.unreadable = ["reazonspeech-v2-q8"];
+    s.state.saved = "/mine/model.gguf";
+    const tree = s.open(SEND, { reason: "speech_server_model_unreadable" });
+    assert.equal(find(tree, node => !!node.props?.["data-recognition-fix-damaged"]), null);
+    assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", "primary"]]);
 });
