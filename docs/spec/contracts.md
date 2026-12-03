@@ -26,6 +26,7 @@ Promises that must not change, and the tests that check them. New features and c
 | CT-13 | Hotkeys are not assigned by default. They are turned off while keys are being recorded: while the settings page is open in a browser, and while the settings window shows the Hotkeys page (#1236) | `docs/design/quick-chat-design.md` | `native/core/tests/config_reference.rs` (carrying over existing assignments), manual |
 | CT-14 | Data goes to a cloud service only when the user has registered a key and chosen that engine | `docs/spec/cross-cutting.md` | `src-ui/logics/configs/cloudTranscription.test.ts`, manual |
 | CT-15 | ASTAROT never starts SteamVR, and SteamVR starts ASTAROT with itself only after the user turned "Start with SteamVR" on, here or in SteamVR's own settings. Registering the install with SteamVR leaves the auto-launch flag as SteamVR has it (#1384) | [Issue #1384](https://github.com/kein5/astarot/issues/1384), [SteamVR's list of applications](external-interfaces.md#steamvrs-list-of-applications) | `native/core/tests/steamvr_auto_launch.rs`, the tests of `native/vr-overlay/src/registration.rs`; manual on a real SteamVR |
+| CT-16 | A proxy conversation (`talk_ai_proxy`, #1563) starts only from its section, after a consent to the destination and to the answers going into the virtual microphone at every start, and after the first-run notice before the first. Turning the experimental feature on starts nothing, and nothing starts a session at launch or from a hotkey | [IPC protocol](ipc-protocol.md#proxy-conversation), [ADR-018](../adr/adr-018-talk-ai-through-external-services.md), PR #1560 ★8 (a) | `the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start` in `native/core/tests/talk_ai_proxy.rs`, `src-ui/views/app/config_page/setting_section/setting_box/talk_ai/TalkAiProxyDialog.test.ts` |
 
 ## Stop and independent controls
 
@@ -36,6 +37,7 @@ Promises that must not change, and the tests that check them. New features and c
 | CT-22 | TTS and RVC have independent switches, and operating one does not stop the other | `AGENTS.md`, "Stop and independent controls" | `native/core/tests/voice.rs` |
 | CT-23 | Mute is not released until the resume has been confirmed. On the managed route and the Windows output device, mute stops TTS, the converted voice and their speaker monitor, and stays on after a restart. Audio waiting for the monitor is dropped, and old audio does not play after mute is released. Mute does not change the TTS and RVC switches or the conversion worker | `docs/adr/adr-005-managed-microphone-lifetime.md`, [Stop and mute](cross-cutting.md#停止とミュート) | `native/core/tests/voice.rs`, the unit tests in `voice_route/tests.rs` and `mute_state.rs` of `native/audio-routing`, `tests/voice_gate_private.rs`, `tests/direct_suppression_private.rs` (private PipeWire) |
 | CT-24 | Keep the behavior of Quick Chat, VR panels and hotkeys | `AGENTS.md`, `PRODUCT.md` | `tests/platform/test_native_quick_chat.py` (a GUI test run before a release in the `quick_chat` group of `tools/native_acceptance.py`), `src-ui/logics/common/vrPanelWire.test.ts`, manual |
+| CT-25 | A proxy conversation yields at once to the user's speech, typed text and "Stop the answer", and drops the answer under way. While the voice is muted, it decides and speaks nothing, and nothing it decided plays after unmute. Ending it, a change of its settings, turning the feature off and a failure end it for good, and the avatar link then sets `ASTAROT/Proxy` back to `false` once | PR #1560 ★5 (a) and ★10 (a), [Stop and mute](cross-cutting.md#停止とミュート) | `native/talk-ai/src/proxy/machine/tests.rs` (with proptest), `native/core/tests/talk_ai_proxy.rs` |
 
 ## Secrets and safety
 
@@ -45,6 +47,7 @@ Promises that must not change, and the tests that check them. New features and c
 | CT-31 | The VR panel cannot request API keys, tokens, model downloads, actions that open files, quitting or updating | `src-ui/logics/common/vrPanelWire.ts` | `src-ui/logics/common/vrPanelWire.test.ts` |
 | CT-32 | WebSocket refuses connections without a token and does not listen on all addresses | `native/adapters/src/websocket.rs` | `native/adapters/tests/websocket.rs`, `native/adapters/tests/tls.rs` |
 | CT-33 | OCR weights including upstream VRCT's chat bubble detection model, models without permission, and Mia2026's voice are not put in distributions | `AGENTS.md`, "Packages and licenses" | `tests/voice/test_ocr_distribution.py`, `tests/voice/test_distribution_artifacts.py` |
+| CT-34 | A proxy conversation does not answer what nobody said or its own answers: it drops a transcript whose words are 40% or more from the recognition's vocabulary hint, one with less than 350 ms of voice when the recognition tells how much, anything heard while it speaks and for 400 ms after, and a transcript that mostly repeats one of its last two answers. It answers a question about the user's personal information only with a fixed deferral, and speaks no link, email address, phone number or postal code. What it heard and answered is not written to disk or to logs | PR #1560 ★9 (a), [IPC protocol](ipc-protocol.md#proxy-conversation) | The unit tests in `trust.rs` and `safety.rs` of `native/talk-ai/src/proxy/`, `native/talk-ai/src/proxy/machine/tests.rs`, `native/core/tests/talk_ai_proxy.rs` |
 
 ## Screens and text
 
@@ -83,6 +86,7 @@ Promises that must not change, and the tests that check them. New features and c
 | CT-13 | ホットキーは既定で割り当てない。キーを記録している間は無効にする。ブラウザーで設定のページを開いている間と、設定のウィンドウがホットキーのページを出している間である（#1236） | `docs/design/quick-chat-design.md` | `native/core/tests/config_reference.rs`（既存の割り当ての引き継ぎ）、手動 |
 | CT-14 | クラウドへ送るのは、利用者がキーを登録してエンジンを選んだときだけ | `docs/spec/cross-cutting.md` | `src-ui/logics/configs/cloudTranscription.test.ts`、手動 |
 | CT-15 | ASTAROTはSteamVRを起動しない。SteamVRがASTAROTを一緒に起動するのは、利用者がここかSteamVR自身の設定で「SteamVRと一緒に起動する」をオンにしたあとだけ。SteamVRへの登録では、自動起動の印をSteamVRが持つ値のまま変えない（#1384） | [Issue #1384](https://github.com/kein5/astarot/issues/1384)、[SteamVRのアプリの一覧](external-interfaces.md#steamvrのアプリの一覧) | `native/core/tests/steamvr_auto_launch.rs`、`native/vr-overlay/src/registration.rs`の試験。実機のSteamVRで手動 |
+| CT-16 | 代理会話（`talk_ai_proxy`、#1563）は、その節から、始めるたびに送り先と答えを仮想マイクへ流すことへの同意を得てから、最初の1回はさらに初回の説明のあとでだけ始まる。実験的機能をオンにしても何も始まらず、起動時にもホットキーでも始まらない | [IPCプロトコル](ipc-protocol.md#代理会話)、[ADR-018](../adr/adr-018-talk-ai-through-external-services.md)、PR #1560 の ★8 (a) | `native/core/tests/talk_ai_proxy.rs`の`the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start`、`src-ui/views/app/config_page/setting_section/setting_box/talk_ai/TalkAiProxyDialog.test.ts` |
 
 ## 停止と独立した制御
 
@@ -93,6 +97,7 @@ Promises that must not change, and the tests that check them. New features and c
 | CT-22 | 読み上げ（TTS）とRVCは独立したスイッチで、片方の操作がもう片方を止めない | `AGENTS.md`「停止と独立した制御」 | `native/core/tests/voice.rs` |
 | CT-23 | ミュートは再開の確認が済むまで解除しない。管理対象の経路とWindowsの出力デバイスでは読み上げと変換音声、そのスピーカーモニターを止め、再起動後もミュートを保つ。モニターの待機音声は捨て、解除後に古い音声を鳴らさない。TTS・RVCのスイッチと変換ワーカーはミュートで変えない | `docs/adr/adr-005-managed-microphone-lifetime.md`、[停止とミュート](cross-cutting.md#停止とミュート) | `native/core/tests/voice.rs`、`native/audio-routing`の`voice_route/tests.rs`と`mute_state.rs`の単体の試験、`tests/voice_gate_private.rs`、`tests/direct_suppression_private.rs`（私用のPipeWire） |
 | CT-24 | Quick Chat、VRパネル、ホットキーの振る舞いを保つ | `AGENTS.md`、`PRODUCT.md` | `tests/platform/test_native_quick_chat.py`（リリース前に`tools/native_acceptance.py`の`quick_chat`のグループで流すGUIの試験）、`src-ui/logics/common/vrPanelWire.test.ts`、手動 |
+| CT-25 | 代理会話は、利用者の発話、入力した文、「答えを止める」ですぐに譲り、進行中の答えを捨てる。声のミュート中は判断も読み上げもせず、決めた答えをミュートの解除のあとに流さない。終了、設定の変更、機能のオフ、失敗では二度と再開せず、そのあとアバターとの連携が`ASTAROT/Proxy`を1回だけ`false`に戻す | PR #1560 の ★5 (a) と ★10 (a)、[停止とミュート](cross-cutting.md#停止とミュート) | `native/talk-ai/src/proxy/machine/tests.rs`（proptestを含む）、`native/core/tests/talk_ai_proxy.rs` |
 
 ## 秘密情報と安全
 
@@ -102,6 +107,7 @@ Promises that must not change, and the tests that check them. New features and c
 | CT-31 | VRパネルからは、APIキー、トークン、モデル取得、ファイルを開く操作、終了、更新を要求できない | `src-ui/logics/common/vrPanelWire.ts` | `src-ui/logics/common/vrPanelWire.test.ts` |
 | CT-32 | WebSocketはトークンのない接続を拒み、すべてのアドレスでは待ち受けない | `native/adapters/src/websocket.rs` | `native/adapters/tests/websocket.rs`、`native/adapters/tests/tls.rs` |
 | CT-33 | 上流VRCTのチャット吹き出し検出モデルを含むOCRの重み、許諾のないモデル、Mia2026の音声を配布物に入れない | `AGENTS.md`「配布物とライセンス」 | `tests/voice/test_ocr_distribution.py`、`tests/voice/test_distribution_artifacts.py` |
+| CT-34 | 代理会話は、誰も言っていないことや自分の答えには答えない。認識の語彙のヒントの言葉が4割以上を占める文字起こし、認識が声の長さを伝えるときは声が350 msに満たないもの、話している間とその後400 msに聞こえたもの、直近2件の答えのどれかをほとんど繰り返す文字起こしを捨てる。利用者の個人情報を尋ねる質問には決まった保留の文でしか答えず、リンク、メールアドレス、電話番号、郵便番号を話さない。聞いたことと答えたことは、ディスクにもログにも書かない | PR #1560 の ★9 (a)、[IPCプロトコル](ipc-protocol.md#代理会話) | `native/talk-ai/src/proxy/`の`trust.rs`と`safety.rs`の単体試験、`native/talk-ai/src/proxy/machine/tests.rs`、`native/core/tests/talk_ai_proxy.rs` |
 
 ## 画面と文言
 
