@@ -5,6 +5,7 @@
 //!
 //! [`realtime_delivery.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/realtime_delivery.py
 
+use super::code::Code;
 use super::events::Update;
 use super::session::Session;
 use crate::diagnostics::{Event, Stage};
@@ -66,7 +67,7 @@ struct Pending {
 struct Inner {
     session: Session,
     admit: Arc<dyn Fn(&Update) -> Admission + Send + Sync>,
-    on_error: Arc<dyn Fn(&str) + Send + Sync>,
+    on_error: Arc<dyn Fn(Code) + Send + Sync>,
     on_stopped: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     stop: AtomicBool,
     finals: Mutex<VecDeque<String>>,
@@ -101,7 +102,7 @@ impl Delivery {
     pub fn new(
         session: Session,
         admit: Arc<dyn Fn(&Update) -> Admission + Send + Sync>,
-        on_error: Arc<dyn Fn(&str) + Send + Sync>,
+        on_error: Arc<dyn Fn(Code) + Send + Sync>,
         on_stopped: Box<dyn FnOnce() + Send>,
     ) -> Delivery {
         Delivery {
@@ -121,17 +122,17 @@ impl Delivery {
         }
     }
 
-    pub fn start(&self) -> Result<(), &'static str> {
+    pub fn start(&self) -> Result<(), Code> {
         let reader = self.clone();
         std::thread::Builder::new()
             .name("realtime-captions".into())
             .spawn(move || reader.read())
-            .map_err(|_| "realtime_start_failed")?;
+            .map_err(|_| Code::RealtimeStartFailed)?;
         let translator = self.clone();
         std::thread::Builder::new()
             .name("realtime-finals".into())
             .spawn(move || translator.translate())
-            .map_err(|_| "realtime_start_failed")?;
+            .map_err(|_| Code::RealtimeStartFailed)?;
         Ok(())
     }
 
@@ -174,7 +175,7 @@ impl Delivery {
         None
     }
 
-    fn report(&self, code: &str, terminal: bool) {
+    fn report(&self, code: Code, terminal: bool) {
         if terminal {
             self.request_stop();
         }
@@ -345,7 +346,7 @@ impl Delivery {
                 if finals.len() >= FINALS {
                     drop(finals);
                     self.settle(&update, "failed", Some("queue_full"), None);
-                    self.report("realtime_final_queue_full", true);
+                    self.report(Code::RealtimeFinalQueueFull, true);
                     continue;
                 }
                 finals.push_back(update.item_id.clone());
@@ -439,7 +440,7 @@ impl Delivery {
             Err(()) => {
                 self.settle(update, "failed", Some("processing_failed"), None);
                 if current() {
-                    self.report("realtime_final_failed", false);
+                    self.report(Code::RealtimeFinalFailed, false);
                 }
             }
         }

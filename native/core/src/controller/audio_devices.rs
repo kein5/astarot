@@ -181,8 +181,8 @@ impl AudioDevices {
         // `VoiceRoute` read the saved intent; an unreadable file counts as muted.
         let store = MuteState::new(config.path().with_file_name("voice_mute_state.json"));
         let muted: MutedProbe = Arc::new(move || store.read().unwrap_or(true));
-        // The routes and the voice changer that have no reporter of their own tell the
-        // process-wide one why a failure was shown by another code; it writes to this log.
+        // The routes, the voice changer and realtime recognition, which have no reporter of their
+        // own, tell the process-wide one why a failure happened; it writes to this log (#1350).
         astarot_audio_routing::report::set_reporter(Arc::new(LogReporter(Arc::clone(&log))));
         Arc::new(Self {
             config,
