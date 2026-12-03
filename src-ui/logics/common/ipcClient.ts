@@ -187,9 +187,10 @@ export const ipcClient = createIpcClient({ requests: createInFlightRequests(), c
 export const { sendCommand, requestCommand, receiveReply, stopRequests } = ipcClient;
 
 // What a request whose caller reads its answer says of itself: AWAIT_ANSWER, or its error policy
-// (#1328). A setter that both sends and requests (a setting's, or a domain's send) requests when
-// it is given one, and only sends without.
-export type WriteOptions = Pick<RequestOptions, "errorPolicy">;
+// (#1328), and the form's shorter wait for the answer (`late`, a form's save, saveMachine.ts). A
+// setter that both sends and requests (a setting's, or a domain's send) requests when it is given
+// one, and only sends without; it passes what it is given on to the request whole.
+export type WriteOptions = Pick<RequestOptions, "errorPolicy" | "late">;
 
 // A request whose caller reads its answer, and whose refusal the receive routes say as a notice.
 export const AWAIT_ANSWER: WriteOptions = {};

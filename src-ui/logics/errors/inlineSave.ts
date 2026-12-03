@@ -15,11 +15,12 @@ const statusOf = (response: unknown): number | undefined => {
 const resultOf = (response: unknown): unknown => typeof response === "object" && response !== null && "result" in response ? response.result : undefined;
 
 // A form's save that says its own refusal under the form: `send` sends it with the options it is
-// given, and `say` gets the keys of the words to say (errorTextKeys, "setting"), or null once it is
-// saved. The answer comes back as it is.
-export const saveInline = async <R>(send: (write: WriteOptions) => Promise<R> | R, say: (keys: string[] | null) => void): Promise<R> => {
+// given (`given`, the form's, made inline), and `say` gets the keys of the words to say
+// (errorTextKeys, "setting"), or null once it is saved. The answer comes back as it is.
+export const saveInline = async <R>(send: (write: WriteOptions) => Promise<R> | R, say: (keys: string[] | null) => void,
+    given: WriteOptions = {}): Promise<R> => {
     try {
-        const response = await send(INLINE);
+        const response = await send({ ...given, ...INLINE });
         say(statusOf(response) === 200 ? null : errorTextKeys(errorCodeOf(resultOf(response)), "setting"));
         return response;
     } catch (error) {

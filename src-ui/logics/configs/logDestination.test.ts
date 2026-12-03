@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import i18next from "i18next";
 import { findIn, hooks, kitStandIns, loadModule, nodesIn } from "../test/hookHarness.ts";
+import { requestClock } from "../test/featureAnswers.ts";
+import type { WriteOptions } from "../common/ipcClient.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 import { createInitializationValidators } from "../common/initializationFields.ts";
 import {
@@ -90,11 +92,14 @@ async function mountDestinationRows(options: {
         applied.push(value);
         currentLogs = { state: "ok", data: value };
     };
-    const setPathLogs = async (value: unknown) => {
+    const setPathLogs = async (value: unknown, write?: WriteOptions) => {
         sent.push(value);
         if (options.setPathLogs) {
-            // A taken save's answer is what the setting holds now, as the receive route makes it.
-            const answer = await options.setPathLogs(value);
+            // The save's request keeps the clock the tracker would (requestClock): its wait runs out
+            // unless the test answers first. A taken save's answer is what the setting holds now, as
+            // the receive route makes it.
+            const clock = requestClock(write);
+            const answer = await options.setPathLogs(value).finally(clock.end);
             const taken = typeof answer === "object" && answer !== null && Reflect.get(answer, "status") === 200 ? Reflect.get(answer, "result") : null;
             if (taken && typeof taken === "object") currentLogs = { state: "ok", data: { path: String(Reflect.get(taken, "path")), error_code: null } };
             return answer;

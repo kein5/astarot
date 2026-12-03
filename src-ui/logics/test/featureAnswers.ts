@@ -1,5 +1,5 @@
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
-import type { IpcReply } from "../common/inFlightRequests.ts";
+import type { IpcReply, LateNotice } from "../common/inFlightRequests.ts";
 import type { RequestOptions } from "../common/ipcClient.ts";
 
 // The answers the tests of a feature give its requests, which wait for their answer and say their
@@ -57,4 +57,13 @@ export const trackedRequests = () => {
         requests.receive({ endpoint, status, result, request_id: request.requestId });
     };
     return { requestCommand, answer, stop: () => { requests.stop(); }, waiting: () => waiting.map(entry => entry.endpoint), sent, options, late };
+};
+
+// The clock of a stand-in request whose answer the test gives by hand (inFlightRequests.ts, #1327):
+// `late`, the shorter wait in the options it was sent with (a form's save), runs once its time has
+// passed, unless the request ended first (`end`, as the test answers it).
+export const requestClock = (options: { readonly late?: LateNotice } | undefined) => {
+    const late = options?.late;
+    const timer = late ? setTimeout(() => { late.run(); }, late.afterMs) : undefined;
+    return { end: () => { if (timer !== undefined) clearTimeout(timer); } };
 };

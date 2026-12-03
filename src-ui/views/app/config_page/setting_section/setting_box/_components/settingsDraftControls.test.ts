@@ -4,7 +4,8 @@ import type { TestContext } from "vitest";
 import type { ReactNode } from "react";
 import { hooks, loadModule, find, findIn, componentName, draw as drawElement, fieldOf, stubGlobals, eventTarget, unchecked, kitStandIns, refOf } from "../../../../../../logics/test/hookHarness.ts";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
-import type { Answer } from "../../../../../../logics/common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
+import { requestClock } from "../../../../../../logics/test/featureAnswers.ts";
 
 const draftPath = "../../../../../../logics/voice/useSettingsDraft.tsx";
 const importsPath = "../../../../../../../logics/voice/useSettingsDraft";
@@ -30,7 +31,12 @@ async function setup(context: TestContext, kind: "word" | "message") {
     const words = { state: "ok", data: ["old"] };
     const format = { state: "ok", data: structuredClone(defaults) };
     const saved: { state: string; data: unknown } = kind === "word" ? words : format;
-    const send = (value: unknown) => new Promise<Answer>(resolve => { saved.state = "pending"; requests.push({ value, resolve }); });
+    // Each save's request keeps the clock the tracker would (requestClock): its wait runs out unless
+    // the test answers first.
+    const send = (value: unknown, write?: WriteOptions) => {
+        const clock = requestClock(write);
+        return new Promise<Answer>(resolve => { saved.state = "pending"; requests.push({ value, resolve: answer => { clock.end(); resolve(answer); } }); });
+    };
     const Entry = () => null;
     const common = { [importsPath]: { useSettingsDraft }, "../_atoms/_entry/_Entry": { _Entry: Entry }, "../fold/Fold": { Fold: "fold" } };
     let draw: () => ReactNode;
