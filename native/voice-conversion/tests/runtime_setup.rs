@@ -206,7 +206,9 @@ fn one_setup_runs_at_a_time_and_a_cancel_stops_it_where_it_is() {
     assert_eq!(setup.start(&request(&runtime)).unwrap_err(), Code::VcRuntimeBusy);
     assert_eq!(setup.cancel("rvc", "another job").unwrap_err(), Code::StaleJob);
     assert_eq!(setup.cancel(ONNX_CUDA, &job_id).unwrap_err(), Code::StaleJob);
-    assert_eq!(setup.cancel("rvc", &job_id).unwrap()["jobs"]["rvc"]["phase"], "cancelling");
+    // The cancel cuts the held download, which may end the job before the answer is read.
+    let answer = setup.cancel("rvc", &job_id).unwrap();
+    assert!(["cancelling", "cancelled"].contains(&answer["jobs"]["rvc"]["phase"].as_str().unwrap()), "{answer}");
     assert_eq!(finished(&setup, "rvc")["phase"], "cancelled");
     assert!(!dir.path().join("rvc/lib").exists());
     // Over, a job stays as it ended, and a new setup may start.
