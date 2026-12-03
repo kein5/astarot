@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (572: get 254, set 146, delete 13, enable 51, disable 54, run 54)
+## Requests (575: get 255, set 146, delete 13, enable 52, disable 55, run 54)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -376,6 +376,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/talk_ai_catalog` | get | accepted | useTalkAiSession.updateCatalog |  |
 | `/get/data/talk_ai_provider` | get | accepted | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | get | accepted | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
+| `/get/data/talk_ai_local_vision` | get | accepted | useTalkAi.updateFromBackendTalkAiLocalVision |  |
 | `/set/data/talk_ai_provider` | set | accepted | useTalkAi.setSuccessTalkAiProvider |  |
 | `/get/data/talk_ai_gemini_model` | get | accepted | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
 | `/get/data/talk_ai_voice` | get | accepted | useTalkAi.updateFromBackendTalkAiVoice |  |
@@ -386,6 +387,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/talk_ai_gemini_auth_key` | get | accepted | useTalkAiSession.updateGeminiKey | masked in the log |
 | `/set/data/talk_ai_gemini_auth_key` | set | accepted | useTalkAiSession.answerGeminiKey | masked in the log |
 | `/set/data/talk_ai_local_url` | set | accepted | useTalkAi.setSuccessTalkAiLocalUrl |  |
+| `/set/enable/talk_ai_local_vision` | enable | accepted | useTalkAi.setSuccessTalkAiLocalVision |  |
+| `/set/disable/talk_ai_local_vision` | disable | accepted | useTalkAi.setSuccessTalkAiLocalVision |  |
 | `/get/data/talk_ai_auth_key` | get | accepted | useTalkAiSession.updateKey | masked in the log |
 | `/set/data/talk_ai_auth_key` | set | accepted | useTalkAiSession.answerKey | masked in the log |
 | `/get/data/talk_ai_status` | get | accepted | useTalkAiSession.updateStatus |  |
@@ -713,7 +716,7 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (62)
+## Routes only in the UI (63)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
@@ -771,6 +774,7 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/speaker_vad_filter`
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
+- `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
@@ -792,7 +796,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（572件: 取得 254、設定 146、削除 13、有効化 51、無効化 54、実行 54）
+## 要求（575件: 取得 255、設定 146、削除 13、有効化 52、無効化 55、実行 54）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1156,6 +1160,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_catalog` | 取得 | 可 | useTalkAiSession.updateCatalog |  |
 | `/get/data/talk_ai_provider` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
+| `/get/data/talk_ai_local_vision` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalVision |  |
 | `/set/data/talk_ai_provider` | 設定 | 可 | useTalkAi.setSuccessTalkAiProvider |  |
 | `/get/data/talk_ai_gemini_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiGeminiModel |  |
 | `/get/data/talk_ai_voice` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiVoice |  |
@@ -1166,6 +1171,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/talk_ai_gemini_auth_key` | 取得 | 可 | useTalkAiSession.updateGeminiKey | ログで伏せる |
 | `/set/data/talk_ai_gemini_auth_key` | 設定 | 可 | useTalkAiSession.answerGeminiKey | ログで伏せる |
 | `/set/data/talk_ai_local_url` | 設定 | 可 | useTalkAi.setSuccessTalkAiLocalUrl |  |
+| `/set/enable/talk_ai_local_vision` | 有効化 | 可 | useTalkAi.setSuccessTalkAiLocalVision |  |
+| `/set/disable/talk_ai_local_vision` | 無効化 | 可 | useTalkAi.setSuccessTalkAiLocalVision |  |
 | `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
 | `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |
 | `/get/data/talk_ai_status` | 取得 | 可 | useTalkAiSession.updateStatus |  |
@@ -1493,7 +1500,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（62件）
+## UIだけにあるルート（63件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -1551,6 +1558,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/speaker_vad_filter`
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
+- `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
 - `/set/data/vrc_mic_mute_sync`
