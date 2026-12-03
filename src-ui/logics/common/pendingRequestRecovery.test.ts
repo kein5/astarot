@@ -282,3 +282,42 @@ test("a recovery read that was sent waits for its answer", async () => {
     subject.recovery.beginSend("/set/data/osc_port");
     assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), false, "a newer write keeps its own state");
 });
+
+// #1327: a line to an endpoint whose control is held pending is a request in flight
+// (inFlightRequests.ts), whatever its caller reads.
+test("a control is held by its reads and writes, and by no other endpoint", () => {
+    const subject = setup(), runtime = setup(staticPendingControls.TranslationStatus);
+    for (const endpoint of ["/get/data/osc_port", "/set/data/osc_port"]) assert.equal(subject.recovery.holds(endpoint), true, endpoint);
+    for (const endpoint of ["/delete/data/osc_port", "/get/data/osc_ip", "/run/open_filepath_logs"]) assert.equal(subject.recovery.holds(endpoint), false, endpoint);
+    assert.equal(runtime.recovery.holds("/set/enable/translation"), true);
+    // A registration with only a stop holds nothing.
+    const stopOnly = createPendingRequestRecovery();
+    stopOnly.register({ stop: () => {} });
+    assert.equal(stopOnly.holds("/set/data/osc_port"), false);
+});
+
+// The write's wait ran out (inFlightRequests.ts): the core is asked for the value, whose answer
+// releases the control; nothing is put back on a guess.
+test("a write that got no answer in time has its control read again, and nothing is put back", async () => {
+    const subject = setup();
+    const version = subject.recovery.beginSend("/set/data/osc_port");
+    assert.equal(subject.recovery.unanswered("/set/data/osc_port", version, subject.send), true);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+    assert.equal(subject.value.state, "pending");
+    await Promise.resolve();
+    assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), true, "the read's answer is the control's");
+});
+
+test("a read, a control without a read, an older write and an unknown endpoint are not read again", () => {
+    const subject = setup(), runtime = setup(staticPendingControls.TranslationStatus);
+    const older = subject.recovery.beginSend("/set/data/osc_port");
+    const newer = subject.recovery.beginSend("/set/data/osc_port");
+    assert.equal(subject.recovery.unanswered("/set/data/osc_port", older, subject.send), false, "a newer write waits");
+    assert.equal(subject.recovery.unanswered("/get/data/osc_port", subject.recovery.beginSend("/get/data/osc_port"), subject.send), false, "a read");
+    assert.equal(subject.recovery.unanswered("/run/open_filepath_logs", undefined, subject.send), false, "no control");
+    const toggled = runtime.recovery.beginSend("/set/enable/translation");
+    assert.equal(runtime.recovery.unanswered("/set/enable/translation", toggled, runtime.send), false, "a main switch has no read");
+    assert.deepEqual([...subject.reads, ...runtime.reads], []);
+    assert.equal(subject.recovery.unanswered("/set/data/osc_port", newer, subject.send), true);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+});

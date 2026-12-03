@@ -1,6 +1,7 @@
 // The requests in flight: every line something in the UI waits on (ipcClient.ts, #1327). That is a
-// request whose caller reads its answer (requestCommand) and a language write. Each one names
-// itself on the wire with a request_id, which the core repeats in its answer (docs/spec/ipc-protocol.md), so an answer
+// request whose caller reads its answer (requestCommand), a language write, and a line that holds
+// a control pending (pendingRequestRecovery.ts). Each one names itself on the wire with a
+// request_id, which the core repeats in its answer (docs/spec/ipc-protocol.md), so an answer
 // settles exactly the request that asked: a read of the same setting, a later write or the other
 // window's write never settles it.
 //

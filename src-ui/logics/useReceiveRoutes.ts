@@ -304,7 +304,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // below still handle the line as any other. Its error policy says who says a refusal of any
         // status, a warning as well as an error: the notice, or the request's caller. The features'
         // requests say their own (errors/featureRefusal.ts). A line that answers no caller's request
-        // (a command, even a language write) has none, and its refusal is a notice
+        // (a command, even one a control waits on) has none, and its refusal is a notice
         // (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
         const noticed = sayerOf(errorPolicy) === "notice" && !(misshapen && errorPolicy === null);

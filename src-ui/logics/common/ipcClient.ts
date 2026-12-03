@@ -23,10 +23,11 @@ export type { ErrorPolicy, IpcReply } from "./inFlightRequests.ts";
 // (inFlightRequests.ts). The receive routes still handle the answer as any other line.
 //
 // Whichever way it is sent, a line something in the UI waits on is a request in flight, tracked
-// under its request_id until it ends (inFlightRequests.ts): the caller's request and a language
-// write (languageMutationCoordinator.ts). Its end is the one rule for what it holds: an answer goes
-// to the receive routes, a failed send puts the control back here, a wait that runs out is handled
-// here (unanswered below), and the session's stop ends them all (stopRequests).
+// under its request_id until it ends (inFlightRequests.ts): the caller's request, a language write
+// (languageMutationCoordinator.ts), and a line that holds a control pending
+// (pendingRequestRecovery.ts). Its end is the one rule for what it holds: an answer goes to the
+// receive routes, a failed send puts the control back here, a wait that runs out is handled here
+// (unanswered below), and the session's stop ends them all (stopRequests).
 
 // One line to the core: data is the value as base64 JSON.
 interface IpcLine {
@@ -125,10 +126,13 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
         return writeAttempted ? "unconfirmed" : "not_sent";
     };
 
-    // No answer came within the wait: a language write is said to be unconfirmed and keeps its
-    // ownership until its answer. Nothing is resent or put back on a guess.
-    const unanswered = (language: LanguageMutationWrite | undefined) => {
+    // No answer came within the wait (docs/spec/ipc-protocol.md, "Requests in flight"): a language
+    // write is said to be unconfirmed and keeps its ownership until its answer; a write that holds
+    // a control has the control read again, whose answer releases it. Nothing is resent or put
+    // back on a guess.
+    const unanswered = (endpoint: string, language: LanguageMutationWrite | undefined, pendingVersion: number | undefined) => {
         if (language) languageMutationUnanswered(language.requestId);
+        pendingRequestRecovery.unanswered(endpoint, pendingVersion, read => sendCommand(read));
     };
 
     // `track` begins the wait of a line something waits on (or gives null for a line nothing waits
@@ -139,18 +143,18 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
         const pendingVersion = pendingRequestRecovery.beginSend(endpoint);
         // The wait starts before the line goes, so an answer that comes before the write returns
         // still finds it.
-        const waiting = track(language, () => { unanswered(language); });
+        const waiting = track(language, () => { unanswered(endpoint, language, pendingVersion); });
         const transmitted = await transmit(endpoint, payload, origin, language, waiting?.requestId, pendingVersion);
         if (transmitted !== "sent") waiting?.end(transmitted);
         return { transmitted, waiting };
     };
     const requestIdOf = (language: LanguageMutationWrite | undefined) => language?.requestId ?? createRequestId();
 
-    // A command is tracked when a language write waits on it; no caller reads its answer (null), so
-    // the receive routes handle the answer as one that answers no caller.
+    // A command is tracked when a language write or a control held pending waits on it; no caller
+    // reads its answer (null), so the receive routes handle the answer as one that answers no caller.
     const sendCommand = async (endpoint: string, payload?: unknown, options: SendOptions = {}) => {
         const { transmitted } = await send(endpoint, payload, options, (language, unanswered) =>
-            language ? requests.begin(language.requestId, endpoint, undefined, null, unanswered) : null);
+            language || pendingRequestRecovery.holds(endpoint) ? requests.begin(requestIdOf(language), endpoint, undefined, null, unanswered) : null);
         return transmitted === "sent" || transmitted === "relayed";
     };
 
