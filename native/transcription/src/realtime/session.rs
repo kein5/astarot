@@ -911,9 +911,19 @@ impl Session {
         })();
         self.close_ingress("stopped");
         if !capture.stop() && !self.stopped() {
-            self.fail(Code::RealtimeCaptureStopFailed);
+            // The state says the capture did not stop; why the session was ending stays for the log.
+            self.fail_with(Code::RealtimeCaptureStopFailed, ending_cause(&result));
         }
         result
+    }
+}
+
+/// Why a session was ending when its capture did not stop: the failure's cause, or its code when
+/// it has none. `None` when the session was not failing.
+fn ending_cause(result: &Result<(), Failure>) -> Option<DiagnosticCause> {
+    match result {
+        Err(Failure::Failed(code, cause)) => Some(cause.unwrap_or(DiagnosticCause::new(ORIGIN, code.as_str()))),
+        Ok(()) | Err(Failure::Stopped) => None,
     }
 }
 
@@ -994,6 +1004,23 @@ mod tests {
         }
     }
 
+    // #1350: when the capture does not stop, the state says so, and the log keeps why the session
+    // was ending: the failure's cause, or its code when it has none.
+    #[test]
+    fn a_capture_that_does_not_stop_keeps_why_the_session_was_ending() {
+        let server_error = DiagnosticCause::new(ORIGIN, "server_error");
+        assert_eq!(
+            ending_cause(&Err(Failure::Failed(Code::RealtimeSessionFailed, Some(server_error)))),
+            Some(server_error)
+        );
+        assert_eq!(
+            ending_cause(&Err(Failure::Failed(Code::RealtimeUpdatesOverflow, None))),
+            Some(DiagnosticCause::new(ORIGIN, "realtime_updates_overflow"))
+        );
+        assert_eq!(ending_cause(&Err(Failure::Stopped)), None);
+        assert_eq!(ending_cause(&Ok(())), None);
+    }
+
     // #1350: a transport failure is told as `realtime_session_failed` or `realtime_asr_timeout`,
     // and how it failed is kept as the cause the diagnostic log gets, not dropped at the code.
     #[test]
@@ -1008,7 +1035,10 @@ mod tests {
         assert_eq!(decoded(Message::text(r#"{"type":1}"#)), failed(Code::RealtimeSessionFailed, "invalid_event"));
         assert_eq!(decoded(Message::Close(None)), failed(Code::RealtimeSessionFailed, "stream_failed"));
         assert_eq!(Failure::timeout("utterance_timeout"), failed(Code::RealtimeAsrTimeout, "utterance_timeout"));
-        assert_eq!(Session::decode(Message::text(r#"{"type":"session.created"}"#)).unwrap(), Some(json!({ "type": "session.created" })));
+        assert_eq!(
+            Session::decode(Message::text(r#"{"type":"session.created"}"#)).unwrap(),
+            Some(json!({ "type": "session.created" }))
+        );
     }
 
     // #1508: a quiet room goes to the server as silence; speech, and any block as loud as the
