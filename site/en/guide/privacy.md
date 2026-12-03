@@ -65,7 +65,7 @@ When you change the URL of an OpenAI-compatible endpoint or Custom Whisper, you 
 - API keys for translation and speech recognition, which are kept in the operating system's credential store instead of the settings file: Credential Manager on Windows, the Secret Service (GNOME Keyring, KWallet and others) on Linux. Up to 0.5.2 the keys were kept in `secrets.json` in the same folder as the settings file (on Windows, encrypted so that only the signed-in user can read them back); the first start after updating moves them to the credential store. A key that could not be moved stays in `secrets.json` and keeps working. On Linux, if no keyring is running or it is locked, a key you enter lasts only until the app closes.
 - Logs, recording what the app did. Remove personal data and conversation text before posting them in a report.
 - Conversation logs, saved as text files only when "Auto save message logs" under Settings → "Advanced" is on.
-- The audio of saved phrases: copies of the WAV files you chose and the voices you recorded, in the `saved_phrases` folder beside the settings file. "Remove" under Settings → "Saved phrases" deletes a phrase's audio file.
+- The audio of saved phrases: copies of the WAV files you chose and the voices you recorded, in the `saved_phrases` folder beside the settings file. "Remove" under Settings → "Saved phrases" deletes a phrase's audio file. If a file cannot be deleted then, ASTAROT deletes it the next time the audio of any phrase changes.
 
 For the locations, see [Install](./install) and [Troubleshooting](./troubleshooting).
 
