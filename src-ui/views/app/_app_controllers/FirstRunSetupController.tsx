@@ -154,7 +154,9 @@ export const FirstRunSetupController = () => {
     // null while the catalog is not known yet: nothing chosen, nothing skipped.
     const recognitionValue = recognitionChoice ?? (focus.recognition ? recommendedRecognition?.id ?? null : SKIP);
     const recognitionSkipped = recognitionValue === SKIP;
-    const [consent, setConsent] = useState(false);
+    // The consent is for the models the dialog showed when it was given, in the catalog version then:
+    // when the plan changes after it, it asks again (#517: the PC's probe can make a larger model fit).
+    const [consentFor, setConsentFor] = useState<string | null>(null);
     // The runs of the preparation, one after another (useSetupRuns.ts).
     const runs = useSetupRuns();
     const { run, setRun, translationRun, setTranslationRun, speechRun, setSpeechRun } = runs;
@@ -257,6 +259,10 @@ export const FirstRunSetupController = () => {
         ...(translationWork && translationOffered?.entry ? [translationOffered.entry] : []),
         ...(speechWork && speechOffered?.entry ? [speechOffered.entry] : []),
     ];
+    // What the consent is given for: the catalog's version and the models it downloads, in order.
+    const consentKey = [downloads.catalog?.catalog_version ?? "", ...startModels.map(entry => entry.id)].join("\n");
+    const consent = consentFor === consentKey;
+    const setConsent = (checked: boolean) => setConsentFor(checked ? consentKey : null);
     const startRestrictions: StartRestriction[] = [
         ...(translationWork && translationOffered ? restrictionsToAcknowledge("translation", translationOffered) : []),
         ...(speechWork && speechOffered ? restrictionsToAcknowledge("speech", speechOffered) : []),
@@ -280,7 +286,7 @@ export const FirstRunSetupController = () => {
             speech: speechWork && speechOffered ? { offer: speechOffered, acknowledged: acknowledged.speech } : null,
         });
         // A consent is for the models it was shown with: what is chosen later asks again.
-        setConsent(false);
+        setConsentFor(null);
         setAcknowledged({ translation: [], speech: [] });
     };
     const retry = runs.retry;
