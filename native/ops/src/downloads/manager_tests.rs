@@ -88,7 +88,7 @@ fn finish(m: &Downloads) -> Json {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
         let job = job(m);
-        if ["ready", "failed", "cancelled", "applied"].contains(&phase(&job)) {
+        if ["ready", "verified", "failed", "cancelled", "applied"].contains(&phase(&job)) {
             return job;
         }
         thread::sleep(Duration::from_millis(5));
@@ -495,6 +495,18 @@ fn a_file_speech_cpp_cannot_read_is_listed_until_its_files_are_verified_again() 
     check(&s.manager).unwrap();
     assert_eq!(phase(&finish(&s.manager)), "ready");
     assert!(unreadable(&s.manager).is_empty());
+
+    // So does a verification whose files match (#517): the files are those the catalog pins.
+    assert_eq!(s.manager.mark_unreadable(&path).as_deref(), Some("test-model"));
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    assert!(unreadable(&s.manager).is_empty());
+    // One that finds them changed leaves it listed, as a check does.
+    fs::write(&path, vec![b'x'; CONTENT.len()]).unwrap();
+    assert_eq!(s.manager.mark_unreadable(&path).as_deref(), Some("test-model"));
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "failed");
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
 }
 
 #[test]
@@ -560,7 +572,7 @@ fn restart_right_after_ready_waits_for_the_finishing_worker() {
     let s = setup();
     let release = Arc::new(Flag::default());
     let gate = release.clone();
-    s.manager.hooks().before_lease_close = Some(Box::new(move || {
+    s.manager.hooks().before_lease_close = Some(Arc::new(move || {
         gate.wait(Duration::from_secs(3));
     }));
     start(&s.manager).unwrap();
@@ -1038,6 +1050,192 @@ fn files_on_the_pc_are_checked_without_consent_and_never_downloaded() {
     fs::remove_file(&path).unwrap();
     assert_eq!(code(check(&s.manager).unwrap_err()), "model_not_downloaded");
     assert_eq!(s.opened.lock().unwrap().len(), 1);
+}
+
+// #517: the files of a model on the PC are verified when the user asks, for bytes that changed while
+// the size did not. A verification is a check with nothing to apply after it.
+fn verify(m: &Downloads) -> Result<Json, Error> {
+    m.verify(&json!({"id": "test-model", "catalog_version": m.catalog_version()}))
+}
+
+#[test]
+fn a_verification_says_whether_the_files_match_and_leaves_nothing_to_apply() {
+    let s = setup();
+    // Nothing on the PC: nothing to verify, and nothing starts.
+    assert_eq!(code(verify(&s.manager).unwrap_err()), "model_not_downloaded");
+    assert_eq!(s.manager.state().get("jobs"), Some(&Json::Object(Object::new())));
+    start(&s.manager).unwrap();
+    let path = model_path(&finish(&s.manager));
+    // The answer names the job the core accepted, and what it does.
+    let answer = verify(&s.manager).unwrap();
+    let accepted = answer.get("jobs").and_then(|jobs| jobs.get("test-model")).cloned().unwrap();
+    assert_eq!(text(&accepted, "action"), "verify");
+    let job = finish(&s.manager);
+    assert_eq!(text(&job, "job_id"), text(&accepted, "job_id"));
+    // The files match: verified, with every byte hashed and no paths to apply.
+    assert_eq!((phase(&job), job.get("error_code")), ("verified", Some(&Json::Null)));
+    assert_eq!(job.get("received_bytes"), Some(&Json::from(CONTENT.len() as u64)));
+    assert_eq!(job.get("paths"), Some(&Json::Object(Object::new())));
+    assert_eq!(s.opened.lock().unwrap().len(), 1, "a verification downloads nothing");
+    // Nothing waits to be applied, and the files stay listed as on the PC.
+    let refused = s.manager.apply("test-model", text(&job, "job_id"), |_, _| panic!("nothing is applied"));
+    assert_eq!(code(refused.unwrap_err()), "download_not_ready");
+    assert!(s.manager.downloaded().get("test-model").is_some());
+    // Of its size, other bytes: the verification fails and says so after hashing every byte, the
+    // file is left as it is, and nothing is downloaded.
+    let changed = vec![b'x'; CONTENT.len()];
+    fs::write(&path, &changed).unwrap();
+    verify(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "model_files_changed"));
+    assert_eq!(job.get("received_bytes"), Some(&Json::from(CONTENT.len() as u64)), "the bytes hashed are counted");
+    assert_eq!(fs::read(&path).unwrap(), changed);
+    assert_eq!(s.opened.lock().unwrap().len(), 1);
+    assert!(partials(&s.root).is_empty());
+    // Getting them again is the download the user agrees to, which replaces them.
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert_eq!(fs::read(&path).unwrap(), CONTENT);
+    // Of another size, or gone: not on the PC as the catalog has it, so the verification is refused.
+    fs::write(&path, b"bad").unwrap();
+    assert_eq!(code(verify(&s.manager).unwrap_err()), "model_not_downloaded");
+    // It takes what a check takes, and nothing else.
+    fs::write(&path, CONTENT).unwrap();
+    for request in [json!({"id": "test-model"}), json!(null), json!({"id": "test-model", "catalog_version": CATALOG_VERSION, "consent": true})] {
+        assert_eq!(code(s.manager.verify(&request).unwrap_err()), "download_request_invalid", "{request}");
+    }
+    assert_eq!(code(s.manager.verify(&json!({"id": "test-model", "catalog_version": "old"})).unwrap_err()), "catalog_changed");
+}
+
+#[test]
+fn every_job_says_what_it_does() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    assert_eq!(text(&finish(&s.manager), "action"), "download");
+    check(&s.manager).unwrap();
+    assert_eq!(text(&finish(&s.manager), "action"), "check");
+    verify(&s.manager).unwrap();
+    assert_eq!(text(&finish(&s.manager), "action"), "verify");
+}
+
+#[test]
+fn a_verification_waits_its_turn_and_can_be_cancelled_keeping_the_files() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    let path = model_path(&finish(&s.manager));
+    // The download's worker is done first: it would otherwise meet the hook below and hold the
+    // verification behind it.
+    last_worker_ended(&s.manager);
+    // The first verification ends but its worker is held, so the next one stays queued behind it.
+    let release = Arc::new(Flag::default());
+    let gate = release.clone();
+    s.manager.hooks().before_lease_close = Some(Arc::new(move || {
+        gate.wait(Duration::from_secs(30));
+    }));
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    let queued = verify(&s.manager).unwrap().get("jobs").and_then(|jobs| jobs.get("test-model")).cloned().unwrap();
+    assert_eq!(phase(&queued), "queued");
+    // While it waits, a download, a check or another verification is refused.
+    assert_eq!(code(verify(&s.manager).unwrap_err()), "download_busy");
+    assert_eq!(code(check(&s.manager).unwrap_err()), "download_busy");
+    assert_eq!(code(start(&s.manager).unwrap_err()), "download_busy");
+    s.manager.cancel("test-model", text(&queued, "job_id")).unwrap();
+    release.set();
+    let job = finish(&s.manager);
+    assert_eq!((text(&job, "job_id"), phase(&job)), (text(&queued, "job_id"), "cancelled"));
+    assert_eq!(fs::read(&path).unwrap(), CONTENT);
+    assert_eq!(s.opened.lock().unwrap().len(), 1);
+}
+
+/// Waits until the worker of the last job has ended, so that a hook put in now meets only later jobs.
+fn last_worker_ended(m: &Downloads) {
+    let worker = m.inner.state.lock().unwrap().worker.as_ref().map(|worker| worker.done.clone());
+    assert!(worker.is_none_or(|done| done.wait(Duration::from_secs(5))), "the last worker ended");
+}
+
+#[test]
+fn a_server_failure_found_after_a_verification_was_asked_for_stays_listed() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    let path = model_path(&finish(&s.manager));
+    last_worker_ended(&s.manager);
+    // Found before the verification is asked for: taken off once the files match.
+    assert!(s.manager.mark_unreadable(&path).is_some());
+    let release = Arc::new(Flag::default());
+    let gate = release.clone();
+    s.manager.hooks().before_lease_close = Some(Arc::new(move || {
+        gate.wait(Duration::from_secs(30));
+    }));
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    assert!(unreadable(&s.manager).is_empty());
+    // The next one waits behind the first one's worker. A server fails on the file meanwhile: that
+    // is newer than what the verification looks at, so it stays when the files match.
+    verify(&s.manager).unwrap();
+    assert_eq!(s.manager.mark_unreadable(&path).as_deref(), Some("test-model"));
+    release.set();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
+    // A download that puts new files in their place takes it off whenever it was found.
+    fs::write(&path, vec![b'x'; CONTENT.len()]).unwrap();
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert!(unreadable(&s.manager).is_empty());
+}
+
+#[test]
+fn a_finding_counts_from_when_it_was_last_found() {
+    let mut marks = Marks::default();
+    assert!(marks.mark("a"));
+    assert!(marks.mark("b"));
+    let asked = marks.next;
+    // Found again after the job was asked for: not newly listed, but newer than the job.
+    assert!(!marks.mark("a"));
+    marks.clear("a", Some(asked));
+    marks.clear("b", Some(asked));
+    assert_eq!(marks.ids.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["a"]);
+    // New files: every finding of the entry goes.
+    marks.clear("a", None);
+    assert!(marks.ids.is_empty());
+}
+
+#[test]
+fn a_verification_leaves_what_other_downloads_left_behind() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    finish(&s.manager);
+    // What a killed owner leaves: a marked staging directory, which a download or a check reclaims.
+    let partial = s.root.join(format!(".partial-{}", "2".repeat(32)));
+    fs::create_dir(&partial).unwrap();
+    mark_owned(&partial, &entry()).unwrap();
+    fs::write(partial.join("model.gguf"), b"GGU").unwrap();
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    assert!(partial.is_dir(), "a verification only reads its own files");
+    check(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert!(!partial.exists(), "a check reclaims it as before");
+}
+
+#[test]
+fn a_download_that_replaces_damaged_files_counts_only_the_bytes_it_receives() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    let path = model_path(&finish(&s.manager));
+    fs::write(&path, vec![b'x'; CONTENT.len()]).unwrap();
+    // The bytes received when the new file is written: the old file's hash counted nothing here.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (inner, written) = (Arc::downgrade(&s.manager.inner), seen.clone());
+    s.manager.hooks().sync = Some(Box::new(move |file| {
+        if let Some(inner) = inner.upgrade() {
+            written.lock().unwrap().push(inner.state.lock().unwrap().job("test-model").map(|job| job.received_bytes));
+        }
+        file.sync_all()
+    }));
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert_eq!(*seen.lock().unwrap(), [Some(CONTENT.len() as u64)]);
 }
 
 #[test]

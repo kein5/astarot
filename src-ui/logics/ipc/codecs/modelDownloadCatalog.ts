@@ -30,15 +30,15 @@ const kind = object({ id: string, speech: boolean, user_files: listOf(object({ r
 
 export const modelDownloadCatalog = codec<ModelDownloadCatalog>(object({ catalog_version: string, models: listOf(row), kinds: listOf(kind) }));
 
-// One download (Job::to_json in native/ops/src/downloads/manager.rs): its phase, its bytes, and
-// where an applied download put its files, by role.
+// One download (Job::to_json in native/ops/src/downloads/manager.rs): what it does, its phase, its
+// bytes, and where an applied download put its files, by role.
 const job = object({
-    job_id: string, phase: string, received_bytes: number, total_bytes: number,
+    job_id: string, action: optional(string), phase: string, received_bytes: number, total_bytes: number,
     paths: optional(mapOf(string)), error_code: optional(nullable(string)),
 });
 
-// /get/data/model_download_state, polled, and the answers to a download's start, check, cancel and
-// apply (Downloads::state): the downloads by model, the files of each model on disk, by role, and
+// /get/data/model_download_state, polled, and the answers to a download's start, check, verification,
+// cancel and apply (Downloads::state): the downloads by model, the files of each model on disk, by role, and
 // the models on the PC a speech server could not use in this run (#517), which the catalogs mark.
 export const modelDownloadState = codec<ModelDownloadState>(object({
     observation_id: string, jobs: mapOf(job), downloaded: optional(mapOf(mapOf(string))), unreadable: optional(listOf(string)),

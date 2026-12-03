@@ -106,16 +106,21 @@ const ACTIVE = ["queued", "downloading", "verifying", "cancelling"];
 // What a download does, on its card: its phase and how much has come, its bar while it runs, and why
 // it failed. `name` names another file's download on the card; the page adds what follows it. The
 // parts are a list, so they sit among the page's own as its children.
+// A verification of the files on the PC (#517) downloads nothing: its phases and its failure are
+// said in its own words where a download's would not be true of it, and its bar is the bytes hashed.
 export const jobProgress = (t: Translate, job: ModelDownloadJob, name?: string) => {
     const active = ACTIVE.includes(job.phase);
+    const verification = job.action === "verify";
+    const phase = `model_downloads.phase_${job.phase}`;
     return [
-        <EnvReadout key="readout" tone={job.phase === "ready" ? "active" : job.phase === "failed" ? "failed" : "neutral"}
-            progress={active && job.phase !== "cancelling" ? "working" : ["ready", "applied"].includes(job.phase) ? "done" : undefined}>
-            <p>{name && `${name}: `}{t(`model_downloads.phase_${job.phase}`)}{active && ` · ${sizeOf(job.received_bytes, job.total_bytes)} / ${sizeOf(job.total_bytes, job.total_bytes)}`}</p>
+        <EnvReadout key="readout" tone={["ready", "verified"].includes(job.phase) ? "active" : job.phase === "failed" ? "failed" : "neutral"}
+            progress={active && job.phase !== "cancelling" ? "working" : ["ready", "applied", "verified"].includes(job.phase) ? "done" : undefined}>
+            <p>{name && `${name}: `}{t(verification ? [`model_downloads.verify.phase_${job.phase}`, phase] : phase)}{active && ` · ${sizeOf(job.received_bytes, job.total_bytes)} / ${sizeOf(job.total_bytes, job.total_bytes)}`}</p>
         </EnvReadout>,
         // The bar spans the card under its readout; the actions share one row below.
         active && <Progress key="progress" aria-label={t("model_downloads.progress")} value={job.received_bytes} max={job.total_bytes} />,
-        job.error_code && <p key="error" role="alert">{resolveErrorText(t, job.error_code, "model_download")}</p>,
+        job.error_code && <p key="error" role="alert">{resolveErrorText(t, job.error_code, "model_download",
+            verification ? { first: ["model_downloads.verify.errors"] } : undefined)}</p>,
     ];
 };
 

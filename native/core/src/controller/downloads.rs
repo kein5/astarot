@@ -1,6 +1,7 @@
 //! Model downloads and the hardware probe behind them ([`controller.py`]: `getModelDownload*`,
 //! `startModelDownload`, `cancelModelDownload`, `applyModelDownload`; `astarot_ops::downloads`).
-//! A model already on the PC is checked instead of downloaded (`/run/check_model_download`, #1263).
+//! A model already on the PC is checked instead of downloaded (`/run/check_model_download`, #1263),
+//! and its files are verified on the user's press alone (`/run/verify_model_download`, #517).
 //!
 //! A download starts only from the user's consent to one entry of the current catalog, and for
 //! an entry with restrictions (a non-commercial license) from their separate acknowledgement
@@ -327,6 +328,10 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     // A model already on the PC (#1263): its files are checked, never downloaded, and no consent is
     // asked. The job then applies as a download's does.
     b.with("/run/check_model_download", OPEN, |core, data| answer(core.ops().downloads.check(data), UiErrorCode::DownloadFailed.as_str()));
+    // The files of a model on the PC verified when the user asks (#517): the check above with
+    // nothing applied after it, for bytes that changed while the size did not. The job ends
+    // `verified`, or fails with `model_files_changed` and leaves the files for a download.
+    b.with("/run/verify_model_download", OPEN, |core, data| answer(core.ops().downloads.verify(data), UiErrorCode::DownloadFailed.as_str()));
     b.with("/run/cancel_model_download", OPEN, |core, data| match request(data, false) {
         Some((id, job_id)) => answer(core.ops().downloads.cancel(id, job_id), UiErrorCode::DownloadFailed.as_str()),
         None => failure(UiErrorCode::DownloadRequestInvalid.as_str()),

@@ -753,3 +753,39 @@ fn a_model_on_the_pc_is_checked_without_consent_and_applied_and_a_changed_one_is
     assert_eq!(failure(&consented), (400, "download_request_invalid"));
     ui.stop();
 }
+
+// #517: the files of a model on the PC are verified on the user's press, for bytes that changed
+// while the size did not. Nothing is applied after it, and nothing is downloaded.
+fn verify(ui: &Ui, id: &str) -> Value {
+    ui.request("/run/verify_model_download", Some(json!({ "id": id, "catalog_version": CATALOG_VERSION })))
+}
+
+#[test]
+fn a_model_on_the_pc_is_verified_on_request_and_nothing_is_applied() {
+    let world = World::default();
+    let ui = world.start();
+    // Not on the PC: refused, and nothing starts.
+    assert_eq!(failure(&verify(&ui, "voice-ja")), (409, "model_not_downloaded"));
+    let downloaded = download(&ui, "voice-ja");
+    let saved = speech_settings(&ui)["profiles"]["japanese"]["model"].clone();
+    // The files match: the job ends verified and the settings stay as they were.
+    let answer = verify(&ui, "voice-ja");
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(answer["result"]["jobs"]["voice-ja"]["action"], "verify");
+    let job = wait_phase(&ui, "voice-ja", &["verified", "failed"]);
+    assert_eq!((job["phase"].as_str(), job["paths"].clone()), (Some("verified"), json!({})));
+    assert_eq!(world.opened().len(), 1, "a verification downloads nothing");
+    assert_eq!(failure(&apply(&ui, "voice-ja", &job, json!({ "model": "" }))), (409, "download_not_ready"));
+    assert_eq!(speech_settings(&ui)["profiles"]["japanese"]["model"], saved);
+    // Of its size, other bytes: it fails and says so, and the file is left for a download.
+    let published = PathBuf::from(downloaded["paths"]["model"].as_str().unwrap());
+    std::fs::write(&published, [b'z'; 64]).unwrap();
+    assert_eq!(verify(&ui, "voice-ja")["status"], 200);
+    let job = wait_phase(&ui, "voice-ja", &["verified", "failed"]);
+    assert_eq!((job["phase"].as_str(), job["error_code"].as_str()), (Some("failed"), Some("model_files_changed")));
+    assert_eq!(std::fs::read(&published).unwrap(), [b'z'; 64]);
+    assert_eq!(world.opened().len(), 1);
+    // A request with a consent is not a verification.
+    assert_eq!(failure(&ui.request("/run/verify_model_download", Some(consent("voice-ja")))), (400, "download_request_invalid"));
+    ui.stop();
+}

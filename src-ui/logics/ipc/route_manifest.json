@@ -391,6 +391,7 @@
     "/run/update_software": null,
     "/run/use_transcription_catalog_entry": "useTranscriptionCatalog.acknowledge",
     "/run/use_translation_catalog_entry": "useTranslationCatalog.acknowledge",
+    "/run/verify_model_download": "useModelDownloads.acknowledge",
     "/run/virtual_mic_level": "useVirtualMic.updateLevel",
     "/run/virtual_mic_test": "useVirtualMic.updateResult",
     "/run/vr_launcher_reset": null,

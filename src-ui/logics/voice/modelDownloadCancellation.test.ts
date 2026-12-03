@@ -448,12 +448,15 @@ test("a model downloaded before a restart says so, and in use only when its file
         [["/run/check_model_download", { id: "b", catalog_version: "v" }]]);
     assert.equal(find(render(), node => node.type === kitStandIns.Dialog), null);
     // The audition (#415) follows the card's own action in its row, with the card's status and
-    // model id; the RVC form's values and the chosen input reach it when the page has them.
+    // model id; the RVC form's values and the chosen input reach it when the page has them. The
+    // check of the files on the PC (#517) comes last.
+    const controls = (row: TreeNode) => [row.props.children].flat().filter(Boolean)
+        .map((child: TreeNode) => child.type === kitStandIns.Button ? child.type : componentName(child) ?? child.type);
     const row = findIn(cards[1], node => node.props?.className === "actions");
-    assert.deepEqual(row.props.children.map((child: TreeNode | null) => child?.type), [kitStandIns.Button, "audition-button"]);
-    // In use, the audition is the row's only control.
+    assert.deepEqual(controls(row), [kitStandIns.Button, "audition-button", "VerifyFiles"]);
+    // In use, the audition and that check are the row's only controls.
     const used = findIn(cards[0], node => node.props?.className === "actions");
-    assert.deepEqual(used.props.children.filter(Boolean).map((child: TreeNode) => child.type), ["audition-button"]);
+    assert.deepEqual(controls(used), ["audition-button", "VerifyFiles"]);
     const none = { values: undefined, input: undefined };
     assert.deepEqual(cards.map(card => findIn(card, node => node.type === "audition-note").props), [
         { target: "rvc", status: "in_use", entry: "a", ...none }, { target: "rvc", status: "downloaded", entry: "b", ...none },

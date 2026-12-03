@@ -68,6 +68,10 @@ test("download status after a restart comes from the files on disk, in use only 
     // A ready check or download takes the id off as it verifies the files: one still listed failed after it.
     assert.equal(downloadStatus(entry, { phase: "ready" }, downloaded, undefined, unreadable), "unreadable");
     assert.equal(downloadStatus(entry, undefined, downloaded, undefined, ["other"]), "downloaded");
+    // A verification that passed (#517) leaves nothing to apply: the file reads as it would without it.
+    assert.equal(downloadStatus(entry, { phase: "verified" }, downloaded, { model: "" }), "downloaded");
+    assert.equal(downloadStatus(entry, { phase: "verified" }, downloaded, { model: "C:/models/haas-ja-q8/rev/model.gguf" }), "in_use");
+    assert.equal(downloadStatus(entry, { phase: "verifying" }, downloaded, undefined), "working");
 });
 
 // #947: a model ready to use offers no check or preparation. A recognition, speech or voice model
