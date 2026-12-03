@@ -8,6 +8,7 @@ import {
     savedPhraseText, sendSavedPhrase,
 } from "./savedPhrases.ts";
 import type { SavedPhraseId } from "./savedPhrases.ts";
+import { codesNamedIn } from "../test/coreCodes.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
@@ -118,9 +119,8 @@ test("the audio's limits and codes are the core's, and each code has its words i
     assert.match(read("native/tts/src/clip.rs"), new RegExp(`pub const MAX_DURATION: Duration = Duration::from_secs\\(${SAVED_PHRASE_AUDIO_MAX_SECONDS}\\);`));
     assert.deepEqual([...SAVED_PHRASE_AUDIO_EXTENSIONS], ["wav"]);
     // Every code the core can answer a slot's audio with is one the settings say in words.
-    const sources = ["native/tts/src/clip.rs", "native/core/src/controller/saved_phrases.rs", "native/core/src/controller/voice/mod.rs"].map(read).join("\n");
-    const codes = new Set([...sources.matchAll(/"(saved_phrases?_(?:audio_)?[a-z_]+)"/g)].map(match => match[1])
-        .filter(code => code === "saved_phrases_off" || (code.startsWith("saved_phrase_audio_") && !code.endsWith("_"))));
+    const codes = codesNamedIn(["native/tts/src/clip.rs", "native/core/src/controller/saved_phrases.rs", "native/core/src/controller/voice/mod.rs"],
+        /saved_phrases_off|saved_phrase_audio_[a-z_]*[a-z]/);
     assert.deepEqual([...codes].sort(), [...SAVED_PHRASE_AUDIO_ERRORS].sort());
     for (const code of SAVED_PHRASE_AUDIO_ERRORS) assert.equal(savedPhraseAudioError(code), code);
     for (const other of ["vc_worker_eof", null, 3]) assert.equal(savedPhraseAudioError(other), "failed");
