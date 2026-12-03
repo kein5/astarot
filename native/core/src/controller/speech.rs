@@ -18,7 +18,7 @@
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::Environment;
-use crate::errors;
+use crate::errors::{self, UiErrorCode};
 use crate::protocol::Reply;
 use crate::protocol::input::{SpeechServerStart, SpeechServerStop};
 use serde_json::{Map, Value, json};
@@ -39,8 +39,6 @@ pub(crate) const START_AT_LAUNCH: Setting<bool> = keys::START_SPEECH_SERVERS_AT_
 /// How long the launch waits for one server before it starts the next. A started server
 /// enforces its own start timeout; this only bounds the wait.
 const LAUNCH_WAIT: Duration = Duration::from_secs(120 + 5);
-const REQUEST_INVALID: &str = "speech_server_request_invalid";
-const START_FAILED: &str = "speech_server_start_failed";
 /// How long the shutdown waits for every owned server to end (`speech_servers.close(timeout=3)`).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -204,11 +202,11 @@ impl SpeechServers {
     ) -> Result<(), &'static str> {
         let _settings = self.settings_lock.lock().unwrap();
         if self.is_running(profile) {
-            return Err("model_target_busy");
+            return Err(UiErrorCode::ModelTargetBusy.as_str());
         }
         let mut settings = core.config().read(SETTINGS_KEY);
         let Some(slot) = settings.file_mut(profile, field).filter(|slot| slot.as_str() == expected) else {
-            return Err("settings_changed");
+            return Err(UiErrorCode::SettingsChanged.as_str());
         };
         *slot = path.to_owned();
         core.config().write(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| Code::SpeechServerSettingsInvalid.as_str())
@@ -446,7 +444,7 @@ fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
 /// when it was refused there.
 fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
     let Some(SpeechServerStart { profile, generation }) = start else {
-        return refused(400, REQUEST_INVALID);
+        return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());
     };
     // The files are checked before the hub is asked; the hub checks the generation after it,
     // so a Stop that came meanwhile is not undone.
@@ -455,7 +453,7 @@ fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
         Err(code) => return refused(400, code.as_str()),
     };
     if let Err(code) = core.speech.hub.start(profile, options, generation) {
-        let code = if [Code::SpeechServerClosed, Code::SpeechServerStaleStart, Code::SpeechServerBusy].contains(&code) { code.as_str() } else { START_FAILED };
+        let code = if [Code::SpeechServerClosed, Code::SpeechServerStaleStart, Code::SpeechServerBusy].contains(&code) { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() };
         return refused(409, code);
     }
     ok(core.speech.state())
@@ -464,7 +462,7 @@ fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
 /// A stop, read at the boundary as [`start`] is.
 fn stop(core: &Core, stop: Option<SpeechServerStop>) -> Reply {
     let Some(SpeechServerStop(profile)) = stop else {
-        return refused(400, REQUEST_INVALID);
+        return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());
     };
     core.speech.stop(profile);
     ok(core.speech.state())

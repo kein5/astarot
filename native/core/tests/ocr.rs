@@ -341,6 +341,7 @@ fn a_read_line_is_told_to_the_ui_through_the_message_pipeline() {
     assert_eq!(told[0]["result"]["original"]["message"], "line-one");
     assert_eq!(told[0]["result"]["source"], "ocr");
     assert!(told[0]["result"]["id"].as_str().unwrap().starts_with("transcription-ocr-"));
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("line-one"), "read text stays out of the log");
     ui.ok("/set/disable/ocr_capture", None);
@@ -513,6 +514,7 @@ fn read_lines_reach_the_message_pipeline_and_settings_reach_the_running_reader()
     ui.ok("/run/shutdown", None);
 
     // Recognised text never reaches the logs.
+    ui.flush_log();
     let logs = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
     assert!(logs.contains("OCR pipeline: started"), "the runtime's diagnostics are logged");
     for line in ["line-one", "line-two", "line-three"] {

@@ -16,6 +16,7 @@
 use super::routes::{Builder, OPEN};
 use super::{Core, OpsPorts, ok};
 use crate::config::Environment;
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -143,7 +144,7 @@ impl Core {
             // catalog id; no setting holds a path. VOICEVOX's voice packs are listed apart from the
             // kinds (`catalog::voicevox`), so its target is named here.
             if !(expected.is_null() || *expected == json!({})) {
-                return Err(Error::Code("download_request_invalid"));
+                return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
             }
             if target == catalog::TRANSLATION_TARGET {
                 self.translation_model_downloaded(id);
@@ -152,19 +153,19 @@ impl Core {
         }
         let rvc = target == "rvc";
         if listening && target != "asr" {
-            return Err(Error::Code("download_request_invalid"));
+            return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
         }
         let keys: &[&str] = if rvc { &["model", "index"] } else { &["model"] };
         let shaped = expected.as_object().is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.get(*k).is_some_and(Value::is_string)));
         if !shaped {
-            return Err(Error::Code("download_request_invalid"));
+            return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
         }
         let ops = self.ops();
         let _held = ops.apply_lock.lock().unwrap();
         let config = self.config();
         if rvc {
             if !(self.services().ops.model_target_idle)("rvc") {
-                return Err(Error::Code("model_target_busy"));
+                return Err(Error::Code(UiErrorCode::ModelTargetBusy.as_str()));
             }
             // Under the voice settings' lock, refused while a conversion runs (`voice`).
             self.apply_rvc_download(expected, &path("model").unwrap_or_default(), &path("index").unwrap_or_default()).map_err(Error::Code)?;
@@ -172,26 +173,26 @@ impl Core {
             // A VAD or diarization file goes to a field of the asr profile; `expected` names
             // that field's value, not the recognizer's.
             let Some((profile, field)) = catalog::speech_field(target) else {
-                return Err(Error::Code("download_request_invalid"));
+                return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
             };
             let (field, server) = if listening { ("listening_model", "asr_listening") } else { (field, profile) };
             let running = astarot_speech_server::settings::Profile::from_name(server).is_ok_and(|p| self.speech_servers().is_running(p));
             // Realtime recognition listening on the bundled server keeps its model in use.
             let recognizing = profile == "asr" && self.realtime_uses_bundled_server();
             if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {
-                return Err(Error::Code("model_target_busy"));
+                return Err(Error::Code(UiErrorCode::ModelTargetBusy.as_str()));
             }
             let mut settings = config.read(keys::SPEECH_SERVER_SETTINGS);
             let slot = astarot_speech_server::settings::Profile::from_name(profile).ok().and_then(|row| settings.file_mut(row, field));
             let Some(slot) = slot else {
-                return Err(Error::Code("download_request_invalid"));
+                return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
             };
             if expected["model"].as_str() != Some(slot.as_str()) {
-                return Err(Error::Code("settings_changed"));
+                return Err(Error::Code(UiErrorCode::SettingsChanged.as_str()));
             }
             *slot = path("model").unwrap_or_default();
             let vad = self.vad_available();
-            config.write(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code("download_apply_failed"))?;
+            config.write(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code(UiErrorCode::DownloadApplyFailed.as_str()))?;
             self.vad_available_since(vad);
         }
         Ok(())
@@ -314,7 +315,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/refresh_model_download_hardware", OPEN, |core, data| {
         // The probe takes nothing from the UI: no binary, no options.
         if !(data.is_null() || *data == json!({})) {
-            return failure("download_request_invalid");
+            return failure(UiErrorCode::DownloadRequestInvalid.as_str());
         }
         match core.ops().hardware.refresh() {
             Ok(state) => ok(to_value(state)),
@@ -322,54 +323,56 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         }
     });
     b.with("/get/data/model_download_state", OPEN, |core, _| ok(to_value(core.ops().downloads.state())));
-    b.with("/run/start_model_download", OPEN, |core, data| answer(core.ops().downloads.start(data), "download_failed"));
+    b.with("/run/start_model_download", OPEN, |core, data| answer(core.ops().downloads.start(data), UiErrorCode::DownloadFailed.as_str()));
     // A model already on the PC (#1263): its files are checked, never downloaded, and no consent is
     // asked. The job then applies as a download's does.
-    b.with("/run/check_model_download", OPEN, |core, data| answer(core.ops().downloads.check(data), "download_failed"));
+    b.with("/run/check_model_download", OPEN, |core, data| answer(core.ops().downloads.check(data), UiErrorCode::DownloadFailed.as_str()));
     b.with("/run/cancel_model_download", OPEN, |core, data| match request(data, false) {
-        Some((id, job_id)) => answer(core.ops().downloads.cancel(id, job_id), "download_failed"),
-        None => failure("download_request_invalid"),
+        Some((id, job_id)) => answer(core.ops().downloads.cancel(id, job_id), UiErrorCode::DownloadFailed.as_str()),
+        None => failure(UiErrorCode::DownloadRequestInvalid.as_str()),
     });
     b.with("/run/apply_model_download", OPEN, |core, data| {
-        let Some((id, job_id)) = request(data, true) else { return failure("download_request_invalid") };
+        let Some((id, job_id)) = request(data, true) else { return failure(UiErrorCode::DownloadRequestInvalid.as_str()) };
         let expected = &data["expected"];
         let listening = listening_source(data) == Some(true);
         let result = core.ops().downloads.apply(id, job_id, |entry, paths| core.apply_model_paths(&entry.target, &entry.id, paths, expected, listening));
-        answer(result, "download_apply_failed")
+        answer(result, UiErrorCode::DownloadApplyFailed.as_str())
     });
     // Models the user registers under a name (#403). The routes carry "user_model" so the
     // process log masks their names and paths (`log::SENSITIVE_ENDPOINT_MARKERS`).
     b.with("/get/data/user_models", OPEN, |core, _| ok(core.ops().user_models.state()));
     b.with("/run/register_user_model", OPEN, |core, data| match core.ops().user_models.register(data) {
         Ok(state) => ok(state),
-        Err(error) => failure(error.code().unwrap_or("user_models_write_failed")),
+        Err(error) => failure(error.code().unwrap_or(UiErrorCode::UserModelsWriteFailed.as_str())),
     });
     b.with("/run/remove_user_model", OPEN, |core, data| match core.ops().user_models.remove(data) {
         Ok(state) => ok(state),
-        Err(error) => failure(error.code().unwrap_or("user_models_write_failed")),
+        Err(error) => failure(error.code().unwrap_or(UiErrorCode::UserModelsWriteFailed.as_str())),
     });
     b.with("/run/apply_user_model", OPEN, |core, data| {
         // `{id, expected}`: switches the registered model's target as `applyModelDownload` does.
         let id = data.as_object().filter(|o| o.len() == 2 && o.contains_key("expected")).and_then(|o| o.get("id")).and_then(Value::as_str).filter(|s| !s.is_empty());
-        let Some(id) = id else { return failure("user_model_invalid") };
+        let Some(id) = id else { return failure(UiErrorCode::UserModelInvalid.as_str()) };
         let ops = core.ops();
         let result = ops.user_models.usable(id).and_then(|(target, paths)| core.apply_model_paths(&target, id, &paths, &data["expected"], false));
         match result {
             Ok(()) => ok(ops.user_models.state()),
             Err(Error::Code(code)) => failure(code),
-            Err(_) => failure("download_apply_failed"),
+            Err(_) => failure(UiErrorCode::DownloadApplyFailed.as_str()),
         }
     });
 }
 
 #[cfg(test)]
 mod refusal_tests {
-    use crate::errors::{Family, UiErrorCode, refusal_status};
+    use crate::errors::{Family, StatusClass, UiErrorCode, refusal_status};
     use astarot_ops::downloads::{transcription_catalog as asr_catalog, translation_catalog as mt_catalog};
     use std::collections::HashSet;
 
     #[test]
     fn the_refusals_answered_with_409_are_those_the_endpoints_listed() {
+        // The 409 refusals the core answers elsewhere, with their own statuses (#1796).
+        const OTHER_ENDPOINTS: [UiErrorCode; 1] = [UiErrorCode::SpeechServerStartFailed];
         // The lists `CONFLICTS` of downloads.rs, translation_catalog.rs and transcription_catalog.rs,
         // and the one of the RVC runtime's setup (`runtime_status` of controller/voice), held until
         // #1350.
@@ -381,12 +384,12 @@ mod refusal_tests {
             "settings_changed",
             "model_target_busy",
             "model_not_downloaded",
-            super::super::translation_catalog::IN_USE,
-            super::super::translation_catalog::UNUSABLE,
-            super::super::translation_catalog::KEY_UNREADABLE,
+            UiErrorCode::TranslationCatalogInUse.as_str(),
+            UiErrorCode::TranslationCatalogUnusable.as_str(),
+            UiErrorCode::TranslationCatalogKeyUnreadable.as_str(),
             mt_catalog::codes::EXISTS,
-            super::super::transcription_catalog::UNUSABLE,
-            super::super::transcription_catalog::KEY_UNREADABLE,
+            UiErrorCode::TranscriptionCatalogUnusable.as_str(),
+            UiErrorCode::TranscriptionCatalogKeyUnreadable.as_str(),
             asr_catalog::codes::EXISTS,
             asr_catalog::codes::UNREADABLE,
             astarot_voice_conversion::Code::VcRuntimeBusy.as_str(),
@@ -395,7 +398,12 @@ mod refusal_tests {
         for code in listed {
             assert_eq!(refusal_status(code), 409, "{code}");
         }
-        let table: HashSet<&str> = UiErrorCode::ALL.iter().filter(|code| code.metadata().family == Family::Refusal).map(|code| code.as_str()).collect();
+        let table: HashSet<&str> = UiErrorCode::ALL
+            .iter()
+            .filter(|code| code.metadata().family == Family::Refusal && code.metadata().status_class == StatusClass::Conflict)
+            .filter(|code| !OTHER_ENDPOINTS.contains(code))
+            .map(|code| code.as_str())
+            .collect();
         assert_eq!(table, HashSet::from(listed));
         // The others are answered with 400, the codes of the full body and the failures too.
         for code in ["download_request_invalid", mt_catalog::codes::UNREADABLE, "TRANSLATION_MODEL_MISSING", "speech_server_exited", "consent_required", "vc_runtime_changed", "vc_runtime_request_invalid", "", "free text"] {

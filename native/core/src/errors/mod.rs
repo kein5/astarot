@@ -119,9 +119,9 @@ pub fn report_failure(area: Area, code: &str) {
     }
 }
 
-/// The status of an answer that names only its code (`{"error_code"}`): 409 for a refusal the
-/// table holds ([`Family::Refusal`]: the request may pass once the state changes), 400 for any
-/// other.
+/// The status of an answer that names only its code (`{"error_code"}`): the status its row gives
+/// a refusal the table holds ([`Family::Refusal`]: 409 when the request may pass once the state
+/// changes, 400 when it cannot be done as asked), 400 for any other.
 pub fn refusal_status(code: &str) -> u16 {
     UiErrorCode::from_wire(code)
         .filter(|known| known.metadata().family == Family::Refusal)
@@ -173,9 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_of_the_table_is_answered_with_409_and_any_other_code_with_400() {
+    fn a_refusal_of_the_table_is_answered_with_its_row_s_status_and_any_other_code_with_400() {
         assert_eq!(refusal_status("download_busy"), 409);
         assert_eq!(refusal_status("translation_catalog_in_use"), 409);
+        assert_eq!(refusal_status(UiErrorCode::SpeechServerStartFailed.as_str()), 409);
+        assert_eq!(refusal_status(UiErrorCode::SpeechServerRequestInvalid.as_str()), 400);
         for code in ["download_request_invalid", "TRANSLATION_MODEL_MISSING", "speech_server_exited", ""] {
             assert_eq!(refusal_status(code), 400, "{code}");
         }
