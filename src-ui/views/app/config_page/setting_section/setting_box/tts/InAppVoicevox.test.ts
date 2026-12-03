@@ -17,6 +17,7 @@ async function setup(draft: VoiceSettings, engineVoices: EngineVoices | null, ru
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices, send: (endpoint: string, data: unknown) => sent.push([endpoint, data]) }) },
         "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ catalog: runtimes, send: (endpoint: string) => sent.push([endpoint, undefined]) }) },
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { catalog_version: "v", models: [{ id: "voicevox-vvm-0", target: "voicevox" }, { id: "irodori-v41-f16", target: "japanese" }] } }) },
+        "../../../../../../logics/voice/modelRestrictions": await import("../../../../../../logics/voice/modelRestrictions.ts"),
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/description/Description": { Description: "description" },
@@ -78,6 +79,21 @@ test("the chosen character's credit, terms and conditions are under the voice, w
     s.state.draft = { ...s.state.draft, conversion: "on" };
     tree = s.render();
     assert.ok(texts(tree).includes("voice_ui.voicevox.no_conversion_active"), "said as a status while the conversion is on");
+    s.unmount();
+});
+
+// Issue #1747: a character whose terms limit how the voice may be used says so under the chosen
+// voice, with the same words its pack's review used, naming the character.
+test("the uses a character's terms limit are under the chosen voice", async () => {
+    const mochiko = voice("20", "もち子さん", "ノーマル", { model: "voicevox-vvm-15", speaker_uuid: "9f3ee141-26ad-437e-97bd-d22298d02ad2", credit: "VOICEVOX:もち子(cv 明日葉よもぎ)",
+        terms: "https://vtubermochio.wixsite.com/mochizora/利用規約", restrictions: ["company_use_needs_permission", "no_audio_works"] });
+    const s = await setup({ japanese_engine: "voicevox_core", engine_voice_id: "20", conversion: "on" }, ready({ voices: [zundamon, hau, mochiko] }));
+    const tree = s.render();
+    const notes = nodesIn(tree).filter(node => node.props?.role === "note").map(node => node.props.children);
+    // The words name her (the integration test reads them); here the keys, in her terms' order.
+    assert.deepEqual(notes, ["model_downloads.restriction.company_use_needs_permission.note", "model_downloads.restriction.no_audio_works.note"]);
+    // Her voice may go through the voice changer: her terms do not forbid it.
+    assert.ok(!texts(tree).includes("voice_ui.voicevox.no_conversion_active"));
     s.unmount();
 });
 

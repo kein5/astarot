@@ -9,8 +9,9 @@ import * as languageNames from "../common/languageNames.ts";
 import * as modelCatalog from "./modelCatalog.ts";
 import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
-import { RESTRICTIONS, canStart, restrictionsOf, startRequest } from "./modelRestrictions.ts";
-import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
+import { CHARACTER_RESTRICTIONS, RESTRICTIONS, USE_RESTRICTIONS, canStart, charactersWith, limitedCharacters, nameList, restrictionValues, restrictionsOf, startRequest }
+    from "./modelRestrictions.ts";
+import { CORE_MODEL_KINDS, coreAnswerOf } from "../test/coreAnswers.ts";
 
 // A translation entry under NLLB-200's license, as the catalog row comes from the backend.
 const nllb = { id: "nllb-200-distilled-600m-onnx-int8", target: "translation", name: "NLLB-200 distilled 600M · int8",
@@ -48,7 +49,10 @@ for (const language of ["en", "ja"]) test(`${language}: every restriction and it
     for (const kind of RESTRICTIONS) {
         const restriction = `model_downloads.restriction.${kind}`;
         for (const key of ["title", "note", "acknowledge"]) assert.equal(typeof localeAt(locale, `${restriction}.${key}`), "string", `${kind}.${key}`);
-        assert.match(textAt(locale, `${restriction}.note`), /\{\{license\}\}/, "the note names the license");
+        // A license's restriction names the license; a VOICEVOX character's names the characters.
+        const names = CHARACTER_RESTRICTIONS.includes(kind);
+        assert.match(textAt(locale, `${restriction}.note`), names ? /\{\{names\}\}/ : /\{\{license\}\}/, `the note of ${kind} names ${names ? "the characters" : "the license"}`);
+        if (USE_RESTRICTIONS.includes(kind)) assert.match(textAt(locale, `${restriction}.acknowledge`), /\{\{names\}\}/, `${kind}: whose voice is acknowledged`);
     }
     for (const key of ["title", "note"]) assert.equal(typeof localeAt(locale, `model_downloads.restriction.other.${key}`), "string");
     assert.equal(typeof localeAt(locale, "model_downloads.errors.model_download_restriction_unacknowledged"), "string");
@@ -199,4 +203,42 @@ test("reopening the review clears an earlier acknowledgement", async context => 
     tree = s.render();
     assert.deepEqual(checkboxes(tree).map(box => box.props.checked), [false, false]);
     assert.equal(start(tree).props.disabled, true);
+});
+
+// A VOICEVOX voice pack's row as the core lists it: its characters (`voices`) with their restrictions.
+const pack = { id: "voicevox-vvm-15", license: "VOICEVOX 音声モデル 利用規約", restrictions: ["company_use_needs_permission", "no_audio_works"], voices: [
+    { name: "ずんだもん", restrictions: [] },
+    { name: "青山龍星", restrictions: ["company_use_needs_permission"] },
+    { name: "もち子さん", restrictions: ["company_use_needs_permission", "no_audio_works"] },
+    { name: "小夜/SAYO", restrictions: [] },
+] };
+
+test("a voice pack's restriction names the characters whose terms carry it, listed in the UI language", () => {
+    assert.deepEqual(charactersWith(pack, "company_use_needs_permission"), ["青山龍星", "もち子さん"]);
+    assert.deepEqual(charactersWith(pack, "no_audio_works"), ["もち子さん"]);
+    assert.deepEqual(charactersWith(pack, "personal_non_commercial"), []);
+    assert.deepEqual(charactersWith({ voices: "none" }, "no_audio_works"), []);
+    assert.deepEqual(charactersWith(null, "no_audio_works"), []);
+    assert.deepEqual(restrictionValues(pack, "company_use_needs_permission", "en"), { license: pack.license, names: "青山龍星 and もち子さん" });
+    assert.deepEqual(restrictionValues(pack, "company_use_needs_permission", "ja"), { license: pack.license, names: "青山龍星、もち子さん" });
+    // A license's restriction names the license alone, as before.
+    assert.deepEqual(restrictionValues(nllb, "non_commercial", "en"), { license: "CC-BY-NC-4.0" });
+    assert.equal(nameList(["No.7"], "en"), "No.7");
+    assert.equal(nameList(["A", "B"], "not a language tag!"), "A, B", "a language Intl refuses lists with commas");
+    // Its card names the characters whose terms limit their use, in the pack's order, each once.
+    assert.deepEqual(limitedCharacters(pack), ["青山龍星", "もち子さん"]);
+    // Amehare Hau's voice skips the voice changer, which is what the app does, not a use her terms limit.
+    assert.deepEqual(limitedCharacters({ voices: [{ name: "雨晴はう", restrictions: ["no_voice_conversion"] }] }), []);
+});
+
+// The core's catalog (native/model-catalog/src/voicevox.rs): every restriction of its rows and of
+// their characters is a kind the dialog has words for, so none of them blocks a download unseen.
+test("every restriction the core's catalog carries has words in the UI", () => {
+    const catalog = coreAnswerOf("/get/data/model_download_catalog") as { models: { id: string; target: string; restrictions: string[]; voices?: { restrictions: string[] }[] }[] };
+    const kinds = catalog.models.flatMap(model => [...model.restrictions, ...(model.voices ?? []).flatMap(voice => voice.restrictions)]);
+    assert.ok(kinds.includes("personal_non_commercial") && kinds.includes("no_audio_works"));
+    for (const kind of new Set(kinds)) assert.ok(RESTRICTIONS.includes(kind as never), kind);
+    const packs = catalog.models.filter(model => model.target === "voicevox");
+    assert.deepEqual(packs.map(model => model.id), ["voicevox-vvm-0", "voicevox-vvm-6", "voicevox-vvm-7", "voicevox-vvm-15", "voicevox-vvm-16", "voicevox-vvm-17",
+        "voicevox-vvm-18", "voicevox-vvm-20"]);
 });
