@@ -46,6 +46,7 @@ test("the end of initialization starts each feature afresh, asks for its state a
         call("useVcRuntimes.reset"),
         call("useVirtualMic.reset"),
         call("useVoiceAudition.reset"),
+        call("useSavedPhraseRecording.reset"),
         call("useStopVoice.reset"),
         call("useGpuCheck.reset"),
         call("useFirstRunSetup.reset"),
@@ -475,7 +476,7 @@ test("a stopped backend settles every request still waiting", async () => {
     assert.deepEqual(r.calls, [call("useMessage.failSentMessageLog"), call("languageMutations.resetLanguageMutations"),
         call("useModelDownloads.backendStopped"), call("useTranslationCatalog.backendStopped"), call("useTranscriptionCatalog.backendStopped"),
         call("useVcRuntimes.backendStopped"), call("useVirtualMic.backendStopped"),
-        call("useVoiceAudition.backendStopped"), call("useStopVoice.reset"), call("useGpuCheck.backendStopped"),
+        call("useVoiceAudition.backendStopped"), call("useSavedPhraseRecording.backendStopped"), call("useStopVoice.reset"), call("useGpuCheck.backendStopped"),
         call("useTalkAiSession.backendStopped"), call("useTalkAiProxy.backendStopped"), call("useVoice.backendStopped"), call("useSpeechServers.backendStopped"),
         call("useRealtimeASR.backendStopped"), call("useSwitchBlocks.backendStopped")]);
 });
@@ -542,6 +543,9 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
     { poll: "the playing audition", call: call("ipcClient.requestCommand", "/get/data/voice_audition_state", undefined, QUIET_REFUSAL), every: 300,
         busy: [r => domainStore(r, "./voice/useVoiceAudition", "voiceAudition").set("audition", { phase: "playing" })],
         idle: [r => domainStore(r, "./voice/useVoiceAudition", "voiceAudition").set("audition", { phase: "ended" })] },
+    { poll: "the saved phrase being recorded", call: call("ipcClient.requestCommand", "/get/data/saved_phrases_recording", undefined, QUIET_REFUSAL), every: 500,
+        busy: [r => domainStore(r, "./savedPhrases/useSavedPhraseRecording", "savedPhraseRecording").set("recording", { phase: "recording" })],
+        idle: [r => domainStore(r, "./savedPhrases/useSavedPhraseRecording", "savedPhraseRecording").set("recording", { phase: "idle" })] },
     { poll: "the running GPU check", call: call("ipcClient.requestCommand", "/get/data/gpu_check_state", undefined, QUIET_REFUSAL), every: 1000,
         busy: [...["pending", "running"].map(phase => (r: RecordedRoutes) => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase }))],
         idle: [r => domainStore(r, "./support/useGpuCheck", "gpuCheck").set("check", { phase: "idle" })] },

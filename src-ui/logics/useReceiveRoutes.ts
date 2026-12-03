@@ -9,6 +9,8 @@ import { send as sendRealtime } from "./transcription/useRealtimeASR";
 // says the refusals of its own requests where it shows them (errors/featureRefusal.ts, #1328).
 import "./voice/useVirtualMic";
 import "./voice/useVoiceAudition";
+// A saved phrase recorded into its audio (#1746): its state, polled while it runs.
+import "./savedPhrases/useSavedPhraseRecording";
 import { answered as stopVoiceAnswered } from "./voice/useStopVoice";
 import "./support/useGpuCheck";
 import "./setup/useFirstRunSetup";

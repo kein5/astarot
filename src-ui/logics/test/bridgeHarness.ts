@@ -16,6 +16,7 @@ import * as meterValue from "../common/meterValue.ts";
 import * as utils from "../utils.ts";
 import * as virtualMicShapes from "../voice/virtualMic.ts";
 import * as voiceAuditionShapes from "../voice/voiceAudition.ts";
+import * as savedPhraseRecordingShapes from "../savedPhrases/savedPhraseRecording.ts";
 import * as stopVoiceShapes from "../voice/stopVoice.ts";
 import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
@@ -298,6 +299,8 @@ export const loadBridgeRoutes = async (
         ["./common/useMessage", { i18next: translator, "../transcription/useRealtimeASR": realtime,
             "../transcription/realtimeCaptionState": realtimeCaptionStateModule, "./messageLogLimit": messageLogLimit }],
         ["./common/useVolume", {}],
+        // A saved phrase recorded into its audio (#1746).
+        ["./savedPhrases/useSavedPhraseRecording", { "../common/ipcClient.ts": domainIpc, "./savedPhraseRecording.ts": savedPhraseRecordingShapes }],
         ["./avatarParameters/useAvatarParameterControl", { "./avatarParameters.ts": { avatarControlActions: {} } }],
         ["./main/useMainFunction", {}], ["./main/useIsMainPageCompactMode", {}], ["./main/useMessageInputBoxRatio", { "@utils": utils }],
         // Why each main switch cannot be turned on yet, as the core answers it (#1333).

@@ -4,9 +4,10 @@
 // slot's id in HOTKEYS) or from the tray companion's control panel.
 //
 // A slot may also have audio (#1746, the playback deck): a WAV file the user chose, which the core
-// copied for the slot. It plays in place of reading the phrase aloud, by the same switches, and
-// never through the voice conversion; the phrase's words still go everywhere else. A slot with
-// audio and no words only plays it.
+// copied for the slot, or the phrase's own speech recorded after the voice changer
+// (savedPhraseRecording.ts). It plays in place of reading the phrase aloud, by the same switches,
+// and never through the voice conversion again; the phrase's words still go everywhere else. A
+// slot with audio and no words only plays it.
 //
 // The core keeps them as SAVED_PHRASES: { slot id: { text, audio? } } (native/core/src/config/schema.rs,
 // SAVED_PHRASE_IDS lists the same ids). A set names the slots it changes; the core keeps the others,
@@ -19,9 +20,12 @@ export const SAVED_PHRASE_IDS = Object.freeze([
     "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8",
 ] as const);
 export type SavedPhraseId = (typeof SAVED_PHRASE_IDS)[number];
-// A slot's audio as the core keeps it: its file in the core's folder, where it came from, the name
-// of the file the user chose and how long it plays.
-export type SavedPhraseAudio = { readonly file: string; readonly source: "file"; readonly name: string; readonly ms: number };
+// A slot's audio as the core keeps it: its file in the core's folder, where it came from and how
+// long it plays, with the name of the file the user chose, or the words it was recorded from and
+// whether the voice changer converted it.
+export type SavedPhraseAudio =
+    | { readonly file: string; readonly source: "file"; readonly name: string; readonly ms: number }
+    | { readonly file: string; readonly source: "recording"; readonly text: string; readonly converted: boolean; readonly ms: number };
 export type SavedPhrase = { readonly text: string; readonly audio?: SavedPhraseAudio };
 export type SavedPhrases = Readonly<Record<SavedPhraseId, SavedPhrase>>;
 
@@ -62,9 +66,16 @@ export const savedPhraseAudio = (phrases: unknown, id: SavedPhraseId): SavedPhra
     if (slot === null || typeof slot !== "object") return null;
     const audio = (slot as Record<string, unknown>).audio;
     if (audio === null || typeof audio !== "object") return null;
-    const { file, source, name, ms } = audio as Record<string, unknown>;
-    return typeof file === "string" && source === "file" && typeof name === "string" && typeof ms === "number" ? { file, source, name, ms } : null;
+    const { file, source, name, text, converted, ms } = audio as Record<string, unknown>;
+    if (typeof file !== "string" || typeof ms !== "number") return null;
+    if (source === "file" && typeof name === "string") return { file, source, name, ms };
+    if (source === "recording" && typeof text === "string" && typeof converted === "boolean") return { file, source, text, converted, ms };
+    return null;
 };
+
+// A recording made from other words than the phrase has now: it says what it said then.
+export const savedPhraseRecordingStale = (audio: SavedPhraseAudio | null, text: string): boolean =>
+    audio?.source === "recording" && audio.text.trim() !== text.trim();
 
 // The codes the core refuses a slot's audio with (native/core/src/controller/saved_phrases.rs and
 // astarot_tts::ClipError), each said in its own words (config_page.saved_phrases.audio.errors);
