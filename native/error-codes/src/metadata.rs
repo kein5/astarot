@@ -12,8 +12,10 @@ pub enum StatusClass {
     /// 409: the request may pass once the state changes, such as a download that is running or
     /// settings that changed meanwhile ([`Family::Refusal`]).
     Conflict,
-    /// Not the answer to a request: a feature that was running failed. The code goes out in a
-    /// notification or a state the UI reads, and to the usage events ([`Family::Failure`]).
+    /// Not the answer to a request. A feature that was running failed: the code goes out in a
+    /// notification or a state the UI reads, and to the usage events ([`Family::Failure`]). Or a
+    /// feature's state says how it is: the code is in the state or beside a successful answer, and
+    /// not a usage event ([`Family::State`]).
     Event,
 }
 
@@ -156,6 +158,11 @@ pub enum Family {
     /// [`StatusClass::BadRequest`] (400) when it cannot be done as asked. The core's own codes
     /// that are still strings are not listed yet (#1796).
     Refusal,
+    /// What a feature's state says, or a warning beside a successful answer, such as a list the
+    /// core could not read or a check's result (#1796). No answer carries it alone, so it has no
+    /// status ([`StatusClass::Event`]), and it is not a usage event: it says how a feature is,
+    /// not that something failed. The UI picks its own text for it.
+    State,
 }
 
 /// Everything the table says about one code.

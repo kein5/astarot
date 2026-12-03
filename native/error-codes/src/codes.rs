@@ -58,6 +58,9 @@ macro_rules! codes {
     (@row $wire:literal, refusal($status:ident)) => {
         Metadata { wire: $wire, status_class: StatusClass::$status, reported_to_telemetry: false, family: Family::Refusal }
     };
+    (@row $wire:literal, state()) => {
+        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: false, family: Family::State }
+    };
 }
 
 impl UiErrorCode {
@@ -75,7 +78,7 @@ impl UiErrorCode {
     pub fn body(self) -> Option<&'static Body> {
         match &self.metadata().family {
             Family::Reply(body) => Some(body),
-            Family::Failure(_) | Family::Refusal => None,
+            Family::Failure(_) | Family::Refusal | Family::State => None,
         }
     }
 
@@ -83,7 +86,7 @@ impl UiErrorCode {
     pub fn area(self) -> Option<Area> {
         match self.metadata().family {
             Family::Failure(area) => Some(area),
-            Family::Reply(_) | Family::Refusal => None,
+            Family::Reply(_) | Family::Refusal | Family::State => None,
         }
     }
 }
