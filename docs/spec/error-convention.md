@@ -99,13 +99,12 @@ The core's log writes each of its two files on a thread of its own (#1797). A wr
 - Each crate's table has a test that every row comes back from its wire string. The examples of `code_table!` (`cargo test --doc` of `native/error-codes`) check that two rows with the same wire string do not build.
 - `native/speech-server/tests/causes.rs` and `native/llama-server/tests/causes.rs`: each failure of a server's run writes its line, with speech.cpp's own code where it printed one and the exit status or the signal it ended with, a run that was stopped writes none, and no line holds what the server printed.
 
-What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. This is the case for the parts listed in the next section. Nor do the checks find a code of the core's own that is written as a string and is not a row of the table.
+What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. Nor do the checks find a code of the core's own that is written as a string and is not a row of the table.
 
 ## Parts that do not follow it yet
 
-As of 2026-12-04, these parts still hold codes as strings (#1796):
+As of 2026-12-04, one part does not follow it yet (#1796):
 
-- The `Result<_, String>` of the app's update commands in `src-tauri` (`app_update.rs`).
 - `vc_capture_invalid` is a row of the core's table that no code raises since the Python worker. Whether to remove the row is not decided.
 
 ---
@@ -209,11 +208,10 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 - 各クレートの表には、どの行も通信の文字列から引き当てられることを確かめる試験がある。`code_table!`の例（`native/error-codes`の`cargo test --doc`）は、同じ通信の文字列の2行がビルドできないことを確かめる。
 - `native/speech-server/tests/causes.rs`と`native/llama-server/tests/causes.rs`：サーバーの実行の失敗ごとにその行を書くこと、speech.cppが失敗の行を出したときはspeech.cpp自身のコードを、終わったときは終了状態かシグナルを書くこと、止めた実行は何も書かないこと、どの行にもサーバーが出した文が入らないこと。
 
-検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。次の節に挙げる部分がこれに当たる。中核自身のコードで、文字列で書かれ表の行でないものも、検査は見つけない。
+検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。中核自身のコードで、文字列で書かれ表の行でないものも、検査は見つけない。
 
 ## まだ規約に沿っていない部分
 
-2026-12-04の時点で、次の部分はまだコードを文字列で持つ（#1796）。
+2026-12-04の時点で、次の1つがまだ規約に沿っていない（#1796）。
 
-- `src-tauri`のアプリの更新のコマンド（`app_update.rs`）の`Result<_, String>`。
 - `vc_capture_invalid`は中核の表の行だが、Pythonのワーカーのあと、どのコードも出していない。行を消すかは決まっていない。

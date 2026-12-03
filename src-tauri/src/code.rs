@@ -83,6 +83,21 @@ astarot_error_codes::code_table! {
         PortalShortcutUnknown = "portal_shortcut_unknown";
         PortalShortcutInvalid = "portal_shortcut_invalid";
 
+        // App updates: a command from another window, a copy that cannot update itself, a check
+        // or an install already running, and the check's, the download's and the install's
+        // failures.
+        UpdateForbidden = "update_forbidden";
+        UpdateUnsupported = "update_unsupported";
+        UpdateBusy = "update_busy";
+        UpdateCheckFailed = "update_check_failed";
+        UpdateMetadataMissing = "update_metadata_missing";
+        UpdateNotChecked = "update_not_checked";
+        UpdateNotListed = "update_not_listed";
+        UpdateNotFound = "update_not_found";
+        UpdateDownloadFailed = "update_download_failed";
+        UpdateSignatureInvalid = "update_signature_invalid";
+        UpdateInstallFailed = "update_install_failed";
+
         // A window shared through the ScreenCast portal for chat reading (Linux).
         ScreencastForbidden = "screencast_forbidden";
         ScreencastUnavailable = "screencast_unavailable";
