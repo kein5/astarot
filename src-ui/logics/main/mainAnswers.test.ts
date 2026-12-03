@@ -41,6 +41,34 @@ test("the window is not put back on top without its handle, and the switch puts 
     assert.deepEqual([onTop, sent, runtime.store.get(stores.Atom_ForegroundStatus)], [[true], ["/set/enable/foreground"], { state: "ok", data: true }]);
 });
 
+// #1077: the VR panel's "stop all" turns off a switch whose start is not answered yet. The core may
+// give that off up (423) while a slow start goes on, so a start that answers "on" is turned off then.
+test("an off while a start waits is sent at once, and again when the start answers on", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const sent: string[] = [];
+    const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
+    });
+    stores.sessionRegistry.backend_subprocess = unchecked({});
+    const mic = stores.SWITCH_STATES.transcription_send;
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    assert.deepEqual(sent, ["/set/disable/transcription_send"]);
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
+    assert.deepEqual(sent, ["/set/disable/transcription_send", "/set/disable/transcription_send"], "the start that answered on is turned off");
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
+    assert.equal(sent.length, 2, "a later on of the user's own stays on");
+    // A switch already off, or on, is not pressed; a start that fails needs nothing more.
+    subject.setMainSwitch("transcription_send", true);
+    assert.equal(sent.length, 2);
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(false, "/set/enable/transcription_send");
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
+    assert.equal(sent.length, 3);
+});
+
 // The VR language window asks for the language settings again when it opens.
 test("a refresh asks again for the five language settings and marks each one as waiting", async () => {
     const { runtime, stores } = await loadBridgeStore();

@@ -42,11 +42,21 @@ const windowOf = (appWindow: typeof windowContext.appWindow) => {
     return appWindow;
 };
 
+// The switches turned off while their start was not answered yet (setMainSwitch, #1077). The core
+// gives up an off that waits about 20 seconds for the start (423) while a speech server may take
+// longer to be ready, so a start that still answers "on" afterwards is turned off then.
+const offAfterStart = new Set<ToggledSwitchId>();
+
 // What takes a switch's answers: its atom's update, named after the atom as the IPC reference names
 // it (updateTranslationStatus and the others).
 const receiverOf = (feature: ToggledFeature) => {
     const name = `update${feature.toggle.state}`;
-    return { [name]: (enabled: boolean) => { SWITCH_STATES[feature.id].update(enabled); } }[name];
+    return { [name]: (enabled: boolean) => {
+        SWITCH_STATES[feature.id].update(enabled);
+        if (!offAfterStart.delete(feature.id) || enabled !== true) return;
+        const current = getDefaultStore().get(Atom_SwitchStates)[feature.id];
+        mainSwitch(feature, current, sendCommand).set(false);
+    } }[name];
 };
 
 // The window kept on top, registered with the main switches (domainReceivers.ts, #1326).
@@ -123,6 +133,9 @@ export const setMainSwitch = (id: ToggledSwitchId, on: boolean): void => {
     const current = getDefaultStore().get(Atom_SwitchStates)[id];
     const startingOn = current.state === "pending" && current.data !== true;
     if (current.state === "pending" ? !(startingOn && !on) : current.data === on) return;
+    // A start that answers "on" after this off is turned off again when it does.
+    if (startingOn) offAfterStart.add(id);
+    else offAfterStart.delete(id);
     mainSwitch(feature, current, sendCommand).set(on);
 };
 
