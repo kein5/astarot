@@ -1226,10 +1226,11 @@ fn a_microphone_whose_open_waits_is_reported_as_waiting() {
 
 #[test]
 fn a_microphone_windows_holds_or_refuses_is_told_as_such() {
-    // The reason Mic input's switch gives when its microphone's open fails with `code`.
-    let reason = |code: &str| {
+    // The reason Mic input's switch gives when its microphone's open fails with `code`, as
+    // WASAPI fails it: a code of the audio route's table.
+    let reason = |code: astarot_audio_routing::Code| {
         let run = start(Platform::Linux, json!({}), true);
-        run.capture.refuse_with("alsa.mic", code);
+        run.capture.refuse_with("alsa.mic", astarot_audio_routing::Error::new(code));
         let mark = run.ui.lines().len();
         assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
         let failed = run.ui.wait_from(mark, "the failure", |l| l["endpoint"] == "/set/enable/transcription_send" && l["status"] == 400);
@@ -1237,10 +1238,11 @@ fn a_microphone_windows_holds_or_refuses_is_told_as_such() {
         run.ui.stop();
         failed["result"]["details"]["reason"].as_str().unwrap_or_default().to_string()
     };
-    assert_eq!(reason("asr_capture_start_timeout"), "asr_capture_start_timeout");
-    assert_eq!(reason("asr_capture_stream_create_failed"), "asr_capture_stream_create_failed");
+    use astarot_audio_routing::Code as Route;
+    assert_eq!(reason(Route::AsrCaptureStartTimeout), "asr_capture_start_timeout");
+    assert_eq!(reason(Route::AsrCaptureStreamCreateFailed), "asr_capture_stream_create_failed");
     // Another failure to open is still a capture that stopped.
-    assert_eq!(reason("asr_capture_endpoint_missing"), "realtime_capture_failed");
+    assert_eq!(reason(Route::AsrCaptureEndpointMissing), "realtime_capture_failed");
 }
 
 #[test]

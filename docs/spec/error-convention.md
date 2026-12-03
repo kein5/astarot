@@ -51,13 +51,14 @@ A crate that fails with codes of its own names them by an enum. The crates with 
 | `astarot-voice-conversion` | `native/voice-conversion/src/code.rs` | `Stage` (a start, what a worker may say, the pipe, a session, a runtime setup, the audition) |
 | `astarot-tts` | `native/tts/src/code.rs` | Nothing (`code_table!`) |
 | `astarot-transcription` (realtime recognition) | `native/transcription/src/realtime/code.rs` | Nothing (`code_table!`) |
+| `astarot-transcription` (the capture: its open and its endpoints) | `native/transcription/src/capture/code.rs` | Nothing (`code_table!`) |
 | `astarot-speech-server` | `native/speech-server/src/code.rs` | Nothing (`code_table!`) |
 | `astarot-llama-server` | `native/llama-server/src/code.rs` | Nothing (`code_table!`) |
 
-Other crates write their few codes in a `match` on their error enum (`Failure::code` in `native/talk-ai/src/session.rs`), or answer with a `UiErrorCode` itself (`StartError::code` in `native/ocr-runtime/src/pipeline.rs`).
+Other crates write their few codes in a `match` on their error enum (`Failure::code` in `native/talk-ai/src/session.rs`), or answer with a `UiErrorCode` itself (`StartError::code` in `native/ocr-runtime/src/pipeline.rs`, and the server VAD's `Unusable` in `native/transcription/src/server_vad.rs`).
 
-- A crate raises its own codes as variants of its table, never as string literals. A code that another crate raised is carried as it is: as that crate's error where the crate depends on it (`astarot_voice_conversion::Error` holds the audio route's errors), or as its wire string where it does not (`SpeechError` of `astarot-tts` holds an output device's or the voice changer's code that way).
-- A code may be a row of two tables when two crates raise it, with the same wire string in both: `vc_block_expired` in the voice changer's and the audio route's, and `asr_capture_start_timeout` and `asr_capture_stream_create_failed` in realtime recognition's and the audio route's.
+- A crate raises its own codes as variants of its table, never as string literals. A code that another crate raised is carried as it is: as that crate's error where the crate depends on it (`astarot_voice_conversion::Error` and the capture's `CaptureError` hold the audio route's errors), or as its wire string where it does not (`SpeechError` of `astarot-tts` holds an output device's or the voice changer's code that way, and the server VAD's `Unusable` a speech server's code that the core gave as the reason it has no server).
+- A code may be a row of more than one table when more than one crate raises it, with the same wire string in each: `vc_block_expired` in the voice changer's and the audio route's, and seven codes of the capture's in the audio route's, which raises them too, in its own captures and when it reads the system's default. Two of the seven, `asr_capture_start_timeout` and `asr_capture_stream_create_failed`, are realtime recognition's too, which reports them as its own.
 - A crate's code reaches the UI and the usage events by its wire string. The core's table decides how: a failure code reported under its area, a refusal answered with its row's status, or neither. A crate's code that the UI must tell apart needs a row in the core's table too.
 - Do not classify codes at a boundary by a prefix of their string (`starts_with("vc_")`) or by a hand-written list. Use what the tables say: the family and area of the core's table, or the group or stage of the crate's.
 
@@ -100,9 +101,9 @@ What the checks do not catch: where the core reads a code it got from another cr
 
 ## Parts that do not follow it yet
 
-As of 2026-12-03, these parts still hold codes as strings (#1796):
+As of 2026-12-04, these parts still hold codes as strings (#1796):
 
-- The `Result<_, String>` at the boundaries of `src-tauri` and `astarot-transcription` (the capture's open and its endpoints, the server VAD).
+- The `Result<_, String>` at the boundaries of `src-tauri`.
 - `vc_capture_invalid` is a row of the core's table that no code raises since the Python worker. Whether to remove the row is not decided.
 
 ---
@@ -158,13 +159,14 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 | `astarot-voice-conversion` | `native/voice-conversion/src/code.rs` | `Stage`（開始、ワーカーが言えること、パイプ、セッション、ランタイムの準備、試聴） |
 | `astarot-tts` | `native/tts/src/code.rs` | なし（`code_table!`） |
 | `astarot-transcription`（リアルタイム認識） | `native/transcription/src/realtime/code.rs` | なし（`code_table!`） |
+| `astarot-transcription`（録音を開くところと録音の端点） | `native/transcription/src/capture/code.rs` | なし（`code_table!`） |
 | `astarot-speech-server` | `native/speech-server/src/code.rs` | なし（`code_table!`） |
 | `astarot-llama-server` | `native/llama-server/src/code.rs` | なし（`code_table!`） |
 
-ほかのクレートは、少ないコードをエラーの列挙型の`match`で書く（`native/talk-ai/src/session.rs`の`Failure::code`）か、`UiErrorCode`そのもので答える（`native/ocr-runtime/src/pipeline.rs`の`StartError::code`）。
+ほかのクレートは、少ないコードをエラーの列挙型の`match`で書く（`native/talk-ai/src/session.rs`の`Failure::code`）か、`UiErrorCode`そのもので答える（`native/ocr-runtime/src/pipeline.rs`の`StartError::code`と、`native/transcription/src/server_vad.rs`のサーバーのVADの`Unusable`）。
 
-- クレートは自分のコードを表の列挙子で出し、文字列のリテラルでは出さない。ほかのクレートが出したコードは、そのまま運ぶ。そのクレートに依存しているならそのクレートのエラーとして運び（`astarot_voice_conversion::Error`は音声経路のエラーを持つ）、依存していないなら通信の文字列として運ぶ（`astarot-tts`の`SpeechError`は、出力の機器やボイスチェンジャーのコードをそうして持つ）。
-- 2つのクレートが出すコードは、両方の表の行になってよい。通信の文字列は同じにする。ボイスチェンジャーと音声経路の`vc_block_expired`、リアルタイム認識と音声経路の`asr_capture_start_timeout`と`asr_capture_stream_create_failed`がそうである。
+- クレートは自分のコードを表の列挙子で出し、文字列のリテラルでは出さない。ほかのクレートが出したコードは、そのまま運ぶ。そのクレートに依存しているならそのクレートのエラーとして運び（`astarot_voice_conversion::Error`と録音の`CaptureError`は音声経路のエラーを持つ）、依存していないなら通信の文字列として運ぶ（`astarot-tts`の`SpeechError`は、出力の機器やボイスチェンジャーのコードをそうして持つ。サーバーのVADの`Unusable`は、サーバーがない理由として中核が返した音声サーバーのコードをそうして持つ）。
+- 2つ以上のクレートが出すコードは、それぞれの表の行になってよい。通信の文字列は同じにする。ボイスチェンジャーと音声経路の`vc_block_expired`と、録音の表の7つのコードがそうである。この7つは、音声経路も自分の録音とシステムの既定の読み取りで出すので、音声経路の表にも行がある。そのうち`asr_capture_start_timeout`と`asr_capture_stream_create_failed`の2つは、リアルタイム認識が自分のコードとして報告するので、リアルタイム認識の表にも行がある。
 - クレートのコードは、通信の文字列でUIと利用状況の通知に届く。どう扱うかは中核の表が決める。領域の失敗のコードとして報告するか、行の状態で答える断りか、どちらでもないかである。UIが見分ける必要のあるクレートのコードには、中核の表にも行が要る。
 - 境界でコードを文字列の接頭辞（`starts_with("vc_")`）や手書きの一覧で分類しない。表が持つこと、つまり中核の表の種類と領域、クレートの表のグループや段階を使う。
 
@@ -207,7 +209,7 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 
 ## まだ規約に沿っていない部分
 
-2026-12-03の時点で、次の部分はまだコードを文字列で持つ（#1796）。
+2026-12-04の時点で、次の部分はまだコードを文字列で持つ（#1796）。
 
-- `src-tauri`と`astarot-transcription`の境界の`Result<_, String>`（録音を開くところと録音の端点、サーバーのVAD）。
+- `src-tauri`の境界の`Result<_, String>`。
 - `vc_capture_invalid`は中核の表の行だが、Pythonのワーカーのあと、どのコードも出していない。行を消すかは決まっていない。
