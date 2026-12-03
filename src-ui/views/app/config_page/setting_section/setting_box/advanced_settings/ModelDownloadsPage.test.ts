@@ -595,6 +595,9 @@ test("a download's readout follows its phase, with its progress, its error and t
     assert.deepEqual(ready.buttons[0], ["model_downloads.apply", false, "primary", undefined]);
     buttonNamed(ready.card, "model_downloads.apply").props.onClick();
     assert.deepEqual(p.sent.at(-1), ["/run/apply_model_download", { id: "m", job_id: "j2", expected: { model: "/m.gguf" } }]);
+    // A caller that fixes Listening's own model has the Apply write Listening's field (#1242, #517).
+    buttonNamed(view({ job_id: "j2", phase: "ready" }, {}, { applySource: "speaker" }).card, "model_downloads.apply").props.onClick();
+    assert.deepEqual(p.sent.at(-1), ["/run/apply_model_download", { id: "m", job_id: "j2", expected: { model: "/m.gguf" }, source: "speaker" }]);
     // Apply waits while another download runs, while the page is busy or edited, and without the saved paths it replaces.
     assert.equal(view({ job_id: "j2", phase: "ready" }, { pending: [{ endpoint: "/run/start_model_download", id: "x", job_id: null }] }).buttons[0][1], true);
     assert.equal(view({ job_id: "j2", phase: "ready" }, {}, { expected: {} }).buttons[0][1], true);

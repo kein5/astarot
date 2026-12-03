@@ -134,8 +134,9 @@ export const stillLoads = (source: CaptionSource, field: AsrFileField, path: str
 
 // Whether the switch's server loads the file a download put (#517): the model that tells the
 // language is the switch's once its apply wrote that file into the field the switch's server loads,
-// Listening's own or Mic input's. That the job was applied does not say into which field: the
-// card's own Apply writes Mic input's. The core writes the job's path as it is, so it is compared as is.
+// Listening's own or Mic input's. That the job was applied does not say into which field: an Apply
+// that names no input, as the catalog page's, writes Mic input's. The core writes the job's path as
+// it is, so it is compared as is.
 export const loadsDownload = (source: CaptionSource, asr: AsrFiles | null | undefined,
     job: { readonly paths?: Readonly<Record<string, string>> } | null | undefined): boolean => {
     const file = text(job?.paths?.model);

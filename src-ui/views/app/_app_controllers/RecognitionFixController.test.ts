@@ -186,8 +186,10 @@ test("on the bundled server, a model that tells the language is offered through 
     const tree = s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] });
     const offer = find(tree, node => node.type === "model-downloads");
     assert.ok(offer);
-    // For Listening it is Listening's own model (#1242): the field it fills is Listening's.
-    assert.deepEqual([offer.props.targets, offer.props.only, offer.props.expected], [["asr"], ["qwen3-asr-06b-q8"], { asr: { model: "" } }]);
+    // For Listening it is Listening's own model (#1242): the field it fills is Listening's, and the
+    // card's own Apply writes that field too (#517).
+    assert.deepEqual([offer.props.targets, offer.props.only, offer.props.expected, offer.props.applySource],
+        [["asr"], ["qwen3-asr-06b-q8"], { asr: { model: "" } }, "speaker"]);
     assert.equal(find(tree, node => node.type === "h3")?.props.children, "recognition_fix.detect_heading");
     // Not when the language is merely unsupported, nor on a server of the user's own.
     assert.equal(find(s.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["ja"] }), node => node.type === "model-downloads"), null);
@@ -233,9 +235,9 @@ test("the downloaded model is applied once, and the switch turns on once that ap
     assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
 });
 
-// The card's own Apply names no input: it writes Mic input's model. Its job is applied all the same,
-// and that alone does not say that Listening has the model that tells the language.
-test("the model applied into Mic input's field by the card's own Apply does not turn Listening on", async context => {
+// An Apply that names no input (the catalog page's) writes Mic input's model. Its job is applied all
+// the same, and that alone does not say that Listening has the model that tells the language.
+test("the model applied into Mic input's field by an Apply that names no input does not turn Listening on", async context => {
     const s = await fixture(context);
     const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
     offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
@@ -296,7 +298,7 @@ test("when the two models do not fit, Listening is offered Mic input's model and
 test("for Mic input, the model that tells the language becomes Mic input's", async context => {
     const s = await fixture(context);
     const offer = find(s.open(SEND, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
-    assert.deepEqual(offer?.props.expected, { asr: { model: "/models/reazonspeech.gguf" } });
+    assert.deepEqual([offer?.props.expected, offer?.props.applySource], [{ asr: { model: "/models/reazonspeech.gguf" } }, undefined]);
     offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
     await settled();
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready" } };
@@ -565,6 +567,19 @@ const damagedCard = (s: Awaited<ReturnType<typeof fixture>>) => {
 const APPLY = "/run/apply_model_download";
 const applyOf = (job_id: string) => [APPLY, { id: "reazonspeech-v2-q8", job_id, expected: { model: "/models/reazonspeech.gguf" } }];
 const waitingOf = (s: Awaited<ReturnType<typeof fixture>>) => s.runtime.render(s.hook.useRecognitionFix).waiting;
+
+// Listening's own model downloaded again is Listening's: the card's own Apply writes that field (#1242).
+test("the card of Listening's own damaged model applies it for Listening, and Mic input's for Mic input", async context => {
+    const s = await fixture(context);
+    const OWN = { id: "own-asr", target: "asr", name: "Own · Q8_0", total_bytes: 1, destination: "/models/own", artifacts: [{ filename: "own.gguf", size: 1 }] };
+    s.state.catalog = { models: [QWEN, REAZON, OWN] };
+    s.state.listening = "/models/own/own.gguf";
+    s.state.unreadable = ["own-asr", "reazonspeech-v2-q8"];
+    const cards = (endpoint: string) => nodesIn(find(s.open(endpoint, { reason: "speech_server_model_unreadable" }), node => !!node.props?.["data-recognition-fix-damaged"]))
+        .filter(node => node.type === "model-downloads").map(node => [node.props.only, node.props.applySource]);
+    assert.deepEqual(cards(RECEIVE), [[["own-asr"], "speaker"]]);
+    assert.deepEqual(cards(SEND), [[["reazonspeech-v2-q8"], undefined]]);
+});
 
 // A start that made no job ends the wait: the sender did not send it, it did not leave, the core
 // refused it, or the session ended. So does one whose answer never came: its job cannot be told

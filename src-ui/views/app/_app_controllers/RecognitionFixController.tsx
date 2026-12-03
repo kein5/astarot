@@ -104,8 +104,9 @@ export const RecognitionFixController = () => {
     }, [ready, busy, waiting?.applying]);
     // The model is there once this job's apply has gone through: a path saved does not say whose
     // apply saved it, and a model downloaded again keeps its path (#517). A model that tells the
-    // language is the switch's once the field its server loads holds the job's file as well: the
-    // card's own Apply writes Mic input's field, and the saved settings come after the apply's answer.
+    // language is the switch's once the field its server loads holds the job's file as well: an
+    // Apply that names no input (the catalog page's) writes Mic input's field, and the saved settings
+    // come after the apply's answer.
     const arrived = !!waiting && ours?.phase === "applied" && (!!waiting.again || loadsDownload(waiting.fix.source, asr, ours));
     // Cancelled, failed, or a later download or check of the model took its place: its own card says why.
     const abandoned = followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled";
@@ -208,6 +209,7 @@ export const RecognitionFixController = () => {
                 <h3>{t("recognition_fix.detect_heading")}</h3>
                 <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech.languages.length })}</p>
                 <ModelDownloads targets={["asr"]} only={[detecting.id]} expected={{ asr: { model: saved } }}
+                    applySource={fix.source === "speaker" ? "speaker" : undefined}
                     onStart={(id, started) => follow({ fix, model: id, job: null, expected: saved }, started)} />
             </section>}
             {/* A model the catalog downloaded whose file the server could not use (#517): its review
@@ -216,7 +218,7 @@ export const RecognitionFixController = () => {
                 <h3>{t("recognition_fix.damaged_heading")}</h3>
                 <p>{t("recognition_fix.damaged_body", { name })}</p>
                 {damaged.map(model => <ModelDownloads key={model.entry.id} targets={[model.entry.target]} only={[model.entry.id]}
-                    expected={{ [model.entry.target]: { model: model.expected } }}
+                    expected={{ [model.entry.target]: { model: model.expected } }} applySource={model.source}
                     onStart={(id, started) => follow({ fix, model: id, job: null, expected: model.expected, again: true,
                         field: model.field, ...(model.source && { source: model.source }) }, started)} />)}
             </section>}
