@@ -233,12 +233,19 @@ pub(crate) enum Happening {
     Ready,
     /// The user started speaking.
     UserSpeaking,
-    /// The service started an answer, or the user ended a turn for it.
+    /// The service started an answer.
     Answering,
+    /// The user ended a turn: the service is to answer it.
+    TurnEnded,
+    /// Audio of the answer came from the service (it may not be playing yet).
+    AudioCame,
     /// Words of the answer, as it is spoken.
     Transcript(String),
-    /// The service finished sending the answer (it may still be playing).
+    /// The service finished sending an answer (it may still be playing). It may be an earlier
+    /// answer's that ends late, after the next one started.
     AnswerDone,
+    /// The user stopped the answer.
+    Stopped,
     /// This much of the answer was played: its tone, or none while the avatar is off and the
     /// tone is not measured.
     Played(Vec<Tone>),
@@ -253,18 +260,26 @@ pub(crate) enum Happening {
 pub(crate) struct CueState {
     phase: Phase,
     feeling: Option<(Emotion, f32)>,
+    /// Answers the service started and finished: every answer it starts it also finishes, so the
+    /// latest one is done once as many finished as started (a service that never says it starts
+    /// one, Gemini Live, finishes more).
+    started: u64,
+    finished: u64,
+    /// Audio of the latest answer came: its end is then the end of its audio, not of its sending.
+    audio_came: bool,
 }
 
 impl Default for CueState {
     fn default() -> Self {
-        CueState { phase: Phase::Idle, feeling: None }
+        CueState { phase: Phase::Idle, feeling: None, started: 0, finished: 0, audio_came: false }
     }
 }
 
 impl CueState {
     /// The notice for `happening`, or none when the avatar would show the same as before.
     pub(crate) fn hear(&mut self, session_id: u64, happening: Happening) -> Option<Value> {
-        let before = self.clone();
+        // What the avatar shows; the counts behind it are not shown.
+        let before = (self.phase, self.feeling);
         let mut tone = Vec::new();
         match happening {
             Happening::Ready => {
@@ -276,7 +291,20 @@ impl CueState {
                     self.phase = Phase::Listening;
                 }
             }
+            Happening::AudioCame => self.audio_came = true,
+            Happening::Stopped => {
+                if matches!(self.phase, Phase::Thinking | Phase::Speaking) {
+                    self.phase = Phase::Listening;
+                }
+            }
+            Happening::TurnEnded => {
+                if self.phase != Phase::Idle {
+                    self.phase = Phase::Thinking;
+                }
+            }
             Happening::Answering => {
+                self.started += 1;
+                self.audio_came = false;
                 if self.phase != Phase::Idle {
                     self.phase = Phase::Thinking;
                     // A new answer starts with no feeling until its words carry one.
@@ -288,10 +316,12 @@ impl CueState {
                     self.feeling = Some(feeling);
                 }
             }
-            // An answer that ended before any of its audio played (a text-only answer, or one cut
-            // short) leaves the avatar listening, not thinking.
+            // The latest answer ended without any audio (a text-only answer, or one cut short):
+            // the avatar listens again. An earlier answer's late end, or an answer whose audio
+            // came and is still to play, leaves it as it is.
             Happening::AnswerDone => {
-                if self.phase == Phase::Thinking {
+                self.finished += 1;
+                if self.phase == Phase::Thinking && self.finished >= self.started && !self.audio_came {
                     self.phase = Phase::Listening;
                 }
             }
@@ -309,7 +339,7 @@ impl CueState {
             }
             Happening::Closed => *self = CueState::default(),
         }
-        (!tone.is_empty() || *self != before).then(|| self.notice(session_id, &tone))
+        (!tone.is_empty() || (self.phase, self.feeling) != before).then(|| self.notice(session_id, &tone))
     }
 
     fn notice(&self, session_id: u64, tone: &[Tone]) -> Value {
@@ -472,18 +502,37 @@ mod tests {
         assert_eq!(state(cues.hear(1, Happening::Quiet)), Some("listening".into()));
         assert_eq!(cues.hear(1, Happening::Quiet), None);
         // Audio played while the avatar is off says it speaks, without a tone.
+        cues.hear(1, Happening::AnswerDone);
         cues.hear(1, Happening::Answering);
         let quiet = cues.hear(1, Happening::Played(Vec::new())).unwrap();
         assert_eq!((quiet["state"].as_str(), quiet["tone"].is_null()), (Some("speaking"), true));
         assert_eq!(cues.hear(1, Happening::Played(Vec::new())), None, "the same as before");
+        cues.hear(1, Happening::AnswerDone);
         cues.hear(1, Happening::Quiet);
-        // An answer that ends before any audio played leaves the avatar listening; one that
-        // played keeps speaking until the audio pauses.
+        // An answer that ends before any audio came leaves the avatar listening; one that played
+        // keeps speaking until the audio pauses.
         cues.hear(1, Happening::Answering);
         assert_eq!(state(cues.hear(1, Happening::AnswerDone)), Some("listening".into()));
         cues.hear(1, Happening::Answering);
         cues.hear(1, Happening::Played(vec![Tone { level: 0.5, pitch: 0.0, brightness: 0.0 }]));
         assert_eq!(cues.hear(1, Happening::AnswerDone), None);
+        cues.hear(1, Happening::Quiet);
+        // Audio that came and waits to play: the end of its sending does not end the thinking.
+        cues.hear(1, Happening::Answering);
+        cues.hear(1, Happening::AudioCame);
+        assert_eq!(cues.hear(1, Happening::AnswerDone), None);
+        assert_eq!(state(cues.hear(1, Happening::Played(Vec::new()))), Some("speaking".into()));
+        cues.hear(1, Happening::Quiet);
+        // An earlier answer that ends late (it was cut, and the next started) does not end the
+        // next one's thinking; the next one's own end does.
+        cues.hear(1, Happening::Answering);
+        cues.hear(1, Happening::Stopped);
+        cues.hear(1, Happening::Answering);
+        assert_eq!(cues.hear(1, Happening::AnswerDone), None, "the cut answer's late end");
+        assert_eq!(state(cues.hear(1, Happening::AnswerDone)), Some("listening".into()));
+        // The user's own end of a turn thinks; stopping the answer listens again.
+        cues.hear(1, Happening::TurnEnded);
+        assert_eq!(state(cues.hear(1, Happening::Stopped)), Some("listening".into()));
         let closed = cues.hear(1, Happening::Closed).unwrap();
         assert_eq!((closed["state"].as_str(), closed["tone"].is_null()), (Some("idle"), true));
     }

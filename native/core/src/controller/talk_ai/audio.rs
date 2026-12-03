@@ -233,13 +233,12 @@ pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
         }
         talk.end_turn();
         // The user's turn is over: the avatar thinks until the answer plays (#977).
-        state.cues.hear(super::avatar_cues::Happening::Answering);
+        state.cues.hear(super::avatar_cues::Happening::TurnEnded);
     } else {
         audio.interrupt();
         talk.interrupt();
         // The user stopped the answer: the avatar listens again, whether or not audio played.
-        state.cues.hear(super::avatar_cues::Happening::Quiet);
-        state.cues.hear(super::avatar_cues::Happening::AnswerDone);
+        state.cues.hear(super::avatar_cues::Happening::Stopped);
     }
     ok(true)
 }
