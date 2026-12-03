@@ -7,7 +7,7 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, languageSettingId, retriesServer, withLanguage } from "../../../logics/transcription/recognitionFix";
+import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, languageSettingId, retriesServer, stillLoads, withLanguage } from "../../../logics/transcription/recognitionFix";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
 import { useRealtimeASR } from "../../../logics/transcription/useRealtimeASR";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
@@ -46,7 +46,7 @@ export const RecognitionFixController = () => {
     const { request, setRequest, waiting, setWaiting } = useRecognitionFix();
     const { settings: realtime, send: sendRealtime } = useRealtimeASR();
     const { settings: speech, send: sendSpeech } = useSpeechServers();
-    const { catalog, state: downloads, error: downloadError, send: sendDownload } = useModelDownloads();
+    const { catalog, state: downloads, error: downloadError, pending, send: sendDownload } = useModelDownloads();
     const { switches } = useMainFunction();
     const { showNotification_Success, showNotification_Error } = useNotificationStatus();
     const { openSetup } = useFirstRunSetup();
@@ -88,19 +88,24 @@ export const RecognitionFixController = () => {
     const ours = job?.job_id && job.job_id !== waiting?.before ? job : undefined;
     const ready = ours?.phase === "ready" ? ours.job_id : null;
     const applied = useRef<string | null>(null);
+    // Sent once no other request of the downloads waits for its answer (the start's, while a poll
+    // already shows the job ready): the sender drops a request then, and it would not be sent again.
+    const busy = !!pending?.length;
     useEffect(() => {
-        if (!ready || !waiting || applied.current === ready) return;
+        if (!ready || !waiting || applied.current === ready || busy) return;
         applied.current = ready;
         const source = waiting.again ? waiting.source : waiting.fix.source === "speaker" ? "speaker" : undefined;
         void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
             ...(source && { source }) });
-    }, [ready]);
+    }, [ready, busy]);
     // A model downloaded again keeps its path: it is back once its apply has gone through (#517).
     const arrived = !!waiting && (waiting.again ? ours?.phase === "applied" : saved !== "" && saved !== waiting.expected);
     // A start the core refused made no job (the send clears the error, a refusal sets it): the wait
     // ends there, so that a later download of the same model, from elsewhere, is not taken for it
     // and turns no switch on.
-    const notStarted = !!waiting && !ours && !!downloadError;
+    // No answer in time (request_unconfirmed) is not a refusal: the start may have gone through, and
+    // its job is still awaited.
+    const notStarted = !!waiting && !ours && !!downloadError && downloadError !== "request_unconfirmed";
     const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled" || notStarted;
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
     // model it loaded until it is stopped (#1149 links the server to the switches).
@@ -111,7 +116,9 @@ export const RecognitionFixController = () => {
             const fix = waiting.fix;
             setWaiting(null);
             showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
-            turnOn(fix);
+            // A model downloaded again turns the switch on only while its server still loads that
+            // file: the input may have been given another model meanwhile.
+            if (!waiting.again || !waiting.field || stillLoads(fix.source, waiting.field, waiting.expected, asr)) turnOn(fix);
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own card says why
         } else if (refused) {
@@ -206,7 +213,7 @@ export const RecognitionFixController = () => {
                 {damaged.map(model => <ModelDownloads key={model.entry.id} targets={[model.entry.target]} only={[model.entry.id]}
                     expected={{ [model.entry.target]: { model: model.expected } }}
                     onStart={id => setWaiting({ fix, model: id, before: downloads.jobs[id]?.job_id ?? null, expected: model.expected, again: true,
-                        ...(model.source && { source: model.source }) })} />)}
+                        field: model.field, ...(model.source && { source: model.source }) })} />)}
             </section>}
             {fix.kind === "bundle" && linkFailed && <p role="alert">{t("model_downloads.link_error")} <code>{installUrl}</code></p>}
             <DialogFooter>

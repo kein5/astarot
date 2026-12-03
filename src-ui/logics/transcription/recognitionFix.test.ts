@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { damagedModels, detectingAsr, firstLanguage, languageSettingId, recognitionFixOf, retriesServer, withLanguage } from "./recognitionFix.ts";
+import { damagedModels, detectingAsr, firstLanguage, languageSettingId, recognitionFixOf, retriesServer, stillLoads, withLanguage } from "./recognitionFix.ts";
 import type { ModelCatalogRow } from "../voice/useModelDownloads";
 import type { SetupCatalog } from "../setup/firstRunSetup.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -111,6 +111,7 @@ test("a damaged model the switch's server loads is offered to download again, an
     // Listening's server: its own model, for the speaker source, and the VAD.
     assert.deepEqual(ids(damagedModels(fix(RECEIVE), catalog, ["asr-a", "asr-b", "vad-a"], asr)),
         [["asr-b", path("asr-b"), "speaker"], ["vad-a", path("vad-a"), null]]);
+    assert.deepEqual(damagedModels(fix(RECEIVE), catalog, ["asr-b", "vad-a"], asr).map(model => model.field), ["listening_model", "vad_model"]);
     // Without one of its own, Listening uses Mic input's.
     assert.deepEqual(ids(damagedModels(fix(RECEIVE), catalog, ["asr-a"], { ...asr, listening_model: "" })), [["asr-a", path("asr-a"), null]]);
     // A file not marked, a model of one's own at another path, a row the catalog no longer has: none.
@@ -129,4 +130,16 @@ test("a damaged model the switch's server loads is offered to download again, an
     assert.deepEqual(ids(damagedModels(fix(SEND), catalog, ["win-a"], { ...asr, model: windows })), [["win-a", windows, null]]);
     const mixed = "C:/state\\downloaded_models\\win-a\\rev\\win-a.gguf";
     assert.deepEqual(ids(damagedModels(fix(SEND), catalog, ["win-a"], { ...asr, model: mixed })), [["win-a", mixed, null]]);
+});
+
+// #517: the repair turns the switch on only while its server still loads the file it got again.
+test("a repaired file counts while the switch's server still loads it from the same field", () => {
+    const asr = { model: "/m/a.gguf", vad_model: "/m/vad.gguf", listening_model: "" };
+    assert.equal(stillLoads("mic", "model", "/m/a.gguf", asr), true);
+    assert.equal(stillLoads("speaker", "model", "/m/a.gguf", asr), true, "Listening shares Mic input's model");
+    assert.equal(stillLoads("speaker", "model", "/m/a.gguf", { ...asr, listening_model: "/m/b.gguf" }), false, "Listening has its own now");
+    assert.equal(stillLoads("mic", "model", "/m/a.gguf", { ...asr, model: "/m/c.gguf" }), false, "another model was chosen");
+    assert.equal(stillLoads("speaker", "listening_model", "/m/b.gguf", { ...asr, listening_model: "/m/b.gguf" }), true);
+    assert.equal(stillLoads("mic", "vad_model", "/m/vad.gguf", asr), true);
+    assert.equal(stillLoads("mic", "vad_model", "/m/vad.gguf", null), false);
 });

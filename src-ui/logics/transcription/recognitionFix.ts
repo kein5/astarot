@@ -112,11 +112,19 @@ export interface AsrFiles {
 // A catalog model to download again (#517): its row, the field of the asr row its file fills and
 // the path saved there, which its apply expects (the same path: the download puts the file back in
 // the same place), and "speaker" for Listening's own model.
+export type AsrFileField = "model" | "listening_model" | "vad_model" | "diarization_model";
 export interface DamagedModel {
     readonly entry: ModelCatalogRow;
+    readonly field: AsrFileField;
     readonly expected: string;
     readonly source?: "speaker";
 }
+
+// Whether the switch's server still loads `path` from `field`, as it did when the download again
+// was asked for: only then does the repair turn the switch on. Listening uses Mic input's model
+// while it has none of its own.
+export const stillLoads = (source: CaptionSource, field: AsrFileField, path: string, asr: AsrFiles | null | undefined): boolean =>
+    text(asr?.[field]) === path && !(field === "model" && source === "speaker" && text(asr?.listening_model) !== "");
 
 // A path with its separators made one: on Windows the core's destination may mix "/" (from a folder
 // given in the environment) and "\\" (from its joins), and the comparison is of the place, not the spelling.
@@ -136,13 +144,12 @@ export const damagedModels = (fix: RecognitionFix, catalog: { readonly models: r
     unreadable: readonly string[] | undefined, asr: AsrFiles | null | undefined): DamagedModel[] => {
     if (fix.kind !== "server" || !FILE_REASONS.includes(fix.reason) || !catalog || !asr) return [];
     const own = fix.source === "speaker" && text(asr.listening_model) !== "";
-    const fields: Readonly<Record<string, string>> = {
-        asr: own ? text(asr.listening_model) : text(asr.model), vad: text(asr.vad_model), diarization: text(asr.diarization_model),
-    };
+    const fields: Readonly<Record<string, AsrFileField>> = { asr: own ? "listening_model" : "model", vad: "vad_model", diarization: "diarization_model" };
     return (unreadable ?? []).flatMap(id => {
         const entry = catalog.models.find(row => row.id === id);
-        const saved = entry ? fields[entry.target] ?? "" : "";
-        if (!entry || saved === "" || samePlace(saved) !== filePath(entry)) return [];
-        return [{ entry, expected: saved, ...(entry.target === "asr" && own && { source: "speaker" as const }) }];
+        const field = entry ? fields[entry.target] : undefined;
+        const saved = field ? text(asr[field]) : "";
+        if (!entry || !field || saved === "" || samePlace(saved) !== filePath(entry)) return [];
+        return [{ entry, field, expected: saved, ...(entry.target === "asr" && own && { source: "speaker" as const }) }];
     });
 };

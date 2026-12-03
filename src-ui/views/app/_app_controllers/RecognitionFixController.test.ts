@@ -30,6 +30,8 @@ async function fixture(context: TestContext) {
         downloaded: { "reazonspeech-v2-q8": { model: "/models/reazonspeech.gguf" } } as Record<string, { model: string }> | undefined,
         // The models on the PC a server could not use (#517).
         unreadable: [] as string[],
+        // The downloads' requests still waiting for their answer.
+        pending: null as unknown[] | null,
         speechRead: true,
     };
     // What the words were asked for with.
@@ -56,7 +58,7 @@ async function fixture(context: TestContext) {
         "../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({
             settings: state.speechRead ? { profiles: { asr: { model: state.saved, listening_model: state.listening } } } : null,
             send: (endpoint: string, value: unknown) => events.push([endpoint, value]) }) },
-        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog, state: { jobs: state.jobs, downloaded: state.downloaded, unreadable: state.unreadable }, error: state.error,
+        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog, state: { jobs: state.jobs, downloaded: state.downloaded, unreadable: state.unreadable }, error: state.error, pending: state.pending,
             send: (endpoint: string, value?: unknown) => events.push(value === undefined ? [endpoint] : [endpoint, value]) }) },
         "../../../logics/voice/modelCatalog": { familyLabel: (entry: { speech?: { label?: string } }) => entry.speech?.label },
         "../../../logics/setup/useFirstRunSetup": { useFirstRunSetup: () => ({ openSetup: () => events.push(["setup"]) }) },
@@ -503,4 +505,38 @@ test("a refused start of the download again ends the wait, and a later job turns
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "applied" } };
     s.render();
     assert.equal(s.events.some(event => ["/run/apply_model_download", "send", "success"].includes(String(event[0]))), false, `${JSON.stringify(s.events)}`);
+});
+
+// A start without an answer in time is not a refusal: its job is still awaited. The apply waits for
+// the start's answer, since the sender drops a request while another waits. A model downloaded again
+// turns the switch on only while the switch's server still loads that file.
+test("the download again waits out a slow answer and the start's own, and turns on only the model still used", async context => {
+    const s = await fixture(context);
+    const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
+        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
+    s.state.catalog = { models: [QWEN, REAZON] };
+    s.state.unreadable = ["reazonspeech-v2-q8"];
+    const card = () => find(find(s.open(SEND, { reason: "speech_server_model_unreadable" }), node => !!node.props?.["data-recognition-fix-damaged"]),
+        node => node.type === "model-downloads");
+    card()?.props.onStart("reazonspeech-v2-q8");
+    s.state.error = "request_unconfirmed";
+    s.state.pending = [{ endpoint: "/run/start_model_download" }];
+    s.render();
+    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null, "no answer in time is not a refusal");
+    s.events.length = 0;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    assert.deepEqual(s.events, [], "the start's answer is still awaited");
+    s.state.pending = null;
+    s.state.error = null;
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["/run/apply_model_download", { id: "reazonspeech-v2-q8", job_id: "new", expected: { model: "/models/reazonspeech.gguf" } }]]);
+    // Mic input was given another model while the download ran: back, but nothing turns on.
+    s.state.saved = "/models/other.gguf";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"]]);
+    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
 });
