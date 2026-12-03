@@ -2,7 +2,7 @@
 
 [日本語版](#おしゃべりaiと六芒星オーバーレイのブラッシュアップ設計2026-11-29日本語版)
 
-Status: Proposal (design only; implementation and issue filing wait for the maintainer's decisions in Section 5).
+Status: decided on 2026-11-29 (option (a) for each of `★1` to `★9`, recorded on PR #1497) and implemented through #1553, #1554, #1555, #1556, #1557, #1558 and #1559.
 Related: Issue #388, Issue #355, Issue #536, Issue #1402, PR #911, PR #969, PR #1453, PR #1454, [ADR-018](../adr/adr-018-talk-ai-through-external-services.md), [DESIGN.md](../../DESIGN.md), [PRODUCT.md](../../PRODUCT.md).
 
 ## 1. Purpose and scope
@@ -229,7 +229,7 @@ The table below is a draft plan for splitting implementation after `★1` to `�
 
 # おしゃべりAIと六芒星オーバーレイのブラッシュアップ設計（2026-11-29）（日本語版）
 
-状態: 提案（設計のみ。実装とIssueの起票は、5の判断事項に対する保守担当者の決定を待つ）。
+状態: 2026-11-29に決定し（`★1`〜`★9`はすべて案a。PR #1497に記録）、#1553、#1554、#1555、#1556、#1557、#1558、#1559で実装しました。
 関連: Issue #388、Issue #355、Issue #536、Issue #1402、PR #911、PR #969、PR #1453、PR #1454、[ADR-018](../adr/adr-018-talk-ai-through-external-services.md)、[DESIGN.md](../../DESIGN.md)、[PRODUCT.md](../../PRODUCT.md)。
 
 ## 1. 目的と範囲

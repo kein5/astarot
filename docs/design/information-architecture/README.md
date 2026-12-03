@@ -288,7 +288,7 @@ Of Q-01 to Q-15 in [Open questions](#open-questions), all except Q-08 were decid
 
 ### What was implemented
 
-Stages 1 to 4 of [How to proceed](#how-to-proceed) have been implemented. Stage 5 (the first-run flow) is built in #557.
+Stages 1 to 4 of [How to proceed](#how-to-proceed) have been implemented. Stage 5 (the first-run flow) was built for #557 in #588 and #759, and choosing the use in it was added in #1638 as Step 1 of the first-run setup ([usage presets review](usage-presets-review-2026-11-30.md)).
 
 | Stage | Implementation |
 |---|---|
@@ -313,7 +313,6 @@ Stages 1 to 4 of [How to proceed](#how-to-proceed) have been implemented. Stage 
 - The names and descriptions of the uses are provisional. They are decided after users try them (Q-14).
 - The check of "whether the app can be used with the basic features alone without getting lost" (the proposed check in [How to proceed](#how-to-proceed)) has not been done yet.
 - The user guide's screenshots (`site/public/screenshots/`) have not been retaken to match the screen changes.
-- Choosing the use in the first-run flow (stage 5, #557) is added in #557.
 
 ---
 
@@ -605,7 +604,7 @@ flowchart TD
 
 ### 実装したこと
 
-[進め方](#進め方)の段 1〜4 を実装しました。段 5（初回の導線）は #557 で作ります。
+[進め方](#進め方)の段 1〜4 を実装しました。段 5（初回の導線）は #557 のために #588 と #759 で作り、その中での用途の選択は、初回のセットアップのステップ 1 として #1638 で入れました（[用途別プリセットの見直し](usage-presets-review-2026-11-30.md#用途別プリセットの見直し設計2026-11-30日本語版)）。
 
 | 段 | 実装 |
 |---|---|
@@ -630,5 +629,4 @@ flowchart TD
 - 用途の名前と説明は仮のものです。利用者に試してもらって決めます（Q-14）。
 - 「基本の機能だけで迷わず使えるか」の確認（[進め方](#進め方)の確かめ方）は、まだしていません。
 - 説明書のスクリーンショット（`site/public/screenshots/`）は、画面の変更に合わせて撮り直していません。
-- 初回の導線（段 5、#557）での用途の選択は、#557 で入れます。
 

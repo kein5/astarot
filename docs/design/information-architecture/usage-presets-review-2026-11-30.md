@@ -2,7 +2,7 @@
 
 [日本語版](#用途別プリセットの見直し設計2026-11-30日本語版)
 
-Status: Proposal (design only; implementation and issue filing wait for the maintainer's decisions in Section 5).
+Status: decided on 2026-11-30 (option (a) for each of `★1` to `★7`, recorded on PR #1568) and implemented through #1591, #1602, #1638, #1652 and #1656.
 Base commit: `astarot/develop` at `87541d4a9f5d5490de14918d820133d543e8c7df`.
 Placement: Placed under `docs/design/information-architecture/` alongside [README.md](README.md) (`#554`), where usage presets were originally designed (Q-09 to Q-15), because presets govern app-wide progressive disclosure across the main window, settings menu, settings pages and first-run setup rather than a single voice-stack runtime component.
 Related: Issue #554, Issue #557, Issue #1107, Issue #1509 (U-12), Issue #1512 (U-02), Issue #1539 (U-26), PR #1255, PR #1453, PR #1454, PR #1497, PR #1555, [ADR-011](../../adr/adr-011-astarot-brand-and-multimodal-accessibility.md), [cross-cutting.md](../../spec/cross-cutting.md), [data-and-persistence.md](../../spec/data-and-persistence.md), [ACCESSIBILITY.md](../../../ACCESSIBILITY.md), [PRODUCT.md](../../../PRODUCT.md), [DESIGN.md](../../../DESIGN.md).
@@ -344,7 +344,7 @@ The sequence below is a draft plan for splitting implementation after `★1` to 
 
 # 用途別プリセットの見直し設計（2026-11-30）（日本語版）
 
-状態: 提案（設計のみ。実装とIssueの起票は、5の判断事項に対する保守担当者の決定を待ちます）。
+状態: 2026-11-30に決定し（`★1`〜`★7`はすべて案a。PR #1568に記録）、#1591、#1602、#1638、#1652、#1656で実装しました。
 基準コミット: `astarot/develop`の`87541d4a9f5d5490de14918d820133d543e8c7df`。
 配置場所: 用途別プリセットを最初に設計した[README.md](README.md)（`#554`、Q-09〜Q-15）と同じ`docs/design/information-architecture/`に置きます。プリセットは音声ランタイム単体ではなく、メイン画面、設定メニュー、設定ページの内部、初回セットアップにまたがるアプリ全体の情報設計と段階的開示の仕組みであるためです。
 関連: Issue #554、Issue #557、Issue #1107、Issue #1509（U-12）、Issue #1512（U-02）、Issue #1539（U-26）、PR #1255、PR #1453、PR #1454、PR #1497、PR #1555、[ADR-011](../../adr/adr-011-astarot-brand-and-multimodal-accessibility.md)、[cross-cutting.md](../../spec/cross-cutting.md)、[data-and-persistence.md](../../spec/data-and-persistence.md)、[ACCESSIBILITY.md](../../../ACCESSIBILITY.md)、[PRODUCT.md](../../../PRODUCT.md)、[DESIGN.md](../../../DESIGN.md)。
