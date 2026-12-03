@@ -1088,31 +1088,36 @@ fn a_saved_phrases_audio_follows_the_rules_of_typed_chat() {
 
 #[test]
 fn stop_cuts_a_saved_phrases_audio_short_and_it_may_play_longer_than_a_synthesis() {
-    // An output that takes its time: a 30-second clip at 10 ms a block would need 30 s.
-    struct Slow(Sink);
-    impl OutputSink for Slow {
+    // An output that takes the clip's first 50 blocks, then holds the next one until the speech is
+    // stopped: the clip plays on past the time a synthesis is given, until Stop.
+    struct Held(Sink, Event);
+    impl OutputSink for Held {
         fn write(&mut self, pcm: &[u8], token: &CancelToken) -> Result<(), TtsError> {
-            token.wait(ms(2));
+            if self.0.writes() == 50 {
+                self.1.set();
+                token.wait(Duration::from_secs(10));
+            }
             self.0.write(pcm, token)
         }
         fn close(&mut self, drain: bool, token: &CancelToken) -> Result<(), TtsError> {
             self.0.close(drain, token)
         }
     }
-    let sink = Sink::default();
-    let writing = sink.clone();
-    let factory = move |_: &str, _: u32, _: u16| -> Result<Box<dyn OutputSink>, TtsError> { Ok(Box::new(Slow(writing.clone()))) };
+    let (sink, held) = (Sink::default(), Event::new());
+    let (writing, holding) = (sink.clone(), held.clone());
+    let factory = move |_: &str, _: u32, _: u16| -> Result<Box<dyn OutputSink>, TtsError> { Ok(Box::new(Held(writing.clone(), holding.clone()))) };
     let mut options = BusOptions::new(Arc::new(astarot_tts::playback::AudioRouter::new(Arc::new(factory))));
     // A synthesis would be given 200 ms; the clip of two seconds is given its own length.
     options.request_timeout = ms(200);
     let bus = VoiceEventBus::new(original(), options);
     let long = Arc::new(astarot_tts::Clip::new([1u8, 0].repeat(48000 * 2), 48000, 1).unwrap());
-    assert!(bus.publish_clip(chat("long"), long.clone(), None));
-    until2(|| sink.writes() > 150);
-    assert_eq!(bus.status().errors, 0, "not ended by the synthesis' time limit");
+    assert!(bus.publish_clip(chat("long"), long, None));
+    assert!(held.wait(Some(Duration::from_secs(5))), "the clip reached its 50th block");
+    thread::sleep(ms(400));
+    assert_eq!((bus.status().errors, bus.status().active), (0, true), "not ended by the synthesis' time limit");
     bus.cancel();
     until2(|| bus.status().cancelled == 1);
-    assert!(sink.writes() < 200, "stopped before its end");
+    assert_eq!(sink.writes(), 50, "stopped before its end");
     assert_eq!(*sink.closed.lock().unwrap(), vec![false], "what was queued is discarded");
     close(&bus);
 }
