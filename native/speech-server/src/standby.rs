@@ -239,13 +239,31 @@ mod tests {
         }
     }
 
+    /// The process's sink pointed at `Lines` until this is dropped, then back at standard error
+    /// with the writes let go, also when the test fails on the way.
+    struct Sunk(Arc<Lines>);
+
+    impl Sunk {
+        fn new(lines: Arc<Lines>) -> Sunk {
+            astarot_error_codes::set_cause_sink(lines.clone());
+            Sunk(lines)
+        }
+    }
+
+    impl Drop for Sunk {
+        fn drop(&mut self) {
+            self.0.hold(false);
+            astarot_error_codes::set_cause_sink(Arc::new(astarot_error_codes::StderrSink));
+        }
+    }
+
     #[test]
     fn a_close_waits_for_the_requests_and_for_the_cause_within_its_time() {
         // Nothing listens on the port: the first request fails.
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let lines = Arc::new(Lines::default());
         lines.hold(true);
-        astarot_error_codes::set_cause_sink(lines.clone());
+        let _sunk = Sunk::new(lines.clone());
         let standby = LowLatencyStandby::with_interval(port, Duration::from_millis(10));
         standby.start().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -262,7 +280,6 @@ mod tests {
         assert!(standby.close(Duration::from_secs(2)));
         let written = lines.0.lock().unwrap().clone();
         let_go.join().unwrap();
-        astarot_error_codes::set_cause_sink(Arc::new(astarot_error_codes::StderrSink));
         assert_eq!(written.len(), 1, "{written:?}");
         assert!(written[0].starts_with("speech_server_low_latency_failed: speech_server.standby: request_failed ("), "{written:?}");
     }

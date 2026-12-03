@@ -248,7 +248,8 @@ fn a_standby_that_fails_is_logged_and_its_server_stays_ready() {
     assert_eq!(server.health().state, State::Ready);
     assert!(server.close(SECOND));
     assert_eq!(server.health().error_code, None);
-    assert_eq!(written(), ["speech_server_low_latency_failed: speech_server.standby: request_failed (io TimedOut)"]);
+    // The server's end does not wait for the standby's write, so the line may come a little later.
+    assert_eq!(written_soon(1), ["speech_server_low_latency_failed: speech_server.standby: request_failed (io TimedOut)"]);
 }
 
 #[test]
