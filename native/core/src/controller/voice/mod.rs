@@ -1619,7 +1619,7 @@ impl Voice {
         ok(self.direct_state())
     }
 
-    /// A start the RVC page asked for, read at the boundary ([`crate::protocol::input`]): `None`
+    /// A start a request asked for, read at the boundary ([`crate::protocol::input`]): `None`
     /// when it was refused there.
     fn start_direct(&self, start: Option<DirectStart>) -> Reply {
         let Some(DirectStart { source, generation, mode, options }) = start else { return refused(400, "source_bridge_source_invalid") };

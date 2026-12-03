@@ -440,8 +440,8 @@ fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
     get_settings(core)
 }
 
-/// A start the Settings page asked for, read at the boundary ([`crate::protocol::input`]): `None`
-/// when it was refused there.
+/// A start a request asked for, read at the boundary ([`crate::protocol::input`]): `None` when it
+/// was refused there.
 fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
     let Some(SpeechServerStart { profile, generation }) = start else {
         return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());

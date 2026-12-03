@@ -641,9 +641,9 @@ fn profile_named(value: &Value) -> Option<Profile> {
     Profile::from_name(value.as_str()?).ok()
 }
 
-/// A start of a bundled speech server from the Settings page (`/run/start_speech_server`): an
-/// object with exactly `profile`, the server's name, and `generation`, the server's generation the
-/// page last saw, a whole number of zero or more. Anything else is `None`, which the endpoint
+/// A start of a bundled speech server (`/run/start_speech_server`, which the UI does not send now):
+/// an object with exactly `profile`, the server's name, and `generation`, the server's generation
+/// the sender last saw, a whole number of zero or more. Anything else is `None`, which the endpoint
 /// refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpeechServerStart {
@@ -658,8 +658,9 @@ impl FromRequest for Option<SpeechServerStart> {
     }
 }
 
-/// A stop of a bundled speech server (`/run/stop_speech_server`): an object with exactly `profile`,
-/// the server's name. Anything else is `None`, which the endpoint refuses.
+/// A stop of a bundled speech server (`/run/stop_speech_server`, which the UI does not send now):
+/// an object with exactly `profile`, the server's name. Anything else is `None`, which the endpoint
+/// refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpeechServerStop(pub Profile);
 
@@ -779,7 +780,7 @@ impl FromRequest for Option<EngineVoicesQuery> {
     }
 }
 
-/// A start of the direct voice from the RVC page (`/run/start_direct_voice`): the microphone
+/// A start of the direct voice (`/run/start_direct_voice`): the microphone
 /// `source` ([`parse_source`]), the `mode` (`passthrough` when it is missing, or `converted`) and the
 /// conversion's `options`, with the generation the receiver stamped on the request as it arrived
 /// (`_direct_generation`, `Core::stamp_voice`) over any it held: a stop that comes later makes the

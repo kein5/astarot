@@ -223,7 +223,7 @@ fn an_invalid_start_is_refused_and_never_launches() {
     ui.stop();
 }
 
-/// The objects the Settings page starts and stops a server with (#1476): what each is answered
+/// The objects a server's start and stop take (#1476): what each is answered
 /// and refused with, compared as text. A start takes exactly a profile's name and a whole
 /// generation of zero or more, and a stop exactly the name. Without a model, a start the request
 /// passes is refused for the model, so nothing is launched.
