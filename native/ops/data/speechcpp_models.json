@@ -1,5 +1,5 @@
 {
- "version": "0.11.2",
+ "version": "0.11.4",
  "models": [
   {
    "name": "qwen3-tts-0.6b",
@@ -725,6 +725,205 @@
      "file": "Haas-616M-ja-v1.0-Q4_K.gguf",
      "size": 351901216,
      "sha256": "d24d53f29b75214a933ff482b0de1217e0a800f4118cca39ad6cf03609a89d6f"
+    }
+   ]
+  },
+  {
+   "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
+   "repository": "sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF",
+   "revision": "e61a8410766c464040e5c03bdafa75e39f885548",
+   "task": "recognition",
+   "languages": [
+    "ja"
+   ],
+   "start": [],
+   "type": "q8_0",
+   "files": [
+    {
+     "type": "q8_0",
+     "file": "parakeet-tdt_ctc-0.6B-ja-dialogue-Q8_0.gguf",
+     "size": 661012608,
+     "sha256": "d0239343a9148010e54e55e24b703395a356a06d50980494b3f2d15ac26d3ab3"
+    },
+    {
+     "type": "f16",
+     "file": "parakeet-tdt_ctc-0.6B-ja-dialogue-F16.gguf",
+     "size": 1240657056,
+     "sha256": "ae22c518bba62ed6ad6e87df2f28c12cb85a8d1022d891c10700c46706841d9a"
+    },
+    {
+     "type": "q6_k",
+     "file": "parakeet-tdt_ctc-0.6B-ja-dialogue-Q6_K.gguf",
+     "size": 513910912,
+     "sha256": "7f3dfad8160b948c05c85bb30cb0932851a15f96d90824f4b59ed8e3b7224d99"
+    },
+    {
+     "type": "q5_k",
+     "file": "parakeet-tdt_ctc-0.6B-ja-dialogue-Q5_K.gguf",
+     "size": 433242240,
+     "sha256": "1a0f49d2748e4856f49f16964a2789cc70843d3155d45f2cabc495103fb1aeda"
+    },
+    {
+     "type": "q4_k",
+     "file": "parakeet-tdt_ctc-0.6B-ja-dialogue-Q4_K.gguf",
+     "size": 357318784,
+     "sha256": "e198ab988cecbfaabba1cde1ae4b0dec0e8adc4ab729c4e54fcad2c1937775a7"
+    }
+   ]
+  },
+  {
+   "name": "haas-ja-v1.0-dialogue",
+   "repository": "sakasegawa/Haas-ja-v1.0-dialogue-GGUF",
+   "revision": "9bae5028027c100f1541400de0d6c5c0ed30d2e5",
+   "task": "recognition",
+   "languages": [
+    "ja"
+   ],
+   "start": [],
+   "type": "q8_0",
+   "files": [
+    {
+     "type": "q8_0",
+     "file": "Haas-616M-ja-dialogue-v1.0-Q8_0.gguf",
+     "size": 656381472,
+     "sha256": "6869ab9ecabf62709041282ddf4602531e16462f5377bb9ece1f5e01de4a0cdf"
+    },
+    {
+     "type": "f16",
+     "file": "Haas-616M-ja-dialogue-v1.0-F16.gguf",
+     "size": 1233128832,
+     "sha256": "43ce4a3e17350a86715e1a26ef8de0e206856bb0e33c9e9c91b8f3b6c687b0ea"
+    },
+    {
+     "type": "q6_k",
+     "file": "Haas-616M-ja-dialogue-v1.0-Q6_K.gguf",
+     "size": 508898848,
+     "sha256": "5aba7cdba59ea6f739529ef4c70a476dcf45f2d148b8990a8808b73f01c34b25"
+    },
+    {
+     "type": "q5_k",
+     "file": "Haas-616M-ja-dialogue-v1.0-Q5_K.gguf",
+     "size": 428021280,
+     "sha256": "1a7a8daf054d3a67abc9b1e7574ff557efeab9d90f5d72f78715670c0f7f5223"
+    },
+    {
+     "type": "q4_k",
+     "file": "Haas-616M-ja-dialogue-v1.0-Q4_K.gguf",
+     "size": 351901216,
+     "sha256": "7a167e2679749eec360a2c7f7884b233ce7e12f71479df502c4bdfbe200acc3a"
+    }
+   ]
+  },
+  {
+   "name": "nemotron-3.5-asr-streaming-0.6b",
+   "repository": "sakasegawa/nemotron-3.5-asr-streaming-0.6b-GGUF",
+   "revision": "5f72d56237241c7618d141509aafc0aa7f041c73",
+   "task": "recognition",
+   "languages": [
+    "ar",
+    "bg",
+    "cs",
+    "da",
+    "de",
+    "en",
+    "es",
+    "et",
+    "fi",
+    "fr",
+    "hi",
+    "hr",
+    "hu",
+    "it",
+    "ja",
+    "ko",
+    "nb",
+    "nl",
+    "pl",
+    "pt",
+    "ro",
+    "ru",
+    "sk",
+    "sv",
+    "tr",
+    "uk",
+    "vi",
+    "zh"
+   ],
+   "start": [],
+   "type": "q8_0",
+   "files": [
+    {
+     "type": "q8_0",
+     "file": "nemotron-3.5-asr-streaming-0.6B-Q8_0.gguf",
+     "size": 680722912,
+     "sha256": "31e92a211b3e7a2f13f050008472e756f15985fb2285adf6515b5d8b5c72a389"
+    },
+    {
+     "type": "f16",
+     "file": "nemotron-3.5-asr-streaming-0.6B-F16.gguf",
+     "size": 1278034880,
+     "sha256": "f6c17df98da38cac017e5410a94ced5cfbe76536a1e28ab68e67bd80c389135a"
+    },
+    {
+     "type": "q6_k",
+     "file": "nemotron-3.5-asr-streaming-0.6B-Q6_K.gguf",
+     "size": 532160992,
+     "sha256": "76fe6b935e3705b972c40a7d0e64f0f6755771e9e5f28ef8ab968b6949181045"
+    },
+    {
+     "type": "q5_k",
+     "file": "nemotron-3.5-asr-streaming-0.6B-Q5_K.gguf",
+     "size": 450691552,
+     "sha256": "0a2b7ec388e0cfbf66122ae3dd75f7eeff7f3b1fa756f3aa6017deb217f7812d"
+    },
+    {
+     "type": "q4_k",
+     "file": "nemotron-3.5-asr-streaming-0.6B-Q4_K.gguf",
+     "size": 374014432,
+     "sha256": "4996dc5c74e1cadba70376a9c340452572541cb7366a4373c79c2d6d713adf89"
+    }
+   ]
+  },
+  {
+   "name": "nemotron-3.5-asr-streaming-0.6b-ja-dialogue",
+   "repository": "sakasegawa/nemotron-3.5-asr-streaming-0.6b-ja-dialogue-GGUF",
+   "revision": "d6290581d8269e623e10b8a7273016c4bc9e0dd7",
+   "task": "recognition",
+   "languages": [
+    "ja"
+   ],
+   "start": [],
+   "type": "q8_0",
+   "files": [
+    {
+     "type": "q8_0",
+     "file": "nemotron-3.5-asr-streaming-0.6B-ja-dialogue-Q8_0.gguf",
+     "size": 680722272,
+     "sha256": "af6c77031f1ae5d8e46a931bf5b5df1c6cf933a514316d55e40e10d3ec10c587"
+    },
+    {
+     "type": "f16",
+     "file": "nemotron-3.5-asr-streaming-0.6B-ja-dialogue-F16.gguf",
+     "size": 1278034208,
+     "sha256": "b29c31f72729404d9c557cf0658c05989092cac12b8cf17ce971b8ad686ee246"
+    },
+    {
+     "type": "q6_k",
+     "file": "nemotron-3.5-asr-streaming-0.6B-ja-dialogue-Q6_K.gguf",
+     "size": 532160352,
+     "sha256": "c4af8d39cbd8574f70edab74950016173b1c9dbf87bc19f16ea74ac056e12ad3"
+    },
+    {
+     "type": "q5_k",
+     "file": "nemotron-3.5-asr-streaming-0.6B-ja-dialogue-Q5_K.gguf",
+     "size": 450690912,
+     "sha256": "6358ecc565f7275484c09838e98f5596f75edf244e8a4f54ab6f827648494db1"
+    },
+    {
+     "type": "q4_k",
+     "file": "nemotron-3.5-asr-streaming-0.6B-ja-dialogue-Q4_K.gguf",
+     "size": 374013792,
+     "sha256": "6b8eccdd67b381b3ac1c198375fe8e56f940e703bac425177511b7194908a349"
     }
    ]
   },

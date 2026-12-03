@@ -206,7 +206,7 @@ const MAX_PADDING_MS: u32 = 300;
 
 /// `server_vad` with the silence that ends an utterance and a padding of at most half of it.
 ///
-/// speech.cpp 0.11.2 commits an utterance once the silence has lasted, and reads it while the
+/// From 0.11.2, speech.cpp commits an utterance once the silence has lasted, and reads it while the
 /// silence goes on, from when the padding kept after the speech has passed; the commit takes
 /// that reading (speech.cpp #232 and #233). A shorter padding starts that reading sooner, so
 /// it more often ends before the commit (#556). Up to 0.11.1, speech.cpp gave an utterance only

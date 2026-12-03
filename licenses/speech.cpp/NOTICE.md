@@ -1,20 +1,20 @@
 # speech.cpp binary component
 
 This component contains the unmodified `speech` (Linux) or `speech.exe` (Windows)
-executable extracted from an official speech.cpp 0.11.2 release. `bundle.json` records the selected
+executable extracted from an official speech.cpp 0.11.4 release. `bundle.json` records the selected
 archive, its SHA256, the source commit and the hashes of the files included here.
 No speech model, reference recording, libspeech shared library or VC engine is
 included. This is a VRCT-VOX packaging component, not an upstream release of VRCT.
 
 Upstream source: https://github.com/nyosegawa/speech.cpp
-Commit: cc16a71e46ee3324ca07f9df4d90ce43622ae598
-Release: https://github.com/nyosegawa/speech.cpp/releases/tag/v0.11.2
+Commit: 768c51a4787c5b398366973df6190906fdf5d079
+Release: https://github.com/nyosegawa/speech.cpp/releases/tag/v0.11.4
 
 The executable includes the following code; preserve the accompanying notices:
 
 - speech.cpp: MIT, Copyright (c) 2026 Sakasegawa; `speech.cpp-LICENSE`.
 - GGML: MIT; `ggml-LICENSE`. Submodule commit
-  79b50d239d0b88852814c873db0d85d43ed66d9b of speech.cpp's GGML fork,
+  2e0321200c448d94b3528ff69e432125967a8430 of speech.cpp's GGML fork,
   https://github.com/nyosegawa/ggml .
 - cpp-httplib: MIT; `cpp-httplib-LICENSE`. Vendored commit
   cf3693cb5cc0d39b0e6f4122ba89bda9edb5ac6b.
