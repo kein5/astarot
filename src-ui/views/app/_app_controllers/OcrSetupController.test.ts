@@ -206,6 +206,15 @@ test("closing waits on only while every missing model is on its way from the dia
     both.render();
     both.render();
     assert.deepEqual(both.events.filter(event => event[0] !== "close" && event[0] !== "readiness"), [["success", "ocr_setup.models_ready"], ["chat reading", true]]);
+    // A model that came to be missing after the wait began (the reading language changed) has no
+    // download from the dialog: closing ends the wait.
+    const changed = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    changed.show();
+    await changed.start("base", accepted("base", "1"));
+    changed.state.jobs = { base: { job_id: "1", phase: "downloading" } };
+    changed.state.readiness = { required_models: ["base", "korean"], missing_models: ["base", "korean"] };
+    changed.click("close");
+    assert.equal(changed.waiting(), null);
 });
 
 test("the way to the settings opens the chat reading tab and focuses the models; nothing is downloaded", async context => {
@@ -317,6 +326,10 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     for (const phase of ["queued", "downloading", "verifying"])
         assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "new", phase } }), ["base"]), true, phase);
     assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "new", phase: "failed" } }), ["base"]), false);
+    // A model that came to be missing after the wait began (the reading language changed) is not on
+    // its way from the dialog, whatever the models the wait has.
+    assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "new", phase: "downloading" } }), ["base", "korean"]), false);
+    assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "new", phase: "ready" } }), ["korean"]), false);
     // A model started again from the dialog waits anew; another model keeps its wait.
     const both = [{ id: "base", job: "new", observed: "10" }, { id: "korean", job: "k", observed: "11" }];
     assert.deepEqual(setup.ocrWaitFor(["base", "korean"], both, "base"), [{ id: "base", job: null }, both[1]]);

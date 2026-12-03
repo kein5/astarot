@@ -60,11 +60,15 @@ export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, state: Waited
     if (waiting.some(wait => missing.includes(wait.id) && ["failed", "cancelled", "gone"].includes(String(ownPhase(wait, state))))) return "abandoned";
     return null;
 };
-// Whether every model of the wait still missing is on its way from the dialog: its own download is
-// under way or ready. Closing the dialog keeps the wait only then, so a download started elsewhere,
-// later, does not turn chat reading on.
+// Whether every model missing now is on its way from the dialog: the wait has it, and its own
+// download is under way or ready. Closing the dialog keeps the wait only then, so a download
+// started elsewhere, later, does not turn chat reading on; nor does a model that came to be missing
+// after the wait began (the reading language changed), which the wait does not have.
 export const ocrWaitOnItsWay = (waiting: readonly OcrWait[] | null, state: WaitedState, missing: readonly string[]): boolean =>
-    !!waiting && waiting.every(wait => isHere(wait, state, missing) || ACTIVE.includes(ownPhase(wait, state)));
+    !!waiting && missing.every(id => {
+        const wait = waiting.find(item => item.id === id);
+        return !!wait && (isHere(wait, state, missing) || ACTIVE.includes(ownPhase(wait, state)));
+    });
 // The wait for the models missing now, as a download is started for `id`: that model's wait begins
 // anew, and follows the job of this start once its answer names it; another model already waited
 // for keeps its own.
