@@ -22,7 +22,7 @@ struct State {
     gpus: Vec<Gpu>,
     /// When the latest reading finished.
     measured: Option<Instant>,
-    error: Option<&'static str>,
+    error: Option<crate::gpu_memory::Unread>,
 }
 
 #[derive(Default)]

@@ -561,4 +561,9 @@ codes! {
     // endpoint's list, so another model was chosen.
     TranslationCatalogModelNotListed = "translation_catalog_model_not_listed" => state(),
     TranscriptionCatalogModelNotListed = "transcription_catalog_model_not_listed" => state(),
+    // The GPU check (`controller/gpu_check.rs`): why a check failed as a whole, in its state.
+    /// No speech.cpp build to list the devices with.
+    GpuCheckNoSpeechBuild = "gpu_check_no_speech_build" => state(),
+    GpuCheckDevicesUnreadable = "gpu_check_devices_unreadable" => state(),
+    GpuCheckFailed = "gpu_check_failed" => state(),
 }
