@@ -49,7 +49,7 @@ fn slot() -> &'static RwLock<Arc<dyn Reporter>> {
     SLOT.get_or_init(|| RwLock::new(Arc::new(StderrReporter)))
 }
 
-/// Replace the process-wide reporter: the one a part made without a reporter of its own logs
+/// Replace the process-wide reporter: the one a part made without a reporter of its own reports
 /// through (the Windows source bridge of the voice changer).
 pub fn set_reporter(reporter: Arc<dyn Reporter>) {
     *slot().write().unwrap_or_else(|e| e.into_inner()) = reporter;

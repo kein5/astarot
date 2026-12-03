@@ -183,7 +183,7 @@ impl AudioDevices {
         let store = MuteState::new(config.path().with_file_name("voice_mute_state.json"));
         let muted: MutedProbe = Arc::new(move || store.read().unwrap_or(true));
         // A part of the routes made without a reporter of its own (the Windows source bridge of the
-        // voice changer) logs through the process-wide one.
+        // voice changer) reports its failures through the process-wide one.
         astarot_audio_routing::report::set_reporter(Arc::new(LogReporter(Arc::clone(&log))));
         Arc::new(Self {
             config,
