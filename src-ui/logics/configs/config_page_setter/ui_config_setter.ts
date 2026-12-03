@@ -1798,6 +1798,12 @@ const otherAnswers: Partial<Record<SettingCategory, Readonly<Record<string, Sett
     Ocr: { "/set/data/ocr_portal_restore_token": answerOf("OcrPortalRestoreToken", "updateFromBackendOcrPortalRestoreToken") },
     // A new WebSocket and OBS token; the settings page says so where the button is.
     AdvancedSettings: { "/run/regenerate_websocket_auth_token": answerOf("WebsocketAuthToken", "updateFromBackendWebsocketAuthToken") },
+    // A slot's audio chosen or removed (#1746): the answer is every slot, as a read's is. The page
+    // says a refusal under the slot's row.
+    SavedPhrases: {
+        "/run/import_saved_phrases_audio": answerOf("SavedPhrases", "updateFromBackendSavedPhrases"),
+        "/run/remove_saved_phrases_audio": answerOf("SavedPhrases", "updateFromBackendSavedPhrases"),
+    },
 };
 for (const [category, handlers] of categoryAnswers) {
     registerReceivers(getDefaultStore(), `${category.charAt(0).toLowerCase()}${category.slice(1)}`, { ...otherAnswers[category], ...handlers });

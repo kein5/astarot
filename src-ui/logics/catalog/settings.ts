@@ -224,6 +224,8 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
     ...onPage("saved_phrases", [
         text("section_label"),
         group("slot", { desc: null, id: "saved_phrase_1" }),
+        // A slot's audio (#1746), under its phrase.
+        group("audio", { desc: null, id: "saved_phrase_1" }),
         group("hotkey", { desc: null, id: "saved_phrase_1" }),
     ]),
     ...onPage("talk_ai", [

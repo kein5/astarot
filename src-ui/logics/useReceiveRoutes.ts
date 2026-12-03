@@ -129,6 +129,8 @@ export const ANSWER_ONLY_ENDPOINTS: readonly string[] = [
     "/run/config_save_failed", // Shown by receiveRoutes itself.
     // The reply goes to the button that asked (requestCommand, ipcClient.ts), which says what came of it.
     "/run/export_vocabulary",
+    // A saved phrase's audio played alone (#1746): the main window's sender says a refusal.
+    "/run/play_saved_phrases_audio",
     "/run/secret_store_failed", // A 400: shown by the error handling.
     // Fire-and-forget actions from the VR settings (sample text, sent repeatedly while
     // started, and launcher reset): the answer needs no handling, but without a route
