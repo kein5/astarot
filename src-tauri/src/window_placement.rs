@@ -196,4 +196,18 @@ mod tests {
         std::fs::write(dir.path().join("config.json"), "not json").unwrap();
         assert_eq!(saved(dir.path(), SavedWindow::Main), None);
     }
+
+    /// Each window goes where the shell holds its place now: the saved one at launch, then the one
+    /// the run sends. The settings window keeps a place of its own (#1236).
+    #[test]
+    fn each_window_goes_where_the_shell_holds_its_place_now() {
+        let app = crate::ui_state::mock::app(r#"{"MAIN_WINDOW_GEOMETRY":{"x_pos":5,"y_pos":6,"width":700,"height":500}}"#);
+        assert_eq!(saved_now(&app, SavedWindow::Main), Some(g(5, 6, 700, 500)));
+        assert_eq!(saved_now(&app, SavedWindow::Settings), None, "never saved");
+        let mut live = crate::ui_state::slices(&app);
+        live.windows.settings = Some(g(50, 60, 800, 600));
+        crate::ui_state::mock::run_sends(&app, &live);
+        assert_eq!(saved_now(app.handle(), SavedWindow::Settings), Some(g(50, 60, 800, 600)));
+        assert_eq!(saved_now(&app, SavedWindow::Main), Some(g(5, 6, 700, 500)));
+    }
 }

@@ -2311,4 +2311,135 @@ mod tests {
         assert_eq!(panel_height(0), PANEL_SIZE.1);
         assert_eq!(panel_height(2), PANEL_SIZE.1 + PHRASES_HEADING + 2.0 * PHRASE_ROW);
     }
+
+    /// An app on Tauri's mock runtime with the companion, whose shell holds what `saved` holds.
+    fn companion_app(saved: &str) -> tauri::App<tauri::test::MockRuntime> {
+        let app = crate::ui_state::mock::app(saved);
+        app.manage(Companion::default());
+        app
+    }
+
+    /// What the panel, the hexagram and the tray ask for waits, in order, for the main window, which
+    /// is told each time to take it. An action of no list is refused, a monitor only while it is
+    /// connected, and the ninth while eight wait; a refusal tells the main window nothing.
+    #[test]
+    fn the_main_window_is_told_of_each_action_and_takes_them_in_order() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        use tauri::Listener;
+        let app = companion_app("{}");
+        let main = crate::webview_environment::window(&app, "main", tauri::WebviewUrl::default()).build().unwrap();
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&told);
+        main.listen("companion-requested", move |_| {
+            count.fetch_add(1, SeqCst);
+        });
+        app.state::<Companion>().lock().unwrap().displays = vec![display("DISPLAY2", 1920, false)];
+        let asked = ["toggle_mic", "saved_phrase_8", "talk_ai_end_turn", "monitor:", "monitor:DISPLAY2", "edge_top", "turn_5", "unmute"];
+        for action in asked {
+            assert_eq!(request(app.handle(), action), Ok(()), "{action}");
+        }
+        assert_eq!(told.load(SeqCst), asked.len());
+        assert_eq!(request(app.handle(), "toggle_tts"), Err("companion_busy".into()));
+        let taken: Vec<String> = app.state::<Companion>().lock().unwrap().actions.drain(..).collect();
+        assert_eq!(taken, asked);
+        // Taken, there is room again.
+        assert_eq!(request(app.handle(), "toggle_tts"), Ok(()));
+        for odd in ["quit", "open_main", "open_settings", "toggle_mic ", "saved_phrase_9", "monitor:DISPLAY3", "monitor", ""] {
+            assert_eq!(request(app.handle(), odd), Err("companion_invalid".into()), "{odd:?}");
+        }
+        assert_eq!(told.load(SeqCst), asked.len() + 1);
+        assert_eq!(app.state::<Companion>().lock().unwrap().actions, ["toggle_tts"]);
+    }
+
+    /// The hexagram is on only once its start has made its window. Without the companion's state,
+    /// or with one a panic left behind, it counts as off and Talk AI's strip as closed.
+    #[test]
+    fn the_hexagram_counts_as_on_only_once_its_window_is_made() {
+        let app = crate::ui_state::mock::app("{}");
+        assert!(!hexagram_on(&app), "no companion");
+        app.manage(Companion::default());
+        assert!(!hexagram_on(&app), "off by default");
+        let generation = app.state::<Companion>().lock().unwrap().hexagram.begin_start().expect("off, it starts");
+        assert!(!hexagram_on(&app), "starting");
+        assert!(app.state::<Companion>().lock().unwrap().hexagram.started(generation, true));
+        assert!(hexagram_on(app.handle()));
+    }
+
+    /// A thread that panicked while it held the companion's state leaves it unusable: a request is
+    /// refused with a code of its own, the hexagram counts as off and Talk AI's strip as closed.
+    #[test]
+    fn a_companion_state_left_by_a_panic_refuses_requests() {
+        let app = companion_app("{}");
+        {
+            let companion = app.state::<Companion>();
+            let mut state = companion.lock().unwrap();
+            let generation = state.hexagram.begin_start().unwrap();
+            state.hexagram.started(generation, true);
+            state.report.talk_ai.active = true;
+        }
+        assert!(hexagram_on(&app));
+        assert!(talk_ai::strip_height(&app) > 0.0);
+        let handle = app.handle().clone();
+        let panicked = std::thread::spawn(move || {
+            let companion = handle.state::<Companion>();
+            let _held = companion.0.lock().unwrap();
+            panic!("a panic while the state is held");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert_eq!(request(app.handle(), "toggle_mic"), Err("companion_unavailable".into()));
+        assert!(!hexagram_on(&app));
+        assert_eq!(talk_ai::strip_height(&app), 0.0);
+    }
+
+    /// The hexagram comes out at the edge, the place along it and on the monitor the shell holds
+    /// now: the saved ones at launch, then the run's.
+    #[test]
+    fn the_hexagram_comes_out_where_the_shell_holds_it_now() {
+        let app = crate::ui_state::mock::app(r#"{"TRAY_COMPANION_EDGE": "bottom", "TRAY_COMPANION_POSITION": "end",
+            "TRAY_COMPANION_MONITOR": "DISPLAY2"}"#);
+        assert_eq!(place_now(&app), (Edge::Bottom, Along::End, "DISPLAY2".into()));
+        let mut live = crate::ui_state::slices(&app);
+        live.companion.edge = "left".into();
+        live.companion.position = "start".into();
+        live.companion.monitor = String::new();
+        crate::ui_state::mock::run_sends(&app, &live);
+        assert_eq!(place_now(app.handle()), (Edge::Left, Along::Start, String::new()));
+        assert_eq!(place_now(&crate::ui_state::mock::app("{}")), (Edge::default(), Along::default(), String::new()));
+    }
+
+    /// The panel and the hexagram show the main window's switches with the settings and the
+    /// readiness the shell holds now.
+    #[test]
+    fn the_panel_shows_the_main_windows_switches_with_what_the_shell_holds_now() {
+        let app = companion_app(r#"{"UI_LANGUAGE": "ja", "TRAY_COMPANION_EDGE": "top"}"#);
+        let mut reported = Report::default();
+        reported.tts.on = true;
+        let status = status_now(&app, &reported);
+        assert!(status.tts.on && !status.mic.on && !status.ready);
+        assert_eq!((status.language.as_str(), status.edge.as_str()), ("ja", "top"));
+        let mut live = crate::ui_state::slices(&app);
+        live.status.ready = true;
+        live.appearance.language = "ko".into();
+        crate::ui_state::mock::run_sends(&app, &live);
+        let status = status_now(app.handle(), &reported);
+        assert!(status.tts.on && status.ready);
+        assert_eq!((status.language.as_str(), status.edge.as_str()), ("ko", "top"));
+    }
+
+    /// The panel is made hidden at start-up, once. A click on the tray icon while it is open (Tauri's
+    /// mock runtime says every window is) hides it and notes when, so that the click that follows
+    /// the loss of focus does not open it again ([`REOPEN_GUARD`]).
+    #[test]
+    fn a_click_on_the_tray_icon_while_the_panel_is_open_hides_it_and_notes_when() {
+        let app = companion_app("{}");
+        prepare_panel(app.handle()).unwrap();
+        prepare_panel(app.handle()).unwrap();
+        assert_eq!(app.webview_windows().keys().collect::<Vec<_>>(), [PANEL]);
+        assert!(app.state::<Companion>().lock().unwrap().panel_hidden_at.is_none());
+        let anchor = Anchor { right: 1900.0, top: 1040.0, bottom: 1080.0 };
+        assert_eq!(toggle_panel(app.handle(), anchor), Ok(()));
+        assert!(app.state::<Companion>().lock().unwrap().panel_hidden_at.is_some_and(|at| at.elapsed() < REOPEN_GUARD));
+    }
 }

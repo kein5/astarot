@@ -44,8 +44,9 @@ pub(crate) fn script<R: Runtime, M: Manager<R>>(manager: &M) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{GLOBAL, saved, script_for};
+    use super::{GLOBAL, saved, script, script_for};
     use crate::quick_chat::{ThemeColors, ThemeSetting};
+    use crate::ui_state::mock;
 
     fn theme(preset: &str, base: &str, accent: &str) -> ThemeSetting {
         ThemeSetting { preset: preset.into(), custom: ThemeColors { base: base.into(), accent: accent.into() } }
@@ -83,6 +84,24 @@ mod tests {
         // The page reads the same name.
         let page = include_str!("../../src-ui/logics/theme/startupTheme.ts");
         assert!(page.contains(&format!("\"{GLOBAL}\"")), "startupTheme.ts reads {GLOBAL}");
+    }
+
+    /// A window made now starts with the theme the shell holds now: the saved one before the core
+    /// runs, then the one the run sends, and none once the run's is not a theme.
+    #[test]
+    fn a_window_starts_with_the_theme_the_shell_holds_when_it_is_made() {
+        let midnight = theme("midnight", "#14203a", "#6ea8fe");
+        let app = mock::app(r##"{"THEME": {"preset": "midnight", "custom": {"base": "#14203a", "accent": "#6ea8fe"}}}"##);
+        assert_eq!(script(&app), script_for(Some(&midnight)));
+        let mut live = crate::ui_state::slices(&app);
+        live.appearance.theme = Some(theme("custom", "#102030", "#abcdef"));
+        mock::run_sends(&app, &live);
+        assert_eq!(script(app.handle()), script_for(Some(&theme("custom", "#102030", "#abcdef"))));
+        live.appearance.theme = None;
+        mock::run_sends(&app, &live);
+        assert_eq!(script(&app), "window.__ASTAROT_STARTUP_THEME__ = null;");
+        // Nothing saved: the stylesheet's default.
+        assert_eq!(script(&mock::app("{}")), "window.__ASTAROT_STARTUP_THEME__ = null;");
     }
 
     #[test]

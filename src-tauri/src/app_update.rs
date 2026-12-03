@@ -1317,4 +1317,82 @@ mod tests {
         let text = String::from_utf8(engine.decode(updater["pubkey"].as_str().unwrap()).unwrap()).unwrap();
         assert!(text.starts_with("untrusted comment: minisign public key: 1178836E5C9F510B\n"), "{text}");
     }
+
+    /// An app of version `version` on Tauri's mock runtime, with the update state and the shell's
+    /// view of the core (which every window's first paint reads) the app keeps.
+    fn mock_app(version: &str) -> tauri::App<tauri::test::MockRuntime> {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.package_info_mut().version = version.parse().unwrap();
+        let saved = astarot_core::config::bootstrap::BootstrapConfig::default();
+        tauri::test::mock_builder()
+            .manage(AppUpdateState::default())
+            .manage(crate::ui_state::UiState::from_saved(&saved))
+            .build(context)
+            .unwrap()
+    }
+
+    fn window(app: &tauri::App<tauri::test::MockRuntime>, label: &str) -> WebviewWindow<tauri::test::MockRuntime> {
+        crate::webview_environment::window(app, label, tauri::WebviewUrl::default()).build().unwrap()
+    }
+
+    /// Nothing was asked of the update state: no channel's check is pending and none runs.
+    fn untouched(app: &tauri::App<tauri::test::MockRuntime>) -> bool {
+        let state = app.state::<AppUpdateState>();
+        let pending = state.pending.lock().unwrap();
+        pending.channel.is_none() && pending.update.is_none() && !state.busy.load(Ordering::SeqCst)
+    }
+
+    /// The tests are a debug build, which never checks ([`detect_install`]). The update page of the
+    /// main window and of the settings window (#1236) is told so, with the running version and its
+    /// channel, and a check or an install is refused before the update state or the network is used.
+    #[test]
+    #[cfg_attr(not(debug_assertions), ignore = "a release build of the tests is a copy that checks for updates over the network")]
+    fn a_debug_build_tells_the_update_page_it_never_checks_and_refuses_to() {
+        let app = mock_app("0.8.0-beta.2");
+        for label in ["main", crate::settings_window::LABEL] {
+            let page = window(&app, label);
+            let info = serde_json::to_value(app_update_info(page.clone(), app.handle().clone()).unwrap()).unwrap();
+            assert_eq!(info, json!({ "kind": "development", "mode": "disabled", "channel": "beta", "current_version": "0.8.0-beta.2",
+                "package_manager": null }), "{label}");
+            let check = tauri::async_runtime::block_on(app_update_check(page.clone(), app.handle().clone(), app.state(), Some("stable".into())));
+            assert_eq!(check.err(), Some("update_unsupported".into()), "{label}");
+            let install = tauri::async_runtime::block_on(app_update_install(page, app.handle().clone(), app.state(), Channel::new(|_| Ok(()))));
+            assert_eq!(install, Err("update_unsupported".into()), "{label}");
+        }
+        assert!(untouched(&app));
+        let stable = mock_app("0.8.0");
+        let info = app_update_info(window(&stable, "main"), stable.handle().clone()).unwrap();
+        assert_eq!((info.channel, info.current_version.as_str()), ("stable", "0.8.0"));
+    }
+
+    /// Only the main window and the settings window's Updater page (#1236) may ask about updates,
+    /// whatever the copy is.
+    #[test]
+    fn only_the_main_window_and_the_settings_window_may_ask_about_updates() {
+        let app = mock_app("0.8.0");
+        for label in ["quick_chat", "companion_panel", "vr_panel", "caption_overlay", "Main"] {
+            let other = window(&app, label);
+            assert_eq!(app_update_info(other.clone(), app.handle().clone()).err(), Some("update_forbidden".into()), "{label}");
+            let check = tauri::async_runtime::block_on(app_update_check(other.clone(), app.handle().clone(), app.state(), None));
+            assert_eq!(check.err(), Some("update_forbidden".into()), "{label}");
+            let install = tauri::async_runtime::block_on(app_update_install(other, app.handle().clone(), app.state(), Channel::new(|_| Ok(()))));
+            assert_eq!(install, Err("update_forbidden".into()), "{label}");
+        }
+        assert!(untouched(&app));
+    }
+
+    /// The core's update endpoints in a copy that never checks (the tests are a debug build): the
+    /// start-up hears that there is no update and the version list is empty, on either channel,
+    /// without the update state or the network.
+    #[test]
+    #[cfg_attr(not(debug_assertions), ignore = "a release build of the tests is a copy that checks for updates over the network")]
+    fn the_cores_update_endpoints_find_nothing_in_a_copy_that_never_checks() {
+        let app = mock_app("0.8.0");
+        let updates = CoreUpdates::new(app.handle().clone());
+        for channel in ["stable", "beta"] {
+            assert_eq!(updates.check(channel), no_update(), "{channel}");
+            assert!(updates.releases(channel).is_empty(), "{channel}");
+        }
+        assert!(untouched(&app));
+    }
 }
