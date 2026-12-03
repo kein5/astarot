@@ -438,7 +438,8 @@ pub enum DirectMode {
 }
 
 impl DirectMode {
-    fn as_str(self) -> &'static str {
+    /// The mode's name, as the settings save it and the direct voice is started in.
+    pub fn as_str(self) -> &'static str {
         match self {
             DirectMode::Passthrough => "passthrough",
             DirectMode::Converted => "converted",
