@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
-use crate::config::{Setting, keys};
+use crate::config::{MessageFormat, Setting, keys};
 
 // ------------------------------------------------------------------------- readings
 
@@ -426,7 +426,7 @@ pub(crate) struct Snapshot {
     pub romaji: bool,
     pub send_only_translated: bool,
     pub overlay_only_translated: bool,
-    pub format_parts: Value,
+    pub format_parts: MessageFormat,
     pub multi_target: bool,
     pub history_generation: u64,
 }
@@ -461,7 +461,7 @@ impl Snapshot {
             romaji: config.read(keys::CONVERT_MESSAGE_TO_ROMAJI),
             send_only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
             overlay_only_translated: config.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES),
-            format_parts: config.read_json(format_key),
+            format_parts: config.read(format_key),
             multi_target: spec.multi_target,
             history_generation: generation,
         }
@@ -508,20 +508,15 @@ pub(crate) struct Admitted {
 }
 
 /// `messageFormatter`: the original and the translations joined as the format parts say.
-pub fn format_message(parts: &Value, translations: &[String], message: &str) -> String {
-    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let message_part = format!("{}{message}{}", text(&parts["message"]["prefix"]), text(&parts["message"]["suffix"]));
-    let translation_part = format!(
-        "{}{}{}",
-        text(&parts["translation"]["prefix"]),
-        translations.join(&text(&parts["translation"]["separator"])),
-        text(&parts["translation"]["suffix"])
-    );
+pub fn format_message(parts: &MessageFormat, translations: &[String], message: &str) -> String {
+    let message_part = format!("{}{message}{}", parts.message.prefix, parts.message.suffix);
+    let translation = &parts.translation;
+    let translation_part = format!("{}{}{}", translation.prefix, translations.join(&translation.separator), translation.suffix);
     if !translations.is_empty() && !message.is_empty() {
-        if parts["translation_first"] == true {
-            format!("{translation_part}{}{message_part}", text(&parts["separator"]))
+        if parts.translation_first {
+            format!("{translation_part}{}{message_part}", parts.separator)
         } else {
-            format!("{message_part}{}{translation_part}", text(&parts["separator"]))
+            format!("{message_part}{}{translation_part}", parts.separator)
         }
     } else if !translations.is_empty() {
         translation_part
@@ -1506,13 +1501,13 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 mod tests {
     use super::*;
 
-    fn parts(first: bool) -> Value {
-        json!({
+    fn parts(first: bool) -> MessageFormat {
+        <MessageFormat as crate::config::SettingValue>::from_stored(&json!({
             "message": { "prefix": "", "suffix": "" },
             "separator": "\n",
             "translation": { "prefix": "(", "separator": " / ", "suffix": ")" },
             "translation_first": first,
-        })
+        }))
     }
 
     #[test]

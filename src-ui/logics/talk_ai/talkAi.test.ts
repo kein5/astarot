@@ -4,7 +4,8 @@ import { test } from "vitest";
 import { companionReport } from "../companion/status.ts";
 import {
     IDLE_STATUS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, companionTalkAi, errorKeys, isActive,
-    isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, virtualMicDevice,
+    isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, unencryptedOverLan,
+    virtualMicDevice,
 } from "./talkAi.ts";
 import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, partnerIsLocal, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
@@ -51,6 +52,18 @@ test("the tray is told the flags of an open conversation and its partner's name,
         proxy: false, proxy_state: null };
     assert.deepEqual(companionTalkAi(readStatus({ session_id: 3, provider_name: "OpenAI Realtime", phase: "failed", ...flags })), off);
     assert.deepEqual(companionTalkAi(IDLE_STATUS), off);
+});
+
+// #388: only ws:// to another machine crosses the network unencrypted; this PC's own address stays
+// on it, wss:// is encrypted, and an address that cannot be read is not called unencrypted.
+test("only ws:// to another machine of the LAN is unencrypted on the network", () => {
+    for (const address of ["ws://192.168.1.20:8000/v1/realtime", "ws://10.0.0.2/v1/realtime", "ws://server.lan:8000/v1/realtime", "WS://192.168.1.20/v1/realtime"]) {
+        assert.equal(unencryptedOverLan(address), true, address);
+    }
+    for (const address of ["ws://127.0.0.1:8000/v1/realtime", "ws://127.10.0.1/v1/realtime", "ws://localhost:8000/v1/realtime", "ws://LOCALHOST/v1/realtime",
+        "ws://[::1]:8000/v1/realtime", "wss://192.168.1.20/v1/realtime", "wss://api.openai.com/v1/realtime", "", "not an address"]) {
+        assert.equal(unencryptedOverLan(address), false, address);
+    }
 });
 
 test("the screen's source is one of the three the core takes", () => {

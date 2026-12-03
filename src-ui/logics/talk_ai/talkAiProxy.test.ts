@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { IDLE_STATUS, readStatus } from "./talkAi.ts";
 import {
-    DEFAULT_OPTIONS, EMPTY_TRANSCRIPT, MAX_NAMES, canResume, canStopAnswer, choicesOf, namesFromText, namesText, proxyReadout, proxyStartRequest,
-    readOptions, readReadiness, readTranscript, transcriptText,
+    DEFAULT_OPTIONS, EMPTY_TRANSCRIPT, MAX_NAMES, MAX_NAME_CHARS, MODEL_MAX_CHARS, NOTE_MAX_CHARS, PROXY_REFUSALS, canResume, canStopAnswer, choicesOf,
+    localUrlProblem, modelProblem, namesFromText, namesProblem, namesText, noteProblem, proxyReadout, proxyStartRequest, readOptions, readReadiness,
+    readTranscript, someoneSpeaking, transcriptText, typingBubbles,
 } from "./talkAiProxy.ts";
 
 // The proxy conversation's answers and requests (#1564), as the page reads and builds them.
@@ -52,13 +53,48 @@ test("the readout follows the session's status, and only a proxy session's", () 
         [true, true, false]);
 });
 
-test("call names are typed with commas and kept to five without repeats", () => {
-    assert.deepEqual(namesFromText(" みお、Mio,, mio-chan\nみお "), { names: ["みお", "Mio", "mio-chan"], more: false });
-    const many = namesFromText("a, b, c, d, e, f, g");
-    assert.deepEqual([many.names.length, many.more], [MAX_NAMES, true]);
-    assert.deepEqual(namesFromText("   "), { names: [], more: false });
+test("call names are typed with commas, without blanks and repeats", () => {
+    assert.deepEqual(namesFromText(" みお、Mio,, mio-chan\nみお，ミオ "), ["みお", "Mio", "mio-chan", "ミオ"]);
+    assert.deepEqual(namesFromText("   "), []);
     assert.equal(namesText(["みお", "Mio", 3]), "みお, Mio");
     assert.equal(namesText(null), "");
+});
+
+// The fields' checks are the core's rules (proxy.rs): what passes is taken, and what does not is
+// said under the field and never sent.
+test("the call names are refused past five, or for a name the core would not take", () => {
+    assert.equal(namesProblem("みお, Mio, mio-chan"), null);
+    assert.equal(namesProblem(""), null, "no names saves an empty list; Start then says one is needed");
+    assert.equal(namesProblem(Array.from({ length: MAX_NAMES }, (_, i) => `n${i}`).join(",")), null);
+    assert.equal(namesProblem(Array.from({ length: MAX_NAMES + 1 }, (_, i) => `n${i}`).join(",")), "talk_ai.proxy.names.errors.over_limit");
+    assert.equal(namesProblem("a, a, b, c, d, e"), null, "a repeat is not counted");
+    assert.equal(namesProblem("あ".repeat(MAX_NAME_CHARS)), null);
+    for (const name of ["あ".repeat(MAX_NAME_CHARS + 1), "!!!", "・！？", "mi\to"])
+        assert.equal(namesProblem(`みお, ${name}`), "talk_ai.proxy.names.errors.talk_settings_invalid", JSON.stringify(name));
+    assert.equal(namesProblem("7"), null, "a digit can be heard");
+});
+
+test("the note takes 1,000 characters on lines, and no other control character", () => {
+    assert.equal(noteProblem(""), null);
+    assert.equal(noteProblem(`${"あ".repeat(NOTE_MAX_CHARS - 1)}\n`), null);
+    assert.equal(noteProblem("😀".repeat(NOTE_MAX_CHARS)), null, "characters, not UTF-16 units");
+    assert.equal(noteProblem("あ".repeat(NOTE_MAX_CHARS + 1)), "talk_ai.proxy.instructions.errors.too_long");
+    assert.equal(noteProblem("away\tfor now"), "talk_ai.proxy.instructions.errors.talk_settings_invalid");
+});
+
+test("the model is the service's name for it, and the address an http or https one", () => {
+    for (const model of ["", "gpt-4.1-mini", "qwen3:8b", "lmstudio-community/gemma-3", "a".repeat(MODEL_MAX_CHARS)]) assert.equal(modelProblem(model), null, model);
+    for (const model of ["qwen3 8b", "qwen3:8b ", "モデル", "a".repeat(MODEL_MAX_CHARS + 1)])
+        assert.equal(modelProblem(model), "talk_ai.proxy.model.errors.talk_settings_invalid", model);
+    for (const url of ["http://127.0.0.1:11434/v1", "https://studio.local:1234/v1", "HTTP://192.168.1.20:1234", "http://[::1]:11434/v1", "http://localhost:65535/v1"])
+        assert.equal(localUrlProblem(url), null, url);
+    for (const url of ["", "127.0.0.1:11434/v1", "ws://127.0.0.1:11434", "http://", "http:///v1", "http://127.0.0.1:11434/v1?key=1", "http://a@127.0.0.1/v1",
+        "http://127.0.0.1/v1#top", "http://127.0.0.1 /v1", "http://127.0.0.1:abc/v1", "http://127.0.0.1:0/v1", "http://127.0.0.1:00/v1",
+        "http://127.0.0.1:65536/v1"])
+        assert.equal(localUrlProblem(url), "talk_ai.proxy.local_url.errors.talk_settings_invalid", url);
+    // Each field's words are also where a refusal by the core is said.
+    assert.deepEqual(PROXY_REFUSALS, { names: ["talk_ai.proxy.names.errors"], instructions: ["talk_ai.proxy.instructions.errors"],
+        model: ["talk_ai.proxy.model.errors"], local_url: ["talk_ai.proxy.local_url.errors"] });
 });
 
 test("the options keep the core's defaults for anything missing, and a saved value is offered", () => {
@@ -67,4 +103,15 @@ test("the options keep the core's defaults for anything missing, and a saved val
         { ...DEFAULT_OPTIONS, per_minute: 4, chatbox: true });
     assert.deepEqual(choicesOf("auto_stop_minutes", 60), [0, 15, 30, 60, 120, 240]);
     assert.deepEqual(choicesOf("resume_seconds", 45), [10, 20, 30, 45, 60, 120]);
+});
+
+// The transcript's bubbles of three dots (decided on 2026-12-03): someone around speaking while a
+// session is open, and the proxy deciding its answer.
+test("the dots show what is under way: someone speaking during a session, and the proxy deciding", () => {
+    assert.deepEqual(typingBubbles("thinking", true), ["heard", "proxy"]);
+    assert.deepEqual(typingBubbles("thinking", false), ["proxy"]);
+    for (const state of ["listening", "answering", "yielded", "muted", "rate_limited"] as const) assert.deepEqual(typingBubbles(state, true), ["heard"], state);
+    for (const state of ["idle", "connecting", "failed"] as const) assert.deepEqual(typingBubbles(state, true), [], state);
+    assert.equal(someoneSpeaking([{ realtime: { source: "mic", state: "partial" } }, { realtime: { source: "speaker", state: "final" } }, {}]), false);
+    assert.equal(someoneSpeaking([{}, { realtime: { source: "speaker", state: "partial" } }]), true);
 });

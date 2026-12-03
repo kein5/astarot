@@ -137,6 +137,8 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
                 "speech_server_out_of_memory", "speech_server_device_failed", "speech_server_vulkan_missing",
                 "speech_server_start_timeout", "speech_server_exited", "speech_server_launch_failed",
                 "speech_server_protocol", "speech_server_readiness", "speech_server_model_tasks",
+                // #517, after #1350: a model file speech.cpp could not read.
+                "speech_server_model_unreadable",
                 "speech_server_low_latency_requires_gpu_irodori", "speech_bundle_missing_or_invalid",
                 "speech_server_cleanup_unconfirmed",
             ],

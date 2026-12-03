@@ -24,11 +24,16 @@
 //!
 //! A setting whose value is an object is read and written as its own Rust type where it has one
 //! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`, the
-//! speech settings as `astarot_tts::settings::VoiceSettings`. Such a type reads the value with the
-//! setting's own normalization and writes the form its check keeps, so `config.json` holds the
-//! same bytes. The other objects stay JSON, shaped by their checks.
+//! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
+//! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
+//! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
+//! the talk AI's controller, and its names a list of names. Such a type reads the value with the
+//! setting's own normalization, or field by field where the check alone keeps the rules, and
+//! writes the form its check keeps, so `config.json` holds the same bytes. The other objects stay
+//! JSON, shaped by their checks.
 
-use super::{Config, Invalid};
+use super::{AvatarParameters, Config, ExperimentalFeatures, Invalid, MessageFormat};
+use crate::controller::talk_ai::ProxyOptions;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -282,7 +287,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::{Setting, SpeechServerSettings, VoiceSettings};
+            use super::{AvatarParameters, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting, SpeechServerSettings, VoiceSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -379,9 +384,9 @@ groups! {
     /// The experimental features the user turned on, and the avatar link's own settings (#382).
     Saved ExperimentalConfig, fn experimental {
         /// `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`.
-        features: Value = EXPERIMENTAL_FEATURES,
+        features: ExperimentalFeatures = EXPERIMENTAL_FEATURES,
         /// The avatar link's parts and the avatar's parameter names (#382).
-        avatar_parameters: Value = AVATAR_PARAMETERS,
+        avatar_parameters: AvatarParameters = AVATAR_PARAMETERS,
     }
 
     /// The microphone and the speaker: which devices, and how loud speech must be.
@@ -476,8 +481,10 @@ groups! {
     Saved MessageConfig, fn messages {
         convert_to_romaji: bool = CONVERT_MESSAGE_TO_ROMAJI,
         convert_to_hiragana: bool = CONVERT_MESSAGE_TO_HIRAGANA,
-        send_format: Value = SEND_MESSAGE_FORMAT_PARTS,
-        received_format: Value = RECEIVED_MESSAGE_FORMAT_PARTS,
+        /// How a message sent and its translations are joined.
+        send_format: MessageFormat = SEND_MESSAGE_FORMAT_PARTS,
+        /// How a message received and its translations are joined.
+        received_format: MessageFormat = RECEIVED_MESSAGE_FORMAT_PARTS,
         auto_clear_message_box: bool = AUTO_CLEAR_MESSAGE_BOX,
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
@@ -582,6 +589,8 @@ groups! {
         /// `openai`, `vllm_omni` or `gemini` (#1504).
         provider: String = TALK_AI_PROVIDER,
         local_url: String = TALK_AI_LOCAL_URL,
+        /// The user's own server takes pictures of the screen: its model takes images.
+        local_vision: bool = TALK_AI_LOCAL_VISION,
         /// Gemini Live's model; empty until the user gives one.
         gemini_model: String = TALK_AI_GEMINI_MODEL,
         /// The answer's voice by the service's name for it; empty for the service's own.
@@ -593,7 +602,7 @@ groups! {
         /// `auto`, `low` or `high`.
         screen_detail: String = TALK_AI_SCREEN_DETAIL,
         /// Proxy conversation's call names (#1563): at most five.
-        proxy_names: Value = TALK_AI_PROXY_NAMES,
+        proxy_names: Vec<String> = TALK_AI_PROXY_NAMES,
         /// The user's note about their situation for the proxy; empty for none.
         proxy_instructions: String = TALK_AI_PROXY_INSTRUCTIONS,
         /// `openai` or `local`.
@@ -604,7 +613,7 @@ groups! {
         proxy_local_url: String = TALK_AI_PROXY_LOCAL_URL,
         /// The return after a step-in, the budget, the unattended limit, the quiet greeting, the
         /// chatbox.
-        proxy_options: Value = TALK_AI_PROXY_OPTIONS,
+        proxy_options: ProxyOptions = TALK_AI_PROXY_OPTIONS,
         /// The version of the first-run notice the user acknowledged.
         proxy_notice_ack: i64 = TALK_AI_PROXY_NOTICE_ACK,
     }
@@ -700,7 +709,7 @@ groups! {
 impl ExperimentalConfig {
     /// Whether the user turned the feature `id` on.
     pub fn is_on(&self, id: &str) -> bool {
-        self.features.get(id).and_then(Value::as_bool) == Some(true)
+        self.features.is_on(id)
     }
 }
 
@@ -828,4 +837,110 @@ mod tests {
         config.close();
     }
 
+    #[test]
+    fn the_experimental_features_and_the_avatar_link_read_field_by_field_and_write_what_their_checks_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+
+        // Only a true turns a feature on, as the readers of the JSON had it.
+        let features = ExperimentalFeatures::from_stored(&json!({ "saved_phrases": true, "talk_ai_proxy": "true", "avatar_parameters": 1 }));
+        assert!(features.is_on("saved_phrases") && !features.is_on("talk_ai_proxy") && !features.is_on("avatar_parameters"));
+        assert!(!features.is_on("tray_companion"), "an id that is not listed");
+        assert_eq!(ExperimentalFeatures::from_stored(&json!([])), ExperimentalFeatures::default());
+        // The form the check keeps: every listed id, a bool each.
+        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true, "avatar_parameters": false })));
+        assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true })), "an id left out");
+        assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": 1, "avatar_parameters": false })));
+        let on = ExperimentalFeatures::from_stored(&json!({ "talk_ai_proxy": true }));
+        assert_eq!(config.write(keys::EXPERIMENTAL_FEATURES, on.clone()), Ok(on.clone()));
+        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_proxy": true, "avatar_parameters": false }));
+        assert!(config.experimental().is_on("talk_ai_proxy"));
+
+        // A switch is on unless it says false; a name is the default unless one is given.
+        let parameters = AvatarParameters::from_stored(&json!({ "state": false, "proxy": "off", "names": { "rvc": "", "speaking": "Talking", "toggle_tts": 3 } }));
+        assert_eq!((parameters.state, parameters.controls, parameters.proxy), (false, true, true));
+        assert_eq!((parameters.name("speaking"), parameters.name("rvc"), parameters.name("toggle_tts")), (Some("Talking"), None, Some("ASTAROT/Toggle/TTS")));
+        assert_eq!(AvatarParameters::from_stored(&json!("on")), AvatarParameters::default());
+        let stored = config.read_json(keys::AVATAR_PARAMETERS);
+        assert!(AvatarParameters::holds(&stored));
+        let mut without_badge = stored.clone();
+        without_badge.as_object_mut().unwrap().remove("proxy");
+        assert!(!AvatarParameters::holds(&without_badge), "a switch left out is a part of the value");
+        let mut extra = stored.clone();
+        extra["names"]["glow"] = json!("Glow");
+        assert!(!AvatarParameters::holds(&extra));
+        // The check keeps the type's form as it is, in the order of the parts.
+        assert_eq!(config.write(keys::AVATAR_PARAMETERS, parameters.clone()), Ok(parameters.clone()));
+        let written = config.read_json(keys::AVATAR_PARAMETERS);
+        assert_eq!(written.to_string(), parameters.to_stored().to_string());
+        assert_eq!(written["names"]["speaking"], "Talking");
+        assert_eq!(config.experimental().avatar_parameters, parameters);
+        config.close();
+    }
+
+    #[test]
+    fn a_message_format_reads_its_texts_and_writes_the_form_its_check_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+
+        let format = config.read(keys::SEND_MESSAGE_FORMAT_PARTS);
+        assert_eq!((format.separator.as_str(), format.translation.separator.as_str(), format.translation_first), ("\n", "\n", false));
+        // A text that is missing reads as empty, and only a true puts the translations first.
+        let part = MessageFormat::from_stored(&json!({ "message": { "prefix": ">" }, "translation_first": "yes" }));
+        assert_eq!((part.message.prefix.as_str(), part.message.suffix.as_str(), part.separator.as_str()), (">", "", ""));
+        assert!(!part.translation_first);
+        // The check keeps a format in its own order, and that form is the type's too.
+        let reordered = json!({
+            "translation_first": true,
+            "translation": { "suffix": "]", "separator": " / ", "prefix": "[" },
+            "separator": " ",
+            "message": { "suffix": "", "prefix": "" },
+        });
+        assert!(MessageFormat::holds(&reordered));
+        assert_eq!(config.write_json(keys::RECEIVED_MESSAGE_FORMAT_PARTS, reordered.clone()).map(|kept| kept.to_string()), Ok(reordered.to_string()));
+        let received = config.read(keys::RECEIVED_MESSAGE_FORMAT_PARTS);
+        assert_eq!((received.translation.prefix.as_str(), received.translation_first), ("[", true));
+        assert!(!MessageFormat::holds(&json!({ "message": { "prefix": "", "suffix": "" }, "separator": "\n" })), "a part of a format");
+        let mut extra = reordered.clone();
+        extra["emoji"] = json!(true);
+        assert!(!MessageFormat::holds(&extra));
+        // A format the core writes comes in the order of the default.
+        let mut sent = format.clone();
+        sent.translation.prefix = "(".into();
+        assert_eq!(config.write(keys::SEND_MESSAGE_FORMAT_PARTS, sent.clone()), Ok(sent.clone()));
+        assert_eq!(config.read_json(keys::SEND_MESSAGE_FORMAT_PARTS).to_string(), sent.to_stored().to_string());
+        assert_eq!(config.messages().send_format, sent);
+        config.close();
+    }
+
+    #[test]
+    fn the_proxy_conversations_names_and_options_read_and_write_through_their_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+
+        assert!(config.read(keys::TALK_AI_PROXY_NAMES).is_empty());
+        let names = vec!["みお".to_string(), "Mio".to_string()];
+        assert_eq!(config.write(keys::TALK_AI_PROXY_NAMES, names.clone()), Ok(names.clone()));
+        assert_eq!(config.read_json(keys::TALK_AI_PROXY_NAMES), json!(["みお", "Mio"]));
+        // Six names are more than the check takes, and the names stay.
+        assert!(config.write(keys::TALK_AI_PROXY_NAMES, ["a", "b", "c", "d", "e", "f"].map(String::from).to_vec()).is_err());
+        assert_eq!(config.talk_ai().proxy_names, names);
+
+        let mut options = config.read(keys::TALK_AI_PROXY_OPTIONS);
+        assert_eq!((options.resume_seconds, options.chatbox), (20, false));
+        options.chatbox = true;
+        options.resume_seconds = 45;
+        assert_eq!(config.write(keys::TALK_AI_PROXY_OPTIONS, options), Ok(options));
+        assert_eq!(config.read_json(keys::TALK_AI_PROXY_OPTIONS).to_string(), options.to_stored().to_string());
+        options.per_minute = 0;
+        assert!(config.write(keys::TALK_AI_PROXY_OPTIONS, options).is_err(), "out of its range");
+        assert_eq!(config.talk_ai().proxy_options.per_minute, 6);
+        config.close();
+    }
 }

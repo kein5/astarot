@@ -259,6 +259,13 @@ fn gguf(value: &str) -> Result<String, Code> {
     checked().ok_or(codes::MODEL_INVALID)
 }
 
+/// Whether `value` names a file a start can use: an existing regular `.gguf` file that begins with
+/// the GGUF magic. A start refused with [`codes::MODEL_INVALID`] has at least one field that does
+/// not; the owner finds which with this, to lead to the file's download again (#517).
+pub fn usable_gguf(value: &str) -> bool {
+    gguf(value).is_ok()
+}
+
 /// The options to start `profile` with, or the code of what is wrong with its files
 /// ([`Settings::start_options`]).
 pub fn start_options(settings: &Value, profile: Profile) -> Result<StartOptions, Code> {

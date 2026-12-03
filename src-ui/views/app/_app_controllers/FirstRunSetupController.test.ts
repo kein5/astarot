@@ -1545,3 +1545,43 @@ test("a model on the PC is said to be on the PC: no size, no missing model, no d
     // While it runs, the row of what was found no longer speaks of the choice.
     assert.notEqual(recognitionRow()?.props.children, "first_run_setup.found.recognition_on_pc");
 });
+
+// #517: the recognition the setup recommends can change once the PC's probe is read (a larger model
+// fits its GPU). A consent given before is for the models it showed: it no longer counts, and the
+// start waits for a new one; a probe that changes nothing keeps it.
+test("a consent given before the probe changed the plan does not start the new plan", async context => {
+    const catalog = { ...CATALOG, models: CATALOG.models.map(model => model.id === "reazonspeech-v2-q8"
+        ? { ...model, profile: { recommended_for: ["ja"], memory_bytes: 790000000, stronger: ["qwen3-asr-06b"] } }
+        : model.id === "qwen3-asr-06b-q8" ? { ...model, profile: { recommended_for: ["en"], memory_bytes: 2340000000 } } : model) };
+    const w = world({ catalog });
+    const s = await setup(context, w);
+    const models = () => s.start(s.render()).props.models.map((entry: { id: string }) => entry.id);
+    assert.deepEqual(models(), ["reazonspeech-v2-q8", "silero-vad-v62"]);
+    s.consent();
+    assert.equal(s.canBegin(), true);
+    // A probe whose GPU has no room changes nothing: the consent stands.
+    const gpu = (total: number) => ({ phase: "ready", measured_at_ms: 1,
+        devices: [{ name: "Vulkan0", description: "GPU", kind: "gpu", memory_total: total, memory_free: total }] });
+    w.hardware = gpu(4 * 1024 ** 3);
+    assert.deepEqual(models(), ["reazonspeech-v2-q8", "silero-vad-v62"]);
+    assert.equal(s.canBegin(), true);
+    // One with room for the stronger model: the plan changes, and the consent is asked again.
+    w.hardware = gpu(12 * 1024 ** 3);
+    assert.deepEqual(models(), ["qwen3-asr-06b-q8", "silero-vad-v62"]);
+    assert.equal(s.consentPart().props.consent, false);
+    assert.equal(s.canBegin(), false);
+    s.startButton()?.props.onClick();
+    s.render();
+    assert.deepEqual<unknown>(w.sent, [], "nothing starts on the old consent");
+    // The plan consented to before comes back: its consent does not.
+    w.hardware = gpu(4 * 1024 ** 3);
+    assert.deepEqual(models(), ["reazonspeech-v2-q8", "silero-vad-v62"]);
+    assert.equal(s.consentPart().props.consent, false);
+    assert.equal(s.canBegin(), false);
+    w.hardware = gpu(12 * 1024 ** 3);
+    assert.deepEqual(models(), ["qwen3-asr-06b-q8", "silero-vad-v62"]);
+    s.consent();
+    s.begin();
+    s.render();
+    assert.deepEqual<unknown>(w.sent, [["/run/start_model_download", { id: "qwen3-asr-06b-q8", consent: true, catalog_version: "2026-11-16.3" }]]);
+});
