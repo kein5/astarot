@@ -1753,13 +1753,17 @@ fn speech_update(update: &Update) -> astarot_tts::message_hook::TranscriptUpdate
 }
 
 /// The vocabulary hint a session gives its model, which proxy conversation screens the session's
-/// listening finals against (#1508, #1561): the terms as `speechcpp::prompt_text` writes them when
-/// the model takes them, as its prompt or as keywords, and nothing when it takes neither.
+/// listening finals against (#1508, #1561): the prompt it sends (`speechcpp::prompt_text`), or
+/// every keyword it sends by its written form, as the prompt's 300 characters do not cap them, and
+/// nothing when the model takes neither.
 fn given_hint(options: &Options) -> String {
-    if speechcpp::request_options(&options.model.options, &options.vocabulary).is_empty() {
-        String::new()
+    let request = speechcpp::request_options(&options.model.options, &options.vocabulary);
+    if let Some(prompt) = request.get("prompt").and_then(Value::as_str) {
+        prompt.to_owned()
+    } else if request.contains_key("keywords") {
+        options.vocabulary.iter().map(|term| speechcpp::written_form(term)).collect::<Vec<_>>().join("、")
     } else {
-        speechcpp::prompt_text(&options.vocabulary)
+        String::new()
     }
 }
 
@@ -1789,9 +1793,15 @@ mod tests {
             diagnostics: None,
         };
         assert_eq!(given_hint(&options(&["prompt"], &["猫=ねこ", "集会"])), "VRChat用語: 猫、集会");
-        assert_eq!(given_hint(&options(&["keywords"], &["猫=ねこ", "集会"])), "VRChat用語: 猫、集会");
+        assert_eq!(given_hint(&options(&["keywords"], &["猫=ねこ", "集会"])), "猫、集会");
         assert_eq!(given_hint(&options(&["language"], &["猫=ねこ", "集会"])), "");
         assert_eq!(given_hint(&options(&["prompt"], &[])), "");
+        assert_eq!(given_hint(&options(&["keywords"], &[])), "");
+        // The prompt stops at 300 characters; every keyword is sent.
+        let many: Vec<String> = (0..120).map(|i| format!("用語{i:03}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(!given_hint(&options(&["prompt"], &many)).contains("用語119"));
+        assert!(given_hint(&options(&["keywords"], &many)).contains("用語119"));
     }
 
     #[test]
