@@ -385,11 +385,13 @@ impl Core {
     }
 
     /// The devices the listening recognition records, by name: the realtime session's while it is
-    /// requested, and the recorder's while it is on.
+    /// requested, and the one the recorder has open while its recognition is on. The recorder's
+    /// is the device it opened, not the one chosen: Auto Select can choose a device before the
+    /// recorder moves, and the recorder falls back to another one it can open.
     fn listening_devices(&self) -> Vec<String> {
         let mut names: Vec<String> = self.realtime_endpoint(Source::Speaker).into_iter().collect();
         if self.config().read(keys::ENABLE_TRANSCRIPTION_RECEIVE)
-            && let Some(device) = self.audio_devices().target(Source::Speaker, true).filter(|device| !device.is_no_device())
+            && let Some(device) = self.recorder_device(Source::Speaker).filter(|device| !device.is_no_device())
         {
             names.push(device.name);
         }
