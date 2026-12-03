@@ -230,13 +230,11 @@ test("the downloaded model is applied once, and the switch turns on once that ap
     s.render();
     s.render();
     assert.equal(s.events.length, 1);
-    // Applied, and the saved settings, read again after the apply's answer, are not back yet.
+    // The job shows the apply the dialog sent went through: that apply named Listening, so it is
+    // done, whether the saved settings, read again after the apply's answer, are back yet or not.
     s.state.listening = "";
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths } };
     s.render();
-    s.render();
-    assert.equal(s.events.length, 1);
-    s.state.listening = paths.model;
     s.render();
     s.render();
     assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
@@ -244,7 +242,10 @@ test("the downloaded model is applied once, and the switch turns on once that ap
 });
 
 // An Apply that names no input (the catalog page's) writes Mic input's model. Its job is applied all
-// the same, and that alone does not say that Listening has the model that tells the language.
+// the same, and that alone does not say that Listening has the model that tells the language. An
+// apply the dialog did not send is decided once, when the job shows it applied: the fix is done only
+// when the input holds the job's file then, and otherwise ends without turning anything on, so a
+// later, separate choice of that file turns nothing on.
 test("the model applied into Mic input's field by an Apply that names no input does not turn Listening on", async context => {
     const s = await fixture(context);
     const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
@@ -262,7 +263,32 @@ test("the model applied into Mic input's field by an Apply that names no input d
     s.render();
     s.render();
     assert.deepEqual(s.events, []);
-    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+    s.state.listening = paths.model;
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [], "a later choice of that file turns nothing on");
+});
+
+// An apply the dialog did not send (the dialog's card's, which names Listening) whose job is applied
+// while Listening holds its file: the fix is done.
+test("an apply the dialog did not send finishes the fix when the input holds the job's file", async context => {
+    const s = await fixture(context);
+    const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    await settled();
+    s.state.pending = [{ endpoint: "/run/apply_model_download" }];
+    const paths = { model: "/models/qwen3-asr.gguf" };
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready", paths } };
+    s.render();
+    s.events.length = 0;
+    s.state.pending = null;
+    s.state.listening = paths.model;
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_ready"], ["receive", true]]);
+    assert.equal(waitingOf(s), null);
 });
 
 test("an apply refused while the ASR server runs says how to go on and turns nothing on", async context => {
@@ -335,17 +361,17 @@ test("a start without an answer says so for the switch it fixes, after the dialo
     assert.equal(waitingOf(s), null);
 });
 
-// The wait of an earlier fix may still be on (its apply has gone through, the saved settings are not
-// back yet): a fix opened meanwhile offers its model for its own input, with that input's saved path.
+// The wait of an earlier fix may still be on (its download runs): a fix opened meanwhile offers its
+// model for its own input, with that input's saved path.
 test("a fix opened while another fix still waits offers its model for its own input", async context => {
     const s = await fixture(context);
     const mic = find(s.open(SEND, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
     mic?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
     await settled();
     s.state.listening = "/models/listening.gguf";
-    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths: { model: "/models/qwen3-asr.gguf" } } };
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "downloading" } };
     s.render();
-    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null, "Mic input's settings are not back yet");
+    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null, "Mic input's download still runs");
     const listening = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
     assert.deepEqual([listening?.props.expected, listening?.props.applySource], [{ asr: { model: "/models/listening.gguf" } }, "speaker"]);
 });
@@ -763,16 +789,15 @@ test("the apply of a ready job is sent once, also when the effect runs again wit
     const sent: string[] = [];
     const send = () => { sent.push("apply"); return new Promise<IpcReply | null>(() => {}); };
     const { apply } = s.runtime.render(s.hook.useRecognitionFix);
-    apply(drawn, "new", "/models/reazonspeech.gguf", send);
-    apply(drawn, "new", "/models/reazonspeech.gguf", send);
+    apply(drawn, "new", send);
+    apply(drawn, "new", send);
     assert.deepEqual(sent, ["apply"]);
     assert.equal(waitingOf(s)?.applying, "new");
 });
 
-// The dialog's own apply names the input, and its answer says the core wrote the file there: a later
-// job of the model that takes this one's place before the saved settings come back does not end the
-// fix. It is done once the input holds the file the job put (the settings are read again after the
-// apply's answer), and not while another write has put the input's earlier model back.
+// The dialog's own apply names the input, and its answer says the core wrote the file there: the fix
+// is done then, before the saved settings come back, and a later job of the model changes nothing.
+// Nothing waits on the settings afterwards, so no later, separate choice turns a switch on.
 test("the language fix is done once its own apply went through, though a later job of the model followed", async context => {
     const s = await fixture(context);
     const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
@@ -789,44 +814,12 @@ test("the language fix is done once its own apply went through, though a later j
     await settled();
     s.render();
     s.render();
-    assert.deepEqual(s.events.slice(1), [], "the saved settings are not back yet");
-    assert.notEqual(waitingOf(s), null);
-    s.state.listening = paths.model;
-    s.render();
-    s.render();
     assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
     assert.equal(waitingOf(s), null);
 });
 
-// The settings that come back after the apply went through say whether the input holds the file.
-// When another write had put the earlier model back, the fix ends there and turns nothing on: a later,
-// separate choice of that file does not turn the switch on long after.
-test("the language fix ends without turning on when the settings come back with the earlier model", async context => {
-    const s = await fixture(context);
-    const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
-    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
-    await settled();
-    const paths = { model: "/models/qwen3-asr.gguf" };
-    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready", paths } };
-    s.render();
-    s.events.length = 0;
-    await settled();
-    s.render();
-    s.render();
-    assert.notEqual(waitingOf(s), null, "the saved settings are not back yet");
-    s.state.listening = "/models/earlier.gguf";
-    s.render();
-    s.render();
-    assert.equal(waitingOf(s), null);
-    s.state.listening = paths.model;
-    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths } };
-    s.render();
-    s.render();
-    assert.deepEqual(s.events, []);
-});
-
-// The apply's answer is not back, but the job says it was applied: the apply went through, and a
-// later job of the model that takes this one's place does not end the fix.
+// The apply's answer is not back, but the job says the apply the dialog sent was applied: the apply
+// went through, the fix is done, and a later job of the model changes nothing.
 test("an apply the job shows applied before its answer stays done though a later job of the model followed", async context => {
     const s = await fixture(context);
     const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
@@ -843,16 +836,13 @@ test("an apply the job shows applied before its answer stays done though a later
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths } };
     s.render();
     s.render();
+    s.render();
     s.state.observation = "13";
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "checked", phase: "verifying" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events, [], "no notice: the apply went through");
-    assert.notEqual(waitingOf(s), null);
-    s.state.listening = paths.model;
-    s.render();
-    s.render();
-    assert.deepEqual(s.events, [["success", "recognition_fix.model_ready"], ["receive", true]]);
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_ready"], ["receive", true]], "no notice that the result is not known");
+    assert.equal(waitingOf(s), null);
 });
 
 // An apply sent whose answer has not come yet, when a later job of the model takes its place (started
@@ -868,7 +858,7 @@ test("an apply still waiting for its answer whose job a later one replaced ends 
     const { apply } = s.runtime.render(s.hook.useRecognitionFix);
     const wait = waitingOf(s);
     assert.ok(wait);
-    apply(wait, "new", undefined, () => pendingApply);
+    apply(wait, "new", () => pendingApply);
     s.events.length = 0;
     s.state.observation = "12";
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "checked", phase: "ready" } };

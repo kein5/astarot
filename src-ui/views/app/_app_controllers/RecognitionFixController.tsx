@@ -97,48 +97,37 @@ export const RecognitionFixController = () => {
     const followed = followedJob(waiting, downloads);
     const ours = followed === "gone" ? undefined : followed ?? undefined;
     const ready = ours?.phase === "ready" ? ours.job_id : null;
-    // The file the ready job put, which the input has to hold for a model that tells the language.
-    const readyFile = ready ? ours?.paths?.model : undefined;
     // Sent once no other request of the downloads waits for its answer: the sender sends none then.
     // One it did not send all the same is sent again once none waits (useRecognitionFix.ts apply).
     const busy = !!pending?.length;
     useEffect(() => {
         if (!ready || !waiting || waiting.applying === ready || busy) return;
         const source = waiting.again ? waiting.source : waiting.fix.source === "speaker" ? "speaker" : undefined;
-        apply(waiting, ready, readyFile, () => sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
+        apply(waiting, ready, () => sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
             ...(source && { source }) }));
-    }, [ready, readyFile, busy, waiting]);
+    }, [ready, busy, waiting]);
     // The job shows the dialog's own apply went through before its answer came: the wait keeps that,
     // as the answer would, whatever job of the model comes after.
     useEffect(() => {
         if (waiting && !waiting.applied && waiting.applying && ours?.phase === "applied" && ours.job_id === waiting.applying) confirm(waiting);
     }, [waiting, ours, confirm]);
-    // The saved settings when the wait's apply was first seen to go through, by its job. The settings
-    // that come after them are read after that apply, so they say whether the input holds the job's
-    // file: a later, separate choice of that file does not turn the switch on long after.
-    const appliedWith = useRef<{ job: string | null; asr: unknown } | null>(null);
-    useEffect(() => {
-        if (waiting?.applied && appliedWith.current?.job !== waiting.job) appliedWith.current = { job: waiting.job, asr };
-    }, [waiting, asr]);
-    const settingsBack = !!waiting?.applied && appliedWith.current?.job === waiting.job && appliedWith.current.asr !== asr;
-    // The model is there once this job's apply has gone through: the dialog's own apply says so in its
-    // answer or the job's phase (waiting.applied), which holds whatever job of the model comes after;
-    // another apply, in the job's phase. A path saved does not say whose apply saved it, and a model
-    // downloaded again keeps its path (#517). A model that tells the language is the switch's once
-    // the field its server loads holds the job's file as well: an Apply that names no input (the
-    // catalog page's) writes Mic input's field, another write may put the earlier model back, and the
-    // saved settings come after the apply's answer.
-    const done = !!waiting?.applied || ours?.phase === "applied";
-    const loads = !!waiting && loadsDownload(waiting.fix.source, asr, waiting.file ?? ours?.paths?.model);
-    const arrived = !!waiting && done && (!!waiting.again || loads);
+    // Whether the model is there is decided once, when an apply of this job is known to have gone
+    // through; nothing waits on the saved settings afterwards, so no later, separate choice of the
+    // file turns a switch on. The dialog's own apply names the input, so its answer, or the job's
+    // phase for the apply it sent (waiting.applied), says the input has the model: done, whatever job
+    // of the model comes after. An apply the dialog did not send, seen in the job's phase, may have
+    // named no input (the catalog page's writes Mic input's field): a model that tells the language is
+    // done then only when the field the switch's server loads holds the job's file already, and the
+    // fix ends otherwise. A model downloaded again keeps its path (#517), so its apply is enough.
+    const own = !!waiting?.applied;
+    const other = !!waiting && !own && !waiting.applying && ours?.phase === "applied";
+    const loads = !!waiting && loadsDownload(waiting.fix.source, asr, ours?.paths?.model);
+    const arrived = !!waiting && (own || (other && (!!waiting.again || loads)));
     // Cancelled, failed, or a later download or check of the model took its place: its own card says
     // why. Not once the dialog's own apply went through: the model is there whatever came after.
     const replaced = followed === "gone";
-    const lost = !!waiting && !waiting.applied && (replaced || ours?.phase === "failed" || ours?.phase === "cancelled");
-    // The settings came back after the apply without the job's file: another write chose the input's
-    // model meanwhile, so nothing is turned on.
-    const stale = !!waiting && !waiting.again && !!waiting.applied && settingsBack && !loads;
-    const abandoned = lost || stale;
+    const lost = !!waiting && !own && (replaced || ours?.phase === "failed" || ours?.phase === "cancelled");
+    const abandoned = lost || (other && !arrived);
     // The job was replaced while the apply sent for it had not been seen to go through: whether it
     // did is not known, so the notice says how to go on (decision 1 of PR #1806).
     const unknown = lost && replaced && !!waiting?.applying;
