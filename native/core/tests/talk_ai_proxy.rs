@@ -12,7 +12,7 @@ mod common;
 
 use common::fake_asr::{FakeAsr, KEY, recognition_model};
 use common::fake_audio::{FakeAudio, windows};
-use common::fake_capture::{FakeCapture, Sound, speech};
+use common::fake_capture::{FakeCapture, Sound, quiet, speech};
 use common::fake_tts::FakeTts;
 use common::fake_voice::FakeVoice;
 use common::net::eventually;
@@ -477,7 +477,8 @@ fn the_proxy_does_not_listen_on_the_loopback_of_the_cable_it_answers_into() {
 /// #1508, #1561: with nobody speaking, a model given the vocabulary as its prompt can write terms
 /// of it, and a piece of two passes the recognition's own check of a list (#1508). The proxy does
 /// not take such a final for a turn, even with the user's name in it. It checks against the
-/// vocabulary the recognition has now, which the user may change while the session is open.
+/// vocabulary the recognition has now, which the user may change while the session is open. The
+/// recorder's engines are given no vocabulary, so the same words from the recorder are a turn.
 #[test]
 fn the_proxy_does_not_take_terms_of_the_vocabulary_hint_for_a_turn() {
     let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
@@ -501,15 +502,20 @@ fn the_proxy_does_not_take_terms_of_the_vocabulary_hint_for_a_turn() {
     let saved = json!({
         "EXPERIMENTAL_FEATURES": on(),
         "REALTIME_ASR_SETTINGS": realtime("ねこまる"),
+        "SELECTED_TRANSCRIPTION_ENGINE": "OpenAI_Whisper",
+        "TRANSCRIPTION_AUTH_KEYS": { "Groq_Whisper": null, "OpenAI_Whisper": KEY, "Custom_Whisper": null, "Deepgram": null },
         "TALK_AI_PROXY_NAMES": ["みお"],
         "TALK_AI_PROXY_BACKEND": "local",
         "TALK_AI_PROXY_LOCAL_URL": engine.base,
         "TALK_AI_PROXY_MODEL": "stand-in",
         "TALK_AI_PROXY_NOTICE_ACK": 1,
     });
+    let audio = FakeAudio::with(windows(&[("Mic A", "{a}")], Some("{a}"), &[("Headphones (Realtek Audio)", "{p}")], Some("{p}")));
     let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
     setup.services.voice = voice.platform();
+    setup.services.audio = audio.platform();
     setup.services.transcription.capture = capture.factory();
+    setup.services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
     let ui = Ui::with(setup);
     ui.ready();
     ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
@@ -549,8 +555,18 @@ fn the_proxy_does_not_take_terms_of_the_vocabulary_hint_for_a_turn() {
     assert!(body.contains("みお、いる？"), "the call was not asked about");
     assert!(!body.contains("ねこまる"), "a term of the hint was taken for a turn");
     assert!(!body.contains("しろくま"), "a term of the new hint was taken for a turn");
-    ui.ok("/set/disable/talk_ai_proxy", None);
+
+    // The recorder, whose engine is given no vocabulary, listens instead: the same words are a call.
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the recognition stops", || capture.running(Source::Speaker) == 0);
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("the recorder listens", || capture.running(Source::Speaker) == 1);
+    *asr.behaviour.text.lock().unwrap() = "みお、しろくま".into();
+    capture.hear(Source::Speaker, &[quiet(200), speech(900), quiet(1200)]);
+    eventually("the engine is asked again", || engine.bodies.lock().unwrap().len() == 2);
+    assert!(engine.bodies.lock().unwrap()[1].to_string().contains("みお、しろくま"), "the recorder's call was not asked about");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    ui.ok("/set/disable/transcription_receive", None);
     ui.stop();
 }
 

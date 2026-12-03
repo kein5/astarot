@@ -18,7 +18,9 @@
 //!   comes with how long its sound lasted as loud as the listening threshold (`SPEAKER_THRESHOLD`,
 //!   #1516), so that the proxy does not take noise the recognition wrote words for (#1561); the
 //!   listening captions themselves are not judged by it. The classic recorder already drops a
-//!   phrase shorter than 0.3 s, and its messages come without a length.
+//!   phrase shorter than 0.3 s, and its messages come without a length. A realtime final is
+//!   screened against the vocabulary hint the recognition is given at the time (#1508); the
+//!   recorder's engines are given none, so its messages are screened without one.
 //! - **The user stepping in (★5 (a)).** A final or a partial of the microphone's recognition, any
 //!   typed text the user sends (`/run/send_message_box`: the input box, Quick Chat and the saved
 //!   phrases) and "Stop the answer" yield at once. While nothing recognises the microphone, the
@@ -30,7 +32,8 @@
 //! - **Mute (CT-23).** The session follows the voice's mute: nothing is decided or spoken, and
 //!   nothing waits to burst out on unmute.
 //! - **Checks each second.** The listening device against the voices' output (#1561): the session
-//!   fails on a loop. Listening that stopped for good fails it too.
+//!   fails on a loop. The devices are the realtime session's and, while the recorder is on, the
+//!   recorder's, an output's loopback on Windows. Listening that stopped for good fails it too.
 //! - **The avatar (★1 (a), #1566).** While a session is open and past connecting
 //!   ([`Core::talk_proxy_active`]), the avatar link (`controller::avatar`) sets the synced
 //!   avatar parameter `ASTAROT/Proxy` to true, so that an avatar made to show it tells the people
@@ -41,6 +44,7 @@
 //!   the user clears it or the app closes. It is never written to disk or to `process.log`, and
 //!   never goes to the tray companion.
 
+use super::super::messages::Voices;
 use super::proxy_engine::ChatEngine;
 use super::{Core, invalid, ok};
 use crate::config::keys;
@@ -350,13 +354,17 @@ impl Core {
         }
     }
 
-    /// A final heard on the listening device, with who spoke and how long its sound lasted when
-    /// the recognition tells them. The session gets the vocabulary hint first: the user may have
-    /// changed the vocabulary since it started.
-    pub(crate) fn proxy_heard(&self, text: &str, speakers: &[String], voiced_ms: Option<u64>) {
+    /// A final heard on the listening device. A realtime final comes with its `voices`: who spoke
+    /// and how long its sound lasted, when the recognition tells them. The session gets the
+    /// vocabulary hint it is screened against first: for a realtime final the hint the
+    /// recognition is given now, as the user may have changed the vocabulary since the session
+    /// started; for one of the recorder, whose engines are given no hint, none.
+    pub(crate) fn proxy_heard(&self, text: &str, voices: Option<&Voices>) {
         if let Some(runtime) = self.talk_proxy.open() {
-            runtime.send(Input::Hint(vocabulary_hint(self)));
-            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: speakers.to_vec(), voiced_ms }));
+            let hint = if voices.is_some() { vocabulary_hint(self) } else { String::new() };
+            runtime.send(Input::Hint(hint));
+            let (speakers, voiced_ms) = voices.map_or((Vec::new(), None), |voices| (voices.speakers.clone(), voices.voiced_ms));
+            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers, voiced_ms }));
         }
     }
 

@@ -744,11 +744,7 @@ impl Core {
         // Proxy conversation hears the people around on the listening device, and yields when the
         // user speaks (#1563). Nothing of either goes anywhere from there but to the proxy.
         if spec.kind == "speaker" && guard.as_ref().is_none_or(|g| g()) {
-            self.proxy_heard(
-                message,
-                voices.map_or(&[][..], |voices| voices.speakers.as_slice()),
-                voices.and_then(|voices| voices.voiced_ms),
-            );
+            self.proxy_heard(message, voices);
         } else if mic {
             self.proxy_user_spoke();
         }
