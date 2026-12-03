@@ -157,6 +157,10 @@ export const updateError = (value: string | null, endpoint = "") => {
 // buttons work again; the state poll shows what each one did. An Apply may still be
 // verifying then: a start or another Apply sent meanwhile is refused by the core
 // (download_busy), and its Cancel is still allowed.
+// How long a command waits for its reply before that: the request's clock in the tracker counts it
+// from the command's own send (ipcClient.ts, RequestOptions.late, #1327), and the request still
+// takes its reply after it.
+const COMMAND_REPLY_WAIT_MS = 10000;
 const expireUnconfirmed = () => {
     modelDownloads.set("error", "request_unconfirmed");
     modelDownloads.set("pending", null);
@@ -189,7 +193,10 @@ export const send = async (endpoint: string, data?: ModelDownloadRequestData): P
         modelDownloads.set("error", null); modelDownloads.set("pending", [...(pending ?? []), request]);
     }
     if (isHardware && endpoint.startsWith("/run/")) modelDownloads.set("hardware", { ...modelDownloads.get("hardware"), phase: "probing" });
-    const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
+    // A command still waiting for its reply then lets go of every command (expireUnconfirmed).
+    const command = request;
+    const reply = await requestCommand(endpoint, data, command ? { ...SAYS_REFUSAL, late: { afterMs: COMMAND_REPLY_WAIT_MS,
+        run: () => { if (modelDownloads.get("pending")?.includes(command)) expireUnconfirmed(); } } } : SAYS_REFUSAL);
     const refusal = refusalOf(reply);
     if (refusal) {
         updateError(refusal.code || "download_failed", endpoint);
@@ -228,13 +235,12 @@ modelDownloads.receive({
     "/run/apply_user_model": acknowledgeUserModels,
 });
 modelDownloads.lifecycle({ backendStopped, backendReady: ready });
-// The hardware while it is probed, the downloads while one is asked for or under way, and the
-// commands' answers, given up after 10 s without one (expireUnconfirmed).
+// The hardware while it is probed, and the downloads while one is asked for or under way. The
+// commands' answers are given up after 10 s without one by their own requests (send).
 modelDownloads.poll({ every: 500, fields: ["hardware"], busy: () => modelDownloads.get("hardware").phase === "probing",
     ask: () => send(HARDWARE) });
 modelDownloads.poll({ every: 750, fields: ["pending", "state"], ask: () => send(STATE),
     busy: () => !!modelDownloads.get("pending") || Object.values(modelDownloads.get("state").jobs).some(isActive) });
-modelDownloads.poll({ after: 10000, fields: ["pending"], busy: () => !!modelDownloads.get("pending"), ask: expireUnconfirmed });
 
 // The kinds of model the core sent with the catalog, for a page that reads no more of it; none until
 // the catalog's answer has come (kindsOf in modelCatalog.ts, for a page that has the catalog).

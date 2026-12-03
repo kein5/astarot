@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import { createSaveTracker, IDLE_SAVE, SAVE_ANSWER_MS, saveFailureText, saveStep } from "./saveMachine.ts";
 import { hooks, loadModule } from "../test/hookHarness.ts";
+import { createInFlightRequests } from "../common/inFlightRequests.ts";
 import type { SaveEvent, SaveMachine } from "./saveMachine.ts";
 
 // #1332: one save machine for every form that saves by itself, single fields and forms of several.
@@ -68,39 +69,53 @@ test("putting the form back forgets the save and keeps counting", () => {
     assert.equal(saveStep(reset, { type: "sent", value: "b" }).request?.id, 2);
 });
 
-test("the tracker waits for each save's answer, says every step, and leaves no wait when the form goes", () => {
+// #1327: a save's wait for its answer is its request's clock in the tracker of requests in flight:
+// the form gives it with the request (writeOf), and hears from there that it ran out.
+test("the tracker waits for each save's answer on its request's clock, says every step, and takes nothing once the form goes", () => {
     const steps: [string, string][] = [];
     const tracker = createSaveTracker<string>((machine, event) => steps.push([event.type, machine.phase]));
+    const requests = createInFlightRequests();
+    // A save's request, sent with what the tracker gives it, as the forms send it.
+    const send = (value: string) => {
+        const id = tracker.sent(value);
+        const write = tracker.writeOf(id, { errorPolicy: "inline" });
+        assert.deepEqual([write.errorPolicy, write.late?.afterMs], ["inline", SAVE_ANSWER_MS]);
+        requests.begin(`save-${id}`, "/set/data/osc_port", undefined, write.errorPolicy, { late: write.late });
+        return id;
+    };
+    const answer = (id: number) => {
+        requests.receive({ endpoint: "/set/data/osc_port", status: 200, request_id: `save-${id}` });
+        tracker.answered(id, true);
+    };
     tracker.edited();
-    const first = tracker.sent("a");
+    const first = send("a");
     assert.equal(first, 1);
     assert.equal(tracker.get().request?.value, "a");
     vi.advanceTimersByTime(SAVE_ANSWER_MS - 1);
     assert.equal(tracker.get().phase, "saving");
     vi.advanceTimersByTime(1);
     assert.deepEqual(tracker.get().failure, { reason: "unconfirmed" });
-    tracker.answered(first, true);
+    answer(first);
     assert.equal(tracker.get().phase, "saved");
-    // An answer in time stops the wait: nothing times out later.
-    const second = tracker.sent("b");
-    tracker.answered(second, true);
+    // An answer in time ends the request, and its clock: nothing times out later.
+    answer(send("b"));
     vi.advanceTimersByTime(SAVE_ANSWER_MS);
     assert.deepEqual(steps, [["edited", "unsaved"], ["sent", "saving"], ["timedOut", "save_failed"], ["answered", "saved"],
         ["sent", "saving"], ["answered", "saved"]]);
     // A step that changes nothing is not said.
-    tracker.answered(second, true);
+    tracker.answered(2, true);
     tracker.unchanged();
     assert.equal(steps.length, 6);
-    // A second save replaces the first one's wait.
-    tracker.sent("c");
+    // A second save: the first one's wait, still running, does not end it.
+    send("c");
     vi.advanceTimersByTime(SAVE_ANSWER_MS / 2);
-    const fourth = tracker.sent("d");
+    const fourth = send("d");
     vi.advanceTimersByTime(SAVE_ANSWER_MS / 2);
-    assert.equal(tracker.get().request?.id, fourth, "the first wait does not end the second save");
+    assert.deepEqual([tracker.get().request?.id, tracker.get().failure], [fourth, null], "the first wait does not end the second save");
     vi.advanceTimersByTime(SAVE_ANSWER_MS / 2);
     assert.equal(tracker.get().failure?.reason, "unconfirmed");
-    // Gone: the wait is stopped and no answer is waited for.
-    tracker.sent("e");
+    // Gone: no answer is waited for, and a wait that runs out later changes nothing.
+    send("e");
     tracker.dispose();
     assert.equal(tracker.get().request, null);
     const said = steps.length;
@@ -138,25 +153,29 @@ test("each step leaves the whole machine as it says, and one that changes nothin
     assert.deepEqual(saveStep(edited, { type: "reset" }), { ...IDLE_SAVE, sequence: 1 });
 });
 
-test("no wait is left running once a save is answered, replaced, or the form goes", () => {
+test("the tracker keeps no clock of its own, and a wait that runs out for a save no longer waiting changes nothing", () => {
     const tracker = createSaveTracker<string>(() => {});
     tracker.edited();
     tracker.unchanged();
     assert.equal(tracker.get().phase, "saved", "an edit back is saved");
-    tracker.answered(tracker.sent("a"), true);
-    assert.equal(vi.getTimerCount(), 0, "answered: its wait is stopped");
-    tracker.sent("b");
-    tracker.sent("c");
-    assert.equal(vi.getTimerCount(), 1, "a new save replaces the wait of the one before");
-    tracker.unsent(tracker.get().sequence);
-    assert.equal(vi.getTimerCount(), 0);
+    const lateOf = (id: number) => tracker.writeOf(id, {}).late?.run ?? assert.fail("a save's write says when its answer is late");
+    const a = tracker.sent("a");
+    assert.equal(vi.getTimerCount(), 0, "the tracker sets no timer");
+    tracker.answered(a, true);
+    lateOf(a)();
+    assert.equal(tracker.get().phase, "saved", "answered");
+    const b = tracker.sent("b");
+    const c = tracker.sent("c");
+    lateOf(b)();
+    assert.deepEqual([tracker.get().phase, tracker.get().request?.id], ["saving", c], "replaced");
+    tracker.unsent(c);
     tracker.sent("d");
     tracker.dispose();
-    assert.equal(vi.getTimerCount(), 0, "gone: no wait is left");
-    assert.deepEqual(tracker.get(), { ...IDLE_SAVE, sequence: 4 });
+    lateOf(4)();
+    assert.deepEqual(tracker.get(), { ...IDLE_SAVE, sequence: 4 }, "gone");
 });
 
-test("a form's save machine keeps one tracker for its life, says each step, and leaves no wait when the form goes", async () => {
+test("a form's save machine keeps one tracker for its life, says each step, and takes nothing once the form goes", async () => {
     const runtime = hooks(), steps: string[] = [];
     const { useSaveMachine } = await loadModule<typeof import("./useSaveMachine.ts")>(new URL("./useSaveMachine.ts", import.meta.url), runtime);
     const draw = () => runtime.render(() => useSaveMachine<string>((_machine, event) => steps.push(event.type)));
@@ -166,7 +185,7 @@ test("a form's save machine keeps one tracker for its life, says each step, and 
     assert.equal(drawn.tracker, tracker, "the same tracker on every render");
     assert.deepEqual([drawn.machine.phase, steps], ["saving", ["sent"]]);
     runtime.unmount();
-    assert.equal(vi.getTimerCount(), 0, "gone: its wait is stopped");
-    vi.advanceTimersByTime(SAVE_ANSWER_MS);
+    // Gone: a wait that runs out for its save then changes nothing.
+    tracker.writeOf(1, {}).late?.run();
     assert.deepEqual(steps, ["sent"]);
 });

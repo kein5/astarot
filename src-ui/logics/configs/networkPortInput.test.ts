@@ -15,6 +15,7 @@ import type { EntryWithSaveButtonProps } from "../../views/app/config_page/setti
 import * as fieldChecks from "./fieldChecks.ts";
 import { rebaseDraft } from "../voice/draftRebase.ts";
 import { INLINE } from "../errors/inlineSave.ts";
+import type { WriteOptions } from "../common/ipcClient.ts";
 
 
 test("port drafts accept only digits in range and serialize as integers", () => {
@@ -322,7 +323,10 @@ test("the certificate and key pair waits for its save, says a refusal under the 
     row("cert_file").onChangeFunction("D:/new.pem");
     const saving = row("key_file").saveFunction();
     // Sent once, quietly: its refusal is said under the pair, not as a notice too (#1328).
-    assert.deepEqual([s.sent, s.tlsWrites], [[["WebsocketTls", { ...saved, cert_file: "D:/new.pem" }]], [INLINE]]);
+    // Inline, with the save's wait for its answer (#1327).
+    assert.deepEqual([s.sent, s.tlsWrites.map(write => ({ ...unchecked<WriteOptions>(write), late: undefined }))],
+        [[["WebsocketTls", { ...saved, cert_file: "D:/new.pem" }]], [{ ...INLINE, late: undefined }]]);
+    assert.equal(unchecked<WriteOptions>(s.tlsWrites[0]).late?.afterMs, 5000);
     // While it waits, both fields and their pickers wait, and neither Enter nor leaving sends again.
     assert.deepEqual(["cert_file", "key_file"].map(name => [row(name).state, row(name).trailing.props.disabled]), [["pending", true], ["pending", true]]);
     await row("key_file").saveFunction();

@@ -1,11 +1,12 @@
 import { createInFlightRequests, lineOf } from "../common/inFlightRequests.ts";
-import type { Answer, IpcFailure, IpcReply } from "../common/inFlightRequests.ts";
+import type { Answer, IpcFailure, IpcReply, LateNotice, TrackedPolicy } from "../common/inFlightRequests.ts";
 import type { BackendResponse } from "../common/pendingRequestRecovery.ts";
 
 // A stand-in for the core's answers in the tests of forms that wait for the answer to their save.
 // Each write waits under a request_id of its own (inFlightRequests.ts), as requestCommand makes
 // it, and an answer the test gives for an endpoint goes to the oldest write still waiting there,
-// the way the core answers the writes of one setting in turn.
+// the way the core answers the writes of one setting in turn. A write sent with a form's save wait
+// (`late`, saveMachine.ts) hears from the tracker when it ran out, as requestCommand's would.
 export interface WaitingWrite {
     endpoint: string;
     requestId: string;
@@ -25,9 +26,9 @@ export function createWriteAnswers() {
         if (index >= 0) queue.splice(index, 1);
     };
     return {
-        begin(endpoint: string): WaitingWrite {
+        begin(endpoint: string, options: { readonly errorPolicy?: TrackedPolicy; readonly late?: LateNotice } = {}): WaitingWrite {
             const requestId = `write-${++count}`;
-            const request = requests.begin(requestId, endpoint);
+            const request = requests.begin(requestId, endpoint, undefined, options.errorPolicy, { late: options.late });
             waiting.set(endpoint, [...(waiting.get(endpoint) ?? []), requestId]);
             return { endpoint, requestId, reply: request.reply, response: request.reply.then(lineOf),
                 end: reason => { forget(endpoint, requestId); request.end(reason); } };

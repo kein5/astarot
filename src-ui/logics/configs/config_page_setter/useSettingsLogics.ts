@@ -380,7 +380,8 @@ export const useSaveButtonLogic = <V>({
         const deleting = empty && typeof deleteFunction === "function";
         try {
             // The field's own save waits for its answer and says its refusal under the field.
-            const response = await (deleting ? deleteFunction(undefined, INLINE) : setFunction(empty ? "" : value, INLINE));
+            const write = tracker.writeOf(id, INLINE);
+            const response = await (deleting ? deleteFunction(undefined, write) : setFunction(empty ? "" : value, write));
             const reply = typeof response === "object" ? response : null;
             if (!answering()) return response;
             if (reply?.status === 200) {
@@ -390,6 +391,10 @@ export const useSaveButtonLogic = <V>({
                 tracker.answered(id, true);
             } else if (response === false || reply?.status) {
                 tracker.answered(id, false, reply?.result);
+            } else {
+                // An answer without a status (a setter of another shape): its request has ended, so no
+                // answer is left to wait for (#1327). Whether it was saved is not known.
+                tracker.unsent(id);
             }
             return response;
         } catch {
