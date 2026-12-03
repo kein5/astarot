@@ -759,8 +759,10 @@ impl Inner {
         }
         self.done.finish();
         // The child goes before the causes are written, so that a thread a `close` leaves to end
-        // by itself does not keep it. Its drop kills one that could not be ended.
-        drop(self.shared.lock().unwrap().child.take());
+        // by itself does not keep it. Its drop kills one that could not be ended, after the lock is
+        // let go: a `close` waits for that lock.
+        let child = self.shared.lock().unwrap().child.take();
+        drop(child);
         // The thread's last step, once the end was told to all (the state, the hooks, a `close`).
         // A slow write changes no answer: a `close` joins this thread only once it has written,
         // within its time limit (`docs/spec/error-convention.md`, "Causes").
