@@ -239,6 +239,6 @@ test("every restriction the core's catalog carries has words in the UI", () => {
     assert.ok(kinds.includes("personal_non_commercial") && kinds.includes("no_audio_works"));
     for (const kind of new Set(kinds)) assert.ok(RESTRICTIONS.includes(kind as never), kind);
     const packs = catalog.models.filter(model => model.target === "voicevox");
-    assert.deepEqual(packs.map(model => model.id), ["voicevox-vvm-0", "voicevox-vvm-6", "voicevox-vvm-7", "voicevox-vvm-15", "voicevox-vvm-16", "voicevox-vvm-17",
-        "voicevox-vvm-18", "voicevox-vvm-20"]);
+    // Every talk model of the release, in the order of its file (decision ★1 (a) of PR #1778).
+    assert.deepEqual(packs.map(model => model.id), Array.from({ length: 26 }, (_, n) => `voicevox-vvm-${n}`));
 });

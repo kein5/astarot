@@ -531,7 +531,7 @@ config_page:
         # #1266: the fold with the notice's English original, under its wording in another UI language.
         vrchat_disclaimer_original: "英語の原文"
         voicevox_heading: "VOICEVOX"
-        voicevox: "アプリ内のVOICEVOXは、VOICEVOX CORE（MIT）、VOICEVOX用のONNX Runtime、Open JTalkの辞書（BSD-3-Clause）を使います。どれも公式のリリースから取得します。声: VOICEVOX:四国めたん、VOICEVOX:ずんだもん、VOICEVOX:春日部つむぎ、VOICEVOX:雨晴はう、VOICEVOX:No.7、VOICEVOX:後鬼、VOICEVOX:青山龍星、VOICEVOX:もち子(cv 明日葉よもぎ)、VOICEVOX:小夜/SAYO、VOICEVOX:Voidoll(CV:丹下桜)、VOICEVOX:ぞん子、VOICEVOX:中部つるぎ、VOICEVOX:ユーレイちゃん(CV:神崎零)。"
+        voicevox: "アプリ内のVOICEVOXは、VOICEVOX CORE（MIT）、VOICEVOX用のONNX Runtime、Open JTalkの辞書（BSD-3-Clause）を使います。どれも公式のリリースから取得します。声: VOICEVOX:四国めたん、VOICEVOX:ずんだもん、VOICEVOX:春日部つむぎ、VOICEVOX:雨晴はう、VOICEVOX:冥鳴ひまり、VOICEVOX:九州そら、VOICEVOX:波音リツ、VOICEVOX:中国うさぎ、VOICEVOX:玄野武宏、VOICEVOX:剣崎雌雄、VOICEVOX:No.7、VOICEVOX:後鬼、VOICEVOX:WhiteCUL、VOICEVOX:白上虎太郎、VOICEVOX:ちび式じい、VOICEVOX:櫻歌ミコ、VOICEVOX:ナースロボ＿タイプＴ、VOICEVOX:†聖騎士 紅桜†、VOICEVOX:雀松朱司、VOICEVOX:麒ヶ島宗麟、VOICEVOX:春歌ナナ、VOICEVOX:猫使アル、VOICEVOX:猫使ビィ、VOICEVOX:栗田まろん、VOICEVOX:あいえるたん、VOICEVOX:満別花丸、VOICEVOX:琴詠ニア、VOICEVOX:青山龍星、VOICEVOX:もち子(cv 明日葉よもぎ)、VOICEVOX:小夜/SAYO、VOICEVOX:Voidoll(CV:丹下桜)、VOICEVOX:ぞん子、VOICEVOX:中部つるぎ、VOICEVOX:離途、VOICEVOX:黒沢冴白、VOICEVOX:ユーレイちゃん(CV:神崎零)、VOICEVOX:東北ずん子、VOICEVOX:東北きりたん、VOICEVOX:東北イタコ、VOICEVOX:あんこもん、VOICEVOX:夜語トバリ、VOICEVOX:暁記ミタマ、VOICEVOX:里石ユカ（つぼみ）、VOICEVOX:ブイブイ・コバコ。"
     search:
         placeholder: "設定を検索..."
         label: "設定を検索"
@@ -2371,13 +2371,15 @@ voice_ui:
         terms: "{{name}}の利用規約"
         credit_hint: "VOICEVOXと人物ごとの利用規約は、声のクレジットを求めています。VRChatで声を聞いてもらうときは、VRChatのプロフィールなど、相手が見られる場所にクレジット（例: {{credit}}）を書いてください。"
         reading_terms: "声を何に使ってよいかは人物ごとの利用規約が決めていて、政治や宗教での利用や誹謗中傷を禁じているものもあります。使う前に読んでください。"
-        no_conversion: "この人物の利用規約は、VOICEVOXで直接生成していない音声を禁じています。そのため、この声の読み上げは声の変換（RVC）に通しません。"
-        no_conversion_active: "「読み上げを声の変換に通す」がオンですが、この声はそのまま流します。利用規約が、VOICEVOXで直接生成していない音声を禁じているためです。"
+        no_conversion: "この人物の利用規約は、その音声をボイスチェンジャーでほかの声に変えることを認めていません。そのため、この声の読み上げは声の変換（RVC）に通しません。"
+        no_conversion_active: "「読み上げを声の変換に通す」がオンですが、この声はそのまま流します。利用規約が、その音声をボイスチェンジャーでほかの声に変えることを認めていないためです。"
         conditions:
             amehare_hau: "雨晴はう本人の利用規約は、R18の利用と、VOICEVOXで直接生成していない音声（この声から作ったボイスチェンジャーのモデルを含む）を禁じています。文章の読み上げは認められています。"
             # TERMS.txtになく、人物の本人の規約にだけある条項（PR #1778の判断★4 (b)、2026-12-03）。
             goki: "後鬼本人の利用規約は、別のキャラクターへの声当て（商用のときは先に運営に相談）と、その音声から音声のモデルやボイスチェンジャーを作ることを禁じています。ゆかりねっとのような文章の読み上げは認められています。"
             mochiko: "もち子さん本人の利用規約は、クレジットを書かずにほかのキャラクターの声として使うことと、その音声から作ったボイスチェンジャーのモデルを使うことや、AIの学習に使うことを禁じています。"
+            nurse_robo: "ナースロボ＿タイプＴ本人の利用規約は、その音声をAIのボイスチェンジャーでほかの人の声にすることと、R18の利用、AIで生成した画像や動画に声を当てること、AIの学習に使うことを禁じています。"
+            satoishi_yuka: "里石ユカ本人の利用規約は、ほかのキャラクターの声として使うことと、許可なくAIでその声を含むものを作ることを禁じています。個人で利益を得るときと、企業として使うときは、先に相談してください。"
 
 quick_chat:
     label: "チャット入力の小窓を開く"
@@ -2551,7 +2553,7 @@ model_downloads:
             note: "このバージョンのアプリはこのモデルのライセンス（{{license}}）の条件を示せず、同意も確かめられません。ここでは取得できません。"
         no_voice_conversion:
             title: "声の変換に通さない声があります。"
-            note: "{{names}}の利用規約は、{{license}}とは別に、VOICEVOXで直接生成していない音声を禁じています。ASTAROTはその声をそのまま読み上げ、「読み上げを声の変換に通す」がオンでも声の変換（RVC）に通しません。"
+            note: "{{names}}の利用規約は、{{license}}とは別に、その音声をボイスチェンジャーでほかの声に変えることを認めていません。ASTAROTはその声をそのまま読み上げ、「読み上げを声の変換に通す」がオンでも声の変換（RVC）に通しません。"
             acknowledge: "この人物の読み上げが声の変換に通らないことを理解しました。"
         # VOICEVOXの人物の利用規約が制限する使い方（リリースのTERMS.txt、Issue #1747）。注記は
         # 人物の名前を挙げ、声の選択は選んだ人物の注記を出す。
