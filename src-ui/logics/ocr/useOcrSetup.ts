@@ -13,13 +13,14 @@ const isFocusable = (element: Element): element is Element & HTMLOrSVGElement =>
 // how its download went: a download of the model that failed or was stopped before, or one started
 // elsewhere, neither ends the wait nor counts as here. answering: the dialog started its download
 // and waits for the start's answer; it stays so when the answer never comes, and the dialog then
-// ends the wait (unanswered in OcrSetup). refused: the start made no job while another start's
-// answer was still to come; the wait can no longer arrive, and stays only for that answer, so that
-// a model started again waits for it too.
+// ends the wait (unanswered in OcrSetup). ended: the model's start made no job, or its download
+// failed, was stopped or was taken over, while another start's answer was still to come; the wait
+// can no longer arrive, and stays only for that answer, so that a model started again waits for it
+// too.
 export interface OcrWait extends JobBinding {
     readonly id: string;
     readonly answering?: boolean;
-    readonly refused?: boolean;
+    readonly ended?: boolean;
 }
 
 export interface OcrSetup {
@@ -39,6 +40,8 @@ export interface OcrSetup {
     // A download the dialog started for a model, with the answer of its start; `missing`: the models
     // missing now, all of them waited for.
     follow: (missing: readonly string[], id: string, started: Promise<Sent>) => void;
+    // Ends a wait that can no longer arrive, keeping the starts whose answer is still to come.
+    abandon: () => void;
 }
 
 // The downloads' state as far as the wait reads it (useModelDownloads).
@@ -69,9 +72,9 @@ export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, state: Waited
     missing: readonly string[]): "arrived" | "abandoned" | null => {
     if (!waiting) return null;
     if (waiting.some(wait => ["failed", "cancelled", "gone"].includes(String(ownPhase(wait, state))))) return "abandoned";
-    // A start the core did not take: nothing arrives, and the wait goes once no other start's answer
-    // is still to come. Starting that model again replaces it.
-    if (waiting.some(wait => wait.refused)) return waiting.some(wait => wait.answering) ? null : "abandoned";
+    // A model whose start or download ended without it: nothing arrives, and the wait goes once no
+    // other start's answer is still to come. Starting that model again replaces it.
+    if (waiting.some(wait => wait.ended)) return waiting.some(wait => wait.answering) ? null : "abandoned";
     if (waiting.every(wait => !wait.answering && isHere(wait, state, missing))) return "arrived";
     return null;
 };
@@ -88,13 +91,13 @@ export const ocrWaitOnItsWay = (waiting: readonly OcrWait[] | null, state: Waite
 // The wait for the models missing now, as a download is started for `id`: that model's wait begins
 // anew, waiting for this start's answer, and follows the job it names, even when the readiness no
 // longer lists it as missing; another model already waited for keeps its own. Every model the
-// dialog started stays in the wait once its model is no longer missing: the start's answer, its
-// refusal, and whether a later job takes the place of its job, still decide whether anything turns
-// on by itself. Starting a refused model again gives it a new wait. With nothing missing and
-// nothing started before, there is nothing to wait for.
+// dialog started stays in the wait once its model is no longer missing: the start's answer, how its
+// download ended, and whether a later job takes the place of its job, still decide whether
+// anything turns on by itself. Starting an ended model again gives it a new wait. With nothing
+// missing and nothing started before, there is nothing to wait for.
 export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait[] | null, id: string): readonly OcrWait[] | null => {
     const started = (waiting ?? []).filter(wait => wait.id !== id && !missing.includes(wait.id)
-        && (wait.job !== null || wait.answering || wait.refused));
+        && (wait.job !== null || wait.answering || wait.ended));
     if (missing.length === 0 && started.length === 0) return null;
     const fresh: OcrWait = { id, job: null, answering: true };
     return [...missing.map(model => model === id ? fresh : waiting?.find(wait => wait.id === model) ?? { id: model, job: null }),
@@ -106,15 +109,22 @@ export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait
 // (source, license, size, consent) before it downloads (#1241). The wait for the
 // downloads outlives the dialog.
 const setup = createDomainStore<Pick<OcrSetup, "open" | "waiting" | "unanswered">>("ocrSetup", { open: false, waiting: null, unanswered: 0 });
+// A wait that can no longer arrive: it ends, unless a start's answer is still to come. Then the
+// starts waiting for their answer stay, and every other model is kept as ended, so that nothing
+// arrives, and a model started again from the dialog waits for those answers too.
+const abandon = (waiting: readonly OcrWait[]): void => {
+    const answering = waiting.filter(wait => wait.answering);
+    setup.set("waiting", answering.length === 0 ? null
+        : [...answering, ...waiting.filter(wait => !wait.answering).map(wait => ({ id: wait.id, job: null, ended: true }))]);
+};
 // A download the dialog started: the wait for every model missing now begins at once, and the
 // started model's follows the job the core accepted once the start's answer names it. A start that
 // made no job ends the wait, so a later download of the model, from elsewhere, is not taken for it;
-// while another start's answer is still to come, the wait stays for that answer (refused), so that
-// starting the refused model again still waits for it. So does one whose answer never came, as its
-// job cannot be told from another's. That one is said
-// with how to go on (as the recognition fix does, decision 1 of PR #1806, and decision 1 of PR
-// #1826), whatever became of the wait in the meantime: the dialog closed, another download ended
-// it, or there was nothing to wait for.
+// while another start's answer is still to come, the wait stays for that answer (abandon), so that
+// starting the model again still waits for it. A start whose answer never came, whose job cannot be
+// told from another's, is counted (unanswered): the dialog says it with how to go on (as the
+// recognition fix does, decision 1 of PR #1806, and decision 1 of PR #1826), whatever became of
+// the wait in the meantime, and then ends whatever wait there is.
 const follow = (missing: readonly string[], id: string, started: Promise<Sent>): void => {
     const waiting = ocrWaitFor(missing, setup.get("waiting"), id);
     setup.set("waiting", waiting);
@@ -125,8 +135,7 @@ const follow = (missing: readonly string[], id: string, started: Promise<Sent>):
         if (job === "unknown") { setup.set("unanswered", count => count + 1); return; }
         const now = setup.get("waiting");
         if (!mine || !now?.includes(mine)) return;
-        if (job === "none") setup.set("waiting", now.some(wait => wait !== mine && wait.answering)
-            ? now.map(wait => wait === mine ? { id: wait.id, job: null, refused: true } : wait) : null);
+        if (job === "none") abandon(now.map(wait => wait === mine ? { id: wait.id, job: null } : wait));
         else setup.set("waiting", now.map(wait => wait !== mine ? wait : bindJob({ id: wait.id, job: null }, job)));
     });
 };
@@ -134,7 +143,10 @@ const clearUnanswered = (): void => setup.set("unanswered", 0);
 export const useOcrSetup = (): OcrSetup => {
     const { open: setOpen, waiting: setWaiting } = setup.setters;
     return { open: setup.useValue("open"), show: () => setOpen(true), setOpen, waiting: setup.useValue("waiting"), setWaiting, follow,
-        unanswered: setup.useValue("unanswered"), clearUnanswered };
+        unanswered: setup.useValue("unanswered"), clearUnanswered, abandon: () => {
+            const now = setup.get("waiting");
+            if (now) abandon(now);
+        } };
 };
 
 export interface FocusOcrModelsOptions {

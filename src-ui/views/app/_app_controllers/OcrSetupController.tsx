@@ -27,7 +27,7 @@ type ModelReadiness = { required_models?: readonly string[] | null; missing_mode
 // download of the same model started elsewhere neither ends the wait nor counts as the dialog's.
 export const OcrSetupController = () => {
     const { t } = useI18n();
-    const { open, setOpen, waiting, setWaiting, follow, unanswered, clearUnanswered } = useOcrSetup();
+    const { open, setOpen, waiting, setWaiting, follow, unanswered, clearUnanswered, abandon } = useOcrSetup();
     const { currentOcrModelReadiness, getOcrModelReadiness } = useOcr();
     const { state: downloads } = useModelDownloads();
     const { switches: { ocr: { set: setOcrCapture } } } = useMainFunction();
@@ -36,8 +36,8 @@ export const OcrSetupController = () => {
     const openSettingsAt = useOpenSettings();
     const { dialog, close } = useConsentDialog(open);
     // The hooks hand out new functions on every render: the effects read the latest.
-    const latest = useRef({ getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting, clearUnanswered });
-    latest.current = { getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting, clearUnanswered };
+    const latest = useRef({ getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting, clearUnanswered, abandon });
+    latest.current = { getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting, clearUnanswered, abandon };
     // The same function on every render: the models' part asks again with it whenever a model of
     // the list is ready, and a new one each render would ask on every render.
     const refresh = useCallback(() => latest.current.getOcrModelReadiness(), []);
@@ -65,7 +65,7 @@ export const OcrSetupController = () => {
     // later start carries on without a new press of the switch. Said once: the store forgets it then.
     const outcome = unanswered > 0 ? "unanswered" : ocrWaitOutcome(waiting, downloads, missing);
     useEffect(() => {
-        const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, showNotification_Warning, t, clearUnanswered } = latest.current;
+        const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, showNotification_Warning, t, clearUnanswered, abandon } = latest.current;
         if (outcome === "arrived") {
             setWaiting(null);
             close();
@@ -79,7 +79,9 @@ export const OcrSetupController = () => {
             setOpen(false);
             showNotification_Warning(t("ocr_setup.start_unanswered"), { category_id: "ocr_setup_unanswered" });
         } else if (outcome === "abandoned") {
-            setWaiting(null);
+            // Failed, stopped or taken over: its card says why. A start whose answer is still to come
+            // stays, so that the model started again waits for it too.
+            abandon();
         }
     }, [outcome]);
 
