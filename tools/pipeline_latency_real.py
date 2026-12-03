@@ -459,6 +459,10 @@ def send(args):
                 stream.write(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
         except OSError as error:
             raise ToolError(f"cannot mark {folder} as being sent ({error}); nothing was sent") from error
+        # Another send may have finished between the check above and the lock.
+        if json.loads((folder / MEASUREMENT).read_text(encoding="utf-8")).get("sent_at"):
+            lock.unlink()
+            raise ToolError("another send of this measurement has just finished; nothing was sent")
         key = getpass.getpass("Bencher key for this PC (not shown): ").strip()
         if not key:
             lock.unlink()
@@ -482,16 +486,22 @@ def send(args):
     return 0
 
 
+def absolute(value):
+    """A path argument made absolute: pipeline_latency links the translation model from another
+    folder on Linux, where a relative link would point nowhere, and its servers run elsewhere."""
+    return Path(value).resolve()
+
+
 def parser():
     top = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = top.add_subparsers(dest="command", required=True)
     m = commands.add_parser("measure", help="measure on this PC and check the result; sends nothing")
     m.add_argument("--testbed", required=True, help="this PC's testbed, <os>-<cpu>-<gpu> (see the document's table)")
     m.add_argument("--device", required=True, help="the speech.cpp device for recognition and speech, e.g. Vulkan0")
-    m.add_argument("--clips", required=True, type=Path, help="the folder of clip0.wav to clip6.wav and texts.txt")
-    m.add_argument("--models", required=True, type=Path, help="a folder the models are under, e.g. the app's downloaded_models")
+    m.add_argument("--clips", required=True, type=absolute, help="the folder of clip0.wav to clip6.wav and texts.txt")
+    m.add_argument("--models", required=True, type=absolute, help="a folder the models are under, e.g. the app's downloaded_models")
     m.add_argument("--runs", type=int, default=RUNS, help=f"rounds of the six clips (default {RUNS})")
-    m.add_argument("--out", type=Path, default=ROOT / "build" / "pipeline-latency", help="where the measurement is kept")
+    m.add_argument("--out", type=absolute, default=ROOT / "build" / "pipeline-latency", help="where the measurement is kept")
     m.add_argument("--bencher", help="the Bencher CLI (default: `bencher` on the PATH)")
     m.add_argument("--allow-changes", action="store_true",
                    help="measure a checkout with changes to try the procedure; the result is not sent")

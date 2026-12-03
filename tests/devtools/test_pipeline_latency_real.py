@@ -153,6 +153,17 @@ class FilesTests(unittest.TestCase):
             real.read_summary(results)
 
 
+class ArgumentTests(unittest.TestCase):
+    def test_folders_are_made_absolute(self):
+        # On Linux the translation model is linked from another folder: a relative path would
+        # leave the link pointing nowhere.
+        args = real.parser().parse_args(["measure", "--testbed", "a-b-c", "--device", "Vulkan0",
+                                         "--clips", "clips", "--models", "models", "--out", "out"])
+        for path in (args.clips, args.models, args.out):
+            self.assertTrue(path.is_absolute(), path)
+        self.assertEqual(args.models, (Path.cwd() / "models").resolve())
+
+
 class JudgeTests(unittest.TestCase):
     def test_a_quiet_linux_measurement_with_enough_utterances_passes(self):
         self.assertEqual(real.judge(quiet_summary(), "linux"), [])
@@ -288,6 +299,24 @@ class SendTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(len(calls), 2)
         self.assertNotIn("sent_at", self.kept())
+        self.assertFalse((self.folder / real.LOCK).exists())
+
+    def test_a_send_that_finished_meanwhile_is_not_repeated(self):
+        # Two sends checked the same unsent folder; the first one finished before the second
+        # took the lock.
+        self.keep(measurement())
+        real_open = open
+
+        def open_after_the_other_send(path, *args, **kwargs):
+            if Path(path).name == real.LOCK:
+                self.keep(measurement(sent_at="2026-12-03T00:00:00Z"))
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch("builtins.open", side_effect=open_after_the_other_send):
+            code, calls, asked = self.send()
+        self.assertEqual(code, 2)
+        asked.assert_not_called()
+        self.assertEqual([command for command, _, _, _ in calls if "--dry-run" not in command], [])
         self.assertFalse((self.folder / real.LOCK).exists())
 
     def test_an_unfinished_send_is_refused_until_it_is_looked_into(self):
