@@ -97,9 +97,14 @@ fn percent_decode(text: &str) -> String {
 
 const SECRET_WORDS: [&str; 7] = ["key", "token", "secret", "password", "auth", "credential", "signature"];
 
+/// A URL [`validate_api_url`] refuses. It is no code: each caller answers with the code of its
+/// own setting (#1796).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidUrl;
+
 /// `validate_api_url`. `allow_empty` accepts `""` (no URL saved).
-pub fn validate_api_url(url: &str, allow_empty: bool) -> Result<(), &'static str> {
-    const INVALID: &str = "endpoint_url_invalid";
+pub fn validate_api_url(url: &str, allow_empty: bool) -> Result<(), InvalidUrl> {
+    const INVALID: InvalidUrl = InvalidUrl;
     if allow_empty && url.is_empty() {
         return Ok(());
     }

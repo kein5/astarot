@@ -58,10 +58,13 @@ fn the_full_error_body_is_answered_with_400_and_a_failure_or_a_state_is_no_answe
             }
             Family::Refusal => {
                 // 409 when the request may pass once the state changes, 400 when it cannot be done
-                // as asked (#1796).
+                // as asked, 403 when the window that sent it may not ask for it (#1796).
                 let status = metadata.status_class.http_status();
-                assert!(matches!(metadata.status_class, StatusClass::Conflict | StatusClass::BadRequest), "{code}: a refusal is an answer");
-                assert!(matches!(status, Some(409 | 400)), "{code}");
+                assert!(
+                    matches!(metadata.status_class, StatusClass::Conflict | StatusClass::BadRequest | StatusClass::Forbidden),
+                    "{code}: a refusal is an answer"
+                );
+                assert!(matches!(status, Some(409 | 400 | 403)), "{code}");
                 assert!(!metadata.reported_to_telemetry, "{code}");
                 assert_eq!((code.body(), code.area()), (None, None));
             }

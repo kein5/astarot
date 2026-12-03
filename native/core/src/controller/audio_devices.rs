@@ -715,14 +715,14 @@ impl AudioDevices {
 
     /// `runVirtualMicTest`: the tone into one cable, its level sent as `/run/virtual_mic_level`.
     fn virtual_mic_test(&self, data: &Value) -> Reply {
-        let Some(devices) = self.platform.cables() else { return Reply::conflict("virtual_mic_unsupported") };
+        let Some(devices) = self.platform.cables() else { return Reply::conflict(UiErrorCode::VirtualMicUnsupported.as_str()) };
         let playback = data.get("playback").filter(|_| data.is_object());
         let Ok(cables) = devices.find_cables() else { return Reply::conflict(UiErrorCode::AudioDevicesUnavailable.as_str()) };
         let Some(pair) = cables.into_iter().find(|c| playback.and_then(Value::as_str) == Some(c.playback.as_str())) else {
-            return Reply::conflict("virtual_mic_missing");
+            return Reply::conflict(UiErrorCode::VirtualMicMissing.as_str());
         };
         if self.voice_muted() {
-            return Reply::conflict("virtual_mic_voice_muted");
+            return Reply::conflict(UiErrorCode::VirtualMicVoiceMuted.as_str());
         }
         let level = run_endpoint("virtual_mic_level");
         let mut report = |value: f64| self.notify(level, json!({ "playback": pair.playback, "level": value }));
