@@ -27,7 +27,7 @@ async function fixture(context: TestContext) {
         // Listening's own model (#1242): none, so Listening shares Mic input's.
         listening: "",
         catalog: { models: [QWEN] } as unknown,
-        jobs: {} as Record<string, { job_id?: string; phase?: string } | undefined>,
+        jobs: {} as Record<string, { job_id?: string; phase?: string; paths?: Record<string, string> } | undefined>,
         // The downloads' state's observation, which counts up as the core answers.
         observation: "1",
         // The answers the applies get, in turn; then the core takes each (null: the sender did not send it).
@@ -209,21 +209,50 @@ test("the downloaded model is applied once, and the switch turns on once that ap
     s.state.observation = "11";
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "downloading" } };
     s.render();
-    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready" } };
+    const paths = { model: "/models/qwen3-asr.gguf" };
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready", paths } };
     s.render();
     s.render();
     // Applied for Listening alone: Mic input keeps its model (#1242).
     assert.deepEqual(s.events, [["/run/apply_model_download", { id: "qwen3-asr-06b-q8", job_id: "new", expected: { model: "" }, source: "speaker" }]]);
     // A path saved does not say whose apply saved it: this one has gone through once its job says so.
-    s.state.listening = "/models/qwen3-asr.gguf";
+    s.state.listening = paths.model;
     s.render();
     s.render();
     assert.equal(s.events.length, 1);
-    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied" } };
+    // Applied, and the saved settings, read again after the apply's answer, are not back yet.
+    s.state.listening = "";
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths } };
+    s.render();
+    s.render();
+    assert.equal(s.events.length, 1);
+    s.state.listening = paths.model;
     s.render();
     s.render();
     assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
     assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+});
+
+// The card's own Apply names no input: it writes Mic input's model. Its job is applied all the same,
+// and that alone does not say that Listening has the model that tells the language.
+test("the model applied into Mic input's field by the card's own Apply does not turn Listening on", async context => {
+    const s = await fixture(context);
+    const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    await settled();
+    // Another request waits for its answer: the dialog's own apply waits as well.
+    s.state.pending = [{ endpoint: "/run/apply_model_download" }];
+    const paths = { model: "/models/qwen3-asr.gguf" };
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready", paths } };
+    s.render();
+    s.events.length = 0;
+    s.state.pending = null;
+    s.state.saved = paths.model;
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, []);
+    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
 });
 
 test("an apply refused while the ASR server runs says how to go on and turns nothing on", async context => {
@@ -431,7 +460,7 @@ test("a download started from the fix is followed after the controller is drawn 
     s.runtime.remount();
     s.render();
     s.state.listening = "/models/qwen3-asr.gguf";
-    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied" } };
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths: { model: "/models/qwen3-asr.gguf" } } };
     s.render();
     s.render();
     assert.deepEqual(s.events, [["/run/apply_model_download", { id: "qwen3-asr-06b-q8", job_id: "new", expected: { model: "" }, source: "speaker" }],

@@ -132,6 +132,16 @@ export interface DamagedModel {
 export const stillLoads = (source: CaptionSource, field: AsrFileField, path: string, asr: AsrFiles | null | undefined): boolean =>
     text(asr?.[field]) === path && !(field === "model" && source === "speaker" && text(asr?.listening_model) !== "");
 
+// Whether the switch's server loads the file a download put (#517): the model that tells the
+// language is the switch's once its apply wrote that file into the field the switch's server loads,
+// Listening's own or Mic input's. That the job was applied does not say into which field: the
+// card's own Apply writes Mic input's. The core writes the job's path as it is, so it is compared as is.
+export const loadsDownload = (source: CaptionSource, asr: AsrFiles | null | undefined,
+    job: { readonly paths?: Readonly<Record<string, string>> } | null | undefined): boolean => {
+    const file = text(job?.paths?.model);
+    return file !== "" && text(source === "speaker" ? asr?.listening_model : asr?.model) === file;
+};
+
 // A path with its separators made one: on Windows the core's destination may mix "/" (from a folder
 // given in the environment) and "\\" (from its joins), and the comparison is of the place, not the spelling.
 const samePlace = (path: string): string => path.replaceAll("\\", "/").replace(/\/+$/, "");

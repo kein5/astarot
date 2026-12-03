@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { acceptedJob, damagedModels, detectingAsr, firstLanguage, followedJob, languageSettingId, recognitionFixOf, retriesServer, stillLoads, withLanguage } from "./recognitionFix.ts";
+import { acceptedJob, damagedModels, detectingAsr, firstLanguage, followedJob, languageSettingId, loadsDownload, recognitionFixOf, retriesServer, stillLoads, withLanguage } from "./recognitionFix.ts";
 import type { IpcReply } from "../common/inFlightRequests.ts";
 import type { ModelCatalogRow } from "../voice/useModelDownloads";
 import type { SetupCatalog } from "../setup/firstRunSetup.ts";
@@ -189,4 +189,19 @@ test("a wait follows only the job the core accepted, and ends once a later job o
     assert.equal(followedJob(big, state("1793857837000123457", { "asr-a": { job_id: "later", phase: "ready" } })), "gone");
     // A state without an observation is not taken as newer.
     assert.equal(followedJob(wait, { jobs: { "asr-a": { job_id: "later", phase: "ready" } } }), null);
+});
+
+// #517: the model that tells the language is the switch's once its apply wrote the file the job put
+// into the field the switch's server loads. The card's own Apply writes Mic input's.
+test("the switch's server loads a download once its field holds the file the job put", () => {
+    const job = { job_id: "new", paths: { model: "/m/detects.gguf" } };
+    const asr = { model: "/m/a.gguf", listening_model: "/m/detects.gguf" };
+    assert.equal(loadsDownload("speaker", asr, job), true);
+    assert.equal(loadsDownload("mic", asr, job), false, "Mic input keeps its model");
+    assert.equal(loadsDownload("mic", { ...asr, model: "/m/detects.gguf" }, job), true);
+    assert.equal(loadsDownload("speaker", { ...asr, model: "/m/detects.gguf", listening_model: "/m/b.gguf" }, job), false, "written into Mic input's field");
+    // Before the job put a file, or before the settings came: no.
+    assert.equal(loadsDownload("speaker", asr, {}), false);
+    assert.equal(loadsDownload("speaker", { listening_model: "" }, { paths: { model: "" } }), false);
+    assert.equal(loadsDownload("speaker", null, job), false);
 });

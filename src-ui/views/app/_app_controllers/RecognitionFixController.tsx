@@ -7,7 +7,8 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, followedJob, languageSettingId, retriesServer, stillLoads, withLanguage } from "../../../logics/transcription/recognitionFix";
+import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, followedJob, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
+    from "../../../logics/transcription/recognitionFix";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
 import { useRealtimeASR } from "../../../logics/transcription/useRealtimeASR";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
@@ -102,8 +103,10 @@ export const RecognitionFixController = () => {
             ...(source && { source }) }));
     }, [ready, busy, waiting?.applying]);
     // The model is there once this job's apply has gone through: a path saved does not say whose
-    // apply saved it, and a model downloaded again keeps its path (#517).
-    const arrived = ours?.phase === "applied";
+    // apply saved it, and a model downloaded again keeps its path (#517). A model that tells the
+    // language is the switch's once the field its server loads holds the job's file as well: the
+    // card's own Apply writes Mic input's field, and the saved settings come after the apply's answer.
+    const arrived = !!waiting && ours?.phase === "applied" && (!!waiting.again || loadsDownload(waiting.fix.source, asr, ours));
     // Cancelled, failed, or a later download or check of the model took its place: its own card says why.
     const abandoned = followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled";
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
