@@ -23,6 +23,7 @@ speech.cpp のカタログにないことだけを書きます。手で書くデ
 - `id_prefixes`: この表より前からある項目の id の頭です（`haas-ja-v1.0` は `haas-ja-q8` など）。前に取得したファイルを `<root>/<id>/<revision>/` で見つけ直すためのものです。ほかの名前は名前から作ります（`qwen3-asr-06b`）。
 - `tiers`: `profile` の `tier` を、計ったメモリーの最大値（バイト）から決める境目です。1.5 GiB までが `light`、4 GiB までが `medium`、それより上が `heavy` です。
 - `stronger`: speech.cpp が勧める認識モデルの名前ごとに、固定した版のモデルカードが同じ試験セットでそれより正確と測った名前を、正確なものから並べます（#517）。どれも `offers` にあり、元のモデルの言語をすべて扱う名前です。カタログは、名前が最初に取得するファイルの行の `profile.stronger` に載せ、画面はそのうちお使いのPCで使えるものを勧めます。根拠の値は `docs/internals/model-downloads.md` にあります。
+- `talk_ai`: 言語ごとに、おしゃべりAIの代理会話に勧める認識モデルの名前です（2026-12-04 の決定、PR #1800）。代理会話は聞き取りの音声認識で周りの人の声を聞くので、画面は代理会話の節で、聞き取りのモデルがこれかどうかを示します。`offers` にあり、その言語を扱う名前です。カタログは、名前が最初に取得するファイルの行の `profile.talk_ai` に言語を載せます。初期設定や入力ごとの勧めは変えません。根拠の値は `docs/internals/model-downloads.md` にあります。
 - `profiles`: 利用者が選ぶ前に比べる情報で、キーは speech.cpp の名前です。
   - `summary`: 短い説明の文言のキーです（`locales/` の `model_downloads.summary.<key>`）。
   - `memory`: ファイルの種類ごとのメモリーの最大値です。固定した版のモデルカード（README.md の「Memory」）が `memory_measured_on` の機器で計った値です。モデルカードの GB は 10 進、GiB は 2 進です。

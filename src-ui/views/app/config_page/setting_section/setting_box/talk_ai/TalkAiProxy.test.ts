@@ -54,6 +54,7 @@ async function section(context: TestContext, status: Record<string, unknown>, pr
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
         "../_templates/Templates": { EntryWithSaveButtonContainer: "entry" },
         "./TalkAiProxyDialog": { TalkAiProxyDialog: "proxy-dialog" },
+        "./TalkAiProxyListening": { TalkAiProxyListening: "proxy-listening" },
     });
     const drawAll = (node: unknown): TreeNode[] => nodesIn(node).flatMap(part => typeof part.type === "function" ? [part, ...drawAll(drawWith(runtime, part))] : [part]);
     const tree = () => drawAll(runtime.render(module.TalkAiProxy));

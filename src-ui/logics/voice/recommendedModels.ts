@@ -10,6 +10,10 @@
 //   one cannot tell the language (#1242). In place of speech.cpp's, the most accurate model the PC
 //   runs of those its model cards measured more accurate (the catalog's `stronger`, #517): one that
 //   takes no more memory, or one the speech engine's GPU has room for (`pc`);
+// - the talk AI's proxy conversation, which hears the people around the user through Listening's
+//   recognition: the recognizer the catalog recommends for it in the screen's language (the
+//   catalog's `talk_ai`, decided on 2026-12-04 in PR #1800). It is said in the proxy's section
+//   only, and changes nothing the setup or the inputs' recommendations choose;
 // - text to speech: the model the setup recommends for the screen's language (setupChoices.ts);
 // - translation: the built-in default model (translationSetup.ts), whose license allows any use;
 // - the engine and the server: speech.cpp on the bundled server, which the setup prepares.
@@ -33,10 +37,12 @@ import { DEFAULT_TRANSLATION_WEIGHT, translationEntry } from "../setup/translati
 // "setup": what the first-run setup prepares (speech.cpp on the bundled server).
 // "accuracy": its model card measured it more accurate than `model`, the one speech.cpp suggests
 // there (#517); `gpu`: it takes more memory, and the speech engine's GPU has room for it.
+// "talk_ai": the recognizer recommended for the talk AI's proxy conversation (the catalog's `talk_ai`).
 export type RecommendationReason =
     | { readonly kind: "language"; readonly language: string; readonly screen: boolean }
     | { readonly kind: "detects"; readonly count: number }
     | { readonly kind: "accuracy"; readonly model: string; readonly gpu: boolean }
+    | { readonly kind: "talk_ai" }
     | { readonly kind: "built_in" }
     | { readonly kind: "setup" };
 
@@ -97,6 +103,19 @@ export const listeningRecommendation = (catalog: SetupCatalog, language: unknown
     if (!entry) return null;
     const base = detectingRecognizer(catalog);
     return { id: entry.id, reason: base && base.id !== entry.id ? stronger(entry, base) : { kind: "detects", count: languagesOf(entry).length } };
+};
+
+// The recognition model recommended for the talk AI's proxy conversation (decided on 2026-12-04,
+// PR #1800): the one the catalog names for the screen's language (`talk_ai`), the file its name
+// fetches first. The proxy hears the people around the user through Listening's recognition, so
+// it is advice for Listening's model. null for a language without one, and with an older core's
+// answer, which has no `talk_ai`.
+const TALK_AI_REASON: RecommendationReason = Object.freeze({ kind: "talk_ai" });
+export const talkAiRecognitionRecommendation = (catalog: SetupCatalog, language: unknown): Recommendation | null => {
+    const code = primary(language);
+    const entry = (catalog?.models ?? []).find(entry => entry.target === "asr" && entry.speech?.default !== false
+        && (entry.profile?.talk_ai ?? []).includes(code));
+    return entry ? { id: entry.id, reason: TALK_AI_REASON } : null;
 };
 
 // The text-to-speech model the setup recommends for the screen's language.

@@ -2790,6 +2790,8 @@ recommended:
         # #517: measured more accurate than the model speech.cpp suggests, on its model card.
         accuracy: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here."
         accuracy_gpu: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here, and your GPU has room for it."
+        # The recognizer recommended for the talk AI's proxy conversation (decided on 2026-12-04, PR #1800).
+        talk_ai: "In tests with public and synthetic recordings, it wrote no sentence for noise that sounds like voices, and caught backchannels about as well as the original Parakeet ja."
         built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
         setup: "What First-run setup prepares: it runs on your PC and needs no API key."
     # After every reason.
@@ -3934,6 +3936,11 @@ talk_ai:
             talk_proxy_virtual_mic_required: "Set the output of text to speech to the virtual microphone."
             talk_proxy_listening_required: "Turn on listening to the people around you (speech recognition of the game audio)."
             talk_proxy_feedback: "The listening device is the virtual cable the answers play into. Choose another listening device."
+        # The recognition model recommended for the proxy, which hears through Listening (decided on 2026-12-04, PR #1800).
+        listening_model:
+            label: "Listening's model"
+            desc: "The proxy hears the people around you through the listening recognition, so what it hears depends on this model."
+            action: "Change Listening's model"
         names:
             label: "Call names"
             desc: "The names people call you by in VRChat, separated by commas: your display name, nicknames and how they are read. Up to five. The proxy answers only after one of them is said."

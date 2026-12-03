@@ -23,6 +23,7 @@ import { EntryWithSaveButtonContainer } from "../_templates/Templates";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
 import { Badge, Button, Select, SelectOption, Switch } from "astarot-segal";
 import { TalkAiProxyDialog } from "./TalkAiProxyDialog";
+import { TalkAiProxyListening } from "./TalkAiProxyListening";
 import * as styles from "./TalkAi.css.ts";
 
 // How often the page asks what a start still needs while it is shown: speech, listening and the
@@ -33,7 +34,9 @@ export const READINESS_POLL_MS = 2000;
 // the Talk AI page, under the conversation's, shown only while the feature is on (TalkAi.tsx). The
 // session starts from here, after the consent dialog; what a start still needs is said in sight,
 // each reason with the page it is set on. The call names and the note come first, as they change
-// with the user's situation; the engine is set once, in a setup fold; the limits are in 「詳細設定」;
+// with the user's situation; the engine is set once, in a setup fold; the recognition model
+// recommended for Listening, which the proxy hears through, follows it (TalkAiProxyListening.tsx);
+// the limits are in 「詳細設定」;
 // the transcript is folded at the end. While a session is open, the settings it started with stay
 // as they are: the core ends a session when one of them changes.
 export const TalkAiProxy = () => {
@@ -94,6 +97,7 @@ export const TalkAiProxy = () => {
                 <Situation locked={open} />
             </div>
             <Engine locked={open} />
+            <TalkAiProxyListening />
             <Limits locked={open} />
             <Transcript state={state} />
             {consenting && readiness && <TalkAiProxyDialog readiness={readiness} onClose={() => setConsenting(false)} />}

@@ -2781,6 +2781,8 @@ recommended:
         # #517: measured more accurate than the model speech.cpp suggests, on its model card.
         accuracy: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なかったモデルです。"
         accuracy_gpu: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なく、お使いのGPUのメモリに収まるモデルです。"
+        # The recognizer recommended for the talk AI's proxy conversation (decided on 2026-12-04, PR #1800).
+        talk_ai: "公開の音声と合成の音声での試験で、人の声に似た雑音には文を書かず、相づちは元のParakeet jaと同じくらい聞き取ったモデルです。"
         built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
         setup: "初期設定が用意する組み合わせです。お使いのPCで動き、APIキーは要りません。"
     advice: "目安です。どれだけ快適に動くかは、お使いのPCによります。"
@@ -3923,6 +3925,11 @@ talk_ai:
             talk_proxy_virtual_mic_required: "読み上げの出力先を仮想マイクにしてください。"
             talk_proxy_listening_required: "周りの人の聞き取り（ゲーム音声の音声認識）をオンにしてください。"
             talk_proxy_feedback: "聞き取りのデバイスが、答えを流す仮想ケーブルです。別の聞き取りのデバイスを選んでください。"
+        # The recognition model recommended for the proxy, which hears through Listening (decided on 2026-12-04, PR #1800).
+        listening_model:
+            label: "聞き取りのモデル"
+            desc: "代理会話は、聞き取りの音声認識で周りの人の声を聞きます。何が聞こえるかは、このモデルで変わります。"
+            action: "聞き取りのモデルを変更"
         names:
             label: "呼び名"
             desc: "VRChatで呼ばれる名前を、読点かカンマで区切って入れます。表示名、あだ名、その読みなど、5つまでです。どれかが言われたときだけ答えます。"

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { RECOMMENDED_ENGINE, RECOMMENDED_SERVER, RECOMMENDED_TRANSLATION, catalogRecommendations, listeningRecommendation,
-    recognitionRecommendation, speechRecommendation, translationCatalogRecommendation } from "./recommendedModels.ts";
+    recognitionRecommendation, speechRecommendation, talkAiRecognitionRecommendation, translationCatalogRecommendation } from "./recommendedModels.ts";
+import type { SetupCatalog } from "../setup/firstRunSetup.ts";
+import { CORE_ANSWERS } from "../test/coreAnswers.ts";
 import { recommendedRecognizer, setupSources } from "../setup/firstRunSetup.ts";
 import { recommendedSpeech } from "../setup/setupChoices.ts";
 import { DEFAULT_TRANSLATION_WEIGHT } from "../setup/translationSetup.ts";
@@ -48,6 +50,27 @@ test("Listening's own model is the one that tells the language, only while Mic i
     assert.equal(listeningRecommendation(catalog, "ja", ["accessibility"]), null, "Listening alone uses one model");
     assert.deepEqual(listeningRecommendation(catalog, "ja", ["voice_changer"]), listeningRecommendation(catalog, "ja", null),
         "a use that shows neither input leaves both to the setup");
+});
+
+// Decided on 2026-12-04 (PR #1800): the talk AI's proxy conversation, which hears through Listening's
+// recognition, has a recognizer of its own recommended for the screen's language (the catalog's
+// `talk_ai`, on the file the name fetches first). It is not one the setup or the inputs choose.
+test("the proxy conversation's recognition model is the catalog's for the screen's language, and changes no other recommendation", () => {
+    const dialogue = asr("dialogue", [], false, { profile: { summary: "dialogue", languages: ["ja"], recommended_for: [], talk_ai: ["ja"],
+        memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" } });
+    const other = asr("dialogue-f16", [], false, { speech: { name: "dialogue", label: "dialogue", type: "f16", default: false, languages: ["ja"], detects: false } });
+    const withTalk = { ...catalog, models: [...catalog.models, other, dialogue] };
+    assert.deepEqual(talkAiRecognitionRecommendation(withTalk, "ja-JP"), { id: "dialogue", reason: { kind: "talk_ai" } });
+    assert.equal(talkAiRecognitionRecommendation(withTalk, "en"), null, "none for the language: nothing marked");
+    assert.equal(talkAiRecognitionRecommendation(catalog, "ja"), null, "an older core's answer has no talk_ai");
+    assert.equal(talkAiRecognitionRecommendation(null, "ja"), null);
+    // The setup's and the inputs' recommendations stay as they were.
+    assert.deepEqual(catalogRecommendations(withTalk, "ja", null), catalogRecommendations(catalog, "ja", null));
+    assert.deepEqual(recognitionRecommendation(withTalk, "ja", null), recognitionRecommendation(catalog, "ja", null));
+    // The core's own catalog: Parakeet TDT-CTC 0.6B ja dialogue for Japanese, the file its name fetches first.
+    const core = CORE_ANSWERS["/get/data/model_download_catalog"] as SetupCatalog;
+    assert.deepEqual(talkAiRecognitionRecommendation(core, "ja"), { id: "parakeet-tdt-ctc-06b-ja-dialogue-q8", reason: { kind: "talk_ai" } });
+    assert.equal(talkAiRecognitionRecommendation(core, "en"), null);
 });
 
 test("the text-to-speech model is the setup's for the screen's language, and the translation model is the built-in default", () => {

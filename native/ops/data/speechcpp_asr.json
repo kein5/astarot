@@ -12,6 +12,7 @@
  "id_prefixes": {"haas-ja-v1.0": "haas-ja"},
  "tiers": [["light", 1610612736], ["medium", 4294967296]],
  "stronger": {"reazonspeech-v2": ["parakeet-tdt_ctc-0.6b-ja-dialogue", "parakeet-tdt_ctc-0.6b-ja"], "qwen3-asr-0.6b": ["qwen3-asr-1.7b"]},
+ "talk_ai": {"ja": "parakeet-tdt_ctc-0.6b-ja-dialogue"},
  "profiles": {
   "qwen3-asr-0.6b": {"summary": "qwen3_asr_06b", "memory_measured_on": "Apple M5 (Metal)", "cpu": "slow", "gpu": "recommended", "memory": {"q8_0": 1000000000, "q6_k": 840000000, "q5_k": 750000000, "q4_k": 670000000}},
   "qwen3-asr-1.7b": {"summary": "qwen3_asr_17b", "memory_measured_on": "Apple M5 (Metal)", "cpu": "unverified", "gpu": "recommended", "memory": {"q8_0": 2340000000, "q6_k": 1850000000, "q5_k": 1580000000, "q4_k": 1320000000}},
