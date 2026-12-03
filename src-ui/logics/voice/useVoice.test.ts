@@ -91,7 +91,7 @@ test("an engine's voices are taken from the answer to the newest check, and the 
 
 test("a check that could not be sent ends its wait with the engine unavailable", async context => {
     const s = await load(context, () => false);
-    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+    assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }), false);
     await s.render().send("/get/data/tts_engine_voices", { engine: "aivisspeech", url: "http://127.0.0.1:10101", catalog: true });
     const { engineVoices, engineChecks, error } = s.render();
     assert.deepEqual(engineVoices && { ...engineVoices, request_id: "" }, { request_id: "", engine: "voicevox", pending: false, voices: [],
