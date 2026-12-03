@@ -13,7 +13,8 @@ import type { Sent } from "../voice/useModelDownloads";
 // own model, for the apply. field: the asr row's field the file fills, which has to hold it still
 // for the switch to turn on.
 // applying: the ready job whose apply was sent, so that it is sent once; refused: the code of that
-// apply's refusal, which the dialog says.
+// apply's refusal, which the dialog says. unanswered: the start's answer never came, so the wait
+// ends, and the dialog says how to go on (decision 1 of PR #1806, decided (c)).
 export interface RecognitionFixWait {
     fix: RecognitionFix;
     model: string;
@@ -25,6 +26,7 @@ export interface RecognitionFixWait {
     field?: AsrFileField;
     applying?: string;
     refused?: string;
+    unanswered?: boolean;
 }
 
 // Main-window only. A refused Mic transcription or Listening switch opens the fix; a newer refusal
@@ -41,14 +43,15 @@ const answers = (wait: RecognitionFixWait, then: (reply: Sent) => RecognitionFix
 };
 
 // A download or a check started from the fix: the wait begins at once, and follows the job the core
-// accepted once the start's answer names it. A start that made no job ends the wait, and so does
-// one whose answer never came: its job cannot be told from another's, and the card still offers
-// to apply what it made.
+// accepted once the start's answer names it. A start that made no job ends the wait. So does one
+// whose answer never came, as its job cannot be told from another's: it is marked so, and the
+// dialog says how to go on once it is done, as nothing is applied or turned on by itself.
 const follow = (wait: RecognitionFixWait, started: Promise<Sent>) => {
     fixes.set("waiting", wait);
     void started.then(answers(wait, reply => {
         const job = acceptedJob(reply, wait.model);
-        return typeof job === "object" ? { ...wait, job: job.job_id, observed: job.observation_id } : null;
+        if (typeof job === "object") return { ...wait, job: job.job_id, observed: job.observation_id };
+        return job === "unknown" ? { ...wait, unanswered: true } : null;
     }));
 };
 

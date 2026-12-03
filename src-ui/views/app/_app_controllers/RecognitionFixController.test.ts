@@ -57,6 +57,7 @@ async function fixture(context: TestContext) {
         } }) },
         "@logics_common": { useNotificationStatus: () => ({
             showNotification_Success: (text: unknown) => events.push(["success", text]),
+            showNotification_Warning: (text: unknown) => events.push(["warning", text]),
             showNotification_Error: (text: unknown) => events.push(["error", text]),
         }) },
         "@store": {
@@ -307,6 +308,26 @@ test("for Mic input, the model that tells the language becomes Mic input's", asy
     assert.deepEqual(s.events, [["/run/apply_model_download", { id: "qwen3-asr-06b-q8", job_id: "new", expected: { model: "/models/reazonspeech.gguf" } }]]);
 });
 
+// The notice of a start without an answer names the switch it fixes, also once the dialog is put away
+// (the wait outlives the dialog): Listening's, for a Listening fix.
+test("a start without an answer says so for the switch it fixes, after the dialog is put away", async context => {
+    const s = await fixture(context);
+    let answer!: (reply: IpcReply) => void;
+    const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
+    offer?.props.onStart("qwen3-asr-06b-q8", new Promise<IpcReply>(done => { answer = done; }));
+    s.click("close");
+    assert.equal(s.render(), null);
+    s.events.length = 0;
+    s.words.length = 0;
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["warning", "recognition_fix.start_unanswered"]]);
+    assert.deepEqual(s.words.find(([key]) => key === "recognition_fix.start_unanswered"), ["recognition_fix.start_unanswered", { name: "main_page.transcription_receive" }]);
+    assert.equal(waitingOf(s), null);
+});
+
 // The wait of an earlier fix may still be on (its apply has gone through, the saved settings are not
 // back yet): a fix opened meanwhile offers its model for its own input, with that input's saved path.
 test("a fix opened while another fix still waits offers its model for its own input", async context => {
@@ -327,12 +348,14 @@ test("the words exist in both languages with the same names to fill in", () => {
         const locale = readLocale(language);
         for (const key of ["title", "models_body", "get_models", "language_auto_body", "language_body", "language_label", "use_language",
             "detect_heading", "detect_body", "detect_body_listening", "open_setting", "close", "model_ready", "server_running",
-            "share_body", "use_shared", "mic_model", "turn_on_again", "bundle_body", "open_install_guide", "damaged_heading", "damaged_body", "model_back"]) {
+            "share_body", "use_shared", "mic_model", "turn_on_again", "bundle_body", "open_install_guide", "damaged_heading", "damaged_body", "model_back",
+            "start_unanswered"]) {
             assert.equal(typeof localeAt(locale, `recognition_fix.${key}`), "string", `${language} ${key}`);
         }
         assert.match(String(localeAt(locale, "recognition_fix.title")), /\{\{name\}\}/);
         assert.match(String(localeAt(locale, "recognition_fix.detect_body")), /\{\{model\}\}.*\{\{count\}\}.*\{\{name\}\}/);
         assert.match(String(localeAt(locale, "recognition_fix.use_shared")), /\{\{model\}\}/);
+        assert.match(String(localeAt(locale, "recognition_fix.start_unanswered")), /\{\{name\}\}/);
     }
 });
 
@@ -596,20 +619,28 @@ test("the card of Listening's own damaged model applies it for Listening, and Mi
     assert.deepEqual(cards(SEND), [[["reazonspeech-v2-q8"], undefined]]);
 });
 
-// A start that made no job ends the wait: the sender did not send it, it did not leave, the core
-// refused it, or the session ended. So does one whose answer never came: its job cannot be told
-// from another's. A later download of the same model (from the catalog, say) is not taken for the
-// repair, and turns nothing on.
+// A start that made no job ends the wait without a word: the sender did not send it, it did not
+// leave, the core refused it (its card says why), or the session ended. So does one whose answer
+// never came, since its job cannot be told from another's; that one says so, and how to go on
+// (decision 1 of PR #1806, decided (c)). A later download of the same model (from the catalog,
+// say) is not taken for the repair, and turns nothing on.
 test("a start that made no job, or whose answer never came, ends the wait, and a later job turns nothing on", async context => {
-    const replies: [string, IpcReply | null][] = [["not sent while another request waited", null], ["not sent", { ok: false, reason: "not_sent" }],
-        ["refused", { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } }],
-        ["the session ended", { ok: false, reason: "stopped" }], ["no answer came", { ok: false, reason: "unconfirmed" }]];
-    for (const [label, reply] of replies) {
+    const replies: [string, IpcReply | null, unknown[][]][] = [["not sent while another request waited", null, []],
+        ["not sent", { ok: false, reason: "not_sent" }, []],
+        ["refused", { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } }, []],
+        ["the session ended", { ok: false, reason: "stopped" }, []],
+        ["no answer came", { ok: false, reason: "unconfirmed" }, [["warning", "recognition_fix.start_unanswered"]]]];
+    for (const [label, reply, said] of replies) {
         const s = await fixture(context);
         damagedCard(s).props.onStart("reazonspeech-v2-q8", Promise.resolve(reply));
+        s.events.length = 0;
+        s.words.length = 0;
         await settled();
         s.render();
+        s.render();
         assert.equal(waitingOf(s), null, label);
+        assert.deepEqual(s.events.filter(event => ["warning", "error", "success"].includes(String(event[0]))), said, label);
+        if (said.length) assert.deepEqual(s.words.find(([key]) => key === "recognition_fix.start_unanswered"), ["recognition_fix.start_unanswered", { name: "main_page.transcription_send" }], label);
         s.events.length = 0;
         s.state.observation = "20";
         s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "ready" } };

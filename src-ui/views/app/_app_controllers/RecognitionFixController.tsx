@@ -26,6 +26,8 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot
 
 // Where Settings shows the speech.cpp models and servers (Transcription.tsx).
 const MODELS_SETTING_ID = "speechcpp_section";
+// The switch's name, in the dialog's title and in the notices of its wait.
+const SWITCH_NAMES = { mic: "main_page.transcription_send", speaker: "main_page.transcription_receive" } as const;
 
 // Turning Mic transcription or Listening on without what speech recognition needs used to end in a
 // notice that named a settings page (#1225). This says what is missing where the user is and
@@ -52,7 +54,7 @@ export const RecognitionFixController = () => {
     const { settings: speech, send: sendSpeech } = useSpeechServers();
     const { catalog, state: downloads, pending, send: sendDownload } = useModelDownloads();
     const { switches } = useMainFunction();
-    const { showNotification_Success, showNotification_Error } = useNotificationStatus();
+    const { showNotification_Success, showNotification_Warning, showNotification_Error } = useNotificationStatus();
     const { openSetup } = useFirstRunSetup();
     const openSettings = useOpenSettings();
     const { dialog, close } = useConsentDialog(!!request);
@@ -116,10 +118,16 @@ export const RecognitionFixController = () => {
     // model it loaded until it is stopped (#1149 links the server to the switches). Only this
     // apply's own answer says so: another request's refusal is that request's.
     const refused = waiting?.refused ?? null;
+    // The start's answer never came: nothing is applied or turned on by itself, so the notice says
+    // how to go on once the download is done (decision 1 of PR #1806, decided (c)).
+    const unanswered = !!waiting?.unanswered;
     useEffect(() => {
         if (!waiting) return;
-        if (arrived) {
-            const fix = waiting.fix;
+        const fix = waiting.fix;
+        if (unanswered) {
+            setWaiting(null);
+            showNotification_Warning(t("recognition_fix.start_unanswered", { name: t(SWITCH_NAMES[fix.source]) }), { category_id: "recognition_fix_unanswered" });
+        } else if (arrived) {
             setWaiting(null);
             showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
             // A model downloaded again turns the switch on only while the captions still use the
@@ -134,7 +142,7 @@ export const RecognitionFixController = () => {
             showNotification_Error(refused === "model_target_busy" ? t("recognition_fix.server_running")
                 : resolveErrorText(t, refused, "model_download"), { category_id: "recognition_fix_apply" });
         }
-    }, [arrived, abandoned, refused]);
+    }, [arrived, abandoned, refused, unanswered]);
 
     // One model for both (#1242): Listening's own model is taken away, and the switch is turned on
     // again once the saved settings come back without it.
@@ -153,7 +161,7 @@ export const RecognitionFixController = () => {
         cancel();
         openSettings({ page: "transcription", target: settingId });
     };
-    const name = t(fix.source === "mic" ? "main_page.transcription_send" : "main_page.transcription_receive");
+    const name = t(SWITCH_NAMES[fix.source]);
     const installUrl = generateLocalizedDocumentUrl(i18n.language).vrct_document_install_url;
     const openInstallGuide = async () => {
         if (!isTauri()) { setLinkFailed(true); return; }
