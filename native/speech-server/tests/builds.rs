@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -104,11 +105,15 @@ fn windows(root: &Path, pc: Pc) -> Launch {
 }
 
 fn start(root: &Path, launch: Launch, device: &str) -> SpeechServer {
+    start_with(root, launch, device, Hooks::default())
+}
+
+fn start_with(root: &Path, launch: Launch, device: &str, hooks: Hooks) -> SpeechServer {
     let model = root.join("tts.gguf");
     std::fs::write(&model, b"GGUF\0\0\0\0").unwrap();
     let settings = json!({"profiles": {"multilingual": {"model": model.to_str().unwrap(), "device": device}}});
     let options = start_options(&settings, Profile::Multilingual).unwrap();
-    let server = SpeechServer::new(Profile::Multilingual, options, launch, Hooks::default());
+    let server = SpeechServer::new(Profile::Multilingual, options, launch, hooks);
     server.start().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !matches!(server.health().state, State::Ready | State::Failed) {
@@ -151,6 +156,20 @@ fn linux_auto_falls_back_to_the_cpu_build_with_a_notice_when_vulkan_does_not_sta
     assert_eq!(failed, (State::Failed, Some(Build::Vulkan), "gpu".to_owned(), None, Some(Code::SpeechServerVulkanMissing)));
     // The CPU choice never needs the loader.
     assert_eq!(outcome(&root.0, linux(&root.0, Pc::NoLoader), "cpu").0, State::Ready);
+}
+
+#[test]
+fn the_owner_hears_of_the_device_only_when_the_start_resolved_another() {
+    let root = Folder::new();
+    for (asked, told) in [("auto", vec!["Vulkan0".to_owned()]), ("cpu", vec![])] {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hearing = heard.clone();
+        let hooks = Hooks { on_device: Some(Box::new(move |device| hearing.lock().unwrap().push(device))), ..Hooks::default() };
+        let server = start_with(&root.0, linux(&root.0, Pc::Gpu), asked, hooks);
+        assert_eq!(server.health().state, State::Ready, "{asked}");
+        assert!(server.close(Duration::from_secs(3)));
+        assert_eq!(*heard.lock().unwrap(), told, "{asked}");
+    }
 }
 
 #[test]
@@ -222,6 +241,8 @@ fn a_folder_that_fails_its_check_says_why() {
     let (meta, binary) = (folder.join("bundle.json"), folder.join(EXECUTABLE));
     let good = json!({"schema": 1, "version": VERSION, "variant": "linux-x64-vulkan"});
     let at = "speech_server.bundle.speechcpp";
+    // `good` with spaces after it, `length` bytes in all.
+    let padded = |length: usize| format!("{good}{}", " ".repeat(length - good.to_string().len()));
     assert!(checked_bundle(&folder, &pins).is_ok());
 
     // The folder. ENOENT, and ERROR_FILE_NOT_FOUND on Windows, are both 2.
@@ -242,8 +263,8 @@ fn a_folder_that_fails_its_check_says_why() {
     std::fs::remove_dir(&meta).unwrap();
     for (written, reason) in [
         ("{".to_owned(), "bundle_json_invalid"),
-        // Valid JSON, but longer than any bundle.json.
-        (format!("{good}{}", " ".repeat(65536)), "bundle_json_invalid"),
+        // Valid JSON, one byte over 64 KiB.
+        (padded(65537), "bundle_json_invalid"),
         (json!([]).to_string(), "bundle_json_invalid"),
         (json!({"schema": 2, "version": VERSION, "variant": "linux-x64-vulkan"}).to_string(), "bundle_json_invalid"),
         (json!({"schema": true, "version": VERSION, "variant": "linux-x64-vulkan"}).to_string(), "bundle_json_invalid"),
@@ -257,6 +278,9 @@ fn a_folder_that_fails_its_check_says_why() {
         std::fs::write(&meta, &written).unwrap();
         assert_eq!(refused(&folder, &pins), (at, reason), "{written:.80}");
     }
+    // 64 KiB is still a bundle.json.
+    std::fs::write(&meta, padded(65536)).unwrap();
+    assert!(checked_bundle(&folder, &pins).is_ok());
     std::fs::write(&meta, good.to_string()).unwrap();
 
     // The executable: there, a file that may run, of the pinned hash. On Unix it is a hard link of
