@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Children } from "react";
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, kitStandIns, treeNode, unchecked } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { SpeechProfile } from "../../../../../../logics/voice/useSpeechServers.ts";
@@ -40,7 +40,7 @@ async function render({ cpuBuild = "separate", gpuBuild = "ready", devices = [{ 
     const { SpeechServers } = await loadModule<typeof import("./SpeechServers.tsx")>(new URL("./SpeechServers.tsx", import.meta.url), runtime, {
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: unloaded ? null : settings, state: {}, devices,
-            builds: { cpu_build: cpuBuild, gpu_build: gpuBuild }, pending: {}, error: null, send() {}, updateError() {} }) },
+            builds: { cpu_build: cpuBuild, gpu_build: gpuBuild }, error: null, send() {}, updateError() {} }) },
         "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(),
             useSettingsDraft: () => ({ draft: settings, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
         "./ModelDownloads": { ModelDownloads: "downloads", HardwareReadout: "hardware" },
@@ -101,9 +101,9 @@ test("a device row has no description to show when nothing applies; the missing 
 // A server's paths are the kit's monospaced fields, start and stop are the kit's primary and quiet
 // buttons, and reload is its plain button. Each waits as before: start for a saved model (and the
 // VAD model for speech recognition), stop for something to stop, reload for no unsaved edit.
-interface Server { state?: Record<string, unknown>; pending?: Record<string, unknown>; dirty?: boolean; saving?: boolean;
+interface Server { state?: Record<string, unknown>; dirty?: boolean; saving?: boolean;
     model?: string; vad?: string; listening?: string; atLaunch?: { data?: unknown; state?: string } }
-async function server({ state = {}, pending = {}, dirty = false, saving = false, model = "m.gguf", vad = "v.gguf", listening = "",
+async function server({ state = {}, dirty = false, saving = false, model = "m.gguf", vad = "v.gguf", listening = "",
     atLaunch = { data: false, state: "ok" } }: Server) {
     const runtime = hooks(), sent: [string, unknown][] = [], edits: unknown[] = [], toggled: unknown[] = [];
     const profile = { model, voice_file: "", vad_model: vad, diarization_model: "", device: "auto", low_latency: false };
@@ -113,7 +113,7 @@ async function server({ state = {}, pending = {}, dirty = false, saving = false,
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: { state?: string }) => values?.state ? `${key} ${values.state}` : key }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state, devices: [],
-            builds: { cpu_build: "separate", gpu_build: "ready" }, pending, error: null,
+            builds: { cpu_build: "separate", gpu_build: "ready" }, error: null,
             send: (endpoint: string, body?: unknown) => sent.push([endpoint, body]), updateError() {} }) },
         "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(), useSettingsDraft: () => ({ draft: settings, setDraft: (next: unknown) => edits.push(next),
             saving, dirty, submit() {}, navigationDialog: null }) },
@@ -158,7 +158,7 @@ test("a server's paths are path fields that pick GGUF files, and they wait while
     idle.fields[0].props.onChange("other.gguf");
     assert.equal(idle.edits.length, 1);
     for (const busy of [{ state: { japanese: { state: "ready" }, asr: { state: "ready" } } }, { state: {} },
-        { pending: { japanese: true, asr: true }, state: { japanese: { state: "stopped" }, asr: { state: "stopped" } } }]) {
+        { state: { japanese: { state: "stopping" }, asr: { state: "preparing" } } }]) {
         assert.ok((await server(busy)).fields.every(field => field.props.disabled === true), JSON.stringify(busy));
     }
     // A save that waits leaves the fields usable, so focus stays where it was (#1111).
@@ -215,11 +215,11 @@ test("the state of the ASR + VAD row shows each recognition server it runs", asy
     assert.equal(s.summary, "speech_servers.japanese: speech_servers.model_set · speech_servers.state_stopped / speech_servers.asr: " +
         "speech_servers.model_set · speech_servers.state_of_asr speech_servers.state_stopped · speech_servers.state_of_asr_listening speech_servers.state_stopped");
     assert.equal(s.attention, false, "nothing to fix");
-    // A start on its way says so, and a server the state does not list yet is not confirmed.
-    const asked = await server({ state: { ...stopped, asr_listening: undefined }, pending: { asr: { generation: 8 } }, model: "", listening: "l.gguf" });
-    assert.deepEqual(asked.readouts, [["speech_servers.state_of_asr speech_servers.state_pending", "warning"],
+    // A server the state does not list yet is not confirmed.
+    const unlisted = await server({ state: { ...stopped, asr_listening: undefined }, model: "", listening: "l.gguf" });
+    assert.deepEqual(unlisted.readouts, [["speech_servers.state_of_asr speech_servers.state_stopped", "neutral"],
         ["speech_servers.state_of_asr_listening speech_servers.state_unknown", "neutral"]]);
-    assert.match(asked.summary, /speech_servers\.asr: speech_servers\.model_unset · /);
+    assert.match(unlisted.summary, /speech_servers\.asr: speech_servers\.model_unset · /);
 
     // Listening's server runs alone, as its switch started it: the state says so and the paths wait.
     const listening = await server({ state: { ...stopped, asr_listening: { state: "ready", generation: 4 } }, listening: "l.gguf" });
@@ -330,19 +330,17 @@ test("the choice to start the servers at launch shows the saved value and saves 
     assert.deepEqual([saving.atLaunchCheck.disabled, saving.atLaunchCheck["aria-busy"]], [true, true]);
 });
 
-// The page with a settings draft of its own: what the form writes, its edits and commits, the
-// errors it reports, and the words the page has (a list of keys takes the first one that exists,
-// else its defaultValue, as i18next does).
+// The page with a settings draft of its own: what the form writes, its edits and commits, and the
+// words the page has (a list of keys takes the first one that exists, else its defaultValue, as
+// i18next does).
 interface Form { profiles?: SpeechProfile[]; devices?: { kind: string; name: string; label: string }[]; device?: string;
-    draftAsr?: Record<string, unknown>; state?: Record<string, unknown>; pending?: Record<string, unknown>; error?: string | null; words?: string[] }
-async function form({ profiles = ["japanese", "asr"], devices = [], device = "auto", draftAsr = {}, state = {}, pending = {}, error = null, words = [] }: Form = {}) {
-    const runtime = hooks(), sent: unknown[][] = [], edits: unknown[] = [], commits: unknown[] = [], errors: unknown[] = [];
+    draftAsr?: Record<string, unknown>; state?: Record<string, unknown>; error?: string | null; words?: string[] }
+async function form({ profiles = ["japanese", "asr"], devices = [], device = "auto", draftAsr = {}, state = {}, error = null, words = [] }: Form = {}) {
+    const runtime = hooks(), sent: unknown[][] = [], edits: unknown[] = [], commits: unknown[] = [];
     let options: { write?: (value: unknown, write?: unknown) => unknown } = {};
     const profile = { model: "m.gguf", voice_file: "", vad_model: "v.gguf", diarization_model: "", listening_model: "", device, low_latency: false };
     const settings = { profiles: { japanese: { ...profile }, asr: { ...profile } } };
     const draft = { profiles: { japanese: { ...profile }, asr: { ...profile, ...draftAsr } } };
-    const voice = { state, pending };
-    const updateError = (code: unknown) => { errors.push(code); };
     const t = (key: string | string[], values?: { defaultValue?: string }) => {
         if (!Array.isArray(key)) return key;
         return key.find(each => words.includes(each)) ?? values?.defaultValue ?? "";
@@ -350,9 +348,9 @@ async function form({ profiles = ["japanese", "asr"], devices = [], device = "au
     const { SpeechServers } = await loadModule<typeof import("./SpeechServers.tsx")>(new URL("./SpeechServers.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
-        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state: voice.state, devices,
-            builds: { cpu_build: "separate", gpu_build: "ready" }, pending: voice.pending, error,
-            send: (...args: unknown[]) => { sent.push(args); return "sent"; }, updateError }) },
+        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state, devices,
+            builds: { cpu_build: "separate", gpu_build: "ready" }, error,
+            send: (...args: unknown[]) => { sent.push(args); return "sent"; }, updateError() {} }) },
         "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(), useSettingsDraft: (_saved: unknown, _error: unknown, _update: unknown, given: typeof options) => {
             options = given;
             return { draft, setDraft: (next: unknown) => edits.push(next), saving: false, dirty: false,
@@ -379,7 +377,7 @@ async function form({ profiles = ["japanese", "asr"], devices = [], device = "au
         assert.equal(typeof edit, "function", "an edit is an update of the draft");
         return unchecked<(previous: unknown) => unknown>(edit)(draft);
     };
-    return { runtime, render, sent, edits, commits, errors, voice, applied, write: (value: unknown, write?: unknown) => options.write?.(value, write) };
+    return { render, sent, edits, commits, applied, write: (value: unknown, write?: unknown) => options.write?.(value, write) };
 }
 
 // #1111: the form saves itself through the servers' settings write, and each field edits its own
@@ -430,28 +428,6 @@ test("a page without a TTS server reads no GPU for engines and guides to a recog
     const tree = (await form({ profiles: ["asr"], state: { asr: { state: "stopped", generation: 2 } } })).render();
     assert.equal(find(tree, node => node.type === "hardware"), null);
     assert.deepEqual(all(tree, node => node.type === "custom-model").map(node => node.props.section), ["asr"]);
-});
-
-// A request the core did not confirm in five seconds is said on the page; an answer in time says nothing.
-test("a start or stop not confirmed in five seconds is reported, and one answered in time is not", async context => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    context.onTestFinished(() => { vi.useRealTimers(); });
-    const s = await form({ state: { japanese: { state: "stopped", generation: 1 }, asr: { state: "stopped", generation: 2 } } });
-    s.render();
-    vi.advanceTimersByTime(6000);
-    assert.deepEqual(s.errors, [], "nothing asked");
-    s.voice.pending = { japanese: { generation: 1 } };
-    s.render();
-    vi.advanceTimersByTime(4999);
-    s.voice.pending = {};
-    s.render();
-    vi.advanceTimersByTime(6000);
-    assert.deepEqual(s.errors, [], "answered in time");
-    s.voice.pending = { japanese: { generation: 2 } };
-    s.render();
-    vi.advanceTimersByTime(5000);
-    assert.deepEqual(s.errors, ["speech_server_request_unconfirmed"]);
-    s.runtime.unmount();
 });
 
 // A server's failure and the page's error are said in the screen's words; a code with none says itself.

@@ -591,7 +591,6 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
     { poll: "the speech servers", call: call("ipcClient.requestCommand", "/get/data/speech_server_state", undefined, SAYS_REFUSAL), every: 500,
         busy: [
             ...["preparing", "ready", "stopping"].map(state => (r: RecordedRoutes) => speech(r).set("state", { tts: { state: "stopped" }, asr: { state } })),
-            r => speech(r).set("pending", { asr: { generation: 1 } }),
             r => voice(r).set("status", { tts_server_starting: true }),
         ],
         idle: [

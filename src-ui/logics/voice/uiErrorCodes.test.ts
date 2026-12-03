@@ -8,7 +8,7 @@ import { localeAt, readLocale } from "../test/locales.ts";
 // bare code, or nothing.
 const PAGES = [
     { page: "SpeechServers.tsx", sections: ["speech_servers.errors", "voice_ui.errors"],
-        codes: ["speech_server_request_unconfirmed", "speech_server_request_failed", "save_unconfirmed", "backend_unavailable"] },
+        codes: ["speech_server_request_failed", "save_unconfirmed", "backend_unavailable"] },
     { page: "DirectVoiceSettings.tsx", sections: ["voice_setup_errors", "voice_ui.errors"],
         codes: ["source_bridge_request_failed", "save_unconfirmed", "backend_unavailable"] },
     { page: "RealtimeASRSettings.tsx", sections: ["realtime_toggle"],

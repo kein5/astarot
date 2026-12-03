@@ -74,20 +74,19 @@ export interface SpeechServerBuilds {
     readonly gpu_build: string | null;
 }
 
-// What the settings pages send with a request, as far as it is read here.
+// What the settings pages send with a request; nothing of it is read here.
 export interface SpeechServerRequestData {
-    readonly profile?: unknown;
     readonly [key: string]: unknown;
 }
 
 export const speechServers = createDomainStore<{
-    settings: SpeechServerSettings | null; state: SpeechServerStates; pending: Partial<Record<string, { generation: number }>>;
+    settings: SpeechServerSettings | null; state: SpeechServerStates;
     error: string | null; devices: readonly SpeechServerDevice[]; builds: SpeechServerBuilds;
-}>("speechServers", { settings: null, state: {}, pending: {}, error: null, devices: [], builds: { cpu_build: null, gpu_build: null } });
+}>("speechServers", { settings: null, state: {}, error: null, devices: [], builds: { cpu_build: null, gpu_build: null } });
 const BUILD_STATES: Readonly<Record<keyof SpeechServerBuilds, readonly string[]>> = { cpu_build: ["separate", "shared", "missing"], gpu_build: ["ready", "unavailable", "missing"] };
 const phases: Readonly<Record<SpeechServerPhase, number>> = { stopped: 0, preparing: 1, ready: 2, stopping: 3, failed: 4 };
-// Listening's own server is kept too (#1396): the settings page shows it and starts it with Mic
-// input's, and the state is polled while it runs.
+// Listening's own server is kept too (#1396): the settings page shows it, and the state is polled
+// while it runs.
 const servers: readonly SpeechServerName[] = ["japanese", "multilingual", "asr", "asr_listening"];
 
 // A known build state, or null for one an older backend does not send.
@@ -99,10 +98,7 @@ const isServerRow = (row: unknown): row is SpeechServerRow => typeof row === "ob
     && "generation" in row && Number.isSafeInteger(row.generation) && typeof row.generation === "number" && row.generation >= 0
     && "state" in row && isPhase(row.state);
 
-export const updateError = (value: string | null) => {
-    speechServers.set("error", value);
-    if (value) speechServers.set("pending", {});
-};
+export const updateError = (value: string | null) => { speechServers.set("error", value); };
 // The error stays as it is: a request of the user's cleared it when it was sent, and the read after a
 // save the core failed keeps that save's refusal on the page.
 const updateSettings = (value: SpeechServerSettings | null) => { speechServers.set("settings", value); };
@@ -113,8 +109,8 @@ const updateDevices = (value: SpeechServerDevices | null | undefined) => {
     speechServers.set("builds", { cpu_build: knownBuild(BUILD_STATES.cpu_build, value.cpu_build), gpu_build: knownBuild(BUILD_STATES.gpu_build, value.gpu_build) });
 };
 const updateState = (value: Readonly<Record<string, unknown>> | null | undefined) => {
-    const current = speechServers.get("state"), pending = speechServers.get("pending");
-    let next = current, waiting = pending;
+    const current = speechServers.get("state");
+    let next = current;
     for (const name of servers) {
         const row = value?.[name], previous = next[name];
         if (!isServerRow(row)) continue;
@@ -124,14 +120,8 @@ const updateState = (value: Readonly<Record<string, unknown>> | null | undefined
             if (next === current) next = { ...current };
             next[name] = row;
         }
-        const asked = waiting[name];
-        if (asked && row.generation > asked.generation) {
-            if (waiting === pending) waiting = { ...pending };
-            delete waiting[name];
-        }
     }
     speechServers.set("state", next);
-    speechServers.set("pending", waiting);
 };
 const backendStopped = () => {
     updateError("backend_unavailable");
@@ -160,11 +150,6 @@ export async function send(endpoint: string, data?: SpeechServerRequestData | nu
 // A request sent without clearing the error: what send does after it, and the reads after a refusal,
 // which are not the user's and leave the refusal on the page.
 async function deliver(endpoint: string, data?: SpeechServerRequestData | null, write?: WriteOptions): Promise<boolean | Answer> {
-    if (["/run/start_speech_server", "/run/stop_speech_server"].includes(endpoint)) {
-        const known = servers.find(name => name === data?.profile);
-        const generation = (known ? speechServers.get("state")[known]?.generation : undefined) ?? -1;
-        speechServers.set("pending", { ...speechServers.get("pending"), [`${data?.profile}`]: { generation } });
-    }
     const reply = await requestCommand(endpoint, data, { ...write, ...SAYS_REFUSAL });
     const refusal = refusalOf(reply);
     if (refusal) {
@@ -190,14 +175,14 @@ speechServers.receive({
     "/run/stop_speech_server": updateState,
 });
 speechServers.lifecycle({ backendStopped, backendReady: ready });
-// Asked while a server prepares, runs or stops, while a start or stop waits, and while the TTS
-// switch is starting a bundled server (the voice status says so).
-speechServers.poll({ every: 500, fields: ["state", "pending"], watch: [voice.atoms.status], ask: () => send(STATE),
+// Asked while a server prepares, runs or stops, and while the TTS switch is starting a bundled
+// server (the voice status says so).
+speechServers.poll({ every: 500, fields: ["state"], watch: [voice.atoms.status], ask: () => send(STATE),
     busy: () => Object.values(speechServers.get("state")).some(row => row !== undefined && ["preparing", "ready", "stopping"].includes(row.state))
-        || Object.keys(speechServers.get("pending")).length > 0 || voice.get("status").tts_server_starting === true });
+        || voice.get("status").tts_server_starting === true });
 
 export const useSpeechServers = () => ({
     settings: speechServers.useValue("settings"), state: speechServers.useValue("state"), devices: speechServers.useValue("devices"),
-    builds: speechServers.useValue("builds"), pending: speechServers.useValue("pending"), error: speechServers.useValue("error"),
+    builds: speechServers.useValue("builds"), error: speechServers.useValue("error"),
     send, updateSettings, updateState, updateDevices, updateError, reset, backendStopped,
 });
