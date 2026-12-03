@@ -129,8 +129,8 @@ fn the_real_standby_server_stops_cleanly_each_time() {
 }
 
 /// #1342 on a real GPU: a stop during the warm-up of a server that has just come up ends the
-/// warm-up's request at once. Give the GPU driver an empty shader cache to make it a first start
-/// (`__GL_SHADER_DISK_CACHE_PATH` on NVIDIA).
+/// warm-up's request at once. An empty shader cache makes it a first start, with the longest
+/// warm-up (`__GL_SHADER_DISK_CACHE_PATH` on NVIDIA); it is not needed.
 #[test]
 fn the_real_server_stops_during_its_warm_up() {
     let Some((bundle, model, device)) = standby_setup() else {
@@ -150,7 +150,9 @@ fn the_real_server_stops_during_its_warm_up() {
     server.start().unwrap();
     // The server answered its checks; the warm-up starts right after this.
     let answered = heard.recv_timeout(Duration::from_secs(120)).expect("the server did not come up");
-    std::thread::sleep(Duration::from_millis(300));
+    // Short enough to come before the warm-up's request ends even with a warm driver cache
+    // (about 130 ms on an RTX 3060 Ti).
+    std::thread::sleep(Duration::from_millis(30));
     let preparing = server.health().state == State::Preparing;
     let pid = server.pid().unwrap();
     let began = Instant::now();
@@ -186,14 +188,16 @@ fn gone(pid: u32) -> bool {
     !std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
+/// Asked of `tasklist`. A `tasklist` that cannot run or fails fails the test: it says nothing
+/// about the process.
 #[cfg(windows)]
 fn gone(pid: u32) -> bool {
-    let listed = std::process::Command::new("tasklist")
+    let output = std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default();
-    !listed.contains(&format!("\"{pid}\""))
+        .expect("tasklist could not run");
+    assert!(output.status.success(), "tasklist failed: {}", String::from_utf8_lossy(&output.stderr));
+    !String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\""))
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
