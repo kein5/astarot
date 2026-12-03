@@ -578,12 +578,13 @@ fn the_badge_goes_back_when_it_can_no_longer_show_the_proxy() {
     eventually("the session ends", || run.status()["phase"] == "idle");
 
     // The app quits while it shows: the badge goes back before OSC closes. The session ends
-    // first, so the link may send false for that and again as it stops; it is never true.
+    // first, so the link may send false for that and again as it stops: once or twice, never
+    // more, and never true.
     ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": true })));
     run.start_proxy();
     assert_eq!(sent(&["Badge/AI"], 1), [value("Badge/AI", true)], "a new session");
     ui.ok("/run/shutdown", None);
     let quit = sent(&["Badge/AI"], 1);
-    assert!(!quit.is_empty() && quit.iter().all(|(_, on)| !on), "the app quit: {quit:?}");
+    assert!(matches!(quit.len(), 1 | 2) && quit.iter().all(|(_, on)| !on), "the app quit: {quit:?}");
     run.ui.stop();
 }
