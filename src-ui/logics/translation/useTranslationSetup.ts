@@ -14,11 +14,14 @@ export interface TranslationSetupRequest {
 // The model whose arrival turns the switch on, and the catalog download that brings it (#1015):
 // its model, and the job the core accepted for the download's start, which the wait follows and no
 // other (#1820, voice/acceptedJob.ts); null until the start's answer names it. unanswered: that
-// answer never came, so the wait ends, and the controller says how to go on.
+// answer never came, so the wait ends, and the controller says how to go on. applied: that job's
+// apply went through, as its answer or the job's phase said; only then does the model's arrival
+// turn the switch on.
 export interface TranslationWait extends JobBinding {
     weightType: string;
     model: string;
     unanswered?: boolean;
+    applied?: boolean;
 }
 
 export interface TranslationSetup {

@@ -40,23 +40,35 @@ export const TranslationSetupController = () => {
     }, [chooseRequests]);
     const weights = currentCTranslate2WeightTypeStatus.data;
     const awaited = waiting ? weights.find(item => item.id === waiting.weightType) : undefined;
-    const arrived = awaited?.is_downloaded === true;
     // The download's own job, once the start's answer names it: a job of an earlier try, or of a
     // download started elsewhere, is not it.
     const followed = followedJob(waiting?.model, waiting, downloads);
     const ours = followed === "gone" ? undefined : followed ?? undefined;
-    // Cancelled, failed, or a later download or check of the model took its place: its own card says why.
-    const abandoned = followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled";
+    // Its apply went through, as the apply's answer or the job's phase says. The wait keeps it, so a
+    // later job of the model that takes its place does not lose it.
+    const applied = !!waiting?.applied || ours?.phase === "applied";
+    const appliedJob = ours?.phase === "applied" ? ours.job_id : null;
+    useEffect(() => {
+        if (appliedJob) setWaiting(now => now && !now.applied && now.job === appliedJob ? { ...now, applied: true } : now);
+    }, [appliedJob, setWaiting]);
+    // The model is here once the core has it after the download's own apply (#1820): a model that
+    // came by another download, or a start whose answer never came, turns nothing on.
+    const arrived = applied && awaited?.is_downloaded === true;
+    // Cancelled, failed, or a later download or check of the model took its place before its apply
+    // went through: its own card says why.
+    const abandoned = !applied && (followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled");
     // The start's answer never came: nothing is applied or turned on by itself.
     const unanswered = !!waiting?.unanswered;
     // Applied once; the core then marks the weight downloaded, and the switch goes on.
     const ready = ours?.phase === "ready" ? ours.job_id : null;
-    const applied = useRef<string | null>(null);
+    const sent = useRef<string | null>(null);
     useEffect(() => {
-        if (!ready || !waiting || applied.current === ready) return;
-        applied.current = ready;
-        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} });
-    }, [ready]);
+        if (!ready || !waiting || sent.current === ready) return;
+        sent.current = ready;
+        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} }).then(reply => {
+            if (reply?.ok) setWaiting(now => now && now.job === ready ? { ...now, applied: true } : now);
+        });
+    }, [ready, setWaiting]);
     useEffect(() => {
         if (!waiting) return;
         if (arrived) {

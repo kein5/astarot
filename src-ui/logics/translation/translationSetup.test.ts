@@ -96,7 +96,8 @@ async function fixture(context: TestContext) {
         }),
         "../../../logics/main/setupNeeds": { translationCatalogIds: catalogIds },
         "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs, observation_id: observed.id },
-            send: async (...args: Call) => { calls.push(args); } }) },
+            // The core takes each request (the apply's answer says it went through).
+            send: async (...args: Call) => { calls.push(args); return { ok: true, endpoint: args[0], status: 200, result: null }; } }) },
         "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog": { TranslationModelReviewDialog: "review" },
     });
     let { TranslationSetupController } = await controller(runtime);
@@ -157,6 +158,7 @@ test("changing the UI language while the model downloads still turns the switch 
     s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
     s.render();
     assert.equal(applies(s.calls).length, 1);
+    await settled();
     s.weight({ is_downloaded: true });
     s.render();
     assert.equal(s.enables(), 2);
@@ -225,6 +227,8 @@ test("a model that arrives while Translation is already on is said, and the swit
     await s.accept(s.press());
     assert.equal(s.enables(), 1);
     s.states.translation = { data: true, state: "ok" };
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "applied" };
+    s.render();
     s.weight({ is_downloaded: true });
     s.render();
     s.render();
@@ -347,4 +351,45 @@ test("an answer that comes after the wait was replaced or ended leaves it as it 
     answer({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "11", jobs: { "small-onnx-int8": { job_id: "j1", phase: "queued" } } } });
     await settled();
     assert.deepEqual(s.setup.useTranslationSetup().waiting, { weightType: "small", model: "small-onnx-float32", job: "f1", observed: "10" });
+});
+
+// #1820: the switch is turned on once the core has the model after the download's own apply, and
+// not because the model came some other way.
+test("a model that comes by another download, or after a start without an answer, turns nothing on", async context => {
+    // Another variant of the model, applied elsewhere, makes the weight downloaded while the
+    // review's own download still runs.
+    const other = await fixture(context);
+    await other.accept(other.press(), accepted("j1", "10"));
+    other.jobs["small-onnx-int8"] = { job_id: "j1", phase: "downloading" };
+    other.weight({ is_downloaded: true });
+    other.render(); other.render();
+    assert.deepEqual([other.enables(), other.notices], [1, []]);
+    assert.notEqual(other.waiting(), null, "the review's own download is still awaited");
+    other.jobs["small-onnx-int8"] = { job_id: "j1", phase: "applied" };
+    other.render(); other.render();
+    assert.deepEqual([other.enables(), other.notices], [2, [["success", "studio.setup_translation_ready"]]]);
+    // The start's answer never came while the model came another way: the notice says how to go
+    // on, and the switch stays off.
+    const unanswered = await fixture(context);
+    unanswered.weight({ is_downloaded: true });
+    await unanswered.accept(unanswered.press(), Promise.resolve({ ok: false, reason: "unconfirmed" }));
+    unanswered.render();
+    assert.deepEqual([unanswered.enables(), unanswered.notices], [1, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]]);
+});
+
+test("an apply that went through is kept when a later job of the model takes its place before the model is here", async context => {
+    const s = await fixture(context);
+    await s.accept(s.press(), accepted("j1", "10"));
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+    s.render();
+    assert.equal(applies(s.calls).length, 1);
+    // The apply's answer says it went through; then a later check of the model takes its job's place.
+    await settled();
+    s.jobs["small-onnx-int8"] = { job_id: "later", phase: "verifying" };
+    s.observed.id = "12";
+    s.render(); s.render();
+    assert.notEqual(s.waiting(), null, "the model is still awaited");
+    s.weight({ is_downloaded: true });
+    s.render();
+    assert.deepEqual([s.enables(), s.notices], [2, [["success", "studio.setup_translation_ready"]]]);
 });
