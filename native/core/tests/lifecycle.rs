@@ -207,6 +207,32 @@ fn a_line_handed_to_the_log_just_before_the_end_is_in_the_file_when_the_end_is_h
 }
 
 #[test]
+fn wait_gives_the_exit_code_only_once_the_log_is_written() {
+    // A host may end the process as soon as `wait` answers.
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("The last failure before the end");
+    let killer = ui.backend.clone();
+    std::thread::spawn(move || killer.kill());
+    // The end has begun, and waits for the log.
+    std::thread::sleep(Duration::from_millis(100));
+    let waiter = ui.backend.clone();
+    let (read, at_end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let code = waiter.wait(common::TIMEOUT);
+        let _ = read.send((code, std::fs::read_to_string(errors).unwrap_or_default()));
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    drop(held);
+    let (code, text) = at_end.recv_timeout(common::TIMEOUT).expect("the run ended");
+    assert_eq!(code, Some(-1));
+    assert!(text.contains("The last failure before the end"), "{text}");
+}
+
+#[test]
 fn a_log_that_cannot_write_holds_the_end_up_for_its_limit_at_most() {
     let ui = Ui::start();
     ui.ready();
@@ -214,7 +240,8 @@ fn a_log_that_cannot_write_holds_the_end_up_for_its_limit_at_most() {
     let held = log.hold_files().expect("the run writes its logs");
     log.error("A line the disk does not take");
     let began = Instant::now();
-    ui.backend.kill();
+    // The stop that waits says that the old run's lines are not all written.
+    assert!(!ui.backend.kill_and_wait(Duration::from_secs(1)));
     assert_eq!(ui.wait_exit(common::TIMEOUT), Some(-1));
     let took = began.elapsed();
     assert!(took >= astarot_core::log::FLUSH_LIMIT && took < common::TIMEOUT, "the end took {took:?}");
