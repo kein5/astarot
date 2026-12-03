@@ -3815,10 +3815,17 @@ talk_ai:
         names:
             label: "呼び名"
             desc: "VRChatで呼ばれる名前を、読点かカンマで区切って入れます。表示名、あだ名、その読みなど、5つまでです。どれかが言われたときだけ答えます。"
-            more: "最初の5つだけを残しました。"
+            errors:
+                over_limit: "呼び名は5つまでです。いまは{{count}}個なので、減らしてください。"
+                # Also the core's refusal of a name (proxy.rs valid_names).
+                talk_settings_invalid: "呼び名は1つ32文字までで、文字か数字を含めてください。タブなどの制御文字は使えません。"
         instructions:
             label: "あなたの状況"
             desc: "状況と話し方の短いメモです。たとえば「10分ほど離席中。日本語でくだけた口調で」。代理が伝えるのは、ここに書いたことだけです。1,000文字までです。"
+            errors:
+                too_long: "あなたの状況は1,000文字までです。いまは{{count}}文字なので、短くしてください。"
+                # Also the core's refusal of the note (proxy.rs valid_note).
+                talk_settings_invalid: "あなたの状況は1,000文字までです。タブなどの制御文字は使えません。"
         engine:
             title: "答えを決めるサービス"
             desc: "聞いたことから、答えるかどうかと何を言うかを決めるサービスです。"
@@ -3832,9 +3839,15 @@ talk_ai:
             label: "モデル"
             desc: "サービスの一覧にあるモデルの名前です。たとえば「gpt-4.1-mini」や「qwen3:8b」。入れるまで代理会話は始められません。"
             none: "モデルが未入力"
+            errors:
+                # Also the core's refusal of the model (proxy.rs valid_model).
+                talk_settings_invalid: "モデルの名前を、サービスの一覧にあるとおりに入力してください（例: qwen3:8b）。英数字と「.」「-」「_」「:」「/」で128文字まで、空白は使えません。"
         local_url:
             label: "ローカルのサーバーのアドレス"
             desc: "サーバーのOpenAI互換のアドレスで、/v1で終わり、PCかLANにあるものです。Ollamaは http://127.0.0.1:11434/v1、LM Studioは http://127.0.0.1:1234/v1 です。"
+            errors:
+                # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
+                talk_settings_invalid: "お使いのPCかLANにあるサーバーのアドレスを、http://かhttps://から始めて入力してください（例: http://127.0.0.1:11434/v1）。空白と「?」「#」「@」は使えません。"
         # The values in use, on the line of the limits' "More settings" fold.
         summary: "再開まで{{resume}}秒・1分に{{per_minute}}回まで・自動で終える：{{auto_stop}}"
         count_value: "{{count}}回"

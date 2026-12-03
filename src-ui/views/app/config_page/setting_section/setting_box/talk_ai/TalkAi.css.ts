@@ -71,7 +71,22 @@ export const time = style({ color: fallbackVar(vars.vox_description_text, "#adbe
 
 export const who = style({ fontWeight: 500 });
 
-// The reasons a start waits for, each with the page it is set on.
-export const missing = style({ margin: 0, paddingInlineStart: "1.8rem", display: "flex", flexDirection: "column", gap: ".6rem", fontSize: "1.3rem", lineHeight: 1.5 });
+// The reasons a start waits for, under Start in the control column and flush at its right end as
+// the conversation's reason is; the button to the page a reason is set on comes under its words,
+// at the same edge, never after them on their line (DESIGN.md "Where a button sits", #1096).
+export const missing = style({
+    margin: 0,
+    marginBlockStart: ".6rem",
+    padding: 0,
+    listStyle: "none",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-end",
+    gap: ".8rem",
+    textAlign: "end",
+    fontSize: "1.3rem",
+    lineHeight: 1.5,
+    color: fallbackVar(vars.vox_description_text, "#adbed6"),
+});
 
-export const missingItem = style({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: ".4rem 1rem" });
+export const missingItem = style({ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: ".4rem", maxWidth: "100%" });

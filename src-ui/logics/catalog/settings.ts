@@ -240,6 +240,20 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
             names: ["Ollama", "LM Studio"] }),
         setting({ id: "talk_ai_proxy_transcript", label: "talk_ai.proxy.transcript.title", desc: "talk_ai.proxy.transcript.desc",
             texts: ["talk_ai.proxy.transcript.title"] }),
+        // The rows of its 「詳細設定」, each found by its own label: no element has these ids, so the
+        // search leads to the row with the label and opens the fold on its way (revealSetting.ts).
+        setting({ id: "talk_ai_proxy_resume_seconds", label: "talk_ai.proxy.resume_seconds.label", desc: "talk_ai.proxy.resume_seconds.desc",
+            texts: ["talk_ai.proxy.resume_seconds.label", "talk_ai.proxy.resume_seconds.desc"] }),
+        setting({ id: "talk_ai_proxy_per_minute", label: "talk_ai.proxy.per_minute.label", desc: "talk_ai.proxy.per_minute.desc",
+            texts: ["talk_ai.proxy.per_minute.label", "talk_ai.proxy.per_minute.desc"] }),
+        setting({ id: "talk_ai_proxy_per_ten_minutes", label: "talk_ai.proxy.per_ten_minutes.label", desc: "talk_ai.proxy.per_ten_minutes.desc",
+            texts: ["talk_ai.proxy.per_ten_minutes.label", "talk_ai.proxy.per_ten_minutes.desc"] }),
+        setting({ id: "talk_ai_proxy_auto_stop", label: "talk_ai.proxy.auto_stop.label", desc: "talk_ai.proxy.auto_stop.desc",
+            texts: ["talk_ai.proxy.auto_stop.label", "talk_ai.proxy.auto_stop.desc"] }),
+        setting({ id: "talk_ai_proxy_quiet_greeting", label: "talk_ai.proxy.quiet_greeting.label", desc: "talk_ai.proxy.quiet_greeting.desc",
+            texts: ["talk_ai.proxy.quiet_greeting.label", "talk_ai.proxy.quiet_greeting.desc"] }),
+        setting({ id: "talk_ai_proxy_chatbox", label: "talk_ai.proxy.chatbox.label", desc: "talk_ai.proxy.chatbox.desc",
+            texts: ["talk_ai.proxy.chatbox.label", "talk_ai.proxy.chatbox.desc"] }),
     ]),
     ...onPage("device", [
         text("section_label_mic"),

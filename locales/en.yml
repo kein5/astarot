@@ -3823,10 +3823,17 @@ talk_ai:
         names:
             label: "Call names"
             desc: "The names people call you by in VRChat, separated by commas: your display name, nicknames and how they are read. Up to five. The proxy answers only after one of them is said."
-            more: "Only the first five names were kept."
+            errors:
+                over_limit: "Call names are up to five, and these are {{count}}. Remove some."
+                # Also the core's refusal of a name (proxy.rs valid_names).
+                talk_settings_invalid: "Each call name is up to 32 characters and has a letter or a digit. Tabs and other control characters cannot be used."
         instructions:
             label: "Your situation"
             desc: "A short note on your situation and how to speak, such as \"Away for 10 minutes. Speak casually in Japanese.\" The proxy states only what is written here. Up to 1,000 characters."
+            errors:
+                too_long: "Your situation is up to 1,000 characters, and this is {{count}}. Shorten it."
+                # Also the core's refusal of the note (proxy.rs valid_note).
+                talk_settings_invalid: "Your situation is up to 1,000 characters. Tabs and other control characters cannot be used."
         engine:
             title: "Who decides the answers"
             desc: "The service that decides from what was heard whether to answer, and what to say."
@@ -3840,9 +3847,15 @@ talk_ai:
             label: "Model"
             desc: "The model's name as the service lists it, such as \"gpt-4.1-mini\" or \"qwen3:8b\". The proxy conversation cannot start until one is entered."
             none: "No model entered"
+            errors:
+                # Also the core's refusal of the model (proxy.rs valid_model).
+                talk_settings_invalid: "Enter the model's name as the service lists it, such as \"qwen3:8b\": up to 128 letters, digits and \".\", \"-\", \"_\", \":\" or \"/\", without spaces."
         local_url:
             label: "Local server address"
             desc: "The OpenAI-compatible address of your server, ending in /v1, on your PC or in your LAN. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1."
+            errors:
+                # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
+                talk_settings_invalid: "Enter the address of a server on your PC or in your LAN, starting with http:// or https://, such as http://127.0.0.1:11434/v1. Spaces, \"?\", \"#\" and \"@\" cannot be used."
         # The values in use, on the line of the limits' "More settings" fold.
         summary: "Listen again after {{resume}} s · Up to {{per_minute}} a minute · Ends by itself: {{auto_stop}}"
         count_value: "{{count}}"

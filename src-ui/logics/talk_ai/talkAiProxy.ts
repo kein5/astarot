@@ -136,15 +136,62 @@ export const canStopAnswer = (state: ProxyReadout) => state === "thinking" || st
 export const canResume = (state: ProxyReadout) => state === "yielded" || state === "rate_limited";
 
 // The call names as the user types them: separated by commas (",", "、", "，") or lines, without
-// blanks and repeats. Only the first MAX_NAMES are kept; `more` says some were left out.
-export const namesFromText = (value: string): { names: string[]; more: boolean } => {
+// blanks and repeats. The field's check (namesProblem) lets through at most MAX_NAMES.
+export const namesFromText = (value: string): string[] => {
     const all = value.split(/[,、，\n]/u).map(name => name.trim()).filter(name => name !== "");
-    const unique = all.filter((name, index) => all.indexOf(name) === index);
-    return { names: unique.slice(0, MAX_NAMES), more: unique.length > MAX_NAMES };
+    return all.filter((name, index) => all.indexOf(name) === index);
 };
 
 export const namesText = (value: unknown): string =>
     Array.isArray(value) ? value.filter((name): name is string => typeof name === "string").join(", ") : "";
+
+// The checks of the section's text fields, before a value is sent (DESIGN.md: a value a field
+// refuses is never sent, and what is wrong and what would do is said under it). Each is the core's
+// rule for its setting (proxy.rs valid_names, valid_note, valid_model and valid_local_url), so the
+// core takes what passes; each gives the key of its words, or null. The words are under the
+// core's code (talk_settings_invalid) in the field's own list, so a refusal by the core is said
+// in them too (PROXY_REFUSALS); a refusal the fields cannot foresee, such as an address outside the
+// PC and the LAN, is said there.
+export const MAX_NAME_CHARS = 32;
+export const MODEL_MAX_CHARS = 128;
+// Control characters (Unicode's Cc), which Rust's char::is_control matches.
+const CONTROL = /\p{Cc}/u;
+// What Rust's char::is_alphanumeric takes: a name needs one, so that it can be heard.
+const LETTER_OR_DIGIT = /[\p{Alphabetic}\p{N}]/u;
+const REFUSED = "talk_settings_invalid";
+
+// The lists the section's fields say the core's refusal codes in, before backend_errors (whose
+// words for talk_settings_invalid are about the conversation's server).
+export const PROXY_REFUSALS = {
+    names: ["talk_ai.proxy.names.errors"],
+    instructions: ["talk_ai.proxy.instructions.errors"],
+    model: ["talk_ai.proxy.model.errors"],
+    local_url: ["talk_ai.proxy.local_url.errors"],
+} as const;
+
+export const namesProblem = (value: string): string | null => {
+    const names = namesFromText(value);
+    if (names.length > MAX_NAMES) return "talk_ai.proxy.names.errors.over_limit";
+    return names.every(name => [...name].length <= MAX_NAME_CHARS && !CONTROL.test(name) && LETTER_OR_DIGIT.test(name))
+        ? null : `talk_ai.proxy.names.errors.${REFUSED}`;
+};
+
+// The note may run over lines; nothing else of Cc is taken. Too long a note is said with its
+// length ({{count}}).
+export const noteProblem = (value: string): string | null => {
+    const chars = [...value];
+    if (chars.length > NOTE_MAX_CHARS) return "talk_ai.proxy.instructions.errors.too_long";
+    return chars.some(char => char !== "\n" && CONTROL.test(char)) ? `talk_ai.proxy.instructions.errors.${REFUSED}` : null;
+};
+
+// A model as the service names it, or empty until the user names one.
+export const modelProblem = (value: string): string | null =>
+    value.length <= MODEL_MAX_CHARS && /^[A-Za-z0-9._:/-]*$/.test(value) ? null : `talk_ai.proxy.model.errors.${REFUSED}`;
+
+// An http or https address with a host and no spaces, query, fragment or user part; whether the
+// host is on the PC or in the LAN is the core's to say.
+export const localUrlProblem = (value: string): string | null =>
+    /^https?:\/\/[^\s/?#@\\]+(?:\/[^\s?#@\\]*)?$/i.test(value) ? null : `talk_ai.proxy.local_url.errors.${REFUSED}`;
 
 // TALK_AI_PROXY_OPTIONS, with the core's defaults for anything missing.
 export interface ProxyOptions {
