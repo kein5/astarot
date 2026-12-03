@@ -112,6 +112,15 @@ class FilesTests(unittest.TestCase):
         self.assertIn("texts.txt", problems[0])
         self.assertIn("clip1.wav is missing", problems[1])
 
+    def test_another_wave_file_in_the_folder_is_refused(self):
+        # pipeline_latency plays every .wav it finds, so an eighth clip would be measured too.
+        with mock.patch.dict(real.INPUTS, clear=True):
+            real.INPUTS["clip0.wav"] = self.write("clips/clip0.wav", b"zero")
+            self.write("clips/clip7.wav", b"seven")
+            self.write("clips/notes.md", b"not played")
+            problems = real.check_inputs(self.folder / "clips")
+        self.assertEqual(problems, [f"clip7.wav in {self.folder / 'clips'} is not one of the shared inputs and would be played too"])
+
     def test_models_are_found_under_the_folder_by_their_hash(self):
         catalog = {"translation": {"id": real.TRANSLATION_MODEL, "revision": "edfdb3e6", "files": {}}}
         with mock.patch.dict(real.SPEECH_MODELS, {"asr": "asr.gguf", "vad": "vad.gguf", "tts": "tts.gguf"}, clear=True):
@@ -185,50 +194,68 @@ class JudgeTests(unittest.TestCase):
 
 
 class SendTests(unittest.TestCase):
+    SENT = full_bmf(2.0)
+
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(self.folder))
-        (self.folder / "pipeline.json").write_text(json.dumps(full_bmf()), encoding="utf-8")
+        (self.folder / "pipeline.json").write_text(json.dumps(self.SENT), encoding="utf-8")
 
     def keep(self, kept):
         (self.folder / real.MEASUREMENT).write_text(json.dumps(kept), encoding="utf-8")
 
-    def send(self, key="bencher_run_secret"):
+    def kept(self):
+        return json.loads((self.folder / real.MEASUREMENT).read_text(encoding="utf-8"))
+
+    def send(self, key="bencher_run_secret", returncode=0, shell=None):
         calls = []
 
         def fake_run(command, **options):
-            calls.append((command, options))
             if command[1:] == ["--version"]:
                 return SimpleNamespace(returncode=0, stdout="bencher 0.6.17\n")
-            return SimpleNamespace(returncode=0, stdout="")
+            # What the file holds when bencher reads it.
+            sent = json.loads(Path(command[command.index("--file") + 1]).read_text(encoding="utf-8"))
+            calls.append((command, options, sent, (self.folder / real.LOCK).exists()))
+            # The folder changes after the check: the send must not pick that up.
+            (self.folder / "pipeline.json").write_text(json.dumps(full_bmf(99.0)), encoding="utf-8")
+            return SimpleNamespace(returncode=0 if "--dry-run" in command else returncode, stdout="")
 
+        environment = {"PATH": "/usr/bin", **(shell or {})}
         with mock.patch.object(real.subprocess, "run", side_effect=fake_run), \
                 mock.patch.object(real.shutil, "which", return_value="/usr/bin/bencher"), \
                 mock.patch.object(real.getpass, "getpass", return_value=key) as asked, \
-                mock.patch("builtins.print"):
+                mock.patch.dict(real.os.environ, environment, clear=True), \
+                mock.patch("builtins.print"), mock.patch("sys.stderr"):
             code = real.main(["send", str(self.folder)])
         return code, calls, asked
 
     def test_the_key_goes_in_the_environment_only_and_is_sent_once(self):
         self.keep(measurement())
-        code, calls, asked = self.send()
+        # A shell that holds another key, a token and a host: none of them reaches bencher.
+        shell = {"BENCHER_API_KEY": "old_key", "BENCHER_API_TOKEN": "user_token", "BENCHER_HOST": "https://elsewhere.test"}
+        code, calls, asked = self.send(shell=shell)
         self.assertEqual(code, 0)
         asked.assert_called_once()
-        runs = [(command, options) for command, options in calls if command[1] == "run"]
-        self.assertEqual(len(runs), 2, "a dry run, then the send")
-        (dry, dry_options), (sent, sent_options) = runs
+        self.assertEqual(len(calls), 2, "a dry run, then the send")
+        (dry, dry_options, dry_sent, dry_locked), (sent, sent_options, sent_data, sent_locked) = calls
         self.assertIn("--dry-run", dry)
-        self.assertNotIn("BENCHER_API_KEY", dry_options["env"])
         self.assertNotIn("--dry-run", sent)
-        self.assertEqual(sent_options["env"]["BENCHER_API_KEY"], "bencher_run_secret")
-        for command, _ in calls:
+        self.assertFalse(any(name in dry_options["env"] for name in real.BENCHER_VARIABLES))
+        self.assertEqual({name: sent_options["env"].get(name) for name in real.BENCHER_VARIABLES},
+                         {"BENCHER_API_KEY": "bencher_run_secret", "BENCHER_API_TOKEN": None, "BENCHER_HOST": None})
+        for command, _, _, _ in calls:
             self.assertFalse(any("bencher_run_secret" in part or part in ("--key", "--token") for part in command), command)
+            self.assertEqual(command[command.index("--host") + 1], real.HOST)
         self.assertEqual(sent[sent.index("--branch") + 1], real.BRANCH)
         self.assertEqual(sent[sent.index("--project") + 1], real.PROJECT)
         self.assertEqual(sent[sent.index("--hash") + 1], "a" * 40)
-        kept = json.loads((self.folder / real.MEASUREMENT).read_text(encoding="utf-8"))
+        # What was checked is what was sent, though the folder changed after the check.
+        self.assertEqual((dry_sent, sent_data), (self.SENT, self.SENT))
+        self.assertEqual((dry_locked, sent_locked), (False, True))
+        kept = self.kept()
         self.assertNotIn("bencher_run_secret", json.dumps(kept))
         self.assertIn("sent_at", kept)
+        self.assertFalse((self.folder / real.LOCK).exists())
         # The second send would add the same measurement again.
         code, calls, asked = self.send()
         self.assertEqual(code, 1)
@@ -239,7 +266,7 @@ class SendTests(unittest.TestCase):
         code, calls, asked = self.send()
         self.assertEqual(code, 1)
         asked.assert_not_called()
-        self.assertFalse([command for command, _ in calls if command[1] == "run"])
+        self.assertEqual(calls, [])
 
     def test_a_different_bencher_cli_is_refused(self):
         self.keep(measurement(bencher_version="0.6.16"))
@@ -247,12 +274,30 @@ class SendTests(unittest.TestCase):
         self.assertEqual(code, 1)
         asked.assert_not_called()
 
-    def test_no_key_sends_nothing(self):
+    def test_no_key_sends_nothing_and_leaves_no_mark(self):
         self.keep(measurement())
         code, calls, _ = self.send(key="  ")
         self.assertEqual(code, 2)
-        self.assertEqual([command for command, _ in calls if command[1] == "run" and "--dry-run" not in command], [])
-        self.assertNotIn("sent_at", json.loads((self.folder / real.MEASUREMENT).read_text(encoding="utf-8")))
+        self.assertEqual([command for command, _, _, _ in calls if "--dry-run" not in command], [])
+        self.assertNotIn("sent_at", self.kept())
+        self.assertFalse((self.folder / real.LOCK).exists())
+
+    def test_a_failed_send_is_not_recorded(self):
+        self.keep(measurement())
+        code, calls, _ = self.send(returncode=1)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("sent_at", self.kept())
+        self.assertFalse((self.folder / real.LOCK).exists())
+
+    def test_an_unfinished_send_is_refused_until_it_is_looked_into(self):
+        # A send that was interrupted, or whose record could not be written, may have arrived.
+        self.keep(measurement())
+        (self.folder / real.LOCK).write_text("2026-12-03T00:00:00Z\n", encoding="utf-8")
+        code, calls, asked = self.send()
+        self.assertEqual(code, 2)
+        asked.assert_not_called()
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

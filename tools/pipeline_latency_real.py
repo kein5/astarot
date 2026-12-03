@@ -11,8 +11,9 @@ procedure in two steps:
   PC was) and shows what would be sent with `bencher run --dry-run`. It needs no key and sends
   nothing.
 - `send` checks a measurement again, asks for the Bencher key without showing it and sends the
-  measurement once. The key goes to `bencher` in its environment only: never in an argument, a
-  file or the output.
+  measurement once, to Bencher Cloud whatever the shell sets. The key goes to `bencher` in its
+  environment only: never in an argument, a file or the output. What it sends is a copy of the
+  results it checked, taken before the key is asked for.
 
   python tools/pipeline_latency_real.py measure --testbed <os>-<cpu>-<gpu> --device <speech.cpp device> \
       --clips <folder of clip0.wav to clip6.wav and texts.txt> --models <folder with the models> \
@@ -35,12 +36,17 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 PROJECT = "astarot"
 BRANCH = "real-models"
+# Given as an argument, so a BENCHER_HOST in the shell cannot send the key elsewhere.
+HOST = "https://api.bencher.dev"
+# What the shell may hold for the Bencher CLI; the tool passes neither a key nor a host of its own.
+BENCHER_VARIABLES = ("BENCHER_API_KEY", "BENCHER_API_TOKEN", "BENCHER_HOST")
 # CI's testbeds (pipeline-latency.yml): a hand measurement sent under one would mix with CI's.
 CI_TESTBEDS = ("ubuntu-latest", "windows-latest")
 # `<os>-<cpu>-<gpu>`, lower case: the Bencher project is public, so no host names.
@@ -80,6 +86,8 @@ QUIET_CPU_USAGE = 10.0
 MIN_COUNTED = 20
 RUNS = 10
 MEASUREMENT = "measurement.json"
+# Exists from just before the key is asked for until the send is recorded (or did not happen).
+LOCK = "send.lock"
 
 
 class ToolError(Exception):
@@ -107,8 +115,13 @@ def sha256(path):
 
 
 def check_inputs(folder):
-    """The problems with the clips in `folder`; empty when every one is there unchanged."""
+    """The problems with the clips in `folder`; empty when every one is there unchanged and no
+    other WAVE file is: pipeline_latency plays every `.wav` in the folder."""
     problems = []
+    if Path(folder).is_dir():
+        for path in sorted(Path(folder).iterdir()):
+            if path.suffix.lower() == ".wav" and path.name not in INPUTS:
+                problems.append(f"{path.name} in {folder} is not one of the shared inputs and would be played too")
     for name, expected in INPUTS.items():
         path = Path(folder) / name
         if not path.is_file():
@@ -238,14 +251,17 @@ def judge(summary, platform):
 def bencher_command(bencher, measurement, bmf_path, dry_run):
     """`bencher run` for a measurement. The key is never an argument: `send` passes it in the
     environment only."""
-    command = [str(bencher), "run", "--project", PROJECT, "--branch", BRANCH, "--hash", measurement["commit"],
-               "--testbed", measurement["testbed"], "--adapter", "json", "--file", str(bmf_path)]
+    command = [str(bencher), "run", "--host", HOST, "--project", PROJECT, "--branch", BRANCH,
+               "--hash", measurement["commit"], "--testbed", measurement["testbed"],
+               "--adapter", "json", "--file", str(bmf_path)]
     return command + ["--dry-run"] if dry_run else command
 
 
-def without_key(environment):
-    """An environment for a dry run: no key, so nothing can be sent by mistake."""
-    return {name: value for name, value in environment.items() if name != "BENCHER_API_KEY"}
+def bencher_environment(environment, key=None):
+    """The environment for `bencher`: none of the shell's Bencher keys, tokens or hosts, and the
+    key entered for this send only when there is one. Without a key nothing can be sent."""
+    kept = {name: value for name, value in environment.items() if name not in BENCHER_VARIABLES}
+    return dict(kept, BENCHER_API_KEY=key) if key else kept
 
 
 def problems_of(measurement, bmf):
@@ -399,7 +415,7 @@ def measure(args, root=ROOT):
     problems = problems_of(measurement, bmf)
     report(measurement, bmf, problems)
     print()
-    dry = run(bencher_command(bencher, measurement, bmf_path, dry_run=True), env=without_key(os.environ))
+    dry = run(bencher_command(bencher, measurement, bmf_path, dry_run=True), env=bencher_environment(os.environ))
     if dry.returncode != 0:
         raise ToolError(f"`bencher run --dry-run` failed (exit {dry.returncode})")
     print(f"\nKept in {out}")
@@ -413,8 +429,15 @@ def send(args):
     folder = Path(args.folder)
     measurement = json.loads((folder / MEASUREMENT).read_text(encoding="utf-8"))
     check_testbed(measurement["testbed"])
-    bmf_path = folder / "pipeline.json"
-    bmf = json.loads(bmf_path.read_text(encoding="utf-8"))
+    lock = folder / LOCK
+    if lock.exists():
+        raise ToolError(f"a send of this measurement started at {lock.read_text(encoding='utf-8').strip()} and was not "
+                        f"recorded. Look in the branch {BRANCH} of the Bencher project {PROJECT} for a report of commit "
+                        f"{measurement['commit'][:9]} on {measurement['testbed']}: if there is one, it was sent; if "
+                        f"there is none, delete {lock} and send again")
+    # Read once: what is checked is what is sent, even if the folder changes meanwhile.
+    data = (folder / "pipeline.json").read_bytes()
+    bmf = json.loads(data)
     problems = problems_of(measurement, bmf)
     bencher = find_bencher(args.bencher)
     installed = bencher_version(bencher)
@@ -423,18 +446,38 @@ def send(args):
     report(measurement, bmf, problems)
     if problems:
         return 1
-    dry = run(bencher_command(bencher, measurement, bmf_path, dry_run=True), env=without_key(os.environ))
-    if dry.returncode != 0:
-        raise ToolError(f"`bencher run --dry-run` failed (exit {dry.returncode})")
-    key = getpass.getpass("Bencher key for this PC (not shown): ").strip()
-    if not key:
-        raise ToolError("no key was entered; nothing was sent")
-    sent = run(bencher_command(bencher, measurement, bmf_path, dry_run=False), env=dict(os.environ, BENCHER_API_KEY=key))
-    del key
+    with tempfile.TemporaryDirectory() as scratch:
+        bmf_path = Path(scratch) / "pipeline.json"
+        bmf_path.write_bytes(data)
+        dry = run(bencher_command(bencher, measurement, bmf_path, dry_run=True), env=bencher_environment(os.environ))
+        if dry.returncode != 0:
+            raise ToolError(f"`bencher run --dry-run` failed (exit {dry.returncode})")
+        # Taken before the key is asked for: a folder that cannot be written stops here, and a
+        # second send of the same measurement, or one after an interrupted send, is refused.
+        try:
+            with open(lock, "x", encoding="utf-8") as stream:
+                stream.write(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+        except OSError as error:
+            raise ToolError(f"cannot mark {folder} as being sent ({error}); nothing was sent") from error
+        key = getpass.getpass("Bencher key for this PC (not shown): ").strip()
+        if not key:
+            lock.unlink()
+            raise ToolError("no key was entered; nothing was sent")
+        sent = run(bencher_command(bencher, measurement, bmf_path, dry_run=False), env=bencher_environment(os.environ, key))
+        del key
     if sent.returncode != 0:
-        raise ToolError(f"`bencher run` failed (exit {sent.returncode}); nothing is recorded as sent")
+        lock.unlink()
+        raise ToolError(f"`bencher run` failed (exit {sent.returncode}); nothing is recorded as sent. If the Bencher "
+                        f"project shows a report of commit {measurement['commit'][:9]} on {measurement['testbed']} "
+                        "anyway, do not send it again")
     measurement["sent_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    (folder / MEASUREMENT).write_text(json.dumps(measurement, indent=2) + "\n", encoding="utf-8")
+    try:
+        (folder / MEASUREMENT).write_text(json.dumps(measurement, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        # The lock stays, so this measurement is not sent a second time.
+        raise ToolError(f"it was sent, but {folder / MEASUREMENT} could not record it ({error}); {lock} keeps "
+                        "it from being sent again") from error
+    lock.unlink()
     print(f"Sent to the branch {BRANCH} of the Bencher project {PROJECT} as {measurement['testbed']}")
     return 0
 
