@@ -11,6 +11,7 @@
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -110,7 +111,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/data/telemetry_notice", OPEN, |core, data| {
         // The answer is exactly {"send": true} or {"send": false}.
         let send = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("send")).and_then(Value::as_bool);
-        let Some(send) = send else { return Reply::status(400, json!({ "error_code": "telemetry_notice_invalid" })) };
+        let Some(send) = send else { return Reply::status(400, json!({ "error_code": UiErrorCode::TelemetryNoticeInvalid.as_str() })) };
         let config = core.config();
         let _ = config.write_json(keys::ENABLE_TELEMETRY, json!(send));
         let _ = config.write_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));

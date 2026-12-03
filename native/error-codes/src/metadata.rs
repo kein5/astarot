@@ -12,6 +12,9 @@ pub enum StatusClass {
     /// 409: the request may pass once the state changes, such as a download that is running or
     /// settings that changed meanwhile ([`Family::Refusal`]).
     Conflict,
+    /// 403: the window that sent the request may not ask for it, such as a request relayed for
+    /// the VR panel outside the panel's list ([`Family::Refusal`], #1796).
+    Forbidden,
     /// Not the answer to a request. A feature that was running failed: the code goes out in a
     /// notification or a state the UI reads, and to the usage events ([`Family::Failure`]). Or a
     /// feature's state says how it is: the code is in the state or beside a successful answer, and
@@ -25,6 +28,7 @@ impl StatusClass {
         match self {
             StatusClass::BadRequest => Some(400),
             StatusClass::Conflict => Some(409),
+            StatusClass::Forbidden => Some(403),
             StatusClass::Event => None,
         }
     }
@@ -155,8 +159,8 @@ pub enum Family {
     /// A refusal the core answers with only the code (`{"error_code"}`), which the UI explains
     /// with its own text. Not a usage event. Its row gives the status it is answered with:
     /// [`StatusClass::Conflict`] (409) when the request may pass once the state changes,
-    /// [`StatusClass::BadRequest`] (400) when it cannot be done as asked. The core's own codes
-    /// that are still strings are not listed yet (#1796).
+    /// [`StatusClass::BadRequest`] (400) when it cannot be done as asked,
+    /// [`StatusClass::Forbidden`] (403) when the window that sent it may not ask for it.
     Refusal,
     /// What a feature's state says, or a warning beside a successful answer, such as a list the
     /// core could not read or a check's result (#1796). No answer carries it alone, so it has no
