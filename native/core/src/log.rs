@@ -11,11 +11,11 @@
 //! - URLs lose their user info and their query values.
 //! - A file over 10 MB is emptied and written again from the start.
 //!
-//! The files are written by a thread of the log's own (#1797). A writer makes its line, with the
-//! time it was handed over, and puts it in a queue; it never waits for the file, so a write that
-//! stalls holds up no one but that thread. Up to [`QUEUE_LIMIT`] of lines wait in the queue; a
-//! line that comes while more wait is dropped, and the file gets one line that says how many
-//! were. The end of a run waits up to [`FLUSH_LIMIT`] for the queue to be written
+//! Each file is written by a thread of its own (#1797). A writer makes its line, with the time it
+//! was handed over, and puts it in the file's queue; it never waits for the file, so a write that
+//! stalls holds up no one but that file's thread. Up to [`QUEUE_LIMIT`] of lines wait for each
+//! file; a line that comes while more wait is dropped, and the file gets one line that says how
+//! many were. The end of a run waits up to [`FLUSH_LIMIT`] for the queues to be written
 //! ([`Log::flush`]), before anyone hears that the run ended.
 //!
 //! [`src-python/utils.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py
@@ -26,15 +26,15 @@ use std::fs::{File, OpenOptions, create_dir_all};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LIMIT: u64 = 10 * 1024 * 1024;
 
-/// How many bytes of lines may wait for the writer thread. Far more than a run writes in the
+/// How many bytes of lines may wait for a file's writer thread. Far more than a run writes in the
 /// seconds a disk may stall, and little memory beside the models.
 pub const QUEUE_LIMIT: usize = 4 * 1024 * 1024;
 
-/// How long the end of a run waits for the writer thread to write the lines it was handed.
+/// How long the end of a run waits for the writer threads to write the lines they were handed.
 pub const FLUSH_LIMIT: Duration = Duration::from_secs(2);
 
 /// Python's markers, `client_id` for the Client ID that goes with Papago's secret (core only),
@@ -379,36 +379,15 @@ impl LogFile {
     }
 }
 
-/// Which of the two files a line goes to; the index of its file.
-#[derive(Clone, Copy)]
-enum Which {
-    Process = 0,
-    Error = 1,
-}
-
-impl Which {
-    fn name(self) -> &'static str {
-        match self {
-            Which::Process => "process",
-            Which::Error => "error",
-        }
-    }
-}
-
-struct Line {
-    to: Which,
-    text: String,
-}
-
-/// The lines waiting for the writer thread.
+/// The lines waiting for a file's writer thread.
 struct Queue {
-    lines: VecDeque<Line>,
+    lines: VecDeque<String>,
     /// The bytes of `lines`.
     bytes: usize,
     /// No line is taken while `bytes` is this or more.
     limit: usize,
-    /// The lines dropped since the writer last took the queue, by file.
-    dropped: [u64; 2],
+    /// The lines dropped since the writer last took the queue.
+    dropped: u64,
     /// The lines taken since the log was made, and how many of them have been written.
     accepted: u64,
     written: u64,
@@ -418,21 +397,23 @@ struct Queue {
 
 impl Queue {
     fn pending(&self) -> bool {
-        !self.lines.is_empty() || self.dropped != [0, 0]
+        !self.lines.is_empty() || self.dropped > 0
     }
 }
 
-/// What the log and its writer thread share.
+/// One file, its queue, and what its writer thread waits on.
 struct Shared {
+    /// The name each line of the file carries: `process` or `error`.
+    name: &'static str,
     queue: Mutex<Queue>,
     /// The writer hears that lines came or that the log was dropped.
     arrived: Condvar,
     /// [`Log::flush`] hears that lines were written.
     wrote: Condvar,
-    /// The two files, held by whoever writes them: the writer thread, or the writer's own thread
-    /// when the writer thread could not start. The lines are taken from the queue under this lock,
-    /// so they reach the files in the order they came.
-    files: Mutex<[LogFile; 2]>,
+    /// The file, held by whoever writes it: the writer thread, or the writer's own thread when the
+    /// writer thread could not start. The lines are taken from the queue under this lock, so they
+    /// reach the file in the order they came.
+    file: Mutex<LogFile>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -440,23 +421,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
-    fn new(directory: &Path) -> Self {
+    fn new(name: &'static str, path: PathBuf) -> Self {
         Self {
-            queue: Mutex::new(Queue {
-                lines: VecDeque::new(),
-                bytes: 0,
-                limit: QUEUE_LIMIT,
-                dropped: [0, 0],
-                accepted: 0,
-                written: 0,
-                closed: false,
-            }),
+            name,
+            queue: Mutex::new(Queue { lines: VecDeque::new(), bytes: 0, limit: QUEUE_LIMIT, dropped: 0, accepted: 0, written: 0, closed: false }),
             arrived: Condvar::new(),
             wrote: Condvar::new(),
-            files: Mutex::new([
-                LogFile { path: directory.join("process.log"), file: None },
-                LogFile { path: directory.join("error.log"), file: None },
-            ]),
+            file: Mutex::new(LogFile { path, file: None }),
         }
     }
 
@@ -474,10 +445,10 @@ impl Shared {
         }
     }
 
-    /// Writes every line in the queue, then one line for each file that lost lines meanwhile:
-    /// they were dropped after every line taken, as the queue was full.
+    /// Writes every line in the queue, then one line for the lines dropped meanwhile: they were
+    /// dropped after every line taken, as the queue was full.
     fn write_waiting(&self) {
-        let mut files = lock(&self.files);
+        let mut file = lock(&self.file);
         let (lines, dropped) = {
             let mut queue = lock(&self.queue);
             queue.bytes = 0;
@@ -485,15 +456,11 @@ impl Shared {
         };
         let count = lines.len() as u64;
         for line in lines {
-            files[line.to as usize].write(&line.text);
+            file.write(&line);
         }
-        for to in [Which::Process, Which::Error] {
-            let lost = dropped[to as usize];
-            if lost > 0 {
-                let what = if lost == 1 { "1 line was".to_string() } else { format!("{lost} lines were") };
-                let note = format!("{} - {} - WARNING - {what} dropped: the log could not keep up", timestamp(), to.name());
-                files[to as usize].write(&note);
-            }
+        if dropped > 0 {
+            let what = if dropped == 1 { "1 line was".to_string() } else { format!("{dropped} lines were") };
+            file.write(&format!("{} - {} - WARNING - {what} dropped: the log could not keep up", timestamp(), self.name));
         }
         lock(&self.queue).written += count;
         self.wrote.notify_all();
@@ -507,10 +474,59 @@ impl Shared {
     }
 }
 
-/// Both files held, as a write that stalls holds them: lines wait in the queue until this is
+/// A file's writer thread. When the thread could not start, each writer writes the queue itself,
+/// as before #1797.
+struct Writer {
+    shared: Arc<Shared>,
+    threaded: bool,
+}
+
+impl Writer {
+    /// Writes `path`, through a thread of its own when `thread` and it starts.
+    fn start(name: &'static str, path: PathBuf, thread: bool) -> Self {
+        let shared = Arc::new(Shared::new(name, path));
+        let writer = Arc::clone(&shared);
+        let threaded = thread && std::thread::Builder::new().name(format!("log_{name}")).spawn(move || writer.run()).is_ok();
+        Self { shared, threaded }
+    }
+
+    /// Hands a line over with the time now. It is dropped when the queue is full.
+    fn hand_over(&self, level: &str, text: &str) {
+        let shared = &self.shared;
+        {
+            let mut queue = lock(&shared.queue);
+            if queue.bytes >= queue.limit {
+                queue.dropped += 1;
+                return;
+            }
+            // The time under the queue's lock, so the times in a file go in the order of its lines.
+            let line = format!("{} - {} - {level} - {text}", timestamp(), shared.name);
+            queue.bytes += line.len();
+            queue.accepted += 1;
+            queue.lines.push_back(line);
+        }
+        if self.threaded {
+            shared.arrived.notify_one();
+        } else {
+            shared.write_waiting();
+        }
+    }
+}
+
+impl Drop for Writer {
+    /// The writer thread writes what is left and ends. Nothing waits for it here: the end of a
+    /// run has waited already ([`Log::flush`]), and a disk that stalls must not hold up whoever
+    /// drops the last handle.
+    fn drop(&mut self) {
+        lock(&self.shared.queue).closed = true;
+        self.shared.arrived.notify_all();
+    }
+}
+
+/// Both files held, as a write that stalls holds them: lines wait in the queues until this is
 /// dropped ([`Log::hold_files`]).
 pub struct HeldFiles<'a> {
-    _files: MutexGuard<'a, [LogFile; 2]>,
+    _files: [MutexGuard<'a, LogFile>; 2],
 }
 
 fn timestamp() -> String {
@@ -533,14 +549,18 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
-/// The two log files of one backend run.
+/// The two log files of one backend run, each written by a thread of its own: a write to one
+/// that stalls holds up no line of the other, and the lines of one never take the other's room.
 pub struct Log {
     /// `None` when the log writes nowhere.
-    shared: Option<Arc<Shared>>,
-    /// The writer thread runs. When it could not start, each writer writes the queue itself.
-    threaded: bool,
+    files: Option<Files>,
     /// The home folder's forms, written `~` ([`redact_home`]).
     homes: Vec<String>,
+}
+
+struct Files {
+    process: Writer,
+    error: Writer,
 }
 
 impl Log {
@@ -558,17 +578,18 @@ impl Log {
         Self::writing(directory, true)
     }
 
-    /// Logs in `directory`, through the writer thread when `thread` and it starts.
+    /// Logs in `directory`, through the writer threads when `thread` and they start.
     fn writing(directory: &Path, thread: bool) -> Self {
-        let shared = Arc::new(Shared::new(directory));
-        let writer = Arc::clone(&shared);
-        let threaded = thread && std::thread::Builder::new().name("core_log_writer".into()).spawn(move || writer.run()).is_ok();
-        Self { shared: Some(shared), threaded, homes: home_prefixes() }
+        let files = Files {
+            process: Writer::start("process", directory.join("process.log"), thread),
+            error: Writer::start("error", directory.join("error.log"), thread),
+        };
+        Self { files: Some(files), homes: home_prefixes() }
     }
 
     /// A log that writes nowhere.
     pub fn disabled() -> Self {
-        Self { shared: None, threaded: false, homes: Vec::new() }
+        Self { files: None, homes: Vec::new() }
     }
 
     /// Writes `home` as `~` instead of the user's home folder (tests).
@@ -578,51 +599,27 @@ impl Log {
     }
 
     /// Holds both files until the guard is dropped, as a write that stalls would: lines wait in
-    /// the queue meanwhile (tests). `None` for a log that writes nowhere.
+    /// the queues meanwhile (tests). `None` for a log that writes nowhere.
     pub fn hold_files(&self) -> Option<HeldFiles<'_>> {
-        self.shared.as_ref().map(|shared| HeldFiles { _files: lock(&shared.files) })
+        self.files.as_ref().map(|files| HeldFiles { _files: [lock(&files.process.shared.file), lock(&files.error.shared.file)] })
     }
 
     /// Waits up to `limit` until every line handed to the log before this call has been written;
     /// false when the limit passed first. A line the file refused counts as written.
     pub fn flush(&self, limit: Duration) -> bool {
-        self.shared.as_ref().is_none_or(|shared| shared.flush(limit))
-    }
-
-    fn enabled(&self) -> bool {
-        self.shared.is_some()
-    }
-
-    /// Hands a line to the writer thread with the time now. It is dropped when the queue is full.
-    fn hand_over(&self, to: Which, level: &str, text: &str) {
-        let Some(shared) = &self.shared else {
-            return;
+        let Some(files) = &self.files else {
+            return true;
         };
-        {
-            let mut queue = lock(&shared.queue);
-            if queue.bytes >= queue.limit {
-                queue.dropped[to as usize] += 1;
-                return;
-            }
-            // The time under the queue's lock, so the times in a file go in the order of its lines.
-            let line = format!("{} - {} - {level} - {text}", timestamp(), to.name());
-            queue.bytes += line.len();
-            queue.accepted += 1;
-            queue.lines.push_back(Line { to, text: line });
-        }
-        if self.threaded {
-            shared.arrived.notify_one();
-        } else {
-            shared.write_waiting();
-        }
+        let deadline = Instant::now() + limit;
+        [&files.error, &files.process].into_iter().all(|writer| writer.shared.flush(deadline.saturating_duration_since(Instant::now())))
     }
 
     /// `printLog(label, data)`: a step, or a request as it arrived. Secret-looking keys inside
     /// a request are masked as in an answer (the realtime settings' `vocabulary`, #446).
     pub fn step(&self, label: &str, data: Option<&Value>) {
-        if !self.enabled() {
+        let Some(files) = &self.files else {
             return;
-        }
+        };
         let data = data.cloned().unwrap_or(Value::Null);
         let mut logged = if is_sensitive_endpoint(label) { mask_value(&data) } else { mask_sensitive(&data) };
         if CONVERSATION_ENDPOINTS.contains(&label) {
@@ -632,13 +629,16 @@ impl Log {
         record.insert("status".into(), 348.into());
         record.insert("log".into(), Value::String(redact_home_in(&redact_urls_in(label), &self.homes)));
         record.insert("data".into(), redact_home(&redact_urls(&logged), &self.homes));
-        self.hand_over(Which::Process, "INFO", &Value::Object(record).to_string());
+        files.process.hand_over("INFO", &Value::Object(record).to_string());
     }
 
     /// `printResponse`: an answer or a notification, with the same masking.
     pub fn response(&self, status: u16, endpoint: Option<&str>, result: &Value) {
         let name = endpoint.unwrap_or("");
-        if !self.enabled() || UNLOGGED_ENDPOINTS.contains(&name) || is_quiet_poll(name, status) {
+        let Some(files) = &self.files else {
+            return;
+        };
+        if UNLOGGED_ENDPOINTS.contains(&name) || is_quiet_poll(name, status) {
             return;
         }
         let mut logged = if is_sensitive_endpoint(name) { mask_value(result) } else { mask_sensitive(result) };
@@ -649,13 +649,13 @@ impl Log {
         record.insert("status".into(), status.into());
         record.insert("endpoint".into(), endpoint.map_or(Value::Null, |e| Value::String(e.into())));
         record.insert("result".into(), redact_home(&redact_urls(&logged), &self.homes));
-        self.hand_over(Which::Process, "INFO", &Value::Object(record).to_string());
+        files.process.hand_over("INFO", &Value::Object(record).to_string());
     }
 
     /// A failure: a fixed description, never the text or the value that caused it.
     pub fn error(&self, what: &str) {
-        if self.enabled() {
-            self.hand_over(Which::Error, "ERROR", &redact_home_in(&redact_urls_in(what), &self.homes));
+        if let Some(files) = &self.files {
+            files.error.hand_over("ERROR", &redact_home_in(&redact_urls_in(what), &self.homes));
         }
     }
 
@@ -663,18 +663,6 @@ impl Log {
     /// cause holds fixed names and numbers only, never the text or the value that caused it.
     pub fn diagnostic(&self, code: impl std::fmt::Display, cause: &crate::errors::DiagnosticCause) {
         self.error(&format!("{code}: {cause}"));
-    }
-}
-
-impl Drop for Log {
-    /// The writer thread writes what is left and ends. Nothing waits for it here: the end of a
-    /// run has waited already ([`Log::flush`]), and a disk that stalls must not hold up whoever
-    /// drops the last handle.
-    fn drop(&mut self) {
-        if let Some(shared) = &self.shared {
-            lock(&shared.queue).closed = true;
-            shared.arrived.notify_all();
-        }
     }
 }
 
@@ -780,10 +768,17 @@ mod tests {
         std::fs::read_to_string(dir.join(name)).unwrap_or_default()
     }
 
+    impl Log {
+        /// The writers of `process.log` and `error.log`.
+        fn writers(&self) -> [&Writer; 2] {
+            let files = self.files.as_ref().expect("the log writes files");
+            [&files.process, &files.error]
+        }
+    }
+
     #[test]
     fn a_write_that_stalls_holds_up_no_writer() {
-        // #1797: a writer hands its line over and goes on; only the log's own thread waits for
-        // the files.
+        // #1797: a writer hands its line over and goes on; only the file's own thread waits for it.
         let dir = tempfile::tempdir().unwrap();
         let log = Arc::new(Log::new(dir.path()));
         let held = log.hold_files().expect("the log writes files");
@@ -825,13 +820,16 @@ mod tests {
     fn a_full_queue_drops_new_lines_and_the_file_says_how_many() {
         let dir = tempfile::tempdir().unwrap();
         let log = Log::new(dir.path());
-        // The first line fills the queue.
-        lock(&log.shared.as_ref().unwrap().queue).limit = 1;
+        // The first line fills a queue.
+        for writer in log.writers() {
+            lock(&writer.shared.queue).limit = 1;
+        }
         let held = log.hold_files().unwrap();
         for n in 1..=4 {
             log.error(&format!("Failure {n}"));
         }
         log.step("A step", None);
+        log.step("Another step", None);
         drop(held);
         assert!(log.flush(TIMEOUT));
         log.error("A failure once the queue had room");
@@ -841,7 +839,28 @@ mod tests {
         let note = errors.find(" - error - WARNING - 3 lines were dropped: the log could not keep up").expect("the note");
         assert!(errors.find("Failure 1") < Some(note) && Some(note) < errors.find("A failure once the queue had room"), "{errors}");
         let process = read(dir.path(), "process.log");
-        assert!(!process.contains("A step") && process.contains(" - process - WARNING - 1 line was dropped: the log could not keep up"), "{process}");
+        assert!(process.contains("A step") && !process.contains("Another step"), "{process}");
+        assert!(process.contains(" - process - WARNING - 1 line was dropped: the log could not keep up"), "{process}");
+    }
+
+    #[test]
+    fn a_file_that_stalls_holds_up_no_line_of_the_other() {
+        // The two files had a lock each before #1797; each still has its own thread and room.
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let [process, error] = log.writers();
+        lock(&process.shared.queue).limit = 1;
+        let held = lock(&process.shared.file);
+        for n in 1..=3 {
+            log.step(&format!("Step {n}"), None);
+        }
+        log.error("A failure while process.log is held");
+        assert!(error.shared.flush(TIMEOUT), "error.log is written");
+        assert!(read(dir.path(), "error.log").contains("A failure while process.log is held"));
+        assert!(!process.shared.flush(Duration::from_millis(50)), "process.log waits");
+        drop(held);
+        assert!(log.flush(TIMEOUT));
+        assert!(read(dir.path(), "process.log").contains(" - process - WARNING - 2 lines were dropped"));
     }
 
     #[test]
@@ -865,14 +884,14 @@ mod tests {
     fn a_dropped_log_still_writes_what_it_was_handed_and_its_thread_ends() {
         let dir = tempfile::tempdir().unwrap();
         let log = Log::new(dir.path());
-        let shared = Arc::clone(log.shared.as_ref().unwrap());
-        let held = lock(&shared.files);
+        let shared = Arc::clone(&log.writers()[1].shared);
+        let held = lock(&shared.file);
         log.error("Handed over before the log was dropped");
         drop(log);
         drop(held);
         assert!(shared.flush(TIMEOUT));
         assert!(read(dir.path(), "error.log").contains("Handed over before the log was dropped"));
-        // The writer thread held the only other handle.
+        // The error writer's thread held the only other handle.
         let deadline = std::time::Instant::now() + TIMEOUT;
         while Arc::strong_count(&shared) > 1 {
             assert!(std::time::Instant::now() < deadline, "the writer thread did not end");
@@ -882,7 +901,7 @@ mod tests {
 
     #[test]
     fn without_its_thread_the_log_writes_in_place() {
-        // The writer thread could not start: each writer writes the queue itself, as before #1797.
+        // The writer threads could not start: each writer writes the queue itself, as before #1797.
         let dir = tempfile::tempdir().unwrap();
         let log = Log::writing(dir.path(), false);
         log.error("Written before the call returns");
