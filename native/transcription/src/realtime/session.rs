@@ -227,6 +227,8 @@ pub fn turn_detection(silence_duration_ms: Option<u32>, threshold_percent: Optio
 struct Status {
     state: &'static str,
     error: Option<Code>,
+    /// Why the session failed, written to the diagnostic log once the session has ended (#1350).
+    cause: Option<DiagnosticCause>,
     namespace: Option<String>,
     /// Since when the capture's open has been running, until it returns.
     opening: Option<Instant>,
@@ -373,7 +375,7 @@ impl Session {
                 options,
                 endpoint,
                 platform,
-                status: Mutex::new(Status { state: "idle", error: None, namespace: None, opening: None }),
+                status: Mutex::new(Status { state: "idle", error: None, cause: None, namespace: None, opening: None }),
                 stop: AtomicBool::new(false),
                 cancel: Cancel::new(),
                 updates: Mutex::new(VecDeque::new()),
@@ -511,9 +513,16 @@ impl Session {
     }
 
     fn fail(&self, code: Code) {
+        self.fail_with(code, None);
+    }
+
+    /// Fails with `code`, keeping `cause` for the diagnostic log, which the session's thread writes
+    /// when it ends ([`Session::main`]).
+    fn fail_with(&self, code: Code, cause: Option<DiagnosticCause>) {
         {
             let mut status = self.status();
             status.error = Some(code);
+            status.cause = cause;
             status.state = "failed";
         }
         self.request_stop();
@@ -550,14 +559,10 @@ impl Session {
 
     fn main(&self) {
         let result = self.serve();
-        if let Err(Failure::Failed(code, cause)) = &result
+        if let Err(Failure::Failed(code, cause)) = result
             && !self.inner.stop.load(Ordering::SeqCst)
         {
-            // The state and the stop first: writing the cause must not hold up the failure.
-            self.fail(*code);
-            if let Some(cause) = cause {
-                log_cause(*code, cause);
-            }
+            self.fail_with(code, cause);
             crate::report_failure(Area::Realtime, code.as_str());
         }
         self.inner.stop.store(true, Ordering::SeqCst);
@@ -570,6 +575,15 @@ impl Session {
         }
         self.inner.finished.store(true, Ordering::SeqCst);
         self.inner.arrived.notify_all();
+        // Why it failed goes to the diagnostic log last, once the session has said it ended: a log
+        // that is slow to write holds up neither the failure nor a handoff of the source.
+        let failed = {
+            let status = self.status();
+            status.error.zip(status.cause)
+        };
+        if let Some((code, cause)) = failed {
+            log_cause(code, &cause);
+        }
     }
 
     fn stopped(&self) -> bool {
@@ -747,8 +761,8 @@ impl Session {
         let failing = self.clone();
         let on_error = Box::new(move |code: &str| {
             if !failing.stopped() {
-                failing.fail(Code::RealtimeCaptureFailed);
-                log_cause(Code::RealtimeCaptureFailed, &capture_cause(code));
+                // The capture's thread only keeps the cause: the session's writes it when it ends.
+                failing.fail_with(Code::RealtimeCaptureFailed, Some(capture_cause(code)));
                 crate::report_failure(Area::Realtime, Code::RealtimeCaptureFailed.as_str());
             }
         });
@@ -1300,13 +1314,15 @@ mod tests {
         session.start().unwrap();
         assert_eq!(failed(&session), Some(Code::RealtimeSessionFailed));
         assert_eq!(session.health()["error_code"], "realtime_session_failed");
-        // The cause is written after the failed state: the session's thread has ended once it is.
+        // The cause is written once the session has said it ended, so it may come a little later.
         assert!(session.close(Duration::from_secs(1)));
+        let expected = "realtime_session_failed: transcription.realtime: server_error".to_string();
+        let started = Instant::now();
+        while !lines.0.lock().unwrap().contains(&expected) && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let logged = lines.0.lock().unwrap().clone();
-        assert!(
-            logged.contains(&"realtime_session_failed: transcription.realtime: server_error".to_string()),
-            "{logged:?}"
-        );
+        assert!(logged.contains(&expected), "{logged:?}");
         assert!(!logged.iter().any(|line| line.contains("hello")), "{logged:?}");
     }
 
