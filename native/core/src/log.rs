@@ -416,6 +416,9 @@ struct Shared {
     /// writer thread could not start. The lines are taken from the queue under this lock, so they
     /// reach the file in the order they came.
     file: Mutex<LogFile>,
+    /// Called with each line before it is written (tests): a hook that blocks stalls that line.
+    #[cfg(test)]
+    before_line: Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -430,6 +433,8 @@ impl Shared {
             arrived: Condvar::new(),
             wrote: Condvar::new(),
             file: Mutex::new(LogFile { path, file: None }),
+            #[cfg(test)]
+            before_line: Mutex::new(None),
         }
     }
 
@@ -448,7 +453,9 @@ impl Shared {
     }
 
     /// Writes every line in the queue, then one line for the lines dropped meanwhile: they were
-    /// dropped after every line taken, as the queue was full.
+    /// dropped after every line taken, as the queue was full. Each line counts as written as soon
+    /// as it is, so a flush does not wait for a later line of the same batch; the last one counts
+    /// once the note is written too.
     fn write_waiting(&self) {
         let mut file = lock(&self.file);
         let (lines, dropped) = {
@@ -456,17 +463,36 @@ impl Shared {
             queue.bytes = 0;
             (std::mem::take(&mut queue.lines), std::mem::take(&mut queue.dropped))
         };
-        let count = lines.len() as u64;
-        for line in lines {
+        let note = |file: &mut LogFile| {
+            if dropped > 0 {
+                let what = if dropped == 1 { "1 line was".to_string() } else { format!("{dropped} lines were") };
+                file.write(&format!("{} - {} - WARNING - {what} dropped: the log could not keep up", timestamp(), self.name));
+            }
+        };
+        let count = lines.len();
+        for (index, line) in lines.into_iter().enumerate() {
+            self.before_line(&line);
             file.write(&line);
+            if index + 1 == count {
+                note(&mut file);
+            }
+            lock(&self.queue).written += 1;
+            self.wrote.notify_all();
         }
-        if dropped > 0 {
-            let what = if dropped == 1 { "1 line was".to_string() } else { format!("{dropped} lines were") };
-            file.write(&format!("{} - {} - WARNING - {what} dropped: the log could not keep up", timestamp(), self.name));
+        if count == 0 {
+            note(&mut file);
         }
-        lock(&self.queue).written += count;
-        self.wrote.notify_all();
     }
+
+    #[cfg(test)]
+    fn before_line(&self, line: &str) {
+        if let Some(hook) = lock(&self.before_line).as_ref() {
+            hook(line);
+        }
+    }
+
+    #[cfg(not(test))]
+    fn before_line(&self, _line: &str) {}
 
     /// How many lines the queue has taken so far.
     fn accepted(&self) -> u64 {
@@ -861,6 +887,7 @@ mod tests {
         let errors = read(dir.path(), "error.log");
         assert!(errors.contains("Failure 1") && !errors.contains("Failure 2") && !errors.contains("Failure 4"), "{errors}");
         let note = errors.find(" - error - WARNING - 3 lines were dropped: the log could not keep up").expect("the note");
+        assert_eq!(errors.matches("dropped").count(), 1, "one note: {errors}");
         assert!(errors.find("Failure 1") < Some(note) && Some(note) < errors.find("A failure once the queue had room"), "{errors}");
         let process = read(dir.path(), "process.log");
         assert!(process.contains("A step") && !process.contains("Another step"), "{process}");
@@ -920,6 +947,32 @@ mod tests {
         assert!(!log.flush(Duration::from_millis(50)), "the later line still waits");
         drop(process_held);
         assert!(log.flush(TIMEOUT));
+    }
+
+    #[test]
+    fn a_flush_does_not_wait_for_a_later_line_of_the_same_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let process = log.writers()[0];
+        let (release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        *lock(&process.shared.before_line) = Some(Box::new(move |line: &str| {
+            if line.contains("Handed over after the mark") {
+                let _ = lock(&released).recv();
+            }
+        }));
+        // Both lines wait, so the writer takes them together, and stalls on the second.
+        let held = lock(&process.shared.file);
+        log.step("Handed over before the mark", None);
+        let mark = log.mark();
+        log.step("Handed over after the mark", None);
+        drop(held);
+        assert!(log.flush_marked(mark, TIMEOUT), "the line before the mark is written");
+        let written = read(dir.path(), "process.log");
+        assert!(written.contains("before the mark") && !written.contains("after the mark"), "{written}");
+        drop(release);
+        assert!(log.flush(TIMEOUT));
+        assert!(read(dir.path(), "process.log").contains("after the mark"));
     }
 
     #[test]
