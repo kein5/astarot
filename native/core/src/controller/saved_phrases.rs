@@ -170,15 +170,29 @@ impl Core {
     }
 
     /// Keeps a recording of `slot`'s words `text` as its audio (#1746): `converted` when the voice
-    /// changer converted it.
-    pub(crate) fn keep_recorded_saved_phrase(&self, slot: &'static str, clip: &Clip, text: &str, converted: bool) -> Result<(), String> {
+    /// changer converted it. `check` says whether the recording was stopped: asked once the other
+    /// changes of the slots' audio have ended and again once the file is written, so a Stop before
+    /// the slot names the file keeps nothing and leaves the slot's audio as it was.
+    pub(crate) fn keep_recorded_saved_phrase(
+        &self,
+        slot: &'static str,
+        clip: &Clip,
+        text: &str,
+        converted: bool,
+        check: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         let _change = CHANGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        check()?;
         let folder = self.saved_phrases_folder();
         let file = format!("{slot}-{}.wav", random_hex());
         let saved = std::fs::create_dir_all(&folder).map_err(|_| ClipError::WriteFailed).and_then(|()| clip.save(&folder.join(&file)));
         if let Err(error) = saved {
             self.step(&format!("[saved phrases] the recording could not be kept ({})", error.code()));
             return Err(error.code().to_owned());
+        }
+        if let Err(stopped) = check() {
+            let _ = std::fs::remove_file(folder.join(&file));
+            return Err(stopped);
         }
         let audio = json!({ "file": file, "source": "recording", "text": text, "converted": converted, "ms": length_ms(clip) });
         self.set_saved_phrase_audio(slot, Some(audio));

@@ -58,7 +58,8 @@ export const recordingAfterState = (view: RecordingView, value: unknown): Record
     if (!state) return view;
     if (state.state === "recording") {
         // An older answer never moves the page back to a recording that has ended since.
-        if (view.run !== null && state.run < view.run) return view;
+        // A late answer of the run that has ended never shows it running again.
+        if (view.run !== null && (view.phase === "recording" ? state.run < view.run : state.run <= view.run)) return view;
         return { ...view, phase: "recording", slot: state.slot, stage: state.stage ?? "speaking", run: state.run, error: null };
     }
     // Idle: the recording shown has ended. A press still waiting is decided by its own answer.
@@ -81,6 +82,8 @@ export const SAVED_PHRASE_RECORDING_ERRORS = Object.freeze([
     "saved_phrase_recording_speech_off", "saved_phrase_recording_no_text", "saved_phrase_recording_busy",
     "saved_phrase_recording_closed", "saved_phrase_recording_conversion_running", "saved_phrase_recording_model_missing",
     "saved_phrase_recording_timeout", "saved_phrase_recording_failed", "vc_runtime_missing",
+    // The voice of the phrase's language is not there yet (its bundled server does not run).
+    "speech_server_not_ready",
     // What the page says itself: a press the core did not answer, and an engine that is gone.
     "saved_phrase_recording_unconfirmed", "backend_unavailable",
 ] as const);

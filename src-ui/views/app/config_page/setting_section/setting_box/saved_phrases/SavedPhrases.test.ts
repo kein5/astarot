@@ -249,8 +249,8 @@ test("Record reads the slot's own words, and a recording shows its stage and a S
     s.recordingState.view = { phase: "idle", slot: "saved_phrase_1", stage: null, run: 1, error: "saved_phrase_recording_conversion_running", completed: 0 };
     assert.equal(row(0).props.actions.props.text, 'config_page.saved_phrases.audio.recording_errors.saved_phrase_recording_conversion_running:{"code":"saved_phrase_recording_conversion_running","max":30}');
     assert.equal(row(1).props.actions, null, "the error is the slot's that was recorded");
-    s.recordingState.view = { phase: "idle", slot: "saved_phrase_1", stage: null, run: 1, error: "speech_server_not_ready", completed: 0 };
-    assert.equal(row(0).props.actions.props.text, 'config_page.saved_phrases.audio.recording_errors.failed:{"code":"speech_server_not_ready","max":30}');
+    s.recordingState.view = { phase: "idle", slot: "saved_phrase_1", stage: null, run: 1, error: "tts_engine_voice_unset", completed: 0 };
+    assert.equal(row(0).props.actions.props.text, 'config_page.saved_phrases.audio.recording_errors.failed:{"code":"tts_engine_voice_unset","max":30}');
     s.runtime.unmount();
 });
 

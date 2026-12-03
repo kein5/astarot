@@ -1116,3 +1116,33 @@ fn stop_cuts_a_saved_phrases_audio_short_and_it_may_play_longer_than_a_synthesis
     assert_eq!(*sink.closed.lock().unwrap(), vec![false], "what was queued is discarded");
     close(&bus);
 }
+
+#[test]
+fn a_phrase_is_made_into_speech_as_written_without_playing_it_and_its_voice_is_checked_first() {
+    // #1746: recording a saved phrase. The words as written, in their language, whatever the mode.
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let record = asked.clone();
+    let sink = Sink::default();
+    let bus = bus(VoiceSettings { mode: "translated".into(), conversion: "on".into(), ..original() }, &sink, |o| {
+        o.provider_factory = provider(move |text, _, _| {
+            record.lock().unwrap().push(text.to_owned());
+            Ok(frames([1, 0].repeat(480)))
+        });
+    });
+    assert!(bus.can_synthesize("こんにちは", Some("Japanese")).is_ok());
+    let (made, convertible) = bus.synthesize("こんにちは", Some("Japanese"), &CancelToken::new()).unwrap();
+    assert_eq!(made.map(Result::unwrap).map(AudioFrame::into_pcm).collect::<Vec<_>>().concat(), [1u8, 0].repeat(480));
+    assert!(convertible, "the settings send it through the conversion");
+    assert_eq!(*asked.lock().unwrap(), vec!["こんにちは".to_owned()]);
+    assert_eq!((sink.writes(), bus.status().accepted), (0, 0), "nothing was played or queued");
+    close(&bus);
+    // A bundled server that does not run: the voice is not there, and nothing is asked.
+    let bundled = VoiceSettings { japanese_server: "bundled".into(), ..original() };
+    let bus = VoiceEventBus::new(bundled, {
+        let mut options = BusOptions::new(router(&sink).0);
+        options.resolve_server = Some(Arc::new(|_: &str| Err(TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))));
+        options
+    });
+    assert_eq!(bus.can_synthesize("こんにちは", Some("Japanese")).unwrap_err().failure_code(), "speech_server_not_ready");
+    close(&bus);
+}

@@ -1398,6 +1398,11 @@ impl Voice {
         if status.closed || !status.tts_enabled {
             return refused(409, "saved_phrase_recording_speech_off");
         }
+        // The voice of the phrase's language must be there now (its bundled server running), so
+        // that a recording is not started only to fail.
+        if let Err(error) = self.bus.can_synthesize(&text, language.as_deref()) {
+            return refused(409, error.failure_code());
+        }
         let prepared = if self.bus.settings().conversion == "on" {
             match self.recording_worker(core) {
                 Ok(prepared) => Some(prepared),
@@ -1421,7 +1426,7 @@ impl Voice {
             token.check().map_err(|error| error.code().to_owned())?;
             stage.set("saving");
             let core = owner.upgrade().ok_or("saved_phrase_recording_closed")?;
-            core.keep_recorded_saved_phrase(slot, &clip, &text, converted)
+            core.keep_recorded_saved_phrase(slot, &clip, &text, converted, &|| token.check().map_err(|error| error.code().to_owned()))
         });
         match self.recorder.start(slot, recording::TIMEOUT, job) {
             Ok(state) => ok(state),

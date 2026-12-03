@@ -44,6 +44,9 @@ test("a recording shown runs until the core says its own run ended, and only a c
     assert.equal(shapes.recordingAfterState(view, ended(3, 3, "failed")).error, "failed", "a failure without a code");
     const stopped = shapes.recordingAfterState(view, ended(3, 3, "stopped"));
     assert.deepEqual([stopped.phase, stopped.error, stopped.completed], ["idle", null, 0]);
+    // A late answer of the run that ended does not show it running again, nor count it twice.
+    assert.equal(shapes.recordingAfterState(done, recording(3, "saved_phrase_1", "saving")), done);
+    assert.equal(shapes.recordingAfterState(done, recording(4)).phase, "recording", "the next run is shown");
     // A refusal ends only a press that waits.
     assert.equal(shapes.recordingAfterFailure(view, "saved_phrase_1", "x"), view);
     const pending: RecordingView = { ...shapes.IDLE_RECORDING, phase: "pending", slot: "saved_phrase_2" };
@@ -60,8 +63,9 @@ test("each code a recording ends with has its words in both languages, and other
     assert.deepEqual(shapes.savedPhraseRecordingWords("saved_phrase_recording_busy"),
         { key: "config_page.saved_phrases.audio.recording_errors.saved_phrase_recording_busy", code: "saved_phrase_recording_busy" });
     assert.equal(shapes.savedPhraseRecordingWords("saved_phrase_audio_too_long").key, "config_page.saved_phrases.audio.errors.saved_phrase_audio_too_long");
-    assert.deepEqual(shapes.savedPhraseRecordingWords("speech_server_not_ready"),
-        { key: "config_page.saved_phrases.audio.recording_errors.failed", code: "speech_server_not_ready" });
+    assert.equal(shapes.savedPhraseRecordingWords("speech_server_not_ready").key, "config_page.saved_phrases.audio.recording_errors.speech_server_not_ready");
+    assert.deepEqual(shapes.savedPhraseRecordingWords("tts_engine_voice_unset"),
+        { key: "config_page.saved_phrases.audio.recording_errors.failed", code: "tts_engine_voice_unset" });
     for (const language of ["en", "ja"]) {
         const locale = readLocale(language);
         for (const code of [...shapes.SAVED_PHRASE_RECORDING_ERRORS, "failed"]) {

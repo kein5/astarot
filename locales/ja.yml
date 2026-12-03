@@ -1469,6 +1469,7 @@ config_page:
                 saved_phrase_recording_failed: "録音できませんでした。もう一度試してください。"
                 saved_phrase_recording_unconfirmed: "ASTAROTから応答がありませんでした。もう一度試してください。"
                 vc_runtime_missing: "ボイスチェンジャーの実行環境が用意されていません。設定の「ボイスチェンジャー（RVC）」で用意してください。"
+                speech_server_not_ready: "この文の言語の読み上げの声が用意できていません。「テキスト読み上げ（TTS）」が起動し終わるまで待つか、設定の「テキスト読み上げ（TTS）」でその言語の声を用意してください。"
                 backend_unavailable: "ASTAROTのエンジンに接続できません。"
                 failed: "録音できませんでした（{{code}}）。もう一度試してください。"
             # 音声だけの定型文を押して何も流れなかったときの知らせ。どの定型文かと理由。

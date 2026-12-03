@@ -1471,6 +1471,7 @@ config_page:
                 saved_phrase_recording_failed: "The recording failed. Try again."
                 saved_phrase_recording_unconfirmed: "ASTAROT did not answer. Try again."
                 vc_runtime_missing: "The voice changer's runtime is not set up. Set it up under Settings → Voice changer (RVC)."
+                speech_server_not_ready: "The voice for this phrase's language is not ready. Wait until Text to speech (TTS) has started, or set up the voice for that language under Settings → Text to speech (TTS)."
                 backend_unavailable: "Cannot reach the ASTAROT engine."
                 failed: "The recording failed ({{code}}). Try again."
             # A press of a phrase with only its audio that played nothing: which phrase, and why.

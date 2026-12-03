@@ -619,11 +619,25 @@ impl VoiceEventBus {
     /// it. Whether speech is on is the caller's to check: a bundled server is found only while it
     /// runs.
     pub fn synthesize(&self, text: &str, language: Option<&str>, token: &CancelToken) -> Result<(Frames, bool), TtsError> {
-        let settings = self.settings();
-        let settings = VoiceSettings { mode: "original".into(), ..(*settings).clone() };
-        let event = SpeechMessageEvent { source_language: language.map(str::to_owned), ..SpeechMessageEvent::new("recording", Source::Chat, text) };
+        let (settings, event) = self.as_written(text, language);
         let (frames, convertible) = synthesize(&self.inner, &settings, &event, token)?;
         Ok((frames, convertible && settings.conversion == "on"))
+    }
+
+    /// Whether [`VoiceEventBus::synthesize`] could ask for the speech of `text` now: its engine is
+    /// chosen and, for a bundled server, the server of its language runs. Nothing is sent.
+    pub fn can_synthesize(&self, text: &str, language: Option<&str>) -> Result<(), TtsError> {
+        let (settings, event) = self.as_written(text, language);
+        let resolve = self.inner.resolve_server.clone();
+        let resolver = resolve.as_ref().map(|resolve| &**resolve as &dyn Fn(&str) -> Result<String, TtsError>);
+        settings.request_for(&event, resolver).map(|_| ())
+    }
+
+    /// The settings in force read as the original words, and the event of `text` in `language`.
+    fn as_written(&self, text: &str, language: Option<&str>) -> (VoiceSettings, SpeechMessageEvent) {
+        let settings = VoiceSettings { mode: "original".into(), ..(*self.settings()).clone() };
+        let event = SpeechMessageEvent { source_language: language.map(str::to_owned), ..SpeechMessageEvent::new("recording", Source::Chat, text) };
+        (settings, event)
     }
 
     pub fn status(&self) -> VoiceStatus {
