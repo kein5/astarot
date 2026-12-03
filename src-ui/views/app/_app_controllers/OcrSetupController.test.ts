@@ -317,7 +317,12 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     assert.equal(setup.ocrWaitOnItsWay(null, { jobs: {} }, []), false);
     const waiting = [{ id: "base", job: "new", observed: "10" }];
     const state = (jobs: Record<string, { job_id: string; phase: string }>, observation_id = "12") => ({ observation_id, jobs });
-    assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "failed" } }), []), "arrived", "on the PC already");
+    assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "failed" } }, "9"), []), "arrived", "on the PC already");
+    // #1820: a later job of the model took the place of the dialog's: how that went is not known, so
+    // the wait ends, even when the readiness says the model is on the PC.
+    assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "later", phase: "ready" } }), []), "abandoned");
+    assert.equal(setup.ocrWaitOutcome([...waiting, { id: "korean", job: "k", observed: "10" }],
+        state({ base: { job_id: "later", phase: "ready" }, korean: { job_id: "k", phase: "ready" } }), []), "abandoned", "one of them is enough");
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "ready" } }, "9"), ["base"]), null, "the job from before is not it");
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "new", phase: "ready" } }), ["base"]), "arrived", "its own job is ready");
     // A start without an answer, or with its answer still to come, is not taken as arrived, even
@@ -339,6 +344,14 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     const both = [{ id: "base", job: "new", observed: "10" }, { id: "korean", job: "k", observed: "11" }];
     assert.deepEqual(setup.ocrWaitFor(["base", "korean"], both, "base"), [{ id: "base", job: null, answering: true }, both[1]]);
     assert.equal(setup.ocrWaitFor(["base", "korean"], both, "korean")?.[0], both[0]);
+    // A start whose answer is still to come, or never came, stays once its model is no longer missing.
+    const pending = [{ id: "base", job: null, answering: true }, { id: "korean", job: null }];
+    assert.deepEqual(setup.ocrWaitFor(["korean"], pending, "korean"), [{ id: "korean", job: null, answering: true }, pending[0]]);
+    assert.deepEqual(setup.ocrWaitFor([], [{ id: "base", job: null, unanswered: true }], "korean"), [{ id: "base", job: null, unanswered: true }]);
+    assert.equal(setup.ocrWaitFor(["korean"], both, "korean")?.length, 1, "a settled model no longer missing goes");
+    // A model waited for once only: started again, or still missing.
+    assert.deepEqual(setup.ocrWaitFor(["base"], [pending[0]], "base"), [{ id: "base", job: null, answering: true }]);
+    assert.deepEqual(setup.ocrWaitFor(["base", "korean"], [pending[0]], "korean"), [pending[0], { id: "korean", job: null, answering: true }]);
 });
 
 // #1820: the wait follows the job the core accepted for each start the dialog made, as the recognition
@@ -436,4 +449,37 @@ test("the models on the PC turn chat reading on only once every start's answer n
     await settled();
     answered.render(); answered.render();
     assert.deepEqual(answered.events.filter(event => event[0] === "chat reading"), [["chat reading", true]]);
+});
+
+test("a start whose answer is still to come stays in the wait when another model is started", async context => {
+    const s = await fixture(context);
+    s.show();
+    let answer!: (reply: IpcReply) => void;
+    s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    // The readiness says the first model is here before its start's answer comes; the second is started.
+    s.state.readiness = { required_models: ["base", "korean"], missing_models: ["korean"] };
+    s.render();
+    await s.start("korean", accepted("korean", "2", "11"));
+    assert.deepEqual(s.waiting(), [{ id: "korean", job: "2", observed: "11" }, { id: "base", job: null, answering: true }]);
+    s.state.jobs = { korean: { job_id: "2", phase: "ready" } };
+    s.render(); s.render();
+    assert.equal(s.events.some(event => event[0] === "chat reading"), false, "the first start's answer is still to come");
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    s.render(); s.render();
+    assert.equal(s.waiting(), null);
+    assert.deepEqual(s.events.filter(event => event[0] === "warning" || event[0] === "chat reading"),
+        [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+});
+
+test("a later job of a model that took the place of the dialog's ends the wait, though the model is on the PC", async context => {
+    const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    s.show();
+    await s.start("base", accepted("base", "mine", "10"));
+    s.state.jobs = { base: { job_id: "later", phase: "ready" } };
+    s.state.observation = "12";
+    s.state.readiness = { required_models: ["base"], missing_models: [] };
+    s.render(); s.render();
+    assert.equal(s.waiting(), null);
+    assert.equal(s.events.some(event => event[0] === "chat reading" || event[0] === "success"), false);
 });

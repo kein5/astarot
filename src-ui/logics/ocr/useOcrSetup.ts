@@ -52,16 +52,18 @@ const ownPhase = (wait: OcrWait, state: WaitedState): unknown => {
 // ready (nothing needs applying: chat reading finds the verified files by their id).
 const isHere = (wait: OcrWait, state: WaitedState, missing: readonly string[]) => !missing.includes(wait.id) || ownPhase(wait, state) === "ready";
 // What the wait has come to: the answer of a start it made never came ("unanswered"; nothing is
-// turned on by itself then, even when the models are here), every model is here and every start's
-// answer has come ("arrived"), the download it started for a model still missing failed, was
-// stopped or was taken over by a later one ("abandoned"; its card says why), or none of these yet
-// (null).
+// turned on by itself then, even when the models are here), a later download or check of a model
+// took the place of the dialog's ("abandoned": how the dialog's went is not known, so nothing is
+// turned on, whatever the readiness says), every model is here and every start's answer has come
+// ("arrived"), the download it started for a model still missing failed or was stopped
+// ("abandoned"; its card says why), or none of these yet (null).
 export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, state: WaitedState,
     missing: readonly string[]): "arrived" | "unanswered" | "abandoned" | null => {
     if (!waiting) return null;
     if (waiting.some(wait => wait.unanswered)) return "unanswered";
+    if (waiting.some(wait => ownPhase(wait, state) === "gone")) return "abandoned";
     if (waiting.every(wait => !wait.answering && isHere(wait, state, missing))) return "arrived";
-    if (waiting.some(wait => missing.includes(wait.id) && ["failed", "cancelled", "gone"].includes(String(ownPhase(wait, state))))) return "abandoned";
+    if (waiting.some(wait => missing.includes(wait.id) && ["failed", "cancelled"].includes(String(ownPhase(wait, state))))) return "abandoned";
     return null;
 };
 // Whether every model missing now is on its way from the dialog: the wait has it, and its own
@@ -75,10 +77,14 @@ export const ocrWaitOnItsWay = (waiting: readonly OcrWait[] | null, state: Waite
     });
 // The wait for the models missing now, as a download is started for `id`: that model's wait begins
 // anew, waiting for this start's answer, and follows the job it names; another model already
-// waited for keeps its own.
-export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait[] | null, id: string): readonly OcrWait[] | null =>
-    missing.length === 0 ? null
-        : missing.map(model => model === id ? { id: model, job: null, answering: true } : waiting?.find(wait => wait.id === model) ?? { id: model, job: null });
+// waited for keeps its own. A start whose answer is still to come, or never came, stays in the wait
+// even once its model is no longer missing: that answer decides whether anything turns on by itself.
+export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait[] | null, id: string): readonly OcrWait[] | null => {
+    const unsettled = (waiting ?? []).filter(wait => wait.id !== id && !missing.includes(wait.id) && (wait.answering || wait.unanswered));
+    if (missing.length === 0 && unsettled.length === 0) return null;
+    return [...missing.map(model => model === id ? { id: model, job: null, answering: true }
+        : waiting?.find(wait => wait.id === model) ?? { id: model, job: null }), ...unsettled];
+};
 
 // Main-window only. Raised when the user turns chat reading on and the models for
 // its language are missing. The dialog it opens offers them, each with its review
