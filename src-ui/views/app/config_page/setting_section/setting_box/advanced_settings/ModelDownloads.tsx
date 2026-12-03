@@ -31,7 +31,7 @@ import type { ModelCatalogRow, ModelDownloadJob, Sent } from "../../../../../../
 import type { HardwareWarning, TranslationDevice } from "../../../../../../logics/voice/modelHardwareWarning";
 import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
-import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
+import { answerAsk, sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
 import type { SourceAsk } from "../../../../../../logics/transcription/listeningModel";
 import { useUsagePresets } from "@logics_configs";
 import { catalogRecommendations } from "../../../../../../logics/voice/recommendedModels";
@@ -282,21 +282,23 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // downloaded. A caller that goes on once the model is there applies it itself.
     const use = (entry: ModelCatalogRow, version: string) => {
         const savedPaths = expected?.[entry.target];
-        if (!onStart && savedPaths) follow({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, target: entry.target, apply: savedPaths });
         const started = send("/run/check_model_download", { id: entry.id, catalog_version: version });
+        if (!onStart && savedPaths) follow({ id: entry.id, job: null, target: entry.target, apply: savedPaths }, started);
         onStart?.(entry.id, started);
     };
     // A model chosen for an input is applied for it once its check is ready, with the saved file
     // of that input; a check that failed or was stopped applies nothing and says why on its card.
-    const assigned = sourceOutcome(assigning, state.jobs, inputs?.paths ?? { mic: "", speaker: "" });
+    // Only the check asked for here is applied: the wait follows the job the core accepted for it (#1820).
+    const assigned = sourceOutcome(assigning, state, inputs?.paths ?? { mic: "", speaker: "" });
     useEffect(() => {
         if (!assigned) return;
         setAssigning(null);
         if (assigned !== "ended") void send("/run/apply_model_download", assigned);
     }, [assigned === "ended" ? "ended" : assigned?.job_id]);
     const assign = (entry: ModelCatalogRow, version: string, source: CaptionSource) => {
-        setAssigning({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, source });
-        void send("/run/check_model_download", { id: entry.id, catalog_version: version });
+        const ask = { id: entry.id, job: null, source };
+        setAssigning(ask);
+        void send("/run/check_model_download", { id: entry.id, catalog_version: version }).then(reply => setAssigning(answerAsk(ask, reply)));
     };
     // Why no input can take a model now, said in the card's menu: a recognition server keeps its
     // model (the fields above wait for it too), or the page holds the paths it would replace.
@@ -547,15 +549,16 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             breakdownEnd: <p>{t("model_downloads.no_start")}</p>,
             consent, setConsent, acknowledged, acknowledge, restrictionId, language: i18n?.language, linkError, openLink, busy,
             onStart: () => {
-                const before = state.jobs[selected.id]?.job_id ?? null, savedPaths = expected?.[selected.target];
+                const savedPaths = expected?.[selected.target];
                 const started = send("/run/start_model_download", startRequest(selected, acknowledged));
                 onStart?.(selected.id, started);
                 if (askedReview.current) askedReview.current = "started";
-                // Applied once ready, and the VAD follows with the same consent (#1266).
+                // Applied once ready, and the VAD follows with the same consent (#1266): only the
+                // job the core accepted for this start (#1820).
                 const apply = appliesOnceReady(selected) ? savedPaths : undefined;
-                if (apply || companion) follow({ id: selected.id, before, target: selected.target, ...(apply && { apply }),
+                if (apply || companion) follow({ id: selected.id, job: null, target: selected.target, ...(apply && { apply }),
                     ...(companion && { companion: { id: companion.id, version: selected.catalog_version,
-                        onPc: status(companion) === "downloaded", ...(expected?.vad && { expected: expected.vad }) } }) });
+                        onPc: status(companion) === "downloaded", ...(expected?.vad && { expected: expected.vad }) } }) }, started);
                 close();
             } })}
         {error && <p role="alert">{resolveErrorText(t, error, "user_model")}</p>}
