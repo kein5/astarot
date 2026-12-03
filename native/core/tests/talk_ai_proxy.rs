@@ -617,6 +617,20 @@ fn noise_the_listening_recognition_wrote_words_for_does_not_reach_the_proxy() {
     run.stop();
 }
 
+/// #1822: a short reply, such as 「はい」 or 「ええ」, has about 0.3 s of voice. That was less than
+/// the 350 ms the proxy first wanted, so such a final never reached it. A final with 0.3 s of
+/// voice reaches the proxy, and one that says the user's name is answered.
+#[test]
+fn a_short_reply_reaches_the_proxy() {
+    // An utterance after 15 blocks of sound (0.3 s): speech of 0.3 s and nothing after it.
+    let run = ListeningRun::start("みお？", 15);
+    run.capture.hear(Source::Speaker, &[speech(300)]);
+    eventually("the engine is asked", || run.asked());
+    eventually("the reply is in the transcript", || run.transcript()["entries"][0]["role"] == "heard");
+    assert_eq!(run.transcript()["entries"][0]["text"], "みお？");
+    run.stop();
+}
+
 /// The headphones, then the cable, as the system's output on Windows.
 fn outputs(default: &str) -> astarot_audio_routing::snapshot::RawLists {
     windows(
