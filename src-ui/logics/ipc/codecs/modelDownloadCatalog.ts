@@ -15,6 +15,7 @@ const row = object({
     artifacts: listOf(object({ filename: string, size: number })),
     profile: optional(nullable(object({
         summary: string, languages: listOf(string), recommended_for: listOf(string), stronger: optional(listOf(string)),
+        talk_ai: optional(listOf(string)),
         memory_bytes: nullable(number), memory_measured_on: nullable(string), tier: nullable(string), cpu: string, gpu: string,
     }))),
     speech: optional(nullable(object({

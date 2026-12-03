@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { RECOMMENDED_ENGINE, RECOMMENDED_SERVER, RECOMMENDED_TRANSLATION, catalogRecommendations, listeningRecommendation,
-    recognitionRecommendation, speechRecommendation, translationCatalogRecommendation } from "./recommendedModels.ts";
+    recognitionRecommendation, speechRecommendation, talkAiRecognitionRecommendation, translationCatalogRecommendation } from "./recommendedModels.ts";
+import type { SetupCatalog } from "../setup/firstRunSetup.ts";
+import { CORE_ANSWERS } from "../test/coreAnswers.ts";
 import { recommendedRecognizer, setupSources } from "../setup/firstRunSetup.ts";
 import { recommendedSpeech } from "../setup/setupChoices.ts";
 import { DEFAULT_TRANSLATION_WEIGHT } from "../setup/translationSetup.ts";
@@ -50,6 +52,27 @@ test("Listening's own model is the one that tells the language, only while Mic i
         "a use that shows neither input leaves both to the setup");
 });
 
+// Decided on 2026-12-04 (PR #1800): the talk AI's proxy conversation, which hears through Listening's
+// recognition, has a recognizer of its own recommended for the screen's language (the catalog's
+// `talk_ai`, on the file the name fetches first). It is not one the setup or the inputs choose.
+test("the proxy conversation's recognition model is the catalog's for the screen's language, and changes no other recommendation", () => {
+    const dialogue = asr("dialogue", [], false, { profile: { summary: "dialogue", languages: ["ja"], recommended_for: [], talk_ai: ["ja"],
+        memory_bytes: null, memory_measured_on: null, tier: null, cpu: "", gpu: "" } });
+    const other = asr("dialogue-f16", [], false, { speech: { name: "dialogue", label: "dialogue", type: "f16", default: false, languages: ["ja"], detects: false } });
+    const withTalk = { ...catalog, models: [...catalog.models, other, dialogue] };
+    assert.deepEqual(talkAiRecognitionRecommendation(withTalk, "ja-JP"), { id: "dialogue", reason: { kind: "talk_ai" } });
+    assert.equal(talkAiRecognitionRecommendation(withTalk, "en"), null, "none for the language: nothing marked");
+    assert.equal(talkAiRecognitionRecommendation(catalog, "ja"), null, "an older core's answer has no talk_ai");
+    assert.equal(talkAiRecognitionRecommendation(null, "ja"), null);
+    // The setup's and the inputs' recommendations stay as they were.
+    assert.deepEqual(catalogRecommendations(withTalk, "ja", null), catalogRecommendations(catalog, "ja", null));
+    assert.deepEqual(recognitionRecommendation(withTalk, "ja", null), recognitionRecommendation(catalog, "ja", null));
+    // The core's own catalog: Parakeet TDT-CTC 0.6B ja dialogue for Japanese, the file its name fetches first.
+    const core = CORE_ANSWERS["/get/data/model_download_catalog"] as SetupCatalog;
+    assert.deepEqual(talkAiRecognitionRecommendation(core, "ja"), { id: "parakeet-tdt-ctc-06b-ja-dialogue-q8", reason: { kind: "talk_ai" } });
+    assert.equal(talkAiRecognitionRecommendation(core, "en"), null);
+});
+
 test("the text-to-speech model is the setup's for the screen's language, and the translation model is the built-in default", () => {
     assert.deepEqual(speechRecommendation(catalog, "ja"), { id: "irodori", reason: { kind: "language", language: "ja", screen: true } });
     assert.deepEqual(speechRecommendation(catalog, "de"), { id: "qwen-tts", reason: { kind: "language", language: "de", screen: true } });
@@ -80,6 +103,9 @@ test("a model recommended in place of speech.cpp's says it was measured more acc
     const pc = { hardware: { phase: "ready" as const, measured_at_ms: 1, devices: [
         { name: "Vulkan0", description: "GPU", kind: "gpu" as const, memory_total: 12 * GiB, memory_free: 12 * GiB }] }, deviceMode: "auto" };
     assert.deepEqual(recognitionRecommendation(core, "ja", null), { id: "parakeet-tdt-ctc-06b-ja-q8", reason: { kind: "accuracy", model: "ReazonSpeech v2", gpu: false } });
+    // Its dialogue fine-tune (decided on 2026-12-04, PR #1800) takes more memory on its card: with room on the GPU.
+    assert.deepEqual(recognitionRecommendation(core, "ja", null, pc),
+        { id: "parakeet-tdt-ctc-06b-ja-dialogue-q8", reason: { kind: "accuracy", model: "ReazonSpeech v2", gpu: true } });
     assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"], pc), { id: "qwen3-asr-17b-q8", reason: { kind: "accuracy", model: "Qwen3-ASR 0.6B", gpu: true } });
     // Without room for it, speech.cpp's own, for telling the language.
     assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"]), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
@@ -87,7 +113,8 @@ test("a model recommended in place of speech.cpp's says it was measured more acc
     assert.deepEqual(listeningRecommendation(core, "ja", null), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
     // The catalog's marks are the same models.
     const marked = catalogRecommendations(core, "ja", null, pc);
-    assert.equal(marked.get("parakeet-tdt-ctc-06b-ja-q8")?.reason.kind, "accuracy");
+    assert.deepEqual(marked.get("parakeet-tdt-ctc-06b-ja-dialogue-q8")?.reason, { kind: "accuracy", model: "ReazonSpeech v2", gpu: true });
+    assert.equal(marked.has("parakeet-tdt-ctc-06b-ja-q8"), false);
     assert.equal(marked.get("qwen3-asr-17b-q8")?.reason.kind, "accuracy");
     assert.equal(marked.has("reazonspeech-v2-q8"), false);
 });

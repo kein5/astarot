@@ -40,12 +40,12 @@ test("each reason has its words, with the language named in the screen's languag
     const reasons = async (language: string) => {
         const { module, runtime } = await mark(context, language);
         const all: RecommendationReason[] = [{ kind: "language", language: "ja", screen: true }, { kind: "language", language: "en", screen: false },
-            { kind: "detects", count: 29 }, { kind: "built_in" }, { kind: "setup" }];
+            { kind: "detects", count: 29 }, { kind: "built_in" }, { kind: "setup" }, { kind: "talk_ai" }];
         return all.map(reason =>
             findIn(runtime.render(module.RecommendedBadge, { reason }), node => node.type === "hint").props.text.split("\n")[0]);
     };
     assert.deepEqual(await reasons("en"), [`recommended.reason.language_screen {"language":"Japanese"}`, `recommended.reason.language {"language":"English"}`,
-        `recommended.reason.detects {"count":29}`, "recommended.reason.built_in", "recommended.reason.setup"]);
+        `recommended.reason.detects {"count":29}`, "recommended.reason.built_in", "recommended.reason.setup", "recommended.reason.talk_ai"]);
     assert.equal((await reasons("ja"))[0], `recommended.reason.language_screen {"language":"日本語"}`);
 });
 

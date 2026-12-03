@@ -2661,6 +2661,7 @@ model_downloads:
     notice_qwen_asr: "Speech recognition in 30 languages that detects the spoken language itself. Apache-2.0, by the Qwen team, converted by sakasegawa. 1.7B makes fewer mistakes than 0.6B (CER 9.49% against 11.89% on Common Voice Japanese in speech.cpp's measurement) but needs more space and memory. Review the model card before use."
     notice_reazonspeech: "Japanese-only speech recognition that writes punctuation. Apache-2.0, by Reazon Research, trained on the ReazonSpeech v2.0 corpus and converted by sakasegawa. Review the model card before use."
     notice_parakeet_ja: "Japanese-only speech recognition that writes punctuation. CC BY 4.0, by NVIDIA, converted by sakasegawa. If you share the model itself, credit NVIDIA and link the license. Review the model card before use."
+    notice_parakeet_ja_dialogue: "Japanese-only speech recognition that writes punctuation, tuned for conversation: it rarely writes anything for noise alone, and also writes backchannels and short replies. CC BY 4.0, made by DeNA from NVIDIA's Parakeet TDT-CTC 0.6B ja and converted by sakasegawa. If you share the model itself, credit DeNA and NVIDIA and link the license. Review the model card before use."
     notice_parakeet_v3: "Speech recognition in 25 European languages that detects the spoken language itself. It does not recognize Japanese. CC BY 4.0, by NVIDIA, converted by sakasegawa. If you share the model itself, credit NVIDIA and link the license. Review the model card before use."
     notice_nemotron_asr: "A large multilingual recognizer (30B parameters, 4B active). Even its smallest file is about 19 GB (17.7 GiB), and the whole file must fit in GPU and system memory together. Next to VRChat it needs a PC with a lot of spare memory. OpenMDW-1.1, by NVIDIA, converted by sakasegawa. Review the model card and the license before use."
     notice_silero: "Voice activity detection that finds where someone speaks, in any language, for speech.cpp 0.8.0 or later. MIT, by the Silero Team, converted by sakasegawa."
@@ -2674,6 +2675,7 @@ model_downloads:
         qwen3_asr_17b: "The larger Qwen3-ASR. The same 30 languages with fewer mistakes, for more space and memory."
         reazonspeech: "Japanese only. Writes Japanese speech with punctuation, long recordings included."
         parakeet_ja: "Japanese only. A light model that writes Japanese speech with punctuation."
+        parakeet_ja_dialogue: "Japanese only. Parakeet ja tuned for conversation: it rarely writes anything for noise alone and makes fewer mistakes, at the same speed."
         parakeet_v3: "For 25 European languages, such as English and German, and tells which one is spoken. It does not recognize Japanese."
         haas: "Japanese only. Writes Japanese speech with punctuation, and can be given words to recognize, such as VRChat terms."
         nemotron_asr: "A large model for 40 languages. It uses more than 18 GiB of memory, so it is for PCs with a large GPU."
@@ -2788,6 +2790,8 @@ recommended:
         # #517: measured more accurate than the model speech.cpp suggests, on its model card.
         accuracy: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here."
         accuracy_gpu: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here, and your GPU has room for it."
+        # The recognizer recommended for the talk AI's proxy conversation (decided on 2026-12-04, PR #1800).
+        talk_ai: "In tests with public and synthetic recordings, it wrote no sentence for noise that sounds like voices, and caught backchannels about as well as the original Parakeet ja."
         built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
         setup: "What First-run setup prepares: it runs on your PC and needs no API key."
     # After every reason.
@@ -3932,6 +3936,11 @@ talk_ai:
             talk_proxy_virtual_mic_required: "Set the output of text to speech to the virtual microphone."
             talk_proxy_listening_required: "Turn on listening to the people around you (speech recognition of the game audio)."
             talk_proxy_feedback: "The listening device is the virtual cable the answers play into. Choose another listening device."
+        # The recognition model recommended for the proxy, which hears through Listening (decided on 2026-12-04, PR #1800).
+        listening_model:
+            label: "Listening's model"
+            desc: "The proxy hears the people around you through the listening recognition, so what it hears depends on this model."
+            action: "Change Listening's model"
         names:
             label: "Call names"
             desc: "The names people call you by in VRChat, separated by commas: your display name, nicknames and how they are read. Up to five. The proxy answers only after one of them is said."

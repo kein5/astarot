@@ -40,6 +40,11 @@ export type CatalogProfile = {
     // model cards, the most accurate first (#517, `stronger` in native/ops/data/speechcpp_asr.json),
     // on the file the name fetches first. Missing from an older core's answer.
     stronger?: readonly string[];
+    // The languages for which this recognizer is recommended for the talk AI's proxy conversation,
+    // which hears the people around the user through Listening's recognition (`talk_ai` in
+    // native/ops/data/speechcpp_asr.json, decided on 2026-12-04 in PR #1800), on the file the name
+    // fetches first. Missing from an older core's answer.
+    talk_ai?: readonly string[];
     memory_bytes: number | null;
     memory_measured_on: string | null;
     tier: "light" | "medium" | "heavy" | null;

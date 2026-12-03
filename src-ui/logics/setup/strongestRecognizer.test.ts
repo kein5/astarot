@@ -18,11 +18,18 @@ const pcWith = (devices: HardwareDevice[], deviceMode = "auto"): RecognizerFit =
 const MIC_ONLY = { mic: true, speaker: false };
 const id = (entry: { id: string } | null) => entry?.id ?? null;
 
-test("for Japanese, the model measured more accurate and no heavier is recommended on any PC", () => {
-    // ReazonSpeech v2 is speech.cpp's for Japanese; Parakeet TDT-CTC 0.6B ja made fewer mistakes on
-    // its card's test set and takes no more memory, so no GPU is needed for it.
-    for (const pc of [{}, pcWith([cpu]), pcWith([cpu, gpu(4 * GiB)]), pcWith([cpu, gpu(24 * GiB)], "cpu")]) {
+test("for Japanese, the most accurate model is recommended where the engine's GPU has room for it, and the one no heavier elsewhere", () => {
+    // ReazonSpeech v2 is speech.cpp's for Japanese. Parakeet TDT-CTC 0.6B ja made fewer mistakes on
+    // its card's test set and takes no more memory, so no GPU is needed for it, on any PC.
+    for (const pc of [{}, pcWith([cpu]), pcWith([cpu, gpu(4 * GiB)]), pcWith([cpu, gpu(16 * GiB, "igpu")]), pcWith([cpu, gpu(24 * GiB)], "cpu")]) {
         assert.equal(id(recommendedRecognizer(catalog, "ja", undefined, pc)), "parakeet-tdt-ctc-06b-ja-q8");
+    }
+    // Its dialogue fine-tune made fewer mistakes still (decided on 2026-12-04, PR #1800), but its
+    // card measured 0.76 GiB, more than ReazonSpeech v2's 0.79 GB: it is recommended where the
+    // engine's GPU has room for it, with the 25% allowance and VRChat's 4 GiB, about 4.95 GiB.
+    assert.equal(id(recommendedRecognizer(catalog, "ja", undefined, pcWith([cpu, gpu(4.9 * GiB)]))), "parakeet-tdt-ctc-06b-ja-q8");
+    for (const total of [Math.ceil(0.76 * GiB * 1.25 + 4 * GiB), 6 * GiB, 24 * GiB]) {
+        assert.equal(id(recommendedRecognizer(catalog, "ja", undefined, pcWith([cpu, gpu(total)]))), "parakeet-tdt-ctc-06b-ja-dialogue-q8", `${total}`);
     }
 });
 
@@ -67,7 +74,7 @@ test("the setup's plan takes the strongest model the PC runs, and Listening's be
     const plan = setupPlan({ catalog, language: "ja", engine: null, server: "bundled", paths: { model: "", vad_model: "", listening_model: "" },
         pc: pcWith([cpu, gpu(12 * GiB)]) });
     assert.deepEqual(plan?.flatMap(step => step.kind === "model" ? [[step.target, step.entry.id]] : [step.kind]),
-        [["asr", "parakeet-tdt-ctc-06b-ja-q8"], ["listening", "qwen3-asr-17b-q8"], ["vad", "silero-vad-v62"], "engine"]);
+        [["asr", "parakeet-tdt-ctc-06b-ja-dialogue-q8"], ["listening", "qwen3-asr-17b-q8"], ["vad", "silero-vad-v62"], "engine"]);
     // A model chosen in the setup is kept as it is.
     const chosen = catalog?.models?.find(entry => entry.id === "reazonspeech-v2-q8") ?? null;
     const kept = setupPlan({ catalog, language: "ja", engine: null, server: "bundled", paths: { model: "", vad_model: "", listening_model: "" },

@@ -629,6 +629,16 @@ Seven recognition models that the bundled speech.cpp 0.11.0 supports were added 
 
 On 2026-11-16, these were checked against the model cards at the pinned revisions and the cards of the original models. None of them has a Hugging Face access restriction (gated), and none needs a login or agreement to terms of use. None has a non-commercial restriction. No model was left out for license reasons. Nemotron 3.5 Transcribe is about 19 GB even in its smallest file. The note on the consent screen shows its size and memory needs, and it is not selected by default.
 
+## Parakeet TDT-CTC 0.6B ja dialogue (2026-12-04)
+
+By the decision of 2026-12-04 (PR #1800, decisions 4 and 5), `parakeet-tdt_ctc-0.6b-ja-dialogue`, which speech.cpp 0.11.4 added to its catalog, was added to the downloadable recognition models (5 entries, one per quantization type). Like the models above, it is not in the release packages, and it is downloaded from the pinned revision on Hugging Face after the user checks the consent screen. Its row is in [licenses/speechcpp-models/NOTICE.md](../../licenses/speechcpp-models/NOTICE.md).
+
+| Model | License | What was checked |
+|---|---|---|
+| Parakeet TDT-CTC 0.6B ja dialogue | CC BY 4.0 | The GGUF version (`sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF` at `e61a8410`), DeNA's model it was converted from (`dena-ai/parakeet-tdt_ctc-0.6b-ja-dialogue` at `839ce250`) and NVIDIA's original (`nvidia/parakeet-tdt_ctc-0.6b-ja`) agree. Sharing the model requires credit to DeNA and NVIDIA and a link to the license. The note on the consent screen says so |
+
+On 2026-12-04, the model cards at the pinned revisions and the Hugging Face API were checked: both repositories are not gated and carry `license:cc-by-4.0`, and neither needs a login or agreement to terms of use. There is no non-commercial restriction. DeNA's card lists the training data (Common Voice v27 under CC0 1.0; FLEURS, DEMAND and MUSAN under CC BY 4.0; speech made with Irodori-TTS v4.1 Small, MIT) and asks that the model not be used in ways that break the law or the rights of others. The app neither offers nor downloads the training data. The Q8_0 file that the name fetches is 661,012,608 bytes with SHA-256 `d0239343…`, as speech.cpp 0.11.4's catalog and the model card say. `haas-ja-v1.0-dialogue` and the two Nemotron 3.5 ASR Streaming models in the same catalog were not added. The decision chose by accuracy, not by license, and they were not reviewed here.
+
 ## Python no longer bundled (0.5.0, 2026-11-16)
 
 From 0.5.0, the backend is the Rust core running inside the app (`vrct-vox`) ([core integration](core-integration.md)), and the release packages contain no Python. The PyInstaller steps (`spec/*.spec`) were dropped as well. `tools/app_resources.py` builds `_internal` in the release packages, and it contains only the following.
@@ -1468,6 +1478,16 @@ Hugging Faceのファイルの大きさとSHA-256はAPIが示すLFSの値を2026
 | Nemotron 3.5 Transcribe 30B-A4B | OpenMDW-1.1 | 話者分離モデルと同じ契約（上の節）。リポジトリの`LICENSE`がNVIDIAの著作権表示を含む |
 
 2026-11-16に、固定revisionのモデルカードと元のモデルのカードで確かめた。どれもHugging Faceのアクセス制限（gated）がなく、ログインや利用規約への同意は要らない。非商用の制限もない。ライセンスを理由に外したモデルはない。Nemotron 3.5 Transcribeはいちばん小さいファイルでも約19 GBある。同意画面の注意書きで容量とメモリーの大きさを示し、既定では選ばない。
+
+## Parakeet TDT-CTC 0.6B ja dialogue（2026-12-04）
+
+2026-12-04の決定（PR #1800の判断4と5）で、speech.cpp 0.11.4がカタログに足した`parakeet-tdt_ctc-0.6b-ja-dialogue`を、取得できる認識モデルに加えた（量子化の種類ごとに5件）。上のモデルと同じく配布物には含めず、利用者が同意画面で確認してから、Hugging Faceの固定revisionから取得する。行は[licenses/speechcpp-models/NOTICE.md](../../licenses/speechcpp-models/NOTICE.md)にある。
+
+| モデル | ライセンス | 確認したこと |
+|---|---|---|
+| Parakeet TDT-CTC 0.6B ja dialogue | CC BY 4.0 | GGUF版（`sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF`の`e61a8410`）、変換元のDeNAのモデル（`dena-ai/parakeet-tdt_ctc-0.6b-ja-dialogue`の`839ce250`）、NVIDIAの元のモデル（`nvidia/parakeet-tdt_ctc-0.6b-ja`）が一致。モデルを共有するときは、DeNAとNVIDIAのクレジットとライセンスへのリンクが要る。同意画面の注意書きで伝える |
+
+2026-12-04に、固定revisionのモデルカードとHugging FaceのAPIで確かめた。2つのリポジトリはどちらもアクセス制限（gated）がなく、`license:cc-by-4.0`が付いていて、ログインや利用規約への同意は要らない。非商用の制限もない。DeNAのカードは学習のデータ（CC0 1.0のCommon Voice v27、CC BY 4.0のFLEURS、DEMAND、MUSAN、MITのIrodori-TTS v4.1 Smallで作った音声）を挙げ、法令や他人の権利を侵す使い方をしないよう求めている。アプリは学習のデータを提供も取得もしない。名前が取得するQ8_0のファイルは661,012,608バイト、SHA-256は`d0239343…`で、speech.cpp 0.11.4のカタログとモデルカードの値と同じである。同じカタログにある`haas-ja-v1.0-dialogue`と、Nemotron 3.5 ASR Streamingの2つは加えなかった。決定は精度で選んだもので、ライセンスで外したものではなく、ここでは審査していない。
 
 ## Pythonの同梱の終了（0.5.0、2026-11-16）
 

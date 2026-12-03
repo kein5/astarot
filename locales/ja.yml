@@ -2656,6 +2656,7 @@ model_downloads:
     notice_qwen_asr: "30言語を認識し、話している言語も自動で判定する音声認識モデルです。Qwenチーム提供、sakasegawa変換、Apache-2.0です。1.7Bは0.6Bより誤りが少ない一方で容量とメモリを多く使います（speech.cppによるCommon Voice日本語での測定ではCER 9.49%と11.89%）。利用前にモデルカードを確認してください。"
     notice_reazonspeech: "句読点付きで書き起こす日本語専用の音声認識モデルです。Reazon Research提供（ReazonSpeech v2.0コーパスで学習）、sakasegawa変換、Apache-2.0です。利用前にモデルカードを確認してください。"
     notice_parakeet_ja: "句読点付きで書き起こす日本語専用の音声認識モデルです。NVIDIA提供、sakasegawa変換、CC BY 4.0です。モデル自体を人に渡すときは、NVIDIAのクレジットとライセンスへのリンクを付けてください。利用前にモデルカードを確認してください。"
+    notice_parakeet_ja_dialogue: "句読点付きで書き起こす日本語専用の音声認識モデルを、会話向けに調整したものです。雑音だけの音にはほとんど何も書かず、相づちや短い返事も書き起こします。DeNAがNVIDIAのParakeet TDT-CTC 0.6B jaから作り、sakasegawaが変換しました。CC BY 4.0です。モデル自体を人に渡すときは、DeNAとNVIDIAのクレジットとライセンスへのリンクを付けてください。利用前にモデルカードを確認してください。"
     notice_parakeet_v3: "ヨーロッパの25言語を認識し、話している言語も自動で判定する音声認識モデルです。日本語は認識しません。NVIDIA提供、sakasegawa変換、CC BY 4.0です。モデル自体を人に渡すときは、NVIDIAのクレジットとライセンスへのリンクを付けてください。利用前にモデルカードを確認してください。"
     notice_nemotron_asr: "多言語の大きな音声認識モデルです（300億パラメーターのうち40億が動く）。いちばん小さいファイルでも約19 GB（17.7 GiB）あり、ファイル全体がGPUとPCのメモリに収まる必要があります。VRChatと一緒に使うには、メモリに大きな余裕があるPCが要ります。NVIDIA提供、sakasegawa変換、OpenMDW-1.1です。利用前にモデルカードとライセンスを確認してください。"
     notice_silero: "speech.cpp 0.8.0以降用の、言語を問わず発話区間を検出するVADモデルです。Silero Team提供、sakasegawa変換、MITです。"
@@ -2669,6 +2670,7 @@ model_downloads:
         qwen3_asr_17b: "Qwen3-ASRの大きいモデルです。同じ30言語で誤りが少ない分、容量とメモリを多く使います。"
         reazonspeech: "日本語専用です。長い音声も含めて、句読点付きで書き起こします。"
         parakeet_ja: "日本語専用です。句読点付きで書き起こす軽いモデルです。"
+        parakeet_ja_dialogue: "日本語専用です。Parakeet jaを会話向けに調整したもので、雑音だけの音にはほとんど何も書かず、誤りも少なめです。速さは同じです。"
         parakeet_v3: "英語やドイツ語などヨーロッパの25言語用で、話している言語も判定します。日本語には対応しません。"
         haas: "日本語専用です。句読点付きで書き起こし、VRChatの用語など覚えさせたい言葉を指定できます。"
         nemotron_asr: "40言語に対応する大きなモデルです。メモリを18 GiB以上使うので、大容量のGPUを積んだPC向けです。"
@@ -2779,6 +2781,8 @@ recommended:
         # #517: measured more accurate than the model speech.cpp suggests, on its model card.
         accuracy: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なかったモデルです。"
         accuracy_gpu: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なく、お使いのGPUのメモリに収まるモデルです。"
+        # The recognizer recommended for the talk AI's proxy conversation (decided on 2026-12-04, PR #1800).
+        talk_ai: "公開の音声と合成の音声での試験で、人の声に似た雑音には文を書かず、相づちは元のParakeet jaと同じくらい聞き取ったモデルです。"
         built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
         setup: "初期設定が用意する組み合わせです。お使いのPCで動き、APIキーは要りません。"
     advice: "目安です。どれだけ快適に動くかは、お使いのPCによります。"
@@ -3921,6 +3925,11 @@ talk_ai:
             talk_proxy_virtual_mic_required: "読み上げの出力先を仮想マイクにしてください。"
             talk_proxy_listening_required: "周りの人の聞き取り（ゲーム音声の音声認識）をオンにしてください。"
             talk_proxy_feedback: "聞き取りのデバイスが、答えを流す仮想ケーブルです。別の聞き取りのデバイスを選んでください。"
+        # The recognition model recommended for the proxy, which hears through Listening (decided on 2026-12-04, PR #1800).
+        listening_model:
+            label: "聞き取りのモデル"
+            desc: "代理会話は、聞き取りの音声認識で周りの人の声を聞きます。何が聞こえるかは、このモデルで変わります。"
+            action: "聞き取りのモデルを変更"
         names:
             label: "呼び名"
             desc: "VRChatで呼ばれる名前を、読点かカンマで区切って入れます。表示名、あだ名、その読みなど、5つまでです。どれかが言われたときだけ答えます。"
