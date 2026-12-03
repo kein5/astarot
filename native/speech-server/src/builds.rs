@@ -14,7 +14,7 @@
 //! - `auto` with both builds: the Vulkan build when `speech devices --json` of the Vulkan build
 //!   runs and lists a GPU to compute on ([`preferred_gpu`]); otherwise the CPU build on the CPU.
 //!   When the listing does not run at all (no `libvulkan.so.1`, a broken driver), the start
-//!   carries [`codes::CPU_FALLBACK`] so that the fallback is shown, not silent.
+//!   carries [`Code::SpeechServerCpuFallback`] so that the fallback is shown, not silent.
 //! - `auto` with one build: that build, as before ([`resolve_device`]).
 
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use serde_json::Value;
 
 use crate::bundle::{checked_bundle, Build};
 use crate::devices::{list_gpus_checked, preferred_gpu, resolve_device, Environment, Gpu};
-use crate::{codes, Code};
+use crate::Code;
 
 /// The checked executables of the bundles that passed their check, at most one of each build.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -70,7 +70,7 @@ pub struct Choice {
     /// What is passed to `--device`.
     pub device: String,
     /// Set when the server runs other than asked for a reason the user should see
-    /// ([`codes::CPU_FALLBACK`]).
+    /// ([`Code::SpeechServerCpuFallback`]).
     pub notice: Option<Code>,
 }
 
@@ -83,7 +83,7 @@ pub fn choose(
 ) -> Result<Choice, Code> {
     let choice = |binary: &PathBuf, build, device: String, notice| Choice { binary: binary.clone(), build, device, notice };
     match (&builds.vulkan, &builds.cpu) {
-        (None, None) => Err(codes::BUNDLE),
+        (None, None) => Err(Code::SpeechBundleMissingOrInvalid),
         // One build: as before the CPU build was shipped beside the Vulkan one.
         (Some(binary), None) | (None, Some(binary)) => {
             let build = if builds.vulkan.is_some() { Build::Vulkan } else { Build::Cpu };
@@ -98,7 +98,7 @@ pub fn choose(
             "cpu" => choice(cpu, Build::Cpu, "cpu".into(), None),
             "gpu" => choice(vulkan, Build::Vulkan, resolve_device("gpu", rows(vulkan).as_deref()), None),
             "auto" => match rows(vulkan) {
-                None => choice(cpu, Build::Cpu, "cpu".into(), Some(codes::CPU_FALLBACK)),
+                None => choice(cpu, Build::Cpu, "cpu".into(), Some(Code::SpeechServerCpuFallback)),
                 Some(rows) => match preferred_gpu(&rows) {
                     Some(gpu) => choice(vulkan, Build::Vulkan, gpu, None),
                     // No GPU to compute on: the CPU build needs nothing of Vulkan.
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(picked(&b, "auto", Some(software)), (Build::Cpu, "cpu".into(), None, 1));
         assert_eq!(picked(&b, "auto", Some(vec![])), (Build::Cpu, "cpu".into(), None, 1));
         // A Vulkan build that does not start: the CPU build, with the notice.
-        assert_eq!(picked(&b, "auto", None), (Build::Cpu, "cpu".into(), Some(codes::CPU_FALLBACK), 1));
+        assert_eq!(picked(&b, "auto", None), (Build::Cpu, "cpu".into(), Some(Code::SpeechServerCpuFallback), 1));
         // An explicit GPU choice is not moved to the CPU: it fails with its own notice.
         assert_eq!(picked(&b, "gpu", None), (Build::Vulkan, "gpu".into(), None, 1));
     }
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(picked(&one, "auto", Some(vec![])), (Build::Cpu, "auto".into(), None, 1));
         assert_eq!(picked(&one, "gpu", Some(vec![])), (Build::Cpu, "gpu".into(), None, 1));
         assert_eq!(picked(&one, "cpu", None), (Build::Cpu, "cpu".into(), None, 0));
-        assert_eq!(choose(&Builds::default(), "auto", |_| None).err(), Some(codes::BUNDLE));
+        assert_eq!(choose(&Builds::default(), "auto", |_| None).err(), Some(Code::SpeechBundleMissingOrInvalid));
     }
 
     #[test]

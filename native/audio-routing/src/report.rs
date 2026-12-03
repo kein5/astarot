@@ -3,7 +3,9 @@
 //! The Python backend writes `printLog` lines, `errorLogging` tracebacks and
 //! `report_error_code` telemetry. Here the host application supplies a [`Reporter`];
 //! the crate only ever passes it fixed messages and error codes, never device
-//! payloads, text or audio.
+//! payloads, text or audio. Why a failure happened goes through the process-wide sink of
+//! `astarot-error-codes` ([`astarot_error_codes::report_cause`], #1796), as it does from every
+//! crate below the core, unless the host's reporter sends it elsewhere ([`Reporter::diagnostic`]).
 
 use crate::error::Error;
 use astarot_error_codes::DiagnosticCause;
@@ -24,9 +26,11 @@ pub trait Reporter: Send + Sync {
     fn report_failure(&self, feature: &str, code: &str) {
         let _ = (feature, code);
     }
-    /// A failure shown by `code`, and why it happened (#1350): fixed names and numbers only.
+    /// A failure shown by `code`, and why it happened (#1350): fixed names and numbers only. It
+    /// goes through the process-wide sink of `astarot-error-codes` (#1796) unless the host's
+    /// reporter sends it elsewhere.
     fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
-        self.error(&format!("{code}: {cause}"));
+        astarot_error_codes::report_cause(code, cause);
     }
 }
 
@@ -45,7 +49,8 @@ fn slot() -> &'static RwLock<Arc<dyn Reporter>> {
     SLOT.get_or_init(|| RwLock::new(Arc::new(StderrReporter)))
 }
 
-/// Replace the process-wide reporter.
+/// Replace the process-wide reporter: the one a part made without a reporter of its own reports
+/// through (the Windows source bridge of the voice changer).
 pub fn set_reporter(reporter: Arc<dyn Reporter>) {
     *slot().write().unwrap_or_else(|e| e.into_inner()) = reporter;
 }
@@ -55,11 +60,12 @@ pub fn reporter() -> Arc<dyn Reporter> {
     slot().read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Tells the reporter that `error` is shown as `shown`, a code of the caller's own, and why: the
-/// error's own code under `origin`, with the number its cause holds. Without this the error's
-/// code was lost when a caller showed its own (#1350).
+/// Tells the diagnostic log that `error` is shown as `shown`, a code of the caller's own, and
+/// why: the error's own code under `origin`, with the number its cause holds. Without this the
+/// error's code was lost when a caller showed its own (#1350). It is written through the
+/// process-wide sink of `astarot-error-codes` (#1796).
 pub fn shown_as(origin: &'static str, shown: &str, error: &Error) {
-    reporter().diagnostic(shown, &cause_of(origin, error));
+    astarot_error_codes::report_cause(shown, &cause_of(origin, error));
 }
 
 /// The cause [`shown_as`] logs: `origin: <the error's code>`, and the number of the error's own

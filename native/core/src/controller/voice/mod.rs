@@ -37,7 +37,7 @@ use astarot_audio_routing::monitor::{MonitorOptions, MonitorSpec, MonitorTee};
 use astarot_audio_routing::mute_state::MuteState;
 use astarot_audio_routing::router::{Output, PlaybackToken};
 use astarot_audio_routing::voice_route::{MuteBus, RouteOptions, VoiceRoute};
-use astarot_speech_server::Profile;
+use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
 use astarot_tts::in_app_voicevox::InAppVoicevox;
@@ -60,15 +60,21 @@ const RENAME_NOTICE_KEY: Setting<bool> = keys::MANAGED_ROUTE_RENAME_NOTICE_PENDI
 /// A started server enforces its own start timeout; this only bounds the toggle's wait.
 const TTS_SERVER_WAIT: Duration = Duration::from_secs(astarot_speech_server::server::START_TIMEOUT.as_secs() + 5);
 /// Server failures with their own next step; the rest share a generic code.
-const TTS_START_FAILURES: [&str; 6] = [
-    "speech_server_out_of_memory",
+const TTS_START_FAILURES: [SpeechCode; 6] = [
+    SpeechCode::SpeechServerOutOfMemory,
     // #517: a model file speech.cpp could not read; the end of the server marks its download.
-    "speech_server_model_unreadable",
-    "speech_server_start_timeout",
-    "speech_server_low_latency_requires_gpu_irodori",
-    "speech_server_vulkan_missing",
-    "speech_server_device_failed",
+    SpeechCode::SpeechServerModelUnreadable,
+    SpeechCode::SpeechServerStartTimeout,
+    SpeechCode::SpeechServerLowLatencyRequiresGpuIrodori,
+    SpeechCode::SpeechServerVulkanMissing,
+    SpeechCode::SpeechServerDeviceFailed,
 ];
+
+/// The code a failed server start is told by: the server's own when it has its own next step
+/// ([`TTS_START_FAILURES`]), else the generic one.
+fn tts_start_failure(code: Option<SpeechCode>) -> &'static str {
+    code.filter(|code| TTS_START_FAILURES.contains(code)).map_or("speech_server_start_failed", SpeechCode::as_str)
+}
 const ENGINE_URL_FIELDS: [&str; 4] = ["voicevox", "coeiroink", "aivis", "sharevox"];
 const ENGINE_VOICE_LIMIT: usize = 500;
 const ROLES: [&str; 2] = ["japanese", "multilingual"];
@@ -106,8 +112,7 @@ impl AuditionServer {
             let row = hub.profile_state(profile(self.role));
             match row.health.state {
                 astarot_speech_server::State::Failed => {
-                    let code = row.health.error_code.unwrap_or("speech_server_start_failed");
-                    return Err((if TTS_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" }).into());
+                    return Err(tts_start_failure(row.health.error_code).into());
                 }
                 astarot_speech_server::State::Ready => {
                     return hub.binding(profile(self.role)).map_err(|_| "voice_audition_server_not_ready".into());
@@ -841,7 +846,7 @@ impl Voice {
                 astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
                 _ => {}
             }
-            let options = core.speech_servers().start_options(core, profile(role)).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" })?;
+            let options = core.speech_servers().start_options(core, profile(role)).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" })?;
             let mut owner = self.owner.lock().unwrap();
             // OFF takes this lock too: it either cancels first or sees ownership.
             if attempt.load(Ordering::SeqCst) {
@@ -857,7 +862,7 @@ impl Voice {
                 astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
                 _ => {}
             }
-            hub.start(profile(role), options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+            hub.start(profile(role), options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
             // A start succeeds only from this generation and takes the next one.
             started.insert(role, current.generation + 1);
             owner.owned.insert(role, current.generation + 1);
@@ -870,8 +875,7 @@ impl Voice {
                 let rows: Vec<(&str, astarot_speech_server::servers::ProfileState)> = roles.iter().map(|role| (*role, state.iter().find(|(p, _)| *p == profile(role)).map(|(_, s)| s.clone()).expect("every profile"))).collect();
                 // Report a failure before the TTS epoch change that it causes.
                 if let Some((_, failed)) = rows.iter().find(|(_, row)| row.health.state == astarot_speech_server::State::Failed) {
-                    let code = failed.health.error_code.unwrap_or("speech_server_start_failed");
-                    return Err(if TTS_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" });
+                    return Err(tts_start_failure(failed.health.error_code));
                 }
                 if rows.iter().any(|(role, row)| matches!(row.health.state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Stopping) || started.get(role).is_some_and(|run| *run != row.generation)) {
                     // Stopped from Settings meanwhile.
@@ -933,14 +937,14 @@ impl Voice {
             return Ok(None);
         }
         let role = server.name();
-        let options = core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" })?;
+        let options = core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" })?;
         let hub = core.speech_servers().hub();
         let mut owner = self.owner.lock().unwrap();
         let current = hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
         if !matches!(current.health.state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed) {
             return Ok(None);
         }
-        hub.start(server, options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+        hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
         owner.held.insert(role, current.generation + 1);
         Ok(Some(current.generation + 1))
     }
@@ -1498,7 +1502,7 @@ impl Voice {
         let hub = core.speech_servers().hub();
         let row = || hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
         let startable = |state: astarot_speech_server::State| matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed);
-        let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" });
+        let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" });
         let mut options = if startable(row().health.state) { Some(start_options()?) } else { None };
         // The switch's ON and the launch start servers under this lock too: read the server again.
         let mut owner = self.owner.lock().unwrap();
@@ -1515,7 +1519,7 @@ impl Voice {
                     Some(options) => options,
                     None => start_options()?,
                 };
-                hub.start(server, options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+                hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
                 // A start succeeds only from this generation and takes the next one.
                 (current.generation + 1, false, true)
             }

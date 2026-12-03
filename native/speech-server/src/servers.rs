@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::server::{Health, Hooks, Launch, SpeechServer, State};
 use crate::settings::{Profile, StartOptions};
-use crate::{codes, Code};
+use crate::Code;
 
 /// A profile's state, with the generation a start has to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,14 +79,14 @@ impl SpeechServers {
         let health = shared.slots[profile.index()].owner.as_ref().map(|(_, owner)| owner.health());
         match health {
             Some(Health { state: State::Ready, base_url: Some(url), .. }) if !shared.closed => Ok(url),
-            _ => Err(codes::NOT_READY),
+            _ => Err(Code::SpeechServerNotReady),
         }
     }
 
-    /// The file that run `run` of `profile` could not read ([`codes::MODEL_UNREADABLE`]), from the
-    /// start options its owner gave that run (#517), for the owner to lead to the file's download
-    /// again. None when the profile's last run is another one (a newer start's options are not the
-    /// failed run's), or when that run did not fail so.
+    /// The file that run `run` of `profile` could not read ([`Code::SpeechServerModelUnreadable`]),
+    /// from the start options its owner gave that run (#517), for the owner to lead to the file's
+    /// download again. None when the profile's last run is another one (a newer start's options
+    /// are not the failed run's), or when that run did not fail so.
     pub fn unreadable_file(&self, profile: Profile, run: u64) -> Option<String> {
         let shared = self.inner.shared.lock().unwrap();
         let slot = &shared.slots[profile.index()];
@@ -105,14 +105,14 @@ impl SpeechServers {
     pub fn start(&self, profile: Profile, options: StartOptions, expected_generation: u64) -> Result<(), Code> {
         let mut shared = self.inner.shared.lock().unwrap();
         if shared.closed {
-            return Err(codes::CLOSED);
+            return Err(Code::SpeechServerClosed);
         }
         if expected_generation != shared.slots[profile.index()].generation {
-            return Err(codes::STALE_START);
+            return Err(Code::SpeechServerStaleStart);
         }
         if let Some((_, old)) = &shared.slots[profile.index()].owner {
             if matches!(old.health().state, State::Ready | State::Preparing) || !old.close(Duration::ZERO) {
-                return Err(codes::BUSY);
+                return Err(Code::SpeechServerBusy);
             }
         }
         let run = shared.slots[profile.index()].generation + 1;

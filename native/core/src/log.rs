@@ -482,6 +482,14 @@ impl Log {
     }
 }
 
+/// The sink the crates below the core write their causes through (#1796): the same line as
+/// [`Log::diagnostic`].
+impl astarot_error_codes::CauseSink for Log {
+    fn diagnostic(&self, code: &str, cause: &crate::errors::DiagnosticCause) {
+        Log::diagnostic(self, code, cause);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -144,10 +144,10 @@ fn capture_cause(code: &str) -> DiagnosticCause {
     )
 }
 
-/// Writes why a session failed to the diagnostic log (#1350): through the process-wide reporter
-/// of the audio route, which the core points at its log, as the voice changer does.
+/// Writes why a session failed to the diagnostic log (#1350): through the process-wide sink of
+/// `astarot-error-codes`, which the core points at its log, as the voice changer does (#1796).
 fn log_cause(code: Code, cause: &DiagnosticCause) {
-    astarot_audio_routing::report::reporter().diagnostic(code.as_str(), cause);
+    astarot_error_codes::report_cause(code.as_str(), cause);
 }
 
 /// What a session asks of the server (`SessionOptions`), and what the server listed for it.
@@ -1318,13 +1318,13 @@ mod tests {
         }
     }
 
-    /// The diagnostic lines of the process-wide reporter the session writes its causes through.
+    /// The diagnostic lines of the process-wide sink the session writes its causes through.
     #[derive(Default)]
     struct Lines(Mutex<Vec<String>>);
 
-    impl astarot_audio_routing::report::Reporter for Lines {
-        fn log(&self, message: &str) {
-            self.0.lock().unwrap().push(message.to_string());
+    impl astarot_error_codes::CauseSink for Lines {
+        fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
+            self.0.lock().unwrap().push(format!("{code}: {cause}"));
         }
     }
 
@@ -1333,7 +1333,7 @@ mod tests {
         // #1350: the state and the reports get `realtime_session_failed`; the diagnostic log gets
         // why, as fixed names. The server's own words never reach it.
         let lines = Arc::new(Lines::default());
-        astarot_audio_routing::report::set_reporter(lines.clone());
+        astarot_error_codes::set_cause_sink(lines.clone());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         std::thread::spawn(move || {
