@@ -2,7 +2,7 @@
 //!
 //! Generated audio is discarded here: no router, user text, microphone or queue. This
 //! trades idle power for latency; it is never enabled by default. Why a standby failed goes to the
-//! diagnostic log once its state says so (`crate::cause`).
+//! diagnostic log as its thread's last step (`crate::cause`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -29,7 +29,10 @@ struct Shared {
     token: Option<Arc<Cancel>>,
     thread: Option<JoinHandle<()>>,
     started: bool,
+    /// The requests are over: nothing of the standby touches the server any more.
     finished: bool,
+    /// After `finished`: the cause of a failure is written too, and the thread is about to return.
+    written: bool,
 }
 
 struct Inner {
@@ -51,7 +54,7 @@ impl LowLatencyStandby {
 
     pub fn with_interval(port: u16, interval: Duration) -> LowLatencyStandby {
         let health = Health { state: "warming", completed: 0, error_code: None };
-        let shared = Shared { health, token: None, thread: None, started: false, finished: false };
+        let shared = Shared { health, token: None, thread: None, started: false, finished: false, written: false };
         LowLatencyStandby {
             inner: Arc::new(Inner {
                 port,
@@ -79,6 +82,7 @@ impl LowLatencyStandby {
             Ok(thread) => shared.thread = Some(thread),
             Err(error) => {
                 shared.finished = true;
+                shared.written = true;
                 shared.health = Health { state: "failed", completed: 0, error_code: Some(Code::SpeechServerLowLatencyFailed) };
                 drop(shared);
                 Failure::io(Code::SpeechServerLowLatencyFailed, STANDBY, "thread_spawn_failed", &error).report();
@@ -87,7 +91,9 @@ impl LowLatencyStandby {
         Ok(())
     }
 
-    /// Stop the requests. False when the thread did not end within `timeout`.
+    /// Stop the requests. False when they did not end within `timeout`. The cause a failed standby
+    /// writes after them does not change the answer: the thread is joined once it is written within
+    /// the time left, and is left to end by itself otherwise.
     pub fn close(&self, timeout: Duration) -> bool {
         self.inner.stop.store(true, Ordering::SeqCst);
         let mut shared = self.inner.shared.lock().unwrap();
@@ -103,9 +109,16 @@ impl LowLatencyStandby {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { return false };
             shared = self.inner.changed.wait_timeout(shared, remaining).unwrap().0;
         }
+        while !shared.written {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
+            shared = self.inner.changed.wait_timeout(shared, remaining).unwrap().0;
+        }
+        let written = shared.written;
         if let Some(thread) = shared.thread.take() {
             drop(shared);
-            let _ = thread.join();
+            if written {
+                let _ = thread.join();
+            }
         }
         true
     }
@@ -167,14 +180,16 @@ impl Inner {
             shared.health.state = "failed";
             shared.health.error_code = Some(Code::SpeechServerLowLatencyFailed);
         }
-        // Written once the state says so and before `finished`: a `close` waits for a slow write
-        // only within its time limit, and its join waits for nothing but the thread's return.
+        shared.finished = true;
+        self.changed.notify_all();
+        // The thread's last step. A slow write changes no answer: a `close` joins this thread
+        // only once it has written, within its time limit.
         if let Some(cause) = failed {
             drop(shared);
             Failure { code: Code::SpeechServerLowLatencyFailed, cause }.report();
             shared = self.shared.lock().unwrap();
         }
-        shared.finished = true;
+        shared.written = true;
         self.changed.notify_all();
     }
 }

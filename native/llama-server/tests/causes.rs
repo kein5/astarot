@@ -45,9 +45,13 @@ fn lines() -> &'static Lines {
 }
 
 /// This test's turn at the sink, with no line written yet.
+/// Which turn it is, so that a test's [`let_go_in`] lets go of its own writes only.
+static TURNS: AtomicU32 = AtomicU32::new(0);
+
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    TURNS.fetch_add(1, Ordering::SeqCst);
     lines().hold(false);
     lines().0.lock().unwrap().clear();
     turn
@@ -62,6 +66,28 @@ fn written() -> Vec<String> {
         assert!(!line.contains("key"), "{line}");
     }
     written
+}
+
+/// Lets the sink's writes go in `after`: a net for a close that would wait for a held write without
+/// a limit, so that such a close ends and its test fails rather than hangs. Started once the
+/// failure is seen, so that a slow start cannot let the write go before the close.
+fn let_go_in(after: Duration) {
+    let turn = TURNS.load(Ordering::SeqCst);
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        if TURNS.load(Ordering::SeqCst) == turn {
+            lines().hold(false);
+        }
+    });
+}
+
+/// Waits for the sink to hold `count` lines, then takes them.
+fn written_soon(count: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lines().0.lock().unwrap().len() < count && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    written()
 }
 
 struct Folder(PathBuf);
@@ -167,22 +193,34 @@ fn a_server_that_does_not_get_ready_is_logged_with_why() {
 }
 
 #[test]
-fn a_write_that_stalls_holds_a_close_up_only_within_its_time_limit() {
+fn a_write_that_stalls_neither_holds_a_close_up_nor_changes_its_answer() {
     let _turn = turn();
     let folder = Folder::new();
     lines().hold(true);
-    // Let the write go later, so that a close that waited for it without a limit would end too.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(2));
-        lines().hold(false);
-    });
     let server = LlamaServer::new(folder.options("crash"), None);
     server.start().unwrap();
-    // The end was told before the write: the owner's wait, and a close that gives up in its time.
+    // The owner hears of the end before the write.
     assert_eq!(server.wait_ready(WAIT), Err(Code::LlamaServerExited));
+    let_go_in(Duration::from_secs(3));
+    // The run ended and its child is gone: the close says so in its time, the write held or not.
     let began = Instant::now();
-    assert!(!server.close(Duration::from_millis(200)));
+    assert!(server.close(Duration::from_millis(200)));
     assert!(began.elapsed() < Duration::from_secs(1), "the close took {:?}", began.elapsed());
+    // The thread writes once it is let go.
+    lines().hold(false);
+    assert_eq!(written_soon(1), ["llama_server_exited: llama_server.launch: exited (exit status 1)"]);
+}
+
+#[test]
+fn a_close_waits_for_a_slow_write_within_its_time_limit() {
+    let _turn = turn();
+    let folder = Folder::new();
+    lines().hold(true);
+    let server = LlamaServer::new(folder.options("crash"), None);
+    server.start().unwrap();
+    assert_eq!(server.wait_ready(WAIT), Err(Code::LlamaServerExited));
+    let_go_in(Duration::from_millis(300));
+    // The write ends within the close's time: the close waits for it, so the log has the line.
     assert!(server.close(WAIT));
     assert_eq!(written(), ["llama_server_exited: llama_server.launch: exited (exit status 1)"]);
 }

@@ -48,9 +48,13 @@ fn lines() -> &'static Lines {
 }
 
 /// This test's turn at the sink, with no line written yet.
+/// Which turn it is, so that a test's [`let_go_in`] lets go of its own writes only.
+static TURNS: AtomicU32 = AtomicU32::new(0);
+
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    TURNS.fetch_add(1, Ordering::SeqCst);
     lines().hold(false);
     lines().0.lock().unwrap().clear();
     turn
@@ -64,6 +68,28 @@ fn written() -> Vec<String> {
         assert!(line.chars().all(|c| c.is_ascii_alphanumeric() || " _.-:()".contains(c)), "{line}");
     }
     written
+}
+
+/// Lets the sink's writes go in `after`: a net for a close that would wait for a held write without
+/// a limit, so that such a close ends and its test fails rather than hangs. Started once the
+/// failure is seen, so that a slow start cannot let the write go before the close.
+fn let_go_in(after: Duration) {
+    let turn = TURNS.load(Ordering::SeqCst);
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        if TURNS.load(Ordering::SeqCst) == turn {
+            lines().hold(false);
+        }
+    });
+}
+
+/// Waits for the sink to hold `count` lines, then takes them.
+fn written_soon(count: usize) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lines().0.lock().unwrap().len() < count && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    written()
 }
 
 struct Folder(PathBuf);
@@ -221,23 +247,50 @@ fn an_end_hook_that_panics_is_logged_after_the_failure() {
 }
 
 #[test]
-fn a_write_that_stalls_holds_a_close_up_only_within_its_time_limit() {
+fn a_write_that_stalls_neither_holds_a_close_up_nor_changes_its_answer() {
     let _turn = turn();
     let folder = Folder::new();
     lines().hold(true);
-    // Let the write go later, so that a close that waited for it without a limit would end too.
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(2));
-        lines().hold(false);
-    });
     let server = server(folder.options("crash", false), launch(FAKE, SECOND), Hooks::default());
     wait_for(|| server.health().state == State::Failed);
-    // The end was told before the write: the state, and a close that gives up in its time.
+    let_go_in(Duration::from_secs(3));
+    // The run ended and its child is gone: the close says so in its time, the write held or not.
     let began = Instant::now();
-    assert!(!server.close(Duration::from_millis(200)));
+    assert!(server.close(Duration::from_millis(200)));
     assert!(began.elapsed() < Duration::from_secs(1), "the close took {:?}", began.elapsed());
+    // The thread writes once it is let go.
+    lines().hold(false);
+    assert_eq!(written_soon(1), ["speech_server_exited: speech_server.launch: exited (exit status 1)"]);
+}
+
+#[test]
+fn a_close_waits_for_a_slow_write_within_its_time_limit() {
+    let _turn = turn();
+    let folder = Folder::new();
+    lines().hold(true);
+    let server = server(folder.options("crash", false), launch(FAKE, SECOND), Hooks::default());
+    wait_for(|| server.health().state == State::Failed);
+    let_go_in(Duration::from_millis(300));
+    // The write ends within the close's time: the close waits for it, so the log has the line.
     assert!(server.close(SECOND));
     assert_eq!(written(), ["speech_server_exited: speech_server.launch: exited (exit status 1)"]);
+}
+
+#[test]
+fn a_standby_whose_write_stalls_still_ends_with_its_server() {
+    let _turn = turn();
+    let folder = Folder::new();
+    lines().hold(true);
+    let server = server(folder.options("irodori_standby_hold", true), launch(FAKE, SECOND), Hooks::default());
+    wait_for(|| server.health().low_latency.is_some_and(|standby| standby.state == "failed"));
+    let_go_in(Duration::from_secs(5));
+    // The standby's requests are over, so its end is confirmed though its write is held.
+    let began = Instant::now();
+    assert!(server.close(SECOND));
+    assert!(began.elapsed() < Duration::from_secs(3), "the close took {:?}", began.elapsed());
+    assert_eq!((server.health().state, server.health().error_code), (State::Stopped, None));
+    lines().hold(false);
+    assert_eq!(written_soon(1), ["speech_server_low_latency_failed: speech_server.standby: request_failed (io TimedOut)"]);
 }
 
 #[test]

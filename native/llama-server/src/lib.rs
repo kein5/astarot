@@ -163,9 +163,11 @@ pub struct Health {
 struct Shared {
     health: Health,
     started: bool,
-    /// The run has ended and said all it says: its end, its hook and its causes. A `close` waits
-    /// for this, within its time limit, before it joins the run's thread.
+    /// The run has ended and told it: its state, its child, its hook. A `close` waits for this,
+    /// within its time limit.
     finished: bool,
+    /// After `finished`: the run has also written its causes, and its thread is about to return.
+    written: bool,
     thread: Option<(ThreadId, JoinHandle<()>)>,
     child: Option<Arc<OwnedChild>>,
     cleanup_ok: bool,
@@ -192,7 +194,7 @@ impl LlamaServer {
                 options,
                 on_end,
                 stop: AtomicBool::new(false),
-                shared: Mutex::new(Shared { health, started: false, finished: false, thread: None, child: None, cleanup_ok: true }),
+                shared: Mutex::new(Shared { health, started: false, finished: false, written: false, thread: None, child: None, cleanup_ok: true }),
                 changed: Condvar::new(),
             }),
         }
@@ -219,6 +221,7 @@ impl LlamaServer {
             Err(error) => {
                 shared.health = Health { state: State::Failed, base_url: None, error_code: Some(Code::LlamaServerLaunchFailed) };
                 shared.finished = true;
+                shared.written = true;
                 self.inner.changed.notify_all();
                 drop(shared);
                 Failure::io(Code::LlamaServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error).report();
@@ -253,21 +256,27 @@ impl LlamaServer {
         self.inner.changed.notify_all();
     }
 
-    /// Stops and waits. True when the run ended within `timeout`, its hook and the causes it writes
-    /// included, and the server's child is known to be gone.
+    /// Stops and waits. True when the run ended within `timeout`, its hook included, and the
+    /// server's child is known to be gone. The causes the run writes after its end do not change
+    /// the answer: its thread is joined once they are written within the time left, and is left
+    /// to end by itself otherwise.
     pub fn close(&self, timeout: Duration) -> bool {
         self.stop();
+        let deadline = Instant::now() + timeout;
         let thread = {
             let shared = self.inner.shared.lock().unwrap();
             match &shared.thread {
                 Some((id, _)) if *id == std::thread::current().id() => return false,
                 _ => {}
             }
-            let (mut shared, _) = self.inner.changed.wait_timeout_while(shared, timeout, |shared| shared.started && !shared.finished).unwrap();
+            let (shared, _) = self.inner.changed.wait_timeout_while(shared, timeout, |shared| shared.started && !shared.finished).unwrap();
             if shared.started && !shared.finished {
                 return false;
             }
-            shared.thread.take()
+            let left = deadline.saturating_duration_since(Instant::now());
+            let (mut shared, _) = self.inner.changed.wait_timeout_while(shared, left, |shared| shared.thread.is_some() && !shared.written).unwrap();
+            let written = shared.written;
+            shared.thread.take().filter(|_| written)
         };
         if let Some((_, thread)) = thread {
             let _ = thread.join();
@@ -501,13 +510,15 @@ impl Inner {
         if let Some(hook) = &self.on_end {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(failure)));
         }
-        // After the end was told (the state, the hook) and before `finished`: a `close` then
-        // waits for a slow write only within its time limit, and its join waits for nothing but
-        // the thread's return (`docs/spec/error-convention.md`, "Causes").
+        self.shared.lock().unwrap().finished = true;
+        self.changed.notify_all();
+        // The thread's last step, once the end was told to all (the state, the hook, a `close`).
+        // A slow write changes no answer: a `close` joins this thread only once it has written,
+        // within its time limit (`docs/spec/error-convention.md`, "Causes").
         for failure in causes {
             failure.report();
         }
-        self.shared.lock().unwrap().finished = true;
+        self.shared.lock().unwrap().written = true;
         self.changed.notify_all();
     }
 }

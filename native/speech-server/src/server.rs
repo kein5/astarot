@@ -189,7 +189,10 @@ struct Inner {
     hooks: Hooks,
     stop: AtomicBool,
     shared: Mutex<Shared>,
+    /// The run has ended and told it: its state, its child, its hooks.
     done: Arc<Done>,
+    /// After `done`: the run has also written its causes, and its thread is about to return.
+    written: Arc<Done>,
 }
 
 /// A server that is started at most once. A restart is a new `SpeechServer`.
@@ -219,6 +222,7 @@ impl SpeechServer {
                 stop: AtomicBool::new(false),
                 shared: Mutex::new(shared),
                 done: Done::new(),
+                written: Done::new(),
             }),
         }
     }
@@ -282,6 +286,7 @@ impl SpeechServer {
                 self.inner.done.finish();
                 drop(shared);
                 Failure::io(Code::SpeechServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error).report();
+                self.inner.written.finish();
             }
         }
         Ok(())
@@ -303,10 +308,13 @@ impl SpeechServer {
         }
     }
 
-    /// Stop and wait. True when the run ended within `timeout`, its hooks and the causes it writes
-    /// included, and the server's child is known to be gone.
+    /// Stop and wait. True when the run ended within `timeout`, its hooks included, and the
+    /// server's child is known to be gone. The causes the run writes after its end do not change
+    /// the answer: its thread is joined once they are written within the time left, and is left
+    /// to end by itself otherwise.
     pub fn close(&self, timeout: Duration) -> bool {
         self.stop();
+        let deadline = Instant::now() + timeout;
         let (started, own_thread) = {
             let shared = self.inner.shared.lock().unwrap();
             let own = shared.thread.as_ref().is_some_and(|(id, _)| *id == std::thread::current().id());
@@ -315,7 +323,8 @@ impl SpeechServer {
         let finished = !started || (!own_thread && self.inner.done.wait(timeout));
         if finished {
             let thread = self.inner.shared.lock().unwrap().thread.take();
-            if let Some((_, thread)) = thread {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let Some((_, thread)) = thread.filter(|_| self.inner.written.wait(left)) {
                 let _ = thread.join();
             }
         }
@@ -742,13 +751,14 @@ impl Inner {
                 causes.push(Failure::new(Code::SpeechServerNotificationFailed, HOOKS, "on_end_panicked"));
             }
         }
-        // After the end was told (the state, the hooks) and before `done`: a `close` then waits
-        // for a slow write only within its time limit, and the join after `done` waits for nothing
-        // but the thread's return (`docs/spec/error-convention.md`, "Causes").
+        self.done.finish();
+        // The thread's last step, once the end was told to all (the state, the hooks, a `close`).
+        // A slow write changes no answer: a `close` joins this thread only once it has written,
+        // within its time limit (`docs/spec/error-convention.md`, "Causes").
         for failure in causes {
             failure.report();
         }
-        self.done.finish();
+        self.written.finish();
     }
 }
 
