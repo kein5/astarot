@@ -1573,6 +1573,13 @@ test("a consent given before the probe changed the plan does not start the new p
     s.startButton()?.props.onClick();
     s.render();
     assert.deepEqual<unknown>(w.sent, [], "nothing starts on the old consent");
+    // The plan consented to before comes back: its consent does not.
+    w.hardware = gpu(4 * 1024 ** 3);
+    assert.deepEqual(models(), ["reazonspeech-v2-q8", "silero-vad-v62"]);
+    assert.equal(s.consentPart().props.consent, false);
+    assert.equal(s.canBegin(), false);
+    w.hardware = gpu(12 * 1024 ** 3);
+    assert.deepEqual(models(), ["qwen3-asr-06b-q8", "silero-vad-v62"]);
     s.consent();
     s.begin();
     s.render();

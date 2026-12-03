@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
@@ -156,7 +156,9 @@ export const FirstRunSetupController = () => {
     const recognitionSkipped = recognitionValue === SKIP;
     // The consent is for the models the dialog showed when it was given, in the catalog version then:
     // when the plan changes after it, it asks again (#517: the PC's probe can make a larger model fit).
-    const [consentFor, setConsentFor] = useState<string | null>(null);
+    // Each change of the plan is counted, so a plan that comes back after a change asks again too.
+    const [consentFor, setConsentFor] = useState<{ key: string; plan: number } | null>(null);
+    const plans = useRef({ key: "", count: 0 });
     // The runs of the preparation, one after another (useSetupRuns.ts).
     const runs = useSetupRuns();
     const { run, setRun, translationRun, setTranslationRun, speechRun, setSpeechRun } = runs;
@@ -261,8 +263,9 @@ export const FirstRunSetupController = () => {
     ];
     // What the consent is given for: the catalog's version and the models it downloads, in order.
     const consentKey = [downloads.catalog?.catalog_version ?? "", ...startModels.map(entry => entry.id)].join("\n");
-    const consent = consentFor === consentKey;
-    const setConsent = (checked: boolean) => setConsentFor(checked ? consentKey : null);
+    if (plans.current.key !== consentKey) plans.current = { key: consentKey, count: plans.current.count + 1 };
+    const consent = consentFor?.key === consentKey && consentFor.plan === plans.current.count;
+    const setConsent = (checked: boolean) => setConsentFor(checked ? { key: consentKey, plan: plans.current.count } : null);
     const startRestrictions: StartRestriction[] = [
         ...(translationWork && translationOffered ? restrictionsToAcknowledge("translation", translationOffered) : []),
         ...(speechWork && speechOffered ? restrictionsToAcknowledge("speech", speechOffered) : []),
