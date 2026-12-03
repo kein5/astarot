@@ -14,7 +14,7 @@ use astarot_ops::downloads::staging::RootLease;
 use astarot_ops::downloads::transport::Transport;
 use astarot_test_fakes::archive::zip;
 use astarot_test_fakes::transport::Served;
-use astarot_voice_conversion::runtime::{self, Asset, Library, Runtime, RuntimeSetup, SetupOptions, Target, ONNX_CUDA, ONNX_DIRECTML};
+use astarot_voice_conversion::runtime::{self, Asset, Library, Runtime, RuntimeSetup, SetupOptions, SetupRequest, Target, ONNX_CUDA, ONNX_DIRECTML};
 use astarot_voice_conversion::Code;
 use common::{eventually, TIMEOUT};
 use serde_json::{json, Value};
@@ -69,8 +69,8 @@ fn options(root: &Path, served: &Served, runtime: &Runtime) -> SetupOptions {
     }
 }
 
-fn request(runtime: &Runtime) -> Value {
-    json!({ "id": runtime.id, "consent": true, "version": runtime::version_of(runtime) })
+fn request(runtime: &Runtime) -> SetupRequest {
+    SetupRequest::consented(runtime)
 }
 
 /// The job of `id` once it has ended.
@@ -136,16 +136,18 @@ fn nothing_is_fetched_without_consent_to_the_runtime_offered() {
     let runtime = small(&served, "rvc", "cpu");
     let setup = RuntimeSetup::new(options(dir.path(), &served, &runtime));
     let version = runtime::version_of(&runtime);
+    // The request's shape is the core's to read (`protocol::input`): here, its consent comes first,
+    // then the runtime and the version the catalog lists.
+    let asked = |id: Option<&str>, consent: bool, version: Option<&str>| SetupRequest { id: id.map(str::to_owned), consent, version: version.map(str::to_owned) };
     for (request, code) in [
-        (json!({ "id": "rvc", "consent": true }), Code::VcRuntimeRequestInvalid),
-        (json!({ "id": "rvc", "consent": true, "version": version, "more": 1 }), Code::VcRuntimeRequestInvalid),
-        (json!(["rvc", true, version]), Code::VcRuntimeRequestInvalid),
-        (json!({ "id": "rvc", "consent": false, "version": version }), Code::ConsentRequired),
-        (json!({ "id": "rvc", "consent": "yes", "version": version }), Code::ConsentRequired),
-        (json!({ "id": "seed-vc", "consent": true, "version": version }), Code::VcRuntimeChanged),
-        (json!({ "id": "rvc", "consent": true, "version": "0000000000000000" }), Code::VcRuntimeChanged),
+        (asked(Some("rvc"), false, Some(&version)), Code::ConsentRequired),
+        (asked(None, false, None), Code::ConsentRequired),
+        (asked(Some("seed-vc"), true, Some(&version)), Code::VcRuntimeChanged),
+        (asked(None, true, Some(&version)), Code::VcRuntimeChanged),
+        (asked(Some("rvc"), true, Some("0000000000000000")), Code::VcRuntimeChanged),
+        (asked(Some("rvc"), true, None), Code::VcRuntimeChanged),
     ] {
-        assert_eq!(setup.start(&request).unwrap_err(), code, "{request}");
+        assert_eq!(setup.start(&request).unwrap_err(), code, "{request:?}");
     }
     assert!(served.fetched().is_empty());
     assert_eq!((setup.state()["jobs"].clone(), setup.state()["installed"].clone()), (json!({}), json!({})));
