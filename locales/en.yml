@@ -2051,6 +2051,8 @@ recognition_fix:
   damaged_heading: "Download the model again"
   damaged_body: "This model's file is on your PC, but the server could not read it. It may be damaged or incomplete. Its review shows the size and the license before anything is downloaded. Once it is back, {{name}} turns on."
   model_back: "The speech recognition model is downloaded again."
+  # #517 (decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
+  start_unanswered: "The download did not answer, so {{name}} does not turn on by itself. A model downloaded again is back in place once its download is done: then turn {{name}} on. A model that tells the language: once it is downloaded, choose it under Settings → Speech recognition (ASR) → \"Mic input's model\" or \"Listening's model\"."
   # #1242: Listening's own model does not fit beside Mic input's; one model for both.
   share_body: "Listening's own speech recognition model does not fit in the GPU memory beside Mic input's. Listening can use Mic input's model too, or you can turn Mic input off and turn Listening on again."
   use_shared: "Use {{model}} for Listening too and turn on"

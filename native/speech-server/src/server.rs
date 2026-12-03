@@ -176,6 +176,33 @@ pub struct Hooks {
     pub on_device: Hook<String>,
 }
 
+/// Why a run failed: the code its owner is told, and each cause found for it, which the run writes
+/// in order. A failure has one cause, except a bundle check that passes no folder: that has one for
+/// each folder ([`Builds::check`]).
+struct RunFailure {
+    code: Code,
+    causes: Vec<DiagnosticCause>,
+}
+
+impl RunFailure {
+    /// No bundle folder passed its check: why each failed, or that there was none to check.
+    fn bundle(refused: Vec<DiagnosticCause>) -> RunFailure {
+        let causes = if refused.is_empty() { vec![DiagnosticCause::new(BUNDLE, "no_checked_build")] } else { refused };
+        RunFailure { code: Code::SpeechBundleMissingOrInvalid, causes }
+    }
+
+    /// Each cause with the code, as the diagnostic log gets them.
+    fn failures(&self) -> impl Iterator<Item = Failure> + '_ {
+        self.causes.iter().map(|&cause| Failure { code: self.code, cause })
+    }
+}
+
+impl From<Failure> for RunFailure {
+    fn from(failure: Failure) -> RunFailure {
+        RunFailure { code: failure.code, causes: vec![failure.cause] }
+    }
+}
+
 struct Done {
     finished: Mutex<bool>,
     changed: Condvar,
@@ -561,41 +588,48 @@ impl Inner {
         }
     }
 
+    /// The executable a start runs: the fixed one, or the bundled build chosen for the device asked
+    /// for. None once the run is stopped.
+    fn binary(&self) -> Result<Option<PathBuf>, RunFailure> {
+        let folders = match &self.launch.binary {
+            Binary::Fixed(binary) => return Ok(Some(binary.clone())),
+            Binary::Bundled(folders) => folders,
+        };
+        let (builds, refused) = Builds::check(folders, &self.launch.pins);
+        if builds.is_empty() {
+            return Err(RunFailure::bundle(refused));
+        }
+        if self.stopping() {
+            return Ok(None);
+        }
+        // Asked here, at each start: an external GPU may have been plugged in or out,
+        // and a Vulkan loader or driver installed or removed.
+        let asked = self.shared.lock().unwrap().options.device.clone();
+        let choice = choose(&builds, &asked, |binary| device_rows(binary, &self.launch.environment))
+            .map_err(|code| Failure::new(code, BUNDLE, "no_checked_build"))?;
+        {
+            let mut shared = self.shared.lock().unwrap();
+            shared.build = Some(choice.build);
+            shared.health.notice = choice.notice;
+            shared.options.device = choice.device.clone();
+        }
+        if choice.device != asked {
+            if let Some(hook) = &self.hooks.on_device {
+                hook(choice.device);
+            }
+        }
+        Ok(Some(choice.binary))
+    }
+
+    /// Starts `binary` and watches it until it ends or the run is stopped. `deadline` is the
+    /// start's, counted from before the build was chosen.
     fn watch(
         self: &Arc<Self>,
+        binary: PathBuf,
+        deadline: Instant,
         warm: &mut Option<(JoinHandle<()>, Arc<Done>)>,
         lines: &mut Option<Receiver<Vec<u8>>>,
     ) -> Result<(), Failure> {
-        let deadline = Instant::now() + self.launch.start_timeout;
-        let binary = match &self.launch.binary {
-            Binary::Fixed(binary) => binary.clone(),
-            Binary::Bundled(_) => {
-                let unchecked = Failure::new(Code::SpeechBundleMissingOrInvalid, BUNDLE, "no_checked_build");
-                let builds = self.launch.builds();
-                if builds.is_empty() {
-                    return Err(unchecked);
-                }
-                if self.stopping() {
-                    return Ok(());
-                }
-                // Asked here, at each start: an external GPU may have been plugged in or out,
-                // and a Vulkan loader or driver installed or removed.
-                let asked = self.shared.lock().unwrap().options.device.clone();
-                let choice = choose(&builds, &asked, |binary| device_rows(binary, &self.launch.environment)).map_err(|_| unchecked)?;
-                {
-                    let mut shared = self.shared.lock().unwrap();
-                    shared.build = Some(choice.build);
-                    shared.health.notice = choice.notice;
-                    shared.options.device = choice.device.clone();
-                }
-                if choice.device != asked {
-                    if let Some(hook) = &self.hooks.on_device {
-                        hook(choice.device);
-                    }
-                }
-                choice.binary
-            }
-        };
         if self.stopping() {
             return Ok(());
         }
@@ -720,10 +754,14 @@ impl Inner {
     fn run(self: Arc<Self>) {
         let mut warm = None;
         let mut lines = None;
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.watch(&mut warm, &mut lines)));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), RunFailure> {
+            let deadline = Instant::now() + self.launch.start_timeout;
+            let Some(binary) = self.binary()? else { return Ok(()) };
+            Ok(self.watch(binary, deadline, &mut warm, &mut lines)?)
+        }));
         let watched = match outcome {
             Ok(result) => result.err(),
-            Err(_) => Some(Failure::new(Code::SpeechServerLaunchFailed, LAUNCH, "panicked")),
+            Err(_) => Some(Failure::new(Code::SpeechServerLaunchFailed, LAUNCH, "panicked").into()),
         };
         // The limit of a later check of the child counts from here.
         let cleanup = Instant::now();
@@ -761,7 +799,7 @@ impl Inner {
             shared.cleanup_ok = standby_closed && ended;
             let stopped = self.stopping();
             // What a run that was stopped saw is the stop's doing, not a failure.
-            causes.extend(watched.filter(|_| !stopped));
+            causes.extend(watched.iter().filter(|_| !stopped).flat_map(RunFailure::failures));
             // A child looked for later says why only if it is not found gone (`settle_end`).
             if !ended && later.is_none() {
                 causes.push(Failure::new(Code::SpeechServerCleanupUnconfirmed, CLEANUP, "child_not_ended"));
@@ -774,7 +812,7 @@ impl Inner {
             } else if stopped {
                 None
             } else {
-                watched.map(|failure| failure.code)
+                watched.as_ref().map(|failed| failed.code)
             };
             // A stop is still stopping while its child is looked for; a failure says itself at once.
             shared.health.state = match failure {

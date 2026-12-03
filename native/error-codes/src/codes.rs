@@ -522,6 +522,20 @@ codes! {
     TalkProxyFeedback = "talk_proxy_feedback" => refusal(Conflict),
     /// The conversation's thread could not start.
     TalkProxyWorker = "talk_proxy_worker" => refusal(Conflict),
+    // The rest: the virtual microphone's check (`controller/audio_devices.rs`), the names of a
+    // session's voices (`controller/speakers.rs`), the answer to the usage events' notice
+    // (`controller/telemetry.rs`) and the requests relayed for the VR panel (`dispatch.rs`).
+    /// This system has no virtual cables to check.
+    VirtualMicUnsupported = "virtual_mic_unsupported" => refusal(Conflict),
+    /// The cable to check is not among those found.
+    VirtualMicMissing = "virtual_mic_missing" => refusal(Conflict),
+    /// Nothing sounds while the voice is muted.
+    VirtualMicVoiceMuted = "virtual_mic_voice_muted" => refusal(Conflict),
+    SpeakerNamesInvalid = "speaker_names_invalid" => refusal(BadRequest),
+    /// The answer is not exactly `{"send": true}` or `{"send": false}`.
+    TelemetryNoticeInvalid = "telemetry_notice_invalid" => refusal(BadRequest),
+    /// The VR panel may ask only for the endpoints of its list (SEC-02).
+    VrPanelRequestRefused = "vr_panel_request_refused" => refusal(Forbidden),
 
     // What a feature's state says, or a warning beside a successful answer: state().
     // Realtime recognition's list of inputs (`/get/data/realtime_asr_endpoints`) when it has none

@@ -70,7 +70,9 @@ pub fn bundle_folders(env: &Environment) -> Vec<PathBuf> {
     BUNDLES.iter().map(|relative| crate::resources::locate(&env.app_dir, relative)).collect()
 }
 
-/// The bundle folders inside the shipped files, the Vulkan build first.
+/// The bundle folders inside the shipped files, the Vulkan build first. Why one fails its check
+/// goes to `error.log` under the folder's name, which `astarot-speech-server` knows by these names
+/// (`bundle::origin`).
 pub const BUNDLES: [&str; 2] = ["build/speechcpp", "build/speechcpp-cpu"];
 
 /// A server ended. `run` names the start that ended (`None` when a Stop found none); `stopped`
@@ -507,5 +509,11 @@ mod tests {
         for row in [None, Some((State::Stopped, None)), Some((State::Failed, None)), Some((State::Stopping, None))] {
             assert_eq!(stage(&[loading, row]), "launching", "{row:?}");
         }
+    }
+
+    #[test]
+    fn a_bundle_folder_that_fails_its_check_is_logged_under_its_own_name() {
+        let origins = BUNDLES.map(|relative| astarot_speech_server::bundle::origin(std::path::Path::new(relative)));
+        assert_eq!(origins, ["speech_server.bundle.speechcpp", "speech_server.bundle.speechcpp-cpu"]);
     }
 }

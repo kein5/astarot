@@ -9,7 +9,7 @@ use common::{Setup, Ui};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use astarot_core::config::{Environment, Platform};
+use astarot_core::config::{ComputeDevice, Environment, Platform};
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 use astarot_core::controller::translation_llama::{self, LlamaTranslation};
 use astarot_core::controller::translation_registry::LocalTranslationRegistry;
@@ -71,7 +71,7 @@ fn add(env: &Environment, file: &Path, device: &str) -> String {
 }
 
 fn setup(weight: &str) -> LocalSetup {
-    LocalSetup { weight: weight.into(), device: Environment::cpu_device(), compute_type: "auto".into() }
+    LocalSetup { weight: weight.into(), device: ComputeDevice::cpu(), compute_type: "auto".into() }
 }
 
 /// The app's local translation, with `inner` as the runtime of the built-in models.

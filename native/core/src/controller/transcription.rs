@@ -401,14 +401,14 @@ impl Core {
     fn candidates(&self, source: Source, engine: &str) -> Vec<Candidate> {
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let key = if source == Source::Mic { keys::SELECTED_YOUR_LANGUAGES } else { keys::SELECTED_TARGET_LANGUAGES };
-        let slots = config.read(key)[&tab].clone();
+        let slots = if source == Source::Mic {
+            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone()
+        } else {
+            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone()
+        };
         let mut candidates = Vec::new();
-        for slot in slots.as_object().into_iter().flat_map(|o| o.values()) {
-            if slot["enable"] != true {
-                continue;
-            }
-            let (language, country) = (slot["language"].as_str().unwrap_or(""), slot["country"].as_str().unwrap_or(""));
+        for (_, slot) in slots.enabled() {
+            let (language, country) = (slot.language.as_str(), slot.country.as_str());
             let entry = &table()[language][country];
             let text = |column: &str| entry[column].as_str().unwrap_or("").to_string();
             candidates.push(Candidate {
