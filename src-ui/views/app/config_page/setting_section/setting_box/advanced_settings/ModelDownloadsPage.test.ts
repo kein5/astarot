@@ -595,6 +595,9 @@ test("a download's readout follows its phase, with its progress, its error and t
     assert.deepEqual(ready.buttons[0], ["model_downloads.apply", false, "primary", undefined]);
     buttonNamed(ready.card, "model_downloads.apply").props.onClick();
     assert.deepEqual(p.sent.at(-1), ["/run/apply_model_download", { id: "m", job_id: "j2", expected: { model: "/m.gguf" } }]);
+    // A caller that fixes Listening's own model has the Apply write Listening's field (#1242, #517).
+    buttonNamed(view({ job_id: "j2", phase: "ready" }, {}, { applySource: "speaker" }).card, "model_downloads.apply").props.onClick();
+    assert.deepEqual(p.sent.at(-1), ["/run/apply_model_download", { id: "m", job_id: "j2", expected: { model: "/m.gguf" }, source: "speaker" }]);
     // Apply waits while another download runs, while the page is busy or edited, and without the saved paths it replaces.
     assert.equal(view({ job_id: "j2", phase: "ready" }, { pending: [{ endpoint: "/run/start_model_download", id: "x", job_id: null }] }).buttons[0][1], true);
     assert.equal(view({ job_id: "j2", phase: "ready" }, {}, { expected: {} }).buttons[0][1], true);
@@ -1485,4 +1488,36 @@ test("a caller that goes on by itself is told of the model, and nothing follows 
     buttonNamed(findIn(reviewed.draw(), isDialog), "model_downloads.start").props.onClick();
     reviewed.draw();
     assert.deepEqual(done, []);
+});
+
+// #517 (decision 5 of PR #1781, decided (a)): a caller that goes on by itself follows the job the
+// core accepted for what it asked, and no other, so it is handed the answer of that check or start.
+test("a caller that goes on by itself is handed the answer of the check or the start it asked for", async context => {
+    const started: [string, unknown][] = [];
+    const onStart = (id: string, answer: unknown) => { started.push([id, answer]); };
+    // Each request's answer, a value of its own, by the endpoint.
+    const answering = (page: Awaited<ReturnType<typeof catalogPage>>) => {
+        const answers: Record<string, unknown> = {};
+        page.downloads.send = (...args: unknown[]) => {
+            page.sent.push(args);
+            const answer = Promise.resolve({ ok: true, endpoint: args[0], status: 200, result: null });
+            answers[String(args[0])] = answer;
+            return answer;
+        };
+        return answers;
+    };
+    const used = await catalogPage(context, onThePc());
+    const checked = answering(used);
+    buttonNamed(cardNamed(used.draw({ targets: ["asr"], expected: { asr: { model: "" } }, onStart }), "Here"), "model_catalog.use").props.onClick();
+    assert.equal(started.length, 1);
+    assert.equal(started[0][0], "here");
+    assert.equal(started[0][1], checked["/run/check_model_download"], "the check's own answer");
+    const reviewed = await catalogPage(context, withVad());
+    const downloaded = answering(reviewed);
+    buttonNamed(cardNamed(reviewed.draw({ targets: ["asr"], expected: { asr: { model: "" } }, onStart }), "ASR"), "model_downloads.review").props.onClick();
+    ofType(findIn(reviewed.draw(), isDialog), "input")[0].props.onChange({ target: { checked: true } });
+    buttonNamed(findIn(reviewed.draw(), isDialog), "model_downloads.start").props.onClick();
+    assert.equal(started.length, 2);
+    assert.equal(started[1][0], "asr");
+    assert.equal(started[1][1], downloaded["/run/start_model_download"], "the start's own answer");
 });
