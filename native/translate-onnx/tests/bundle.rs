@@ -1,28 +1,10 @@
 //! A model folder is admitted only with a valid manifest and the files it names.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+mod common;
 
-use serde_json::{json, Value};
 use astarot_translate_onnx::{codes, Accelerator, Bundle, Provider, Translator, Variant};
-
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Folder {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("vrct-translate-bundle-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
-        let path = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&path).unwrap();
-        Folder(path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use common::Folder;
+use serde_json::{json, Value};
 
 /// SHA-256 of "a", "b", "c" and "d".
 const HASHES: [&str; 4] = [
@@ -108,10 +90,7 @@ fn an_invalid_manifest_or_a_missing_file_is_refused_with_its_reason() {
     let folder = Folder::new();
     std::fs::write(folder.0.join("manifest.json"), "{ not json").unwrap();
     assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::BUNDLE_INVALID);
-    assert_eq!(
-        Bundle::open(std::env::temp_dir().join("vrct-translate-absent")).unwrap_err().code,
-        codes::MANIFEST_MISSING
-    );
+    assert_eq!(Bundle::open(folder.0.join("absent")).unwrap_err().code, codes::MANIFEST_MISSING);
 }
 
 #[test]

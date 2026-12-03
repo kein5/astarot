@@ -27,13 +27,19 @@ pub const VOCABULARY: &str = "vocab.json";
 pub struct Folder(pub PathBuf);
 
 impl Folder {
+    /// A new folder that this call made. A name already taken in the shared temporary folder,
+    /// perhaps by another user, is passed over rather than used or emptied.
     pub fn new() -> Folder {
         static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("astarot-translate-model-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
-        let path = std::env::temp_dir().join(name);
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Folder(path)
+        loop {
+            let name = format!("astarot-translate-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
+            let path = std::env::temp_dir().join(name);
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Folder(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("cannot make {}: {error}", path.display()),
+            }
+        }
     }
 }
 
