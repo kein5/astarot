@@ -5,23 +5,23 @@
 //!
 //! The listening recognition is the speech.cpp stand-in (`common::fake_asr`) on fake devices
 //! (`common::fake_capture`); the engine is an OpenAI-compatible stand-in on a loopback port; the
-//! speech is `common::fake_tts` into `common::fake_voice`. No model, device or network beyond
-//! this PC.
+//! speech is `common::fake_tts` into `common::fake_voice`, and the voice conversion is its RVC
+//! worker stand-in. No model, device or network beyond this PC.
 
 mod common;
 
 use common::fake_asr::FakeAsr;
 use common::fake_capture::{FakeCapture, Sound, speech};
 use common::fake_tts::FakeTts;
-use common::fake_voice::FakeVoice;
+use common::fake_voice::{FakeVoice, source};
 use common::net::eventually;
-use common::{Setup, Ui, error_code};
+use common::{Setup, Ui, error_code, rvc_files};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use astarot_core::config::Platform;
 use astarot_transcription::capture::Source;
 
@@ -265,6 +265,99 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     ui.stop();
 }
 
+/// #1563, the design's 4.5: while the voice conversion runs on the microphone, the session hears
+/// the user through the conversion's capture and opens no capture of its own. Once the conversion
+/// stops, it opens its own again.
+#[test]
+fn the_user_steps_in_through_the_voice_conversion_without_a_second_capture() {
+    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    // The conversion's microphone is the fake's tone, about 1,400 loud.
+    let voice = FakeVoice::new();
+    voice.set_sources(Some(&["Mic (Realtek)"]));
+    voice.set_outputs(&[OUTPUT]);
+    let tts = FakeTts::speechcpp(0.3);
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        // Louder than the tone: the tone is no voice yet.
+        "MIC_THRESHOLD": 2000,
+        "REALTIME_ASR_SETTINGS": {
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+        },
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.transcription.capture = capture.factory();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    // The voice conversion runs on the microphone, into the virtual cable.
+    let (_files, options) = rvc_files("convert");
+    let started = ui.request("/run/start_direct_voice", Some(json!({ "source": source("Mic (Realtek)").id.to_json(), "mode": "converted", "options": options })));
+    assert_eq!(started["status"], 200, "{started}");
+    eventually("the conversion runs", || ui.ok("/get/data/direct_voice_state", None)["active"] == true);
+    assert_eq!(voice.captures(), 1);
+    let consent = || json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+
+    // The session hears the microphone through the conversion: no capture of its own. The tone
+    // is quieter than the threshold, so the session goes on listening past its checks.
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(status()["proxy_state"], "listening", "the quiet tone was taken as the user's voice");
+    assert_eq!((capture.running(Source::Mic), voice.captures()), (0, 1), "a second capture of the microphone");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+
+    // As loud as the threshold, the conversion's microphone is the user speaking: the proxy yields.
+    ui.ok("/set/data/mic_threshold", Some(json!(300)));
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy yields to the user's voice in the conversion", || status()["proxy_state"] == "yielded");
+    assert_eq!((capture.running(Source::Mic), voice.captures()), (0, 1), "a second capture of the microphone");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+
+    // Also while the microphone is recognised, which says nothing here: the conversion is heard.
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "mic" })));
+    eventually("the microphone is recognised", || capture.running(Source::Mic) == 1);
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy yields to the conversion beside the recognition", || status()["proxy_state"] == "yielded");
+    assert_eq!((capture.running(Source::Mic), voice.captures()), (1, 1), "a capture beside the recognition's and the conversion's");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "mic" })));
+    eventually("the recognition lets the microphone go", || capture.running(Source::Mic) == 0);
+
+    // The conversion stopped, the session opens a capture of its own; it lets it go at the end.
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy yields to the conversion", || status()["proxy_state"] == "yielded");
+    ui.ok("/run/stop_direct_voice", None);
+    eventually("the microphone is watched", || capture.running(Source::Mic) == 1);
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+    eventually("the microphone is let go", || capture.running(Source::Mic) == 0);
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    ui.stop();
+}
+
 #[test]
 fn turning_the_feature_off_ends_the_open_session() {
     let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
@@ -420,75 +513,171 @@ fn proxy_parameter(socket: &std::net::UdpSocket, wait: Duration) -> Option<bool>
     }
 }
 
+/// The values the link sent to the parameters `names` (a bool each): the first `count` within
+/// five seconds, then any more within `quiet`, so that a value sent twice shows. The link's other
+/// parameters are passed over.
+fn badge_values(socket: &std::net::UdpSocket, names: &[&str], count: usize, quiet: Duration) -> Vec<(String, bool)> {
+    use astarot_adapters::osc::{OscArg, decode_packet};
+    let mut values = Vec::new();
+    let mut deadline = Instant::now() + Duration::from_secs(5);
+    let mut buffer = [0u8; 4096];
+    loop {
+        let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) else { return values };
+        socket.set_read_timeout(Some(left)).unwrap();
+        let Ok((size, _)) = socket.recv_from(&mut buffer) else { return values };
+        for message in decode_packet(&buffer[..size]).unwrap() {
+            let name = message.address.strip_prefix("/avatar/parameters/").filter(|name| names.contains(name));
+            if let (Some(name), Some(OscArg::Bool(on))) = (name, message.args.first()) {
+                values.push((name.to_string(), *on));
+                if values.len() == count {
+                    deadline = Instant::now() + quiet;
+                }
+            }
+        }
+    }
+}
+
+/// A run for the avatar link's badge (#1566): the proxy hears the speaker and answers into the
+/// virtual microphone, and VRChat's OSC port is a socket on a loopback address of its own.
+struct BadgeRun {
+    ui: Ui,
+    /// VRChat's OSC port.
+    vrchat: std::net::UdpSocket,
+    opened: common::fake_osc::Opened,
+    engine: Engine,
+    // What the run hears and speaks through, kept until it ends.
+    _asr: FakeAsr,
+    _capture: FakeCapture,
+    _voice: FakeVoice,
+    _tts: FakeTts,
+}
+
+impl BadgeRun {
+    /// The run, ready to start a proxy session: text to speech on and the speaker heard.
+    fn start() -> BadgeRun {
+        let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+        let asr = FakeAsr::start();
+        asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+        let capture = FakeCapture::new();
+        capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+        capture.set_default(Source::Speaker, Some("alsa.out"));
+        let voice = FakeVoice::new();
+        let tts = FakeTts::speechcpp(0.3);
+        let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
+        let saved = json!({
+            "EXPERIMENTAL_FEATURES": on(),
+            "OSC_IP_ADDRESS": "127.0.0.2",
+            "OSC_PORT": vrchat.local_addr().unwrap().port(),
+            "REALTIME_ASR_SETTINGS": {
+                "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+                "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+                "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            },
+            "TALK_AI_PROXY_NAMES": ["みお"],
+            "TALK_AI_PROXY_BACKEND": "local",
+            "TALK_AI_PROXY_LOCAL_URL": engine.base,
+            "TALK_AI_PROXY_MODEL": "stand-in",
+            "TALK_AI_PROXY_NOTICE_ACK": 1,
+        });
+        let (open_osc, opened) = common::fake_osc::factory(false);
+        let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+        setup.services.voice = voice.platform();
+        setup.services.transcription.capture = capture.factory();
+        setup.services.adapters.osc = open_osc;
+        let ui = Ui::with(setup);
+        ui.ready();
+        // Receiving is set up on its own thread at start-up; it says so when it is done.
+        ui.wait_endpoint(0, "/run/enable_osc_query");
+        ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+        let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+        ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+        ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+        eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+        BadgeRun { ui, vrchat, opened, engine, _asr: asr, _capture: capture, _voice: voice, _tts: tts }
+    }
+
+    fn status(&self) -> Value {
+        self.ui.ok("/get/data/talk_ai_status", None)
+    }
+
+    /// Starts a proxy session to the stand-in engine and waits until it listens.
+    fn start_proxy(&self) {
+        let consent = json!({ "backend": "local", "destination": self.engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+        self.ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+        eventually("the proxy listens", || self.status()["proxy_state"] == "listening");
+    }
+}
+
 /// #1566, decided in PR #1649 (★1 (b), ★2 (a)): the badge is a part of the avatar link (#382), with
 /// its own switch, on by default, and its own name. It goes only while the link is on.
 #[test]
 fn the_avatar_link_shows_the_proxy_while_it_answers() {
-    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
-    let asr = FakeAsr::start();
-    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
-    let capture = FakeCapture::new();
-    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
-    capture.set_default(Source::Speaker, Some("alsa.out"));
-    let voice = FakeVoice::new();
-    let tts = FakeTts::speechcpp(0.3);
-    // VRChat's OSC port, on a loopback address of its own.
-    let vrchat = std::net::UdpSocket::bind(("127.0.0.2", 0)).unwrap();
-    let saved = json!({
-        "EXPERIMENTAL_FEATURES": on(),
-        "OSC_IP_ADDRESS": "127.0.0.2",
-        "OSC_PORT": vrchat.local_addr().unwrap().port(),
-        "REALTIME_ASR_SETTINGS": {
-            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
-            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
-            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
-        },
-        "TALK_AI_PROXY_NAMES": ["みお"],
-        "TALK_AI_PROXY_BACKEND": "local",
-        "TALK_AI_PROXY_LOCAL_URL": engine.base,
-        "TALK_AI_PROXY_MODEL": "stand-in",
-        "TALK_AI_PROXY_NOTICE_ACK": 1,
-    });
-    let (open_osc, opened) = common::fake_osc::factory(false);
-    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
-    setup.services.voice = voice.platform();
-    setup.services.transcription.capture = capture.factory();
-    setup.services.adapters.osc = open_osc;
-    let ui = Ui::with(setup);
-    ui.ready();
-    // Receiving is set up on its own thread at start-up; it says so when it is done.
-    ui.wait_endpoint(0, "/run/enable_osc_query");
-    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
-    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
-    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
-    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
-    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
-    let consent = || json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
-    let status = || ui.ok("/get/data/talk_ai_status", None);
+    let run = BadgeRun::start();
+    let (ui, vrchat) = (&run.ui, &run.vrchat);
     assert_eq!(ui.ok("/get/data/avatar_parameters", None)["proxy"], true, "the badge's switch starts on");
 
     // The avatar link is off (its default): nothing goes, and the proxy works the same.
-    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
-    eventually("the proxy listens", || status()["proxy_state"] == "listening");
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(1000)), None, "nothing while the link is off");
+    run.start_proxy();
+    assert_eq!(proxy_parameter(vrchat, Duration::from_millis(1000)), None, "nothing while the link is off");
 
     // The link turned on while the proxy answers for the user: the badge shows.
     ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": true })));
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(true), "the badge shows while the proxy is on");
+    assert_eq!(proxy_parameter(vrchat, Duration::from_secs(5)), Some(true), "the badge shows while the proxy is on");
     // A new avatar starts from its defaults: the badge goes again.
-    opened.last().vrchat_sends("/avatar/change", Vec::new());
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(true), "sent again after the avatar changed");
+    run.opened.last().vrchat_sends("/avatar/change", Vec::new());
+    assert_eq!(proxy_parameter(vrchat, Duration::from_secs(5)), Some(true), "sent again after the avatar changed");
     ui.ok("/set/disable/talk_ai_proxy", None);
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(false), "cleared when it ends");
-    eventually("the session ends", || status()["phase"] == "idle");
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(500)), None, "cleared only once");
+    assert_eq!(proxy_parameter(vrchat, Duration::from_secs(5)), Some(false), "cleared when it ends");
+    eventually("the session ends", || run.status()["phase"] == "idle");
+    assert_eq!(proxy_parameter(vrchat, Duration::from_millis(500)), None, "cleared only once");
 
     // The badge's switch off: what it had sent is reset once, and a session sends nothing.
     ui.ok("/set/data/avatar_parameters", Some(json!({ "proxy": false })));
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_secs(5)), Some(false), "the part's reset");
-    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
-    eventually("the proxy listens", || status()["proxy_state"] == "listening");
-    assert_eq!(proxy_parameter(&vrchat, Duration::from_millis(1500)), None);
+    assert_eq!(proxy_parameter(vrchat, Duration::from_secs(5)), Some(false), "the part's reset");
+    run.start_proxy();
+    assert_eq!(proxy_parameter(vrchat, Duration::from_millis(1500)), None);
     ui.ok("/set/disable/talk_ai_proxy", None);
-    ui.stop();
+    run.ui.stop();
+}
+
+/// #1566: while the proxy answers for the user, the badge goes back to false once whenever it can
+/// no longer show it: its name changes, the avatar link is turned off, the proxy's experimental
+/// feature is turned off or the app quits. Otherwise the avatar would keep saying that an AI
+/// answers after it has stopped.
+#[test]
+fn the_badge_goes_back_when_it_can_no_longer_show_the_proxy() {
+    let run = BadgeRun::start();
+    let ui = &run.ui;
+    let sent = |names: &[&str], count: usize| badge_values(&run.vrchat, names, count, Duration::from_millis(500));
+    let value = |name: &str, on: bool| (name.to_string(), on);
+    ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": true })));
+    assert_eq!(sent(&["ASTAROT/Proxy"], 1), [value("ASTAROT/Proxy", false)], "off while no proxy answers");
+    run.start_proxy();
+    assert_eq!(sent(&["ASTAROT/Proxy"], 1), [value("ASTAROT/Proxy", true)]);
+
+    // A new name while it shows: the new name shows it, and the old one goes back once.
+    ui.ok("/set/data/avatar_parameters", Some(json!({ "names": { "proxy": "Badge/AI" } })));
+    assert_eq!(sent(&["ASTAROT/Proxy", "Badge/AI"], 2), [value("Badge/AI", true), value("ASTAROT/Proxy", false)], "renamed");
+
+    // The link turned off while it shows, then on again.
+    ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": false })));
+    assert_eq!(sent(&["Badge/AI"], 1), [value("Badge/AI", false)], "the link off");
+    ui.ok("/set/data/experimental_features", Some(json!({ "avatar_parameters": true })));
+    assert_eq!(sent(&["Badge/AI"], 1), [value("Badge/AI", true)], "the link on again");
+
+    // The proxy's experimental feature turned off ends the session (#1563).
+    ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": false })));
+    assert_eq!(sent(&["Badge/AI"], 1), [value("Badge/AI", false)], "the proxy's feature off");
+    eventually("the session ends", || run.status()["phase"] == "idle");
+
+    // The app quits while it shows: the badge goes back before OSC closes. The session ends
+    // first, so the link may send false for that and again as it stops: once or twice, never
+    // more, and never true.
+    ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": true })));
+    run.start_proxy();
+    assert_eq!(sent(&["Badge/AI"], 1), [value("Badge/AI", true)], "a new session");
+    ui.ok("/run/shutdown", None);
+    let quit = sent(&["Badge/AI"], 1);
+    assert!(matches!(quit.len(), 1 | 2) && quit.iter().all(|(_, on)| !on), "the app quit: {quit:?}");
+    run.ui.stop();
 }

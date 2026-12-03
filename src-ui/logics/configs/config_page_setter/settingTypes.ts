@@ -297,9 +297,11 @@ export interface SettingValues {
     // ExperimentalFeatures
     ExperimentalFeatures: ExperimentalFeatureValues;
 
-    // TalkAi (#388): the service to talk with, the local server's address, and how the screen is sent.
+    // TalkAi (#388): the service to talk with, the local server's address and whether it is shown
+    // the screen, and how the screen is sent.
     TalkAiProvider: string;
     TalkAiLocalUrl: string;
+    TalkAiLocalVision: boolean;
     TalkAiScreenIntervalMs: number;
     TalkAiScreenLongEdge: number;
     TalkAiScreenDetail: string;

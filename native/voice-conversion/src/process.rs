@@ -180,6 +180,12 @@ pub struct Health {
     pub block_ms: Option<i64>,
 }
 
+/// Hears the microphone as a conversion captures it (#1563): each piece the capture hands over,
+/// 48 kHz mono s16le ([`p::RATE`]), before speech through the conversion takes its place
+/// (ADR-007). So it hears the user's own voice, never the speech. It is called on the capture's
+/// thread and must return at once. Nothing of what it hears is kept here.
+pub type MicrophoneTap = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
 /// Why speech could not go through the conversion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpeakFailure {
@@ -249,6 +255,8 @@ struct Shared {
     /// The session's block: set at the start when the start chose one, otherwise from the
     /// worker's `ready` (`--block-ms auto`, #531). The capture starts only after `ready`.
     block: OnceLock<p::Block>,
+    /// Who hears the microphone as it is captured ([`VcProcess::set_microphone_tap`]).
+    tap: Mutex<Option<MicrophoneTap>>,
 }
 
 impl Shared {
@@ -441,6 +449,7 @@ impl VcProcess {
                 args,
                 session,
                 block: block.map(OnceLock::from).unwrap_or_default(),
+                tap: Mutex::new(None),
             }),
         }
     }
@@ -526,6 +535,13 @@ impl VcProcess {
     /// Silence the microphone's blocks only; converted speech still plays (ADR-007).
     pub fn set_direct_suppressed(&self, suppressed: bool) {
         lock(&self.shared.state).direct_suppressed = suppressed;
+    }
+
+    /// Who hears the microphone while this session captures it (`None`: nobody). Proxy
+    /// conversation hears the user's voice this way instead of opening a second capture of the
+    /// microphone (#1563).
+    pub fn set_microphone_tap(&self, tap: Option<MicrophoneTap>) {
+        *lock(&self.shared.tap) = tap;
     }
 
     /// True while a conversion runs that speech can be sent through.
@@ -667,6 +683,13 @@ fn too_late(state: &mut State, late: bool, window: usize) -> bool {
 
 /// Capture thread: cut the audio into 20 ms parts and the parts into the session's blocks.
 fn audio(shared: &Shared, pcm: &[u8]) -> bool {
+    // The microphone as it was captured, before speech takes its place below.
+    let tap = lock(&shared.tap).clone();
+    if let Some(tap) = tap
+        && !shared.token.is_set()
+    {
+        tap(pcm);
+    }
     let mut fault = None;
     {
         let mut state = lock(&shared.state);

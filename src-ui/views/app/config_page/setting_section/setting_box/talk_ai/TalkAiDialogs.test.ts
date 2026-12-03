@@ -9,8 +9,8 @@ import type { AnswerOutput, ScreenSource, TalkProvider } from "../../../../../..
 // The screen's consent (#1499): what is sent is said before the consent, with how closely a cloud
 // service reads each picture, which its cost and what it can read depend on.
 
-const provider = (cloud: boolean, direct = false): TalkProvider => ({ id: cloud ? "openai" : "omni", name: "partner", vision: true, cloud,
-    destination: cloud ? "wss://api" : "ws://127.0.0.1:8091", recommended_model: null, minimum_gpu_memory_gib: null, recommended_gpu_memory_gib: null,
+const provider = (cloud: boolean, direct = false, destination = cloud ? "wss://api" : "ws://127.0.0.1:8091"): TalkProvider => ({ id: cloud ? "openai" : "omni",
+    name: "partner", vision: true, cloud, destination, recommended_model: null, minimum_gpu_memory_gib: null, recommended_gpu_memory_gib: null,
     model: null, direct_client: direct });
 
 async function dialogs(context: TestContext) {
@@ -28,8 +28,8 @@ async function dialogs(context: TestContext) {
         "../../../../../../logics/talk_ai/talkAi.ts": talkAi,
     });
     const onClose = () => events.push("onClose");
-    const draw = (cloud: boolean, source: ScreenSource = "window") => runtime.render(module.TalkAiScreenDialog,
-        { provider: provider(cloud), source, interval: 1000, edge: 1024, detail: "low", onClose });
+    const draw = (cloud: boolean, source: ScreenSource = "window", destination?: string) => runtime.render(module.TalkAiScreenDialog,
+        { provider: provider(cloud, false, destination), source, interval: 1000, edge: 1024, detail: "low", onClose });
     const consent = (direct: boolean, output: AnswerOutput = "headphones", device: string | null = null) =>
         runtime.render(module.TalkAiConsentDialog, { provider: provider(true, direct), output, device, onClose });
     return Object.assign(draw, { consent, events });
@@ -120,6 +120,18 @@ test("the screen is shared only when the user agrees, to the partner's destinati
     draw.events.length = 0;
     press(button(draw(false, "vr"), "talk_ai.screen_consent.agree"));
     assert.deepEqual(draw.events, ["close", "onClose", ["share", "vr", "ws://127.0.0.1:8091"]]);
+});
+
+// #388: a server of one's own on another machine of the LAN, reached with ws://, gets the pictures
+// unencrypted; the consent says so. This PC's own address and wss:// do not need it.
+test("sharing with a server on the LAN over ws:// warns that the pictures cross the network unencrypted", async context => {
+    const draw = await dialogs(context);
+    const warned = (cloud: boolean, destination?: string) => find(draw(cloud, "window", destination), node => node.props?.["data-warning"] === "unencrypted") !== null;
+    assert.equal(warned(false, "ws://192.168.1.20:8000/v1/realtime"), true);
+    for (const destination of ["ws://127.0.0.1:8000/v1/realtime", "ws://localhost:8000/v1/realtime", "ws://[::1]:8000/v1/realtime", "wss://192.168.1.20/v1/realtime"]) {
+        assert.equal(warned(false, destination), false, destination);
+    }
+    assert.equal(warned(true), false, "a cloud service is reached with wss://");
 });
 
 test("sharing a whole monitor warns that everything on it is sent", async context => {
