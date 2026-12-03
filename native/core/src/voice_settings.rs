@@ -18,13 +18,43 @@ const MAX_WRITTEN: usize = 48;
 const MAX_READING: usize = 32;
 const MAX_READINGS: usize = 8;
 
+/// Why a realtime value is refused. None of these reaches the UI, so they are no codes: the settings
+/// are refused with `realtime_settings_invalid`, the dictionary's export with
+/// `realtime_vocabulary_invalid`, and a saved value that is refused is read as the default
+/// (#1796). The tests tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Invalid {
+    /// Not an object, or a key the settings do not have.
+    Settings,
+    /// A version other than 1.
+    Version,
+    /// A server other than `external` or `bundled`.
+    Server,
+    /// An address that is not a server on this computer.
+    BaseUrl,
+    Model,
+    /// The dictionary, or a built-in term taken out of it.
+    Vocabulary,
+    /// A term of the user's.
+    Term,
+    /// An endpoint's shape or numbers.
+    Endpoint,
+    /// An endpoint without a name, named as one of the app's own, or of another media class.
+    CaptureEndpoint,
+    Language,
+    Silence,
+    VadThreshold,
+    /// A source's row: not an object, a key it does not have, or a switch that is not a boolean.
+    SourceSettings,
+}
+
 fn char_len(text: &str) -> usize {
     text.chars().count()
 }
 
 /// A canonical `written=reading,reading` term (`parse_term`).
-pub fn parse_term(value: &Value) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_vocabulary_term_invalid";
+pub fn parse_term(value: &Value) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Term;
     let text = value.as_str().ok_or(INVALID)?;
     if text.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
         return Err(INVALID);
@@ -49,8 +79,8 @@ fn written_form(term: &str) -> &str {
 
 /// A built-in term's written form the user took out (#792), as `parse_term` keeps a written form:
 /// trimmed, its spaces made single, at most 48 characters, without `,` or `=`.
-fn parse_written(value: &Value) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_vocabulary_invalid";
+fn parse_written(value: &Value) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Vocabulary;
     let text = value.as_str().ok_or(INVALID)?;
     if text.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
         return Err(INVALID);
@@ -71,8 +101,8 @@ fn fold(text: &str) -> String {
 /// `normalize_vocabulary`. `removed` lists the built-in terms the user took out, by their written
 /// forms (#792). It is left out of the saved value while it is empty, so a version without it
 /// still reads the settings as long as no built-in term is taken out.
-pub fn normalize_vocabulary(value: Option<&Value>) -> Result<Value, &'static str> {
-    const INVALID: &str = "realtime_vocabulary_invalid";
+pub fn normalize_vocabulary(value: Option<&Value>) -> Result<Value, Invalid> {
+    const INVALID: Invalid = Invalid::Vocabulary;
     let default = json!({ "builtin": true, "terms": [] });
     let value = match value {
         None | Some(Value::Null) => &default,
@@ -149,8 +179,8 @@ pub fn vocabulary_file(vocabulary: &Value) -> String {
     text
 }
 
-fn decimal(text: &Value, bits: u32) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_endpoint_invalid";
+fn decimal(text: &Value, bits: u32) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Endpoint;
     let text = text.as_str().ok_or(INVALID)?;
     if text.is_empty() || text.len() > 20 || !text.bytes().all(|b| b.is_ascii_digit()) || (text.len() > 1 && text.starts_with('0')) {
         return Err(INVALID);
@@ -163,16 +193,16 @@ fn decimal(text: &Value, bits: u32) -> Result<String, &'static str> {
 }
 
 /// `parse_endpoint` and `endpoint_dict`: a PipeWire endpoint the recognizer may listen to.
-pub fn normalize_endpoint(value: &Value, source: &str) -> Result<Value, &'static str> {
-    let object = value.as_object().ok_or("realtime_endpoint_invalid")?;
+pub fn normalize_endpoint(value: &Value, source: &str) -> Result<Value, Invalid> {
+    let object = value.as_object().ok_or(Invalid::Endpoint)?;
     let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
     keys.sort_unstable();
     if keys != ["cookie", "media_class", "name", "serial"] {
-        return Err("realtime_endpoint_invalid");
+        return Err(Invalid::Endpoint);
     }
     let cookie = decimal(&object["cookie"], 32)?;
     let serial = decimal(&object["serial"], 64)?;
-    const ENDPOINT: &str = "asr_capture_endpoint_invalid";
+    const ENDPOINT: Invalid = Invalid::CaptureEndpoint;
     let name = object["name"].as_str().ok_or(ENDPOINT)?;
     let media_class = object["media_class"].as_str().ok_or(ENDPOINT)?;
     let expected = if source == "mic" { "Audio/Source" } else { "Audio/Sink" };
@@ -182,8 +212,8 @@ pub fn normalize_endpoint(value: &Value, source: &str) -> Result<Value, &'static
     Ok(json!({ "cookie": cookie, "serial": serial, "name": name, "media_class": media_class }))
 }
 
-fn model(value: Option<&Value>) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_model_invalid";
+fn model(value: Option<&Value>) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Model;
     let text = match value {
         None => "",
         Some(Value::String(text)) => text,
@@ -195,8 +225,8 @@ fn model(value: Option<&Value>) -> Result<String, &'static str> {
     Ok(text.to_string())
 }
 
-fn language(value: &Value) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_language_invalid";
+fn language(value: &Value) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Language;
     let text = value.as_str().ok_or(INVALID)?;
     if text == "auto" {
         return Ok(text.into());
@@ -225,8 +255,8 @@ pub fn vad_threshold_percent(value: &Value) -> Option<u8> {
 }
 
 /// `realtime_settings.normalize_settings`, with `silence_duration_ms` of the core's own (#556).
-pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
-    const INVALID: &str = "realtime_settings_invalid";
+pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
+    const INVALID: Invalid = Invalid::Settings;
     let object = value.as_object().ok_or(INVALID)?;
     const KEYS: [&str; 10] =
         ["version", "server", "start_server", "base_url", "model", "mic", "speaker", "vocabulary", "silence_duration_ms", "vad_threshold"];
@@ -235,13 +265,13 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
     }
     if let Some(version) = object.get("version") {
         if !(version.is_u64() && version.as_u64() == Some(1)) {
-            return Err("realtime_settings_version");
+            return Err(Invalid::Version);
         }
     }
     let server = match object.get("server") {
         None => "external",
         Some(Value::String(s)) if s == "external" || s == "bundled" => s,
-        Some(_) => return Err("realtime_server_invalid"),
+        Some(_) => return Err(Invalid::Server),
     };
     // Saved by the versions before #1396, when a setting chose whether a switch started the
     // bundled server. The switches always start the servers they need now (decided on 2026-11-28):
@@ -252,9 +282,9 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
     let base_url = match object.get("base_url") {
         None => "http://127.0.0.1:8080",
         Some(Value::String(s)) => s,
-        Some(_) => return Err("Use http://127.0.0.1:PORT (local server only)"),
+        Some(_) => return Err(Invalid::BaseUrl),
     };
-    let base_url = astarot_tts::settings::local_url(base_url).map_err(|e| e.0)?;
+    let base_url = astarot_tts::settings::local_url(base_url).map_err(|_| Invalid::BaseUrl)?;
     let mut result = Map::new();
     result.insert("version".into(), 1.into());
     result.insert("server".into(), server.into());
@@ -267,7 +297,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
     match object.get("silence_duration_ms") {
         None | Some(Value::Null) => {}
         Some(value) => {
-            let ms = value.as_u64().filter(|ms| SILENCE_DURATION_MS.contains(ms)).ok_or("realtime_silence_invalid")?;
+            let ms = value.as_u64().filter(|ms| SILENCE_DURATION_MS.contains(ms)).ok_or(Invalid::Silence)?;
             result.insert("silence_duration_ms".into(), ms.into());
         }
     }
@@ -276,7 +306,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
     match object.get("vad_threshold") {
         None | Some(Value::Null) => {}
         Some(value) => {
-            let percent = vad_threshold_percent(value).ok_or("realtime_vad_threshold_invalid")?;
+            let percent = vad_threshold_percent(value).ok_or(Invalid::VadThreshold)?;
             result.insert("vad_threshold".into(), json!(f64::from(percent) / 100.0));
         }
     }
@@ -285,15 +315,15 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
         let row = match object.get(source) {
             None => &empty,
             Some(Value::Object(row)) => row,
-            Some(_) => return Err("realtime_source_settings_invalid"),
+            Some(_) => return Err(Invalid::SourceSettings),
         };
         if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default" | "follow_devices")) {
-            return Err("realtime_source_settings_invalid");
+            return Err(Invalid::SourceSettings);
         }
         let follow = match row.get("follow_default") {
             None => true,
             Some(Value::Bool(b)) => *b,
-            Some(_) => return Err("realtime_source_settings_invalid"),
+            Some(_) => return Err(Invalid::SourceSettings),
         };
         let language = language(row.get("language").unwrap_or(&Value::String(default_language.into())))?;
         let endpoint = match row.get("endpoint") {
@@ -309,7 +339,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
         let devices = match row.get("follow_devices") {
             None => endpoint.is_null(),
             Some(Value::Bool(b)) => *b,
-            Some(_) => return Err("realtime_source_settings_invalid"),
+            Some(_) => return Err(Invalid::SourceSettings),
         };
         let mut normalized = json!({ "language": language, "endpoint": endpoint, "follow_default": follow });
         if devices != endpoint.is_null() {
@@ -558,7 +588,7 @@ mod tests {
         assert_eq!(normalize_vocabulary(Some(&json!({ "terms": [], "removed": null }))).unwrap(), json!({ "builtin": true, "terms": [] }));
         for refused in [json!("Quest"), json!([3]), json!(["a=b"]), json!(["a,b"]), json!([""]), json!(["x".repeat(49)]),
             json!(vec!["x"; MAX_REMOVED + 1])] {
-            assert_eq!(normalize_vocabulary(Some(&json!({ "terms": [], "removed": refused }))), Err("realtime_vocabulary_invalid"), "{refused}");
+            assert_eq!(normalize_vocabulary(Some(&json!({ "terms": [], "removed": refused }))), Err(Invalid::Vocabulary), "{refused}");
         }
         let many: Vec<String> = (0..MAX_REMOVED).map(|i| format!("t{i}")).collect();
         assert_eq!(normalize_vocabulary(Some(&json!({ "removed": many }))).unwrap()["removed"].as_array().unwrap().len(), MAX_REMOVED);
@@ -696,7 +726,7 @@ mod tests {
             assert_eq!(normalize_realtime(&json!({ "vad_threshold": chosen })).unwrap()["vad_threshold"], chosen);
         }
         for bad in [json!(0.0), json!(0.04), json!(0.96), json!(1), json!(0.333), json!("0.5"), json!(-0.5), json!(true)] {
-            assert_eq!(normalize_realtime(&json!({ "vad_threshold": bad })), Err("realtime_vad_threshold_invalid"), "{bad}");
+            assert_eq!(normalize_realtime(&json!({ "vad_threshold": bad })), Err(Invalid::VadThreshold), "{bad}");
         }
     }
 
@@ -711,7 +741,7 @@ mod tests {
             assert_eq!(normalize_realtime(&json!({ "silence_duration_ms": chosen })).unwrap()["silence_duration_ms"], chosen);
         }
         for bad in [json!(99), json!(2001), json!(300.5), json!("300"), json!(-1), json!(true)] {
-            assert_eq!(normalize_realtime(&json!({ "silence_duration_ms": bad })), Err("realtime_silence_invalid"), "{bad}");
+            assert_eq!(normalize_realtime(&json!({ "silence_duration_ms": bad })), Err(Invalid::Silence), "{bad}");
         }
     }
 
@@ -752,7 +782,7 @@ mod tests {
             refused.extend(["vrct.managed.tts", "vrct.source-bridge.mic", "vrct.asr.capture.mic"]);
         }
         for name in refused {
-            assert_eq!(normalize_endpoint(&endpoint(name), "mic"), Err("asr_capture_endpoint_invalid"), "{}", name.len());
+            assert_eq!(normalize_endpoint(&endpoint(name), "mic"), Err(Invalid::CaptureEndpoint), "{}", name.len());
         }
     }
 
@@ -768,11 +798,11 @@ mod tests {
             assert_eq!(model(&kept), Ok(json!(kept)));
         }
         for refused in ["あ".repeat(201), "a\u{1f}".into(), "a\nb".into()] {
-            assert_eq!(model(&refused), Err("realtime_model_invalid"), "{}", refused.chars().count());
+            assert_eq!(model(&refused), Err(Invalid::Model), "{}", refused.chars().count());
         }
         assert!(with("version", json!(1)).is_ok());
-        assert_eq!(with("version", json!(2)), Err("realtime_settings_version"));
-        assert_eq!(with("server", json!("remote")), Err("realtime_server_invalid"));
+        assert_eq!(with("version", json!(2)), Err(Invalid::Version));
+        assert_eq!(with("server", json!("remote")), Err(Invalid::Server));
     }
 
     #[test]
@@ -796,7 +826,7 @@ mod tests {
         let following_with_a_pin = row(json!({ "endpoint": pinned, "follow_devices": true }));
         assert!(follows_devices(&following_with_a_pin));
         assert_eq!(following_with_a_pin["follow_devices"], true);
-        assert_eq!(normalize_realtime(&json!({ "mic": { "follow_devices": "yes" } })), Err("realtime_source_settings_invalid"));
+        assert_eq!(normalize_realtime(&json!({ "mic": { "follow_devices": "yes" } })), Err(Invalid::SourceSettings));
     }
 
     #[test]
@@ -937,7 +967,7 @@ mod tests {
                         prop_assert_eq!(settings["mic"].get("follow_devices"), (devices == Some(false)).then_some(&json!(false)));
                         prop_assert!(follows_devices(&settings["speaker"]) && settings["speaker"].get("follow_devices").is_none());
                     }
-                    Err(code) => prop_assert!(bad_silence || bad_language, "{code}"),
+                    Err(code) => prop_assert!(bad_silence || bad_language, "{code:?}"),
                 }
             }
 

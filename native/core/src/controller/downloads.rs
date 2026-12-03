@@ -371,8 +371,9 @@ mod refusal_tests {
 
     #[test]
     fn the_refusals_answered_with_409_are_those_the_endpoints_listed() {
-        // The 409 refusals the core answers elsewhere, with their own statuses (#1796).
-        const OTHER_ENDPOINTS: [UiErrorCode; 1] = [UiErrorCode::SpeechServerStartFailed];
+        // The rows up to `vc_runtime_closed` held these lists. The 409 refusals after them are the
+        // ones the core answers elsewhere, moved into the table group by group (#1796).
+        let lists = UiErrorCode::DownloadBusy as usize..=UiErrorCode::VcRuntimeClosed as usize;
         // The lists `CONFLICTS` of downloads.rs, translation_catalog.rs and transcription_catalog.rs,
         // and the one of the RVC runtime's setup (`runtime_status` of controller/voice), held until
         // #1350.
@@ -401,7 +402,7 @@ mod refusal_tests {
         let table: HashSet<&str> = UiErrorCode::ALL
             .iter()
             .filter(|code| code.metadata().family == Family::Refusal && code.metadata().status_class == StatusClass::Conflict)
-            .filter(|code| !OTHER_ENDPOINTS.contains(code))
+            .filter(|code| lists.contains(&(**code as usize)))
             .map(|code| code.as_str())
             .collect();
         assert_eq!(table, HashSet::from(listed));
