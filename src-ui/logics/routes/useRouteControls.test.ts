@@ -14,7 +14,7 @@ type VoiceSwitch = { on: boolean; pending: boolean };
 const ok = <T>(data: T) => ({ state: "ok", data });
 
 async function setup({ tts = { on: false, pending: false }, rvc = { on: false, pending: false }, voiceState = {} as Record<string, unknown>,
-    mic = { state: "ok", data: false }, sendToVrc = true, routeAnswer = { ok: true } } = {}) {
+    mic = { state: "ok", data: false }, sendToVrc = true, routeAnswer = { ok: true } as { ok: boolean } | Promise<{ ok: boolean }> } = {}) {
     const runtime = hooks(), calls: unknown[][] = [];
     const memory = atom(ok({ translation: true, transcription_send: true, transcription_receive: true }));
     const states = atom({ translation: ok(false), transcription_send: mic, transcription_receive: ok(false), ocr: ok(false) });
@@ -93,4 +93,27 @@ test("sending to VRChat is turned on only after the other chatbox route was kept
     refused.runVrRouteAction({ route: "chat_chatbox", part: "on", value: true });
     await refused.settled();
     assert.deepEqual(refused.calls, [["request", "/set/data/route_switches", { chat_chatbox: { on: true }, mic_chatbox: { on: false } }]]);
+});
+// A press waits for the core's answer to its route switch before what follows it, and "stop all"
+// pressed meanwhile ends it: what it would still have turned on stays off.
+test("a press that waits for its route switch goes no further after stop all", async () => {
+    let answer: (reply: { ok: boolean }) => void = () => {};
+    const held = new Promise<{ ok: boolean }>(resolve => { answer = resolve; });
+    const view = await setup({ sendToVrc: false, routeAnswer: held });
+    view.runVrRouteAction({ preset: "translation" });
+    await view.settled();
+    const before = view.calls.length;
+    assert.ok(view.calls.some(call => call[0] === "request"), "the route switch is asked for");
+    assert.ok(!view.calls.some(call => call[1] === "/set/enable/send_message_to_vrc"), "sending to VRChat waits for its answer");
+    view.runVrRouteAction({ stop_all: true });
+    await view.settled();
+    assert.deepEqual(view.calls.slice(before), [["stop"]], "stop all goes at once");
+    answer({ ok: true });
+    await view.settled();
+    await view.settled();
+    assert.deepEqual(view.calls.slice(before), [["stop"]], "nothing of the preset goes on after it");
+    // A press after stop all goes as usual.
+    view.runVrRouteAction({ route: "chat_tts", part: "on", value: true });
+    await view.settled();
+    assert.deepEqual(view.calls.slice(before + 1), [["toggleTts"], ["voice", "/set/data/voice_settings", { mode: "original" }]]);
 });

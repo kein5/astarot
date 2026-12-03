@@ -96,19 +96,36 @@ const apply = (change: Exclude<RouteChange, { kind: "route_switches" }>): void =
     }
 };
 
+// The presses of the routes and presets waiting or running, one after another, and how many times
+// "stop all" was pressed: a press made before a stop all does nothing more after it.
+let presses: Promise<void> = Promise.resolve();
+let stops = 0;
+
 // A press of the panel's routes (vr-panel-route), with the state of the moment. One of another shape
 // does nothing. `paused`: the settings pause the main features, so only "stop all" is taken.
 export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
     const action = parseVrRouteAction(payload);
     if (!action || (paused && !("stop_all" in action))) return false;
     const store = getDefaultStore();
-    // In order: a route switch is saved before what follows it, so that turning sending to VRChat
-    // on for one chatbox route comes after the other route was kept off (routeSwitches.ts). The
-    // core takes requests of different settings side by side, so the order is kept here.
-    const changes = actionChanges(sourcesOf(target => store.get(target)), action);
-    void (async () => {
-        for (const change of changes) if (!(await run(change))) return;
-    })().catch(console.error);
+    const changesNow = () => actionChanges(sourcesOf(target => store.get(target)), action);
+    if ("stop_all" in action) {
+        // At once, and ahead of every press still waiting: none of them goes on after it.
+        stops += 1;
+        for (const change of changesNow()) void run(change).catch(console.error);
+    } else {
+        // One press after another, each with the state of its own moment, and its changes in order:
+        // a route switch is saved before what follows it, so that turning sending to VRChat on for
+        // one chatbox route comes after the other route was kept off (routeSwitches.ts). The core
+        // takes requests of different settings side by side, so the order is kept here.
+        const stopsWhenPressed = stops;
+        const stopped = () => stops !== stopsWhenPressed;
+        presses = presses.then(async () => {
+            if (stopped()) return;
+            for (const change of changesNow()) {
+                if (stopped() || !(await run(change))) return;
+            }
+        }).catch(console.error);
+    }
     // The settings page brings back on leaving what it paused (ConfigPageCloseTriggerController).
     // "Stop all" pressed meanwhile stops the inputs for good: they are not brought back.
     if ("stop_all" in action) {
