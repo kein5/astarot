@@ -49,7 +49,7 @@ With the transport's read changed to ignore the cancel while it waits (a local c
 
 | Run | Stops | Not clean | Stop took (min / median / max) |
 |---|---|---|---|
-| 1 | 5 (of 20; that version of the test ended at the first failure) | 1 (round 4) | 129 ms / 142 ms / not recorded |
+| 1 | 5: rounds 0 to 3, and round 4, whose stop was made and not confirmed (20 were planned; that version of the test ended at the first failure) | 1 (round 4) | 129 ms / 142 ms / not recorded (of rounds 0 to 3) |
 | 2 | 20 | 1 (round 19) | 126 ms / 159 ms / 1.550 s |
 | 3 | 40 | 0 | 98 ms / 140 ms / 222 ms |
 | 4 | 60 | 0 | 97 ms / 142 ms / 734 ms |
@@ -82,6 +82,13 @@ To see whether the app's way of starting the process matters, a scratch program 
 The table's second row has the time of the whole stop, not of the process's end, so the two rows cannot be compared directly. The slow end did not show when the process was started directly, but 2 in 125 is too rare to say from 80 rounds that the way of starting matters. When the process of a stop that was not confirmed ended was not measured: the failures came before the test measured it. A few minutes after the failure of run 2, no speech.cpp process was running.
 
 What it means for users on such a PC: rarely, a stop with low latency on shows "Stopping the previous server could not be confirmed. Restart ASTAROT.", and the Start button of that server stays disabled until ASTAROT restarts. When the process ends after that is not known.
+
+## Decisions (2026-12-03)
+
+The decision items below were decided as follows.
+
+1. #1342 closes (a). The slow end of the process goes to a new issue.
+2. The slow end is measured first (c). The timing values are not changed.
 
 ## Decision items
 
@@ -148,7 +155,7 @@ What it means for users on such a PC: rarely, a stop with low latency on shows "
 
 | 実行 | 停止の回数 | きれいに止まらなかった回 | 停止にかかった時間（最小 / 中央値 / 最大） |
 |---|---|---|---|
-| 1 | 5（20 回の予定。このときの試験は最初の失敗で終わる形でした） | 1（round 4） | 129 ミリ秒 / 142 ミリ秒 / 記録なし |
+| 1 | 5。round 0〜3 と、止めたが確認できなかった round 4（20 回の予定。このときの試験は最初の失敗で終わる形でした） | 1（round 4） | 129 ミリ秒 / 142 ミリ秒 / 記録なし（round 0〜3 の値） |
 | 2 | 20 | 1（round 19） | 126 ミリ秒 / 159 ミリ秒 / 1.550 秒 |
 | 3 | 40 | 0 | 98 ミリ秒 / 140 ミリ秒 / 222 ミリ秒 |
 | 4 | 60 | 0 | 97 ミリ秒 / 142 ミリ秒 / 734 ミリ秒 |
@@ -181,6 +188,13 @@ Windows の `OwnedChild::end`（`native/ops/src/process.rs`）は、すぐに `T
 表の 2 行目は停止全体の時間で、プロセスが終わるまでの時間ではないため、2 つの行はそのまま比べられません。直接起動したときには終わりの遅れが出ませんでした。ただ、125 回に 2 回という頻度では、80 回で出なかったからといって起動のしかたが関係するとは言えません。停止を確認できなかった回のプロセスがいつ終わったかは測れていません。失敗が出たのは試験がその時間を測るようになる前でした。実行 2 の失敗から数分後には、speech.cpp のプロセスは動いていませんでした。
 
 このような PC の利用者には、次のように見えます。低遅延をオンにして止めると、まれに「前回のサーバーの停止を確認できません。ASTAROTを再起動してください。」が出ます。ASTAROT を起動し直すまで、そのサーバーの開始のボタンは押せません。プロセスがそのあといつ終わるかは分かっていません。
+
+## 決まったこと（2026-12-03）
+
+下の判断が要ることは、次のとおり決まりました。
+
+1. #1342 は (a) 閉じる。プロセスの終わりが遅い件は新しい Issue に分ける。
+2. 終わりが遅いプロセスは (c) 先に測る。時間の値は変えない。
 
 ## 判断が要ること
 
