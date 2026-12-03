@@ -44,6 +44,8 @@ struct Inner {
     /// A source whose capture runs but delivers nothing, as a microphone that stopped.
     stalled: [AtomicBool; 2],
     endpoints: Mutex<Vec<(Source, Endpoint, String)>>,
+    /// Why listing a source's endpoints fails, when it does.
+    unlisted: Mutex<[Option<CaptureError>; 2]>,
     default: Mutex<[Option<String>; 2]>,
 }
 
@@ -131,6 +133,11 @@ impl FakeCapture {
     pub fn set_default(&self, source: Source, name: Option<&str>) {
         self.0.default.lock().unwrap()[index(source)] = name.map(str::to_string);
     }
+
+    /// Listing `source`'s endpoints fails with `error`; `None` lists them again.
+    pub fn fail_listing(&self, source: Source, error: Option<CaptureError>) {
+        self.0.unlisted.lock().unwrap()[index(source)] = error;
+    }
 }
 
 struct Running {
@@ -217,6 +224,9 @@ impl CapturePlatform for FakeCapture {
     }
 
     fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
+        if let Some(error) = self.0.unlisted.lock().unwrap()[index(source)].clone() {
+            return Err(error);
+        }
         Ok(self.0.endpoints.lock().unwrap().iter().filter(|(s, _, _)| *s == source).map(|(_, e, l)| (e.clone(), l.clone())).collect())
     }
 
