@@ -69,7 +69,7 @@ For the current core keeping the consent record (`LEGACY_MODEL_DOWNLOAD_CONSENTS
 
 From catalog version `2026-11-16.1`, all 7 recognition models that the bundled speech.cpp (0.11.0) handles can be downloaded in every quantization type (31 entries). They are qwen3-asr-0.6b, qwen3-asr-1.7b, reazonspeech-v2, parakeet-tdt_ctc-0.6b-ja, parakeet-tdt-0.6b-v3, haas-ja-v1.0 and nemotron-3.5-transcribe.
 
-- For the revision, files, sizes, SHA-256, supported languages and default file, speech.cpp's catalog (`speech models --json`) is the source of truth. `tools/speechcpp_models.py` copies the output of the bundled version into `native/ops/data/speechcpp_models.json`. Do not copy it by hand. When the speech.cpp version goes up, run this tool again with the bundled version and raise `CATALOG_VERSION` too.
+- For the revision, files, sizes, SHA-256, supported languages and default file, speech.cpp's catalog (`speech models --json`) is the source of truth. `tools/speechcpp_models.py` copies the output of the bundled version into `native/ops/data/speechcpp_models.json`. Do not copy it by hand. When the speech.cpp version goes up, run this tool again with the bundled version and raise `CATALOG_VERSION` too. A name whose repository and files (types, file names, sizes and SHA-256) are unchanged keeps the revision already pinned: a download is kept in `<root>/<id>/<revision>/`, so a new revision would make a model already on the PC look missing, and the license review rests on the pinned revision's model card. speech.cpp 0.11.4 moved six of the seven recognizers to revisions that change only their model cards, and the app kept the reviewed ones (#556).
 - The app side records only which names to offer and the license review (`offers` in `native/ops/data/speechcpp_asr.json`). The review record is in [licensing.md](licensing.md#speechcppの音声認識モデル2026-11-16) and `licenses/speechcpp-models/NOTICE.md`.
 - `native/ops` also reads the text of the same 2 files (`downloads/speechcpp.rs`). The comparison with the copy of the Python catalog (`python_reference.json`) was retired in 0.6.0 (#746).
 - An entry's id is `<名前>-<種類>`, that is, the name and the type (for example `reazonspeech-v2-q8` or `nemotron-35-transcribe-iq4nl`). The existing `haas-ja-q8` and `qwen3-asr-06b-q8` keep the same ids, so their downloaded folders can be used as they are.
@@ -343,7 +343,7 @@ An RVC voice model and index alone do not run. A separate runtime is needed (fro
 
 ## Guidance by GPU and free VRAM
 
-Opening the TTS settings runs the bundled, integrity-checked speech.cpp (currently 0.11.2; 0.9.0 when this section was tested) with `devices --json`. No model is loaded. It shows the GPU name and its total and free memory, with the time of the check, and a button to check again was added. The run is asynchronous in the backend with a 3-second timeout; at exit, only the child processes it owns are terminated, and any that do not respond are killed and reaped. After receiving the output of the pinned executable, it checks that the output is within 64 KiB and validates the JSON types and value ranges. No arbitrary executable or URL can be given.
+Opening the TTS settings runs the bundled, integrity-checked speech.cpp (currently 0.11.4; 0.9.0 when this section was tested) with `devices --json`. No model is loaded. It shows the GPU name and its total and free memory, with the time of the check, and a button to check again was added. The run is asynchronous in the backend with a 3-second timeout; at exit, only the child processes it owns are terminated, and any that do not respond are killed and reaped. After receiving the output of the pinned executable, it checks that the output is within 64 KiB and validates the JSON types and value ranges. No arbitrary executable or URL can be given.
 
 Because the same GGUF is used on every supported backend, models are not split by GPU vendor; a standard candidate and a light candidate are suggested according to free memory. However, hardware testing is limited to Linux / RTX 4080 SUPER / Vulkan. The display does not claim that runs on AMD, Intel, Metal or CPU have been confirmed.
 
@@ -466,7 +466,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 
 カタログ版 `2026-11-16.1` から、同梱のspeech.cpp（0.11.0）が扱う認識モデル7種を、量子化の種類ごとにすべて取得できる（31件）。対象はqwen3-asr-0.6b、qwen3-asr-1.7b、reazonspeech-v2、parakeet-tdt_ctc-0.6b-ja、parakeet-tdt-0.6b-v3、haas-ja-v1.0、nemotron-3.5-transcribeである。
 
-- revision、ファイル、容量、SHA-256、対応言語、既定のファイルはspeech.cppのカタログ（`speech models --json`）を正とする。`tools/speechcpp_models.py`が同梱するバージョンの出力を`native/ops/data/speechcpp_models.json`へ写す。手で書き写さない。speech.cppのバージョンを上げたら、同梱するバージョンでこのツールを実行し直して`CATALOG_VERSION`も上げる。
+- revision、ファイル、容量、SHA-256、対応言語、既定のファイルはspeech.cppのカタログ（`speech models --json`）を正とする。`tools/speechcpp_models.py`が同梱するバージョンの出力を`native/ops/data/speechcpp_models.json`へ写す。手で書き写さない。speech.cppのバージョンを上げたら、同梱するバージョンでこのツールを実行し直して`CATALOG_VERSION`も上げる。リポジトリとファイル（種類、ファイル名、容量、SHA-256）が変わらない名前は、固定済みのrevisionのままにする。取得したファイルは`<root>/<id>/<revision>/`に置くので、revisionが変わるとPCにあるモデルが無いように見えるうえ、ライセンスの審査は固定したrevisionのモデルカードにもとづくためである。speech.cpp 0.11.4は7つの認識モデルのうち6つを、モデルカードだけを変えたrevisionに移したが、アプリは審査済みのrevisionを使い続けた（#556）。
 - アプリ側に書くのは、どの名前を出すかとライセンスの審査（`native/ops/data/speechcpp_asr.json`の`offers`）だけである。審査の記録は[licensing.md](licensing.md#speechcppの音声認識モデル2026-11-16)と`licenses/speechcpp-models/NOTICE.md`にある。
 - `native/ops`も同じ2つのファイルの文字列を読む（`downloads/speechcpp.rs`）。Pythonのカタログの写し（`python_reference.json`）との照合は、0.6.0で引退させた（#746）。
 - エントリのidは`<名前>-<種類>`（例：`reazonspeech-v2-q8`、`nemotron-35-transcribe-iq4nl`）。以前からある`haas-ja-q8`と`qwen3-asr-06b-q8`は同じidのままなので、取得済みのフォルダーをそのまま使える。
@@ -738,7 +738,7 @@ RVC音声モデル/indexだけでは動作しない。別途runtime（2026-11-15
 
 ## GPU・空きVRAMによる案内
 
-TTS設定を開くと、整合性確認済みの同梱speech.cpp（現在は0.11.2。この節の試験時は0.9.0）を `devices --json` で実行する。モデルはロードしない。GPU名、総容量・空き容量、確認時刻を表示し、再確認ボタンも設けた。実行はバックエンドの非同期処理で3秒timeout、終了時は所有する子プロセスだけをterminateし、応答しなければkillして回収する。固定実行ファイルの出力を受け取った後、64 KiB以内かとJSONの型・値域を検証する。任意の実行ファイルやURLは指定できない。
+TTS設定を開くと、整合性確認済みの同梱speech.cpp（現在は0.11.4。この節の試験時は0.9.0）を `devices --json` で実行する。モデルはロードしない。GPU名、総容量・空き容量、確認時刻を表示し、再確認ボタンも設けた。実行はバックエンドの非同期処理で3秒timeout、終了時は所有する子プロセスだけをterminateし、応答しなければkillして回収する。固定実行ファイルの出力を受け取った後、64 KiB以内かとJSONの型・値域を検証する。任意の実行ファイルやURLは指定できない。
 
 同じGGUFを各対応バックエンドで利用するため、GPUメーカー別にモデルを分けず、空き容量に応じて標準候補と軽量候補を案内する。ただし、実機検証はLinux / RTX 4080 SUPER / Vulkanに限る。AMD・Intel・Metal・CPUの実行成功を確認した表示にはしない。
 

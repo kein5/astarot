@@ -284,7 +284,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_06b",
@@ -468,7 +468,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_06b",
@@ -620,7 +620,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_06b",
@@ -772,7 +772,7 @@
               "yue",
               "zh"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_06b",
@@ -894,7 +894,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_17b",
@@ -1016,7 +1016,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_17b",
@@ -1138,7 +1138,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_17b",
@@ -1260,7 +1260,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "qwen3_asr_17b",
@@ -1355,7 +1355,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "reazonspeech",
@@ -1425,7 +1425,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "reazonspeech",
@@ -1491,7 +1491,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "reazonspeech",
@@ -1557,7 +1557,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "reazonspeech",
@@ -1623,7 +1623,7 @@
             "start": [
               "ja"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "reazonspeech",
@@ -1687,7 +1687,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_ja",
@@ -1751,7 +1751,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_ja",
@@ -1815,7 +1815,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_ja",
@@ -1879,7 +1879,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_ja",
@@ -1943,7 +1943,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_ja",
@@ -2041,7 +2041,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_v3",
@@ -2173,7 +2173,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_v3",
@@ -2295,7 +2295,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_v3",
@@ -2417,7 +2417,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_v3",
@@ -2539,7 +2539,7 @@
               "sl",
               "uk"
             ],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "parakeet_v3",
@@ -2627,7 +2627,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "haas",
@@ -2691,7 +2691,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "haas",
@@ -2755,7 +2755,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "haas",
@@ -2819,7 +2819,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "haas",
@@ -2883,7 +2883,7 @@
             ],
             "detects": false,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "haas",
@@ -2986,7 +2986,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "nemotron_asr",
@@ -3128,7 +3128,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "nemotron_asr",
@@ -3270,7 +3270,7 @@
             ],
             "detects": true,
             "start": [],
-            "version": "0.11.2"
+            "version": "0.11.4"
           },
           "profile": {
             "summary": "nemotron_asr",
