@@ -62,7 +62,7 @@ Start the installed `astarot.exe`, and check the migration of the settings and w
 
 ### Taking the WebView2 net log again
 
-These steps repeat the measurement in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic): the installed app runs for 150 seconds with an empty WebView2 data folder while WebView2 writes its net log. Run them in PowerShell.
+These steps repeat the measurement in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic): the installed app runs for 150 seconds with an empty WebView2 data folder while WebView2 writes its net log. Run them in a new PowerShell window and close it at the end: the variables that step 2 sets then exist only in that window, and any values your own environment gives them stay as they were.
 
 1. Read the WebView2 Runtime's version. Microsoft documents it as the `pv` value under these keys: the first holds a per-machine install and the second a per-user one, so at least one of them answers.
 
@@ -88,18 +88,33 @@ These steps repeat the measurement in [WebView2 network traffic](../../docs/spec
    - WebView2 appends `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` after the app's own arguments, so `--disable-background-networking` stays on. The value is one string of arguments, which is why the path must not contain spaces.
    - `ASTAROT_TELEMETRY=off` keeps the app from sending usage data while it runs with the empty settings.
 
-3. Leave the app for 150 seconds without typing or audio. Then quit it with Quit in the tray icon's menu, so that WebView2 finishes the file. Remove the four variables before you start ASTAROT again from the same window: `Remove-Item Env:ASTAROT_CONFIG_DIR, Env:WEBVIEW2_USER_DATA_FOLDER, Env:ASTAROT_TELEMETRY, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`.
-4. Count the requests by host. After the first line, which holds the constants, each line of the file holds one event, and the start of a request (`URL_REQUEST_START_JOB`) carries its URL.
+3. Leave the app for 150 seconds without typing or audio. Then quit it with Quit in the tray icon's menu, so that WebView2 finishes the file.
+4. Check the file and list the requests. After the first line, which holds the constants, each line of the file holds one event, and the start of a request (`URL_REQUEST_START_JOB`) carries its URL and its time. The commands below count the requests by host, list the component update checks with the seconds since the first event and their paths, and keep every request in `requests.csv`. A file that is missing, empty or without request events means the measurement failed, not that nothing was sent: the commands then stop with an error, and you start again from step 2.
 
    ```powershell
-   $log = Get-Content "$d\netlog.json"
-   $start = [regex]::Match($log[0], '"URL_REQUEST_START_JOB":(\d+)').Groups[1].Value
-   $log | ForEach-Object {
-     if ($_ -match ('"type":' + $start + '},?$') -and $_ -match '"url":"([^"]+)"') { ([uri]$Matches[1]).Host }
-   } | Group-Object | Sort-Object Count -Descending | Format-Table Count, Name
+   $file = "$d\netlog.json"
+   $log = @(if (Test-Path $file) { Get-Content $file })
+   $start = if ($log.Count -gt 2) { [regex]::Match($log[0], '"URL_REQUEST_START_JOB":(\d+)').Groups[1].Value }
+   $requests = @(if ($start) {
+     $t0 = [long][regex]::Match($log[2], '"time":"(\d+)"').Groups[1].Value
+     $log | ForEach-Object {
+       if ($_ -match ('"type":' + $start + '},?$') -and $_ -match '"url":"([^"]+)"') {
+         $url = [uri]$Matches[1]
+         $null = $_ -match '"time":"(\d+)"'
+         [pscustomobject]@{ Seconds = [math]::Round(([long]$Matches[1] - $t0) / 1000, 1); Host = $url.Host; Path = $url.AbsolutePath }
+       }
+     }
+   })
+   if ($requests.Count -eq 0) {
+     Write-Error "No requests in $file (missing, empty or without request events): the measurement failed."
+   } else {
+     $requests | Export-Csv "$d\requests.csv" -NoTypeInformation
+     $requests | Group-Object Host | Sort-Object Count -Descending | Format-Table Count, Name
+     $requests | Where-Object Path -like '/componentupdater/*' | Format-Table Seconds, Host, Path
+   }
    ```
 
-5. Compare the counts with the table in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic). `config.edge.skype.com` should be absent, and `edge.microsoft.com` (the component update checks) should come only a few times right after the start. If `config.edge.skype.com` appears, or the update checks keep coming, the switch no longer works: write it under "Remaining concerns and defects" in the report. Either way, put the Runtime version and the counts by host in the report. Keep `netlog.json` in the working folder and do not attach it to public text, because it lists every address WebView2 reached. After a measurement on a new major version, a pull request replaces 158 above and the results in the spec.
+5. Compare the results with the table in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic). `config.edge.skype.com` should be absent. The component update checks are the `/componentupdater/` requests to `edge.microsoft.com` (the host also serves other requests), and they should come only a few times in the first seconds. If `config.edge.skype.com` appears, or update checks come later in the 150 seconds, the switch no longer works: write it under "Remaining concerns and defects" in the report. Either way, put the Runtime version, the counts by host and the rows of the update checks in the report. Keep `netlog.json` and `requests.csv` in the working folder and do not attach them to public text, because they list every address WebView2 reached. After a measurement on a new major version, a pull request replaces 158 above and the results in the spec.
 
 ## 6. Checking the update channels (SERGULATH CLI)
 
@@ -229,7 +244,7 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 
 ### WebView2のnet logを取り直す
 
-[WebView2の通信](../../docs/spec/external-interfaces.md#webview2の通信)の計測をもう一度行う手順です。インストールしたアプリを、空のWebView2のデータフォルダーで150秒動かし、その間にWebView2がnet logを書きます。PowerShellで実行します。
+[WebView2の通信](../../docs/spec/external-interfaces.md#webview2の通信)の計測をもう一度行う手順です。インストールしたアプリを、空のWebView2のデータフォルダーで150秒動かし、その間にWebView2がnet logを書きます。新しいPowerShellのウィンドウで実行し、最後にそのウィンドウを閉じます。2で設定する変数はそのウィンドウの中だけにあり、利用者の環境がその変数に与えている値はそのまま残ります。
 
 1. WebView2 Runtimeの版を読みます。Microsoftの文書では、次のキーの `pv` の値が版です。1つ目はPC全体へのインストール、2つ目は利用者ごとのインストールのキーなので、少なくともどちらか一方が答えます。
 
@@ -255,18 +270,33 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
    - WebView2は `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` をアプリの起動引数の後ろに足すので、`--disable-background-networking` は有効なままです。値は起動引数を並べた1つの文字列なので、パスに空白を含めません。
    - `ASTAROT_TELEMETRY=off` にすると、空の設定で動かしている間、アプリは利用状況を送りません。
 
-3. 文字の入力も音声も使わずに、アプリを150秒そのままにします。そのあと、トレイアイコンのメニューの「終了」で終了し、WebView2にファイルを書き終えさせます。同じウィンドウからASTAROTをもう一度起動する前に、4つの変数を消します：`Remove-Item Env:ASTAROT_CONFIG_DIR, Env:WEBVIEW2_USER_DATA_FOLDER, Env:ASTAROT_TELEMETRY, Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`。
-4. 要求を宛先のホストごとに数えます。ファイルは、定数を収めた1行目のあとに、1行に1つの出来事を収めています。要求の開始（`URL_REQUEST_START_JOB`）の行に、そのURLがあります。
+3. 文字の入力も音声も使わずに、アプリを150秒そのままにします。そのあと、トレイアイコンのメニューの「終了」で終了し、WebView2にファイルを書き終えさせます。
+4. ファイルを確かめ、要求を一覧にします。ファイルは、定数を収めた1行目のあとに、1行に1つの出来事を収めています。要求の開始（`URL_REQUEST_START_JOB`）の行に、そのURLと時刻があります。次のコマンドは、要求を宛先のホストごとに数え、コンポーネントの更新の確認を最初の出来事からの秒数とパスとともに並べ、すべての要求を `requests.csv` に残します。ファイルが無い、空、または要求の出来事を含まないときは、何も送られなかったのではなく、計測が失敗しています。そのときコマンドはエラーで止まるので、2からやり直します。
 
    ```powershell
-   $log = Get-Content "$d\netlog.json"
-   $start = [regex]::Match($log[0], '"URL_REQUEST_START_JOB":(\d+)').Groups[1].Value
-   $log | ForEach-Object {
-     if ($_ -match ('"type":' + $start + '},?$') -and $_ -match '"url":"([^"]+)"') { ([uri]$Matches[1]).Host }
-   } | Group-Object | Sort-Object Count -Descending | Format-Table Count, Name
+   $file = "$d\netlog.json"
+   $log = @(if (Test-Path $file) { Get-Content $file })
+   $start = if ($log.Count -gt 2) { [regex]::Match($log[0], '"URL_REQUEST_START_JOB":(\d+)').Groups[1].Value }
+   $requests = @(if ($start) {
+     $t0 = [long][regex]::Match($log[2], '"time":"(\d+)"').Groups[1].Value
+     $log | ForEach-Object {
+       if ($_ -match ('"type":' + $start + '},?$') -and $_ -match '"url":"([^"]+)"') {
+         $url = [uri]$Matches[1]
+         $null = $_ -match '"time":"(\d+)"'
+         [pscustomobject]@{ Seconds = [math]::Round(([long]$Matches[1] - $t0) / 1000, 1); Host = $url.Host; Path = $url.AbsolutePath }
+       }
+     }
+   })
+   if ($requests.Count -eq 0) {
+     Write-Error "No requests in $file (missing, empty or without request events): the measurement failed."
+   } else {
+     $requests | Export-Csv "$d\requests.csv" -NoTypeInformation
+     $requests | Group-Object Host | Sort-Object Count -Descending | Format-Table Count, Name
+     $requests | Where-Object Path -like '/componentupdater/*' | Format-Table Seconds, Host, Path
+   }
    ```
 
-5. 数えた結果を[WebView2の通信](../../docs/spec/external-interfaces.md#webview2の通信)の表と比べます。`config.edge.skype.com` は出ず、`edge.microsoft.com`（コンポーネントの更新の確認）は起動の直後に数回だけ出るはずです。`config.edge.skype.com` が出たときや、更新の確認が続くときは、スイッチが効かなくなっています。報告の「残っている懸念・不具合」に書きます。どちらの場合も、Runtimeの版とホストごとの回数を報告に書きます。`netlog.json` は作業用のフォルダーに残し、公開する文章に添付しません。WebView2がつないだ宛先がすべて載っているためです。新しいメジャー版で計測したあとは、PRで上の158と仕様の結果を書き換えます。
+5. 結果を[WebView2の通信](../../docs/spec/external-interfaces.md#webview2の通信)の表と比べます。`config.edge.skype.com` は出ないはずです。コンポーネントの更新の確認は、`edge.microsoft.com` への `/componentupdater/` の要求です（このホストはほかの要求にも使われます）。最初の数秒に数回だけ出るはずです。`config.edge.skype.com` が出たときや、150秒の後のほうにも更新の確認が出るときは、スイッチが効かなくなっています。報告の「残っている懸念・不具合」に書きます。どちらの場合も、Runtimeの版、ホストごとの回数、更新の確認の行を報告に書きます。`netlog.json` と `requests.csv` は作業用のフォルダーに残し、公開する文章に添付しません。WebView2がつないだ宛先がすべて載っているためです。新しいメジャー版で計測したあとは、PRで上の158と仕様の結果を書き換えます。
 
 ## 6. 更新チャネルの確認（SERGULATH CLI）
 
