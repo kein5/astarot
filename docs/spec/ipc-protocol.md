@@ -124,7 +124,7 @@ A line that something in the UI waits on is a request in flight (#1327). That is
 |---|---|
 | Answer | The receive routes handle the line: a 200 is applied, and a refusal puts the control back as described above |
 | Send failed | The control goes back to the last confirmed value, and the user is told that the request was not sent. A language write that was not sent fails; one whose write started is not confirmed and keeps its ownership |
-| Wait ran out (30 seconds; 10 minutes for a feature's own request) | The caller learns that the request is not confirmed. A language write is shown as not confirmed and keeps its ownership. A write whose control has a read has that control read again, and the read's answer releases it. A read, and a control without a read (the main switches and the volume tests), stay held until an answer comes or the session stops |
+| Wait ran out (30 seconds; 10 minutes for a feature's own request) | The caller learns that the request is not confirmed. A language write is shown as not confirmed and keeps its ownership. A write whose control has a read has that control read again, and the read's answer releases it. The core runs a read and a write of a setting under different locks, so while the write still runs, the read can give the value from before it; the write's late answer then applies its own value. A read, and a control without a read (the main switches and the volume tests), stay held until an answer comes or the session stops |
 | Session stopped | Every request ends, and the UI lets go of everything it holds |
 
 The tracker is the only clock of these waits. A late answer settles nothing and goes to the receive routes as any other line. Writes are never resent. The features' pages still keep their own shorter timers that say an answer is late (the voice, the speech servers, the model downloads, the audition, the stop and a form's save). These timers do not end the request.
@@ -451,7 +451,7 @@ UIのどこかが応答を待つ行を、処理中の要求と呼ぶ（#1327）�
 |---|---|
 | 応答 | 受信の振り分けが行を扱う。200は反映し、断りでは上に書いたとおり制御を戻す |
 | 送信の失敗 | 制御を最後に確認した値へ戻し、送れなかったことを知らせる。送れなかった言語の書き込みは失敗とし、書き込みが始まったものは未確認として持ち主のままにする |
-| 待ち時間の終わり（30秒。機能自身の要求は10分） | 呼び出し元には未確認と伝える。言語の書き込みは未確認と示し、持ち主のままにする。読み取り先のある制御への書き込みは、その制御を読み直し、読み取りの応答で待機を解除する。読み取りと、読み取り先のない制御（メインスイッチと音量テスト）は、応答が届くかセッションが止まるまで待機のままにする |
+| 待ち時間の終わり（30秒。機能自身の要求は10分） | 呼び出し元には未確認と伝える。言語の書き込みは未確認と示し、持ち主のままにする。読み取り先のある制御への書き込みは、その制御を読み直し、読み取りの応答で待機を解除する。中核は設定の読み取りと書き込みを別のロックで動かすので、書き込みがまだ動いている間は、読み取りが書き込みの前の値を返すことがある。そのときは、遅れて届いた書き込みの応答がその値を反映する。読み取りと、読み取り先のない制御（メインスイッチと音量テスト）は、応答が届くかセッションが止まるまで待機のままにする |
 | セッションの停止 | すべての要求が終わり、UIは持っているものをすべて手放す |
 
 待ち時間を数えるのはこの追跡だけである。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みは再送しない。各機能の画面は、応答が遅れていると早めに伝える短い時計を今も別に持つ（読み上げ、音声サーバー、モデルの取得、試聴、停止、フォームの保存）。これらの時計は要求を終わらせない。
