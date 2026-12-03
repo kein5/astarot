@@ -14,7 +14,9 @@ import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 // sent: whether the request went out (false: it could not be sent), at once or later, or how the
 // core answered one that waits for its answer (errors/featureRefusal.ts).
-async function load(context: TestContext, sent: (endpoint: string) => FeatureAnswer | Promise<FeatureAnswer> = () => true) {
+// "unconfirmed": a request that waits for its answer, whose wait ran out without one.
+type Sent = FeatureAnswer | "unconfirmed";
+async function load(context: TestContext, sent: (endpoint: string) => Sent | Promise<Sent> = () => true) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const requests: [string, unknown][] = [], said: [string, string][] = [];
@@ -22,7 +24,12 @@ async function load(context: TestContext, sent: (endpoint: string) => FeatureAns
         "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest, "./voiceActionNotice.ts": voiceActionNotices(said),
         "../common/ipcClient.ts": {
             sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return await sent(endpoint) !== false; },
-            requestCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return replyOf(endpoint, await sent(endpoint)); },
+            requestCommand: async (endpoint: string, data?: unknown) => {
+                requests.push([endpoint, data]);
+                const answer = await sent(endpoint);
+                return answer === "unconfirmed" ? { ok: false, reason: "unconfirmed" } : replyOf(endpoint, answer);
+            },
+            AWAIT_ANSWER: {},
         },
     });
     const render = () => runtime.render(voice.useVoice);
@@ -84,7 +91,7 @@ test("an engine's voices are taken from the answer to the newest check, and the 
 
 test("a check that could not be sent ends its wait with the engine unavailable", async context => {
     const s = await load(context, () => false);
-    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+    assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }), false);
     await s.render().send("/get/data/tts_engine_voices", { engine: "aivisspeech", url: "http://127.0.0.1:10101", catalog: true });
     const { engineVoices, engineChecks, error } = s.render();
     assert.deepEqual(engineVoices && { ...engineVoices, request_id: "" }, { request_id: "", engine: "voicevox", pending: false, voices: [],
@@ -93,6 +100,66 @@ test("a check that could not be sent ends its wait with the engine unavailable",
         { request_id: "", pending: false, connected: false, error_code: "backend_unavailable" });
     assert.equal(engineChecks.voicevox, undefined, "the check being edited is not the catalog's");
     assert.equal(error, "backend_unavailable");
+});
+
+// A check the core refused, or answered in another shape (taken as a failed answer, logics/ipc/codecs),
+// never reaches updateEngineVoices: it ends as not connected, with the refusal's code, so that the
+// catalog's card and the check's button do not wait for good (#1334).
+test("a check refused, or answered in another shape, ends as not connected", async context => {
+    for (const [answer, code] of [[{ status: 500, result: null }, "voice_request_failed"],
+        [{ status: 400, result: { error_code: "tts_engine_request_invalid" } }, "tts_engine_request_invalid"]] as const) {
+        const s = await load(context, () => answer);
+        // A command without the answer says only that it was sent.
+        assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }), true);
+        await s.render().send("/get/data/tts_engine_voices", { engine: "aivisspeech", url: "http://127.0.0.1:10101", catalog: true });
+        const { engineVoices, engineChecks, error } = s.render();
+        assert.deepEqual(engineVoices && { ...engineVoices, request_id: "" }, { request_id: "", engine: "voicevox", pending: false, voices: [],
+            connected: false, error_code: code });
+        assert.deepEqual(engineChecks.aivisspeech && { ...engineChecks.aivisspeech, request_id: "" },
+            { request_id: "", pending: false, connected: false, error_code: code });
+        // The refusal is the notice's to say, as before: the page's error stays as it was.
+        assert.equal(error, null);
+        // A caller that reads the answer gets it.
+        assert.deepEqual(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }, {}),
+            { endpoint: "/get/data/tts_engine_voices", ...answer });
+    }
+});
+
+// A refused check ends only itself: the check being edited and the catalog's are kept apart.
+test("a refused check ends only itself", async context => {
+    const s = await load(context, endpoint => endpoint === "/get/data/tts_engine_voices" && refuseNext.value
+        ? { status: 400, result: { error_code: "tts_engine_request_invalid" } } : true);
+    const refuseNext = { value: false };
+    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+    const edited = s.render().engineVoices;
+    refuseNext.value = true;
+    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021", catalog: true });
+    assert.deepEqual(s.render().engineVoices, edited, "the check being edited still waits");
+    assert.deepEqual(s.render().engineChecks.voicevox && { ...s.render().engineChecks.voicevox, request_id: "" },
+        { request_id: "", pending: false, connected: false, error_code: "tts_engine_request_invalid" });
+    // A refused edited check leaves a catalog check of the same engine as it was.
+    const catalog = s.render().engineChecks.voicevox;
+    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+    assert.equal(s.render().engineVoices?.pending, false);
+    assert.equal(s.render().engineChecks.voicevox, catalog);
+});
+
+// A check whose answer never came (its wait ran out) ends on its own, as not confirmed: the voice
+// page's error, which the voice's other requests set, stays as it was.
+test("a check whose answer never came ends as not confirmed, and leaves the page's error alone", async context => {
+    const s = await load(context, () => "unconfirmed");
+    s.render().updateError("voice_route_closed");
+    assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }), true);
+    await s.render().send("/get/data/tts_engine_voices", { engine: "aivisspeech", url: "http://127.0.0.1:10101", catalog: true });
+    const { engineVoices, engineChecks, error } = s.render();
+    assert.deepEqual(engineVoices && { ...engineVoices, request_id: "" }, { request_id: "", engine: "voicevox", pending: false, voices: [],
+        connected: false, error_code: "voice_request_unconfirmed" });
+    assert.deepEqual(engineChecks.aivisspeech && { ...engineChecks.aivisspeech, request_id: "" },
+        { request_id: "", pending: false, connected: false, error_code: "voice_request_unconfirmed" });
+    assert.equal(error, "voice_route_closed");
+    // A caller that reads the answer has none, and the page's error stays as it was for it too.
+    assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }, {}), false);
+    assert.deepEqual([s.render().engineVoices?.error_code, s.render().error], ["voice_request_unconfirmed", "voice_route_closed"]);
 });
 
 test("a switch that could not be sent waits for nothing, and a late failure leaves a newer switch waiting", async context => {

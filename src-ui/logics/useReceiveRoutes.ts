@@ -59,7 +59,7 @@ import { sayerOf } from "./errors/backendErrorRoutes.ts";
 import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
 import { pendingRequestRecovery } from "./common/pendingRequestRecovery.ts";
 import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } from "./main/languageMutations";
-import { decodeAnswer } from "./ipc/codecs/index.ts";
+import { answerCodecs, decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
 import { receiveReply, sendCommand } from "./common/ipcClient.ts";
@@ -69,6 +69,9 @@ import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
 import type { InitializationRoutes } from "./common/initializationFields.ts";
 
 const INIT_FIELD_VALIDATORS = createInitializationValidators(SETTINGS_ARRAY);
+// The checks of the core's answers (logics/ipc/codecs, #1334), those of the settings whose value is
+// an object among them.
+const ANSWER_CHECKS = answerCodecs(SETTINGS_ARRAY);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 // A field of a value the backend sent, read as `value?.[name]` reads it.
@@ -280,7 +283,18 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     };
 
     const receiveLine = (message: unknown) => {
-        const parsed_data = readBackendResponse(message);
+        const received = readBackendResponse(message);
+        // An answer the UI checks (logics/ipc/codecs, #1334) is checked before anything takes it.
+        // One of another shape is not applied: the UI keeps what it had, and the console says only
+        // where it differs. It goes on as a failed answer (500) without what it carried, so that
+        // what waits for it lets go: the request's caller (requestCommand) says its failure as it
+        // says the core's, a value held pending and a language write read again, and a typed
+        // message is marked as failed. It is a notice only to a request that leaves its failure to
+        // the notice: a line that answers no waiting request, such as a poll's, is not.
+        const answer = received.status === 200 ? decodeAnswer(received.endpoint, received.result, ANSWER_CHECKS) : null;
+        const misshapen = answer?.ok === false;
+        if (misshapen) console.error("An answer of another shape was not applied", received.endpoint, answer.error);
+        const parsed_data: BackendResponse = misshapen ? { ...received, status: 500, result: null } : received;
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
         // request first; the routes below still handle the line as any other. Its error policy says
@@ -289,7 +303,10 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // that answers no waiting request has none, and its refusal is a notice
         // (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
-        const noticed = sayerOf(errorPolicy) === "notice";
+        const noticed = sayerOf(errorPolicy) === "notice" && !(misshapen && errorPolicy === null);
+        // The core did what was asked, whatever the shape of its answer: what it changed is read
+        // again below all the same.
+        const done = received.status === 200;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
@@ -298,15 +315,18 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
         pendingRequestRecovery.receive(parsed_data, readAgain);
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
-            failSentMessageLog(fieldOf(result, "data") ?? result);
+            // A typed message answered in another shape fails its own row when the answer names it,
+            // and every typed message waiting for its answer when it does not.
+            const named = fieldOf(received.result, "id");
+            failSentMessageLog(misshapen ? (typeof named === "string" ? { id: named } : undefined) : fieldOf(result, "data") ?? result);
         }
         // An entry was used: the custom Whisper server's address, key and models changed with it.
-        if (status === 200 && endpoint === TRANSCRIPTION_CATALOG_USE) {
+        if (done && endpoint === TRANSCRIPTION_CATALOG_USE) {
             for (const read of TRANSCRIPTION_CATALOG_READS) askAgain(read);
         }
         // An entry came, went or was used: the local models and the OpenAI-compatible engine
         // the settings show may have changed with it.
-        if (status === 200 && TRANSLATION_CATALOG_CHANGES.includes(endpoint)) {
+        if (done && TRANSLATION_CATALOG_CHANGES.includes(endpoint)) {
             for (const read of TRANSLATION_CATALOG_READS) askAgain(read);
         }
         // The translation model in use changed, from the model list or a catalog card, or a model
@@ -314,22 +334,22 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // counts as downloaded): the catalog's cards say which one is in use and which can be used,
         // so they are read again (#1228). Without the second, a model downloaded from its card
         // stayed "Not downloaded" there, and pressing the card opened its review again.
-        if (status === 200 && TRANSLATION_WEIGHT_CHANGES.includes(endpoint)) catalogRead("/get/data/translation_catalog");
+        if (done && TRANSLATION_WEIGHT_CHANGES.includes(endpoint)) catalogRead("/get/data/translation_catalog");
         // Enabling OBS also starts the WebSocket server it depends on.
-        if (status === 200 && endpoint === "/set/enable/obs_browser_source") askAgain("/get/data/websocket_server");
+        if (done && endpoint === "/set/enable/obs_browser_source") askAgain("/get/data/websocket_server");
         // On Linux the Device page Mic choice is the default RVC input (`preferred`).
-        if (status === 200 && ["/set/data/selected_mic_host", "/set/data/selected_mic_device",
+        if (done && ["/set/data/selected_mic_host", "/set/data/selected_mic_device",
             "/run/selected_mic_host", "/run/selected_mic_device"].includes(endpoint)) {
             voiceRead("/get/data/direct_voice_sources");
         }
-        if (status === 200 && ["/run/apply_model_download", "/run/apply_user_model"].includes(endpoint)) {
+        if (done && ["/run/apply_model_download", "/run/apply_user_model"].includes(endpoint)) {
             speechRead("/get/data/speech_server_settings");
             voiceRead("/get/data/direct_voice_state");
         }
         // Saving the speech settings stops what is being read and starts a new TTS generation
         // (native/tts/src/scheduler.rs). The switch sends the generation it knows, so it must
         // learn the new one now: at the next poll, a press made before it would be refused.
-        if (status === 200 && endpoint === "/set/data/voice_settings") voiceRead("/get/data/voice_status");
+        if (done && endpoint === "/set/data/voice_settings") voiceRead("/get/data/voice_status");
         // The main TTS toggle can start or stop a bundled server; keep Settings in step.
         if (["/run/enable_tts", "/run/disable_tts"].includes(endpoint)) speechRead("/get/data/speech_server_state");
         // On Linux these switches drive realtime ASR and may start or stop the
@@ -338,12 +358,12 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             speechRead("/get/data/speech_server_state");
             realtimeRead("/get/data/realtime_asr_state");
         }
-        if (status === 200 && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness", talkAiProxyRead);
+        if (done && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness", talkAiProxyRead);
         // The address of the local entry and whether it sees the screen are in the catalog; a new
         // one is read with it.
-        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog", talkAiRead);
+        if (done && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog", talkAiRead);
         // Another partner starts with its own voice: the core cleared the voice (#1504).
-        if (status === 200 && endpoint === "/set/data/talk_ai_provider") askAgain("/get/data/talk_ai_voice");
+        if (done && endpoint === "/set/data/talk_ai_provider") askAgain("/get/data/talk_ai_voice");
         // The microphone is Talk AI's while it talks (#969, decision 9): turning recognition on
         // then is refused, and the switch goes back. Say why where the user pressed it.
         if (noticed && status === 409 && errorCodeOf(result) === "talk_microphone_in_use") {
@@ -397,19 +417,8 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         switch (status) {
             case 200:
                 if (endpoint in routes) {
-                    // An answer the UI checks (logics/ipc/codecs) is applied only in its shape:
-                    // one of another shape leaves what the UI had, and says only where it differs.
-                    const answer = decodeAnswer(endpoint, result);
-                    if (!answer.ok) {
-                        console.error("An answer of another shape was not applied", endpoint, answer.error);
-                        // What waits for this answer takes it as a failed one: a value held
-                        // pending, and a language write, let go of the request and read again.
-                        const failed = { ...parsed_data, status: 500 };
-                        pendingRequestRecovery.receive(failed, readAgain);
-                        receiveLanguageMutation(failed, readAgain);
-                        break;
-                    }
-                    routes[endpoint](answer.value);
+                    // Checked above: an answer the UI checks is here only in its shape.
+                    routes[endpoint](result);
                     // The top bar's stop (#937): its answer, the voice status above, also says the
                     // core has stopped, which the button shows.
                     if (endpoint === "/run/stop_voice") stopVoiceAnswered();
@@ -457,7 +466,8 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                 break;
 
             case 500:
-                console.error("Unexpected sidecar error", parsed_data);
+                // An answer of another shape has said where above.
+                if (!misshapen) console.error("Unexpected sidecar error", parsed_data);
                 if (noticed) showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint }), { hide_duration: null });
                 break;
 

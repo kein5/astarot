@@ -6680,6 +6680,22 @@
         }
       ]
     },
+    "/get/data/model_download_state": {
+      "observation_id": "<observation>",
+      "jobs": {},
+      "downloaded": {},
+      "unreadable": []
+    },
+    "/get/data/model_download_hardware": {
+      "phase": "unknown",
+      "devices": [],
+      "measured_at_ms": null,
+      "error_code": null,
+      "observation_id": "<observation>"
+    },
+    "/get/data/user_models": {
+      "models": []
+    },
     "/get/data/vc_runtime_catalog": {
       "runtimes": [
         {
@@ -6705,6 +6721,148 @@
         "onnx_directml": "onnxruntime-directml",
         "translation_llm": "llamacpp-vulkan"
       }
+    },
+    "/get/data/vc_runtime_state": {
+      "observation_id": "<observation>",
+      "jobs": {},
+      "installed": {}
+    },
+    "/get/data/translation_catalog": {
+      "engine": [
+        {
+          "id": "m2m100_418M-ct2-int8",
+          "weight": "m2m100_418M-ct2-int8",
+          "origin": "builtin",
+          "name": "m2m100_418M-ct2-int8",
+          "runtime": "onnx",
+          "non_commercial": false,
+          "available": false,
+          "in_use": true
+        },
+        {
+          "id": "m2m100_1.2B-ct2-int8",
+          "weight": "m2m100_1.2B-ct2-int8",
+          "origin": "builtin",
+          "name": "m2m100_1.2B-ct2-int8",
+          "runtime": "onnx",
+          "non_commercial": false,
+          "available": false,
+          "in_use": false
+        },
+        {
+          "id": "nllb-200-distilled-600M-ct2-int8",
+          "weight": "nllb-200-distilled-600M-ct2-int8",
+          "origin": "builtin",
+          "name": "nllb-200-distilled-600M-ct2-int8",
+          "runtime": "onnx",
+          "non_commercial": true,
+          "available": false,
+          "in_use": false
+        },
+        {
+          "id": "nllb-200-distilled-1.3B-ct2-int8",
+          "weight": "nllb-200-distilled-1.3B-ct2-int8",
+          "origin": "builtin",
+          "name": "nllb-200-distilled-1.3B-ct2-int8",
+          "runtime": "onnx",
+          "non_commercial": true,
+          "available": false,
+          "in_use": false
+        }
+      ],
+      "api": [
+        {
+          "id": "DeepL_API",
+          "origin": "builtin",
+          "name": "DeepL_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "Google_Cloud_API",
+          "origin": "builtin",
+          "name": "Google_Cloud_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "Papago_API",
+          "origin": "builtin",
+          "name": "Papago_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "Plamo_API",
+          "origin": "builtin",
+          "name": "Plamo_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "Gemini_API",
+          "origin": "builtin",
+          "name": "Gemini_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "OpenAI_API",
+          "origin": "builtin",
+          "name": "OpenAI_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "LMStudio",
+          "origin": "builtin",
+          "name": "LMStudio",
+          "kind": "local_server",
+          "available": false
+        },
+        {
+          "id": "OpenAI_Compatible",
+          "origin": "builtin",
+          "name": "OpenAI_Compatible",
+          "kind": "local_server",
+          "available": false
+        },
+        {
+          "id": "Ollama",
+          "origin": "builtin",
+          "name": "Ollama",
+          "kind": "local_server",
+          "available": false
+        },
+        {
+          "id": "Groq_API",
+          "origin": "builtin",
+          "name": "Groq_API",
+          "kind": "cloud",
+          "available": false
+        },
+        {
+          "id": "OpenRouter_API",
+          "origin": "builtin",
+          "name": "OpenRouter_API",
+          "kind": "cloud",
+          "available": false
+        }
+      ],
+      "runtimes": [
+        "onnx",
+        "llamacpp"
+      ],
+      "protocols": [
+        "openai_compatible"
+      ],
+      "retired_folder_used": false
+    },
+    "/get/data/transcription_catalog": {
+      "api": [],
+      "protocols": [
+        "openai_compatible"
+      ]
     },
     "/get/data/voice_settings": {
       "mode": "off",
@@ -6760,6 +6918,71 @@
       "voicevox_core_pitch": "0.0",
       "voicevox_core_intonation": "1.0"
     },
+    "/get/data/voice_status": {
+      "accepted": 0,
+      "completed": 0,
+      "dropped": 0,
+      "expired": 0,
+      "duplicates": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "last_error": null,
+      "last_error_detail": null,
+      "last_first_write_ms": null,
+      "sample_rate": null,
+      "monitor_error": null,
+      "queued": 0,
+      "active": false,
+      "mode": "off",
+      "closed": false,
+      "muted": false,
+      "tts_enabled": false,
+      "tts_generation": 0,
+      "tts_stopping": false,
+      "observation_id": "<observation>",
+      "tts_server_starting": false,
+      "tts_server_stage": null
+    },
+    "/get/data/voice_route": {
+      "phase": "open",
+      "managed": false,
+      "requested_muted": false,
+      "observed_muted": false,
+      "ready": true,
+      "pending": false,
+      "error": null,
+      "preparing": false,
+      "generation": 0,
+      "closed": false,
+      "requested_direct_suppressed": false,
+      "observed_direct_suppressed": null,
+      "observation_id": "<observation>",
+      "covers_direct": true
+    },
+    "/get/data/voice_output_devices": {
+      "devices": [
+        {
+          "id": "{s}",
+          "label": "Speakers"
+        }
+      ],
+      "error": null
+    },
+    "/get/data/direct_voice_sources": {
+      "sources": [
+        {
+          "id": {
+            "cookie": "651561818",
+            "serial": "0",
+            "name": "Windows WASAPI: Mic A",
+            "media_class": "Audio/Source"
+          },
+          "label": "Mic A"
+        }
+      ],
+      "error": null,
+      "preferred": null
+    },
     "/get/data/speech_server_settings": {
       "version": 1,
       "profiles": {
@@ -6796,6 +7019,37 @@
         "multilingual",
         "asr"
       ]
+    },
+    "/get/data/speech_server_state": {
+      "japanese": {
+        "state": "stopped",
+        "base_url": null,
+        "error_code": null,
+        "generation": 0
+      },
+      "multilingual": {
+        "state": "stopped",
+        "base_url": null,
+        "error_code": null,
+        "generation": 0
+      },
+      "asr": {
+        "state": "stopped",
+        "base_url": null,
+        "error_code": null,
+        "generation": 0
+      },
+      "asr_listening": {
+        "state": "stopped",
+        "base_url": null,
+        "error_code": null,
+        "generation": 0
+      }
+    },
+    "/get/data/speech_server_devices": {
+      "devices": [],
+      "cpu_build": "missing",
+      "gpu_build": "missing"
     },
     "/get/data/direct_voice_state": {
       "requested": false,
@@ -7644,6 +7898,411 @@
       },
       "tooltip_epoch": 0
     },
+    "/get/data/hotkeys": {
+      "open_quick_chat": null,
+      "toggle_vrct_visibility": null,
+      "toggle_translation": null,
+      "toggle_transcription_send": null,
+      "toggle_transcription_receive": null,
+      "stop_voice": null,
+      "toggle_voice_mute": null,
+      "toggle_tts": null,
+      "toggle_rvc": null,
+      "talk_ai_stop": null,
+      "talk_ai_interrupt": null,
+      "talk_ai_end_turn": null,
+      "talk_ai_resume": null,
+      "saved_phrase_1": null,
+      "saved_phrase_2": null,
+      "saved_phrase_3": null,
+      "saved_phrase_4": null,
+      "saved_phrase_5": null,
+      "saved_phrase_6": null,
+      "saved_phrase_7": null,
+      "saved_phrase_8": null
+    },
+    "/set/data/hotkeys": {
+      "open_quick_chat": null,
+      "toggle_vrct_visibility": null,
+      "toggle_translation": null,
+      "toggle_transcription_send": null,
+      "toggle_transcription_receive": null,
+      "stop_voice": null,
+      "toggle_voice_mute": null,
+      "toggle_tts": null,
+      "toggle_rvc": null,
+      "talk_ai_stop": null,
+      "talk_ai_interrupt": null,
+      "talk_ai_end_turn": null,
+      "talk_ai_resume": null,
+      "saved_phrase_1": null,
+      "saved_phrase_2": null,
+      "saved_phrase_3": null,
+      "saved_phrase_4": null,
+      "saved_phrase_5": null,
+      "saved_phrase_6": null,
+      "saved_phrase_7": null,
+      "saved_phrase_8": null
+    },
+    "/get/data/theme": {
+      "preset": "dark_plum",
+      "custom": {
+        "base": "#261633",
+        "accent": "#a47af5"
+      }
+    },
+    "/set/data/theme": {
+      "preset": "dark_plum",
+      "custom": {
+        "base": "#261633",
+        "accent": "#a47af5"
+      }
+    },
+    "/get/data/saved_phrases": {
+      "saved_phrase_1": {
+        "text": ""
+      },
+      "saved_phrase_2": {
+        "text": ""
+      },
+      "saved_phrase_3": {
+        "text": ""
+      },
+      "saved_phrase_4": {
+        "text": ""
+      },
+      "saved_phrase_5": {
+        "text": ""
+      },
+      "saved_phrase_6": {
+        "text": ""
+      },
+      "saved_phrase_7": {
+        "text": ""
+      },
+      "saved_phrase_8": {
+        "text": ""
+      }
+    },
+    "/set/data/saved_phrases": {
+      "saved_phrase_1": {
+        "text": ""
+      },
+      "saved_phrase_2": {
+        "text": ""
+      },
+      "saved_phrase_3": {
+        "text": ""
+      },
+      "saved_phrase_4": {
+        "text": ""
+      },
+      "saved_phrase_5": {
+        "text": ""
+      },
+      "saved_phrase_6": {
+        "text": ""
+      },
+      "saved_phrase_7": {
+        "text": ""
+      },
+      "saved_phrase_8": {
+        "text": ""
+      }
+    },
+    "/get/data/overlay_small_log_settings": {
+      "x_pos": 0.0,
+      "y_pos": 0.0,
+      "z_pos": 0.0,
+      "x_rotation": 0.0,
+      "y_rotation": 0.0,
+      "z_rotation": 0.0,
+      "display_duration": 5,
+      "fadeout_duration": 2,
+      "opacity": 1.0,
+      "ui_scaling": 1.0,
+      "tracker": "HMD"
+    },
+    "/set/data/overlay_small_log_settings": {
+      "x_pos": 0.0,
+      "y_pos": 0.0,
+      "z_pos": 0.0,
+      "x_rotation": 0.0,
+      "y_rotation": 0.0,
+      "z_rotation": 0.0,
+      "display_duration": 5,
+      "fadeout_duration": 2,
+      "opacity": 1.0,
+      "ui_scaling": 1.0,
+      "tracker": "HMD"
+    },
+    "/get/data/overlay_large_log_settings": {
+      "x_pos": 0.0,
+      "y_pos": 0.0,
+      "z_pos": 0.0,
+      "x_rotation": 0.0,
+      "y_rotation": 0.0,
+      "z_rotation": 0.0,
+      "display_duration": 5,
+      "fadeout_duration": 2,
+      "opacity": 1.0,
+      "ui_scaling": 1.0,
+      "tracker": "LeftHand"
+    },
+    "/set/data/overlay_large_log_settings": {
+      "x_pos": 0.0,
+      "y_pos": 0.0,
+      "z_pos": 0.0,
+      "x_rotation": 0.0,
+      "y_rotation": 0.0,
+      "z_rotation": 0.0,
+      "display_duration": 5,
+      "fadeout_duration": 2,
+      "opacity": 1.0,
+      "ui_scaling": 1.0,
+      "tracker": "LeftHand"
+    },
+    "/get/data/overlay_desktop_settings": {
+      "position": "bottom",
+      "font_size": 28,
+      "display_duration": 6,
+      "opacity": 0.6
+    },
+    "/set/data/overlay_desktop_settings": {
+      "position": "bottom",
+      "font_size": 28,
+      "display_duration": 6,
+      "opacity": 0.6
+    },
+    "/get/data/overlay_desktop_placement": {
+      "x": null,
+      "y": null
+    },
+    "/set/data/overlay_desktop_placement": {
+      "x": null,
+      "y": null
+    },
+    "/get/data/io_flow_overlay_settings": {
+      "desktop": false,
+      "count": 1
+    },
+    "/set/data/io_flow_overlay_settings": {
+      "desktop": false,
+      "count": 1
+    },
+    "/get/data/ocr_capture_region": {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0
+    },
+    "/set/data/ocr_capture_region": {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0
+    },
+    "/get/data/ocr_vr_capture_region": {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0
+    },
+    "/set/data/ocr_vr_capture_region": {
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 1.0
+    },
+    "/get/data/avatar_parameters": {
+      "state": true,
+      "controls": true,
+      "proxy": true,
+      "names": {
+        "speaking": "ASTAROT/Speaking",
+        "translating": "ASTAROT/Translating",
+        "rvc": "ASTAROT/RVC",
+        "toggle_translation": "ASTAROT/Toggle/Translation",
+        "toggle_tts": "ASTAROT/Toggle/TTS",
+        "toggle_captions": "ASTAROT/Toggle/Captions",
+        "your_language": "ASTAROT/Lang/Mine",
+        "target_language": "ASTAROT/Lang/Theirs",
+        "proxy": "ASTAROT/Proxy"
+      }
+    },
+    "/set/data/avatar_parameters": {
+      "state": true,
+      "controls": true,
+      "proxy": true,
+      "names": {
+        "speaking": "ASTAROT/Speaking",
+        "translating": "ASTAROT/Translating",
+        "rvc": "ASTAROT/RVC",
+        "toggle_translation": "ASTAROT/Toggle/Translation",
+        "toggle_tts": "ASTAROT/Toggle/TTS",
+        "toggle_captions": "ASTAROT/Toggle/Captions",
+        "your_language": "ASTAROT/Lang/Mine",
+        "target_language": "ASTAROT/Lang/Theirs",
+        "proxy": "ASTAROT/Proxy"
+      }
+    },
+    "/get/data/send_message_format_parts": {
+      "message": {
+        "prefix": "",
+        "suffix": ""
+      },
+      "separator": "\n",
+      "translation": {
+        "prefix": "",
+        "separator": "\n",
+        "suffix": ""
+      },
+      "translation_first": false
+    },
+    "/set/data/send_message_format_parts": {
+      "message": {
+        "prefix": "",
+        "suffix": ""
+      },
+      "separator": "\n",
+      "translation": {
+        "prefix": "",
+        "separator": "\n",
+        "suffix": ""
+      },
+      "translation_first": false
+    },
+    "/get/data/received_message_format_parts": {
+      "message": {
+        "prefix": "",
+        "suffix": ""
+      },
+      "separator": "\n",
+      "translation": {
+        "prefix": "",
+        "separator": "\n",
+        "suffix": ""
+      },
+      "translation_first": false
+    },
+    "/set/data/received_message_format_parts": {
+      "message": {
+        "prefix": "",
+        "suffix": ""
+      },
+      "separator": "\n",
+      "translation": {
+        "prefix": "",
+        "separator": "\n",
+        "suffix": ""
+      },
+      "translation_first": false
+    },
+    "/get/data/telemetry_notice": {
+      "pending": true,
+      "enabled": true
+    },
+    "/set/data/telemetry_notice": {
+      "pending": false,
+      "enabled": false
+    },
+    "/get/data/websocket_tls": {
+      "cert_file": "",
+      "key_file": ""
+    },
+    "/set/data/websocket_tls": {
+      "cert_file": "",
+      "key_file": ""
+    },
+    "/get/data/path_logs": {
+      "path": "<state>/logs",
+      "error_code": null
+    },
+    "/set/data/path_logs": {
+      "path": "<state>/logs",
+      "error_code": null
+    },
+    "/get/data/experimental_features": {
+      "saved_phrases": false,
+      "talk_ai_proxy": false,
+      "avatar_parameters": false
+    },
+    "/set/data/experimental_features": {
+      "saved_phrases": false,
+      "talk_ai_proxy": false,
+      "avatar_parameters": false
+    },
+    "/get/data/talk_ai_proxy_options": {
+      "resume_seconds": 20,
+      "per_minute": 6,
+      "per_ten_minutes": 30,
+      "auto_stop_minutes": 60,
+      "quiet_greeting": false,
+      "chatbox": false
+    },
+    "/set/data/talk_ai_proxy_options": {
+      "resume_seconds": 20,
+      "per_minute": 6,
+      "per_ten_minutes": 30,
+      "auto_stop_minutes": 60,
+      "quiet_greeting": false,
+      "chatbox": false
+    },
+    "/get/data/realtime_asr_endpoints": {
+      "source": "mic",
+      "endpoints": [
+        {
+          "endpoint": {
+            "cookie": "7",
+            "serial": "100",
+            "name": "alsa.mic",
+            "media_class": "Audio/Source"
+          },
+          "label": "USB Mic"
+        }
+      ],
+      "error_code": null
+    },
+    "/get/data/realtime_asr_models": {
+      "server": "external",
+      "configured_url": "<asr>",
+      "base_url": "<asr>",
+      "server_generation": null,
+      "models": [
+        {
+          "id": "haas-ja",
+          "languages": [
+            "ja"
+          ],
+          "accepts_language": true,
+          "detects_language": false,
+          "options": [
+            "keywords",
+            "language"
+          ]
+        }
+      ],
+      "error_code": null
+    },
+    "/get/data/tts_model_options": {
+      "role": "japanese",
+      "server": "bundled",
+      "configured_url": "http://127.0.0.1:8080",
+      "server_generation": 0,
+      "base_url": null,
+      "options": null,
+      "error_code": "speech_server_not_ready",
+      "request_id": "ui-1"
+    },
+    "/get/data/tts_engine_voices": {
+      "request_id": "ui-2",
+      "engine": "voicevox",
+      "url": null,
+      "connected": false,
+      "version": null,
+      "voices": [],
+      "error_code": "tts_engine_url_invalid"
+    },
     "/run/send_message_box": {
       "id": "<id>",
       "original": {
@@ -7729,6 +8388,19 @@
           }
         }
       }
+    },
+    "/run/word_filter": {
+      "message": "Detected by word filter: this is spam"
+    },
+    "/run/transcription_recognition_error": {
+      "text": "",
+      "language": null,
+      "recognition_error": true,
+      "error_code": "AUDIO_OPEN_ERROR",
+      "stage": "recording",
+      "source": "speaker",
+      "message": "Audio device could not be opened",
+      "recoverable": false
     }
   }
 }

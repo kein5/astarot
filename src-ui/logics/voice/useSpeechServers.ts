@@ -7,8 +7,8 @@ import { voice } from "./useVoice.ts";
 import type { AsrProfile } from "../main/setupNeeds.ts";
 import type { SpeechServerProfile } from "../catalog/index.ts";
 
-// The speech server replies of the core, as far as this hook reads them. They are not checked
-// here, but for the state rows below; the settings pages read the other fields.
+// The speech server replies of the core, as far as this hook reads them. They are checked in this
+// shape where they come in (logics/ipc/codecs, #1334); the settings pages read the other fields.
 
 // The catalog's (logics/catalog/speechServers.ts).
 export type SpeechProfile = SpeechServerProfile;
@@ -40,7 +40,7 @@ export interface SpeechServerSettings {
 
 // One server as /get/data/speech_server_state reports it; generation counts its starts and stops.
 // low_latency: the low-latency mode of the Japanese server, notice: why it runs other than asked
-// (native/core/src/controller/speech.rs). Declared, not checked.
+// (native/core/src/controller/speech.rs).
 export interface SpeechServerRow {
     readonly generation: number;
     readonly state: SpeechServerPhase;

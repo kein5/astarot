@@ -1,4 +1,4 @@
-import type { BackendMessage, NewBackendMessage } from "../../common/useMessage.ts";
+import type { BackendMessage, BackendNotice, NewBackendMessage } from "../../common/useMessage.ts";
 import { codec, listOf, nullable, object, optional, string } from "./decode.ts";
 
 // The messages of the conversation log (process_message in native/core/src/controller/messages.rs,
@@ -29,3 +29,12 @@ export const sentMessage = codec<BackendMessage | null>(nullable(object({
     id: optional(nullable(string)), original: optional(messageText), translations: optional(listOf(messageText)),
     messages: optional(messageContent),
 })));
+
+// A notice the core sends for the log: a line the word filter took (/run/word_filter,
+// word_filter_took in native/core/src/controller/messages.rs), and a recognition that failed
+// (/run/transcription_recognition_error, failure_payload in native/core/src/controller/transcription.rs).
+// The log says its code's words for the source, or the core's message (logNoticeWords in
+// errors/errorText.ts).
+export const logNotice = codec<BackendNotice>(object({
+    message: optional(string), error_code: optional(string), cause: optional(string), source: optional(string),
+}));

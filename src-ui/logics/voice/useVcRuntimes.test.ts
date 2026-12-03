@@ -65,6 +65,39 @@ test("a refused setup request or read says why on the page, and the buttons work
     s.answer({ status: 500, result: "Internal error" });
     await s.runtimes().send("/get/data/vc_runtime_catalog");
     assert.equal(s.runtimes().error, "vc_runtime_failed");
+    assert.deepEqual(s.sent, ["/run/start_vc_runtime_setup", "/get/data/vc_runtime_catalog"], "a refused read asks nothing again");
+});
+
+// A start or a cancel the core failed (500), or answered in another shape, which the receive routes
+// take as a failed answer (logics/ipc/codecs, #1334), may have been done: the state is read again, so
+// that a setup the core started is followed and can be cancelled. A refusal of another status
+// changed nothing.
+test("a setup request the core failed reads the setups again", async () => {
+    const s = await setup();
+    s.answer({ status: 500, result: null });
+    await s.runtimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    await s.runtimes().send("/run/cancel_vc_runtime_setup", { id: "rvc", job_id: "setup" });
+    assert.deepEqual(s.sent, ["/run/start_vc_runtime_setup", "/get/data/vc_runtime_state", "/run/cancel_vc_runtime_setup",
+        "/get/data/vc_runtime_state"]);
+    assert.equal(s.runtimes().error, "vc_runtime_failed");
+    s.sent.length = 0;
+    s.answer({ status: 400, result: { error_code: "vc_runtime_request_invalid" } });
+    await s.runtimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    assert.deepEqual(s.sent, ["/run/start_vc_runtime_setup"]);
+});
+
+// The read after a failed command may come after the next command was sent: its refusal is said,
+// and the next command still waits for its own answer, one at a time.
+test("a refused read leaves a command that waits for its answer waiting", async () => {
+    const s = await setup();
+    s.answer(true);
+    await s.runtimes().send("/run/cancel_vc_runtime_setup", { id: "rvc", job_id: "setup" });
+    assert.equal(s.runtimes().pending, true);
+    s.answer({ status: 500, result: null });
+    await s.runtimes().send("/get/data/vc_runtime_state");
+    assert.deepEqual([s.runtimes().pending, s.runtimes().error], [true, "vc_runtime_failed"]);
+    await s.runtimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    assert.deepEqual(s.sent, ["/run/cancel_vc_runtime_setup", "/get/data/vc_runtime_state"], "the next command waits");
 });
 
 test("a stopped core fails only the setups under way", async () => {

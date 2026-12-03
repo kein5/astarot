@@ -1,4 +1,4 @@
-import { lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
+import { AWAIT_ANSWER, lineOf, requestCommand, sendCommand } from "../common/ipcClient.ts";
 import type { Answer, WriteOptions } from "../common/ipcClient.ts";
 import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import type { Refusal } from "../errors/featureRefusal.ts";
@@ -11,7 +11,8 @@ import type { RouteSnapshot } from "./routeState";
 import type { RvcSettings } from "./rvcStartOptions";
 
 // The voice replies of the core (native/core/src/controller/voice), as far as this hook reads
-// them. They are not checked here; the settings pages read the other fields.
+// them. They are checked in this shape where they come in (logics/ipc/codecs, #1334); the settings
+// pages read the other fields.
 
 // /get/data/voice_settings. The core keeps every field as a string (native/tts/src/settings.rs);
 // a field saved before it existed is missing.
@@ -316,6 +317,33 @@ const refused = ({ endpoint, status, code }: Refusal) => {
         if (endpoint === "/set/data/voice_settings" && status === 500) void send("/get/data/voice_settings");
     }
 };
+const ENGINE_VOICES = "/get/data/tts_engine_voices";
+// The check of an installed speech engine ends with its answer. One refused, or of another shape
+// (logics/ipc/codecs, #1334), does not reach updateEngineVoices: it ends the check here, as not
+// connected, with the refusal's code. The refusal is said by its notice, as before. A check whose
+// answer never came ends as not confirmed, on its own: the voice page's error is not the check's.
+// A check that could not be sent ends with the engine unavailable, and the page says so.
+const endEngineCheck = (data: VoiceRequestData | null | undefined, error_code: string) => {
+    if (!data?.request_id) return;
+    const { request_id } = data, engineVoices = voice.get("engineVoices");
+    if (engineVoices?.request_id === request_id) voice.set("engineVoices", { ...engineVoices, pending: false, connected: false, error_code });
+    const checks = voice.get("engineChecks"), engine = `${data.engine}`;
+    if (checks[engine]?.request_id === request_id)
+        voice.set("engineChecks", { ...checks, [engine]: { request_id, pending: false, connected: false, error_code } });
+};
+// `write`: a caller that reads the answer gets it, or none (false) when no answer came; a command
+// without it gets whether it was sent.
+const checkEngine = async (data: VoiceRequestData, write: WriteOptions | undefined): Promise<boolean | Answer> => {
+    const reply = await requestCommand(ENGINE_VOICES, data, write ?? AWAIT_ANSWER);
+    const refusal = refusalOf(reply);
+    if (refusal) endEngineCheck(data, refusal.code || "voice_request_failed");
+    else if (!reply.ok && reply.reason === "unconfirmed") endEngineCheck(data, "voice_request_unconfirmed");
+    else if (!wasSent(reply)) {
+        endEngineCheck(data, "backend_unavailable");
+        updateError("backend_unavailable");
+    }
+    return write ? lineOf(reply) : reply.ok || reply.reason !== "not_sent";
+};
 const deliver = async (endpoint: string, data: VoiceRequestData | null | undefined, write: WriteOptions | undefined): Promise<boolean | Answer> => {
     if (!saysOwnRefusal(endpoint)) return write ? lineOf(await requestCommand(endpoint, data, write)) : sendCommand(endpoint, data);
     const reply = await requestCommand(endpoint, data, { ...write, ...SAYS_REFUSAL });
@@ -334,14 +362,17 @@ export async function send(endpoint: string, data?: VoiceRequestData | null, wri
         data = { ...data, request_id };
         voice.set("modelOptions", { ...voice.get("modelOptions"), [`${data.role}`]: { request_id, options: null } });
     }
-    if (endpoint === "/get/data/tts_engine_voices" && data?.catalog) {
-        const request_id = `${CATALOG_CHECK}${Date.now()}-${++engineSequence}`;
-        data = { engine: data.engine, url: data.url, request_id };
-        voice.set("engineChecks", { ...voice.get("engineChecks"), [`${data.engine}`]: { request_id, pending: true } });
-    } else if (endpoint === "/get/data/tts_engine_voices") {
-        const request_id = `ui-${Date.now()}-${++engineSequence}`;
-        data = { ...data, request_id };
-        voice.set("engineVoices", { request_id, engine: data.engine, pending: true, voices: [] });
+    if (endpoint === ENGINE_VOICES) {
+        if (data?.catalog) {
+            const request_id = `${CATALOG_CHECK}${Date.now()}-${++engineSequence}`;
+            data = { engine: data.engine, url: data.url, request_id };
+            voice.set("engineChecks", { ...voice.get("engineChecks"), [`${data.engine}`]: { request_id, pending: true } });
+        } else {
+            const request_id = `ui-${Date.now()}-${++engineSequence}`;
+            data = { ...data, request_id };
+            voice.set("engineVoices", { request_id, engine: data.engine, pending: true, voices: [] });
+        }
+        return checkEngine(data, write);
     }
     const ttsCommand = ["/run/enable_tts", "/run/disable_tts"].includes(endpoint);
     const directCommand = ["/run/start_direct_voice", "/run/stop_direct_voice"].includes(endpoint);
@@ -375,12 +406,6 @@ export async function send(endpoint: string, data?: VoiceRequestData | null, wri
     if (ok === false) {
         // A delayed transport failure must not clear a newer command's owner.
         if (pendingTarget && voice.get(pendingTarget) === pendingRequest) voice.set(pendingTarget, null);
-        const engineVoices = voice.get("engineVoices");
-        if (data?.request_id && engineVoices?.request_id === data.request_id)
-            voice.set("engineVoices", { ...engineVoices, pending: false, connected: false, error_code: "backend_unavailable" });
-        const checks = voice.get("engineChecks"), engine = `${data?.engine}`;
-        if (data?.request_id && checks[engine]?.request_id === data.request_id)
-            voice.set("engineChecks", { ...checks, [engine]: { request_id: data.request_id, pending: false, connected: false, error_code: "backend_unavailable" } });
         report("backend_unavailable");
     }
     return ok;
