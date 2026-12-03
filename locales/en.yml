@@ -2341,7 +2341,9 @@ voice_ui:
     seed_range: "This model accepts seeds from {{minimum}} to {{maximum}}."
     check_options: "Check model options"
     invalid_options: "Use an integer seed from 0 to 9007199254740991. Instructions allow up to 4000 characters and no control characters except line breaks and tabs."
-    save_direct_first: "Save or discard the direct input settings before starting."
+    # Said when Start is pressed while a direct input field is being edited or saved. The form saves by
+    # itself (#1111), so the sentence says how to finish the value, not to save or discard it.
+    save_direct_first: "A direct input setting is still being edited. Press Enter or leave the field, and start once it is saved."
     invalid_rvc_numbers: "Pitch must be an integer from -24 to 24, retrieval blend a number from 0 to 1, and CPU threads an integer from 0 to 64."
     rvc_worker_title: "Device and processing"
     rvc_worker_status: "{{device}} · threads {{threads}} · high-pass {{highpass}}"
