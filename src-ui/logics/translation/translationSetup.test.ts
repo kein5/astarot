@@ -468,9 +468,41 @@ test("a start whose answer never came is said after a later start took the wait'
     await s.remount();
     s.render();
     assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
-    assert.deepEqual(s.waiting(), { weightType: "small", model: "small-onnx-float32", job: "f1", observed: "10" }, "the later start's wait goes on");
+    // The notice says to apply the model and turn Translation on: the later start's wait ends, so
+    // nothing carries on by itself.
+    assert.equal(s.waiting(), null);
+    s.jobs["small-onnx-float32"] = { job_id: "f1", phase: "ready" };
     s.render();
+    assert.deepEqual(applies(s.calls), []);
     await s.remount();
     s.render();
     assert.equal(s.notices.length, 1, "said once, also when the controller comes back again");
+});
+
+test("a start whose answer never came closes the review that is still open", async context => {
+    const s = await fixture(context);
+    const review = s.press();
+    review.props.onCatalogStart("small-onnx-int8", Promise.resolve({ ok: false, reason: "unconfirmed" }));
+    await settled();
+    s.render();
+    assert.equal(s.render(), null, "the review closes with the notice");
+    assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
+});
+
+test("a later start's model that arrives as an earlier start's answer is found missing turns nothing on", async context => {
+    const s = await fixture(context);
+    let answer!: (reply: IpcReply) => void;
+    const review = s.press();
+    review.props.onCatalogStart("small-onnx-float32", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    review.props.onCatalogStart("small-onnx-int8", accepted("j1", "10"));
+    await settled();
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "applied" };
+    s.weight({ is_downloaded: true });
+    // The earlier start's answer is found missing before the controller draws the arrival.
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    s.render(); s.render();
+    assert.equal(s.enables(), 1, "the notice says to turn Translation on: it is not turned on by itself");
+    assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
+    assert.equal(s.waiting(), null);
 });

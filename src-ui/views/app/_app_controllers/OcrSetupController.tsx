@@ -36,8 +36,8 @@ export const OcrSetupController = () => {
     const openSettingsAt = useOpenSettings();
     const { dialog, close } = useConsentDialog(open);
     // The hooks hand out new functions on every render: the effects read the latest.
-    const latest = useRef({ getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting });
-    latest.current = { getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting };
+    const latest = useRef({ getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting, clearUnanswered });
+    latest.current = { getOcrModelReadiness, setOcrCapture, showNotification_Success, showNotification_Warning, t, close, setOpen, setWaiting, clearUnanswered };
     // The same function on every render: the models' part asks again with it whenever a model of
     // the list is ready, and a new one each render would ask on every render.
     const refresh = useCallback(() => latest.current.getOcrModelReadiness(), []);
@@ -57,13 +57,15 @@ export const OcrSetupController = () => {
 
     // Every model started here is on the PC: chat reading is turned on, and the dialog, done, closes.
     // A download started here that failed or was cancelled ends the wait; its card says why. Only
-    // the job the core accepted for the dialog's start counts (ocrWaitOutcome, #1332, #1820). A
-    // start whose answer never came ends the wait too, and closes the dialog: nothing is turned on
-    // by itself, and the notice says to turn chat reading on (below), so a later start does not
-    // carry on without a new press of the switch.
-    const outcome = ocrWaitOutcome(waiting, downloads, missing);
+    // the job the core accepted for the dialog's start counts (ocrWaitOutcome, #1332, #1820).
+    // A start whose answer never came, wherever it was, comes first: the notice says how to go on (as
+    // the recognition fix, decision 1 of PR #1806), whatever became of its wait in the meantime, also
+    // one that came while this controller was not drawn. As it says to turn chat reading on, nothing
+    // is turned on by itself any more: whatever wait there is now ends, and the dialog closes, so no
+    // later start carries on without a new press of the switch. Said once: the store forgets it then.
+    const outcome = unanswered > 0 ? "unanswered" : ocrWaitOutcome(waiting, downloads, missing);
     useEffect(() => {
-        const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, t } = latest.current;
+        const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, showNotification_Warning, t, clearUnanswered } = latest.current;
         if (outcome === "arrived") {
             setWaiting(null);
             close();
@@ -71,22 +73,15 @@ export const OcrSetupController = () => {
             showNotification_Success(t("ocr_setup.models_ready"), { category_id: "ocr_setup_ready" });
             setOcrCapture(true);
         } else if (outcome === "unanswered") {
+            clearUnanswered();
             setWaiting(null);
             close();
             setOpen(false);
+            showNotification_Warning(t("ocr_setup.start_unanswered"), { category_id: "ocr_setup_unanswered" });
         } else if (outcome === "abandoned") {
             setWaiting(null);
         }
     }, [outcome]);
-    // A start whose answer never came says how to go on (as the recognition fix, decision 1 of PR
-    // #1806), whatever became of the wait in the meantime (#1820), also one that came while this
-    // controller was not drawn. Said once: the store forgets it then.
-    useEffect(() => {
-        if (unanswered === 0) return;
-        clearUnanswered();
-        const { showNotification_Warning, t } = latest.current;
-        showNotification_Warning(t("ocr_setup.start_unanswered"), { category_id: "ocr_setup_unanswered" });
-    }, [unanswered, clearUnanswered]);
 
     if (!open) return null;
     // Closing keeps the wait only while every missing model is on its way from the dialog: chat

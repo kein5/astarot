@@ -68,7 +68,7 @@ export const TranslationSetupController = () => {
         });
     }, [ready, setWaiting]);
     useEffect(() => {
-        if (!waiting) return;
+        if (!waiting || unanswered > 0) return;
         if (arrived) {
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
@@ -76,16 +76,19 @@ export const TranslationSetupController = () => {
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
-    }, [arrived, abandoned]);
-    // A start whose answer never came: nothing is applied or turned on by itself, and the notice
-    // says how to go on, whatever became of the wait in the meantime, also one that came while this
-    // controller was not drawn (the engine starting again takes it away). Said once: the store
-    // forgets it then.
+    }, [arrived, abandoned, unanswered]);
+    // A start whose answer never came, wherever it was: nothing is applied or turned on by itself,
+    // and the notice says how to go on, whatever became of its wait in the meantime, also one that
+    // came while this controller was not drawn (the engine starting again takes it away). As it says
+    // to apply the model and turn Translation on, whatever wait there is now ends, and the review
+    // closes, so no later start carries on by itself. Said once: the store forgets it then.
     useEffect(() => {
         if (unanswered === 0) return;
         clearUnanswered();
+        setWaiting(null);
+        setRequest(null);
         showNotification_Warning(t("studio.setup_translation_unanswered"), { category_id: "translation_setup_unanswered" });
-    }, [unanswered, clearUnanswered, showNotification_Warning, t]);
+    }, [unanswered, clearUnanswered, setWaiting, setRequest, showNotification_Warning, t]);
 
     if (!request) return null;
     const close = () => setRequest(null);

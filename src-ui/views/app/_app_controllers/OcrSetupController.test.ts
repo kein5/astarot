@@ -334,7 +334,6 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "new", phase: "ready" } }), ["base"]), "arrived", "its own job is ready");
     // A start without an answer, or with its answer still to come, is not taken as arrived, even
     // with nothing missing.
-    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, unanswered: true }], state({}), []), "unanswered");
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, answering: true }], state({}), []), null);
     // A start the core did not take: the wait goes once no other start's answer is to come.
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, refused: true }, { id: "korean", job: null, answering: true }], state({}), []), null);
@@ -358,8 +357,8 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     // A start whose answer is still to come, or never came, stays once its model is no longer missing.
     const pending = [{ id: "base", job: null, answering: true }, { id: "korean", job: null }];
     assert.deepEqual(setup.ocrWaitFor(["korean"], pending, "korean"), [{ id: "korean", job: null, answering: true }, pending[0]]);
-    assert.deepEqual(setup.ocrWaitFor([], [{ id: "base", job: null, unanswered: true }], "korean"),
-        [{ id: "korean", job: null, answering: true }, { id: "base", job: null, unanswered: true }]);
+    assert.deepEqual(setup.ocrWaitFor([], [{ id: "base", job: null, answering: true }], "korean"),
+        [{ id: "korean", job: null, answering: true }, { id: "base", job: null, answering: true }]);
     // A model the dialog started stays once it is no longer missing, as its job may still be taken
     // over; one it never started goes.
     assert.deepEqual(setup.ocrWaitFor(["korean"], both, "korean"), [{ id: "korean", job: null, answering: true }, both[0]]);
@@ -689,4 +688,43 @@ test("a refused start keeps the wait for another start's answer, also when it is
     assert.equal(s.waiting(), null);
     assert.deepEqual(s.events.filter(event => event[0] === "warning" || event[0] === "chat reading"),
         [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+});
+
+// #1820: a start whose answer never came stops every automatic turn-on, whatever wait there is by then.
+test("a start whose answer never came ends whatever wait there is and closes the dialog", async context => {
+    // Another download of the dialog failed first, and the dialog stays open.
+    const failed = await fixture(context);
+    failed.show();
+    await failed.start("base", accepted("base", "1"));
+    let answer!: (reply: IpcReply) => void;
+    failed.models()?.onStart("korean", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    failed.state.jobs = { base: { job_id: "1", phase: "failed" } };
+    failed.render(); failed.render();
+    assert.equal(failed.waiting(), null);
+    assert.notEqual(failed.render(), null, "the dialog stays open after a failed download");
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    failed.render();
+    assert.equal(failed.render(), null, "the notice closes it");
+    assert.deepEqual(failed.events.filter(event => event[0] === "warning"), [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+    // A wait made again after that failure, without the start still waiting for its answer, ends too.
+    const rebuilt = await fixture(context);
+    rebuilt.show();
+    await rebuilt.start("korean", accepted("korean", "k1"));
+    let late!: (reply: IpcReply) => void;
+    rebuilt.models()?.onStart("base", new Promise<IpcReply>(resolve => { late = resolve; }));
+    rebuilt.state.readiness = { required_models: ["base", "korean"], missing_models: ["korean"] };
+    rebuilt.state.jobs = { korean: { job_id: "k1", phase: "failed" } };
+    rebuilt.render(); rebuilt.render();
+    assert.equal(rebuilt.waiting(), null);
+    await rebuilt.start("korean", accepted("korean", "k2", "12"));
+    assert.deepEqual(rebuilt.waiting(), [{ id: "korean", job: "k2", observed: "12" }]);
+    late({ ok: false, reason: "unconfirmed" });
+    await settled();
+    rebuilt.render();
+    assert.equal(rebuilt.waiting(), null);
+    rebuilt.state.jobs = { korean: { job_id: "k2", phase: "ready" } };
+    rebuilt.state.readiness = { required_models: ["base", "korean"], missing_models: [] };
+    rebuilt.render(); rebuilt.render();
+    assert.equal(rebuilt.events.some(event => event[0] === "chat reading"), false);
 });

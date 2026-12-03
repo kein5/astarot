@@ -12,13 +12,13 @@ const isFocusable = (element: Element): element is Element & HTMLOrSVGElement =>
 // model the dialog has not started, and until its start's answer names the job. Only that job says
 // how its download went: a download of the model that failed or was stopped before, or one started
 // elsewhere, neither ends the wait nor counts as here. answering: the dialog started its download
-// and waits for the start's answer. unanswered: that answer never came, so the wait ends. refused:
-// the start made no job while another start's answer was still to come; the wait can no longer
-// arrive, and stays only for that answer, so that a model started again waits for it too.
+// and waits for the start's answer; it stays so when the answer never comes, and the dialog then
+// ends the wait (unanswered in OcrSetup). refused: the start made no job while another start's
+// answer was still to come; the wait can no longer arrive, and stays only for that answer, so that
+// a model started again waits for it too.
 export interface OcrWait extends JobBinding {
     readonly id: string;
     readonly answering?: boolean;
-    readonly unanswered?: boolean;
     readonly refused?: boolean;
 }
 
@@ -59,16 +59,15 @@ const ownPhase = (wait: OcrWait, state: WaitedState): unknown => {
 // A model of the wait is here once the readiness says it is on the PC, or once its own download is
 // ready (nothing needs applying: chat reading finds the verified files by their id).
 const isHere = (wait: OcrWait, state: WaitedState, missing: readonly string[]) => !missing.includes(wait.id) || ownPhase(wait, state) === "ready";
-// What the wait has come to: the answer of a start it made never came ("unanswered"; nothing is
-// turned on by itself then, even when the models are here), a download it started failed, was
+// What the wait has come to (a start whose answer never came the dialog decides first, from
+// OcrSetup's unanswered): a download it started failed, was
 // stopped, or had a later download or check of the model take its place ("abandoned"; its card says
 // why, and nothing is turned on, whatever the readiness says: the readiness is the selected
 // language's, and a model it no longer lists may not be here), every model is here and every
 // start's answer has come ("arrived"), or none of these yet (null).
 export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, state: WaitedState,
-    missing: readonly string[]): "arrived" | "unanswered" | "abandoned" | null => {
+    missing: readonly string[]): "arrived" | "abandoned" | null => {
     if (!waiting) return null;
-    if (waiting.some(wait => wait.unanswered)) return "unanswered";
     if (waiting.some(wait => ["failed", "cancelled", "gone"].includes(String(ownPhase(wait, state))))) return "abandoned";
     // A start the core did not take: nothing arrives, and the wait goes once no other start's answer
     // is still to come. Starting that model again replaces it.
@@ -95,7 +94,7 @@ export const ocrWaitOnItsWay = (waiting: readonly OcrWait[] | null, state: Waite
 // nothing started before, there is nothing to wait for.
 export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait[] | null, id: string): readonly OcrWait[] | null => {
     const started = (waiting ?? []).filter(wait => wait.id !== id && !missing.includes(wait.id)
-        && (wait.job !== null || wait.answering || wait.unanswered || wait.refused));
+        && (wait.job !== null || wait.answering || wait.refused));
     if (missing.length === 0 && started.length === 0) return null;
     const fresh: OcrWait = { id, job: null, answering: true };
     return [...missing.map(model => model === id ? fresh : waiting?.find(wait => wait.id === model) ?? { id: model, job: null }),
@@ -122,13 +121,13 @@ const follow = (missing: readonly string[], id: string, started: Promise<Sent>):
     const mine = waiting?.find(wait => wait.id === id);
     void started.then(reply => {
         const job = acceptedJob(reply, id);
-        if (job === "unknown") setup.set("unanswered", count => count + 1);
+        // Its wait is left as it is: the dialog ends whatever wait there is once it says this.
+        if (job === "unknown") { setup.set("unanswered", count => count + 1); return; }
         const now = setup.get("waiting");
         if (!mine || !now?.includes(mine)) return;
         if (job === "none") setup.set("waiting", now.some(wait => wait !== mine && wait.answering)
             ? now.map(wait => wait === mine ? { id: wait.id, job: null, refused: true } : wait) : null);
-        else setup.set("waiting", now.map(wait => wait !== mine ? wait
-            : job === "unknown" ? { id: wait.id, job: null, unanswered: true } : bindJob({ id: wait.id, job: null }, job)));
+        else setup.set("waiting", now.map(wait => wait !== mine ? wait : bindJob({ id: wait.id, job: null }, job)));
     });
 };
 const clearUnanswered = (): void => setup.set("unanswered", 0);
