@@ -19,6 +19,7 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     const runtime = hooks(), calls: unknown[][] = [];
     const memory = atom(ok({ translation: true, transcription_send: true, transcription_receive: true }));
     const configOpen = atom(ok(false));
+    const updating = atom(ok(false));
     const ttsAtom = atom<VoiceSwitch>(tts);
     const rvcAtom = atom<VoiceSwitch>(rvc);
     const states = atom({ translation: ok(false), transcription_send: mic, transcription_receive: ok(listening), ocr: ok(false) });
@@ -29,7 +30,7 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     const { runVrRouteAction } = await loadModule<typeof import("./useRouteControls.ts")>(new URL("./useRouteControls.ts", import.meta.url), runtime, {
         "jotai/utils": { selectAtom },
         "@store": { Atom_MainFunctionsStateMemory: memory, Atom_SwitchBlocks: atom(ok({})), Atom_SwitchStates: states,
-            Atom_IsOpenedConfigPage: configOpen, Atom_IsSoftwareUpdating: atom(ok(false)) },
+            Atom_IsOpenedConfigPage: configOpen, Atom_IsSoftwareUpdating: updating },
         "../common/ipcClient.ts": { sendCommand: (...args: unknown[]) => { calls.push(["send", ...args]); },
             requestCommand: async (...args: unknown[]) => { calls.push(["request", ...args]); return routeAnswer; } },
         "../configs/config_page_setter/ui_config_setter.ts": { settingAtomOf: (name: string) => settings[name] },
@@ -43,6 +44,7 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     const settled = () => new Promise(resolve => setTimeout(resolve, 0));
     return { runVrRouteAction, calls, settled, memory: () => runtime.store.get(memory).data,
         openSettings: () => { runtime.store.set(configOpen, ok(true)); },
+        startUpdate: () => { runtime.store.set(updating, ok(true)); },
         setTts: (value: VoiceSwitch) => { runtime.store.set(ttsAtom, value); },
         setRvc: (value: VoiceSwitch) => { runtime.store.set(rvcAtom, value); } };
 }
@@ -203,4 +205,20 @@ test("a voice switch asked on while it stopped is not pressed once the settings 
     await settled.settled();
     settled.setRvc({ on: false, pending: false });
     assert.deepEqual(settled.calls.filter(call => call[0] === "toggleRvc"), [["toggleRvc"]]);
+});
+// The app began to update itself while text to speech or the voice changer still stopped: the
+// preset's on is let go, as for the settings.
+test("a voice switch asked on while it stopped is not pressed once the app began to update", async () => {
+    const tts = await setup({ tts: { on: false, pending: true }, voiceState: { ttsPending: null } });
+    tts.runVrRouteAction({ preset: "nonverbal" });
+    await tts.settled();
+    tts.startUpdate();
+    tts.setTts({ on: false, pending: false });
+    assert.ok(!tts.calls.some(call => call[0] === "toggleTts"));
+    const rvc = await setup({ rvc: { on: false, pending: true }, voiceState: { directPending: null, directState: {} } });
+    rvc.runVrRouteAction({ preset: "voice_changer" });
+    await rvc.settled();
+    rvc.startUpdate();
+    rvc.setRvc({ on: false, pending: false });
+    assert.ok(!rvc.calls.some(call => call[0] === "toggleRvc"));
 });
