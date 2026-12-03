@@ -234,14 +234,38 @@ export const instructionsRule = (value: string): "too_long" | "talk_settings_inv
     return chars.some(char => char !== "\n" && CONTROL.test(char)) ? "talk_settings_invalid" : null;
 };
 
-// The instructions field's check before a value is sent (DESIGN.md: a value a field refuses is never
-// sent, and what is wrong is said under it): the key of its words, or null. They are in the field's
-// own list under the core's code, so the core's refusal is said in them too (INSTRUCTIONS_REFUSALS),
-// not in backend_errors' words for talk_settings_invalid, which are about the server's address.
-export const INSTRUCTIONS_REFUSALS = ["talk_ai.instructions.errors"] as const;
+// The checks of the page's text fields before a value is sent (DESIGN.md: a value a field refuses is
+// never sent, and what is wrong is said under it). Each is the core's rule for its setting
+// (talk_ai.rs valid_voice, valid_instructions and valid_model), so the core takes what passes; each
+// gives the key of its words, or null. The words are in the field's own list under the core's code,
+// so the core's refusal is said in them too (TALK_REFUSALS), not in backend_errors' words for
+// talk_settings_invalid, which are about the server's address.
+export const TALK_REFUSALS = {
+    voice: ["talk_ai.voice.errors"],
+    instructions: ["talk_ai.instructions.errors"],
+    gemini_model: ["talk_ai.gemini_model.errors"],
+} as const;
+
 export const instructionsProblem = (value: string): string | null => {
     const problem = instructionsRule(value);
     return problem && `talk_ai.instructions.errors.${problem}`;
+};
+
+// A voice by the service's name for it, or empty for the service's own: at most 64 ASCII letters,
+// digits, ".", "-" and "_".
+export const VOICE_MAX_CHARS = 64;
+export const voiceProblem = (value: string): string | null =>
+    value.length <= VOICE_MAX_CHARS && /^[A-Za-z0-9._-]*$/.test(value) ? null : "talk_ai.voice.errors.talk_settings_invalid";
+
+// Gemini Live's model by Google's name for it, with or without "models/" before it: a name of at
+// most 128 ASCII letters, digits, ".", "-" and "_", or empty until the user names one. "models/"
+// alone names none.
+export const GEMINI_MODEL_MAX_CHARS = 128;
+const GEMINI_MODEL_PREFIX = "models/";
+export const geminiModelProblem = (value: string): string | null => {
+    const name = value.startsWith(GEMINI_MODEL_PREFIX) ? value.slice(GEMINI_MODEL_PREFIX.length) : value;
+    return value === "" || (name.length <= GEMINI_MODEL_MAX_CHARS && /^[A-Za-z0-9._-]+$/.test(name))
+        ? null : "talk_ai.gemini_model.errors.talk_settings_invalid";
 };
 
 // The choices of the screen settings (#969, decision 5). The core takes any value in its range;
