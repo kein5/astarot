@@ -12,7 +12,8 @@
 //!
 //! A crate with codes of its own makes its table with [`code_table!`]. A crate that sees a
 //! failure on a thread of its own writes the cause through the process-wide sink
-//! ([`report_cause`]), which the host points at its log ([`set_cause_sink`]).
+//! ([`report_cause`]), which the host points at its log ([`set_cause_sink`]); [`Failure`] keeps
+//! such a crate's code and its cause together until then.
 //!
 //! No dependencies: every crate of the app may depend on this one.
 
@@ -21,11 +22,13 @@
 
 mod cause;
 pub mod codes;
+mod failure;
 mod metadata;
 mod sink;
 mod table;
 
 pub use cause::{Detail, DiagnosticCause, MAX_NAME, UNNAMED, is_name};
 pub use codes::UiErrorCode;
+pub use failure::Failure;
 pub use metadata::{Area, Body, Category, Family, Metadata, Severity, StatusClass};
 pub use sink::{CauseSink, StderrSink, report_cause, set_cause_sink};

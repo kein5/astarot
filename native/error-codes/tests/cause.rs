@@ -1,7 +1,7 @@
 //! A diagnostic cause holds fixed names and numbers only: nothing private reaches its Display or
 //! Debug, whatever it was made from.
 
-use astarot_error_codes::{Detail, DiagnosticCause, MAX_NAME, UNNAMED, is_name};
+use astarot_error_codes::{Detail, DiagnosticCause, Failure, MAX_NAME, UNNAMED, is_name};
 
 /// What a log line of a cause may contain: the characters of a name, the separators of the
 /// format and digits.
@@ -64,6 +64,16 @@ fn an_io_error_gives_its_number_or_kind_never_its_message() {
         assert!(!text.contains("taro") && !text.contains("secret") && !text.contains('/'), "{text}");
         assert!(only_names_and_numbers(&text), "{text}");
     }
+}
+
+#[test]
+fn a_failure_keeps_its_code_beside_a_cause_made_the_same_way() {
+    let failure = Failure::new(7_u8, "speech_server.ready", "tasks_mismatch");
+    assert_eq!((failure.code, failure.cause), (7, DiagnosticCause::new("speech_server.ready", "tasks_mismatch")));
+    let error = std::io::Error::other("/home/taro/model.gguf");
+    let failure = Failure::io('x', "speech_server.launch", "spawn_failed", &error);
+    assert_eq!((failure.code, failure.cause), ('x', DiagnosticCause::io("speech_server.launch", "spawn_failed", &error)));
+    assert!(!format!("{failure:?}").contains("taro"), "{failure:?}");
 }
 
 #[test]
