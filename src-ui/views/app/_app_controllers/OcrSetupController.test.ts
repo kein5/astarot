@@ -321,6 +321,12 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     // #1820: a later job of the model took the place of the dialog's: how that went is not known, so
     // the wait ends, even when the readiness says the model is on the PC.
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "later", phase: "ready" } }), []), "abandoned");
+    // So does a download the dialog started that failed or was stopped, whether the readiness still
+    // lists its model as missing or not.
+    for (const phase of ["failed", "cancelled"]) {
+        assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "new", phase } }), []), "abandoned", phase);
+        assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "new", phase } }), ["base"]), "abandoned", phase);
+    }
     assert.equal(setup.ocrWaitOutcome([...waiting, { id: "korean", job: "k", observed: "10" }],
         state({ base: { job_id: "later", phase: "ready" }, korean: { job_id: "k", phase: "ready" } }), []), "abandoned", "one of them is enough");
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "ready" } }, "9"), ["base"]), null, "the job from before is not it");
@@ -533,5 +539,23 @@ test("closing before a start's answer came ends the wait, and the answer that co
     s.state.readiness = { required_models: ["base"], missing_models: [] };
     s.render(); s.render();
     assert.equal(s.waiting(), null);
+    assert.equal(s.events.some(event => event[0] === "chat reading"), false);
+});
+
+test("a download the dialog started that failed ends the wait though the readiness no longer lists its model", async context => {
+    const s = await fixture(context);
+    s.show();
+    await s.start("base", accepted("base", "1"));
+    s.state.jobs = { base: { job_id: "1", phase: "ready" } };
+    s.render();
+    await s.start("korean", accepted("korean", "2", "11"));
+    // The first model's job is now said to have failed, and the readiness (the selected language's)
+    // does not list it; the second model downloads.
+    s.state.jobs = { base: { job_id: "1", phase: "failed" }, korean: { job_id: "2", phase: "downloading" } };
+    s.state.readiness = { required_models: ["korean"], missing_models: ["korean"] };
+    s.render(); s.render();
+    assert.equal(s.waiting(), null);
+    s.state.jobs = { base: { job_id: "1", phase: "failed" }, korean: { job_id: "2", phase: "ready" } };
+    s.render(); s.render();
     assert.equal(s.events.some(event => event[0] === "chat reading"), false);
 });

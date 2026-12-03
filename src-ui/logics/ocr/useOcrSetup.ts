@@ -52,18 +52,17 @@ const ownPhase = (wait: OcrWait, state: WaitedState): unknown => {
 // ready (nothing needs applying: chat reading finds the verified files by their id).
 const isHere = (wait: OcrWait, state: WaitedState, missing: readonly string[]) => !missing.includes(wait.id) || ownPhase(wait, state) === "ready";
 // What the wait has come to: the answer of a start it made never came ("unanswered"; nothing is
-// turned on by itself then, even when the models are here), a later download or check of a model
-// took the place of the dialog's ("abandoned": how the dialog's went is not known, so nothing is
-// turned on, whatever the readiness says), every model is here and every start's answer has come
-// ("arrived"), the download it started for a model still missing failed or was stopped
-// ("abandoned"; its card says why), or none of these yet (null).
+// turned on by itself then, even when the models are here), a download it started failed, was
+// stopped, or had a later download or check of the model take its place ("abandoned"; its card says
+// why, and nothing is turned on, whatever the readiness says: the readiness is the selected
+// language's, and a model it no longer lists may not be here), every model is here and every
+// start's answer has come ("arrived"), or none of these yet (null).
 export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, state: WaitedState,
     missing: readonly string[]): "arrived" | "unanswered" | "abandoned" | null => {
     if (!waiting) return null;
     if (waiting.some(wait => wait.unanswered)) return "unanswered";
-    if (waiting.some(wait => ownPhase(wait, state) === "gone")) return "abandoned";
+    if (waiting.some(wait => ["failed", "cancelled", "gone"].includes(String(ownPhase(wait, state))))) return "abandoned";
     if (waiting.every(wait => !wait.answering && isHere(wait, state, missing))) return "arrived";
-    if (waiting.some(wait => missing.includes(wait.id) && ["failed", "cancelled"].includes(String(ownPhase(wait, state))))) return "abandoned";
     return null;
 };
 // Whether every model missing now is on its way from the dialog: the wait has it, and its own
