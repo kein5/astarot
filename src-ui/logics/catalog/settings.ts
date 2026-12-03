@@ -75,6 +75,15 @@ const text = (key: string, options: RowOptions & { readonly desc?: string } = {}
 // A setting whose texts are elsewhere, by their full keys.
 const setting = (fields: Omit<DeclaredSetting, "page">): Row => page => ({ ...fields, page });
 
+// A row of the proxy conversation's 「詳細設定」 (#1564), found by its own label and description
+// (talk_ai.proxy.<name>). No element has its id, so the search leads to the row with the label
+// and opens the fold on its way (revealSetting.ts).
+const PROXY_LIMITS = ["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop", "quiet_greeting", "chatbox"] as const;
+const proxyLimit = (name: typeof PROXY_LIMITS[number]): Row => page => {
+    const key = (part: string) => `talk_ai.proxy.${name}.${part}`;
+    return { id: `talk_ai_proxy_${name}`, page, label: key("label"), desc: key("desc"), texts: [key("label"), key("desc")] };
+};
+
 const onPage = (page: SettingsPageId, rows: readonly Row[]): DeclaredSetting[] => rows.map(row => row(page));
 
 export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
@@ -240,6 +249,7 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
             names: ["Ollama", "LM Studio"] }),
         setting({ id: "talk_ai_proxy_transcript", label: "talk_ai.proxy.transcript.title", desc: "talk_ai.proxy.transcript.desc",
             texts: ["talk_ai.proxy.transcript.title"] }),
+        ...PROXY_LIMITS.map(proxyLimit),
     ]),
     ...onPage("device", [
         text("section_label_mic"),

@@ -576,7 +576,20 @@ test("Talk AI's page is found by its parts' texts and the services' names, and e
         assert.ok(found(tOf("en")("talk_ai.screen.title")).includes("talk_ai_screen"), language);
         const result = s.search(searchable(t("talk_ai.screen.title"))).find(item => item.setting_id === "talk_ai_screen");
         assert.deepEqual([result?.label, result?.tab_label], [t("talk_ai.screen.title"), menuName(language, "talk_ai")]);
+        // The proxy conversation's section (#1564), and each row of its 「詳細設定」 by its own label,
+        // which leads to that row and opens the fold on the way.
+        assert.ok(found(t("talk_ai.proxy.title")).includes("talk_ai_proxy"), language);
+        assert.ok(found(t("talk_ai.proxy.model.label")).includes("talk_ai_proxy_engine"), language);
+        for (const name of ["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop", "quiet_greeting", "chatbox"]) {
+            const row = s.search(searchable(t(`talk_ai.proxy.${name}.label`))).find(item => item.setting_id === `talk_ai_proxy_${name}`);
+            assert.equal(row?.label, t(`talk_ai.proxy.${name}.label`), `${language} ${name}`);
+        }
     }
     const source = drawnSource("talk_ai");
-    for (const id of ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers"]) assert.ok(markedById(source, id), id);
+    for (const id of ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers", "talk_ai_proxy", "talk_ai_proxy_engine", "talk_ai_proxy_transcript"])
+        assert.ok(markedById(source, id), id);
+    for (const name of ["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop", "quiet_greeting", "chatbox"]) {
+        assert.equal(markedById(source, `talk_ai_proxy_${name}`), false, `${name} is found by its row's label`);
+        assert.ok(labelledWith(source, clean(textIn("en", `talk_ai.proxy.${name}.label`) ?? "")), name);
+    }
 });
