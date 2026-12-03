@@ -155,7 +155,7 @@ test("a pack with restricted characters names them, and its review asks for each
 
     const review = page.getByRole("dialog", { name: "Model download and terms" });
     await expect(review).toContainText("Use with a company needs the rights holder's confirmation.");
-    await expect(review).toContainText("The terms of 青山龍星 and もち子さん let individuals use the voice");
+    await expect(review).toContainText("The terms of 青山龍星 and もち子さん need the rights holder's confirmation first when a company takes part in the use.");
     await expect(review).toContainText("The terms of もち子さん leave audio works");
     await expect(review).not.toContainText("does not go through the voice changer");
     await review.locator("summary").filter({ hasText: "Breakdown" }).click();
@@ -192,7 +192,7 @@ test("the chosen voice of a restricted character says what its terms limit", asy
     await expect(credit.getByRole("link", { name: "もち子さん's terms" })).toHaveAttribute("href", TERMS.mochiko);
     const notes = credit.getByRole("note");
     await expect(notes).toHaveCount(2);
-    await expect(notes.nth(0)).toContainText("When a company takes part in the use");
+    await expect(notes.nth(0)).toContainText("when a company takes part in the use. They set conditions on other uses too, commercial use by individuals included.");
     await expect(notes.nth(1)).toContainText("The terms of もち子さん leave audio works");
     await expect(credit).not.toContainText("does not go through the voice changer");
 });

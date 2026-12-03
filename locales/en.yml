@@ -2560,7 +2560,7 @@ model_downloads:
             acknowledge: "I will use the voice of {{names}} only for non-commercial purposes unless the rights holder agrees."
         company_use_needs_permission:
             title: "Use with a company needs the rights holder's confirmation."
-            note: "The terms of {{names}} let individuals use the voice for commercial and non-commercial purposes. When a company takes part in the use, the rights holder's confirmation is needed first."
+            note: "The terms of {{names}} need the rights holder's confirmation first when a company takes part in the use. They set conditions on other uses too, commercial use by individuals included. Read them before such use."
             acknowledge: "Before I use the voice of {{names}} with a company, I will get the rights holder's confirmation."
         commercial_use_needs_permission:
             title: "Commercial use needs the rights holder's confirmation."
