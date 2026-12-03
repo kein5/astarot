@@ -1580,6 +1580,9 @@ impl Core {
                     // the end discarded the partials already. A final, a translation or a
                     // discard is drawn as it would have been at once, even when listening stopped
                     // meanwhile (the captions shown stay).
+                    // A partial waiting here when its route goes off is still drawn: the route's
+                    // switch queues a discard after it (`discard_overlay_source_captions`, #1077),
+                    // which takes it away again.
                     let still = || {
                         core.config().read(keys::OVERLAY_LARGE_LOG)
                             && (state != "partial" || (current() && admitted() && session.is_current(&namespace)))

@@ -306,7 +306,15 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // with the translation. A request may give some routes and some fields; the rest keep theirs.
     b.get("/get/data/route_switches", OPEN, keys::ROUTE_SWITCHES);
     let route_switches = store(core, keys::ROUTE_SWITCHES, UiErrorCode::ValidationConfigValueInvalid);
-    b.add("/set/data/route_switches", OPEN, route_switches);
+    // The other party's voice route to the subtitles turned off drops their captions still being
+    // recognised from the large log, so that none stays until its utterance ends.
+    b.with("/set/data/route_switches", OPEN, move |core, data| {
+        let reply = route_switches(data);
+        if !core.config().read(keys::ROUTE_SWITCHES).get("speaker_caption").on {
+            core.discard_overlay_source_captions("speaker");
+        }
+        reply
+    });
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
     let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
