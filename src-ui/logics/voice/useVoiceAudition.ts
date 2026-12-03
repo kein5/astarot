@@ -8,7 +8,9 @@ import type { AuditionProfile, AuditionView, RvcAuditionValues } from "./voiceAu
 // page shows the press waiting for its answer at once, and ignores repeat presses until it is
 // answered.
 export const voiceAudition = createDomainStore<{ audition: AuditionView }>("voiceAudition", { audition: IDLE_AUDITION });
-// How long a press waits for the core's answer before it says it got none.
+// How long a press waits for the core's answer before it says it got none. The request's clock in
+// the tracker counts it (ipcClient.ts, RequestOptions.late, #1327); the request still takes the
+// answer after it.
 const ANSWER_TIMEOUT_MS = 5000;
 
 export const updateState = (value: unknown) => voiceAudition.set("audition", view => auditionAfterState(view, value));
@@ -21,10 +23,8 @@ const begin = async (card: Pick<AuditionView, "kind" | "profile" | "entry">, bod
     if (voiceAudition.get("audition").phase === "pending") return false;
     const pending: AuditionView = { ...IDLE_AUDITION, ...card, phase: "pending", run: voiceAudition.get("audition").run };
     voiceAudition.set("audition", pending);
-    setTimeout(() => {
-        if (voiceAudition.get("audition") === pending) fail("voice_audition_unconfirmed");
-    }, ANSWER_TIMEOUT_MS);
-    const reply = await requestCommand("/run/start_voice_audition", body, SAYS_REFUSAL);
+    const late = { afterMs: ANSWER_TIMEOUT_MS, run: () => { if (voiceAudition.get("audition") === pending) fail("voice_audition_unconfirmed"); } };
+    const reply = await requestCommand("/run/start_voice_audition", body, { ...SAYS_REFUSAL, late });
     const refusal = refusalOf(reply), sent = wasSent(reply);
     // Only on this press's own card, as the wait's end: a press made after that wait ran out is not
     // failed by this one's late refusal.

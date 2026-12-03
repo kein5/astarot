@@ -192,7 +192,7 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
             // A write takes a draft, never the null of a form not made yet (#1650, decided 1).
             if (sent === null || sent === undefined) throw new TypeError("There is no draft to save.");
             // The draft reads the answer: the write waits for it.
-            const response = await send(sent, AWAIT_ANSWER);
+            const response = await send(sent, tracker.writeOf(id, AWAIT_ANSWER));
             if (!answering()) return;
             const reply = typeof response === "object" ? response : null;
             if (reply?.status === 200) {
@@ -211,6 +211,10 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
                 // Keep failed writes dirty even if a refresh has the same value.
                 tracker.answered(id, false, reply?.result);
                 settled();
+            } else {
+                // An answer without a status (a write of another shape): its request has ended, so no
+                // answer is left to wait for (#1327). Whether it was saved is not known.
+                unconfirmed(id);
             }
         } catch {
             if (!answering()) return;

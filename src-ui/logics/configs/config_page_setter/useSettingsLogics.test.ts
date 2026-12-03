@@ -9,7 +9,8 @@ import type { SentRequest, SettingsList } from "../../test/settingsHarness.ts";
 import * as utils from "../../utils.ts";
 import { ctranslate2_weight_type_status } from "../../ui_configs.ts";
 import type { SaveButtonLogicOptions, SettingLogicsEntry, SliderLogicOptions } from "./useSettingsLogics.ts";
-import type { Answer } from "../../common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../../common/ipcClient.ts";
+import { requestClock } from "../../test/featureAnswers.ts";
 
 // A save the test answers later, with the value it was asked to save.
 interface PendingSave {
@@ -18,6 +19,13 @@ interface PendingSave {
     write: unknown;
     resolve: (answer: unknown) => void;
 }
+
+// A field's setter whose saves the test answers later. Each save's request keeps the clock the
+// tracker would (requestClock): its wait runs out unless the test answers first.
+const waitingSave = (requests: PendingSave[]): SaveButtonLogicOptions["setFunction"] => (value, write) => {
+    const clock = requestClock(write);
+    return new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => { clock.end(); resolve(unchecked<Answer>(answer)); } }));
+};
 
 async function setup(context: TestContext) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -28,7 +36,7 @@ async function setup(context: TestContext) {
     });
     const props: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: (value, write) => new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) })) };
+        setFunction: waitingSave(requests) };
     let last: ReturnType<typeof useSaveButtonLogic> | undefined;
     const render = () => {
         runtime.render(useSaveButtonLogic, props);
@@ -154,7 +162,8 @@ test("a field that saves by itself says a coded refusal in that code's words, an
     s.render().onChangeFunction("sk-bad");
     const saving = s.render().saveFunction();
     s.requests[0].resolve({ status: 400, result: { error_code: "AUTH_OPENAI_FAILED", data: "old" } }); await saving;
-    assert.deepEqual(s.requests[0].write, { errorPolicy: "inline" });
+    const { late, ...write } = unchecked<WriteOptions>(s.requests[0].write);
+    assert.deepEqual([write, late?.afterMs], [{ errorPolicy: "inline" }, 5000], "the save's wait goes with its request");
     assert.deepEqual(s.render().error, ["backend_errors.AUTH_OPENAI_FAILED", "config_page.auto_save.save_failed"]);
     s.render().onChangeFunction("sk-good");
     const accepted = s.render().saveFunction();
@@ -582,7 +591,7 @@ async function field(context: TestContext, props: Partial<SaveButtonLogicOptions
     });
     const options: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: (value, write) => new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) })),
+        setFunction: waitingSave(requests),
         ...props };
     const render = () => runtime.render(useSaveButtonLogic, options);
     // The field's state as the tests read it, from a render (the save bar that listed it is gone):
@@ -637,20 +646,21 @@ test("an emptied field deletes the value where it can, and saves it empty where 
     assert.deepEqual(typed.requests.map(request => request.value), [" "], "a field with text is saved, not deleted");
 });
 
-test("a save waits for an answer with a status, and gives up after five seconds", async context => {
+// #1327: the save's wait is its request's clock, which ends with the request. An answer without a
+// status (a setter of another shape; the setters give the core's line or false) leaves nothing to
+// wait for: the save is not confirmed at once, as one whose answer could not be read.
+test("a save answered without a status is not confirmed, and waits for nothing more", async context => {
     for (const answer of [true, null, {}, { result: "x" }]) {
         const f = await field(context);
         f.render().onChangeFunction("new");
         const saving = f.render().saveFunction();
         f.render();
+        assert.equal(f.entry?.saveState, "saving", JSON.stringify(answer));
         f.requests[0].resolve(answer);
         assert.deepEqual(await saving, answer);
         f.render();
-        assert.equal(f.entry?.saveState, "saving", JSON.stringify(answer));
-        vi.advanceTimersByTime(4999); f.render();
-        assert.equal(f.entry?.saveState, "saving");
-        vi.advanceTimersByTime(1); f.render();
-        assert.equal(f.entry?.saveState, "save_failed");
+        assert.deepEqual([f.entry?.saveState, f.render().error], ["save_failed", SAVE_FAILED], JSON.stringify(answer));
+        assert.equal(vi.getTimerCount(), 0, "no wait is left");
     }
 });
 
@@ -703,11 +713,12 @@ test("a save that fails after a newer save began leaves the newer one alone", as
     const f = await field(context);
     f.render().onChangeFunction("first");
     let fail: (reason: Error) => void = () => {};
-    f.options.setFunction = () => new Promise<Answer>((_, reject) => { fail = reject; });
+    // Its request is never answered: the save's wait runs out on its clock.
+    f.options.setFunction = (_value, write) => { requestClock(write); return new Promise<Answer>((_, reject) => { fail = reject; }); };
     const first = f.render().saveFunction();
     f.render();
     vi.advanceTimersByTime(5000); f.render();
-    f.options.setFunction = (value, write) => new Promise<Answer>(resolve => f.requests.push({ value, write, resolve: answer => resolve(unchecked<Answer>(answer)) }));
+    f.options.setFunction = waitingSave(f.requests);
     const second = f.render().saveFunction();
     f.render();
     fail(new Error("late"));
@@ -868,9 +879,9 @@ const objectAt = (text: string, start: number) => {
 };
 
 // #1328: a field that saves by itself gives its write the inline policy, so the receive routes
-// raise no notice for the refusal it says. A setting's own setter passes it on; a function of the
-// field's own has to pass it on too, which TypeScript cannot hold it to (a function with fewer
-// parameters fits the type).
+// raise no notice for the refusal it says, and the save's wait for its answer (#1327). A setting's
+// own setter passes them on; a function of the field's own has to pass them on too, which
+// TypeScript cannot hold it to (a function with fewer parameters fits the type).
 test("every field that saves by itself passes its write's policy on to the setter", () => {
     const fields = sources(new URL("../../../", import.meta.url)).flatMap(file => {
         const text = readFileSync(file, "utf8");

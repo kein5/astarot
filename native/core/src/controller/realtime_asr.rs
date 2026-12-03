@@ -14,7 +14,7 @@ use super::microphone::Ticket;
 use super::routes::{Builder, OPEN};
 use super::transcription::{direction, flags, index};
 use super::{Core, ok};
-use crate::errors::{ErrorReply, UiErrorCode};
+use crate::errors::{ErrorReply, Family, UiErrorCode};
 use crate::protocol::Reply;
 use crate::protocol::input::{
     FromRequest, ModelsSource, RealtimeGeneration, RealtimeSettings, RealtimeSource, RealtimeStart, TranscriptionOn,
@@ -254,11 +254,11 @@ fn pinned_endpoint(settings: &Value, source: Source) -> Result<Option<Endpoint>,
     let row = &settings[source.as_str()];
     if row["endpoint"].is_null() {
         if row["follow_default"] == false {
-            return Err("realtime_endpoint_required");
+            return Err(UiErrorCode::RealtimeEndpointRequired.as_str());
         }
         return Ok(None);
     }
-    endpoint_of(&row["endpoint"]).map(Some).ok_or("realtime_endpoint_invalid")
+    endpoint_of(&row["endpoint"]).map(Some).ok_or(UiErrorCode::RealtimeEndpointInvalid.as_str())
 }
 
 /// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
@@ -318,16 +318,16 @@ impl Core {
             let servers = self.config().read(keys::SPEECH_SERVER_SETTINGS);
             let asr = servers.profile(Profile::Asr);
             return if asr.model.trim().is_empty() {
-                Some("realtime_asr_model_missing")
+                Some(UiErrorCode::RealtimeAsrModelMissing.as_str())
             } else if asr.vad_model.trim().is_empty() {
-                Some("realtime_vad_model_missing")
+                Some(UiErrorCode::RealtimeVadModelMissing.as_str())
             } else {
                 None
             };
         }
         match settings["base_url"].as_str().and_then(speechcpp::local_url) {
             Some(_) => None,
-            None => Some("realtime_base_url_invalid"),
+            None => Some(UiErrorCode::RealtimeBaseUrlInvalid.as_str()),
         }
     }
 
@@ -350,7 +350,7 @@ impl Core {
                 (url.host.trim_start_matches('[').trim_end_matches(']'), url.port).to_socket_addrs().ok()
             })
             .is_some_and(|mut addresses| addresses.any(|address| std::net::TcpStream::connect_timeout(&address, Duration::from_secs(1)).is_ok()));
-        (!reachable).then_some("realtime_models_unavailable")
+        (!reachable).then_some(UiErrorCode::RealtimeModelsUnavailable.as_str())
     }
 
     /// `/get/data/vad_available`.
@@ -387,7 +387,7 @@ impl Core {
             let weak = weak.clone();
             move || {
                 let _holds = &user;
-                weak.upgrade().ok_or_else(|| "realtime_session_failed".to_string())?.vad_server_url(profile)
+                weak.upgrade().ok_or_else(|| UiErrorCode::RealtimeSessionFailed.to_string())?.vad_server_url(profile)
             }
         });
         let report: server_vad::Report = Arc::new(move |code: &str| {
@@ -413,11 +413,11 @@ impl Core {
             if !ready && let Some(code) = self.ensure_asr_server(profile, &|| !self.realtime().state().closed) {
                 return Err(code);
             }
-            self.speech_servers().hub().binding(profile).map_err(|_| "speech_server_not_ready".to_string())?
+            self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?
         } else {
             settings["base_url"].as_str().unwrap_or("").to_string()
         };
-        speechcpp::local_url(&base).ok_or_else(|| "realtime_base_url_invalid".to_string())
+        speechcpp::local_url(&base).ok_or_else(|| UiErrorCode::RealtimeBaseUrlInvalid.to_string())
     }
 
     /// The realtime settings as saved, normalized. Read from the settings, not the realtime
@@ -591,7 +591,7 @@ impl Core {
     /// `setRealtimeASRSettings`.
     fn set_realtime_settings(self: &Arc<Self>, settings: Option<RealtimeSettings>) -> Reply {
         let Some(RealtimeSettings(settings)) = settings else {
-            return refused(400, "realtime_settings_invalid");
+            return refused(400, UiErrorCode::RealtimeSettingsInvalid.as_str());
         };
         let vad = self.vad_available();
         {
@@ -622,7 +622,7 @@ impl Core {
 
     /// `getRealtimeASREndpoints`.
     fn realtime_endpoints(&self, source: Option<RealtimeSource>) -> Reply {
-        let Some(RealtimeSource(source)) = source else { return refused(400, "realtime_source_invalid") };
+        let Some(RealtimeSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.endpoints(source) {
             Ok(rows) => {
@@ -632,10 +632,10 @@ impl Core {
                     .collect();
                 ok(json!({ "source": source.as_str(), "endpoints": rows, "error_code": null }))
             }
-            Err(code) if code == "realtime_platform_unsupported" => {
+            Err(code) if code == UiErrorCode::RealtimePlatformUnsupported.as_str() => {
                 ok(json!({ "source": source.as_str(), "endpoints": [], "error_code": code }))
             }
-            Err(_) => ok(json!({ "source": source.as_str(), "endpoints": [], "error_code": "realtime_graph_unavailable" })),
+            Err(_) => ok(json!({ "source": source.as_str(), "endpoints": [], "error_code": UiErrorCode::RealtimeGraphUnavailable.as_str() })),
         }
     }
 
@@ -643,7 +643,7 @@ impl Core {
     /// Mic input's without one), which is Listening's own bundled server while Listening has a
     /// model of its own (#1242).
     fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
-        let Some(ModelsSource(source)) = source else { return refused(400, "realtime_source_invalid") };
+        let Some(ModelsSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         let profile = self.recognition_profile(source);
         let settings = self.realtime().state().settings.clone();
         let mut result = json!({
@@ -660,7 +660,7 @@ impl Core {
                 Ok(url) => result["base_url"] = json!(url),
                 Err(_) => {
                     result["base_url"] = Value::Null;
-                    result["error_code"] = json!("speech_server_not_ready");
+                    result["error_code"] = json!(UiErrorCode::SpeechServerNotReady.as_str());
                     return ok(result);
                 }
             }
@@ -670,14 +670,14 @@ impl Core {
         let models = base.and_then(|base| speechcpp::survey(&self.services().translation.transport, &base, wait, None).ok());
         match models {
             Some((models, _)) => result["models"] = Value::Array(models.iter().map(speechcpp::Model::to_json).collect()),
-            None => result["error_code"] = json!("realtime_models_unavailable"),
+            None => result["error_code"] = json!(UiErrorCode::RealtimeModelsUnavailable.as_str()),
         }
         ok(result)
     }
 
     /// `stopRealtimeASR`.
     fn stop_realtime(self: &Arc<Self>, source: Option<RealtimeSource>) -> Reply {
-        let Some(RealtimeSource(source)) = source else { return refused(400, "realtime_source_invalid") };
+        let Some(RealtimeSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         self.invalidate_locked(&mut self.realtime().state(), source);
         self.publish_realtime_toggle(source, None);
         ok(self.realtime_state())
@@ -793,7 +793,7 @@ impl Core {
         if wanted {
             self.transcription().revoke(source);
         }
-        self.publish_realtime_toggle(source, wanted.then(|| code.unwrap_or_else(|| "realtime_session_failed".into())));
+        self.publish_realtime_toggle(source, wanted.then(|| code.unwrap_or_else(|| UiErrorCode::RealtimeSessionFailed.as_str().into())));
     }
 
     /// `_releaseAsrServer`: stops each bundled ASR server a switch started once no source uses it
@@ -854,7 +854,7 @@ impl Core {
     fn ensure_asr_server(&self, profile: Profile, current: &dyn Fn() -> bool) -> Option<String> {
         let current = || current() && !self.shutdown_requested();
         if !current() {
-            return Some("realtime_stale_start".into());
+            return Some(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
         let name = profile.name();
         let run = match self.start_asr_server(profile, AsrHold::Switch) {
@@ -868,30 +868,30 @@ impl Core {
         let deadline = Instant::now() + ASR_SERVER_WAIT;
         loop {
             if !current() {
-                return Some("realtime_stale_start".into());
+                return Some(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
             let row = self.speech_servers().state()[name].clone();
             if row["state"] == "failed" {
                 let code = row["error_code"].as_str().and_then(SpeechCode::from_wire);
                 let beside = self.speech_servers().state()[Profile::Asr.name()]["state"] == "ready";
                 if profile == Profile::AsrListening && code == Some(SpeechCode::SpeechServerOutOfMemory) && beside {
-                    return Some("realtime_asr_models_do_not_fit".into());
+                    return Some(UiErrorCode::RealtimeAsrModelsDoNotFit.as_str().into());
                 }
                 // A model file speech.cpp could not read (#517): its download is marked before the
                 // refusal, so the fix that follows finds it to download again.
                 if code == Some(SpeechCode::SpeechServerModelUnreadable) {
                     self.unreadable_download(profile, run);
                 }
-                return Some(code.filter(|code| ASR_START_FAILURES.contains(code)).map_or("speech_server_start_failed", SpeechCode::as_str).into());
+                return Some(code.filter(|code| ASR_START_FAILURES.contains(code)).map_or(UiErrorCode::SpeechServerStartFailed.as_str(), SpeechCode::as_str).into());
             }
             if row["generation"].as_u64() != Some(run) || matches!(row["state"].as_str(), Some("stopped" | "stopping")) {
-                return Some("speech_server_not_ready".into());
+                return Some(UiErrorCode::SpeechServerNotReady.as_str().into());
             }
             if row["state"] == "ready" {
                 return None;
             }
             if Instant::now() >= deadline {
-                return Some("speech_server_start_timeout".into());
+                return Some(UiErrorCode::SpeechServerStartTimeout.as_str().into());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -904,7 +904,7 @@ impl Core {
         let name = profile.name();
         let row = self.speech_servers().state()[name].clone();
         if row["state"] == "stopping" {
-            return Err("speech_server_busy".into());
+            return Err(SpeechCode::SpeechServerBusy.as_str().into());
         }
         let up = |row: &Value| matches!(row["state"].as_str(), Some("ready" | "preparing"));
         if up(&row) {
@@ -914,13 +914,13 @@ impl Core {
         let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
         let asr = settings.profile(Profile::Asr);
         if profile == Profile::Asr && asr.model.trim().is_empty() {
-            return Err("realtime_asr_model_missing".into());
+            return Err(UiErrorCode::RealtimeAsrModelMissing.as_str().into());
         }
         if asr.vad_model.trim().is_empty() {
-            return Err("realtime_vad_model_missing".into());
+            return Err(UiErrorCode::RealtimeVadModelMissing.as_str().into());
         }
         let Ok(options) = self.speech_servers().start_options(self, profile) else {
-            return Err("speech_server_model_invalid".into());
+            return Err(SpeechCode::SpeechServerModelInvalid.as_str().into());
         };
         let mut toggle = self.realtime().toggle();
         // The other source's switch, or the launch, may have started the server while this one
@@ -928,7 +928,7 @@ impl Core {
         // the lock and wait for that run instead of starting a second one.
         let row = self.speech_servers().state()[name].clone();
         if row["state"] == "stopping" {
-            return Err("speech_server_busy".into());
+            return Err(SpeechCode::SpeechServerBusy.as_str().into());
         }
         let run = row["generation"].as_u64().unwrap_or(0);
         if up(&row) {
@@ -939,7 +939,7 @@ impl Core {
             // the app again, not the model or the device the general failure points to.
             return Err(match code {
                 SpeechCode::SpeechServerBusy | SpeechCode::SpeechBundleMissingOrInvalid => code.as_str(),
-                _ => "speech_server_start_failed",
+                _ => UiErrorCode::SpeechServerStartFailed.as_str(),
             }.into());
         }
         toggle.asr_owned[server_slot(profile)] = Some(hold(run + 1));
@@ -985,7 +985,7 @@ impl Core {
             }
             return match devices.target(source, true) {
                 Some(device) if !device.is_no_device() => {
-                    endpoint_of_device(&platform.endpoints(source)?, &device).ok_or_else(|| "realtime_device_missing".to_string())
+                    endpoint_of_device(&platform.endpoints(source)?, &device).ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string())
                 }
                 _ => platform.default_endpoint(source),
             };
@@ -1006,11 +1006,11 @@ impl Core {
         let settings = {
             let state = self.realtime().state();
             if state.closed || state.generation[i] != expected {
-                return Err("realtime_stale_start".into());
+                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
             let running = state.owners[i].as_ref().is_none_or(|o| !matches!(o.session.state(), "closed" | "failed"));
             if starter == Starter::Page && state.requested[i] && running {
-                return Err("realtime_already_started".into());
+                return Err(UiErrorCode::RealtimeAlreadyStarted.as_str().into());
             }
             state.settings.clone()
         };
@@ -1018,14 +1018,14 @@ impl Core {
         // Fail before loading a model for a missing device.
         let endpoint = self.capture_endpoint(&settings, source, platform.as_ref())?;
         if self.carries_own_voice(&endpoint.name) {
-            return Err("realtime_endpoint_feedback".into());
+            return Err(UiErrorCode::RealtimeEndpointFeedback.as_str().into());
         }
         let wanted = settings["model"].as_str().unwrap_or("");
         if starter == Starter::Page && wanted.trim().is_empty() {
-            return Err("realtime_model_invalid".into());
+            return Err(UiErrorCode::RealtimeModelInvalid.as_str().into());
         }
         if !self.realtime_start_current(source, expected) {
-            return Err("realtime_stale_start".into());
+            return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
         let bundled = settings["server"] == "bundled";
         // Each switch starts the server it uses (#1242): Listening's own, or Mic input's.
@@ -1036,28 +1036,28 @@ impl Core {
             {
                 return Err(code.into());
             }
-            self.speech_servers().hub().binding(profile).map_err(|_| "speech_server_not_ready".to_string())?
+            self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?
         } else {
             settings["base_url"].as_str().unwrap_or("").to_string()
         };
         let Some(base) = speechcpp::local_url(&base_url) else {
-            return Err(if starter == Starter::Page { "realtime_base_url_invalid" } else { "realtime_models_unavailable" }.into());
+            return Err(if starter == Starter::Page { UiErrorCode::RealtimeBaseUrlInvalid.as_str() } else { UiErrorCode::RealtimeModelsUnavailable.as_str() }.into());
         };
         // A stop, a settings change or another start moves the generation on and ends the
         // request (decision 81).
         let cancel = {
             let state = self.realtime().state();
             if state.closed || state.generation[index(source)] != expected {
-                return Err("realtime_stale_start".into());
+                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
             state.cancels[index(source)].clone()
         };
         let limits = self.services().transcription.realtime_limits;
         let listed = speechcpp::survey(&self.services().translation.transport, &base, limits.models, Some(&cancel));
         if !self.realtime_start_current(source, expected) {
-            return Err("realtime_stale_start".into());
+            return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
-        let (models, diarizes) = listed.map_err(|_| "realtime_models_unavailable".to_string())?;
+        let (models, diarizes) = listed.map_err(|_| UiErrorCode::RealtimeModelsUnavailable.to_string())?;
         let mut chosen = models.iter().find(|m| m.id == wanted).cloned();
         if chosen.is_none() && bundled && models.len() == 1 {
             // The bundled server loads exactly one recognizer, and Listening's own server another
@@ -1065,7 +1065,7 @@ impl Core {
             chosen = models.first().cloned();
         }
         let Some(chosen) = chosen else {
-            return Err(if wanted.is_empty() { "realtime_model_required" } else { "realtime_model_unavailable" }.into());
+            return Err(if wanted.is_empty() { UiErrorCode::RealtimeModelRequired.as_str() } else { UiErrorCode::RealtimeModelUnavailable.as_str() }.into());
         };
         let language = settings[source.as_str()]["language"].as_str().unwrap_or("auto").to_string();
         if !speechcpp::language_supported(&chosen, &language) {
@@ -1105,10 +1105,10 @@ impl Core {
             let expected = match on.generation {
                 RealtimeGeneration::Unstamped => state.generation[i],
                 RealtimeGeneration::At(generation) => generation,
-                RealtimeGeneration::Unreadable => return Reply::error(not_ready(source, "realtime_start_invalid")),
+                RealtimeGeneration::Unreadable => return Reply::error(not_ready(source, UiErrorCode::RealtimeStartInvalid.as_str())),
             };
             if state.closed || expected != state.generation[i] {
-                return Reply::error(not_ready(source, "realtime_stale_start"));
+                return Reply::error(not_ready(source, UiErrorCode::RealtimeStaleStart.as_str()));
             }
             (expected, Self::realtime_active(&state, source))
         };
@@ -1147,7 +1147,7 @@ impl Core {
         } else if !microphone.current() {
             Reply::conflict(super::microphone::IN_USE)
         } else {
-            Reply::error(not_ready(source, &code.unwrap_or_else(|| "realtime_session_failed".into())))
+            Reply::error(not_ready(source, &code.unwrap_or_else(|| UiErrorCode::RealtimeSessionFailed.as_str().into())))
         }
     }
 
@@ -1222,7 +1222,7 @@ impl Core {
         // A start that went stale did not fail: a stop, a settings change or another start moved
         // the generation on, and the switch shows what that asked for, with no reason (★1 (a) of
         // PR #1702).
-        let reason = refused.map(|refusal| refusal.code).filter(|code| code != "realtime_stale_start");
+        let reason = refused.map(|refusal| refusal.code).filter(|code| code != UiErrorCode::RealtimeStaleStart.as_str());
         let toggles = self.realtime_toggles();
         {
             let mut toggle = self.realtime().toggle();
@@ -1239,13 +1239,13 @@ impl Core {
     /// 81): a server that does not answer it, or does not list the saved model or its language,
     /// is answered here (409), where Python's session started and then failed with it.
     fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
-        let Some(RealtimeStart { source, generation }) = start else { return refused(400, "realtime_start_invalid") };
+        let Some(RealtimeStart { source, generation }) = start else { return refused(400, UiErrorCode::RealtimeStartInvalid.as_str()) };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let Ok(microphone) = self.microphone.recognition(source) else {
             return Reply::conflict(super::microphone::IN_USE);
         };
         let RealtimeGeneration::At(expected) = generation else {
-            return refused(400, "realtime_start_invalid");
+            return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
         };
         let started = self
             .prepare_realtime(source, expected, Starter::Page)
@@ -1256,7 +1256,7 @@ impl Core {
             // Talk AI took the microphone during the start: answered as a start that came while
             // it held it, whatever ended the start first.
             Err(_) if !microphone.current() => Reply::conflict(super::microphone::IN_USE),
-            Err(code) => refused(if is_bad_request(&code) { 400 } else { 409 }, &code),
+            Err(code) => refused(start_status(&code), &code),
         };
         self.publish_realtime_toggle(source, None);
         result
@@ -1272,10 +1272,10 @@ impl Core {
         let lifecycle = self.audio_devices().lock_source(source);
         let precheck = |state: &State| -> Result<(), String> {
             if state.closed || expected != state.generation[i] {
-                return Err("realtime_stale_start".into());
+                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
             if state.requested[i] && state.owners[i].as_ref().is_none_or(|o| !matches!(o.session.state(), "closed" | "failed")) {
-                return Err("realtime_already_started".into());
+                return Err(UiErrorCode::RealtimeAlreadyStarted.as_str().into());
             }
             Ok(())
         };
@@ -1292,31 +1292,31 @@ impl Core {
             let mut state = self.realtime().state();
             precheck(&state)?;
             if state.settings[source.as_str()] != settings[source.as_str()] {
-                return Err("realtime_stale_start".into());
+                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
             let endpoint = looked_up;
             if self.carries_own_voice(&endpoint.name) {
-                return Err("realtime_endpoint_feedback".into());
+                return Err(UiErrorCode::RealtimeEndpointFeedback.as_str().into());
             }
             let mut options = prepared;
             let mut server_run = None;
             if state.settings["server"] == "bundled" {
                 let hub = self.speech_servers().hub();
                 let run = hub.current_run(profile);
-                options.base_url = hub.binding(profile).map_err(|_| "speech_server_not_ready".to_string())?;
+                options.base_url = hub.binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;
                 if run.is_none() || hub.current_run(profile) != run {
-                    return Err("speech_server_not_ready".into());
+                    return Err(UiErrorCode::SpeechServerNotReady.as_str().into());
                 }
                 server_run = run.map(|run| (profile, run));
             }
             if speechcpp::local_url(&options.base_url).is_none() {
-                return Err("realtime_base_url_invalid".into());
+                return Err(UiErrorCode::RealtimeBaseUrlInvalid.as_str().into());
             }
             let detect = options.language == "auto";
             let language = if detect {
                 self.realtime_fallback_language(source)
             } else {
-                Some(Self::realtime_language(&options.language).ok_or("realtime_translation_language_unsupported")?)
+                Some(Self::realtime_language(&options.language).ok_or(UiErrorCode::RealtimeTranslationLanguageUnsupported.as_str())?)
             };
             if source == Source::Mic {
                 // A terminal owner's clean-up may run after this ownership advance: its speech
@@ -1339,12 +1339,12 @@ impl Core {
             code.to_string()
         };
         if !self.drain_realtime(source) {
-            return Err(fail_start("realtime_previous_owner_busy"));
+            return Err(fail_start(UiErrorCode::RealtimePreviousOwnerBusy.as_str()));
         }
         {
             let state = self.realtime().state();
             if state.closed || !state.requested[i] || state.generation[i] != generation {
-                return Err("realtime_stale_start".into());
+                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
         }
         // The recorder stops: realtime takes the source.
@@ -1353,7 +1353,7 @@ impl Core {
         let _ = self.config().write_json(energy_key, json!(false));
         self.run(200, &format!("/set/disable/check_{}_threshold", source.as_str()), json!(false));
         if !self.transcription().stop_legacy(source) {
-            return Err(fail_start("realtime_legacy_stop_failed"));
+            return Err(fail_start(UiErrorCode::RealtimeLegacyStopFailed.as_str()));
         }
         if !self.realtime_toggles() {
             self.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
@@ -1367,7 +1367,7 @@ impl Core {
             .unwrap_or_else(|| endpoint.name.clone());
         let mut state = self.realtime().state();
         if state.closed || state.generation[i] != generation {
-            return Err("realtime_stale_start".into());
+            return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
         // Under the lock Talk AI's stop takes after its claim: a claim since the start began is
         // seen here, and a later one stops the session placed now.
@@ -1619,7 +1619,7 @@ impl Core {
         }
         let row = self.speech_servers().state()[profile.name()].clone();
         let reason = (row["state"] == "failed")
-            .then(|| row["error_code"].as_str().unwrap_or("speech_server_start_failed").to_string());
+            .then(|| row["error_code"].as_str().unwrap_or(UiErrorCode::SpeechServerStartFailed.as_str()).to_string());
         for source in affected {
             self.publish_realtime_toggle(source, reason.clone());
         }
@@ -1663,17 +1663,14 @@ impl Refusal {
     }
 }
 
-/// The codes `_startRealtime` answered with 400 (a `ValueError` of the settings).
-fn is_bad_request(code: &str) -> bool {
-    matches!(
-        code,
-        "realtime_endpoint_required"
-            | "realtime_endpoint_feedback"
-            | "realtime_endpoint_invalid"
-            | "realtime_model_invalid"
-            | "realtime_translation_language_unsupported"
-            | "realtime_base_url_invalid"
-    )
+/// The status of a refused start: its row's for a refusal of the core's table (400 for a start the
+/// settings do not allow, as `_startRealtime` answered a `ValueError` of the settings), 409 for any
+/// other code, such as a server's, the session's or the capture's.
+fn start_status(code: &str) -> u16 {
+    match UiErrorCode::from_wire(code) {
+        Some(known) if known.metadata().family == Family::Refusal => crate::errors::refusal_status(code),
+        _ => 409,
+    }
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {

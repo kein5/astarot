@@ -5,9 +5,10 @@ import { hooks, loadModule } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 import * as shapes from "./voiceAudition.ts";
 import type { AuditionProfile, AuditionState, AuditionView } from "./voiceAudition.ts";
-import { replyOf } from "../test/featureAnswers.ts";
+import { replyOf, trackedRequests } from "../test/featureAnswers.ts";
 import type { FeatureAnswer } from "../test/featureAnswers.ts";
 import { QUIET_REFUSAL, SAYS_REFUSAL } from "../errors/featureRefusal.ts";
+import type { RequestOptions } from "../common/ipcClient.ts";
 
 const playing = (run: number, profile: AuditionProfile = "japanese"): AuditionState =>
     ({ state: "playing", run, kind: "tts", profile, entry: null, stage: "playing", last_run: null, outcome: null, error_code: null });
@@ -112,13 +113,17 @@ test("a press waits for its own answer, plays, and ends with the outcome of its 
 });
 
 // answer: how the core answers a request (taken, unless a test says it could not be sent or was
-// refused); each request waits for its answer (errors/featureRefusal.ts). options: what each said of itself.
-async function hook(context: TestContext, sent: [string, unknown][] = [], answer: FeatureAnswer = true, options: unknown[] = []) {
+// refused); each request waits for its answer (errors/featureRefusal.ts). options: what each said of
+// itself, but for the time after which its page says the answer is late, which `late` keeps.
+async function hook(context: TestContext, sent: [string, unknown][] = [], answer: FeatureAnswer = true, options: unknown[] = [],
+    late: (number | null)[] = []) {
     const runtime = hooks();
     const { useVoiceAudition } = await loadModule<typeof import("./useVoiceAudition.ts")>(new URL("./useVoiceAudition.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data: unknown, given: unknown) => {
+        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data: unknown, given: RequestOptions = {}) => {
+            const { late: notice, ...rest } = given;
             sent.push([endpoint, data]);
-            options.push(given);
+            options.push(rest);
+            late.push(notice?.afterMs ?? null);
             return replyOf(endpoint, answer);
         } },
         "./voiceAudition.ts": shapes,
@@ -166,41 +171,69 @@ test("an RVC press names its model by id, the input to record from and the form'
     assert.deepEqual([use().audition.phase, use().audition.stage], ["playing", "recording"]);
 });
 
-test("a press not answered in time says so, and only while it still waits", async context => {
+// The press's request waits in the tracker, whose clock says when its answer is late (#1327).
+async function trackedHook(context: TestContext) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const use = await hook(context);
-    await use().start("japanese");
+    const runtime = hooks(), core = trackedRequests();
+    const { useVoiceAudition } = await loadModule<typeof import("./useVoiceAudition.ts")>(new URL("./useVoiceAudition.ts", import.meta.url), runtime, {
+        "../common/ipcClient.ts": { requestCommand: core.requestCommand },
+        "./voiceAudition.ts": shapes,
+    });
+    context.onTestFinished(() => runtime.unmount());
+    return { use: () => runtime.render(useVoiceAudition), core };
+}
+
+test("a press not answered in time says so, and only while it still waits", async context => {
+    const { use, core } = await trackedHook(context);
+    const first = use().start("japanese");
     vi.advanceTimersByTime(4999);
     assert.equal(use().audition.phase, "pending");
     vi.advanceTimersByTime(1);
     assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_unconfirmed"]);
-    // An answered press is not said to be unanswered later.
-    await use().start("japanese");
+    assert.deepEqual(core.waiting(), ["/run/start_voice_audition"], "the request still waits for its answer");
+    // An answered press is not said to be unanswered later: the answer ends the request, and its clock.
+    core.answer("/run/start_voice_audition");
+    assert.equal(await first, true);
+    const second = use().start("japanese");
+    core.answer("/run/start_voice_audition");
     use().updateState(playing(1));
+    assert.equal(await second, true);
     vi.advanceTimersByTime(5000);
     assert.deepEqual([use().audition.phase, use().audition.error], ["playing", null]);
+    assert.deepEqual(core.late, [5000, 5000]);
+    assert.equal(vi.getTimerCount(), 0, "no clock is left once the requests ended");
+});
+
+// The state can move on before the press's own answer comes (a poll), and the user presses again:
+// the first press's wait running out is not the second's.
+test("a press's wait running out leaves a later press alone", async context => {
+    const { use, core } = await trackedHook(context);
+    void use().start("japanese");
+    use().updateState(playing(1));
+    use().updateState(ended(1, 1, "completed"));
+    vi.advanceTimersByTime(2000);
+    void use().start("multilingual");
+    assert.deepEqual([use().audition.phase, use().audition.profile], ["pending", "multilingual"]);
+    vi.advanceTimersByTime(3000);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["pending", null], "the first press's wait ran out");
+    vi.advanceTimersByTime(2000);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_unconfirmed"], "the second's own wait ran out");
+    assert.deepEqual(core.waiting(), ["/run/start_voice_audition", "/run/start_voice_audition"]);
 });
 
 // A press whose wait ran out is idle; the user presses again. The first press's late refusal is not
 // the second's.
 test("a late refusal ends only its own press, not one made after its wait ran out", async context => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const runtime = hooks(), replies: ((reply: unknown) => void)[] = [];
-    const { useVoiceAudition } = await loadModule<typeof import("./useVoiceAudition.ts")>(new URL("./useVoiceAudition.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { requestCommand: () => new Promise(resolve => { replies.push(resolve); }) },
-        "./voiceAudition.ts": shapes,
-    });
-    context.onTestFinished(() => runtime.unmount());
-    const use = () => runtime.render(useVoiceAudition);
-    const refusal = (code: string) => replyOf("/run/start_voice_audition", { status: 409, result: { error_code: code } });
+    const { use, core } = await trackedHook(context);
+    const refusal = (code: string) => ({ status: 409, result: { error_code: code } });
     const first = use().start("japanese");
     vi.advanceTimersByTime(5000);
     assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_unconfirmed"]);
     const second = use().start("multilingual");
-    replies[0](refusal("voice_audition_busy"));
+    core.answer("/run/start_voice_audition", refusal("voice_audition_busy"));
     assert.equal(await first, true);
     assert.deepEqual([use().audition.phase, use().audition.profile, use().audition.error], ["pending", "multilingual", null]);
-    replies[1](refusal("voice_audition_monitor_off"));
+    core.answer("/run/start_voice_audition", refusal("voice_audition_monitor_off"));
     await second;
     assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_monitor_off"], "its own refusal ends it");
 });
@@ -230,14 +263,15 @@ test("a press that cannot be sent ends at once, and the state is asked for when 
 // #1328: the press reads its refusal from its own answer and says it on the card; a stop or a poll
 // says nothing of its own.
 test("a press's refusal is said on its card, and a stop or a poll says nothing of its own", async context => {
-    const sent: [string, unknown][] = [], options: unknown[] = [];
-    const use = await hook(context, sent, { status: 409, result: { error_code: "voice_audition_monitor_off" } }, options);
+    const sent: [string, unknown][] = [], options: unknown[] = [], late: (number | null)[] = [];
+    const use = await hook(context, sent, { status: 409, result: { error_code: "voice_audition_monitor_off" } }, options, late);
     assert.equal(await use().start("japanese"), true, "it was sent");
     assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_monitor_off"]);
     await use().stop();
     await use().poll();
     assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_monitor_off"]);
     assert.deepEqual(options, [SAYS_REFUSAL, QUIET_REFUSAL, QUIET_REFUSAL]);
+    assert.deepEqual(late, [5000, null, null], "only the press says its answer is late");
 });
 
 test("a refusal reaches the card through its own answer, and a failed poll shows nothing", async () => {

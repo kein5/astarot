@@ -9,9 +9,13 @@
 use std::path::{Path, PathBuf};
 
 use astarot_model_catalog::voicevox::{VoicePack, VOICE_PACKS};
+use astarot_tts::Code as TtsCode;
 use astarot_tts::in_app_voicevox::Files;
+use astarot_voicevox::protocol::codes;
 use astarot_voice_conversion::runtime::{voicevox_runtime_folder, Target, VOICEVOX_CORE_TAG};
 use serde_json::{json, Value};
+
+use crate::errors::UiErrorCode;
 
 /// Where a voice model's download is, when its file is on disk.
 pub(super) fn downloaded_model(models_root: &Path, pack: &VoicePack) -> Option<PathBuf> {
@@ -24,41 +28,35 @@ pub(super) fn downloaded_model(models_root: &Path, pack: &VoicePack) -> Option<P
 /// (`voicevox_worker_missing`), the runtime (`voicevox_runtime_missing`), a voice the catalog does
 /// not know (`tts_engine_voice_missing`) or its voice model (`voicevox_model_missing`).
 pub(super) fn files(worker: Option<&Path>, runtimes_root: &Path, models_root: &Path, target: Option<Target>, style: u32) -> Result<Files, &'static str> {
-    let worker = worker.ok_or("voicevox_worker_missing")?.to_owned();
-    let runtime = target.and_then(|target| voicevox_runtime_folder(runtimes_root, target)).ok_or("voicevox_runtime_missing")?;
-    let (pack, _) = astarot_model_catalog::voicevox::character_of_style(style).ok_or("tts_engine_voice_missing")?;
-    let model = downloaded_model(models_root, pack).ok_or("voicevox_model_missing")?;
+    let worker = worker.ok_or(UiErrorCode::VoicevoxWorkerMissing.as_str())?.to_owned();
+    let runtime = target.and_then(|target| voicevox_runtime_folder(runtimes_root, target)).ok_or(UiErrorCode::VoicevoxRuntimeMissing.as_str())?;
+    let (pack, _) = astarot_model_catalog::voicevox::character_of_style(style).ok_or(TtsCode::TtsEngineVoiceMissing.as_str())?;
+    let model = downloaded_model(models_root, pack).ok_or(UiErrorCode::VoicevoxModelMissing.as_str())?;
     Ok(Files { worker, runtime, model })
 }
 
-/// A fixed code of in-app VOICEVOX as a `'static` one for the UI, or `voicevox_worker_failed`.
+/// A fixed code of in-app VOICEVOX as a `'static` one for the UI, or `voicevox_worker_failed`: what
+/// is missing to read ([`files`]), the worker's own codes (`astarot_voicevox::protocol::codes`), or
+/// a code of text to speech's that a reading with the worker ends with.
 pub(super) fn static_code(code: &str) -> &'static str {
-    const CODES: [&str; 23] = [
-        "voicevox_worker_missing",
-        "voicevox_runtime_missing",
-        "voicevox_model_missing",
-        "voicevox_worker_failed",
-        "voicevox_worker_exited",
-        "voicevox_worker_stalled",
-        "voicevox_runtime_incomplete",
-        "voicevox_library_failed",
-        "voicevox_onnxruntime_failed",
-        "voicevox_dictionary_failed",
-        "voicevox_gpu_unavailable",
-        "voicevox_synthesizer_failed",
-        "voicevox_model_failed",
-        "voicevox_arguments_invalid",
-        "voicevox_style_missing",
-        "voicevox_text_invalid",
-        "voicevox_synthesis_failed",
-        "tts_engine_voice_missing",
-        "tts_engine_voice_unset",
-        "tts_engine_language",
-        "invalid_text",
-        "cancelled",
-        "audio_duration_limit",
+    const MISSING: [UiErrorCode; 3] = [UiErrorCode::VoicevoxWorkerMissing, UiErrorCode::VoicevoxRuntimeMissing, UiErrorCode::VoicevoxModelMissing];
+    const SPEECH: [TtsCode; 9] = [
+        TtsCode::VoicevoxWorkerFailed,
+        TtsCode::VoicevoxWorkerExited,
+        TtsCode::VoicevoxWorkerStalled,
+        TtsCode::TtsEngineVoiceMissing,
+        TtsCode::TtsEngineVoiceUnset,
+        TtsCode::TtsEngineLanguage,
+        TtsCode::InvalidText,
+        TtsCode::Cancelled,
+        TtsCode::AudioDurationLimit,
     ];
-    CODES.iter().copied().find(|known| *known == code).unwrap_or("voicevox_worker_failed")
+    let worker = codes::START.iter().chain(&codes::REQUEST).copied();
+    MISSING.iter().map(|known| known.as_str())
+        .chain(SPEECH.iter().map(|known| known.as_str()))
+        .chain(worker)
+        .find(|known| *known == code)
+        .unwrap_or(TtsCode::VoicevoxWorkerFailed.as_str())
 }
 
 /// The answer of `/get/data/tts_engine_voices` for in-app VOICEVOX: the characters of the
@@ -80,11 +78,11 @@ pub(super) fn voices_answer(request_id: &str, worker: Option<&Path>, runtimes_ro
         }
     }
     let error_code = if worker.is_none() {
-        Some("voicevox_worker_missing")
+        Some(UiErrorCode::VoicevoxWorkerMissing.as_str())
     } else if !runtime {
-        Some("voicevox_runtime_missing")
+        Some(UiErrorCode::VoicevoxRuntimeMissing.as_str())
     } else if downloaded.is_empty() {
-        Some("voicevox_model_missing")
+        Some(UiErrorCode::VoicevoxModelMissing.as_str())
     } else {
         None
     };
@@ -165,5 +163,19 @@ mod tests {
     fn unknown_codes_are_one_fixed_code() {
         assert_eq!(static_code("voicevox_gpu_unavailable"), "voicevox_gpu_unavailable");
         assert_eq!(static_code("anything else"), "voicevox_worker_failed");
+        // The codes the list held as strings until #1796 are kept as they are; another code of
+        // text to speech is not one in-app VOICEVOX ends with.
+        let kept = [
+            "voicevox_worker_missing", "voicevox_runtime_missing", "voicevox_model_missing", "voicevox_worker_failed",
+            "voicevox_worker_exited", "voicevox_worker_stalled", "voicevox_runtime_incomplete", "voicevox_library_failed",
+            "voicevox_onnxruntime_failed", "voicevox_dictionary_failed", "voicevox_gpu_unavailable", "voicevox_synthesizer_failed",
+            "voicevox_model_failed", "voicevox_arguments_invalid", "voicevox_style_missing", "voicevox_text_invalid",
+            "voicevox_synthesis_failed", "tts_engine_voice_missing", "tts_engine_voice_unset", "tts_engine_language", "invalid_text",
+            "cancelled", "audio_duration_limit",
+        ];
+        for code in kept {
+            assert_eq!(static_code(code), code);
+        }
+        assert_eq!(static_code("transport_error"), "voicevox_worker_failed");
     }
 }

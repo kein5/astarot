@@ -19,15 +19,17 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use astarot_tts::sync::Event;
-use astarot_tts::{AudioFrame, CancelToken, Clip, SpeechError};
+use astarot_tts::{AudioFrame, CancelToken, Clip, Code as TtsCode, SpeechError};
 use astarot_voice_conversion::PreparedRvc;
 use astarot_voice_conversion::protocol::RATE;
+
+use crate::errors::UiErrorCode;
 
 /// A recording ends within this time: the speech of a long phrase, the worker's start and a
 /// conversion that plays at real time.
 pub(super) const TIMEOUT: Duration = Duration::from_secs(150);
-const TIMED_OUT: &str = "saved_phrase_recording_timeout";
-const FAILED: &str = "saved_phrase_recording_failed";
+const TIMED_OUT: UiErrorCode = UiErrorCode::SavedPhraseRecordingTimeout;
+const FAILED: UiErrorCode = UiErrorCode::SavedPhraseRecordingFailed;
 
 /// What a recording is doing: `speaking` while the speech is made, `converting` while the voice
 /// changer converts it, `saving` while it is written.
@@ -124,10 +126,10 @@ impl Recorder {
         let run = {
             let mut state = self.state.lock().unwrap();
             if state.closed {
-                return Err("saved_phrase_recording_closed");
+                return Err(UiErrorCode::SavedPhraseRecordingClosed.as_str());
             }
             if state.current.is_some() {
-                return Err("saved_phrase_recording_busy");
+                return Err(UiErrorCode::SavedPhraseRecordingBusy.as_str());
             }
             state.run += 1;
             state.current = Some(Running { run: state.run, slot, token: token.clone(), stage: stage.clone(), finished: finished.clone() });
@@ -139,15 +141,15 @@ impl Recorder {
             let token = token.clone();
             move || {
                 let timer = Timer::start(token.clone(), timeout);
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token, &stage))).unwrap_or(Err(FAILED.into()));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token, &stage))).unwrap_or(Err(FAILED.to_string()));
                 timer.cancel();
                 this.ended(run, slot, &token, result);
                 finished.set();
             }
         });
         if spawned.is_err() {
-            self.ended(run, slot, &token, Err(FAILED.into()));
-            return Err(FAILED);
+            self.ended(run, slot, &token, Err(FAILED.to_string()));
+            return Err(FAILED.as_str());
         }
         Ok(answer)
     }
@@ -156,7 +158,7 @@ impl Recorder {
         let (outcome, code) = match result {
             Ok(()) => ("completed", None),
             Err(_) if token.is_set() && token.reason().code() == "cancelled" => ("stopped", None),
-            Err(_) if token.is_set() && token.reason().code() == TIMED_OUT => ("failed", Some(TIMED_OUT.to_owned())),
+            Err(_) if token.is_set() && token.reason().code() == TIMED_OUT.as_str() => ("failed", Some(TIMED_OUT.to_string())),
             Err(code) => ("failed", Some(code)),
         };
         let mut state = self.state.lock().unwrap();
@@ -178,7 +180,7 @@ impl Timer {
         let flag = stopped.clone();
         let _ = thread::Builder::new().name("astarot-phrase-recording-timeout".into()).spawn(move || {
             if !flag.wait(Some(timeout)) {
-                token.cancel_reported(TIMED_OUT);
+                token.cancel_reported(TIMED_OUT.as_str());
             }
         });
         Self(stopped)
@@ -190,7 +192,7 @@ impl Timer {
 }
 
 fn speech_code(error: &SpeechError) -> String {
-    if error.code().is_empty() { FAILED.into() } else { error.code().to_owned() }
+    if error.code().is_empty() { FAILED.to_string() } else { error.code().to_owned() }
 }
 
 /// The frames of one speech as one clip, at their own rate and channels: refused when they change
@@ -203,7 +205,7 @@ pub(super) fn collect(frames: astarot_tts::playback::Frames, token: &CancelToken
         token.check().map_err(|error| speech_code(&error))?;
         let current = (frame.sample_rate(), frame.channels());
         if *format.get_or_insert(current) != current {
-            return Err("format_changed".into());
+            return Err(TtsCode::FormatChanged.as_str().into());
         }
         pcm.extend_from_slice(frame.pcm());
         let limit = astarot_tts::clip::MAX_DURATION.as_secs() as usize * current.0 as usize * 2 * current.1 as usize;
@@ -244,7 +246,7 @@ pub(super) fn convert(prepared: &PreparedRvc, speech: &Clip, token: &CancelToken
     astarot_voice_conversion::audition::convert_within(prepared, astarot_voice_conversion::audition::MAX_SPEECH_BYTES, &mut make, &mut write, &check)
         .and_then(|()| check())
         .map_err(|Failed(code)| code)?;
-    let frame = AudioFrame::mono(converted, RATE).map_err(|_| FAILED.to_owned())?;
+    let frame = AudioFrame::mono(converted, RATE).map_err(|_| FAILED.to_string())?;
     let voiced = astarot_tts::onset::skip_leading_silence(Box::new(std::iter::once(Ok(frame))));
     collect(voiced, token)
 }
@@ -315,7 +317,7 @@ mod tests {
         while recorder.busy() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(recorder.status()["error_code"], TIMED_OUT);
+        assert_eq!(recorder.status()["error_code"], TIMED_OUT.as_str());
         assert!(recorder.close(Duration::from_secs(1)));
         assert_eq!(recorder.start("saved_phrase_1", Duration::from_secs(5), Box::new(|_, _| Ok(()))).unwrap_err(), "saved_phrase_recording_closed");
     }

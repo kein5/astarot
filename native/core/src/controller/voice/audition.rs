@@ -34,11 +34,12 @@ use astarot_audio_routing::router::Output;
 use astarot_audio_routing::windows_route::{Capture, CaptureCallbacks};
 use astarot_tts::playback::Frames;
 use astarot_tts::sync::Event;
-use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, SynthesisOptions};
+use astarot_tts::{CancelToken, Code as TtsCode, SpeechCppTts, SpeechError, SynthesisOptions};
 use astarot_voice_conversion::PreparedRvc;
 use astarot_voice_conversion::protocol::RATE;
 
 use super::Token;
+use crate::errors::UiErrorCode;
 use crate::voice_settings::DirectSettings;
 
 /// The sentences by id: `(id, language tag, text)`. Short, so that a change of a setting can be
@@ -322,7 +323,7 @@ impl Audition {
         let run = {
             let mut state = self.state.lock().unwrap();
             if state.closed {
-                return Err("voice_audition_closed");
+                return Err(UiErrorCode::VoiceAuditionClosed.as_str());
             }
             if let Some(previous) = state.current.take() {
                 // Its thread records its end under its own run, which is no longer current.
@@ -339,15 +340,15 @@ impl Audition {
             let token = token.clone();
             move || {
                 let timer = Timer::start(token.clone(), timeout);
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token, &stage))).unwrap_or(Err("voice_audition_failed".into()));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token, &stage))).unwrap_or(Err(UiErrorCode::VoiceAuditionFailed.as_str().into()));
                 timer.cancel();
                 this.ended(run, &token, result);
                 finished.set();
             }
         });
         if spawned.is_err() {
-            self.ended(run, &token, Err("voice_audition_failed".into()));
-            return Err("voice_audition_failed");
+            self.ended(run, &token, Err(UiErrorCode::VoiceAuditionFailed.as_str().into()));
+            return Err(UiErrorCode::VoiceAuditionFailed.as_str());
         }
         Ok(answer)
     }
@@ -377,7 +378,7 @@ impl Timer {
         let flag = stopped.clone();
         let _ = thread::Builder::new().name("astarot-audition-timeout".into()).spawn(move || {
             if !flag.wait(Some(timeout)) {
-                token.cancel_reported("voice_audition_timeout");
+                token.cancel_reported(UiErrorCode::VoiceAuditionTimeout.as_str());
             }
         });
         Self(stopped)
@@ -389,7 +390,7 @@ impl Timer {
 }
 
 fn speech_code(error: &SpeechError) -> String {
-    if error.code().is_empty() { "voice_audition_failed".into() } else { error.code().to_owned() }
+    if error.code().is_empty() { UiErrorCode::VoiceAuditionFailed.as_str().into() } else { error.code().to_owned() }
 }
 
 /// The sentence as the server reads it, from the voice on: speech.cpp's models put near-silence
@@ -421,7 +422,7 @@ impl<'a> Monitor<'a> {
         }
         let (device, opened) = self.output.as_mut().expect("opened above");
         if *opened != format {
-            return Err("format_changed".into());
+            return Err(TtsCode::FormatChanged.as_str().into());
         }
         let block = (format.0 as usize / 100).max(1) * format.1 as usize * 2;
         for pcm in pcm.chunks(block) {
@@ -521,7 +522,7 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
                 }
                 // The device opened but gives nothing (Windows still asking for permission).
                 if taken.pcm.is_empty() && started.elapsed() > FIRST_AUDIO_WAIT {
-                    return Err("asr_capture_start_timeout".into());
+                    return Err(UiErrorCode::AsrCaptureStartTimeout.as_str().into());
                 }
             }
             thread::sleep(Duration::from_millis(20));
@@ -534,7 +535,7 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
     pcm.truncate(pcm.len() & !1);
     let peak = pcm.chunks_exact(2).map(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs()).max().unwrap_or(0);
     if peak < SILENT_PEAK {
-        return Err("voice_audition_recording_silent".into());
+        return Err(UiErrorCode::VoiceAuditionRecordingSilent.as_str().into());
     }
     Ok(pcm)
 }
@@ -543,8 +544,8 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
 /// cables could not be listed on a PC that has them (Windows).
 pub(super) fn monitor_target(settings: &astarot_tts::VoiceSettings, cables: Option<Vec<String>>, factory: MonitorFactory) -> Result<Target, &'static str> {
     // The monitor is off: the user chose no local output, and no other output is taken in its place.
-    let (device, volume) = settings.monitor_choice().ok_or("voice_audition_monitor_off")?;
-    let cables = cables.ok_or("voice_audition_devices_unavailable")?;
+    let (device, volume) = settings.monitor_choice().ok_or(UiErrorCode::VoiceAuditionMonitorOff.as_str())?;
+    let cables = cables.ok_or(UiErrorCode::VoiceAuditionDevicesUnavailable.as_str())?;
     let mut exclude: Vec<String> = Vec::new();
     for device in [settings.playback_device(), settings.output_device.as_str()].into_iter().map(str::to_owned).chain(cables) {
         if !device.is_empty() && !exclude.contains(&device) {
@@ -553,7 +554,7 @@ pub(super) fn monitor_target(settings: &astarot_tts::VoiceSettings, cables: Opti
     }
     // `""` is the OS default: the factory resolves it and checks it against the same list.
     if !device.is_empty() && check_monitor_target(device, &exclude).is_err() {
-        return Err("voice_audition_monitor_blocked");
+        return Err(UiErrorCode::VoiceAuditionMonitorBlocked.as_str());
     }
     Ok(Target { device: device.to_owned(), volume, exclude, factory })
 }

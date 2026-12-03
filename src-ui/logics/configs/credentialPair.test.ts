@@ -7,6 +7,7 @@ import { rebaseDraft } from "../voice/draftRebase.ts";
 import { createWriteAnswers } from "../test/writeAnswers.ts";
 import { endpointDescription, endpointNotices } from "../common/endpointPrivacy.ts";
 import type { WaitingWrite } from "../test/writeAnswers.ts";
+import type { WriteOptions } from "../common/ipcClient.ts";
 import type { SettingsDraft } from "../voice/useSettingsDraft.tsx";
 import type { CredentialSettings } from "../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx";
 
@@ -21,6 +22,8 @@ const changedKeys = (saved: unknown, draft: unknown): string[] => {
 interface SentWrite {
     endpoint: string;
     data: unknown;
+    // What the write said of itself: its error policy, and the save's wait for its answer (#1327).
+    options: WriteOptions;
     request: WaitingWrite;
 }
 // What a pair write sends; the tests read it after checking it.
@@ -77,9 +80,9 @@ async function setup(context: TestContext, base: string, provider: string, secti
         "../../../../../../../logics/common/endpointPrivacy": { endpointDescription, endpointNotices },
         "../../_templates/Templates": { EntryWithSaveButtonContainer: "url", AuthKeyContainer: "key" },
         "../hint/Hint": { useHintDescriptions: () => hints },
-        "../../../../../../../logics/common/ipcClient.ts": { requestCommand: (endpoint: string, data?: unknown) => {
-            const request = owners.begin(endpoint);
-            requests.push({ endpoint, data, request });
+        "../../../../../../../logics/common/ipcClient.ts": { requestCommand: (endpoint: string, data?: unknown, options: WriteOptions = {}) => {
+            const request = owners.begin(endpoint, options);
+            requests.push({ endpoint, data, options, request });
             return request.reply;
         } },
     });
@@ -124,6 +127,8 @@ for (const [base, provider, section] of providers) {
         const request = s.requests[0];
         assert.equal(request.endpoint, `/set/data/${provider}_auth_key_and_url`);
         assert.deepEqual(request.data, { url: "https://provider-b.example/v1", auth_key: "FAKE-KEY-B" });
+        // Said under the pair, and not confirmed after the save's own wait (#1328, #1327).
+        assert.deepEqual([request.options.errorPolicy, request.options.late?.afterMs], ["inline", 5000]);
         const sent = sentPair(request.data);
         s.owners.receive({ endpoint: `/get/data/${provider}_url`, status: 200, result: sent.url });
         assert.equal(s.state().saving, true);
