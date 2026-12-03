@@ -3835,6 +3835,7 @@ talk_ai:
             avatar_overlay_model_invalid: "選んだファイルはVRMではありません。VRMのファイル（.vrm）を選んでください。"
             avatar_model_not_vrm: "選んだファイルはVRMのモデルとして読めませんでした。VRM 0.xか1.0のファイルを選んでください。"
             avatar_model_external_image: "このVRMのファイルはファイルの外にある画像を使っています。画像をファイルに含めたVRMを選んでください。"
+            avatar_model_images_too_large: "このVRMのファイルの画像は大きすぎて表示できません（縦横8192ピクセルまで）。テクスチャの小さいモデルを選んでください。"
             avatar_model_unreadable: "AIの姿を表示できませんでした。VRMのファイルが壊れているか、お使いのPCではこの描画ができません。"
             other: "AIの姿を表示できませんでした。"
     conversation:

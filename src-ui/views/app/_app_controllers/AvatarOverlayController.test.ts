@@ -6,8 +6,8 @@ import { flush } from "../../../logics/test/bridgeHarness.ts";
 import * as talkAi from "../../../logics/talk_ai/talkAi.ts";
 import * as avatarSettings from "../../../logics/avatarOverlay/avatarSettings.ts";
 import * as windowFailures from "../../../logics/common/windowFailures.ts";
-import { IDLE_CUE } from "../../../logics/avatarOverlay/cues.ts";
 import type { AvatarCue } from "../../../logics/avatarOverlay/cues.ts";
+import type { NumberedCue } from "../../../logics/avatarOverlay/useTalkAiAvatar.ts";
 
 type Listener = (event: { payload: unknown }) => void;
 interface State {
@@ -18,14 +18,14 @@ interface State {
     size: number;
     phase: string;
     mode: string;
-    cue: AvatarCue;
+    recent: NumberedCue[];
     count: number;
 }
 
 async function setup(context: TestContext, { supported = true, fail = (_command: string, _args?: Record<string, unknown>): unknown => null } = {}) {
     const runtime = hooks(), calls: [string, Record<string, unknown> | undefined][] = [], notices: [string, unknown][] = [];
     const state: State = { ready: true, enabled: true, model: "C:\\Avatars\\Mio.vrm", corner: "bottom_right", size: 40,
-        phase: "idle", mode: "direct", cue: IDLE_CUE, count: 0 };
+        phase: "idle", mode: "direct", recent: [], count: 0 };
     const invoke = async (command: string, args?: Record<string, unknown>) => {
         calls.push([command, args]);
         const failure = fail(command, args);
@@ -44,7 +44,7 @@ async function setup(context: TestContext, { supported = true, fail = (_command:
         "../../../logics/talk_ai/useTalkAiSession.ts": { useTalkAiSession: () => ({ view: { status: {
             session_id: state.phase === "idle" ? null : 4, mode: state.mode, phase: state.phase } } }) },
         "../../../logics/talk_ai/talkAi.ts": talkAi,
-        "../../../logics/avatarOverlay/useTalkAiAvatar.ts": { useTalkAiAvatar: () => ({ cue: state.cue, count: state.count }) },
+        "../../../logics/avatarOverlay/useTalkAiAvatar.ts": { useTalkAiAvatar: () => ({ recent: state.recent, count: state.count }) },
         "../../../logics/avatarOverlay/avatarSettings.ts": avatarSettings,
         "../../../logics/common/windowFailures.ts": windowFailures,
     });
@@ -79,22 +79,44 @@ test("the avatar's window opens only while a conversation with the talk AI is op
     assert.equal(s.of("avatar_overlay_set").at(-1)?.open, false);
 });
 
-test("each cue reaches the open window, and none while it is closed", async context => {
+test("each cue reaches the open window in order, and an opening window gets this conversation's last", async context => {
     const s = await setup(context);
-    s.state.cue = { state: "listening", emotion: null, emotion_weight: 0, tone: null }; s.state.count = 1;
+    const listening: AvatarCue = { state: "listening", emotion: null, emotion_weight: 0, tone: null };
+    const old: AvatarCue = { state: "thinking", emotion: "sad", emotion_weight: 1, tone: null };
+    const add = (cue: AvatarCue, session: number | null) => {
+        s.state.count += 1;
+        s.state.recent = [...s.state.recent, { number: s.state.count, cue, session }];
+    };
+    // A cue of an earlier conversation, then one of this one (session 4), while closed.
+    add(old, 3);
+    add(listening, 4);
     await s.render();
     assert.deepEqual(s.of("avatar_overlay_cue"), [], "closed");
     s.state.phase = "ready";
     await s.render();
-    // Opening hands over the last cue, so the avatar starts from what it shows now.
-    assert.deepEqual(s.of("avatar_overlay_cue"), [{ cue: s.state.cue }]);
-    const speaking: AvatarCue = { state: "speaking", emotion: "happy", emotion_weight: 1, tone: { frame_ms: 40, level: [0.5], pitch: [0], brightness: [0.3] } };
-    s.state.cue = speaking; s.state.count = 2;
+    assert.deepEqual(s.of("avatar_overlay_cue"), [{ cue: listening }]);
+    // Several cues between two draws all go, in their order; the same cue twice goes twice.
+    const tone = (level: number): AvatarCue => ({ state: "speaking", emotion: "happy", emotion_weight: 1, tone: { frame_ms: 40, level: [level], pitch: [0], brightness: [0.3] } });
+    add(tone(0.1), 4);
+    add(tone(0.2), 4);
+    add(tone(0.2), 4);
     await s.render();
-    // The same cue again is a new one.
-    s.state.count = 3;
+    assert.deepEqual(s.of("avatar_overlay_cue").slice(1), [{ cue: tone(0.1) }, { cue: tone(0.2) }, { cue: tone(0.2) }]);
+    // Closed and opened again: only this conversation's last cue.
+    s.state.phase = "idle";
     await s.render();
-    assert.deepEqual(s.of("avatar_overlay_cue").slice(1), [{ cue: speaking }, { cue: speaking }]);
+    s.state.phase = "ready";
+    await s.render();
+    assert.deepEqual(s.of("avatar_overlay_cue").slice(4), [{ cue: tone(0.2) }]);
+});
+
+test("an opening window gets no cue of an earlier conversation", async context => {
+    const s = await setup(context);
+    s.state.count = 1;
+    s.state.recent = [{ number: 1, cue: { state: "speaking", emotion: "angry", emotion_weight: 1, tone: null }, session: 3 }];
+    s.state.phase = "connecting";
+    await s.render();
+    assert.deepEqual(s.of("avatar_overlay_cue"), []);
 });
 
 test("a window that cannot open is said once, and a model the window cannot show is said in its own words", async context => {

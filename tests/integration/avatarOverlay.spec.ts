@@ -46,10 +46,10 @@ test("the avatar draws a VRM file under the app's content security policy and mo
     await page.evaluate(frames => (window as unknown as { avatarCue: (cue: unknown) => void }).avatarCue({
         state: "speaking", emotion: "happy", emotion_weight: 1,
         tone: { frame_ms: 40, level: Array(frames).fill(0.9), pitch: Array(frames).fill(220), brightness: Array(frames).fill(0.42) } }), frames);
-    await page.waitForTimeout(600);
-    await page.evaluate(() => (window as unknown as { avatarCount: () => void }).avatarCount());
-    await expect(body).not.toHaveAttribute("data-drawn", String(drawn));
-    const speaking = Number(await body.getAttribute("data-drawn"));
-    expect(speaking - drawn).toBeGreaterThan(all * 0.03);
+    await expect.poll(async () => {
+        await page.evaluate(() => { document.body.dataset.drawn = ""; (window as unknown as { avatarCount: () => void }).avatarCount(); });
+        await expect(body).toHaveAttribute("data-drawn", /^\d+$/);
+        return Number(await body.getAttribute("data-drawn")) - drawn;
+    }).toBeGreaterThan(all * 0.03);
     expect(violations).toEqual([]);
 });

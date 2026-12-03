@@ -201,7 +201,11 @@ pub async fn avatar_overlay_set(
     if !open {
         state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.forget_cues();
         if let Some(overlay) = existing {
-            overlay.destroy().map_err(|error| error.to_string())?;
+            // Hidden first, so the avatar leaves the screen even if the window cannot be destroyed.
+            let hidden = overlay.hide();
+            if let Err(error) = overlay.destroy() {
+                return hidden.and(Err(error)).map_err(|error| error.to_string());
+            }
         }
         return Ok(());
     }
@@ -272,13 +276,14 @@ pub fn avatar_overlay_snapshot(window: WebviewWindow, state: State<AvatarOverlay
 
 /// What the avatar page may report to the main window, which says it as a notice: the model could
 /// not be read or drawn.
-const PROBLEMS: [&str; 7] = [
+const PROBLEMS: [&str; 8] = [
     "avatar_overlay_model_missing",
     "avatar_overlay_model_too_large",
     "avatar_overlay_model_unreadable",
     "avatar_overlay_model_invalid",
     "avatar_model_not_vrm",
     "avatar_model_external_image",
+    "avatar_model_images_too_large",
     "avatar_model_unreadable",
 ];
 

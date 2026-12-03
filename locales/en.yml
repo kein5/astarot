@@ -3846,6 +3846,7 @@ talk_ai:
             avatar_overlay_model_invalid: "The chosen file is not a VRM file. Choose a .vrm file."
             avatar_model_not_vrm: "The chosen file could not be read as a VRM model. Choose a VRM 0.x or 1.0 file."
             avatar_model_external_image: "This VRM file uses images outside the file. Choose a VRM that carries its images inside it."
+            avatar_model_images_too_large: "This VRM file's images are too large to show (up to 8192 pixels each way). Choose a model with smaller textures."
             avatar_model_unreadable: "The AI's avatar could not be shown. The VRM file may be damaged, or your PC cannot draw it."
             other: "The AI's avatar could not be shown."
     conversation:

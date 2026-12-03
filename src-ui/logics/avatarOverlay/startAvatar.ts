@@ -73,6 +73,8 @@ export const startAvatar = (host: AvatarHost): AvatarRun => {
         }
     };
 
+    // Models load one after another, apart from the cues: a slow model does not hold them up.
+    let loading = Promise.resolve();
     // Reads run one after another, so the cues are heard in their order.
     let reading = Promise.resolve();
     const read = () => {
@@ -96,7 +98,7 @@ export const startAvatar = (host: AvatarHost): AvatarRun => {
                 if (cue) motion.hear(cue, host.now());
             }
             lastCue = snapshot.last_cue;
-            await showModel(snapshot);
+            if (snapshot.model_revision !== revision) loading = loading.then(() => showModel(snapshot));
         });
         return reading;
     };

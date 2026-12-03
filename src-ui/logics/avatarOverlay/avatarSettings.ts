@@ -53,7 +53,7 @@ export const avatarWindow = (inputs: AvatarWindowInputs) => {
 // scene.ts); any other code has the general ones.
 const PROBLEMS: ReadonlySet<string> = new Set([
     "avatar_overlay_model_missing", "avatar_overlay_model_too_large", "avatar_overlay_model_unreadable", "avatar_overlay_model_invalid",
-    "avatar_model_not_vrm", "avatar_model_external_image", "avatar_model_unreadable",
+    "avatar_model_not_vrm", "avatar_model_external_image", "avatar_model_images_too_large", "avatar_model_unreadable",
 ]);
 export const avatarProblemKey = (code: unknown): string =>
     typeof code === "string" && PROBLEMS.has(code) ? `talk_ai.avatar.problem.${code}` : "talk_ai.avatar.problem.other";

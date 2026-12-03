@@ -24,7 +24,7 @@ export const AvatarOverlayController = () => {
     const { t } = useI18n();
     const { currentTalkAiAvatarOverlay, currentTalkAiAvatarModel, currentTalkAiAvatarCorner, currentTalkAiAvatarSize } = useTalkAi();
     const { view } = useTalkAiSession();
-    const { cue, count } = useTalkAiAvatar();
+    const { recent, count } = useTalkAiAvatar();
     const { currentIsBackendReady } = useIsBackendReady();
     const { showNotification_Error } = useNotificationStatus();
     const [supported, setSupported] = useState(false);
@@ -53,28 +53,53 @@ export const AvatarOverlayController = () => {
 
     useEffect(() => {
         if (!supported) return undefined;
+        // A request that a newer one replaced does nothing when it settles: no notice, no retry.
+        let current = true;
         let retry: ReturnType<typeof setTimeout> | undefined;
         invoke("avatar_overlay_set", { open, model: shown.model, corner: shown.corner, size: shown.size })
-            .then(() => { failure.open.succeeded(); failure.close.succeeded(); }, error => {
+            .then(() => {
+                if (!current) return;
+                failure.open.succeeded();
+                failure.close.succeeded();
+            }, error => {
+                if (!current) return;
                 console.error("The avatar's window could not be changed", error);
                 if (open) notifyFailure("open", error);
                 else if (closeRetry < CLOSE_RETRIES) retry = setTimeout(() => setCloseRetry(count => count + 1), CLOSE_RETRY_MS);
                 else failure.close.failed(() => showNotification_Error(t("common_error.window.avatar_overlay_close_failed"),
                     { category_id: "avatar_overlay_close_failed" }));
             });
-        return () => clearTimeout(retry);
+        return () => {
+            current = false;
+            clearTimeout(retry);
+        };
     }, [supported, open, shown.model, shown.corner, shown.size, closeRetry]);
     // Each new wish starts the retries again.
     useEffect(() => { setCloseRetry(0); }, [open]);
 
-    // Each cue the core sends, while the window is open. The last one is handed over again when the
-    // window opens, so it starts from what the avatar shows now.
+    // Each cue the core sends while the window is open, in order, also several that came between
+    // two draws. When the window opens it gets the last cue of this conversation, so it starts from
+    // what the avatar shows now and never from an earlier conversation's.
+    // The number of the last cue handed over; null until the window has its first since it opened.
+    const sent = useRef<number | null>(null);
+    const handing = useRef(Promise.resolve());
+    const session = view.status.session_id;
     useEffect(() => {
-        if (!open) return;
-        invoke("avatar_overlay_cue", { cue }).then(() => failure.update.succeeded(), error => {
-            console.error("The avatar's cue could not be handed over", error);
-            notifyFailure("update", error);
-        });
+        if (!open) {
+            sent.current = null;
+            return;
+        }
+        const after = sent.current;
+        const due = after === null
+            ? recent.filter(entry => entry.session === session).slice(-1)
+            : recent.filter(entry => entry.number > after);
+        sent.current = count;
+        for (const { cue } of due) {
+            handing.current = handing.current.then(() => invoke("avatar_overlay_cue", { cue })).then(() => failure.update.succeeded(), error => {
+                console.error("The avatar's cue could not be handed over", error);
+                notifyFailure("update", error);
+            });
+        }
     }, [open, count]);
 
     // The avatar's window could not show the model: why, in the user's words.

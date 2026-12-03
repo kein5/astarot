@@ -15,7 +15,12 @@ import type { VRM } from "@pixiv/three-vrm";
 import type { ExpressionName, Face } from "./motion.ts";
 
 // Why a model could not be shown, as the main window words it (common_error.window.*).
-export type ModelProblem = "avatar_model_not_vrm" | "avatar_model_external_image" | "avatar_model_unreadable";
+export type ModelProblem = "avatar_model_not_vrm" | "avatar_model_external_image" | "avatar_model_images_too_large" | "avatar_model_unreadable";
+
+// The largest image a model may carry, each way, and the pixels of all its images together: the
+// file's size limit (256 MB) bounds what is read, and these bound what its images take decoded.
+export const MAX_IMAGE_SIDE = 8192;
+export const MAX_IMAGE_PIXELS = 128 * 1024 * 1024;
 
 export class ModelError extends Error {
     readonly code: ModelProblem;
@@ -30,6 +35,9 @@ export class ModelError extends Error {
 export interface DecodedImages {
     bitmaps: ImageBitmap[];
     external: boolean;
+    // An image, or all of them together, was larger than the limits above.
+    tooLarge?: boolean;
+    pixels?: number;
 }
 
 // glTF's images, decoded from the model's own bytes (GLTFParser.loadImageSource would make a blob:
@@ -51,6 +59,12 @@ export const decodeInlineImages = (parser: GLTFParser, found: DecodedImages = { 
             .then((view: ArrayBuffer) => createImageBitmap(new Blob([view], { type: source.mimeType ?? "image/png" }),
                 { premultiplyAlpha: "none", colorSpaceConversion: "none" }))
             .then(bitmap => {
+                found.pixels = (found.pixels ?? 0) + bitmap.width * bitmap.height;
+                if (bitmap.width > MAX_IMAGE_SIDE || bitmap.height > MAX_IMAGE_SIDE || found.pixels > MAX_IMAGE_PIXELS) {
+                    bitmap.close();
+                    found.tooLarge = true;
+                    throw new ModelError("avatar_model_images_too_large");
+                }
                 found.bitmaps.push(bitmap);
                 const made = new Texture(bitmap);
                 made.needsUpdate = true;
@@ -124,6 +138,7 @@ export class AvatarScene {
             throw refuse(error instanceof ModelError ? error.code : "avatar_model_unreadable");
         }
         if (found.external) throw refuse("avatar_model_external_image");
+        if (found.tooLarge) throw refuse("avatar_model_images_too_large");
         if (!vrm?.humanoid) throw refuse("avatar_model_not_vrm");
         this.unload();
         this.bitmaps = found.bitmaps;
