@@ -4,7 +4,6 @@ import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 
 import {
     Atom_IsOpenedConfigPage,
-    Atom_IsSoftwareUpdating,
     Atom_SwitchStates,
     SWITCH_STATES,
     updateStore_ForegroundStatus,
@@ -59,9 +58,9 @@ const receiverOf = (feature: ToggledFeature) => {
     return { [name]: (enabled: boolean) => {
         SWITCH_STATES[feature.id].update(enabled);
         const store = getDefaultStore();
-        // An on asked while it stopped is not made while the settings pause the main features (or
-        // the app updates itself): the settings bring back what they paused when they close.
-        const paused = store.get(Atom_IsOpenedConfigPage).data === true || store.get(Atom_IsSoftwareUpdating).data === true;
+        // An on asked while it stopped is not made while the settings pause the main features: the
+        // settings bring back what they paused when they close.
+        const paused = store.get(Atom_IsOpenedConfigPage).data === true;
         const wanted = offAfterStart.delete(feature.id) && enabled === true ? false
             : onAfterStop.delete(feature.id) && enabled === false && !paused ? true : null;
         if (wanted === null) return;
