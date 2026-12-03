@@ -1186,12 +1186,12 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
                 if let Ok(mut inner) = window.state::<Companion>().lock() {
                     inner.panel_hidden_at = Some(Instant::now());
                 }
-                let _ = window.hide();
+                crate::log_hide_failure(window.label(), window.hide());
             }
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            let _ = window.hide();
+            crate::log_hide_failure(window.label(), window.hide());
         }
         _ => {}
     }
@@ -1787,7 +1787,7 @@ pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), St
         if !may_quit(window.label()) {
             return Err("companion_forbidden".into());
         }
-        let _ = window.hide();
+        crate::log_hide_failure(window.label(), window.hide());
         tray::quit_app(window.app_handle());
         return Ok(());
     }
@@ -1795,7 +1795,7 @@ pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), St
         if window.label() == HANDLE {
             go_in_now(window.app_handle())?;
         } else {
-            let _ = window.hide();
+            crate::log_hide_failure(window.label(), window.hide());
         }
         if action == "open_settings" {
             open_settings(window.app_handle());

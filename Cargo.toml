@@ -60,7 +60,10 @@ jiff = "=1.0.0"
 libc = "=0.2.191"
 # The version `ort` loads ONNX Runtime with.
 libloading = "=0.9.1"
-# Every crate that runs ONNX graphs uses the same binding and version.
+# Every crate that runs ONNX graphs uses the same binding and version. It is a release candidate
+# because `ort` 2.0 has no stable release yet (2.0.0-rc.15 was the newest on 2026-12-03). How far
+# it can move is bound by the DirectML build of ONNX Runtime, which ends at 1.24.4: see the
+# DirectML folder under "Application worker" in native/rvc-runtime/README.md.
 ort = { version = "=2.0.0-rc.15", default-features = false }
 proptest = { version = "=1.12.0", default-features = false }
 rcgen = { version = "=0.14.10", default-features = false }

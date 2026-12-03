@@ -73,14 +73,30 @@ mod portal_shortcuts {
 // (webview_environment.rs。クラッシュダンプを Microsoft へ送らない設定とあわせて渡す)。
 pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-networking";
 
+/// The VR panel window's first size, in logical px: the atlas at the default log size, which
+/// `src-ui/views/vr/vr_layout.json` holds too (a test in `native/vr-overlay` compares the two). It
+/// is only the start: the core asks for the atlas of the log's size as it changes (`resize` in
+/// `native/vr-overlay/src/surface.rs`, which on Windows scales it by the window's DPI).
+const VR_PANEL_FIRST_SIZE: (f64, f64) = (
+    astarot_core::vr_overlay::layout::DEFAULT.atlas.0 as f64,
+    astarot_core::vr_overlay::layout::DEFAULT.atlas.1 as f64,
+);
+
+/// Where the VR panel window waits on Windows, in physical px. The core captures the window only
+/// while it is shown, so it stays shown, out of every monitor's reach. Windows gives the monitors
+/// left of or above the main one negative coordinates, and this point lies far beyond the usual
+/// arrangements. A desktop that reached this far up or left would show the window; no such
+/// arrangement has been reported or tried.
+#[cfg(not(target_os = "linux"))]
+const VR_PANEL_OFF_SCREEN: PhysicalPosition<i32> = PhysicalPosition::new(-10_000, -10_000);
+
 // VRオーバーレイに映す画面。中核 (native/vr-overlay) が撮影・入力する。ウィンドウ (Windows) か描いた絵 (Linux) を
 // 作ったときに VrPanelPage で中核に渡す (#1491。名前では探さない)。
 // VR UI が ON の間だけ作る (set_vr_panel_window)。OFF の間も動かしておくと、使わない人にも負荷がかかる
 fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<tauri::WebviewWindow<R>> {
     let window = webview_environment::window(manager, "vr_panel", WebviewUrl::App("vr.html".into()))
         .title("ASTAROT VR Panel")
-        // 既定の並び (src-ui/views/vr/vr_layout.json の atlas)。ログの大きさを変えると Python が合わせて変える
-        .inner_size(1628.0, 880.0)
+        .inner_size(VR_PANEL_FIRST_SIZE.0, VR_PANEL_FIRST_SIZE.1)
         .decorations(false)
         .resizable(false)
         .skip_taskbar(true)
@@ -92,7 +108,7 @@ fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Resu
     // Linux ではウィンドウを表示せず、中のページだけを画面に出ない場所へ移す (vr_panel_surface)。
     #[cfg(not(target_os = "linux"))]
     {
-        window.set_position(PhysicalPosition::new(-10000, -10000))?;
+        window.set_position(VR_PANEL_OFF_SCREEN)?;
         window.show()?;
     }
     Ok(window)
@@ -109,24 +125,46 @@ fn startup_log_path(executable_path: &Path) -> PathBuf {
     backend_host::state_dir(executable_path).join("logs").join("startup.log")
 }
 
+/// Writes one line to the start-up log. A log that cannot be written never stops the app.
 pub(crate) fn startup_log(message: &str) {
-    let Ok(executable_path) = std::env::current_exe() else {
-        return;
-    };
-    let log_path = startup_log_path(&executable_path);
-    let Some(log_directory) = log_path.parent() else {
-        return;
-    };
-    if create_dir_all(log_directory).is_err() {
-        return;
+    let log_path = std::env::current_exe().map(|executable_path| startup_log_path(&executable_path));
+    log_or_echo(log_path, message, &mut std::io::stderr());
+}
+
+/// Appends `message` to the log at `log_path`, or, when that fails at any step, writes it once to
+/// `fallback` (the standard error) so that a settings folder the app cannot write to still leaves
+/// the line somewhere. The standard error reaches a terminal or the desktop's journal on Linux and
+/// in debug builds; a Windows release has no console (`windows_subsystem`), so the line is lost
+/// there. The fallback's own failure is ignored as well, where `eprintln!` would panic.
+fn log_or_echo(log_path: std::io::Result<PathBuf>, message: &str, fallback: &mut impl Write) {
+    if log_path.and_then(|log_path| append_line(&log_path, message)).is_err() {
+        let _ = writeln!(fallback, "[startup] {message}");
     }
-    let Ok(mut log_file) = OpenOptions::new().create(true).append(true).open(log_path) else {
-        return;
-    };
+}
+
+/// One line with the time in seconds, in a log whose folder is made first.
+fn append_line(log_path: &Path, message: &str) -> std::io::Result<()> {
+    if let Some(log_directory) = log_path.parent() {
+        create_dir_all(log_directory)?;
+    }
+    let mut log_file = OpenOptions::new().create(true).append(true).open(log_path)?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
-    let _ = writeln!(log_file, "[{timestamp}] {message}");
+    writeln!(log_file, "[{timestamp}] {message}")
+}
+
+/// Writes a window's failed `hide()` to the start-up log. The callers go on as before: a close
+/// they stopped stays stopped, so a window that could not hide stays shown, and this line is the
+/// only trace of why.
+pub(crate) fn log_hide_failure(label: &str, hidden: tauri::Result<()>) {
+    report_hide_failure(label, hidden, startup_log);
+}
+
+fn report_hide_failure(label: &str, hidden: tauri::Result<()>, log: impl FnOnce(&str)) {
+    if let Err(error) = hidden {
+        log(&format!("Window {label} could not hide: {error}"));
+    }
 }
 
 /// The argument the Windows uninstaller starts the installed binary with, before it removes the
@@ -264,7 +302,7 @@ pub fn run() {
             if window.label() == "quick_chat" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = window.hide();
+                    log_hide_failure(window.label(), window.hide());
                 }
             }
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
@@ -474,7 +512,10 @@ async fn get_font_list() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER};
+    use super::{
+        log_or_echo, report_hide_failure, restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER,
+    };
+    use std::io::Write;
     use std::path::Path;
 
     #[test]
@@ -598,5 +639,61 @@ mod tests {
             startup_log_path(Path::new(r"C:\VRCT\VRCT.exe")),
             Path::new(r"C:\VRCT\logs\startup.log")
         );
+    }
+
+    #[test]
+    fn a_line_the_log_takes_does_not_go_to_the_standard_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let log_path = folder.path().join("logs").join("startup.log");
+        let mut fallback = Vec::new();
+        log_or_echo(Ok(log_path.clone()), "Main window is ready", &mut fallback);
+        log_or_echo(Ok(log_path.clone()), "ASTAROT event loop ended", &mut fallback);
+        let written = std::fs::read_to_string(&log_path).unwrap();
+        let lines: Vec<&str> = written.lines().collect();
+        assert_eq!(lines.len(), 2, "{written:?}");
+        assert!(lines[0].starts_with('[') && lines[0].ends_with("] Main window is ready"), "{written:?}");
+        assert!(lines[1].ends_with("] ASTAROT event loop ended"), "{written:?}");
+        assert!(fallback.is_empty(), "{:?}", String::from_utf8_lossy(&fallback));
+    }
+
+    /// A settings folder the app cannot write to: here a file stands where the logs folder goes.
+    #[test]
+    fn a_line_the_log_cannot_take_goes_once_to_the_standard_error() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("logs"), "").unwrap();
+        let mut fallback = Vec::new();
+        log_or_echo(Ok(folder.path().join("logs").join("startup.log")), "Tray icon could not be made", &mut fallback);
+        assert_eq!(String::from_utf8(fallback).unwrap(), "[startup] Tray icon could not be made\n");
+    }
+
+    #[test]
+    fn without_the_binarys_path_the_line_goes_to_the_standard_error() {
+        let mut fallback = Vec::new();
+        log_or_echo(Err(std::io::Error::other("no path")), "ASTAROT startup began", &mut fallback);
+        assert_eq!(String::from_utf8(fallback).unwrap(), "[startup] ASTAROT startup began\n");
+    }
+
+    /// A closed pipe, for one: `eprintln!` would panic here.
+    #[test]
+    fn a_standard_error_that_fails_too_is_ignored() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        log_or_echo(Err(std::io::Error::other("no path")), "ASTAROT startup began", &mut Broken);
+    }
+
+    #[test]
+    fn a_window_that_could_not_hide_is_written_to_the_log() {
+        let mut lines = Vec::new();
+        report_hide_failure("quick_chat", Ok(()), |line| lines.push(line.to_owned()));
+        assert!(lines.is_empty(), "{lines:?}");
+        report_hide_failure("quick_chat", Err(tauri::Error::WindowNotFound), |line| lines.push(line.to_owned()));
+        assert_eq!(lines, [format!("Window quick_chat could not hide: {}", tauri::Error::WindowNotFound)]);
     }
 }
