@@ -73,14 +73,30 @@ mod portal_shortcuts {
 // (webview_environment.rs。クラッシュダンプを Microsoft へ送らない設定とあわせて渡す)。
 pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-networking";
 
+/// The VR panel window's first size, in logical px: the atlas at the default log size, which
+/// `src-ui/views/vr/vr_layout.json` holds too (a test in `native/vr-overlay` compares the two). It
+/// is only the start: the core asks for the atlas of the log's size as it changes (`resize` in
+/// `native/vr-overlay/src/surface.rs`, which on Windows scales it by the window's DPI).
+const VR_PANEL_FIRST_SIZE: (f64, f64) = (
+    astarot_core::vr_overlay::layout::DEFAULT.atlas.0 as f64,
+    astarot_core::vr_overlay::layout::DEFAULT.atlas.1 as f64,
+);
+
+/// Where the VR panel window waits on Windows, in physical px. The core captures the window only
+/// while it is shown, so it stays shown, out of every monitor's reach. Windows gives the monitors
+/// left of or above the main one negative coordinates, and this point lies far beyond the usual
+/// arrangements. A desktop that reached this far up or left would show the window; no such
+/// arrangement has been reported or tried.
+#[cfg(not(target_os = "linux"))]
+const VR_PANEL_OFF_SCREEN: PhysicalPosition<i32> = PhysicalPosition::new(-10_000, -10_000);
+
 // VRオーバーレイに映す画面。中核 (native/vr-overlay) が撮影・入力する。ウィンドウ (Windows) か描いた絵 (Linux) を
 // 作ったときに VrPanelPage で中核に渡す (#1491。名前では探さない)。
 // VR UI が ON の間だけ作る (set_vr_panel_window)。OFF の間も動かしておくと、使わない人にも負荷がかかる
 fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<tauri::WebviewWindow<R>> {
     let window = webview_environment::window(manager, "vr_panel", WebviewUrl::App("vr.html".into()))
         .title("ASTAROT VR Panel")
-        // 既定の並び (src-ui/views/vr/vr_layout.json の atlas)。ログの大きさを変えると Python が合わせて変える
-        .inner_size(1628.0, 880.0)
+        .inner_size(VR_PANEL_FIRST_SIZE.0, VR_PANEL_FIRST_SIZE.1)
         .decorations(false)
         .resizable(false)
         .skip_taskbar(true)
@@ -92,7 +108,7 @@ fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Resu
     // Linux ではウィンドウを表示せず、中のページだけを画面に出ない場所へ移す (vr_panel_surface)。
     #[cfg(not(target_os = "linux"))]
     {
-        window.set_position(PhysicalPosition::new(-10000, -10000))?;
+        window.set_position(VR_PANEL_OFF_SCREEN)?;
         window.show()?;
     }
     Ok(window)
