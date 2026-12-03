@@ -50,7 +50,7 @@ const checked = (bytes: number, extra: Record<string, unknown> = {}) => ({ tier:
 interface Job { job_id: string; action?: string; phase: string; received_bytes?: number; total_bytes?: number; error_code?: string | null; paths?: Record<string, string> }
 interface Downloads {
     catalog: unknown;
-    state: { observation_id: string; jobs: Record<string, Job>; downloaded?: Record<string, Record<string, string>> };
+    state: { observation_id: string; jobs: Record<string, Job>; downloaded?: Record<string, Record<string, string>>; unreadable?: string[] };
     hardware: unknown;
     error: string | null;
     pending: { endpoint: string; id: unknown; job_id: unknown }[] | null;
@@ -1071,7 +1071,7 @@ test("a model on the PC has its files verified on request: nothing is downloaded
         [undefined, false, 'model_catalog.verify_named {"name":"Here"}', undefined], "not the card's hit area");
     const description = findIn(verify.button, node => node.props?.id === verify.button.props["aria-describedby"]);
     assert.deepEqual([textOf(description), description.props.hidden], ["model_catalog.verify_tooltip", true]);
-    assert.ok(textOf(verify.button).startsWith("model_catalog.verify"));
+    assert.equal([verify.button.props.children].flat()[0], "model_catalog.verify", "its words, then its description");
     verify.button.props.onClick();
     assert.deepEqual(runs(p.sent), [["/run/verify_model_download", { id: "here", catalog_version: "v7" }]]);
     assert.deepEqual(p.workflow.followed, [], "nothing follows it: there is nothing to apply");
@@ -1108,6 +1108,7 @@ test("the model in use is verified too, and files that do not match are said in 
     card = cardNamed(p.draw(), "Here");
     assert.deepEqual([textOf(readoutOf(card)), readoutOf(card).props.tone], ["model_downloads.verify.phase_failed", "failed"]);
     assert.ok(texts(card, "p").includes("model_downloads.verify.errors.model_files_changed"), "not the words of a model that was not applied");
+    assert.equal(texts(card, "p").includes("model_catalog.use_hint"), false, "its files are not to be used as they are");
     // Getting the files again is a download, reviewed with the consent, even for the model in use.
     const review = buttonNamed(card, "model_downloads.review");
     assert.equal(review.props.className, "press");
@@ -1118,9 +1119,42 @@ test("the model in use is verified too, and files that do not match are said in 
     // A failure with no words of its own in the check's list is said in the download's.
     p.downloads.state = { ...p.downloads.state, jobs: { here: verification("failed", { error_code: "unsafe_destination" }) } };
     assert.ok(texts(cardNamed(p.draw(), "Here"), "p").includes("model_downloads.verify.errors.unsafe_destination"));
+    // Files gone since the press: the same review.
+    p.downloads.state = { ...p.downloads.state, jobs: { here: verification("failed", { error_code: "model_not_downloaded" }) } };
+    assert.ok(buttonNamed(cardNamed(p.draw(), "Here"), "model_downloads.review"));
     const fallback = await catalogPage(context, { ...onThePc(), state: { ...onThePc().state,
         jobs: { here: verification("failed", { error_code: "unsafe_destination" }) } } }, { missing: ["model_downloads.verify.errors.unsafe_destination"] });
     assert.ok(texts(cardNamed(fallback.draw(), "Here"), "p").includes("model_downloads.errors.unsafe_destination"));
+});
+
+// A server could not read the file (#517): the card says so and offers the download, and its files
+// can be checked first, which tells whether a download would change anything.
+test("a model a server could not read says so, and its files can still be verified", async context => {
+    const p = await catalogPage(context, { catalog: catalogOf([model("bad", { name: "Bad" }), model("good", { name: "Good" })]),
+        state: { observation_id: "1", jobs: {}, unreadable: ["bad"], downloaded: { bad: { model: "/bad.gguf" }, good: { model: "/good.gguf" } } } });
+    const tree = p.draw({ targets: ["asr"], expected: { asr: { model: "/bad.gguf" } } });
+    const bad = cardNamed(tree, "Bad"), good = cardNamed(tree, "Good");
+    assert.equal(bad.props["data-status"], "unreadable");
+    assert.ok(texts(bad, "p").includes("model_catalog.unreadable"));
+    assert.ok(buttonNamed(bad, "model_downloads.review"));
+    assert.ok(verifyButton(bad));
+    assert.equal(texts(good, "p").includes("model_catalog.unreadable"), false);
+});
+
+// While the page holds the field an Apply writes, a model on the PC says why its "Use this model"
+// waits, as before a check: also after a verification that passed, which left nothing to apply, but
+// not once its files failed one, nor for the model in use or one that is not on the PC.
+test("why using a model waits is said after a verification that passed, and not after one that failed", async context => {
+    const p = await catalogPage(context, { catalog: catalogOf(["here", "used", "away", "passed", "failed"].map(id => model(id, { name: id }))),
+        state: { observation_id: "1", downloaded: Object.fromEntries(["here", "used", "passed", "failed"].map(id => [id, { model: `/${id}.gguf` }])),
+            jobs: { passed: verification("verified"), failed: verification("failed", { error_code: "model_files_changed" }) } } });
+    const tree = p.draw({ targets: ["asr"], expected: { asr: { model: "/used.gguf" } }, blocked: "edited" });
+    const waits = (id: string) => texts(cardNamed(tree, id), "p").includes("model_downloads.blocked_edited");
+    assert.deepEqual(["here", "used", "away", "passed", "failed"].map(waits), [true, false, false, true, false]);
+    // A caller that goes on by itself says nothing of it.
+    const fix = await catalogPage(context, onThePc());
+    assert.equal(texts(cardNamed(fix.draw({ targets: ["asr"], expected: { asr: { model: "" } }, blocked: "edited", onStart: () => {} }), "Here"), "p")
+        .includes("model_downloads.blocked_edited"), false);
 });
 
 test("files are verified only from the settings' catalogs, while nothing runs or waits to be applied", async context => {
