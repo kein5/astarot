@@ -143,7 +143,8 @@ pub(crate) fn failed<E: Cause>(code: Code, origin: &'static str, reason: &'stati
 ///
 /// The line goes to a thread of its own, which writes it ([`Writer`]): a command that failed
 /// does not wait for the disk before it lets go of what it holds (a portal's request or session,
-/// a window) and answers. Without that thread the line is written in place.
+/// a window) and answers. A line that cannot be handed over (the queue is full, or the thread
+/// could not be started) is dropped, never written in place.
 pub(crate) fn report(code: Code, cause: &DiagnosticCause) -> Code {
     write_line(format!("{code}: {cause}"));
     code
@@ -191,13 +192,9 @@ fn write_all(tasks: Receiver<Task>, write: impl Fn(&str)) {
 }
 
 fn write_line(line: String) {
-    match writer() {
-        Some(writer) => match writer.0.try_send(Task::Line(line)) {
-            Ok(()) | Err(TrySendError::Full(_)) => {}
-            Err(TrySendError::Disconnected(Task::Line(line))) => crate::startup_log(&line),
-            Err(TrySendError::Disconnected(Task::Flush(_))) => {}
-        },
-        None => crate::startup_log(&line),
+    if let Some(writer) = writer() {
+        // Full or gone: the line is dropped, as the caller must not wait for the disk.
+        let _ = writer.0.try_send(Task::Line(line));
     }
 }
 
