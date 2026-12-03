@@ -191,6 +191,9 @@ test("each server group offers the default models first and keeps the paths of o
 test("the fold's reload is the kit's plain button and waits for an edit or a save", async () => {
     const stopped = { japanese: { state: "stopped", generation: 7 }, asr: { state: "stopped", generation: 8 } };
     const s = await server({ state: stopped });
+    // Opening the page reads the servers' settings, their state and the devices.
+    assert.deepEqual(s.sent, [["/get/data/speech_server_settings", undefined], ["/get/data/speech_server_state", undefined],
+        ["/get/data/speech_server_devices", undefined]]);
     const [reload] = s.named("speech_servers.reload");
     assert.deepEqual([reload.props.tone, reload.props.disabled], [undefined, false]);
     reload.props.onClick();
@@ -199,6 +202,18 @@ test("the fold's reload is the kit's plain button and waits for an edit or a sav
     for (const held of [{ dirty: true }, { saving: true }]) {
         const h = await server({ ...held, state: stopped });
         assert.equal(h.named("speech_servers.reload")[0].props.disabled, true, JSON.stringify(held));
+    }
+});
+
+// A server's readout takes its tone from the server's phase: a change on its way warns. Its
+// progress is the start, which runs while the server prepares and is done once it is ready.
+test("each server's readout takes its tone and progress from the server's phase", async () => {
+    const phases = [["stopped", "neutral", undefined], ["preparing", "warning", "working"], ["ready", "active", "done"],
+        ["stopping", "warning", undefined], ["failed", "failed", undefined]] as const;
+    for (const [phase, tone, progress] of phases) {
+        const s = await server({ state: { japanese: { state: phase, generation: 1 }, asr: { state: "stopped", generation: 2 } } });
+        const readout = findIn(all(s.tree, node => node.type === "fieldset")[0], node => node.type === "readout");
+        assert.deepEqual([readout.props.tone, readout.props.progress], [tone, progress], phase);
     }
 });
 
