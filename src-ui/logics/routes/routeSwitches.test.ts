@@ -155,6 +155,10 @@ test("a preset turns its routes on, the others off, and every input to what they
         { kind: "switch", id: "rvc", on: false },
     ]);
     assert.deepEqual(presetChanges(sources(), "voice_changer"), [{ kind: "switch", id: "rvc", on: true }]);
+    // An input the preset uses is asked on while "stop all" still stops it (on, and changing): the
+    // main window turns it on once the stop answers (setMainSwitch, mainAnswers.test.ts).
+    assert.deepEqual(presetChanges(sources({ largeLog: true }, { transcription_receive: { on: true, pending: true }, ocr: on }), "accessibility")
+        .filter(change => change.kind === "switch"), [{ kind: "switch", id: "transcription_receive", on: true }]);
     // An input the preset does not use is turned off while it starts too.
     assert.deepEqual(presetChanges(sources({}, { rvc: on, transcription_send: { on: false, pending: true } }), "voice_changer"),
         [{ kind: "switch", id: "transcription_send", on: false }]);
