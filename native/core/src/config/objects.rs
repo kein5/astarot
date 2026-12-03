@@ -1,5 +1,5 @@
 //! The settings whose value is an object of the core's own, as Rust types (#1477): the
-//! experimental features and the avatar link's parameters.
+//! experimental features, the avatar link's parameters and the message formats.
 //!
 //! Each setting's check in [`schema`](super::schema) keeps the rules: which fields a request may
 //! change and what the value keeps of a saved file. A type here reads the value the check left,
@@ -83,6 +83,69 @@ impl SettingValue for AvatarParameters {
         let names: Map<String, Value> =
             AVATAR_PARAMETER_NAMES.iter().zip(&self.names).map(|((part, _), name)| (part.to_string(), json!(name))).collect();
         json!({ "state": self.state, "controls": self.controls, "proxy": self.proxy, "names": names })
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
+}
+
+/// `SEND_MESSAGE_FORMAT_PARTS` and `RECEIVED_MESSAGE_FORMAT_PARTS`: how a message and its
+/// translations are joined (`messageFormatter`). A text that is missing reads as empty.
+///
+/// The check keeps a format in the order of its fields as it was given, and this type writes
+/// them in the order of the default. Both have the same fields, and `config.json` keeps the order
+/// of the value that was set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageFormat {
+    /// Around the original.
+    pub message: MessageAffixes,
+    /// Between the original and the translations.
+    pub separator: String,
+    /// Around the translations, and between them.
+    pub translation: TranslationAffixes,
+    /// The translations come before the original.
+    pub translation_first: bool,
+}
+
+/// The texts around the original of a [`MessageFormat`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageAffixes {
+    pub prefix: String,
+    pub suffix: String,
+}
+
+/// The texts around and between the translations of a [`MessageFormat`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranslationAffixes {
+    pub prefix: String,
+    pub separator: String,
+    pub suffix: String,
+}
+
+impl SettingValue for MessageFormat {
+    fn from_stored(value: &Value) -> Self {
+        let text = |part: &Value| part.as_str().unwrap_or_default().to_string();
+        let message = &value["message"];
+        let translation = &value["translation"];
+        Self {
+            message: MessageAffixes { prefix: text(&message["prefix"]), suffix: text(&message["suffix"]) },
+            separator: text(&value["separator"]),
+            translation: TranslationAffixes {
+                prefix: text(&translation["prefix"]),
+                separator: text(&translation["separator"]),
+                suffix: text(&translation["suffix"]),
+            },
+            translation_first: value["translation_first"] == true,
+        }
+    }
+    fn to_stored(&self) -> Value {
+        let MessageFormat { message, separator, translation, translation_first } = self;
+        json!({
+            "message": { "prefix": message.prefix, "suffix": message.suffix },
+            "separator": separator,
+            "translation": { "prefix": translation.prefix, "separator": translation.separator, "suffix": translation.suffix },
+            "translation_first": translation_first,
+        })
     }
     fn holds(value: &Value) -> bool {
         Self::from_stored(value).to_stored() == *value

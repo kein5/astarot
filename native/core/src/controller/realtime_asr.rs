@@ -1790,7 +1790,7 @@ mod tests {
             romaji: false,
             send_only_translated: false,
             overlay_only_translated: only_translated,
-            format_parts: Value::Null,
+            format_parts: crate::config::SettingValue::from_stored(&Value::Null),
             multi_target,
             history_generation: 0,
         }

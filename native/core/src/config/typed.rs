@@ -25,12 +25,12 @@
 //! A setting whose value is an object is read and written as its own Rust type where it has one
 //! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`, the
 //! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
-//! [`objects`](super::objects): the experimental features and the avatar link's parameters. Such a
-//! type reads the value with the setting's own normalization, or field by field where the check
-//! alone keeps the rules, and writes the form its check keeps, so `config.json` holds the same
-//! bytes. The other objects stay JSON, shaped by their checks.
+//! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
+//! message formats. Such a type reads the value with the setting's own normalization, or field by
+//! field where the check alone keeps the rules, and writes the form its check keeps, so
+//! `config.json` holds the same bytes. The other objects stay JSON, shaped by their checks.
 
-use super::{AvatarParameters, Config, ExperimentalFeatures, Invalid};
+use super::{AvatarParameters, Config, ExperimentalFeatures, Invalid, MessageFormat};
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -284,7 +284,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::{AvatarParameters, ExperimentalFeatures, Setting, SpeechServerSettings, VoiceSettings};
+            use super::{AvatarParameters, ExperimentalFeatures, MessageFormat, Setting, SpeechServerSettings, VoiceSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -478,8 +478,10 @@ groups! {
     Saved MessageConfig, fn messages {
         convert_to_romaji: bool = CONVERT_MESSAGE_TO_ROMAJI,
         convert_to_hiragana: bool = CONVERT_MESSAGE_TO_HIRAGANA,
-        send_format: Value = SEND_MESSAGE_FORMAT_PARTS,
-        received_format: Value = RECEIVED_MESSAGE_FORMAT_PARTS,
+        /// How a message sent and its translations are joined.
+        send_format: MessageFormat = SEND_MESSAGE_FORMAT_PARTS,
+        /// How a message received and its translations are joined.
+        received_format: MessageFormat = RECEIVED_MESSAGE_FORMAT_PARTS,
         auto_clear_message_box: bool = AUTO_CLEAR_MESSAGE_BOX,
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
@@ -870,6 +872,43 @@ mod tests {
         assert_eq!(written.to_string(), parameters.to_stored().to_string());
         assert_eq!(written["names"]["speaking"], "Talking");
         assert_eq!(config.experimental().avatar_parameters, parameters);
+        config.close();
+    }
+
+    #[test]
+    fn a_message_format_reads_its_texts_and_writes_the_form_its_check_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+
+        let format = config.read(keys::SEND_MESSAGE_FORMAT_PARTS);
+        assert_eq!((format.separator.as_str(), format.translation.separator.as_str(), format.translation_first), ("\n", "\n", false));
+        // A text that is missing reads as empty, and only a true puts the translations first.
+        let part = MessageFormat::from_stored(&json!({ "message": { "prefix": ">" }, "translation_first": "yes" }));
+        assert_eq!((part.message.prefix.as_str(), part.message.suffix.as_str(), part.separator.as_str()), (">", "", ""));
+        assert!(!part.translation_first);
+        // The check keeps a format in its own order, and that form is the type's too.
+        let reordered = json!({
+            "translation_first": true,
+            "translation": { "suffix": "]", "separator": " / ", "prefix": "[" },
+            "separator": " ",
+            "message": { "suffix": "", "prefix": "" },
+        });
+        assert!(MessageFormat::holds(&reordered));
+        assert_eq!(config.write_json(keys::RECEIVED_MESSAGE_FORMAT_PARTS, reordered.clone()).map(|kept| kept.to_string()), Ok(reordered.to_string()));
+        let received = config.read(keys::RECEIVED_MESSAGE_FORMAT_PARTS);
+        assert_eq!((received.translation.prefix.as_str(), received.translation_first), ("[", true));
+        assert!(!MessageFormat::holds(&json!({ "message": { "prefix": "", "suffix": "" }, "separator": "\n" })), "a part of a format");
+        let mut extra = reordered.clone();
+        extra["emoji"] = json!(true);
+        assert!(!MessageFormat::holds(&extra));
+        // A format the core writes comes in the order of the default.
+        let mut sent = format.clone();
+        sent.translation.prefix = "(".into();
+        assert_eq!(config.write(keys::SEND_MESSAGE_FORMAT_PARTS, sent.clone()), Ok(sent.clone()));
+        assert_eq!(config.read_json(keys::SEND_MESSAGE_FORMAT_PARTS).to_string(), sent.to_stored().to_string());
+        assert_eq!(config.messages().send_format, sent);
         config.close();
     }
 }
