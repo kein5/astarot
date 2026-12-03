@@ -201,6 +201,7 @@ impl<P: Backend> Worker<P> {
     /// cancelled in the desktop's dialog, times out or fails leaves no key at all, the unchanged
     /// ones included (Issue #423). Bind what was in force before again. A newer bind replaces
     /// both, so a superseded one restores nothing, and that newer bind cancels a restore too.
+    /// A failed attempt leaves nothing bound, so the keys before are always bound anew.
     ///
     /// The restore asks nothing again: a desktop shows its dialog only for actions it has not
     /// seen, and these are the ones the last successful bind had (KDE Plasma 6.8 and GNOME 51,
@@ -213,9 +214,6 @@ impl<P: Backend> Worker<P> {
         let Some((binding, _)) = previous else { return Restore::NotNeeded };
         if failed.superseded() {
             return Restore::NotNeeded;
-        }
-        if self.bound.as_ref().is_some_and(|(bound, _)| *bound == binding) {
-            return Restore::Restored;
         }
         let renewed = failed.renewed();
         match self.attempt(&binding, &renewed, open) {

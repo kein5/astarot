@@ -392,17 +392,8 @@ reason = "What follows the Windows branch and the Linux branch, each of which re
 [[exclusions]]
 crate = "src-tauri"
 file = "src/portal_shortcut_worker.rs"
-function = "Worker::restore"
-lines = "218"
-fingerprint = "23f7069d6c3d"
-kind = "unreachable"
-reason = "No binding is left after a failed attempt, so the one before is never still bound here. A failed check fails `attempt`'s own check too, which invalidates, since a cancel, a newer bind and a deadline are never undone; the retry wait and a failed connection happen only without a portal, and so without a binding; and `bind` drops the binding before it asks the portal."
-
-[[exclusions]]
-crate = "src-tauri"
-file = "src/portal_shortcut_worker.rs"
 function = "LatePortal::alive"
-lines = "638"
+lines = "636"
 fingerprint = "fe92df21e507"
 kind = "unreachable"
 reason = "The test's stand-in is asked whether it is alive only before a later bind on the same connection or after a bind that held, and its one bind is cancelled."
