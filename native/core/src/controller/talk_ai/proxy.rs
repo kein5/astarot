@@ -639,13 +639,15 @@ struct Speech {
 /// told at most once each [`MIC_REPEAT_MS`].
 struct Onset {
     threshold: u32,
-    loud_ms: u64,
+    /// How long it has been loud, in samples at `rate`: pieces of any length add up exactly.
+    loud: u64,
+    rate: u32,
     told: Option<Instant>,
 }
 
 impl Onset {
     fn new(threshold: u32) -> Onset {
-        Onset { threshold, loud_ms: 0, told: None }
+        Onset { threshold, loud: 0, rate: 0, told: None }
     }
 
     /// Whether the user speaks, as `mono` at `rate` heard at `now` says.
@@ -653,13 +655,17 @@ impl Onset {
         if rate == 0 || mono.is_empty() {
             return false;
         }
-        let ms = mono.len() as u64 * 1000 / u64::from(rate);
-        if pcm::rms(mono) >= self.threshold {
-            self.loud_ms += ms;
-        } else {
-            self.loud_ms = 0;
+        if rate != self.rate {
+            // Another rate counts anew.
+            (self.loud, self.rate) = (0, rate);
         }
-        if self.loud_ms < MIC_SPEECH_MS || self.told.is_some_and(|at| now.duration_since(at) < Duration::from_millis(MIC_REPEAT_MS)) {
+        if pcm::rms(mono) >= self.threshold {
+            self.loud += mono.len() as u64;
+        } else {
+            self.loud = 0;
+        }
+        let long_enough = self.loud * 1000 >= MIC_SPEECH_MS * u64::from(rate);
+        if !long_enough || self.told.is_some_and(|at| now.duration_since(at) < Duration::from_millis(MIC_REPEAT_MS)) {
             return false;
         }
         self.told = Some(now);
@@ -983,6 +989,17 @@ mod tests {
         // The rate tells the length: 200 ms at 16 kHz is one piece of 3,200 samples.
         assert!(Onset::new(300).hear(&vec![400; 3200], 16000, start));
         assert!(!Onset::new(300).hear(&vec![400; 3199], 16000, start));
+        // Pieces that are no whole number of milliseconds add up exactly: 75 pieces of 128
+        // samples at 48 kHz (2.67 ms each) are 200 ms.
+        let mut onset = Onset::new(300);
+        for n in 0..74 {
+            assert!(!onset.hear(&[400; 128], 48000, start), "piece {n}");
+        }
+        assert!(onset.hear(&[400; 128], 48000, start));
+        // Another rate counts anew: 190 ms at 48 kHz, then 10 ms at 16 kHz, is not 200 ms.
+        let mut onset = Onset::new(300);
+        assert!(!onset.hear(&vec![400; 9120], 48000, start));
+        assert!(!onset.hear(&[400; 160], 16000, start));
         // Nothing, or no rate, is never speech.
         assert!(!Onset::new(1).hear(&[], 48000, start));
         assert!(!Onset::new(1).hear(&part(1000), 0, start));
