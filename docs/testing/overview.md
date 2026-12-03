@@ -38,7 +38,7 @@ The counts are kept in this table, not on the shields. Record each result on rea
 
 The SERGULATH suite and `tools/native_acceptance.py` run on real hardware (a Windows PC and a Steam Frame, or a Linux desktop), so they do not update on each push to `develop`. They run at milestones, such as the check on real hardware after a beta is published and before a stable release.
 
-The first E2E shield is added when the results of the SERGULATH check on real hardware after `0.7.0-beta.1` is published are in. When the results on real hardware get old, the shield's text carries the date of the last check, so that readers can tell how current it is (for example, `passing (2026-11-24)`).
+The first E2E shield is added once the results of a SERGULATH run on real hardware are recorded. As of 2026-12-03 no result is recorded for any version from `0.7.0-beta.1` to `0.7.0` (none in the issues and pull requests of this repository, in [Issue #550](https://github.com/kein5/astarot/issues/550) or in `docs/testing/badges/`), so the README has no E2E shield. When the results on real hardware get old, the shield's text carries the date of the last check, so that readers can tell how current it is (for example, `passing (2026-11-24)`).
 
 ## Line coverage and mutation score
 
@@ -113,7 +113,7 @@ ASTAROTのテストは、単体テスト・結合テスト・E2Eテストの3種
 
 SERGULATH実機スイートと`tools/native_acceptance.py`は実機（Windows PC＋Steam Frame、またはLinuxデスクトップ）で実行するため、`develop`へのpushごとには自動更新されません。ベータ公開後の実機確認や安定版リリース前などの節目で実行します。
 
-E2Eシールドは、`0.7.0-beta.1`公開後のSERGULATH実機確認の結果がそろった時点で初版を追加します。実機結果が古くなる場合は、シールドの文言に最後の確認日を含めて鮮度を追えるようにします（例：`passing (2026-11-24)`）。
+E2Eシールドは、SERGULATH実機スイートの結果を記録した時点で初版を追加します。2026-12-03の時点で、`0.7.0-beta.1`から`0.7.0`までのどの版についても結果の記録はなく（このリポジトリのIssueとPR、[Issue #550](https://github.com/kein5/astarot/issues/550)、`docs/testing/badges/`のどこにもありません）、READMEにE2Eシールドはありません。実機結果が古くなる場合は、シールドの文言に最後の確認日を含めて鮮度を追えるようにします（例：`passing (2026-11-24)`）。
 
 ## 行カバレッジとミューテーション率
 
