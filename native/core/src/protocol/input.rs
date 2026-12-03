@@ -1385,7 +1385,11 @@ mod tests {
             Some(DirectStart { source: input, generation: 0, mode: DirectMode::Converted, options: seed.clone() }),
             "Seed-VC's options are accepted, and fail to start"
         );
+        let spaced = json!({ "runtime": "/my seed", "reference": "/my voice.wav" });
+        assert_eq!(start(json!({ "source": microphone(), "_direct_generation": 0, "mode": "converted", "options": spaced })).map(|start| start.options), Some(spaced), "a space is no control character");
         for bad in [
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "Converted", "options": seed }),
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "other", "options": seed }),
             json!({ "source": microphone() }),
             json!({ "source": microphone(), "_direct_generation": "2" }),
             json!({ "source": microphone(), "_direct_generation": -1 }),
