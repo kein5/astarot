@@ -255,9 +255,9 @@ The workflows are in `.github/workflows/`. The audit of 2026-11-29 (`docs/ci/wor
 - The jobs that run in a matrix on both systems use `ubuntu-latest` and `windows-latest`, and the names of their checks contain these labels. The other Linux jobs name a fixed version (`ubuntu-24.04`), so that the Linux candidate and the tools do not change when GitHub moves its default. Scorecard uses `ubuntu-latest`, because its API accepts only the labels in its list. `pipeline-latency.yml` and `bencher-measures.yml` only send to Bencher, and may use either.
 - The caches are saved on develop only (`save-if` of `Swatinem/rust-cache`, `cache_save` of `jdx/mise-action`), and pull requests read them. A manual run of `build-linux.yml` or `release.yml` builds a release candidate and restores no cache. `tests/voice/test_security_regressions.py` checks both rules.
 
-## TypeScript and styles in the UI (migration in progress)
+## TypeScript and styles in the UI
 
-Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to TypeScript in stages. The move of the styles from SCSS Modules to vanilla-extract finished in #957. Until the move to TypeScript finishes, JavaScript and TypeScript are mixed. The conventions for the mixed period are below (a proposal set in the first stage, to be confirmed in review).
+Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to TypeScript in stages. The move of the styles from SCSS Modules to vanilla-extract finished in #957. Since stage 7, no JavaScript is left in `src-ui` or `locales`. What remains is the finishing work of stage 8: removing `allowJs` from `tsconfig.json` and tightening the checks ([the TypeScript migration plan](typescript-migration.md)). The conventions are below (a proposal set in the first stage, to be confirmed in review).
 
 - Write new logic and views in TypeScript (`.ts`, or `.tsx` for files with JSX). Write styles with vanilla-extract (`.css.ts`). Do not use SCSS.
 - Type checking is `npm run typecheck`. `check --scope ui` runs it too, and so does CI. TypeScript files are checked with `strict`. JavaScript files are not checked; their types are only inferred when they are read.
@@ -900,9 +900,9 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - 両方のOSでmatrixを組むジョブは`ubuntu-latest`と`windows-latest`を使い、そのチェックの名前にもこの名前が入ります。ほかのLinuxのジョブは固定の版（`ubuntu-24.04`）を指定し、GitHubが既定の版を変えても、Linux候補や道具が変わらないようにします。ScorecardはAPIが一覧の名前しか受け付けないので`ubuntu-latest`です。`pipeline-latency.yml`と`bencher-measures.yml`はBencherに送るだけなので、どちらでも構いません。
 - キャッシュはdevelopでだけ保存し（`Swatinem/rust-cache`の`save-if`、`jdx/mise-action`の`cache_save`）、PRはそれを読みます。`build-linux.yml`と`release.yml`の手動の実行はリリース候補を作るので、キャッシュを戻しません。`tests/voice/test_security_regressions.py`が両方の決まりを確かめます。
 
-## UIのTypeScriptとスタイル（移行中）
+## UIのTypeScriptとスタイル
 
-[ADR-010](adr/adr-010-frontend-stack.md)により、UIはJavaScriptからTypeScriptへ段階的に移ります。スタイルのSCSS Modulesからvanilla-extractへの移行は、#957で終わりました。TypeScriptへの移行が終わるまでは、JavaScriptとTypeScriptが混在します。混在期の規約は次のとおりです（第一段で定めた案で、レビューで確定します）。
+[ADR-010](adr/adr-010-frontend-stack.md)により、UIはJavaScriptからTypeScriptへ段階的に移ります。スタイルのSCSS Modulesからvanilla-extractへの移行は、#957で終わりました。第7段までで、`src-ui`と`locales`にJavaScriptは残っていません。残っているのは第8段の仕上げで、`tsconfig.json`から`allowJs`を外し、検査を強めます（[TypeScript移行計画](typescript-migration.md)）。規約は次のとおりです（第一段で定めた案で、レビューで確定します）。
 
 - 新しく書くロジックとビューはTypeScript（`.ts`、JSXを含むものは `.tsx`）で書きます。スタイルはvanilla-extract（`.css.ts`）で書きます。SCSSは使いません。
 - 型チェックは `npm run typecheck` です。`check --scope ui` も実行し、CIでも動きます。TypeScriptのファイルは `strict` で検査します。JavaScriptのファイルは検査せず、型を推論して読むだけです。

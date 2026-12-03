@@ -318,7 +318,7 @@ The tests (`*.test.ts`) get the same rules as the app (decision of 2026-11-20): 
 
 ## Steps for moving a file
 
-This section is a record. No JavaScript is left in `src-ui` or `locales`, so there are no more files to move. Import extensions now follow the rule in the [development guide](development.md#uiのtypescriptとスタイル移行中) (a relative import includes the extension, as in `./name.ts`). The "drop the extension" in step 3 below is the step from before that rule existed.
+This section is a record. No JavaScript is left in `src-ui` or `locales`, so there are no more files to move. Import extensions now follow the rule in the [development guide](development.md#uiのtypescriptとスタイル) (a relative import includes the extension, as in `./name.ts`). The "drop the extension" in step 3 below is the step from before that rule existed.
 
 1. Rename the file to `.ts` (`.tsx` if it contains JSX) with `git mv`.
 2. Add types. Do not give narrow types, without checking, to values that come from outside (backend responses, settings, the DOM).
@@ -648,7 +648,7 @@ ADR-010 のとおり、画面を触る作業に合わせて移すのが基本で
 
 ## 移すときの手順
 
-この節は記録です。`src-ui` と `locales` に JavaScript は残っていないので、移すファイルはもうありません。import の拡張子は、いまは[開発の手引き](development.md#uiのtypescriptとスタイル移行中)の決まり（相対 import は `./name.ts` のように拡張子まで書く）に従います。下の 3 の「拡張子なしにします」は、その決まりができる前の手順です。
+この節は記録です。`src-ui` と `locales` に JavaScript は残っていないので、移すファイルはもうありません。import の拡張子は、いまは[開発の手引き](development.md#uiのtypescriptとスタイル)の決まり（相対 import は `./name.ts` のように拡張子まで書く）に従います。下の 3 の「拡張子なしにします」は、その決まりができる前の手順です。
 
 1. 移すファイルを `git mv` で `.ts`（JSX を含むなら `.tsx`）にします。
 2. 型を付けます。外から受け取る値（バックエンドの応答、設定、DOM）には、確かめないまま狭い型を付けません。
