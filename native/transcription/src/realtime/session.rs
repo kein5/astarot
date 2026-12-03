@@ -7,12 +7,14 @@
 //! 250 ms, a mailbox of more than 32 updates, a server that does not finish an utterance in
 //! 15 s (120 s for the first one, while a GPU builds its kernels), a capture that fails or a
 //! microphone that delivers nothing (5 s after it opened, 2 s after its last audio) end the
-//! session with a fixed code. Nothing here logs audio or text.
+//! session with a fixed code ([`Code`]). Why it ended goes to the diagnostic log as a cause of
+//! fixed names (#1350). Nothing here logs audio or text.
 //!
 //! [`realtime_session.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/realtime_session.py
 //! [`speechcpp_realtime.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/speechcpp_realtime.py
 //! [`realtime_audio.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/realtime_audio.py
 
+use super::code::Code;
 use super::events::{Events, Update};
 use crate::capture::{Capture, CapturePlatform, FrameBuilder, Source, Target};
 use crate::pcm::{self, Resampler};
@@ -27,6 +29,7 @@ use std::time::{Duration, Instant};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 use astarot_audio_routing::graph::Endpoint;
+use astarot_error_codes::{Area, DiagnosticCause};
 use astarot_net_transport::{connect_address, Cancel, Url};
 
 pub const RATE: u32 = 24000;
@@ -107,24 +110,44 @@ pub fn sound_ms(levels: &[u16], threshold: u32) -> u32 {
 /// time (the capture's own code), or one that opened and delivered nothing. The screen tells it as
 /// no audio arriving, with Windows' microphone question as a possible cause. It is not a device
 /// that went away (`realtime_capture_failed`).
-const NEVER_STARTED: &str = "asr_capture_start_timeout";
+const NEVER_STARTED: Code = Code::AsrCaptureStartTimeout;
 
 /// How long a microphone's open may take before the session says it is waiting (#1300, decided on
 /// 2026-11-28). Windows holds the open until its permission question on the desktop is answered,
 /// which cannot be seen from inside a VR headset, so the screens say so while it waits.
 const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 
-/// The code a failed open is told by (#1300). Windows holds a microphone's open until its
+/// The failure a failed open is told by (#1300). Windows holds a microphone's open until its
 /// permission question is answered, and refuses the microphone when the question was left
 /// unanswered or another of its questions is open (docs/internals/local-setup-windows.md): the
 /// first ends in [`NEVER_STARTED`], the second in `asr_capture_stream_create_failed`, and the screen
-/// has words for both. Any other failure stays `realtime_capture_failed`.
-fn open_failure(code: &str) -> &'static str {
-    match code {
-        NEVER_STARTED => NEVER_STARTED,
-        "asr_capture_stream_create_failed" => "asr_capture_stream_create_failed",
-        _ => "realtime_capture_failed",
+/// has words for both. Any other failure stays `realtime_capture_failed`, with the capture's own
+/// code as its cause.
+fn open_failure(code: &str) -> Failure {
+    match Code::from_wire(code) {
+        Some(told @ (NEVER_STARTED | Code::AsrCaptureStreamCreateFailed)) => Failure::Failed(told, None),
+        _ => Failure::Failed(Code::RealtimeCaptureFailed, Some(capture_cause(code))),
     }
+}
+
+/// Where a session's causes come from in the diagnostic log: the session and the connection to
+/// its server, and the capture.
+const ORIGIN: &str = "transcription.realtime";
+const CAPTURE_ORIGIN: &str = "transcription.realtime.capture";
+
+/// A capture's failure, by its own code: a code of the audio route's table (a fixed name), else
+/// `unlisted_code`, so that nothing a capture says reaches the log but a name of the table.
+fn capture_cause(code: &str) -> DiagnosticCause {
+    DiagnosticCause::new(
+        CAPTURE_ORIGIN,
+        astarot_audio_routing::Code::from_wire(code).map_or("unlisted_code", astarot_audio_routing::Code::as_str),
+    )
+}
+
+/// Writes why a session failed to the diagnostic log (#1350): through the process-wide reporter
+/// of the audio route, which the core points at its log, as the voice changer does.
+fn log_cause(code: Code, cause: &DiagnosticCause) {
+    astarot_audio_routing::report::reporter().diagnostic(code.as_str(), cause);
 }
 
 /// What a session asks of the server (`SessionOptions`), and what the server listed for it.
@@ -203,7 +226,9 @@ pub fn turn_detection(silence_duration_ms: Option<u32>, threshold_percent: Optio
 #[derive(Clone, Debug)]
 struct Status {
     state: &'static str,
-    error: Option<String>,
+    error: Option<Code>,
+    /// Why the session failed, written to the diagnostic log once the session has ended (#1350).
+    cause: Option<DiagnosticCause>,
     namespace: Option<String>,
     /// Since when the capture's open has been running, until it returns.
     opening: Option<Instant>,
@@ -247,24 +272,29 @@ pub struct Session {
     inner: Arc<Inner>,
 }
 
-/// The failure code of a session error (`_failure_code`).
-#[derive(Debug)]
+/// How a session ended (`_failure_code`): stopped, or failed with the code its state reports and
+/// the cause the diagnostic log gets with it (#1350). Before, a transport failure kept its reason
+/// here and dropped it at the code.
+#[derive(Debug, PartialEq)]
 enum Failure {
-    /// A fixed code the state reports as it is.
-    Session(&'static str),
-    /// A transport failure: `realtime_asr_timeout` for the deadlines, else
-    /// `realtime_session_failed`.
-    Realtime(&'static str),
+    Failed(Code, Option<DiagnosticCause>),
     Stopped,
 }
 
 impl Failure {
-    fn code(&self) -> &'static str {
-        match self {
-            Failure::Session(code) => code,
-            Failure::Realtime("utterance_timeout" | "commit_ack_timeout") => "realtime_asr_timeout",
-            _ => "realtime_session_failed",
-        }
+    /// The server or the connection to it failed: `realtime_session_failed`, with how.
+    const fn session(reason: &'static str) -> Failure {
+        Failure::Failed(Code::RealtimeSessionFailed, Some(DiagnosticCause::new(ORIGIN, reason)))
+    }
+
+    /// The server did not finish an utterance in time: `realtime_asr_timeout`.
+    const fn timeout(reason: &'static str) -> Failure {
+        Failure::Failed(Code::RealtimeAsrTimeout, Some(DiagnosticCause::new(ORIGIN, reason)))
+    }
+
+    /// The capture failed: `code`, with how.
+    const fn capture(code: Code, reason: &'static str) -> Failure {
+        Failure::Failed(code, Some(DiagnosticCause::new(CAPTURE_ORIGIN, reason)))
     }
 }
 
@@ -345,7 +375,7 @@ impl Session {
                 options,
                 endpoint,
                 platform,
-                status: Mutex::new(Status { state: "idle", error: None, namespace: None, opening: None }),
+                status: Mutex::new(Status { state: "idle", error: None, cause: None, namespace: None, opening: None }),
                 stop: AtomicBool::new(false),
                 cancel: Cancel::new(),
                 updates: Mutex::new(VecDeque::new()),
@@ -379,7 +409,7 @@ impl Session {
             "source": self.inner.source.as_str(),
             "state": status.state,
             "namespace": status.namespace,
-            "error_code": status.error,
+            "error_code": status.error.map(Code::as_str),
             "capture_waiting": capture_waiting(self.inner.source, status.opening.map(|since| since.elapsed())),
             "level": (status.state == "ready").then(|| self.level()),
         })
@@ -404,8 +434,8 @@ impl Session {
         self.status().state
     }
 
-    pub fn error(&self) -> Option<String> {
-        self.status().error.clone()
+    pub fn error(&self) -> Option<Code> {
+        self.status().error
     }
 
     pub fn namespace(&self) -> Option<String> {
@@ -419,10 +449,10 @@ impl Session {
     }
 
     /// Starts the session's thread; it never waits for the server or the device.
-    pub fn start(&self) -> Result<(), &'static str> {
+    pub fn start(&self) -> Result<(), Code> {
         let mut thread = self.inner.thread.lock().unwrap_or_else(|e| e.into_inner());
         if thread.is_some() || self.inner.stop.load(Ordering::SeqCst) {
-            return Err("realtime_session_single_use");
+            return Err(Code::RealtimeSessionSingleUse);
         }
         self.status().state = "starting";
         let session = self.clone();
@@ -430,7 +460,7 @@ impl Session {
             std::thread::Builder::new()
                 .name(format!("realtime-{}", self.inner.source.as_str()))
                 .spawn(move || session.main())
-                .map_err(|_| "realtime_start_failed")?,
+                .map_err(|_| Code::RealtimeStartFailed)?,
         );
         Ok(())
     }
@@ -452,7 +482,10 @@ impl Session {
         self.inner.arrived.notify_all();
     }
 
-    /// Stops and waits up to `timeout` for the thread; false when it still runs.
+    /// Stops and waits up to `timeout` for the session to say that it ended; false when it has not.
+    /// The thread may still be writing why the session failed to the diagnostic log when this
+    /// returns (`main`): the caller does not wait for the log, and a cause can be lost
+    /// when the app exits right after.
     pub fn close(&self, timeout: Duration) -> bool {
         self.request_stop();
         let deadline = Instant::now() + timeout;
@@ -482,10 +515,17 @@ impl Session {
         self.is_current(&update.namespace).then_some(update)
     }
 
-    fn fail(&self, code: &str) {
+    fn fail(&self, code: Code) {
+        self.fail_with(code, None);
+    }
+
+    /// Fails with `code`, keeping `cause` for the diagnostic log, which the session's thread writes
+    /// when it ends ([`Session::main`]).
+    fn fail_with(&self, code: Code, cause: Option<DiagnosticCause>) {
         {
             let mut status = self.status();
-            status.error = Some(code.to_string());
+            status.error = Some(code);
+            status.cause = cause;
             status.state = "failed";
         }
         self.request_stop();
@@ -522,12 +562,11 @@ impl Session {
 
     fn main(&self) {
         let result = self.serve();
-        if let Err(failure) = &result
-            && !matches!(failure, Failure::Stopped)
+        if let Err(Failure::Failed(code, cause)) = result
             && !self.inner.stop.load(Ordering::SeqCst)
         {
-            self.fail(failure.code());
-            crate::report_failure(astarot_error_codes::Area::Realtime, failure.code());
+            self.fail_with(code, cause);
+            crate::report_failure(Area::Realtime, code.as_str());
         }
         self.inner.stop.store(true, Ordering::SeqCst);
         self.inner.updates.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -539,6 +578,15 @@ impl Session {
         }
         self.inner.finished.store(true, Ordering::SeqCst);
         self.inner.arrived.notify_all();
+        // Why it failed goes to the diagnostic log last, once the session has said it ended: a log
+        // that is slow to write holds up neither the failure nor a handoff of the source.
+        let failed = {
+            let status = self.status();
+            status.error.zip(status.cause)
+        };
+        if let Some((code, cause)) = failed {
+            log_cause(code, &cause);
+        }
     }
 
     fn stopped(&self) -> bool {
@@ -552,11 +600,12 @@ impl Session {
     fn preflight(&self) -> Result<(serde_json::Map<String, Value>, bool), Failure> {
         let options = &self.inner.options;
         if !speechcpp::language_supported(&options.model, &options.language) {
-            return Err(Failure::Session(if options.language == "auto" {
-                "realtime_language_auto_unsupported"
+            let code = if options.language == "auto" {
+                Code::RealtimeLanguageAutoUnsupported
             } else {
-                "realtime_language_unsupported"
-            }));
+                Code::RealtimeLanguageUnsupported
+            };
+            return Err(Failure::Failed(code, None));
         }
         let request = speechcpp::request_options(&options.model.options, &options.vocabulary);
         Ok((request, options.diarizes && self.inner.source == Source::Speaker))
@@ -588,7 +637,7 @@ impl Session {
             audio.get("diarization").is_none_or(Value::is_null)
         };
         if !(self.base_matches(event, options) && diarization_ok && audio["turn_detection"]["type"] == "server_vad") {
-            return Err(Failure::Realtime("configuration_rejected"));
+            return Err(Failure::session("configuration_rejected"));
         }
         Ok(())
     }
@@ -608,18 +657,18 @@ impl Session {
     fn decode(message: Message) -> Result<Option<Value>, Failure> {
         let text = match message {
             Message::Text(text) => text,
-            Message::Close(_) => return Err(Failure::Realtime("stream_failed")),
+            Message::Close(_) => return Err(Failure::session("stream_failed")),
             _ => return Ok(None),
         };
         if text.len() > MAX_EVENT {
-            return Err(Failure::Realtime("invalid_event"));
+            return Err(Failure::session("invalid_event"));
         }
-        let value: Value = serde_json::from_str(text.as_str()).map_err(|_| Failure::Realtime("invalid_event"))?;
+        let value: Value = serde_json::from_str(text.as_str()).map_err(|_| Failure::session("invalid_event"))?;
         if !value.is_object() || !value["type"].is_string() {
-            return Err(Failure::Realtime("invalid_event"));
+            return Err(Failure::session("invalid_event"));
         }
         if value["type"] == "error" {
-            return Err(Failure::Realtime("server_error"));
+            return Err(Failure::session("server_error"));
         }
         Ok(Some(value))
     }
@@ -632,7 +681,7 @@ impl Session {
             {
                 Ok(None)
             }
-            Err(_) => Err(Failure::Realtime("stream_failed")),
+            Err(_) => Err(Failure::session("stream_failed")),
         }
     }
 
@@ -642,7 +691,7 @@ impl Session {
         match socket {
             Some(socket) => Ok(socket),
             None if self.stopped() => Err(Failure::Stopped),
-            None => Err(Failure::Realtime("connection_failed")),
+            None => Err(Failure::session("connection_failed")),
         }
     }
 
@@ -653,7 +702,7 @@ impl Session {
                 return Err(Failure::Stopped);
             }
             if Instant::now() >= deadline {
-                return Err(Failure::Realtime("connection_failed"));
+                return Err(Failure::session("connection_failed"));
             }
             match Self::receive(socket) {
                 Ok(Some(event)) => return Ok(event),
@@ -676,10 +725,10 @@ impl Session {
         let mut socket = self.connect()?;
         let created = self.recv_setup(&mut socket, deadline)?;
         if created["type"] != "session.created" {
-            return Err(Failure::Realtime("session_not_created"));
+            return Err(Failure::session("session_not_created"));
         }
         let update = json!({ "type": "session.update", "session": self.settings(&options, diarization) });
-        socket.send(Message::text(update.to_string())).map_err(|_| Failure::Realtime("send_failed"))?;
+        socket.send(Message::text(update.to_string())).map_err(|_| Failure::session("send_failed"))?;
         let answer = self.recv_setup(&mut socket, deadline)?;
         self.check_config(&answer, &options, diarization)?;
         if self.stopped() {
@@ -713,10 +762,11 @@ impl Session {
             true
         });
         let failing = self.clone();
-        let on_error = Box::new(move |_code: &str| {
+        let on_error = Box::new(move |code: &str| {
             if !failing.stopped() {
-                failing.fail("realtime_capture_failed");
-                crate::report_failure(astarot_error_codes::Area::Realtime, "realtime_capture_failed");
+                // The capture's thread only keeps the cause: the session's writes it when it ends.
+                failing.fail_with(Code::RealtimeCaptureFailed, Some(capture_cause(code)));
+                crate::report_failure(Area::Realtime, Code::RealtimeCaptureFailed.as_str());
             }
         });
         self.status().opening = Some(Instant::now());
@@ -724,7 +774,7 @@ impl Session {
             .inner
             .platform
             .open(self.inner.source, &Target::Endpoint(self.inner.endpoint.clone()), CAPTURE_OPEN_TIMEOUT, on_audio, on_error)
-            .map_err(|code| Failure::Session(open_failure(&code)));
+            .map_err(|code| open_failure(&code));
         self.status().opening = None;
         opened
     }
@@ -768,7 +818,8 @@ impl Session {
                         if reason == "stopped" {
                             return Err(Failure::Stopped);
                         }
-                        return Err(Failure::Realtime("input_failed"));
+                        // `input_overflow` or `invalid_capture`: the ingress says which.
+                        return Err(Failure::session(reason));
                     }
                     ingress.samples = 0;
                     ingress.frames.drain(..).collect()
@@ -779,34 +830,34 @@ impl Session {
                     // A microphone that stopped delivering went away or changed; one that never
                     // delivered did not start (#1300).
                     match last_audio {
-                        Some(heard) if heard.elapsed() >= STALL_TIMEOUT => return Err(Failure::Session("realtime_capture_failed")),
-                        None if opened.elapsed() >= FIRST_AUDIO_TIMEOUT => return Err(Failure::Session(NEVER_STARTED)),
+                        Some(heard) if heard.elapsed() >= STALL_TIMEOUT => return Err(Failure::capture(Code::RealtimeCaptureFailed, "audio_stalled")),
+                        None if opened.elapsed() >= FIRST_AUDIO_TIMEOUT => return Err(Failure::capture(NEVER_STARTED, "no_first_audio")),
                         _ => {}
                     }
                 }
                 for (frame, heard) in frames {
                     if heard.elapsed() > MAX_AGE {
-                        return Err(Failure::Realtime("stale_capture"));
+                        return Err(Failure::session("stale_capture"));
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
                         let block = gated(block);
                         self.heard(sent.push(&block));
                         let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(&block)) });
-                        socket.send(Message::text(message.to_string())).map_err(|_| Failure::Realtime("send_failed"))?;
+                        socket.send(Message::text(message.to_string())).map_err(|_| Failure::session("send_failed"))?;
                     }
                 }
                 let limits = self.inner.options.limits;
                 let limit = if first_result_seen { limits.pending } else { limits.first_result };
                 if pending_since.values().any(|since| since.elapsed() > limit) {
-                    return Err(Failure::Realtime("utterance_timeout"));
+                    return Err(Failure::timeout("utterance_timeout"));
                 }
                 let Some(event) = Self::receive(socket)? else { continue };
                 if event["type"] == "session.updated" {
                     self.check_config(&event, options, diarization)?;
                 }
                 place(&mut placed, &event);
-                let updates = events.accept(&event).map_err(|_| Failure::Realtime("invalid_event"))?;
+                let updates = events.accept(&event).map_err(|_| Failure::session("invalid_event"))?;
                 let mut first_result = false;
                 for mut update in updates {
                     update.text = terms.corrected(&update.text);
@@ -838,7 +889,7 @@ impl Session {
                         return Err(Failure::Stopped);
                     }
                     if mailbox.len() >= MAILBOX {
-                        return Err(Failure::Session("realtime_updates_overflow"));
+                        return Err(Failure::Failed(Code::RealtimeUpdatesOverflow, None));
                     }
                     mailbox.push_back(update);
                     drop(mailbox);
@@ -860,9 +911,19 @@ impl Session {
         })();
         self.close_ingress("stopped");
         if !capture.stop() && !self.stopped() {
-            self.fail("realtime_capture_stop_failed");
+            // The state says the capture did not stop; why the session was ending stays for the log.
+            self.fail_with(Code::RealtimeCaptureStopFailed, ending_cause(&result));
         }
         result
+    }
+}
+
+/// Why a session was ending when its capture did not stop: the failure's cause, or its code when
+/// it has none. `None` when the session was not failing.
+fn ending_cause(result: &Result<(), Failure>) -> Option<DiagnosticCause> {
+    match result {
+        Err(Failure::Failed(code, cause)) => Some(cause.unwrap_or(DiagnosticCause::new(ORIGIN, code.as_str()))),
+        Ok(()) | Err(Failure::Stopped) => None,
     }
 }
 
@@ -925,11 +986,59 @@ mod tests {
 
     #[test]
     fn a_failed_open_is_told_by_the_captures_own_code() {
-        assert_eq!(open_failure("asr_capture_start_timeout"), "asr_capture_start_timeout");
-        assert_eq!(open_failure("asr_capture_stream_create_failed"), "asr_capture_stream_create_failed");
-        for code in ["asr_capture_endpoint_missing", "asr_capture_failed", "anything"] {
-            assert_eq!(open_failure(code), "realtime_capture_failed", "{code}");
+        assert_eq!(open_failure("asr_capture_start_timeout"), Failure::Failed(Code::AsrCaptureStartTimeout, None));
+        assert_eq!(
+            open_failure("asr_capture_stream_create_failed"),
+            Failure::Failed(Code::AsrCaptureStreamCreateFailed, None)
+        );
+        // Anything else is a capture that stopped, with the capture's own code as its cause (#1350):
+        // a name of the audio route's table, never what the capture said.
+        for (code, reason) in [
+            ("asr_capture_endpoint_missing", "asr_capture_endpoint_missing"),
+            ("asr_capture_failed", "asr_capture_failed"),
+            ("anything", "unlisted_code"),
+            (r"C:\Users\taro\mic", "unlisted_code"),
+        ] {
+            let cause = DiagnosticCause::new(CAPTURE_ORIGIN, reason);
+            assert_eq!(open_failure(code), Failure::Failed(Code::RealtimeCaptureFailed, Some(cause)), "{code}");
         }
+    }
+
+    // #1350: when the capture does not stop, the state says so, and the log keeps why the session
+    // was ending: the failure's cause, or its code when it has none.
+    #[test]
+    fn a_capture_that_does_not_stop_keeps_why_the_session_was_ending() {
+        let server_error = DiagnosticCause::new(ORIGIN, "server_error");
+        assert_eq!(
+            ending_cause(&Err(Failure::Failed(Code::RealtimeSessionFailed, Some(server_error)))),
+            Some(server_error)
+        );
+        assert_eq!(
+            ending_cause(&Err(Failure::Failed(Code::RealtimeUpdatesOverflow, None))),
+            Some(DiagnosticCause::new(ORIGIN, "realtime_updates_overflow"))
+        );
+        assert_eq!(ending_cause(&Err(Failure::Stopped)), None);
+        assert_eq!(ending_cause(&Ok(())), None);
+    }
+
+    // #1350: a transport failure is told as `realtime_session_failed` or `realtime_asr_timeout`,
+    // and how it failed is kept as the cause the diagnostic log gets, not dropped at the code.
+    #[test]
+    fn a_transport_failure_keeps_how_it_failed_as_its_cause() {
+        let failed = |code, reason| Failure::Failed(code, Some(DiagnosticCause::new(ORIGIN, reason)));
+        let decoded = |message| Session::decode(message).unwrap_err();
+        assert_eq!(
+            decoded(Message::text(r#"{"type":"error","error":{"message":"said: hello"}}"#)),
+            failed(Code::RealtimeSessionFailed, "server_error")
+        );
+        assert_eq!(decoded(Message::text("not json")), failed(Code::RealtimeSessionFailed, "invalid_event"));
+        assert_eq!(decoded(Message::text(r#"{"type":1}"#)), failed(Code::RealtimeSessionFailed, "invalid_event"));
+        assert_eq!(decoded(Message::Close(None)), failed(Code::RealtimeSessionFailed, "stream_failed"));
+        assert_eq!(Failure::timeout("utterance_timeout"), failed(Code::RealtimeAsrTimeout, "utterance_timeout"));
+        assert_eq!(
+            Session::decode(Message::text(r#"{"type":"session.created"}"#)).unwrap(),
+            Some(json!({ "type": "session.created" }))
+        );
     }
 
     // #1508: a quiet room goes to the server as silence; speech, and any block as loud as the
@@ -1087,7 +1196,7 @@ mod tests {
         assert!(!stopped.push(vec![0; 960], Instant::now()));
         assert_eq!(refused_for(&stopped), Some("stopped"));
         assert!(stopped.inner.ingress.lock().unwrap().frames.is_empty(), "the stop dropped what waited");
-        assert_eq!(stopped.start(), Err("realtime_session_single_use"));
+        assert_eq!(stopped.start(), Err(Code::RealtimeSessionSingleUse));
         assert_eq!(stopped.state(), "closed");
     }
 
@@ -1130,6 +1239,11 @@ mod tests {
     }
 
     fn session_at(base_url: &str, limits: Limits) -> Session {
+        session_in(base_url, limits, "ja")
+    }
+
+    /// A session for `language`, with a model that takes Japanese and detects no language.
+    fn session_in(base_url: &str, limits: Limits, language: &str) -> Session {
         let model = speechcpp::Model {
             id: "m".into(),
             languages: vec!["ja".into()],
@@ -1140,7 +1254,7 @@ mod tests {
         let options = Options {
             base_url: base_url.into(),
             model,
-            language: "ja".into(),
+            language: language.into(),
             vocabulary: Vec::new(),
             silence_duration_ms: None,
             vad_threshold_percent: None,
@@ -1175,6 +1289,74 @@ mod tests {
             // The start listed the models; the session only connects.
             assert_eq!(listed.load(Ordering::SeqCst), 0, "the session asked for the model list again");
         }
+    }
+
+    /// Waits until `session` has failed, and gives its code.
+    fn failed(session: &Session) -> Option<Code> {
+        let started = Instant::now();
+        while session.state() != "failed" {
+            assert!(started.elapsed() < Duration::from_secs(5), "the session did not fail: {}", session.state());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        session.error()
+    }
+
+    #[test]
+    fn a_language_the_model_does_not_take_ends_the_session_before_it_connects() {
+        // The start checked the language against the model it listed; the session checks it again
+        // against the model it was given, and says which of the two refusals it is. Nothing listens
+        // on the address: the session never gets as far as connecting.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        drop(listener);
+        for (language, code) in [("en", Code::RealtimeLanguageUnsupported), ("auto", Code::RealtimeLanguageAutoUnsupported)] {
+            let session = session_in(&base, Limits::default(), language);
+            session.start().unwrap();
+            assert_eq!(failed(&session), Some(code), "{language}");
+            assert_eq!(session.health()["error_code"], code.as_str());
+            assert!(session.close(Duration::from_secs(1)));
+        }
+    }
+
+    /// The diagnostic lines of the process-wide reporter the session writes its causes through.
+    #[derive(Default)]
+    struct Lines(Mutex<Vec<String>>);
+
+    impl astarot_audio_routing::report::Reporter for Lines {
+        fn log(&self, message: &str) {
+            self.0.lock().unwrap().push(message.to_string());
+        }
+    }
+
+    #[test]
+    fn a_session_the_server_refuses_fails_and_logs_why() {
+        // #1350: the state and the reports get `realtime_session_failed`; the diagnostic log gets
+        // why, as fixed names. The server's own words never reach it.
+        let lines = Arc::new(Lines::default());
+        astarot_audio_routing::report::set_reporter(lines.clone());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            let Some(stream) = listener.incoming().flatten().next() else { return };
+            let mut socket = tungstenite::accept(stream).unwrap();
+            let refused = json!({ "type": "error", "error": { "message": "model m said: hello" } });
+            let _ = socket.send(Message::text(refused.to_string()));
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        let session = session_at(&base, Limits::default());
+        session.start().unwrap();
+        assert_eq!(failed(&session), Some(Code::RealtimeSessionFailed));
+        assert_eq!(session.health()["error_code"], "realtime_session_failed");
+        // The cause is written once the session has said it ended, so it may come a little later.
+        assert!(session.close(Duration::from_secs(1)));
+        let expected = "realtime_session_failed: transcription.realtime: server_error".to_string();
+        let started = Instant::now();
+        while !lines.0.lock().unwrap().contains(&expected) && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let logged = lines.0.lock().unwrap().clone();
+        assert!(logged.contains(&expected), "{logged:?}");
+        assert!(!logged.iter().any(|line| line.contains("hello")), "{logged:?}");
     }
 
     #[test]

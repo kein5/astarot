@@ -13,6 +13,7 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 | [Overview](overview.md) | Components, relations with outside systems, screens and pages | Explanation | Hand-written |
 | [IPC protocol](ipc-protocol.md) | The form of messages between the UI and the backend (the Rust core from 0.5.0, the Python sidecar up to 0.4), status codes, startup, locks, monitoring | Rules | Hand-written |
 | [Cross-cutting behavior](cross-cutting.md) | Errors, saving, consent, secrets, internationalization, stop and mute, handling during initialization | Rules | Hand-written |
+| [Error convention](error-convention.md) | How the Rust crates represent a failure: the stable codes and their table, each crate's own codes, the causes for the diagnostic log | Rules | Hand-written |
 | [Data formats and storage](data-and-persistence.md) | The main data formats, `config.json`, log and model files, environment variables | Reference | Hand-written |
 | [External interfaces](external-interfaces.md) | OSC, WebSocket, OBS, cloud services, speech servers, windows, Tauri commands and events, hotkeys | Reference | Hand-written |
 | [Use cases](use-cases.md) | What the user does, and the screens and endpoints involved | Scenarios | Hand-written |
@@ -35,7 +36,7 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 |---|---|
 | Find out what an endpoint does | Find the endpoint in the [IPC endpoint list](reference/ipc-endpoints.md), then follow its route in `native/core/src/controller/routes.rs` to the core module (`native/core/src/controller/`). The Python implementation up to 0.5.x ([`src-python/controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)) was removed in 0.6.0, so read it at a 0.5.x tag |
 | Add a new setting | [Settings key list](reference/config-keys.md), [Saving settings](cross-cutting.md#設定の保存), [Data formats and storage](data-and-persistence.md) |
-| Add a new error | [Error handling](cross-cutting.md#エラーの扱い), [Error code list](reference/error-codes.md) |
+| Add a new error | [Error convention](error-convention.md#adding-a-failure), [Error handling](cross-cutting.md#エラーの扱い), [Error code list](reference/error-codes.md) |
 | Follow the flow of a feature | From [Use cases](use-cases.md) to [Sequences](sequences.md) |
 | Work with an outside app | [External interfaces](external-interfaces.md) |
 | Check that a change does not break anything | [Contracts](contracts.md) |
@@ -102,6 +103,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 | [全体像](overview.md) | 構成要素、外のシステムとの関係、画面とページ | 説明 | 手書き |
 | [IPCプロトコル](ipc-protocol.md) | UIとバックエンド（0.5.0からはRustの中核、0.4まではPythonのサイドカー）の間のメッセージの形、状態コード、起動、ロック、監視 | 決まり | 手書き |
 | [横断的な振る舞い](cross-cutting.md) | エラー、保存、同意、秘密情報、国際化、停止とミュート、初期化中の扱い | 決まり | 手書き |
+| [エラーの規約](error-convention.md#エラーの規約日本語版) | Rustのクレートが失敗をどう表すか。安定したコードとその表、クレートごとのコード、診断のログに行く原因 | 決まり | 手書き |
 | [データ形式と保存](data-and-persistence.md) | 主なデータの形、`config.json`、ログやモデルのファイル、環境変数 | 参照 | 手書き |
 | [外部インターフェース](external-interfaces.md) | OSC、WebSocket、OBS、クラウド、音声サーバー、ウィンドウ、Tauriのコマンドとイベント、ホットキー | 参照 | 手書き |
 | [ユースケース](use-cases.md) | 利用者がすることと、関係する画面・エンドポイント | シナリオ | 手書き |
@@ -124,7 +126,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 |---|---|
 | あるエンドポイントが何をするか知る | [IPCエンドポイント一覧](reference/ipc-endpoints.md)でエンドポイントを見つけ、`native/core/src/controller/routes.rs`の経路から中核のモジュール（`native/core/src/controller/`）を読む。0.5.xまでのPythonの実装（[`src-python/controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)）は0.6.0で消したので、0.5.xのタグで読む |
 | 新しい設定を足す | [設定キー一覧](reference/config-keys.md)、[設定の保存](cross-cutting.md#設定の保存)、[データ形式と保存](data-and-persistence.md) |
-| 新しいエラーを足す | [エラーの扱い](cross-cutting.md#エラーの扱い)、[エラーコード一覧](reference/error-codes.md) |
+| 新しいエラーを足す | [エラーの規約](error-convention.md#失敗を足すとき)、[エラーの扱い](cross-cutting.md#エラーの扱い)、[エラーコード一覧](reference/error-codes.md) |
 | 機能の流れを追う | [ユースケース](use-cases.md)から[シーケンス](sequences.md)へ |
 | 外部のアプリと連携する | [外部インターフェース](external-interfaces.md) |
 | 変更が何かを壊さないか確かめる | [契約](contracts.md) |

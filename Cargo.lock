@@ -436,6 +436,7 @@ name = "astarot-tts"
 version = "0.1.0"
 dependencies = [
  "astarot-app-identity",
+ "astarot-error-codes",
  "astarot-model-catalog",
  "astarot-net-transport",
  "astarot-ops",

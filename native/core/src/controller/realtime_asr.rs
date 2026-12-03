@@ -25,7 +25,7 @@ use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
 use astarot_transcription::capture::CapturePlatform;
 use astarot_speech_server::Profile;
-use astarot_transcription::realtime::{Admission, Delivery, Options, Session, Update};
+use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session, Update};
 use astarot_transcription::server_vad::{self, ServerVad};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
@@ -792,7 +792,7 @@ impl Core {
         let (wanted, code) = {
             let state = self.realtime().state();
             let wanted = state.generation[i] == generation && state.requested[i];
-            let code = state.errors[i].clone().or_else(|| state.owners[i].as_ref().and_then(|o| o.session.error()));
+            let code = state.errors[i].clone().or_else(|| state.owners[i].as_ref().and_then(|o| o.session.error()).map(|code| code.to_string()));
             (wanted, code)
         };
         if wanted {
@@ -1076,8 +1076,8 @@ impl Core {
         let language = settings[source.as_str()]["language"].as_str().unwrap_or("auto").to_string();
         if !speechcpp::language_supported(&chosen, &language) {
             // The model's languages go with the answer, so the switch can offer them (#1225).
-            let code = if language == "auto" { "realtime_language_auto_unsupported" } else { "realtime_language_unsupported" };
-            return Err(Refusal { code: code.into(), languages: Some(chosen.languages.clone()) });
+            let code = if language == "auto" { Code::RealtimeLanguageAutoUnsupported } else { Code::RealtimeLanguageUnsupported };
+            return Err(Refusal { code: code.to_string(), languages: Some(chosen.languages.clone()) });
         }
         Ok(Options {
             base_url,
@@ -1147,7 +1147,7 @@ impl Core {
         }
         let (active, code) = {
             let state = self.realtime().state();
-            let code = state.errors[i].clone().or_else(|| state.owners[i].as_ref().and_then(|o| o.session.error()));
+            let code = state.errors[i].clone().or_else(|| state.owners[i].as_ref().and_then(|o| o.session.error()).map(|code| code.to_string()));
             (Self::realtime_active(&state, source), code)
         };
         self.publish_realtime_toggle(source, None);
@@ -1392,7 +1392,7 @@ impl Core {
         state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         drop(state);
         if session.start().is_err() || delivery.start().is_err() {
-            return Err(fail_start("realtime_start_failed"));
+            return Err(fail_start(Code::RealtimeStartFailed.as_str()));
         }
         Ok(())
     }
@@ -1515,7 +1515,7 @@ impl Core {
         };
         let on_error = {
             let weak = weak.clone();
-            Arc::new(move |code: &str| {
+            Arc::new(move |code: Code| {
                 if let Some(core) = weak.upgrade() {
                     let mut state = core.realtime().state();
                     if state.generation[index(source)] == generation {

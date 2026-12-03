@@ -105,21 +105,23 @@ fn voice_failures_are_reported_only_by_listed_codes() {
 }
 
 #[test]
-fn the_voice_changers_and_the_speechs_reported_failures_are_codes_their_crates_raise() {
+fn the_voice_changers_the_speechs_and_realtime_recognitions_reported_failures_are_codes_their_crates_raise() {
     // Each code the core reports under these areas is in the table of the crate that raises it
-    // (#1350): the voice changer's or text to speech's, or the audio route's for an output or the
-    // source bridge. A typo in either table leaves a failure reported as another.
+    // (#1350): the voice changer's, text to speech's or realtime recognition's, or the audio
+    // route's for an output, the source bridge or a capture. A typo in either table leaves a
+    // failure reported as another.
     let raised = |area: Area, wire: &str| {
         let route = astarot_audio_routing::Code::from_wire(wire).is_some();
         match area {
             Area::VoiceConversion => route || astarot_voice_conversion::Code::from_wire(wire).is_some(),
             Area::Tts => route || astarot_tts::Code::from_wire(wire).is_some(),
-            Area::SpeechServer | Area::Realtime => unreachable!("not checked here"),
+            Area::Realtime => astarot_transcription::realtime::Code::from_wire(wire).is_some(),
+            Area::SpeechServer => unreachable!("not checked here: the speech server's codes are not a table yet"),
         }
     };
     // Reported as the voice changer's, but raised by no code since its Python worker.
     const UNRAISED: [&str; 1] = ["vc_capture_invalid"];
-    for area in [Area::VoiceConversion, Area::Tts] {
+    for area in [Area::VoiceConversion, Area::Tts, Area::Realtime] {
         let own: Vec<UiErrorCode> = UiErrorCode::ALL.iter().copied().filter(|code| code.area() == Some(area) && Some(*code) != area.other()).collect();
         assert!(!own.is_empty(), "{area:?}");
         for code in own {
