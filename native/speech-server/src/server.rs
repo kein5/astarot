@@ -24,6 +24,14 @@ use crate::Code;
 
 /// How long a server may take from its start to its first answer.
 pub const START_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long after the start of its cleanup the process of a server may take to go when the stop's
+/// waits could not confirm its end (#1786). The stop does not wait for it: the server looks for the
+/// process every 0.25 s after them. On a Windows PC whose cores were all kept busy, 19 of 450 stops
+/// did not see their process end within the waits; each process went 1.9 to 15.4 s after its stop
+/// began, all within 30 s.
+pub const END_CHECK_LIMIT: Duration = Duration::from_secs(30);
+/// How often a process whose end is checked after the stop's waits is looked for.
+const END_CHECK_EVERY: Duration = Duration::from_millis(250);
 /// What a warm-up leaves of the start timeout, so it cannot be what fails the start.
 const WARM_UP_MARGIN: Duration = Duration::from_secs(2);
 const LINE_LIMIT: usize = 65536;
@@ -105,6 +113,13 @@ pub struct Launch {
     /// What a bundle is checked against: the pinned hashes ([`bundle::pinned`]); tests give the
     /// hash of a stand-in.
     pub pins: Pins,
+    /// How long a process whose end the stop's waits could not confirm may take to go
+    /// ([`END_CHECK_LIMIT`]); tests shorten it.
+    pub end_check_limit: Duration,
+    /// For tests: the server's process is still reported there this long after its cleanup began,
+    /// as a process that is slow to end on a loaded PC (#1786). The process itself ends as any
+    /// other. None in the app.
+    pub slow_end: Option<Duration>,
 }
 
 impl Launch {
@@ -114,11 +129,22 @@ impl Launch {
 
     /// The bundles in `folders`; the first of each build that passes its check is used.
     pub fn bundles(folders: Vec<PathBuf>) -> Launch {
-        Launch { binary: Binary::Bundled(folders), environment: None, start_timeout: START_TIMEOUT, pins: pinned() }
+        Launch::of(Binary::Bundled(folders))
     }
 
     pub fn fixed(binary: impl Into<PathBuf>) -> Launch {
-        Launch { binary: Binary::Fixed(binary.into()), environment: None, start_timeout: START_TIMEOUT, pins: pinned() }
+        Launch::of(Binary::Fixed(binary.into()))
+    }
+
+    fn of(binary: Binary) -> Launch {
+        Launch {
+            binary,
+            environment: None,
+            start_timeout: START_TIMEOUT,
+            pins: pinned(),
+            end_check_limit: END_CHECK_LIMIT,
+            slow_end: None,
+        }
     }
 
     /// The checked builds of the bundle folders; none for a fixed executable.
@@ -135,7 +161,9 @@ type Hook<T> = Option<Box<dyn Fn(T) + Send + Sync>>;
 /// What the owner of a server is told. None of these receive server output.
 #[derive(Default)]
 pub struct Hooks {
-    /// The server ended, for any reason. Called once, after its child is gone.
+    /// The server ended, for any reason. Called once, after its child is gone, or after the stop's
+    /// waits when they could not confirm that and the child is looked for later
+    /// ([`END_CHECK_LIMIT`]).
     pub on_end: Hook<Profile>,
     /// The server failed with this code. For the usage events.
     pub on_failure: Hook<Code>,
@@ -299,7 +327,9 @@ impl SpeechServer {
         }
     }
 
-    /// Stop and wait. True when the server's child is known to be gone.
+    /// Stop and wait. True when the server's child is known to be gone. It waits for the stop's
+    /// waits, not for a child they leave to be looked for later (#1786): that one is false until
+    /// the child is found gone.
     pub fn close(&self, timeout: Duration) -> bool {
         self.stop();
         let (started, own_thread) = {
@@ -662,6 +692,8 @@ impl Inner {
             Ok(result) => result.err(),
             Err(_) => Some(Code::SpeechServerLaunchFailed),
         };
+        // The limit of a later check of the child counts from here.
+        let cleanup = Instant::now();
 
         // End the warm-up first: it holds a request to the child that is about to go.
         let token = self.shared.lock().unwrap().warm_token.clone();
@@ -682,20 +714,27 @@ impl Inner {
                 hook(None);
             }
         }
-        let mut cleanup_ok = standby.is_none_or(|standby| standby.close(Duration::from_secs(1)));
-        if let Some(child) = child {
-            cleanup_ok &= child.end(Duration::from_secs(1));
-        }
+        let standby_closed = standby.is_none_or(|standby| standby.close(Duration::from_secs(1)));
+        let ending = child.map(|child| Ending::new(child, self.launch.slow_end, cleanup));
+        let ended = ending.as_ref().is_none_or(|ending| ending.end(Duration::from_secs(1)));
         drop(lines);
+        // Only the child is left: it is looked for after the stop's waits instead of making them
+        // longer, and the end is settled then (#1786).
+        let later = ending.filter(|_| standby_closed && !ended);
         {
             let mut shared = self.shared.lock().unwrap();
-            shared.cleanup_ok = cleanup_ok;
-            if !cleanup_ok {
+            shared.cleanup_ok = standby_closed && ended;
+            if !shared.cleanup_ok && later.is_none() {
                 failure = Some(Code::SpeechServerCleanupUnconfirmed);
             } else if self.stopping() {
                 failure = None;
             }
-            shared.health.state = if failure.is_some() { State::Failed } else { State::Stopped };
+            // A stop is still stopping while its child is looked for; a failure says itself at once.
+            shared.health.state = match failure {
+                Some(_) => State::Failed,
+                None if later.is_some() => State::Stopping,
+                None => State::Stopped,
+            };
             shared.health.base_url = None;
             shared.health.error_code = failure;
         }
@@ -709,7 +748,79 @@ impl Inner {
                 shared.health.error_code = Some(Code::SpeechServerNotificationFailed);
             }
         }
+        if let Some(ending) = later {
+            self.check_end_later(ending, cleanup + self.launch.end_check_limit);
+        }
         self.done.finish();
+    }
+
+    /// Looks for the child on a thread of its own until it is gone or `limit` has passed, and
+    /// settles the end then (#1786). Without that thread the end is not confirmed.
+    fn check_end_later(self: &Arc<Self>, ending: Ending, limit: Instant) {
+        let inner = self.clone();
+        let name = format!("astarot-speech-end-{}", self.profile.name());
+        let checking = std::thread::Builder::new().name(name).spawn(move || inner.settle_end(ending.gone_by(limit)));
+        if checking.is_err() {
+            self.settle_end(false);
+        }
+    }
+
+    /// The end of a child looked for after the stop's waits: a stop that found it `gone` has
+    /// stopped, and a failure stays as it said. A child still there at the limit fails the server
+    /// as an end that cannot be confirmed, until the app restarts.
+    fn settle_end(&self, gone: bool) {
+        {
+            let mut shared = self.shared.lock().unwrap();
+            shared.cleanup_ok = gone;
+            if !gone {
+                shared.health.state = State::Failed;
+                shared.health.error_code = Some(Code::SpeechServerCleanupUnconfirmed);
+            } else if shared.health.state == State::Stopping {
+                shared.health.state = State::Stopped;
+            }
+        }
+        if let (false, Some(hook)) = (gone, &self.hooks.on_failure) {
+            let unconfirmed = Code::SpeechServerCleanupUnconfirmed;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(unconfirmed)));
+        }
+    }
+}
+
+/// The child of a server at the end of its run (#1786).
+struct Ending {
+    child: Arc<OwnedChild>,
+    /// [`Launch::slow_end`]: until then the child is reported there.
+    shown_until: Option<Instant>,
+}
+
+impl Ending {
+    fn new(child: Arc<OwnedChild>, slow: Option<Duration>, from: Instant) -> Ending {
+        Ending { child, shown_until: slow.map(|slow| from + slow) }
+    }
+
+    /// Ends the child within the stop's waits ([`OwnedChild::end`]). False while it is not known
+    /// to be gone.
+    fn end(&self, grace: Duration) -> bool {
+        self.child.end(grace) && self.gone()
+    }
+
+    /// Whether the child has ended and been reaped.
+    fn gone(&self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(_))) && self.shown_until.is_none_or(|until| Instant::now() >= until)
+    }
+
+    /// Looks for the child every [`END_CHECK_EVERY`] until it is gone or `limit` has passed.
+    fn gone_by(&self, limit: Instant) -> bool {
+        loop {
+            if self.gone() {
+                return true;
+            }
+            let left = limit.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            std::thread::sleep(END_CHECK_EVERY.min(left));
+        }
     }
 }
 

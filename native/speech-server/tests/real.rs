@@ -10,7 +10,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
+use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State, END_CHECK_LIMIT};
 use astarot_speech_server::settings::{start_options, Profile};
 use serde_json::json;
 
@@ -57,6 +57,8 @@ fn japanese(bundle: &std::ffi::OsString, model: &str, device: &str, low_latency:
 /// #1342 on a real GPU: with low latency on, a stop while the standby keeps asking the server
 /// for speech ends as Stopped, with no `speech_server_cleanup_unconfirmed`, and soon. Each stop
 /// comes at another point of the standby's request cycle (100 ms apart plus the request).
+/// A process still there after the stop's waits is looked for later (#1786): such a stop ends
+/// as Stopped once it is found gone, and the test says how long that took.
 #[test]
 fn the_real_standby_server_stops_cleanly_each_time() {
     let Some((bundle, model, device)) = standby_setup() else {
@@ -66,6 +68,7 @@ fn the_real_standby_server_stops_cleanly_each_time() {
     let mut times = Vec::new();
     let mut cycles = Vec::new();
     let mut failures = Vec::new();
+    let mut later = Vec::new();
     for round in 0..stops {
         let server = japanese(&bundle, &model, &device, true, Hooks::default());
         server.start().unwrap();
@@ -100,15 +103,29 @@ fn the_real_standby_server_stops_cleanly_each_time() {
         server.stop();
         let closed = server.close(Duration::from_secs(5));
         let took = began.elapsed();
+        // The end is checked later while the server still says Stopping.
+        let mut found = None;
+        if !closed && server.health().state == State::Stopping {
+            let limit = END_CHECK_LIMIT + Duration::from_secs(1);
+            while server.health().state == State::Stopping && began.elapsed() < limit {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let after = began.elapsed();
+            found = Some(after);
+            later.push(after);
+        }
+        let closed = server.close(Duration::ZERO);
         let health = server.health();
         eprintln!(
-            "round {round}: stop took {took:?}, closed {closed}, state {}, code {:?}, standby {:?}, requests done before the stop {completed}",
+            "round {round}: stop took {took:?}, end confirmed {}, closed {closed}, state {}, code {:?}, standby {:?}, requests done before the stop {completed}",
+            found.map_or_else(|| "at once".to_owned(), |after| format!("later, {after:?} after the stop")),
             health.state.name(),
             health.error_code,
             health.low_latency.as_ref().map(|standby| standby.state),
         );
         if (closed, health.state, health.error_code) != (true, State::Stopped, None) || !gone(pid) {
-            let ended = gone_within(pid, Duration::from_secs(30)).map(|after| after + took);
+            let since = began.elapsed();
+            let ended = gone_within(pid, Duration::from_secs(30)).map(|after| after + since);
             failures
                 .push(format!("round {round}: closed {closed}, {health:?}, process gone {:?} after the stop", ended));
         }
@@ -124,6 +141,10 @@ fn the_real_standby_server_stops_cleanly_each_time() {
             "a standby request every {first:?} to {last:?} (median {:?}), 100 ms of it between requests",
             cycles[cycles.len() / 2]
         );
+    }
+    later.sort();
+    if let (Some(first), Some(last)) = (later.first(), later.last()) {
+        eprintln!("{} of {stops} ends confirmed later, {first:?} to {last:?} after the stop", later.len());
     }
     assert!(failures.is_empty(), "{} of {stops} stops did not end cleanly:\n{}", failures.len(), failures.join("\n"));
 }

@@ -256,6 +256,21 @@ fn exited(_: &str) -> (String, String) {
     seen(before, after)
 }
 
+/// A ready server stopped with a process that is still reported there `slow` after its cleanup
+/// began (#1786), looked for until `limit`. It is left in Stopping, after the stop's waits.
+fn stopped_slowly(folder: &Folder, slow: Duration, limit: Duration) -> SpeechServer {
+    let mut launch = launch();
+    launch.slow_end = Some(slow);
+    launch.end_check_limit = limit;
+    let server = SpeechServer::new(PROFILE, folder.options("tts"), launch, Hooks::default());
+    server.start().unwrap();
+    assert_eq!(settled(&server), "Ready");
+    server.stop();
+    assert!(!server.close(LONG), "the end was confirmed before the process was gone");
+    server
+}
+
+/// Both ways: the stop's waits find the process gone, or it is found gone later (#1786).
 fn stopped(_: &str) -> (String, String) {
     let folder = Folder::new();
     let hold = Arc::new(Hold::default());
@@ -263,18 +278,32 @@ fn stopped(_: &str) -> (String, String) {
     let before = state(&server);
     hold.release();
     assert!(server.close(LONG));
-    seen(before, state(&server))
+    let at_once = seen(before, state(&server));
+    let slow = stopped_slowly(&folder, Duration::from_millis(800), LONG);
+    let before = state(&slow);
+    wait_for(|| slow.health().state != State::Stopping);
+    assert!(slow.close(Duration::ZERO));
+    assert_eq!(seen(before, state(&slow)), at_once, "the end found later");
+    at_once
 }
 
+/// Both paths: the process is not found gone within the check's limit (#1786), and the owner's
+/// notice of the end fails.
 fn stop_unconfirmed(_: &str) -> (String, String) {
     let folder = Folder::new();
+    let slow = stopped_slowly(&folder, Duration::from_secs(60), Duration::from_millis(500));
+    let before = state(&slow);
+    wait_for(|| slow.health().state != State::Stopping);
+    assert_eq!(slow.health().error_code, Some(Code::SpeechServerCleanupUnconfirmed));
+    let not_found = seen(before, state(&slow));
     let hold = Arc::new(Hold::default());
     let server = stopping(&folder, "Ready", &hold, true);
     let before = state(&server);
     hold.release();
     server.close(LONG);
     assert_eq!(server.health().error_code, Some(Code::SpeechServerNotificationFailed));
-    seen(before, state(&server))
+    assert_eq!(seen(before, state(&server)), not_found, "the notice of the end failed");
+    not_found
 }
 
 fn done(from: &str) -> (String, String) {
