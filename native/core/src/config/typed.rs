@@ -26,11 +26,14 @@
 //! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`, the
 //! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
 //! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
-//! message formats. Such a type reads the value with the setting's own normalization, or field by
-//! field where the check alone keeps the rules, and writes the form its check keeps, so
-//! `config.json` holds the same bytes. The other objects stay JSON, shaped by their checks.
+//! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
+//! the talk AI's controller, and its names a list of names. Such a type reads the value with the
+//! setting's own normalization, or field by field where the check alone keeps the rules, and
+//! writes the form its check keeps, so `config.json` holds the same bytes. The other objects stay
+//! JSON, shaped by their checks.
 
 use super::{AvatarParameters, Config, ExperimentalFeatures, Invalid, MessageFormat};
+use crate::controller::talk_ai::ProxyOptions;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -284,7 +287,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::{AvatarParameters, ExperimentalFeatures, MessageFormat, Setting, SpeechServerSettings, VoiceSettings};
+            use super::{AvatarParameters, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting, SpeechServerSettings, VoiceSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -597,7 +600,7 @@ groups! {
         /// `auto`, `low` or `high`.
         screen_detail: String = TALK_AI_SCREEN_DETAIL,
         /// Proxy conversation's call names (#1563): at most five.
-        proxy_names: Value = TALK_AI_PROXY_NAMES,
+        proxy_names: Vec<String> = TALK_AI_PROXY_NAMES,
         /// The user's note about their situation for the proxy; empty for none.
         proxy_instructions: String = TALK_AI_PROXY_INSTRUCTIONS,
         /// `openai` or `local`.
@@ -608,7 +611,7 @@ groups! {
         proxy_local_url: String = TALK_AI_PROXY_LOCAL_URL,
         /// The return after a step-in, the budget, the unattended limit, the quiet greeting, the
         /// chatbox.
-        proxy_options: Value = TALK_AI_PROXY_OPTIONS,
+        proxy_options: ProxyOptions = TALK_AI_PROXY_OPTIONS,
         /// The version of the first-run notice the user acknowledged.
         proxy_notice_ack: i64 = TALK_AI_PROXY_NOTICE_ACK,
     }
@@ -909,6 +912,33 @@ mod tests {
         assert_eq!(config.write(keys::SEND_MESSAGE_FORMAT_PARTS, sent.clone()), Ok(sent.clone()));
         assert_eq!(config.read_json(keys::SEND_MESSAGE_FORMAT_PARTS).to_string(), sent.to_stored().to_string());
         assert_eq!(config.messages().send_format, sent);
+        config.close();
+    }
+
+    #[test]
+    fn the_proxy_conversations_names_and_options_read_and_write_through_their_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+
+        assert!(config.read(keys::TALK_AI_PROXY_NAMES).is_empty());
+        let names = vec!["みお".to_string(), "Mio".to_string()];
+        assert_eq!(config.write(keys::TALK_AI_PROXY_NAMES, names.clone()), Ok(names.clone()));
+        assert_eq!(config.read_json(keys::TALK_AI_PROXY_NAMES), json!(["みお", "Mio"]));
+        // Six names are more than the check takes, and the names stay.
+        assert!(config.write(keys::TALK_AI_PROXY_NAMES, ["a", "b", "c", "d", "e", "f"].map(String::from).to_vec()).is_err());
+        assert_eq!(config.talk_ai().proxy_names, names);
+
+        let mut options = config.read(keys::TALK_AI_PROXY_OPTIONS);
+        assert_eq!((options.resume_seconds, options.chatbox), (20, false));
+        options.chatbox = true;
+        options.resume_seconds = 45;
+        assert_eq!(config.write(keys::TALK_AI_PROXY_OPTIONS, options), Ok(options));
+        assert_eq!(config.read_json(keys::TALK_AI_PROXY_OPTIONS).to_string(), options.to_stored().to_string());
+        options.per_minute = 0;
+        assert!(config.write(keys::TALK_AI_PROXY_OPTIONS, options).is_err(), "out of its range");
+        assert_eq!(config.talk_ai().proxy_options.per_minute, 6);
         config.close();
     }
 }

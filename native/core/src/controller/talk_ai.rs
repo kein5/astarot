@@ -20,6 +20,7 @@ mod screen;
 #[cfg(target_os = "linux")]
 pub use astarot_ocr_runtime::capture::portal::SharedWindowCapture;
 pub use astarot_ocr_runtime::image::BgrImage;
+pub use proxy::ProxyOptions;
 pub(crate) use proxy::{OPENAI_BASE as PROXY_OPENAI_BASE, ProxySlot};
 pub(crate) use proxy::{options as proxy_options, options_default as proxy_options_default};
 pub(crate) use proxy::{valid_local_url as valid_proxy_local_url, valid_model as valid_proxy_model, valid_names as valid_proxy_names, valid_note as valid_proxy_note};
