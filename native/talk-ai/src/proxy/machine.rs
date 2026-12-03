@@ -218,7 +218,8 @@ pub struct Settings {
     pub unattended_ms: Option<u64>,
     /// Words no answer may have: the word filter's and the proxy's own.
     pub blocked_words: Vec<String>,
-    /// The vocabulary hint the listening recognition was given (`speechcpp::prompt_text`).
+    /// The vocabulary hint the listening recognition is given (`speechcpp::prompt_text`), as the
+    /// session starts; [`Input::Hint`] brings the one it is given later.
     pub hint: String,
 }
 
@@ -253,6 +254,9 @@ pub enum Input {
     /// The core checked what the session needs: it listens.
     Ready,
     Heard(Heard),
+    /// The vocabulary hint the listening recognition is given now, which a change of the
+    /// vocabulary replaces while the session is open.
+    Hint(String),
     /// The engine decided the turn.
     Decided { turn: u64, decision: ProxyDecision },
     /// The engine gave no decision for the turn.
@@ -425,6 +429,7 @@ impl Machine {
                 }
             }
             Input::Heard(heard) => self.heard(heard, now, &mut effects),
+            Input::Hint(hint) => self.settings.hint = hint,
             Input::Decided { turn, decision } => self.decided(turn, decision, now, &mut effects),
             Input::EngineFailed { turn, error: _ } => {
                 if self.thinking.as_ref().is_some_and(|t| t.turn == turn) {

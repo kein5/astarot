@@ -209,6 +209,20 @@ fn bystanders_cannot_cut_in_and_the_proxy_does_not_hear_itself() {
 }
 
 #[test]
+fn terms_of_the_vocabulary_hint_are_not_a_turn_and_the_hint_follows_the_vocabulary() {
+    // #1508: with nobody speaking, the recognition can write terms of the hint it was given, too
+    // few for its own check of a list. With the name, they would be a call.
+    let mut machine = listening(Settings { hint: "VRChat用語: ねこまる、インスタンス".into(), ..settings() });
+    assert!(evaluations(&turn_at(&mut machine, "Mio, ねこまる、インスタンス", Some(A), 0)).is_empty());
+    assert_eq!((machine.transcript().entries().count(), machine.transcript().silent()), (0, 0), "it was taken");
+    // The user changed the vocabulary: the recognition has a new hint.
+    assert!(machine.step(Input::Hint("VRChat用語: しろくま".into()), 2_000).is_empty());
+    assert!(evaluations(&turn_at(&mut machine, "Mio, しろくま", Some(A), 3_000)).is_empty(), "a term of the new hint");
+    let effects = turn_at(&mut machine, "Mio, ねこまる、インスタンス", Some(A), 6_000);
+    assert_eq!(evaluations(&effects).len(), 1, "the old hint still counted: {effects:?}");
+}
+
+#[test]
 fn a_question_after_personal_information_gets_the_deferral_without_the_engine() {
     let mut machine = listening(settings());
     let effects = turn_at(&mut machine, "みお、本名なんていうの？", Some(A), 0);
@@ -479,6 +493,7 @@ fn any_input() -> impl Strategy<Value = Input> {
     prop_oneof![
         Just(Input::Ready),
         (text, speaker).prop_map(|(t, s)| heard(t, s)),
+        prop_oneof![Just(""), Just("VRChat用語: Mio")].prop_map(|hint| Input::Hint(hint.into())),
         (turn.clone(), prop_oneof![Just("Mio is away."), Just("see https://x.com"), Just("")]).prop_map(|(n, t)| reply(n, t)),
         turn.clone().prop_map(|n| Input::Decided { turn: n, decision: ProxyDecision::Silent { reason: Silence::Declined } }),
         turn.clone().prop_map(|n| Input::EngineFailed { turn: n, error: EngineError::Timeout }),

@@ -201,7 +201,6 @@ fn settings(core: &Core) -> Settings {
     let options = config.read_json(keys::TALK_AI_PROXY_OPTIONS);
     let int = |name: &str| options[name].as_i64().unwrap_or_else(|| INT_OPTIONS.iter().find(|(n, ..)| *n == name).map_or(0, |o| o.1));
     let strings = |value: &Value| -> Vec<String> { value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect() };
-    let vocabulary = config.read_json(keys::REALTIME_ASR_SETTINGS)["vocabulary"].clone();
     let minutes = int("auto_stop_minutes");
     Settings {
         names: strings(&config.read_json(keys::TALK_AI_PROXY_NAMES)),
@@ -211,8 +210,15 @@ fn settings(core: &Core) -> Settings {
         per_ten_minutes: int("per_ten_minutes") as u32,
         unattended_ms: (minutes > 0).then(|| minutes as u64 * 60_000),
         blocked_words: strings(&config.read_json(keys::MIC_WORD_FILTER)),
-        hint: speechcpp::prompt_text(&speechcpp::merged_terms(&vocabulary)),
+        hint: vocabulary_hint(core),
     }
+}
+
+/// The vocabulary hint the listening recognition is given (`speechcpp::prompt_text`), from the
+/// saved vocabulary. A change of the vocabulary starts the recognition again with the new hint.
+fn vocabulary_hint(core: &Core) -> String {
+    let vocabulary = core.config().read_json(keys::REALTIME_ASR_SETTINGS)["vocabulary"].clone();
+    speechcpp::prompt_text(&speechcpp::merged_terms(&vocabulary))
 }
 
 // ------------------------------------------------------------------------------ the session
@@ -345,9 +351,11 @@ impl Core {
     }
 
     /// A final heard on the listening device, with who spoke and how long its sound lasted when
-    /// the recognition tells them.
+    /// the recognition tells them. The session gets the vocabulary hint first: the user may have
+    /// changed the vocabulary since it started.
     pub(crate) fn proxy_heard(&self, text: &str, speakers: &[String], voiced_ms: Option<u64>) {
         if let Some(runtime) = self.talk_proxy.open() {
+            runtime.send(Input::Hint(vocabulary_hint(self)));
             runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: speakers.to_vec(), voiced_ms }));
         }
     }

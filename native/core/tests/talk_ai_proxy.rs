@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::fake_asr::{FakeAsr, KEY};
+use common::fake_asr::{FakeAsr, KEY, recognition_model};
 use common::fake_audio::{FakeAudio, windows};
 use common::fake_capture::{FakeCapture, Sound, speech};
 use common::fake_tts::FakeTts;
@@ -471,6 +471,86 @@ fn the_proxy_does_not_listen_on_the_loopback_of_the_cable_it_answers_into() {
     // With the recorder off, nothing listens on its device.
     ui.ok("/set/disable/transcription_receive", None);
     assert_eq!(missing(), json!(["talk_proxy_listening_required"]));
+    ui.stop();
+}
+
+/// #1508, #1561: with nobody speaking, a model given the vocabulary as its prompt can write terms
+/// of it, and a piece of two passes the recognition's own check of a list (#1508). The proxy does
+/// not take such a final for a turn, even with the user's name in it. It checks against the
+/// vocabulary the recognition has now, which the user may change while the session is open.
+#[test]
+fn the_proxy_does_not_take_terms_of_the_vocabulary_hint_for_a_turn() {
+    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+    let asr = FakeAsr::start();
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("qwen3-asr", &["ja", "en"], true, &["prompt"])] });
+    // One utterance when the test says so.
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let voice = FakeVoice::new();
+    let tts = FakeTts::speechcpp(0.3);
+    let realtime = |term: &str| {
+        json!({
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "qwen3-asr",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [term] },
+        })
+    };
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "REALTIME_ASR_SETTINGS": realtime("ねこまる"),
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.transcription.capture = capture.factory();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    // The recognition writes `text` for the next sound, and its caption is done with.
+    let hear = |text: &str| {
+        *asr.behaviour.text.lock().unwrap() = text.into();
+        let mark = ui.lines().len();
+        asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+        capture.hear(Source::Speaker, &[speech(1500)]);
+        ui.wait_from(mark, "outcome", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "outcome");
+    };
+
+    hear("みお、ねこまる");
+    // The user changes the vocabulary: the recognition stops, and starts again with the new hint
+    // as the settings page starts it.
+    let sessions = asr.turn_detection.lock().unwrap().len();
+    ui.ok("/set/data/realtime_asr_settings", Some(realtime("しろくま")));
+    eventually("the recognition stops", || capture.running(Source::Speaker) == 0);
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the recognition starts again", || asr.turn_detection.lock().unwrap().len() > sessions);
+    hear("みお、しろくま");
+    // A call is a turn: the first the engine is asked about. A term taken before it would have
+    // been asked about first, or with it.
+    *asr.behaviour.text.lock().unwrap() = "みお、いる？".into();
+    asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(1500)]);
+    eventually("the engine is asked", || !engine.bodies.lock().unwrap().is_empty());
+    let body = engine.bodies.lock().unwrap()[0].to_string();
+    assert!(body.contains("みお、いる？"), "the call was not asked about");
+    assert!(!body.contains("ねこまる"), "a term of the hint was taken for a turn");
+    assert!(!body.contains("しろくま"), "a term of the new hint was taken for a turn");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
     ui.stop();
 }
 
