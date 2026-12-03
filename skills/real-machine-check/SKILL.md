@@ -57,6 +57,7 @@ Start the installed `astarot.exe`, and check the migration of the settings and w
 - **The saved version is updated**: `NEWEST_SAVING_VERSION` in `config.json` has been updated to the version you check.
 - **Check the error log**: check whether `error.log` exists in the log folder. If it exists, read its contents and timestamps, and record whether the errors come from this start or from an old log.
 - **The UI language carries over**: the UI language set before installing (Japanese, English and so on) stays the same after the first start.
+- **The WebView2 Runtime version**: note the major version of the WebView2 Runtime on the PC. If it differs from the version of the last net log (158), take the net log again by the method in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic), because a Runtime update may make `--disable-background-networking` stop working.
 - **When to check the copy of the credentials**: copying the credential entries to the new name in the OS credential store (the migration of ADR-013 / ADR-014) applies only where `secrets.json` exists in the settings folder. Without `secrets.json` in the settings folder, ASTAROT by design does not read from or migrate to the OS store at all, so record this item as **not applicable** and do not count it as a failure.
 
 ## 6. Checking the update channels (SERGULATH CLI)
@@ -182,6 +183,7 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 - **保存版数の更新**：`config.json` の `NEWEST_SAVING_VERSION` が対象版へ更新されていること。
 - **エラーログの確認**：ログフォルダー内の `error.log` の有無を確認します。存在する場合は内容とタイムスタンプを読み、今回起動のエラーか過去ログかを区別して記録します。
 - **UI言語の引き継ぎ**：導入前に設定していたUI言語（日本語・英語など）が初回起動後もそのまま保たれていること。
+- **WebView2 Runtimeの版**：PCのWebView2 Runtimeのメジャー版を記録します。前回にnet logを取ったときの版（158）から変わっていたら、[WebView2の通信](../../docs/spec/external-interfaces.md#webview2の通信)の方法でnet logを取り直します。Runtimeの更新で `--disable-background-networking` が効かなくなることがあるためです。
 - **資格情報のコピー確認の条件**：OS資格情報ストアでの登録名コピー（ADR-013 / ADR-014 の移行）は、設定フォルダーに `secrets.json` が存在する環境でのみ対象になります。`secrets.json` が無い設定フォルダーではOSストアへの参照・移行自体が起きない仕様のため、この項目は **対象なし** と記録し、失敗には数えません。
 
 ## 6. 更新チャネルの確認（SERGULATH CLI）
