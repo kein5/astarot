@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use astarot_speech_server::builds::{survey, Builds};
-use astarot_speech_server::bundle::{checked_bundle, file_sha256, Build, EXECUTABLE};
+use astarot_error_codes::Detail;
+use astarot_speech_server::bundle::{checked_bundle, file_sha256, origin, Build, EXECUTABLE, VERSION};
 use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
 use astarot_speech_server::settings::{start_options, Profile};
 use astarot_speech_server::Code;
@@ -196,4 +197,148 @@ fn the_survey_names_each_build_and_lists_the_gpus_of_the_vulkan_build() {
 
     let listed = survey(&Builds::default(), &None);
     assert_eq!((listed.gpu_build, listed.cpu_build), ("missing", "missing"));
+}
+
+/// The origin and reason of why `folder` fails its check against `pins`.
+fn refused(folder: &Path, pins: &[(String, String)]) -> (&'static str, &'static str) {
+    let cause = checked_bundle(folder, pins).unwrap_err();
+    (cause.origin(), cause.reason())
+}
+
+#[test]
+fn a_cause_names_the_app_s_bundle_folders_by_name() {
+    assert_eq!(origin(Path::new("/app/build/speechcpp")), "speech_server.bundle.speechcpp");
+    assert_eq!(origin(Path::new("/app/build/speechcpp-cpu")), "speech_server.bundle.speechcpp-cpu");
+    // Another folder is named by no part of its path.
+    assert_eq!(origin(Path::new("/home/someone/speechcpp-old")), "speech_server.bundle");
+    assert_eq!(origin(Path::new("/")), "speech_server.bundle");
+}
+
+#[test]
+fn a_folder_that_fails_its_check_says_why() {
+    let root = Folder::new();
+    let pins = vec![bundle(&root.0, "speechcpp", "linux-x64-vulkan", Pc::Gpu)];
+    let folder = root.0.join("speechcpp");
+    let (meta, binary) = (folder.join("bundle.json"), folder.join(EXECUTABLE));
+    let good = json!({"schema": 1, "version": VERSION, "variant": "linux-x64-vulkan"});
+    let at = "speech_server.bundle.speechcpp";
+    assert!(checked_bundle(&folder, &pins).is_ok());
+
+    // The folder. ENOENT, and ERROR_FILE_NOT_FOUND on Windows, are both 2.
+    let missing = checked_bundle(&root.0.join("speechcpp-cpu"), &pins).unwrap_err();
+    assert_eq!((missing.origin(), missing.reason()), ("speech_server.bundle.speechcpp-cpu", "folder_missing"));
+    assert_eq!(missing.detail(), Some(Detail::OsError(2)));
+
+    // bundle.json: there, a file, at most 64 KiB, JSON of schema 1 with a version and a variant of a
+    // build this app knows and has a pin for.
+    std::fs::remove_file(&meta).unwrap();
+    let missing = checked_bundle(&folder, &pins).unwrap_err();
+    assert_eq!(
+        (missing.origin(), missing.reason(), missing.detail()),
+        (at, "bundle_json_missing", Some(Detail::OsError(2)))
+    );
+    std::fs::create_dir(&meta).unwrap();
+    assert_eq!(refused(&folder, &pins), (at, "bundle_json_not_file"));
+    std::fs::remove_dir(&meta).unwrap();
+    for (written, reason) in [
+        ("{".to_owned(), "bundle_json_invalid"),
+        // Valid JSON, but longer than any bundle.json.
+        (format!("{good}{}", " ".repeat(65536)), "bundle_json_invalid"),
+        (json!([]).to_string(), "bundle_json_invalid"),
+        (json!({"schema": 2, "version": VERSION, "variant": "linux-x64-vulkan"}).to_string(), "bundle_json_invalid"),
+        (json!({"schema": true, "version": VERSION, "variant": "linux-x64-vulkan"}).to_string(), "bundle_json_invalid"),
+        (json!({"schema": 1, "variant": "linux-x64-vulkan"}).to_string(), "bundle_json_invalid"),
+        (json!({"schema": 1, "version": VERSION, "variant": 1}).to_string(), "bundle_json_invalid"),
+        (json!({"schema": 1, "version": "0.11.2", "variant": "linux-x64-vulkan"}).to_string(), "version_mismatch"),
+        (json!({"schema": 1, "version": VERSION, "variant": "linux-x64-metal"}).to_string(), "variant_unknown"),
+        // A build this app knows, but no pin for it.
+        (json!({"schema": 1, "version": VERSION, "variant": "linux-x64-cpu"}).to_string(), "variant_unknown"),
+    ] {
+        std::fs::write(&meta, &written).unwrap();
+        assert_eq!(refused(&folder, &pins), (at, reason), "{written:.80}");
+    }
+    std::fs::write(&meta, good.to_string()).unwrap();
+
+    // The executable: there, a file that may run, of the pinned hash. On Unix it is a hard link of
+    // the stand-in, so it is removed before anything is written in its place.
+    std::fs::remove_file(&binary).unwrap();
+    let missing = checked_bundle(&folder, &pins).unwrap_err();
+    assert_eq!(
+        (missing.origin(), missing.reason(), missing.detail()),
+        (at, "executable_missing", Some(Detail::OsError(2)))
+    );
+    std::fs::create_dir(&binary).unwrap();
+    assert_eq!(refused(&folder, &pins), (at, "executable_not_file"));
+    std::fs::remove_dir(&binary).unwrap();
+    std::fs::write(&binary, b"not the pinned executable").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |mode| std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o644);
+        assert_eq!(refused(&folder, &pins), (at, "executable_not_runnable"));
+        // May run, cannot be read: EACCES. Root reads it all the same, so the case is not made then.
+        mode(0o311);
+        if std::fs::File::open(&binary).is_err() {
+            let unreadable = checked_bundle(&folder, &pins).unwrap_err();
+            assert_eq!(
+                (unreadable.origin(), unreadable.reason(), unreadable.detail()),
+                (at, "executable_unreadable", Some(Detail::OsError(13)))
+            );
+        }
+        mode(0o755);
+    }
+    assert_eq!(refused(&folder, &pins), (at, "hash_mismatch"));
+    std::fs::remove_file(&binary).unwrap();
+    place(&binary);
+    assert!(checked_bundle(&folder, &pins).is_ok());
+}
+
+/// Links are refused wherever they are, even to the right files. Windows needs a right to make one,
+/// so this runs on Unix.
+#[cfg(unix)]
+#[test]
+fn a_link_in_or_as_a_bundle_folder_says_which_it_is() {
+    use std::os::unix::fs::symlink;
+    let root = Folder::new();
+    let pins = vec![bundle(&root.0, "speechcpp", "linux-x64-vulkan", Pc::Gpu)];
+    let folder = root.0.join("speechcpp");
+    let at = "speech_server.bundle.speechcpp";
+
+    let elsewhere = root.0.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    symlink(&folder, elsewhere.join("speechcpp")).unwrap();
+    assert_eq!(refused(&elsewhere.join("speechcpp"), &pins), (at, "folder_is_link"));
+
+    let binary = folder.join(EXECUTABLE);
+    std::fs::rename(&binary, elsewhere.join(EXECUTABLE)).unwrap();
+    symlink(elsewhere.join(EXECUTABLE), &binary).unwrap();
+    assert_eq!(refused(&folder, &pins), (at, "executable_is_link"));
+
+    // bundle.json is checked first.
+    let meta = folder.join("bundle.json");
+    std::fs::rename(&meta, elsewhere.join("bundle.json")).unwrap();
+    symlink(elsewhere.join("bundle.json"), &meta).unwrap();
+    assert_eq!(refused(&folder, &pins), (at, "bundle_json_is_link"));
+}
+
+#[test]
+fn builds_say_why_each_folder_they_passed_over_failed() {
+    let root = Folder::new();
+    let launch = windows(&root.0, Pc::Gpu);
+    let mut folders = vec![root.0.join("speechcpp"), root.0.join("speechcpp-cpu")];
+    let (builds, refused) = Builds::check(&folders, &launch.pins);
+    assert_eq!(builds, launch.builds());
+    let named: Vec<_> = refused.iter().map(|cause| (cause.origin(), cause.reason())).collect();
+    assert_eq!(named, [("speech_server.bundle.speechcpp-cpu", "folder_missing")]);
+
+    // In the order of the folders, whatever passed.
+    folders.reverse();
+    let (builds, refused) = Builds::check(&folders, &[]);
+    assert!(builds.is_empty());
+    let named: Vec<_> = refused.iter().map(|cause| (cause.origin(), cause.reason())).collect();
+    assert_eq!(
+        named,
+        [("speech_server.bundle.speechcpp-cpu", "folder_missing"), ("speech_server.bundle.speechcpp", "variant_unknown")]
+    );
 }

@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use astarot_error_codes::{CauseSink, DiagnosticCause};
+use astarot_speech_server::bundle::{EXECUTABLE, VERSION};
 use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
 use astarot_speech_server::settings::{start_options, Profile, StartOptions};
 use astarot_speech_server::Code;
@@ -218,6 +219,33 @@ fn a_server_that_cannot_be_launched_is_logged_with_the_os_error() {
     // The file is not there: ENOENT, and ERROR_FILE_NOT_FOUND on Windows, are both 2.
     let line = "speech_server_launch_failed: speech_server.launch: spawn_failed (os error 2)";
     assert_eq!(told, (Some(Code::SpeechServerLaunchFailed), vec![line.to_owned()]));
+}
+
+#[test]
+fn a_bundle_that_fails_its_check_is_logged_for_each_folder() {
+    let _turn = turn();
+    let folder = Folder::new();
+    // The Vulkan build's folder holds the stand-in, pinned by another hash; the CPU build's folder
+    // is not there.
+    let vulkan = folder.0.join("speechcpp");
+    std::fs::create_dir(&vulkan).unwrap();
+    place(&vulkan.join(EXECUTABLE));
+    let meta = json!({"schema": 1, "version": VERSION, "variant": "linux-x64-vulkan"});
+    std::fs::write(vulkan.join("bundle.json"), meta.to_string()).unwrap();
+    let mut launch = Launch::bundles(vec![vulkan, folder.0.join("speechcpp-cpu")]);
+    launch.pins = vec![("linux-x64-vulkan".to_owned(), "0".repeat(64))].into();
+    let told = failed(folder.options("tts", false), launch, Hooks::default());
+    let lines = [
+        "speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp: hash_mismatch",
+        // ENOENT, and ERROR_FILE_NOT_FOUND on Windows, are both 2.
+        "speech_bundle_missing_or_invalid: speech_server.bundle.speechcpp-cpu: folder_missing (os error 2)",
+    ];
+    assert_eq!(told, (Some(Code::SpeechBundleMissingOrInvalid), lines.map(String::from).to_vec()));
+
+    // No folder to check.
+    let told = failed(folder.options("tts", false), Launch::bundles(Vec::new()), Hooks::default());
+    let line = "speech_bundle_missing_or_invalid: speech_server.bundle: no_checked_build";
+    assert_eq!(told, (Some(Code::SpeechBundleMissingOrInvalid), vec![line.to_owned()]));
 }
 
 #[test]

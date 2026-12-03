@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+use astarot_error_codes::DiagnosticCause;
 use serde_json::Value;
 
 use crate::bundle::{checked_bundle, Build};
@@ -36,16 +37,29 @@ impl Builds {
     /// The first bundle of each build among `folders` that matches `pins`. A folder that is
     /// missing or fails its check is passed over.
     pub fn find(folders: &[PathBuf], pins: &[(String, String)]) -> Builds {
+        Builds::check(folders, pins).0
+    }
+
+    /// [`Builds::find`], and why each folder it passed over failed its check, in the order of
+    /// `folders` ([`checked_bundle`]).
+    pub fn check(folders: &[PathBuf], pins: &[(String, String)]) -> (Builds, Vec<DiagnosticCause>) {
         let mut builds = Builds::default();
+        let mut refused = Vec::new();
         for folder in folders {
-            let Ok((binary, build)) = checked_bundle(folder, pins) else { continue };
+            let (binary, build) = match checked_bundle(folder, pins) {
+                Ok(checked) => checked,
+                Err(cause) => {
+                    refused.push(cause);
+                    continue;
+                }
+            };
             let slot = match build {
                 Build::Vulkan => &mut builds.vulkan,
                 Build::Cpu => &mut builds.cpu,
             };
             slot.get_or_insert(binary);
         }
-        builds
+        (builds, refused)
     }
 
     pub fn is_empty(&self) -> bool {
