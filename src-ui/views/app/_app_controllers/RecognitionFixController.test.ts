@@ -540,3 +540,31 @@ test("the download again waits out a slow answer and the start's own, and turns 
     assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"]]);
     assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
 });
+
+// An apply without an answer in time keeps the wait: the poll then shows whether it went through.
+// The switch turns on only while the captions still use the bundled server.
+test("the download again waits out a slow apply, and turns nothing on once the captions use another server", async context => {
+    const s = await fixture(context);
+    const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
+        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
+    s.state.catalog = { models: [QWEN, REAZON] };
+    s.state.unreadable = ["reazonspeech-v2-q8"];
+    find(find(s.open(SEND, { reason: "speech_server_model_unreadable" }), node => !!node.props?.["data-recognition-fix-damaged"]),
+        node => node.type === "model-downloads")?.props.onStart("reazonspeech-v2-q8");
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.events.length = 0;
+    s.state.error = "request_unconfirmed";
+    s.render();
+    s.render();
+    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null, "no answer in time is not a refusal");
+    assert.equal(s.events.some(event => event[0] === "error"), false);
+    // The captions were moved to another server meanwhile: back, but nothing turns on.
+    s.state.realtime = { server: "external", mic: { language: "ja" }, speaker: { language: "auto" } };
+    s.state.error = null;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_back"]]);
+    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+});

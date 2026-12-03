@@ -109,16 +109,21 @@ export const RecognitionFixController = () => {
     const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled" || notStarted;
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
     // model it loaded until it is stopped (#1149 links the server to the switches).
-    const refused = !!waiting && !!ready && applied.current === ready && !arrived && downloadError ? downloadError : null;
+    // No answer in time is not a refusal either: the apply may have gone through, which its job's
+    // phase says once the state is read again.
+    const refused = !!waiting && !!ready && applied.current === ready && !arrived && downloadError && downloadError !== "request_unconfirmed"
+        ? downloadError : null;
     useEffect(() => {
         if (!waiting) return;
         if (arrived) {
             const fix = waiting.fix;
             setWaiting(null);
             showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
-            // A model downloaded again turns the switch on only while its server still loads that
-            // file: the input may have been given another model meanwhile.
-            if (!waiting.again || !waiting.field || stillLoads(fix.source, waiting.field, waiting.expected, asr)) turnOn(fix);
+            // A model downloaded again turns the switch on only while the captions still use the
+            // bundled server and it still loads that file: the input may have been given another
+            // model, or another server, meanwhile.
+            const used = realtime?.server === "bundled" && !!waiting.field && stillLoads(fix.source, waiting.field, waiting.expected, asr);
+            if (!waiting.again || used) turnOn(fix);
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own card says why
         } else if (refused) {
