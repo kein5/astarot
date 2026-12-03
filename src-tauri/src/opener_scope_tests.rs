@@ -138,7 +138,7 @@ fn the_links_the_app_shows_can_be_opened() {
         "https://meimeihimari.wixsite.com/himari/terms-of-use",
         "https://www.canon-voice.com/terms/",
         "https://frontier.creatia.cc/fanclubs/413/posts/4507",
-        "https://www.whitecul.com/guideline",
+        "https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline",
         "https://docs.google.com/presentation/d/1AcD8zXkfzKFf2ertHwWRwJuQXjNnijMxhz7AJzEkaI4",
         "https://voicevox35miko.studio.site/rule",
         "https://www.krnr.top/rules",
@@ -187,6 +187,7 @@ fn other_urls_and_other_schemes_are_refused() {
         "https://www.canon-voice.com/other",
         "https://commons.nicovideo.jp/material/nc000001",
         "https://docs.google.com/presentation/d/someone-else",
+        "https://web.archive.org/web/20250116120251/https://example.com/",
         "https://huggingface.co@example.com/",
         "https://twitter.com/someone_else",
         // The original VRCT's developers' pages, which About no longer links to (#1097, #1224).

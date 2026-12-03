@@ -5,7 +5,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
-import { USE_RESTRICTIONS } from "../../../../../../logics/voice/modelRestrictions";
+import { archivedOn, USE_RESTRICTIONS } from "../../../../../../logics/voice/modelRestrictions";
 import { useVcRuntimes } from "../../../../../../logics/voice/useVcRuntimes";
 import type { EngineVoices, VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import type { VcRuntimeCatalog } from "../../../../../../logics/voice/useVcRuntimes";
@@ -166,7 +166,8 @@ export const InAppVoicevoxVoice = ({ draft, setDraft }: InAppVoicevoxVoiceProps)
         {chosen?.credit && <div role="group" aria-label={t("voice_ui.voicevox.credit", { credit: chosen.credit })}>
             <p><strong>{t("voice_ui.voicevox.credit", { credit: chosen.credit })}</strong>
                 {chosen.terms && <>{" · "}<a href={chosen.terms} target="_blank" rel="noreferrer" onClick={event => open(event, chosen.terms ?? "")}>
-                    {t("voice_ui.voicevox.terms", { name: chosen.speaker })}</a></>}</p>
+                    {archivedOn(chosen.terms) ? t("voice_ui.voicevox.terms_archived", { name: chosen.speaker, date: archivedOn(chosen.terms) ?? "" })
+                        : t("voice_ui.voicevox.terms", { name: chosen.speaker })}</a></>}</p>
             {condition && <p role="note">{t(`voice_ui.voicevox.conditions.${condition}`)}</p>}
             {limits.map(kind => <p key={kind} role="note">{t(`model_downloads.restriction.${kind}.note`, { names: chosen.speaker })}</p>)}
             {forbidsConversion && <p role={draft.conversion === "on" ? "status" : undefined}>

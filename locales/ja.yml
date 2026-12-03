@@ -2369,6 +2369,7 @@ voice_ui:
         cpu_only: "Linuxでは、アプリ内のVOICEVOXはCPUで読み上げます。"
         credit: "クレジット: {{credit}}"
         terms: "{{name}}の利用規約"
+        terms_archived: "{{name}}の利用規約（{{date}}の写し）"
         credit_hint: "VOICEVOXと人物ごとの利用規約は、声のクレジットを求めています。VRChatで声を聞いてもらうときは、VRChatのプロフィールなど、相手が見られる場所にクレジット（例: {{credit}}）を書いてください。"
         reading_terms: "声を何に使ってよいかは人物ごとの利用規約が決めていて、政治や宗教での利用や誹謗中傷を禁じているものもあります。使う前に読んでください。"
         no_conversion: "この人物の利用規約は、その音声をボイスチェンジャーでほかの声に変えることを認めていません。そのため、この声の読み上げは声の変換（RVC）に通しません。"
@@ -2839,6 +2840,8 @@ model_catalog:
     voicevox_characters: "声: {{names}}"
     voicevox_limited: "利用規約に使い方の条件がある声: {{names}}"
     voicevox_terms: "{{names}}の利用規約"
+    # サイトが今は出していない規約のページ。Internet Archiveの写しにリンクする。
+    voicevox_terms_archived: "{{names}}の利用規約（{{date}}の写し）"
 
 # 読み上げのモデルの試聴（#415）。決まった短い文を、モニター出力先だけで再生する。
 voice_audition:

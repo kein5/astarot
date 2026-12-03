@@ -120,7 +120,9 @@ const URE_CHAN_TERMS: &str = "https://u-stella.co.jp/voicevox-ure-chan-tucumo-te
 const HIMARI_TERMS: &str = "https://meimeihimari.wixsite.com/himari/terms-of-use";
 const RITSU_TERMS: &str = "https://www.canon-voice.com/terms/";
 const KENZAKI_TERMS: &str = "https://frontier.creatia.cc/fanclubs/413/posts/4507";
-const WHITECUL_TERMS: &str = "https://www.whitecul.com/guideline";
+// WhiteCUL's site no longer serves the page TERMS.txt names (https://www.whitecul.com/guideline):
+// the link is its copy of 2025-01-16 on the Internet Archive, which the UI says is a copy.
+const WHITECUL_TERMS: &str = "https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline";
 const CHIBI_JII_TERMS: &str = "https://docs.google.com/presentation/d/1AcD8zXkfzKFf2ertHwWRwJuQXjNnijMxhz7AJzEkaI4";
 const MIKO_TERMS: &str = "https://voicevox35miko.studio.site/rule";
 const NURSE_ROBO_TERMS: &str = "https://www.krnr.top/rules";

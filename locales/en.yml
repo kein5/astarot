@@ -2371,6 +2371,7 @@ voice_ui:
         cpu_only: "On Linux, in-app VOICEVOX reads on the CPU."
         credit: "Credit: {{credit}}"
         terms: "{{name}}'s terms"
+        terms_archived: "{{name}}'s terms (copy of {{date}})"
         credit_hint: "VOICEVOX and each character's terms ask you to credit the voice. When people hear it in VRChat, put the credit (for example {{credit}}) in your VRChat profile or another place they can see."
         reading_terms: "Each character's terms set what the voice may be used for, and some forbid political or religious use or defamation. Read them before you use the voice."
         no_conversion: "This character's terms do not allow its audio to be turned into another voice by a voice changer, so its speech does not go through the voice changer (RVC)."
@@ -2847,6 +2848,8 @@ model_catalog:
     voicevox_characters: "Voices: {{names}}"
     voicevox_limited: "Voices whose terms limit their use: {{names}}"
     voicevox_terms: "{{names}}: terms"
+    # A terms page its site no longer serves, linked as a copy on the Internet Archive.
+    voicevox_terms_archived: "{{names}}: terms (copy of {{date}})"
 
 # The voice audition of the TTS catalog (#415): a short fixed sentence, played on the monitor output only.
 voice_audition:

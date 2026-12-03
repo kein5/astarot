@@ -2,7 +2,7 @@
   "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",
   "answers": {
     "/get/data/model_download_catalog": {
-      "catalog_version": "2026-12-03.3",
+      "catalog_version": "2026-12-03.4",
       "models": [
         {
           "id": "irodori-v41-f16",
@@ -5016,7 +5016,7 @@
           "license": "VOICEVOX 音声モデル 利用規約",
           "licenses": [
             "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
-            "https://www.whitecul.com/guideline"
+            "https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline"
           ],
           "notice": "voicevox",
           "artifacts": [
@@ -5051,7 +5051,7 @@
               "speaker_uuid": "67d5d8da-acd7-4207-bb10-b5542d3a663b",
               "name": "WhiteCUL",
               "credit": "VOICEVOX:WhiteCUL",
-              "terms": "https://www.whitecul.com/guideline",
+              "terms": "https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline",
               "restrictions": [],
               "styles": [
                 {

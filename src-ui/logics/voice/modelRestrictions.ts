@@ -80,6 +80,14 @@ export function startRequest(model: RestrictedModel, acknowledged: readonly stri
     return { ...request, acknowledged: restrictions.filter(kind => acknowledged.includes(kind)) as Restriction[] };
 }
 
+// The date of a link to a copy on the Internet Archive (web.archive.org, `/web/<YYYYMMDDhhmmss>/…`),
+// as YYYY-MM-DD; null for any other link. A terms page its site no longer serves is linked that way,
+// and the UI says it is a copy of that date.
+export function archivedOn(url: string | null | undefined): string | null {
+    const match = /^https:\/\/web\.archive\.org\/web\/(\d{4})(\d{2})(\d{2})\d{6}\//.exec(url ?? "");
+    return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+}
+
 // The characters of a VOICEVOX voice pack's row whose terms limit how the voice may be used
 // (USE_RESTRICTIONS), in the pack's order: its card names them.
 export function limitedCharacters(model: { voices?: unknown } | null | undefined): string[] {
