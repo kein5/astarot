@@ -96,7 +96,7 @@ test("audio that did not play says which phrase and why", async context => {
     const s = await setup(context);
     s.state.phrases = { saved_phrase_2: { text: "", audio: { ...AUDIO, file: "saved_phrase_2-0123456789abcdef.wav" } } };
     await s.render();
-    for (const code of ["saved_phrase_audio_speech_off", "something_new"]) {
+    for (const code of ["saved_phrase_audio_speech_off", "saved_phrase_audio_stopped", "something_new"]) {
         s.state.reply = { ok: false, reason: "refused", endpoint: "/run/play_saved_phrases_audio", status: 409, result: { error_code: code } };
         assert.equal(s.send("saved_phrase_2"), true);
         await flush();

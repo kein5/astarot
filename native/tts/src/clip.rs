@@ -81,9 +81,15 @@ impl Clip {
         Ok(clip)
     }
 
-    /// Reads a WAV file at `path`. The size is checked before anything is read.
+    /// Reads a WAV file at `path`: a regular file (a link to one too), never a device, a pipe or a
+    /// folder, which could make the read wait or never end. The size is checked before anything is
+    /// read.
     pub fn open(path: &Path) -> Result<Self, ClipError> {
-        let size = std::fs::metadata(path).map_err(|_| ClipError::Unreadable)?.len();
+        let metadata = std::fs::metadata(path).map_err(|_| ClipError::Unreadable)?;
+        if !metadata.is_file() {
+            return Err(ClipError::Unreadable);
+        }
+        let size = metadata.len();
         if size > MAX_FILE_BYTES {
             return Err(ClipError::TooLarge);
         }
@@ -290,6 +296,9 @@ mod tests {
         assert_eq!(clip.save(&dir.path().join("missing").join("clip.wav")), Err(ClipError::WriteFailed));
         assert!(std::fs::read_dir(dir.path()).unwrap().count() == 1, "nothing is left of a failed save");
         assert_eq!(Clip::open(&dir.path().join("none.wav")), Err(ClipError::Unreadable));
+        assert_eq!(Clip::open(dir.path()), Err(ClipError::Unreadable), "a folder is not read");
+        #[cfg(unix)]
+        assert_eq!(Clip::open(Path::new("/dev/zero")), Err(ClipError::Unreadable), "a device is not read");
         let large = dir.path().join("large.wav");
         File::create(&large).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
         assert_eq!(Clip::open(&large), Err(ClipError::TooLarge));

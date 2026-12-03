@@ -231,6 +231,12 @@ fn a_saved_phrases_audio_plays_in_place_of_reading_it_aloud_and_its_words_go_on_
     let played = run.ui.ok("/run/play_saved_phrases_audio", Some(json!({ "slot": "saved_phrase_2" })));
     assert_eq!(played, json!({ "slot": "saved_phrase_2" }));
     eventually("the audio plays", || run.played().contains(&(16000, 1, 16000 * 2 * 300 / 1000)));
+    // A Stop speech after the request was admitted (while it waited, or while its file was read)
+    // refuses it, as it refuses typed text: the request carries the generation it was admitted at.
+    let admitted = json!({ "slot": "saved_phrase_2", "_voice_generation": run.status()["tts_generation"] });
+    run.ui.ok("/run/stop_voice", None);
+    let late = run.ui.backend.dispatcher().call(Some("/run/play_saved_phrases_audio"), &admitted);
+    assert_eq!((late.status, late.result["error_code"].clone()), (409, json!("saved_phrase_audio_stopped")));
     let missing = run.ui.request("/run/play_saved_phrases_audio", Some(json!({ "slot": "saved_phrase_3" })));
     assert_eq!((missing["status"].clone(), error_code(&missing)), (json!(409), "saved_phrase_audio_missing"));
 

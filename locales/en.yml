@@ -1460,6 +1460,7 @@ config_page:
                 saved_phrase_audio_write_failed: "ASTAROT could not keep a copy of the sound. Check that the drive with ASTAROT's settings has free space."
                 saved_phrase_audio_missing: "It has no audio. Choose a WAV file under Settings → \"Saved phrases\"."
                 saved_phrase_audio_muted: "Your voice is muted. Unmute it, then send the phrase again."
+                saved_phrase_audio_stopped: "Speech was stopped before it played."
                 saved_phrase_audio_speech_off: "Text to speech (TTS) is off, or it does not read what you send. Turn on Text to speech (TTS) on the main screen, and set Chat voice under Settings → Text to speech (TTS) to something other than Off."
                 failed: "Something went wrong. Try again."
 

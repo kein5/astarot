@@ -1458,6 +1458,7 @@ config_page:
                 saved_phrase_audio_write_failed: "音の写しを保存できませんでした。ASTAROTの設定があるドライブに空きがあるか確かめてください。"
                 saved_phrase_audio_missing: "音声がありません。「設定」→「定型文」でWAVファイルを選んでください。"
                 saved_phrase_audio_muted: "声をミュートしています。ミュートを解除してから、もう一度送ってください。"
+                saved_phrase_audio_stopped: "流す前に読み上げを止めました。"
                 saved_phrase_audio_speech_off: "テキスト読み上げ（TTS）がオフか、送った文を読み上げない設定です。メイン画面で「テキスト読み上げ（TTS）」をオンにし、設定の「テキスト読み上げ（TTS）」で「読み上げ」をオフ以外にしてください。"
                 failed: "うまくいきませんでした。もう一度試してください。"
 

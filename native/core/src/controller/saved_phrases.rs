@@ -174,11 +174,16 @@ impl Core {
     }
 
     fn play_saved_phrase_audio(&self, data: &Value) -> Reply {
-        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID) };
+        // The speech's generation at the request's admission (`Core::stamp_voice`): a Stop speech
+        // while it waited, or while the file is read, refuses it, as it refuses typed text.
+        let mut request = data.clone();
+        let stamped = request.as_object_mut().and_then(|object| object.remove("_voice_generation")).and_then(|value| value.as_u64());
+        let Some(slot) = slot_of(&request, &["slot"]) else { return refused(400, REQUEST_INVALID) };
         if !self.saved_phrases_on() {
             return refused(409, FEATURE_OFF);
         }
         let Some(voice) = self.voice() else { return refused(409, "saved_phrase_audio_speech_off") };
+        let generation = stamped.or_else(|| self.voice_generation()).unwrap_or_default();
         let clip = match self.saved_phrase_clip(slot) {
             Some(Ok(clip)) => clip,
             Some(Err(error)) => return refused(409, error.code()),
@@ -186,7 +191,7 @@ impl Core {
         };
         // The user speaks: proxy conversation yields, as it does to typed text (#1563).
         self.proxy_user_typed();
-        match voice.play_saved_phrase(clip) {
+        match voice.play_saved_phrase(clip, generation) {
             Ok(()) => ok(json!({ "slot": slot })),
             Err(code) => refused(409, code),
         }

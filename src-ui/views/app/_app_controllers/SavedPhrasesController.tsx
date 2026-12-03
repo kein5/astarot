@@ -35,7 +35,8 @@ export const SavedPhrasesController = () => {
         // read) is said, as nothing else shows that the press did nothing.
         const play = async (id: SavedPhraseId) => {
             const refusal = refusalOf(await requestCommand("/run/play_saved_phrases_audio", { slot: id }, SAYS_REFUSAL));
-            if (!refusal) return;
+            // Stop speech came first: the user stopped it, and nothing more is said.
+            if (!refusal || refusal.code === "saved_phrase_audio_stopped") return;
             const now = latest.current;
             const reason = now.t(`config_page.saved_phrases.audio.errors.${savedPhraseAudioError(refusal.code)}`, { max: SAVED_PHRASE_AUDIO_MAX_SECONDS });
             now.showNotification_Warning(now.t("config_page.saved_phrases.audio.play_notice", { number: savedPhraseNumber(id), reason }),

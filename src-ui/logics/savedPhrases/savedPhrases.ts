@@ -72,7 +72,7 @@ export const savedPhraseAudio = (phrases: unknown, id: SavedPhraseId): SavedPhra
 export const SAVED_PHRASE_AUDIO_ERRORS = Object.freeze([
     "saved_phrases_off", "saved_phrase_audio_request_invalid", "saved_phrase_audio_unreadable", "saved_phrase_audio_unsupported",
     "saved_phrase_audio_empty", "saved_phrase_audio_too_long", "saved_phrase_audio_too_large", "saved_phrase_audio_write_failed",
-    "saved_phrase_audio_missing", "saved_phrase_audio_muted", "saved_phrase_audio_speech_off",
+    "saved_phrase_audio_missing", "saved_phrase_audio_muted", "saved_phrase_audio_speech_off", "saved_phrase_audio_stopped",
 ] as const);
 export type SavedPhraseAudioError = (typeof SAVED_PHRASE_AUDIO_ERRORS)[number] | "failed";
 export const savedPhraseAudioError = (code: unknown): SavedPhraseAudioError =>

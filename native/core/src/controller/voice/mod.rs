@@ -1598,15 +1598,19 @@ impl Voice {
 
     /// Plays a saved phrase's audio alone (#1746), as typed chat would be read aloud: refused
     /// while the voice is muted (`saved_phrase_audio_muted`) and while speech is off or does not
-    /// read chat (`saved_phrase_audio_speech_off`).
-    pub(crate) fn play_saved_phrase(&self, clip: astarot_tts::Clip) -> Result<(), &'static str> {
+    /// read chat (`saved_phrase_audio_speech_off`), and not queued when speech was stopped since
+    /// `generation`, the request's admission (`saved_phrase_audio_stopped`).
+    pub(crate) fn play_saved_phrase(&self, clip: astarot_tts::Clip, generation: u64) -> Result<(), &'static str> {
         let status = self.bus.status();
+        if status.tts_generation != generation {
+            return Err("saved_phrase_audio_stopped");
+        }
         if status.muted || self.route.status().requested_muted {
             return Err("saved_phrase_audio_muted");
         }
         let id = format!("saved-phrase-{}", super::saved_phrases::random_hex());
         let event = astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, "");
-        if status.closed || !status.tts_enabled || status.mode == "off" || !self.bus.publish_clip(event, Arc::new(clip), None) {
+        if status.closed || !status.tts_enabled || status.mode == "off" || !self.bus.publish_clip(event, Arc::new(clip), Some(generation)) {
             return Err("saved_phrase_audio_speech_off");
         }
         Ok(())
@@ -1749,7 +1753,8 @@ impl Core {
         let Some(voice) = self.voice() else { return };
         let Some(object) = data.as_object_mut() else { return };
         match endpoint {
-            "/run/send_message_box" => {
+            // A saved phrase's audio played alone too (#1746): a stop meanwhile refuses it.
+            "/run/send_message_box" | "/run/play_saved_phrases_audio" => {
                 object.insert("_voice_generation".into(), json!(voice.bus.generation()));
             }
             "/run/start_direct_voice" => {
