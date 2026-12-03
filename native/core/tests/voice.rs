@@ -1476,6 +1476,7 @@ fn a_conversion_is_heard_on_the_monitor_only_while_it_is_on_and_not_muted() {
     // resume brings it back. The monitor never gets the microphone itself.
     let run = converting_run();
     run.settings(json!({ "monitor": "on", "monitor_device": MONITOR }));
+    route_settled(&run);
     run.ui.ok("/run/resume_voice", None);
     let mic = source("Mic (Realtek)").id.to_json();
     let (_files, options) = rvc_files("convert");
@@ -1501,6 +1502,7 @@ fn a_conversion_is_heard_on_the_monitor_only_while_it_is_on_and_not_muted() {
     assert_eq!(monitor_bytes(), heard, "the monitor went on while muted");
 
     // Resumed: the monitor hears it again.
+    route_settled(&run);
     run.ui.ok("/run/resume_voice", None);
     eventually("the monitor hears it again", || monitor_bytes() > heard);
     run.ui.ok("/run/stop_direct_voice", None);
