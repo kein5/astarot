@@ -115,17 +115,18 @@ def uv_lock_is_behind(root, version):
     """Whether uv.lock lacks pyproject.toml's project at version.
 
     Read from uv.lock itself, not from whether this run wrote pyproject.toml: after a `uv lock`
-    that failed, the next run finds pyproject.toml already updated and must still relock.
+    that failed, the next run finds pyproject.toml already updated and must still relock. A
+    uv.lock that is missing or cannot be parsed is behind too: `uv lock` writes it again.
     """
     with open(os.path.join(root, "pyproject.toml"), "rb") as f:
         name = tomllib.load(f)["project"]["name"]
     try:
         with open(os.path.join(root, "uv.lock"), "rb") as f:
             packages = tomllib.load(f).get("package", [])
-    except FileNotFoundError:
+    except (FileNotFoundError, tomllib.TOMLDecodeError):
         return True
     wanted = python_version(version)
-    return not any(package["name"] == name and package.get("version") == wanted for package in packages)
+    return not any(package.get("name") == name and package.get("version") == wanted for package in packages)
 
 
 def update_versions(root=ROOT):

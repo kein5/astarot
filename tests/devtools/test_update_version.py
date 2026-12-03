@@ -134,6 +134,11 @@ class UpdateVersionTest(unittest.TestCase):
         # The spec catalog lists the version, so it is regenerated on every run.
         self.assertEqual(len(commands), 1)
 
+    def test_uv_lock_runs_when_uv_lock_cannot_be_parsed(self):
+        # The tool does not stop on a damaged uv.lock: `uv lock` is the one that writes it again.
+        (self.root / "pyproject.toml").write_text(PYPROJECT.replace("0.6.0", "0.7.0"), encoding="utf-8")
+        self.assertIn(["uv", "lock"], self.run_update_versions("0.7.0", '0.7.0"\n[[package'))
+
     def test_a_beta_is_compared_as_uv_lock_spells_it(self):
         # uv.lock records 0.8.0-beta.1 as 0.8.0b1: a beta that is locked does not relock on every run.
         self.assertEqual(update_version.python_version("0.8.0-beta.1"), "0.8.0b1")
