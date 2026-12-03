@@ -250,6 +250,26 @@ fn a_log_that_cannot_write_holds_the_end_up_for_its_limit_at_most() {
 }
 
 #[test]
+fn a_stop_that_waits_gives_the_log_the_rest_of_its_limit() {
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("A line the disk takes late");
+    let stopper = ui.backend.clone();
+    let (told, stopped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = told.send(stopper.kill_and_wait(common::TIMEOUT));
+    });
+    // Longer than the end of the run waits for the log.
+    std::thread::sleep(astarot_core::log::FLUSH_LIMIT + Duration::from_millis(500));
+    drop(held);
+    assert_eq!(stopped.recv_timeout(common::TIMEOUT), Ok(true), "the old run's lines were written within the limit");
+    assert!(std::fs::read_to_string(errors).unwrap_or_default().contains("A line the disk takes late"));
+}
+
+#[test]
 fn a_run_started_again_waits_for_the_old_stop_and_keeps_its_log() {
     // #427: the retry started the new run while the old one was still stopping (two settings
     // savers on one config.json), and emptied process.log, losing the failed run's record.
