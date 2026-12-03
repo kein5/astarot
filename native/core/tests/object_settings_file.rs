@@ -1047,12 +1047,19 @@ fn translation_settings_only_a_newer_version_reads_stay_as_they_were_and_an_olde
     newer[mark] = json!("99.0.0");
     run(dir.path(), Some(&newer.to_string()), |ui| {
         assert_eq!(ui.ok("/get/data/selected_translation_compute_device", None)["device"], "cpu", "this version uses its default");
+        assert_eq!(ui.ok("/get/data/selected_translation_engines", None), json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2" }));
+        // The core checks the tab's engine at the start and again here; the engine stays the
+        // same, so the engines are not written (#1821).
+        assert_eq!(ui.ok("/set/data/selected_tab_no", Some(json!("2"))), "2");
     });
-    // The start checks the tab's engine and writes the engines back
-    // (`update_translation_engine_and_list`), so a newer version's engines become this version's.
-    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"), ENGINES_DEFAULT);
-    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), r#"    "SELECTED_YOUR_LANGUAGES": "Japanese","#);
-    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), r#"    "SELECTED_TARGET_LANGUAGES": [],"#);
+    let engines_newer = r#"    "SELECTED_TRANSLATION_ENGINES": [
+        "DeepL_API"
+    ],"#;
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"), engines_newer);
+    let own_newer = r#"    "SELECTED_YOUR_LANGUAGES": "Japanese","#;
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), own_newer);
+    let targets_newer = r#"    "SELECTED_TARGET_LANGUAGES": [],"#;
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), targets_newer);
     assert_eq!(
         entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"),
         r#"    "SELECTED_TRANSLATION_COMPUTE_DEVICE": {
@@ -1061,6 +1068,16 @@ fn translation_settings_only_a_newer_version_reads_stay_as_they_were_and_an_olde
         "device_name": "NPU"
     },"#
     );
+
+    // The engines chosen in this version replace the newer version's; the languages nobody
+    // changed stay as the newer version saved them.
+    run(dir.path(), None, |ui| {
+        let engines = ui.ok("/get/data/selected_translation_engines", None);
+        assert_eq!(ui.ok("/set/data/selected_translation_engines", Some(engines.clone())), engines);
+    });
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"), ENGINES_DEFAULT);
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), own_newer);
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), targets_newer);
 
     // The same values saved by this version or an older one are refused, and the defaults are saved.
     run(dir.path(), Some(&values.to_string()), |_| {});

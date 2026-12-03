@@ -238,22 +238,27 @@ impl Core {
 
     /// `updateTranslationEngineAndEngineList`: the tab's engine, falling back when it cannot be
     /// used, and both told to the UI.
+    ///
+    /// The engines are written only when the tab's engine falls back. Python wrote them back
+    /// every time, which made the start drop the engines a newer version saved and this one
+    /// cannot read: such a value stays in the file until it is changed here (#560, #1821).
     pub fn update_translation_engine_and_list(&self) {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        let saved = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        let mut engines = saved.clone();
         let mut engine = engines.engine(&tab).to_owned();
         let mut selectable = self.selectable_translation_engines();
         if !selectable.contains(&engine) {
             engine = LOCAL_ENGINE.to_string();
         }
-        engines.set(&tab, &engine);
-        let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines.clone());
         let (your, target) = (config.read(keys::SELECTED_YOUR_LANGUAGES), config.read(keys::SELECTED_TARGET_LANGUAGES));
         if same_language(your.tab(&tab), target.tab(&tab)) {
             engine = LOCAL_ENGINE.to_string();
-            engines.set(&tab, &engine);
+        }
+        engines.set(&tab, &engine);
+        if engines != saved {
             let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
         }
         if self.fallback_unsupported_languages(&tab, &engine) {
