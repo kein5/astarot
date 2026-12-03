@@ -24,11 +24,13 @@
 //!
 //! A setting whose value is an object is read and written as its own Rust type where it has one
 //! (#1477): the speech servers' settings as `astarot_speech_server::settings::Settings`, the
-//! speech settings as `astarot_tts::settings::VoiceSettings`. Such a type reads the value with the
-//! setting's own normalization and writes the form its check keeps, so `config.json` holds the
-//! same bytes. The other objects stay JSON, shaped by their checks.
+//! speech settings as `astarot_tts::settings::VoiceSettings`, and the core's own objects of
+//! [`objects`](super::objects): the experimental features and the avatar link's parameters. Such a
+//! type reads the value with the setting's own normalization, or field by field where the check
+//! alone keeps the rules, and writes the form its check keeps, so `config.json` holds the same
+//! bytes. The other objects stay JSON, shaped by their checks.
 
-use super::{Config, Invalid};
+use super::{AvatarParameters, Config, ExperimentalFeatures, Invalid};
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -282,7 +284,7 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::{Setting, SpeechServerSettings, VoiceSettings};
+            use super::{AvatarParameters, ExperimentalFeatures, Setting, SpeechServerSettings, VoiceSettings};
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -379,9 +381,9 @@ groups! {
     /// The experimental features the user turned on, and the avatar link's own settings (#382).
     Saved ExperimentalConfig, fn experimental {
         /// `{feature id: on}` for every feature of `EXPERIMENTAL_FEATURE_IDS`.
-        features: Value = EXPERIMENTAL_FEATURES,
+        features: ExperimentalFeatures = EXPERIMENTAL_FEATURES,
         /// The avatar link's parts and the avatar's parameter names (#382).
-        avatar_parameters: Value = AVATAR_PARAMETERS,
+        avatar_parameters: AvatarParameters = AVATAR_PARAMETERS,
     }
 
     /// The microphone and the speaker: which devices, and how loud speech must be.
@@ -700,7 +702,7 @@ groups! {
 impl ExperimentalConfig {
     /// Whether the user turned the feature `id` on.
     pub fn is_on(&self, id: &str) -> bool {
-        self.features.get(id).and_then(Value::as_bool) == Some(true)
+        self.features.is_on(id)
     }
 }
 
@@ -828,4 +830,46 @@ mod tests {
         config.close();
     }
 
+    #[test]
+    fn the_experimental_features_and_the_avatar_link_read_field_by_field_and_write_what_their_checks_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment();
+        env.state_dir = dir.path().to_path_buf();
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+
+        // Only a true turns a feature on, as the readers of the JSON had it.
+        let features = ExperimentalFeatures::from_stored(&json!({ "saved_phrases": true, "talk_ai_proxy": "true", "avatar_parameters": 1 }));
+        assert!(features.is_on("saved_phrases") && !features.is_on("talk_ai_proxy") && !features.is_on("avatar_parameters"));
+        assert!(!features.is_on("tray_companion"), "an id that is not listed");
+        assert_eq!(ExperimentalFeatures::from_stored(&json!([])), ExperimentalFeatures::default());
+        // The form the check keeps: every listed id, a bool each.
+        assert!(ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true, "avatar_parameters": false })));
+        assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": true })), "an id left out");
+        assert!(!ExperimentalFeatures::holds(&json!({ "saved_phrases": false, "talk_ai_proxy": 1, "avatar_parameters": false })));
+        let on = ExperimentalFeatures::from_stored(&json!({ "talk_ai_proxy": true }));
+        assert_eq!(config.write(keys::EXPERIMENTAL_FEATURES, on.clone()), Ok(on.clone()));
+        assert_eq!(config.read_json(keys::EXPERIMENTAL_FEATURES), json!({ "saved_phrases": false, "talk_ai_proxy": true, "avatar_parameters": false }));
+        assert!(config.experimental().is_on("talk_ai_proxy"));
+
+        // A switch is on unless it says false; a name is the default unless one is given.
+        let parameters = AvatarParameters::from_stored(&json!({ "state": false, "proxy": "off", "names": { "rvc": "", "speaking": "Talking", "toggle_tts": 3 } }));
+        assert_eq!((parameters.state, parameters.controls, parameters.proxy), (false, true, true));
+        assert_eq!((parameters.name("speaking"), parameters.name("rvc"), parameters.name("toggle_tts")), (Some("Talking"), None, Some("ASTAROT/Toggle/TTS")));
+        assert_eq!(AvatarParameters::from_stored(&json!("on")), AvatarParameters::default());
+        let stored = config.read_json(keys::AVATAR_PARAMETERS);
+        assert!(AvatarParameters::holds(&stored));
+        let mut without_badge = stored.clone();
+        without_badge.as_object_mut().unwrap().remove("proxy");
+        assert!(!AvatarParameters::holds(&without_badge), "a switch left out is a part of the value");
+        let mut extra = stored.clone();
+        extra["names"]["glow"] = json!("Glow");
+        assert!(!AvatarParameters::holds(&extra));
+        // The check keeps the type's form as it is, in the order of the parts.
+        assert_eq!(config.write(keys::AVATAR_PARAMETERS, parameters.clone()), Ok(parameters.clone()));
+        let written = config.read_json(keys::AVATAR_PARAMETERS);
+        assert_eq!(written.to_string(), parameters.to_stored().to_string());
+        assert_eq!(written["names"]["speaking"], "Talking");
+        assert_eq!(config.experimental().avatar_parameters, parameters);
+        config.close();
+    }
 }

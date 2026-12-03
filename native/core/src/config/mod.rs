@@ -12,6 +12,7 @@
 //! [`src-python/config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
 pub mod bootstrap;
+mod objects;
 mod persistence;
 pub mod schema;
 pub mod secrets;
@@ -21,6 +22,7 @@ pub use persistence::{
     Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, RETIRED_KEYS, SaveFailed, SaveRecovered, SecretFailed, SecretStored,
     to_python_json, version_newer,
 };
+pub use objects::{AvatarParameters, ExperimentalFeatures};
 pub(crate) use persistence::{random_suffix, remove_leftover_temporaries, write_config};
 pub use typed::{
     AdapterConfig, AppConfig, AppearanceConfig, AudioConfig, ExperimentalConfig, FixedValues, GROUPS, HotkeyConfig, Kind, LiveSwitches,
