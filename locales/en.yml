@@ -2377,6 +2377,10 @@ voice_ui:
         no_conversion_active: "\"Speak through voice conversion\" is on, but this voice plays as itself: its terms forbid audio that VOICEVOX did not generate directly."
         conditions:
             amehare_hau: "雨晴はう's own terms forbid R18 use and audio that VOICEVOX did not generate directly, including voice changer models made from its voice. Reading text aloud is allowed."
+            # Clauses that only the characters' own terms have, not TERMS.txt (decision ★4 (b) of
+            # PR #1778, 2026-12-03).
+            goki: "後鬼's own terms forbid using the voice to voice another character (for commercial use, ask the project first), and making voice models or voice changers from its audio. Reading text aloud with a text reader is allowed."
+            mochiko: "もち子さん's own terms forbid using the voice as the voice of another character without the credit, and using voice changer models made from its audio or training AI on it."
 
 quick_chat:
     label: "Open quick chat"

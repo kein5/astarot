@@ -176,7 +176,8 @@ test("a pack with restricted characters names them, and its review asks for each
 });
 
 // Issue #1747: under a chosen voice whose terms limit its use, the limits, with its exact credit
-// and its terms; its voice may go through the voice changer, as its terms do not forbid it.
+// and its terms, and the clauses only its own terms have; its voice may go through the voice
+// changer, as its terms do not forbid it.
 test("the chosen voice of a restricted character says what its terms limit", async ({ app }) => {
     const page = app.page;
     placePack(app);
@@ -190,10 +191,12 @@ test("the chosen voice of a restricted character says what its terms limit", asy
     await expect.poll(() => (app.settings().VOICE_SETTINGS as Record<string, unknown> | undefined)?.engine_voice_id).toBe("20");
     const credit = page.getByRole("group", { name: "Credit: VOICEVOX:もち子(cv 明日葉よもぎ)", exact: true });
     await expect(credit.getByRole("link", { name: "もち子さん's terms" })).toHaveAttribute("href", TERMS.mochiko);
+    // The clauses of her own terms (decision ★4 (b) of PR #1778), then the limits of TERMS.txt.
     const notes = credit.getByRole("note");
-    await expect(notes).toHaveCount(2);
-    await expect(notes.nth(0)).toContainText("when a company takes part in the use. They set conditions on other uses too, commercial use by individuals included.");
-    await expect(notes.nth(1)).toContainText("The terms of もち子さん leave audio works");
+    await expect(notes).toHaveCount(3);
+    await expect(notes.nth(0)).toContainText("もち子さん's own terms forbid using the voice as the voice of another character without the credit");
+    await expect(notes.nth(1)).toContainText("when a company takes part in the use. They set conditions on other uses too, commercial use by individuals included.");
+    await expect(notes.nth(2)).toContainText("The terms of もち子さん leave audio works");
     await expect(credit).not.toContainText("does not go through the voice changer");
 });
 

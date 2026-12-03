@@ -45,8 +45,14 @@ export const useInAppVoicevoxOffered = () => {
 export const NO_VOICE_CONVERSION = "no_voice_conversion";
 // Characters whose own terms add conditions the voice choice says (decision ★2 (a) of 2026-11-29):
 // Amehare Hau has no entry in VOICEVOX's TERMS.txt, and her own terms forbid R18 use and audio
-// VOICEVOX did not generate directly. Keyed by VOICEVOX's speaker_uuid.
-const CONDITIONS: Readonly<Record<string, string>> = { "3474ee95-c274-47f9-aa1a-8322163d96f1": "amehare_hau" };
+// VOICEVOX did not generate directly. 後鬼's terms forbid voicing another character with the voice,
+// and もち子さん's using it as another character's voice without the credit, clauses TERMS.txt does
+// not have (decision ★4 (b) of PR #1778, 2026-12-03). Keyed by VOICEVOX's speaker_uuid.
+export const CONDITIONS: Readonly<Record<string, string>> = {
+    "3474ee95-c274-47f9-aa1a-8322163d96f1": "amehare_hau",
+    "0f56c2f2-644c-49c9-8989-94e11f7129d0": "goki",
+    "9f3ee141-26ad-437e-97bd-d22298d02ad2": "mochiko",
+};
 
 // One voice of the downloaded voice packs, as /get/data/tts_engine_voices lists it for in-app VOICEVOX.
 export interface InAppVoice {
