@@ -90,8 +90,18 @@ So that first-time users can compare and choose on the 0.5.0 screen, each catalo
 | Download size | `total_bytes` (per file, `artifacts[].size`) | Existing. speech.cpp's catalog |
 | Hardware guide | `profile.memory_bytes` and `memory_measured_on`, `tier` (light, medium or heavy), `cpu`, `gpu` | Measured values in the model card. `tier` is computed from them |
 | Recommendation | `profile.recommended_for` | `start` in speech.cpp's catalog. For TTS, `recommended_for` in `PROFILES` |
+| More accurate models (#517) | `profile.stronger` (speech.cpp names, the most accurate first) | `stronger` in `native/ops/data/speechcpp_asr.json`, reviewed from the pinned model cards |
 
-- The recommendation uses what speech.cpp names, per language, as the "model to start with". The app does not decide it separately. As of 2026-11-16 it is reazonspeech-v2 for Japanese; parakeet-tdt-0.6b-v3 for 9 European languages, Ukrainian among them; and qwen3-asr-0.6b for other languages. It is attached only to the row of the file that the name downloads (the default type).
+- The recommendation starts from what speech.cpp names, per language, as the "model to start with". As of 2026-11-16 it is reazonspeech-v2 for Japanese; parakeet-tdt-0.6b-v3 for 9 European languages, Ukrainian among them; and qwen3-asr-0.6b for other languages. It is attached only to the row of the file that the name downloads (the default type).
+- From #517, the screens recommend the most accurate model the PC can use in place of speech.cpp's (`strongestRecognizer` in `src-ui/logics/setup/firstRunSetup.ts`). `stronger` lists, for a model speech.cpp recommends, the offered models that its pinned model cards measured more accurate on the same test set, and that take every language of that model. The screens take the first of them that uses no more memory than speech.cpp's model, or that the speech engine's GPU has room for: a separate GPU whose total memory holds the model, and Mic input's model beside Listening's own, with the 25% allowance and VRChat's 4 GiB of the warning below (`gpuHasRoom`). When the PC is not known yet, has no separate GPU, or runs the engine on the CPU, only a model that uses no more memory is taken. The first-run setup, the catalog's "Recommended" mark and the models of each input all use this choice, and the mark says why.
+- The list as of 2026-12-03, from the speech-bench figures in the model cards at the pinned revisions. "CER" is the character error rate, and the figure in parentheses accepts other spellings of the same words.
+
+  | speech.cpp's model | In its place | Common Voice 8.0 Japanese test set (4,483 utterances, Q8_0, Apple M5) | Memory (Q8_0) |
+  |---|---|---|---|
+  | reazonspeech-v2 | parakeet-tdt_ctc-0.6b-ja | 12.05% (7.15%) → 7.93% (3.00%). On 650 FLEURS Japanese utterances, 7.95% (5.70%) → 5.00% (2.82%) | 0.79 GB → 0.77 GB |
+  | qwen3-asr-0.6b | qwen3-asr-1.7b | 11.89% (7.05%) → 9.49% (4.67%) | 1.00 GB → 2.34 GB |
+
+  Left out: haas-ja-v1.0 has no figure on the same Common Voice set (on FLEURS it gives 4.39% (2.86%), close to parakeet-tdt_ctc-0.6b-ja). nemotron-3.5-transcribe was measured on another device (an H100) and gives 9.16% (5.33%) on the same set, no better than qwen3-asr-1.7b in the figure that accepts other spellings, while it needs about 20 GB. No shared measurement covers the other languages, so parakeet-tdt-0.6b-v3 has no entry. The figures are of the model cards' test sets, not of VRChat speech; an entry is added or changed in a review, with the figures it rests on.
 - `memory_bytes` is the peak memory per type from the model card at the pinned revision. The device it was measured on is written in `memory_measured_on` (an H100 for Nemotron 3.5 Transcribe, an Apple M5 for the others). It is neither a measurement on your PC nor a guarantee of the amount needed. `tier` is light up to 1.5 GiB, medium up to 4 GiB and heavy above that.
 - `cpu` records only what was checked by running on a CPU. `slow` is what ASTAROT measured, `practical` is for what speech.cpp builds to run on a CPU (VAD), and everything else is `unverified`. `gpu` was set to `recommended` for everything except VAD. All model card measurements were on GPUs, and in the measurement below the GPU was also much faster.
 - Measurement of 2026-11-16: Windows 11, Intel Core i7-1255U, NVIDIA RTX 3060 Ti (connected over Thunderbolt, Vulkan1), speech.cpp 0.11.0, Qwen3-ASR 0.6B Q8_0, language `ja`. Windows synthesized speech (one Japanese sentence of 10.2 seconds) was recognized with `speech asr`, and the time per utterance was derived from the difference in run time between 1 file and 6 files. Over 2 runs each, the CPU took 2.95 and 4.26 seconds and the GPU took 0.08 and 0.16 seconds. It runs on a CPU, but captions lag a few seconds behind the speech. This was measured on one synthesized sentence and is not an evaluation of accuracy.
@@ -447,8 +457,18 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 | ダウンロードサイズ | `total_bytes`（ファイルは`artifacts[].size`） | 既存。speech.cppのカタログ |
 | ハードウェアの目安 | `profile.memory_bytes`と`memory_measured_on`、`tier`（light／medium／heavy）、`cpu`、`gpu` | モデルカードの実測値。`tier`はそこから計算する |
 | おすすめ | `profile.recommended_for` | speech.cppのカタログの`start`。読み上げは`PROFILES`の`recommended_for` |
+| より正確なモデル（#517） | `profile.stronger`（speech.cppの名前。正確なものから） | `native/ops/data/speechcpp_asr.json`の`stronger`。固定した版のモデルカードから審査して書く |
 
-- おすすめは、speech.cppが言語ごとに「最初に使うモデル」として示すものを使う。アプリでは別に決めない。2026-11-16時点では、日本語がreazonspeech-v2、ウクライナ語などヨーロッパの9言語がparakeet-tdt-0.6b-v3、ほかの言語がqwen3-asr-0.6bである。名前が取得するファイル（既定の種類）の行にだけ付く。
+- おすすめは、speech.cppが言語ごとに「最初に使うモデル」として示すものから始める。2026-11-16時点では、日本語がreazonspeech-v2、ウクライナ語などヨーロッパの9言語がparakeet-tdt-0.6b-v3、ほかの言語がqwen3-asr-0.6bである。名前が取得するファイル（既定の種類）の行にだけ付く。
+- #517から、画面はspeech.cppのものの代わりに、お使いのPCで使えるいちばん正確なモデルを勧める（`src-ui/logics/setup/firstRunSetup.ts`の`strongestRecognizer`）。`stronger`は、speech.cppが勧めるモデルごとに、固定した版のモデルカードが同じ試験セットでそれより正確と測ったモデルを挙げる。どれも取得できるモデルで、元のモデルの言語をすべて扱う。画面は、そのうち最初の、使うメモリがspeech.cppのモデルより多くないもの、または音声認識のエンジンのGPUに収まるものを選ぶ。GPUに収まるとは、別のGPUがあり、その全体のメモリに、下の警告と同じ25%の余裕とVRChatの4 GiBを足しても収まることである。聞き取りだけのモデルは、マイク入力のモデルと並べて数える（`gpuHasRoom`）。PCがまだ分からないとき、別のGPUがないとき、エンジンをCPUで動かすときは、使うメモリが多くないモデルだけを選ぶ。初期設定、カタログの「推奨」の印、入力ごとのモデルは、どれもこの選び方を使い、印はその理由を示す。
+- 2026-12-03時点の一覧と、固定した版のモデルカードにあるspeech-benchの値は次のとおり。「CER」は文字の誤り率で、かっこの中は同じ語のほかの書き方を正しいとしたときの値である。
+
+  | speech.cppのモデル | 代わりに勧めるもの | Common Voice 8.0の日本語の試験セット（4,483発話、Q8_0、Apple M5） | メモリ（Q8_0） |
+  |---|---|---|---|
+  | reazonspeech-v2 | parakeet-tdt_ctc-0.6b-ja | 12.05%（7.15%）→ 7.93%（3.00%）。FLEURSの日本語650発話では 7.95%（5.70%）→ 5.00%（2.82%） | 0.79 GB → 0.77 GB |
+  | qwen3-asr-0.6b | qwen3-asr-1.7b | 11.89%（7.05%）→ 9.49%（4.67%） | 1.00 GB → 2.34 GB |
+
+  入れなかったもの: haas-ja-v1.0は同じCommon Voiceの値がない（FLEURSでは4.39%（2.86%）で、parakeet-tdt_ctc-0.6b-jaに近い）。nemotron-3.5-transcribeは別の機器（H100）で測り、同じセットで9.16%（5.33%）で、ほかの書き方を正しいとする値ではqwen3-asr-1.7bより良くない。そのうえ約20 GBのメモリが要る。ほかの言語には共通の測定がないので、parakeet-tdt-0.6b-v3には項目を置かない。値はモデルカードの試験セットのもので、VRChatでの話し声のものではない。項目の追加や変更は、根拠の値を添えて審査で行う。
 - `memory_bytes`は、固定revisionのモデルカードにある種類ごとのピークメモリーである。測った機器は`memory_measured_on`に書く（Nemotron 3.5 TranscribeはH100、ほかはApple M5）。お使いのPCでの実測値でも、必要量の保証でもない。`tier`は1.5 GiB以下をlight、4 GiB以下をmedium、それより大きいものをheavyとする。
 - `cpu`は、CPUで動かして確かめたものだけを書く。`slow`はASTAROTが測ったもの、`practical`はspeech.cppがCPUで動かす作りのもの（VAD）、ほかは`unverified`である。`gpu`はVAD以外を`recommended`にした。モデルカードの測定はどれもGPUで、下の測定でもGPUのほうがずっと速かった。
 - 2026-11-16の測定。Windows 11、Intel Core i7-1255U、NVIDIA RTX 3060 Ti（Thunderbolt接続、Vulkan1）、speech.cpp 0.11.0、Qwen3-ASR 0.6B Q8_0、言語は`ja`。Windowsの合成音声（10.2秒の日本語1文）を`speech asr`で認識させ、1ファイルと6ファイルの所要時間の差から1発話あたりを出した。各2回で、CPUは2.95秒と4.26秒、GPUは0.08秒と0.16秒だった。CPUでも動くが、字幕は発話の後に数秒遅れる。合成音声1文での測定で、精度の評価ではない。
