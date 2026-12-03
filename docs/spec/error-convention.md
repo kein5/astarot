@@ -65,14 +65,14 @@ Other crates write their few codes in a `match` on their error enum (`Failure::c
 
 - `origin`: where it happened, as `crate.part` (`voice_conversion.worker`, `transcription.realtime`).
 - `reason`: the lower layer's own code or a fixed word for what failed (`managed_setup_timeout`, `server_error`, `hash_mismatch`).
-- A `Detail`: the OS's error number, the kind of an I/O error that has no number, a child process's exit status, or the HTTP status a server answered with.
+- A `Detail`: the OS's error number, the kind of an I/O error that has no number, a child process's exit status or the signal that ended it (Unix), or the HTTP status a server answered with.
 
-Both names are `&'static str`, written in the code, never text made at run time. A name with anything but ASCII letters, digits and `_`, `.`, `-` or `:`, or longer than 64 bytes, is held as `unnamed`. `DiagnosticCause::io` keeps an I/O error's number or kind and drops its message, since the message may name a file. So nothing private reaches the log through a cause, whatever failed.
+Both names are `&'static str`, written in the code, never text made at run time. A name with anything but ASCII letters, digits and `_`, `.`, `-` or `:`, or longer than 64 bytes, is held as `unnamed`. `DiagnosticCause::io` keeps an I/O error's number or kind and drops its message, since the message may name a file. `DiagnosticCause::exit` keeps a child process's exit status, or on Unix the signal that ended it when it has none. So nothing private reaches the log through a cause, whatever failed.
 
 A cause goes to `error.log`. Who writes it depends on where the failure is seen:
 
 - Where the core sees the failure, it writes the cause with the code as one line, `CODE: origin: reason (detail)` (`Log::diagnostic` in `native/core/src/log.rs`). A crate below hands the cause up with its error for this, as translation's providers do (`provider_cause` in `native/core/src/controller/translation.rs`).
-- Where a crate below the core sees the failure on a thread of its own, it writes the same line through the process-wide sink for causes (`astarot_error_codes::report_cause`, `native/error-codes/src/sink.rs`). The sink is in `astarot-error-codes`, which has no dependencies, so any crate may write a cause this way (#1796). The core points the sink at its log when it starts (`Core::new` in `native/core/src/controller/mod.rs`). The audio route, the voice changer and realtime recognition write their causes this way; the audio route's `report::shown_as` writes through the same sink.
+- Where a crate below the core sees the failure on a thread of its own, it writes the same line through the process-wide sink for causes (`astarot_error_codes::report_cause`, `native/error-codes/src/sink.rs`). The sink is in `astarot-error-codes`, which has no dependencies, so any crate may write a cause this way (#1796). The core points the sink at its log when it starts (`Core::new` in `native/core/src/controller/mod.rs`). The audio route, the voice changer, realtime recognition, the speech.cpp servers and llama.cpp's server write their causes this way; the audio route's `report::shown_as` writes through the same sink. A server's cause says where its run failed (`speech_server.launch`, `speech_server.ready`, `llama_server.launch` and the other origins in `cause.rs` of `native/speech-server` and `native/llama-server`), with the I/O error's number, the exit status or the HTTP status. When speech.cpp printed a failure line before it ended, the reason is speech.cpp's own code for it, read against a table (`EngineCode`: `out_of_memory`, `model_file`, `io` and the others), never the line. The servers write their causes as the last step of the run's thread, after the run's end has been told; only a `close` that joins that thread waits for the write.
 - Chat reading keeps the cause in its `Failure` and writes it through the log the core hands it: the first failure of a streak in full, then at most one summary a minute (`FailureLog` in `native/ocr-runtime/src/failure.rs`).
 
 The log is written to a file in place, so a slow write holds up whoever writes it. Write a cause after the failure has been told and after anything others wait for: realtime recognition keeps the cause with its failed state and writes it as the session thread's last step, after the session has said that it ended, and a failed capture only keeps its cause. A cause written that late can be lost when the app exits right after the failure. Every writer shares the one log and its lock, so a write that stalls still holds up the others (#1797).
@@ -92,6 +92,7 @@ The log is written to a file in place, so a slow write holds up whoever writes i
 - `native/error-codes/tests/sink.rs`: a cause goes to the sink the host set last.
 - `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each of them as a `UiErrorCode` variant, not as a string; and each code the core reports under a voice area (the speech server's, the voice changer's, text to speech's and realtime recognition's) is in the table of a crate that raises it.
 - Each crate's table has a test that every row comes back from its wire string. The examples of `code_table!` (`cargo test --doc` of `native/error-codes`) check that two rows with the same wire string do not build.
+- `native/speech-server/tests/causes.rs` and `native/llama-server/tests/causes.rs`: each failure of a server's run writes its line, with speech.cpp's own code where it printed one and the exit status or the signal it ended with, a run that was stopped writes none, and no line holds what the server printed.
 
 What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. This is the case for the parts listed in the next section.
 
@@ -170,14 +171,14 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 
 - `origin`：起きた場所。`クレート.部分`の形にする（`voice_conversion.worker`、`transcription.realtime`）。
 - `reason`：下の層自身のコードか、失敗したことを表す決まった語（`managed_setup_timeout`、`server_error`、`hash_mismatch`）。
-- `Detail`：OSのエラー番号、番号のないI/Oエラーの種類、子プロセスの終了状態、サーバーが答えたHTTPの状態のどれか。
+- `Detail`：OSのエラー番号、番号のないI/Oエラーの種類、子プロセスの終了状態かそれを終わらせたシグナル（Unix）、サーバーが答えたHTTPの状態のどれか。
 
-2つの名前はどちらも`&'static str`で、コードに書いたものであり、実行中に作った文字列ではない。ASCIIの英字、数字、`_`、`.`、`-`、`:`以外を含む名前と、64バイトより長い名前は`unnamed`として持つ。`DiagnosticCause::io`はI/Oエラーの番号か種類を残し、メッセージを捨てる。メッセージにはファイルの名前が入ることがあるためである。そのため、何が失敗しても、原因を通して機微な情報がログに届くことはない。
+2つの名前はどちらも`&'static str`で、コードに書いたものであり、実行中に作った文字列ではない。ASCIIの英字、数字、`_`、`.`、`-`、`:`以外を含む名前と、64バイトより長い名前は`unnamed`として持つ。`DiagnosticCause::io`はI/Oエラーの番号か種類を残し、メッセージを捨てる。メッセージにはファイルの名前が入ることがあるためである。`DiagnosticCause::exit`は子プロセスの終了状態を残し、Unixで終了状態がないときは、終わらせたシグナルを残す。そのため、何が失敗しても、原因を通して機微な情報がログに届くことはない。
 
 原因は`error.log`に行く。誰が書くかは、失敗をどこで見るかで決まる。
 
 - 中核が失敗を見るところでは、中核が原因をコードと一緒に1行で書く。形は`CODE: origin: reason (detail)`である（`native/core/src/log.rs`の`Log::diagnostic`）。そのために、下のクレートは原因をエラーと一緒に上へ渡す。翻訳の提供元がそうしている（`native/core/src/controller/translation.rs`の`provider_cause`）。
-- 中核より下のクレートが自分のスレッドで失敗を見るところでは、プロセス全体で1つの、原因の報告先（`astarot_error_codes::report_cause`、`native/error-codes/src/sink.rs`）を通して同じ形の行を書く。報告先は依存を持たない`astarot-error-codes`にあるので、どのクレートもこの方法で原因を書ける（#1796）。中核は起動するときにこの報告先を自分のログに向ける（`native/core/src/controller/mod.rs`の`Core::new`）。音声経路、ボイスチェンジャー、リアルタイム認識は、この方法で原因を書く。音声経路の`report::shown_as`も同じ報告先を通して書く。
+- 中核より下のクレートが自分のスレッドで失敗を見るところでは、プロセス全体で1つの、原因の報告先（`astarot_error_codes::report_cause`、`native/error-codes/src/sink.rs`）を通して同じ形の行を書く。報告先は依存を持たない`astarot-error-codes`にあるので、どのクレートもこの方法で原因を書ける（#1796）。中核は起動するときにこの報告先を自分のログに向ける（`native/core/src/controller/mod.rs`の`Core::new`）。音声経路、ボイスチェンジャー、リアルタイム認識、speech.cppのサーバー、llama.cppのサーバーは、この方法で原因を書く。音声経路の`report::shown_as`も同じ報告先を通して書く。サーバーの原因は、実行がどこで失敗したか（`speech_server.launch`、`speech_server.ready`、`llama_server.launch`など、`native/speech-server`と`native/llama-server`の`cause.rs`にある起きた場所）を、I/Oエラーの番号、終了状態、HTTPの状態と一緒に言う。speech.cppが終わる前に失敗の行を出したときは、`reason`はその行が言うspeech.cpp自身のコードで、表（`EngineCode`。`out_of_memory`、`model_file`、`io`など）と照らして決める。行そのものは書かない。サーバーは、実行が終わったことを伝えたあと、実行のスレッドの最後の手順で原因を書く。書き込みを待つのは、そのスレッドを待ち合わせる`close`だけである。
 - チャット読み取りは、原因を`Failure`に持ち、中核が渡すログを通して書く。続く失敗の最初の1件はそのまま書き、そのあとは1分に1回までまとめを書く（`native/ocr-runtime/src/failure.rs`の`FailureLog`）。
 
 ログはファイルへその場で書くので、書き込みが遅いと書く側が待たされる。原因は、失敗を伝えたあと、ほかが待つことを済ませたあとで書く。リアルタイム認識は、原因を失敗の状態と一緒に持ち、セッションが終わったと知らせたあとのスレッドの最後の手順で書く。失敗した録音は原因を残すだけで書かない。これほど遅く書く原因は、失敗の直後にアプリが終わると失われることがある。書き手はみな1つのログとそのロックを共有するので、詰まった書き込みはほかの書き手も待たせる（#1797）。
@@ -197,6 +198,7 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 - `native/error-codes/tests/sink.rs`：原因は、ホストが最後に向けた報告先に行くこと。
 - `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードがそれらを文字列ではなく`UiErrorCode`の列挙子で書いていること、中核が音声の領域（音声サーバー、ボイスチェンジャー、読み上げ、リアルタイム認識）で報告するコードが、それを出すクレートの表にあること。
 - 各クレートの表には、どの行も通信の文字列から引き当てられることを確かめる試験がある。`code_table!`の例（`native/error-codes`の`cargo test --doc`）は、同じ通信の文字列の2行がビルドできないことを確かめる。
+- `native/speech-server/tests/causes.rs`と`native/llama-server/tests/causes.rs`：サーバーの実行の失敗ごとにその行を書くこと、speech.cppが失敗の行を出したときはspeech.cpp自身のコードを、終わったときは終了状態かシグナルを書くこと、止めた実行は何も書かないこと、どの行にもサーバーが出した文が入らないこと。
 
 検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。次の節に挙げる部分がこれに当たる。
 
