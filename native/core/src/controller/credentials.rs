@@ -14,7 +14,7 @@
 
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, error, ok};
-use crate::config::{Setting, keys};
+use crate::config::{Config, Setting, keys};
 use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
@@ -103,7 +103,7 @@ impl Core {
     /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models).
     pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential(keys::AUTH_KEYS, engine, None).is_err() {
+        if self.config().update_translation_key(engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
         if let Some((list, selected)) = models {
@@ -136,8 +136,8 @@ impl Core {
     }
 
     /// `setOpenAICompatibleURL` and `setCustomWhisperURL`: a new destination for a saved key
-    /// needs the key again, so the URL changes only while no key is saved.
-    fn set_endpoint_url(&self, key: Setting<String>, credentials: Setting<Value>, provider: &str, invalid: UiErrorCode, data: &Value) -> Reply {
+    /// needs the key again, so the URL changes only while no key is saved (`key_saved`).
+    fn set_endpoint_url(&self, key: Setting<String>, key_saved: impl Fn(&Config) -> bool, invalid: UiErrorCode, data: &Value) -> Reply {
         let url = match data {
             Value::String(s) => s.trim().to_string(),
             _ => return error(invalid, self.config().read_json(key)),
@@ -149,8 +149,7 @@ impl Core {
         if self.config().read_json(key) == json!(url) {
             return ok(self.config().read_json(key));
         }
-        let saved = &self.config().read(credentials)[provider];
-        if saved.as_str().is_some_and(|s| !s.is_empty()) {
+        if key_saved(self.config()) {
             return error(UiErrorCode::CredentialReentryRequired, self.config().read_json(key));
         }
         if self.config().write_json(key, json!(url)).is_err() {
@@ -160,9 +159,10 @@ impl Core {
     }
 }
 
-fn read(core: &Arc<Core>, map: Setting<Value>, provider: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+/// A service's key as the setting stores it: the string, or `null` for none.
+fn read<T: 'static>(core: &Arc<Core>, map: Setting<T>, provider: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
-    move |_| ok(core.config().read(map)[provider].clone())
+    move |_| ok(core.config().read_json(map)[provider].clone())
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
@@ -188,7 +188,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     });
     b.get("/get/data/openai_compatible_url", OPEN, keys::OPENAI_COMPATIBLE_URL);
     b.with("/set/data/openai_compatible_url", OPEN, |core, data| {
-        core.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, keys::AUTH_KEYS, "OpenAI_Compatible", UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, data)
+        let key_saved = |config: &Config| config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
+        core.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, data)
     });
     b.get("/get/data/selectable_openai_compatible_model_list", OPEN, keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST);
     b.get("/get/data/selected_openai_compatible_model", OPEN, keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
@@ -210,12 +211,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.with(&format!("/delete/data/{name}_auth_key"), OPEN, move |core, _| core.delete_transcription_key(&service));
     }
     b.with("/set/data/custom_whisper_url", OPEN, |core, data| {
-        core.set_endpoint_url(
-            keys::TRANSCRIPTION_CUSTOM_URL,
-            keys::TRANSCRIPTION_AUTH_KEYS,
-            "Custom_Whisper",
-            UiErrorCode::ConnectionTranscriptionCustomUrlInvalid,
-            data,
-        )
+        let key_saved =
+            |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS)["Custom_Whisper"].as_str().is_some_and(|key| !key.is_empty());
+        core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, data)
     });
 }

@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
-use crate::config::{MessageFormat, Setting, keys};
+use crate::config::{MessageFormat, Setting, TabSlots, keys};
 
 // ------------------------------------------------------------------------- readings
 
@@ -317,7 +317,8 @@ pub struct SpokenMessage {
     pub provenance: Vec<&'static str>,
     /// The enabled target slots, in the order of `translations`.
     pub target_slots: Vec<String>,
-    pub destinations: Value,
+    /// The slots the translations went to, as the message was admitted with them.
+    pub destinations: TabSlots,
     pub translation_enabled: bool,
     /// The speech generation at admission (stamped by the receiver for typed chat): a stop or a
     /// settings change since then refuses the speech.
@@ -420,8 +421,10 @@ pub(crate) struct Messages {
 pub(crate) struct Snapshot {
     pub tab: String,
     pub source_language: Option<String>,
-    pub your: Value,
-    pub target: Value,
+    /// The tab's own language.
+    pub your: TabSlots,
+    /// The tab's target languages.
+    pub target: TabSlots,
     pub translation_enabled: bool,
     pub engine: String,
     pub weight: String,
@@ -440,21 +443,21 @@ impl Snapshot {
         let config = core.config();
         let generation = config.history_generation();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let your = config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab].clone();
-        let target = config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab].clone();
+        let your = config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone();
+        let target = config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone();
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {
             // Batch recognition may give text without a detected language.
             language.map(str::to_string)
         } else {
-            language.map(str::to_string).or_else(|| source["1"]["language"].as_str().map(str::to_string))
+            language.map(str::to_string).or_else(|| source.first().map(|first| first.language.clone()))
         };
         let format_key =
             if spec.format == "SEND" { keys::SEND_MESSAGE_FORMAT_PARTS } else { keys::RECEIVED_MESSAGE_FORMAT_PARTS };
         Snapshot {
             source_language,
-            engine: config.read_json(keys::SELECTED_TRANSLATION_ENGINES)[&tab].as_str().unwrap_or("").to_string(),
+            engine: config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&tab).to_owned(),
             tab,
             your,
             target,
@@ -470,7 +473,7 @@ impl Snapshot {
         }
     }
 
-    fn destinations(&self) -> &Value {
+    fn destinations(&self) -> &TabSlots {
         if self.multi_target {
             &self.target
         } else {
@@ -480,22 +483,13 @@ impl Snapshot {
 
     /// The enabled destination slots, in order.
     fn target_slots(&self) -> Vec<String> {
-        self.destinations()
-            .as_object()
-            .map(|o| o.iter().filter(|(_, t)| t["enable"] == true).map(|(slot, _)| slot.clone()).collect())
-            .unwrap_or_default()
+        self.destinations().enabled().map(|(slot, _)| slot.to_owned()).collect()
     }
 
     /// The languages of the enabled destination slots, in order: the names the VR logs give the
     /// translations.
     pub(crate) fn target_languages(&self) -> Vec<String> {
-        self.destinations()
-            .as_object()
-            .into_iter()
-            .flat_map(|o| o.values())
-            .filter(|slot| slot["enable"] == true)
-            .filter_map(|slot| slot["language"].as_str().map(str::to_string))
-            .collect()
+        self.destinations().enabled().map(|(_, choice)| choice.language.clone()).collect()
     }
 }
 
@@ -580,8 +574,9 @@ fn held_line(message: &str, id: Option<&str>) -> Value {
     held
 }
 
-fn language_payload(languages: &Value) -> Value {
-    languages.clone()
+/// The slots as the setting stores them: what the overlay and the WebSocket clients get.
+fn language_payload(languages: &TabSlots) -> Value {
+    languages.to_value()
 }
 
 // ------------------------------------------------------------------------- the pipeline
@@ -882,7 +877,7 @@ impl Core {
         let readings = snapshot.hiragana || snapshot.romaji;
         if readings {
             let own = if spec.readings_by_own_language {
-                snapshot.your["1"]["language"].as_str().map(str::to_string)
+                snapshot.your.first().map(|own| own.language.clone())
             } else {
                 snapshot.source_language.clone()
             };
@@ -891,7 +886,7 @@ impl Core {
             }
         }
         for (slot, text) in slots.iter().zip(&translations) {
-            if readings && snapshot.destinations()[slot]["language"] == "Japanese" {
+            if readings && snapshot.destinations().get(slot).is_some_and(|target| target.language == "Japanese") {
                 readings_translations.push(self.readings(text, &snapshot));
             } else {
                 readings_translations.push(Value::Array(Vec::new()));
@@ -1161,22 +1156,10 @@ impl Core {
         voices: Option<&Voices>,
     ) -> Result<Vec<super::translation::Translated>, String> {
         let targets: Vec<(String, String)> = if spec.multi_target {
-            snapshot
-                .target
-                .as_object()
-                .into_iter()
-                .flat_map(|o| o.values())
-                .filter(|t| t["enable"] == true)
-                .map(|t| {
-                    (t["language"].as_str().unwrap_or("").to_string(), t["country"].as_str().unwrap_or("").to_string())
-                })
-                .collect()
+            snapshot.target.enabled().map(|(_, target)| (target.language.clone(), target.country.clone())).collect()
         } else {
-            let own = &snapshot.your["1"];
-            vec![(
-                own["language"].as_str().unwrap_or("").to_string(),
-                own["country"].as_str().unwrap_or("").to_string(),
-            )]
+            let own = snapshot.your.first();
+            vec![own.map(|own| (own.language.clone(), own.country.clone())).unwrap_or_default()]
         };
         let one = |(language, country): &(String, String)| {
             self.translate(

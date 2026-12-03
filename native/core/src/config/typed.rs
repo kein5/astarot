@@ -28,12 +28,18 @@
 //! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
 //! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
 //! the talk AI's controller, and its names a list of names. The direct voice settings are
-//! [`DirectSettings`], beside their check in `voice_settings`. Such a type reads the value with the
+//! [`DirectSettings`], beside their check in `voice_settings`. The translation settings of
+//! [`translation`](super::translation) are each tab's engine and languages ([`TabEngines`],
+//! [`YourLanguages`], [`TargetLanguages`]), the services' keys ([`AuthKeys`]) and the local
+//! translation's device ([`ComputeDevice`]). Such a type reads the value with the
 //! setting's own normalization, or field by field where the check alone keeps the rules, and
 //! writes the form its check keeps, so `config.json` holds the same bytes. The other objects stay
 //! JSON, shaped by their checks.
 
-use super::{AvatarParameters, Config, ExperimentalFeatures, Invalid, MessageFormat};
+use super::{
+    AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, TabEngines, TargetLanguages,
+    YourLanguages,
+};
 use crate::controller::talk_ai::ProxyOptions;
 use crate::voice_settings::DirectSettings;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
@@ -289,7 +295,10 @@ macro_rules! groups {
     )+) => {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
-            use super::{AvatarParameters, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting, SpeechServerSettings, VoiceSettings};
+            use super::{
+                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting,
+                SpeechServerSettings, TabEngines, TargetLanguages, VoiceSettings, YourLanguages,
+            };
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
         }
@@ -448,13 +457,13 @@ groups! {
         /// One of `SELECTABLE_TAB_NO_LIST`.
         tab: String = SELECTED_TAB_NO,
         /// The engine of each tab.
-        engines: Value = SELECTED_TRANSLATION_ENGINES,
+        engines: TabEngines = SELECTED_TRANSLATION_ENGINES,
         /// The user's languages of each tab.
-        your_languages: Value = SELECTED_YOUR_LANGUAGES,
+        your_languages: YourLanguages = SELECTED_YOUR_LANGUAGES,
         /// The target languages of each tab.
-        target_languages: Value = SELECTED_TARGET_LANGUAGES,
+        target_languages: TargetLanguages = SELECTED_TARGET_LANGUAGES,
         /// The translation services' keys, by service.
-        auth_keys: Value = AUTH_KEYS,
+        auth_keys: AuthKeys = AUTH_KEYS,
         lmstudio_url: String = LMSTUDIO_URL,
         ollama_url: String = OLLAMA_URL,
         papago_client_id: String = PAPAGO_CLIENT_ID,
@@ -476,7 +485,7 @@ groups! {
         llm_instructions: String = LLM_TRANSLATION_INSTRUCTIONS,
         compute_type: String = SELECTED_TRANSLATION_COMPUTE_TYPE,
         /// One of `SELECTABLE_COMPUTE_DEVICE_LIST`.
-        compute_device: Value = SELECTED_TRANSLATION_COMPUTE_DEVICE,
+        compute_device: ComputeDevice = SELECTED_TRANSLATION_COMPUTE_DEVICE,
     }
 
     /// What is done with a message: its form, where it goes and the log of them.
@@ -718,8 +727,9 @@ impl ExperimentalConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Environment, Platform, schema};
+    use crate::config::{Environment, LanguageChoice, Platform, schema};
     use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     fn environment() -> Environment {
         Environment {
@@ -804,6 +814,11 @@ mod tests {
         assert_eq!(SpeechServerSettings::from_stored(&json!({ "version": 2 })), SpeechServerSettings::default());
         assert_eq!(VoiceSettings::from_stored(&json!({ "mode": 1 })), VoiceSettings::default());
         assert_eq!(DirectSettings::from_stored(&json!("rvc")), DirectSettings::default());
+        assert_eq!(TabEngines::from_stored(&json!(["DeepL_API"])), TabEngines::default());
+        assert_eq!(YourLanguages::from_stored(&json!("Japanese")), YourLanguages::default());
+        assert_eq!(TargetLanguages::from_stored(&json!([])), TargetLanguages::default());
+        assert_eq!(AuthKeys::from_stored(&json!("key")), AuthKeys::default());
+        assert_eq!(ComputeDevice::from_stored(&json!("cuda")), ComputeDevice::cpu());
     }
 
     #[test]
@@ -991,6 +1006,138 @@ mod tests {
         refused.rvc_model = "a\nb".into();
         assert!(config.write(keys::DIRECT_VOICE_SETTINGS, refused).is_err());
         assert_eq!(config.read(keys::DIRECT_VOICE_SETTINGS), changed);
+        config.close();
+    }
+
+    fn opened(dir: &std::path::Path) -> Arc<Config> {
+        let mut env = environment();
+        env.state_dir = dir.to_path_buf();
+        Config::open_with(env, crate::config::secrets::MemoryStore::new())
+    }
+
+    #[test]
+    fn the_engines_read_each_tab_and_write_the_form_their_check_keeps() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+
+        let stored = config.read_json(keys::SELECTED_TRANSLATION_ENGINES);
+        assert!(TabEngines::holds(&stored));
+        assert_eq!(TabEngines::default().to_stored().to_string(), stored.to_string());
+        // A tab that is missing or not a name reads as the local translation; a tab that is not
+        // one has no engine.
+        let odd = TabEngines::from_stored(&json!({ "2": "DeepL_API", "3": 3, "4": "Gemini_API" }));
+        assert_eq!((odd.engine("1"), odd.engine("2"), odd.engine("3"), odd.engine("4")), ("CTranslate2", "DeepL_API", "CTranslate2", ""));
+        assert!(!TabEngines::holds(&json!({ "1": "CTranslate2" })), "a part of the tabs");
+        assert!(!TabEngines::holds(&json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2", "4": "CTranslate2" })));
+
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        engines.set("2", "DeepL_API");
+        engines.set("4", "Gemini_API");
+        assert_eq!(config.write(keys::SELECTED_TRANSLATION_ENGINES, engines.clone()), Ok(engines.clone()));
+        assert_eq!(config.read_json(keys::SELECTED_TRANSLATION_ENGINES).to_string(), r#"{"1":"CTranslate2","2":"DeepL_API","3":"CTranslate2"}"#);
+        assert_eq!(engines.iter().map(|(_, engine)| engine).collect::<Vec<_>>(), ["CTranslate2", "DeepL_API", "CTranslate2"]);
+        // An engine the check does not know is not written.
+        engines.set("1", "NoSuchEngine");
+        assert_eq!(config.write(keys::SELECTED_TRANSLATION_ENGINES, engines).map(|kept| kept.engine("1").to_owned()), Ok("CTranslate2".to_owned()));
+        assert_eq!(config.translation().engines.engine("2"), "DeepL_API");
+        config.close();
+    }
+
+    #[test]
+    fn a_language_slot_reads_field_by_field_and_keeps_the_order_of_its_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+
+        for stored in [config.read_json(keys::SELECTED_YOUR_LANGUAGES), config.read_json(keys::SELECTED_TARGET_LANGUAGES)] {
+            assert!(YourLanguages::holds(&stored) != TargetLanguages::holds(&stored), "each holds its own slots: {stored}");
+        }
+        assert_eq!(YourLanguages::default().to_stored(), config.read_json(keys::SELECTED_YOUR_LANGUAGES));
+        let targets = TargetLanguages::default();
+        let first = targets.tab("1");
+        assert_eq!(first.iter().map(|(slot, target)| (slot, target.language.as_str(), target.enable)).collect::<Vec<_>>(), [("1", "English", true), ("2", "English", false), ("3", "English", false)]);
+        assert!(targets.tab("4").first().is_none(), "a tab that is not one has no slots");
+
+        // A field that is missing or of another type reads as the slot's default; the fields that
+        // are there keep their order, and the missing ones follow.
+        let odd = TargetLanguages::from_stored(&json!({ "2": { "3": { "enable": "yes", "country": "France", "language": "French" }, "1": { "country": 1 } } }));
+        let slot = odd.tab("2").get("3").unwrap();
+        assert_eq!((slot.language.as_str(), slot.country.as_str(), slot.enable), ("French", "France", false));
+        assert_eq!(odd.tab("2").to_value()["3"].to_string(), r#"{"enable":false,"country":"France","language":"French"}"#);
+        assert_eq!(odd.tab("2").to_value()["1"].to_string(), r#"{"country":"United States","language":"English","enable":true}"#);
+        // Two slots that hold the same are equal whatever the order of their fields.
+        assert_eq!(*odd.tab("2").get("1").unwrap(), LanguageChoice::new("English", "United States", true));
+        assert!(!TargetLanguages::holds(&json!({ "1": {} })), "a part of the tabs");
+        let mut extra = config.read_json(keys::SELECTED_YOUR_LANGUAGES);
+        extra["1"]["1"]["voice"] = json!("ono_anna");
+        assert!(!YourLanguages::holds(&extra));
+
+        // The check keeps a slot as it was written, and the type writes it back in that order.
+        let mut written = config.read_json(keys::SELECTED_TARGET_LANGUAGES);
+        written["2"]["2"] = json!({ "country": "Germany", "enable": true, "language": "German" });
+        let kept = config.write_json(keys::SELECTED_TARGET_LANGUAGES, written).unwrap();
+        assert!(TargetLanguages::holds(&kept));
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        assert_eq!(targets.to_stored().to_string(), kept.to_string());
+        let german = targets.tab_mut("2").unwrap().get_mut("2").unwrap();
+        german.language = "French".into();
+        german.country = "France".into();
+        assert_eq!(config.write(keys::SELECTED_TARGET_LANGUAGES, targets.clone()), Ok(targets.clone()));
+        assert_eq!(config.read_json(keys::SELECTED_TARGET_LANGUAGES)["2"]["2"].to_string(), r#"{"country":"France","enable":true,"language":"French"}"#);
+        assert_eq!(config.translation().target_languages, targets);
+        assert_eq!(config.read(keys::SELECTED_TARGET_LANGUAGES).tab("2").enabled().map(|(slot, _)| slot).collect::<Vec<_>>(), ["1", "2"]);
+        // A language the check does not know is not written.
+        let mut unknown = targets.clone();
+        unknown.tab_mut("1").unwrap().first_mut().unwrap().language = "Klingon".into();
+        assert_eq!(config.write(keys::SELECTED_TARGET_LANGUAGES, unknown), Ok(targets));
+        config.close();
+    }
+
+    #[test]
+    fn the_translation_keys_read_by_service_and_never_show_in_debug() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+
+        let stored = config.read_json(keys::AUTH_KEYS);
+        assert!(AuthKeys::holds(&stored));
+        assert_eq!(AuthKeys::default().to_stored().to_string(), stored.to_string());
+        let keys = AuthKeys::from_stored(&json!({ "DeepL_API": "deepl-secret", "Gemini_API": "", "OpenAI_API": 1, "Unknown_API": "x" }));
+        assert_eq!((keys.get("DeepL_API"), keys.get("Gemini_API"), keys.get("OpenAI_API"), keys.get("Unknown_API")), (Some("deepl-secret"), Some(""), None, None));
+        assert!(keys.has("DeepL_API") && !keys.has("Gemini_API") && !keys.has("OpenAI_API"), "an empty key is no key");
+        let shown = format!("{keys:?}");
+        assert!(!shown.contains("deepl-secret") && shown.contains("DeepL_API"), "{shown}");
+        assert!(!AuthKeys::holds(&json!({ "DeepL_API": null })), "a part of the services");
+
+        assert_eq!(config.update_translation_key("Gemini_API", Some("gemini-secret")), Ok(()));
+        assert_eq!(config.read_json(keys::AUTH_KEYS)["Gemini_API"], "gemini-secret");
+        assert_eq!(config.read(keys::AUTH_KEYS).get("Gemini_API"), Some("gemini-secret"));
+        assert_eq!(config.update_translation_key("Gemini_API", None), Ok(()));
+        assert_eq!(config.translation().auth_keys, AuthKeys::default());
+        assert!(config.update_translation_key("Unknown_API", Some("x")).is_err(), "a service that takes no key here");
+        assert!(config.update_credential(keys::AUTH_KEYS.as_json(), "DeepL_API", Some("x")).is_err(), "the translation keys have their own");
+        config.close();
+    }
+
+    #[test]
+    fn the_compute_device_reads_the_list_s_entry_and_writes_it_as_the_list_gives_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+
+        let stored = config.read_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE);
+        assert!(ComputeDevice::holds(&stored));
+        assert_eq!(config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE), ComputeDevice::cpu());
+        assert_eq!(Environment::cpu_device().to_string(), r#"{"device":"cpu","device_index":0,"device_name":"cpu","compute_types":["auto","float32","int8","int8_float32"]}"#);
+        // A field that is missing or of another type is the CPU's.
+        let odd = ComputeDevice::from_stored(&json!({ "device": "cuda", "device_index": -1, "compute_types": "float16", "restart_required": "yes" }));
+        assert_eq!((odd.device.as_str(), odd.device_index, odd.device_name.as_str()), ("cuda", 0, "cpu"));
+        assert_eq!((odd.compute_types, odd.restart_required), (ComputeDevice::cpu().compute_types, false));
+        // The mark of a device that needs the app started again is written only when it is set.
+        let waiting = json!({ "device": "cuda", "device_index": 1, "device_name": "GPU", "compute_types": ["auto"], "restart_required": true });
+        let device = ComputeDevice::from_stored(&waiting);
+        assert!(device.restart_required && ComputeDevice::holds(&waiting));
+        assert_eq!(device.to_stored().to_string(), waiting.to_string());
+        let loaded = ComputeDevice { restart_required: false, ..device };
+        assert!(loaded.to_stored().get("restart_required").is_none());
+        assert!(!ComputeDevice::holds(&json!({ "device": "cpu", "device_index": 0, "device_name": "cpu" })), "without its compute types");
         config.close();
     }
 }

@@ -23,7 +23,7 @@
 
 use super::translation::{LocalError, LocalSetup, LocalTranslation, Placement};
 use super::translation_registry::{LocalRuntime, LocalTranslationBackend};
-use crate::config::Environment;
+use crate::config::{ComputeDevice, Environment};
 use crate::languages::{self, TRANSLATION_WEIGHTS};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -283,10 +283,9 @@ pub fn is_users(weight: &str) -> bool {
 // ------------------------------------------------------------------------- devices
 
 /// The accelerator a saved compute device names; anything unknown is the CPU.
-pub fn accelerator(device: &Value) -> Accelerator {
-    let provider = device["device"].as_str().and_then(Provider::from_name).unwrap_or(Provider::Cpu);
-    let index = device["device_index"].as_u64().and_then(|i| u32::try_from(i).ok()).unwrap_or(0);
-    if provider == Provider::Cpu { Accelerator::CPU } else { Accelerator::new(provider, index) }
+pub fn accelerator(device: &ComputeDevice) -> Accelerator {
+    let provider = Provider::from_name(&device.device).unwrap_or(Provider::Cpu);
+    if provider == Provider::Cpu { Accelerator::CPU } else { Accelerator::new(provider, device.device_index) }
 }
 
 /// One entry of `SELECTABLE_COMPUTE_DEVICE_LIST`. The CPU keeps the name the settings always
@@ -493,11 +492,13 @@ mod tests {
 
     #[test]
     fn a_saved_device_names_its_provider_and_anything_else_is_the_cpu() {
-        assert_eq!(accelerator(&json!({"device": "directml", "device_index": 1})), Accelerator::new(Provider::DirectMl, 1));
-        assert_eq!(accelerator(&json!({"device": "cuda", "device_index": 0, "device_name": "RTX"})), Accelerator::new(Provider::Cuda, 0));
-        assert_eq!(accelerator(&json!({"device": "cpu", "device_index": 3})), Accelerator::CPU);
-        assert_eq!(accelerator(&json!({"device": "rocm"})), Accelerator::CPU);
-        assert_eq!(accelerator(&Value::Null), Accelerator::CPU);
+        use crate::config::SettingValue;
+        let saved = |value: Value| accelerator(&ComputeDevice::from_stored(&value));
+        assert_eq!(saved(json!({"device": "directml", "device_index": 1})), Accelerator::new(Provider::DirectMl, 1));
+        assert_eq!(saved(json!({"device": "cuda", "device_index": 0, "device_name": "RTX"})), Accelerator::new(Provider::Cuda, 0));
+        assert_eq!(saved(json!({"device": "cpu", "device_index": 3})), Accelerator::CPU);
+        assert_eq!(saved(json!({"device": "rocm"})), Accelerator::CPU);
+        assert_eq!(saved(Value::Null), Accelerator::CPU);
     }
 
     #[test]

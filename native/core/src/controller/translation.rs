@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 use astarot_translation::http::Transport;
 use astarot_translation::prompt::HistoryItem;
 use astarot_translation::providers::{self as providers, deepl, Access, Endpoints, Provider};
-use crate::config::{Setting, keys};
+use crate::config::{AuthKeys, ComputeDevice, Setting, keys};
 
 // ------------------------------------------------------------------------- local translation
 
@@ -49,7 +49,7 @@ pub struct LocalSetup {
     /// `CTRANSLATE2_WEIGHT_TYPE` (e.g. `m2m100_418M-ct2-int8`).
     pub weight: String,
     /// `SELECTED_TRANSLATION_COMPUTE_DEVICE`.
-    pub device: Value,
+    pub device: ComputeDevice,
     /// `SELECTED_TRANSLATION_COMPUTE_TYPE`.
     pub compute_type: String,
 }
@@ -634,7 +634,7 @@ impl Core {
             return error(UiErrorCode::AuthDeeplFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if self.config().update_translation_key(engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::DeepL, &connected);
@@ -657,7 +657,7 @@ impl Core {
             return error(UiErrorCode::AuthGoogleCloudFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if self.config().update_translation_key(engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::GoogleCloud, &connected);
@@ -681,8 +681,7 @@ impl Core {
         if current() == json!(id) {
             return ok(current());
         }
-        let secret = &self.config().read_json(keys::AUTH_KEYS)[Provider::Papago.engine()];
-        if secret.as_str().is_some_and(|s| !s.is_empty()) {
+        if self.config().read(keys::AUTH_KEYS).has(Provider::Papago.engine()) {
             return error(UiErrorCode::CredentialReentryRequired, current());
         }
         if self.config().write_json(keys::PAPAGO_CLIENT_ID, json!(id)).is_err() {
@@ -708,7 +707,7 @@ impl Core {
         if self.config().read(keys::PAPAGO_CLIENT_ID) != client_id {
             return error(UiErrorCode::AuthPapagoFailed, current());
         }
-        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&secret)).is_err() {
+        if self.config().update_translation_key(engine, Some(&secret)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::Papago, &connected);
@@ -738,7 +737,7 @@ impl Core {
         if self.config().read_json(spec.selected) != previous {
             return error(spec.failed, current());
         }
-        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if self.config().update_translation_key(engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(spec.provider, &connected);
@@ -782,7 +781,7 @@ impl Core {
         {
             return error(UiErrorCode::AuthOpenaiCompatibleFailed, current());
         }
-        if self.config().update_credential(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if self.config().update_translation_key(engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.commit_compatible(&connected);
@@ -828,7 +827,7 @@ impl Core {
         let snapshot = || {
             (
                 self.config().read_json(keys::OPENAI_COMPATIBLE_URL),
-                self.config().read_json(keys::AUTH_KEYS)[engine].clone(),
+                self.config().read(keys::AUTH_KEYS).get(engine).map(str::to_owned),
                 self.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
             )
         };
@@ -856,7 +855,7 @@ impl Core {
                 return Reply::status(500, "Internal error");
             }
             if let (Some(key), Some(connected)) = (&key, &connected) {
-                if self.config().update_credential(keys::AUTH_KEYS, engine, Some(key)).is_err() {
+                if self.config().update_translation_key(engine, Some(key)).is_err() {
                     return Reply::status(500, "Internal error");
                 }
                 self.commit_compatible(connected);
@@ -984,7 +983,7 @@ impl Core {
         let config = self.config();
         LocalSetup {
             weight: config.read(keys::CTRANSLATE2_WEIGHT_TYPE),
-            device: config.read_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE),
+            device: config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE),
             compute_type: config.read(keys::SELECTED_TRANSLATION_COMPUTE_TYPE),
         }
     }
@@ -1054,10 +1053,7 @@ impl Core {
         if config.read(keys::ENABLE_TRANSLATION) {
             return ok(json!(true));
         }
-        let engine = config.read_json(keys::SELECTED_TRANSLATION_ENGINES)[config.read(keys::SELECTED_TAB_NO)]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+        let engine = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&config.read(keys::SELECTED_TAB_NO)).to_owned();
         if engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE) {
             // A connected provider does not need the local model.
             let _ = config.write(keys::ENABLE_TRANSLATION, true);
@@ -1101,19 +1097,18 @@ impl Core {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let engines = config.read_json(keys::SELECTED_TRANSLATION_ENGINES);
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
         if tab != snapshot.tab
-            || engines[&tab] != json!(snapshot.engine)
-            || config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab] != snapshot.your
-            || config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab] != snapshot.target
+            || engines.engine(&tab) != snapshot.engine
+            || *config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab) != snapshot.your
+            || *config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab) != snapshot.target
         {
             return;
         }
-        let engine = engines[&tab].as_str().unwrap_or("").to_string();
+        let engine = engines.engine(&tab).to_owned();
         self.set_engine_status(&engine, false);
-        let mut engines = engines;
-        engines[&tab] = json!(LOCAL_ENGINE);
-        let _ = config.write_json(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        engines.set(&tab, LOCAL_ENGINE);
+        let _ = config.write(keys::SELECTED_TRANSLATION_ENGINES, engines);
         self.fallback_unsupported_languages(&tab, LOCAL_ENGINE);
         let selectable = self.selectable_translation_engines();
         self.notify("selected_translation_engines", config.read_json(keys::SELECTED_TRANSLATION_ENGINES));
@@ -1244,7 +1239,7 @@ impl Core {
             history.items.clear();
             history.generation = current;
         }
-        let selected = config.read_json(keys::SELECTED_TRANSLATION_ENGINES)[config.read(keys::SELECTED_TAB_NO)] == json!(engine);
+        let selected = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&config.read(keys::SELECTED_TAB_NO)) == engine;
         if !config.read(keys::ENABLE_TRANSLATION) || !selected || generation != current {
             return Vec::new();
         }
@@ -1395,7 +1390,7 @@ impl Core {
             .filter_map(|e| e.as_str().map(str::to_string))
             .collect();
         let in_use = self.translation_engines_in_use();
-        let keys = config.read_json(keys::AUTH_KEYS);
+        let keys = config.read(keys::AUTH_KEYS);
         let results: Vec<(String, Checked)> = std::thread::scope(|scope| {
             let handles: Vec<_> = engines
                 .iter()
@@ -1451,13 +1446,7 @@ impl Core {
 
     /// The engines selected in some tab.
     fn translation_engines_in_use(&self) -> std::collections::HashSet<String> {
-        self.config()
-            .read_json(keys::SELECTED_TRANSLATION_ENGINES)
-            .as_object()
-            .into_iter()
-            .flat_map(|tabs| tabs.values())
-            .filter_map(|e| e.as_str().map(str::to_string))
-            .collect()
+        self.config().read(keys::SELECTED_TRANSLATION_ENGINES).iter().map(|(_, engine)| engine.to_owned()).collect()
     }
 
     /// Whether checking an engine sends anything off the user's machine: every cloud API, and
@@ -1472,10 +1461,10 @@ impl Core {
 
     /// An engine left unchecked at start-up: selectable when its credentials are saved. LM
     /// Studio and Ollama have none and need their models, so they wait for a check.
-    fn deferred_engine(&self, engine: &str, keys: &Value) -> Checked {
+    fn deferred_engine(&self, engine: &str, keys: &AuthKeys) -> Checked {
         let Some(provider) = Provider::from_engine(engine) else { return Checked::NONE };
         let config = self.config();
-        let key = keys[engine].as_str().is_some_and(|k| !k.is_empty());
+        let key = keys.has(engine);
         let available = match provider {
             Provider::LmStudio | Provider::Ollama => false,
             Provider::OpenAiCompatible => key && !config.read(keys::OPENAI_COMPATIBLE_URL).is_empty(),
@@ -1499,7 +1488,7 @@ impl Core {
         if !self.engine_status(engine) && !provider.local() {
             return false;
         }
-        let checked = self.check_engine(engine, &self.config().read_json(keys::AUTH_KEYS), false);
+        let checked = self.check_engine(engine, &self.config().read(keys::AUTH_KEYS), false);
         self.set_engine_status(engine, checked.available);
         self.apply_checked(engine, Some(&checked));
         if let Some((list, selected, _)) = model_keys(provider) {
@@ -1509,7 +1498,7 @@ impl Core {
         checked.available
     }
 
-    fn check_engine(&self, engine: &str, keys: &Value, local_available: bool) -> Checked {
+    fn check_engine(&self, engine: &str, keys: &AuthKeys, local_available: bool) -> Checked {
         let none = Checked::NONE;
         if engine == LOCAL_ENGINE {
             return Checked { available: local_available, ..none };
@@ -1518,7 +1507,7 @@ impl Core {
         // failed) are not in the list any more (`languages::RETIRED_WEB_TRANSLATORS`).
         let Some(provider) = Provider::from_engine(engine) else { return none };
         let config = self.config();
-        let key = keys[engine].as_str().filter(|k| !k.is_empty()).map(str::to_string);
+        let key = keys.get(engine).filter(|k| !k.is_empty()).map(str::to_string);
         let connected = match provider {
             Provider::LmStudio | Provider::Ollama => {
                 let url = config.read(url_key(provider).expect("a server the user runs"));

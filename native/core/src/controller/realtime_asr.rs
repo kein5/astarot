@@ -462,8 +462,13 @@ impl Core {
     /// `_realtimeFallbackLanguage`: the language the settings have for this side.
     fn realtime_fallback_language(&self, source: Source) -> Option<String> {
         let config = self.config();
-        let key = if source == Source::Mic { keys::SELECTED_YOUR_LANGUAGES } else { keys::SELECTED_TARGET_LANGUAGES };
-        config.read(key)[config.read(keys::SELECTED_TAB_NO)]["1"]["language"].as_str().map(str::to_string)
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let first = if source == Source::Mic {
+            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).first().cloned()
+        } else {
+            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).first().cloned()
+        };
+        first.map(|first| first.language)
     }
 
     fn realtime_active(state: &State, source: Source) -> bool {
@@ -1821,12 +1826,15 @@ mod tests {
 
     /// Japanese to English and German (slot 2 off), as a final might have arrived with.
     fn arrived_with(multi_target: bool, only_translated: bool) -> Snapshot {
+        use crate::config::{SettingValue, TargetLanguages};
         let slot = |language: &str, enable: bool| json!({ "language": language, "country": "", "enable": enable });
+        // Three slots each, as a tab's target languages have them.
+        let slots = |slots: Value| TargetLanguages::from_stored(&json!({ "1": slots })).tab("1").clone();
         Snapshot {
             tab: "1".into(),
             source_language: Some("Japanese".into()),
-            your: json!({ "1": slot("Japanese", true), "2": slot("French", true), "3": slot("Korean", false) }),
-            target: json!({ "1": slot("English", true), "2": slot("Korean", false), "3": slot("German", true) }),
+            your: slots(json!({ "1": slot("Japanese", true), "2": slot("French", true), "3": slot("Korean", false) })),
+            target: slots(json!({ "1": slot("English", true), "2": slot("Korean", false), "3": slot("German", true) })),
             translation_enabled: true,
             engine: "DeepL_API".into(),
             weight: String::new(),
