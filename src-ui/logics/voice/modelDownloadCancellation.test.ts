@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, unchecked, kitStandIns } from "../test/hookHarness.ts";
 import { loadCatalogPage } from "../test/catalogPages.ts";
@@ -13,7 +13,7 @@ import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
 import type { ModelDownloadCatalog, ModelDownloadState } from "./useModelDownloads.ts";
 import { CORE_MODEL_KINDS } from "../test/coreAnswers.ts";
-import { replyOf } from "../test/featureAnswers.ts";
+import { replyOf, trackedRequests } from "../test/featureAnswers.ts";
 
 const apply = "/run/apply_model_download", cancel = "/run/cancel_model_download";
 const request = { id: "model", job_id: "job" };
@@ -131,6 +131,53 @@ test("a download's late answer clears the unconfirmed error", async t => {
     receiverOf(s.runtime.store, "/run/start_model_download")?.receive({ observation_id: "1", jobs: { model: { job_id: "j1", phase: "queued" } } },
         "/run/start_model_download");
     assert.deepEqual([s.render().error, s.render().state.jobs.model?.phase], [null, "queued"]);
+});
+
+// #431, #1327: a command whose reply has not come 10 s after it was sent lets go of every command.
+// The command's request counts the 10 s in the tracker, from its own send, and still takes its
+// reply after it; a read says nothing of a late reply.
+test("a command unanswered for ten seconds of its own is given up", async t => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    t.onTestFinished(() => { vi.useRealTimers(); });
+    const runtime = hooks(), core = trackedRequests();
+    const { useModelDownloads } = await loadModule<typeof import("./useModelDownloads.ts")>(new URL("./useModelDownloads.ts", import.meta.url), runtime, {
+        "../common/polledState.ts": polledState,
+        "../common/ipcClient.ts": { requestCommand: core.requestCommand },
+    });
+    t.onTestFinished(() => runtime.unmount());
+    const render = () => runtime.render(useModelDownloads);
+    const start = render().send("/run/start_model_download", { id: "model" });
+    void render().send("/get/data/model_download_state");
+    vi.advanceTimersByTime(9999);
+    assert.deepEqual([render().pending?.length, render().error], [1, null]);
+    vi.advanceTimersByTime(1);
+    assert.deepEqual([render().pending, render().error], [null, "request_unconfirmed"]);
+    assert.deepEqual(core.late, [10000, null], "only a command says its reply is late");
+    // The reply that comes after it is still taken.
+    core.answer("/run/start_model_download");
+    await start;
+    // A command answered in time is not given up later.
+    const answered = render().send("/run/start_model_download", { id: "model" });
+    vi.advanceTimersByTime(5000);
+    core.answer("/run/start_model_download", { status: 409, result: { error_code: "download_busy" } });
+    await answered;
+    vi.advanceTimersByTime(10000);
+    assert.deepEqual([render().pending, render().error], [null, "download_busy"]);
+    // A Cancel sent while an Apply waits counts its own 10 s: the Apply's 10 s end first and let go
+    // of both.
+    const applying = render().send(apply, request);
+    vi.advanceTimersByTime(9000);
+    const cancelling = render().send(cancel, request);
+    assert.deepEqual(render().pending?.map(command => command.endpoint), [apply, cancel]);
+    vi.advanceTimersByTime(1000);
+    assert.deepEqual([render().pending, render().error], [null, "request_unconfirmed"]);
+    vi.advanceTimersByTime(9000);
+    assert.deepEqual([render().pending, render().error], [null, "request_unconfirmed"]);
+    core.answer(apply);
+    core.answer(cancel);
+    core.answer("/get/data/model_download_state");
+    await Promise.all([applying, cancelling]);
+    assert.equal(vi.getTimerCount(), 0, "no clock is left once the requests ended");
 });
 
 test("a refused look at the hardware fails the probe with the core's code", async t => {
