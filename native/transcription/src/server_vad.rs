@@ -471,6 +471,10 @@ mod tests {
         NoDetection,
         /// The connection ends once this much audio arrived (ms).
         DropsAfter(f64),
+        /// `server_vad` is answered as another kind of detection.
+        OtherDetection,
+        /// An error event comes once this much audio arrived (ms), and the connection stays.
+        ErrorAfter(f64),
     }
 
     /// A speech.cpp server's Realtime endpoint that "detects" the given regions (ms of the
@@ -511,6 +515,10 @@ mod tests {
                                     saved.lock().unwrap().push(event["session"].clone());
                                     let answer = if mode == Mode::NoDetection {
                                         json!({ "type": "error", "error": { "message": "give it a detection model" } })
+                                    } else if mode == Mode::OtherDetection {
+                                        let mut session = event["session"].clone();
+                                        session["audio"]["input"]["turn_detection"]["type"] = json!("semantic_vad");
+                                        json!({ "type": "session.updated", "session": session })
                                     } else {
                                         json!({ "type": "session.updated", "session": event["session"] })
                                     };
@@ -525,6 +533,12 @@ mod tests {
                                         && heard_ms >= ms
                                     {
                                         return;
+                                    }
+                                    if let Mode::ErrorAfter(ms) = mode
+                                        && heard_ms >= ms
+                                    {
+                                        let _ = socket.send(Message::text(json!({ "type": "error", "error": { "message": "x" } }).to_string()));
+                                        continue;
                                     }
                                     for (i, (start, end)) in regions.iter().enumerate() {
                                         if !started[i] && heard_ms >= start + 260.0 {
@@ -729,6 +743,30 @@ mod tests {
     #[test]
     fn a_session_that_ends_is_told_once_and_the_energy_listener_takes_over() {
         let server = Server::start(vec![(3000.0, 4000.0)], Mode::DropsAfter(1000.0));
+        let mut feeding = Feeding::new(Ok(server.base()), MAX);
+        feeding.feed(1000, false);
+        feeding.until(|f| !f.reports.lock().unwrap().is_empty());
+        assert_eq!(*feeding.reports.lock().unwrap(), [SESSION_FAILED]);
+        feeding.feed(1000, true);
+        feeding.feed(1500, false);
+        assert_eq!(feeding.segments.len(), 1, "cut by volume from then on");
+        assert_eq!(feeding.reports.lock().unwrap().len(), 1, "told once");
+    }
+
+    #[test]
+    fn a_server_that_answers_with_another_kind_of_detection_is_a_failed_session() {
+        let server = Server::start(vec![(500.0, 1500.0)], Mode::OtherDetection);
+        let mut feeding = Feeding::new(Ok(server.base()), MAX);
+        feeding.until(|f| !f.reports.lock().unwrap().is_empty());
+        assert_eq!(*feeding.reports.lock().unwrap(), [SESSION_FAILED]);
+        feeding.feed(1000, true);
+        feeding.feed(1500, false);
+        assert_eq!(feeding.segments.len(), 1, "cut by volume");
+    }
+
+    #[test]
+    fn an_error_event_while_the_session_runs_ends_it_once() {
+        let server = Server::start(vec![(3000.0, 4000.0)], Mode::ErrorAfter(1000.0));
         let mut feeding = Feeding::new(Ok(server.base()), MAX);
         feeding.feed(1000, false);
         feeding.until(|f| !f.reports.lock().unwrap().is_empty());

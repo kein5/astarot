@@ -557,6 +557,7 @@ mod tests {
         let own = CaptureError::from(Code::AsrCaptureEndpointChanged);
         assert_eq!(own, route(astarot_audio_routing::Code::AsrCaptureEndpointChanged));
         assert_eq!(own, Code::AsrCaptureEndpointChanged);
+        assert_ne!(own, Code::AsrCaptureEndpointInvalid);
         assert_ne!(own, CaptureError::from(Code::AsrCaptureEndpointInvalid));
         assert_eq!(own.to_string(), "asr_capture_endpoint_changed");
         assert_eq!(own.name(), "asr_capture_endpoint_changed");
