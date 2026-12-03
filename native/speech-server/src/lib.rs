@@ -47,6 +47,11 @@ pub mod codes {
     pub const START_TIMEOUT: &str = "speech_server_start_timeout";
     pub const READINESS: &str = "speech_server_readiness";
     pub const MODEL_TASKS: &str = "speech_server_model_tasks";
+    /// speech.cpp could not read one of the model files it was given (its `model_file` failure):
+    /// the file is not GGUF, or is shorter than its header says (#517). Which file it was is
+    /// [`crate::Health::unreadable`]; a download of the file again is the fix when it came from
+    /// the catalog.
+    pub const MODEL_UNREADABLE: &str = "speech_server_model_unreadable";
     pub const PROTOCOL: &str = "speech_server_protocol";
     pub const EXITED: &str = "speech_server_exited";
     pub const OUT_OF_MEMORY: &str = "speech_server_out_of_memory";

@@ -39,8 +39,8 @@ const QUIET_SOUND_MS: u32 = 300;
 const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
-const ASR_START_FAILURES: [&str; 5] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
-    "speech_server_device_failed", astarot_speech_server::codes::BUNDLE];
+const ASR_START_FAILURES: [&str; 6] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
+    "speech_server_device_failed", astarot_speech_server::codes::BUNDLE, astarot_speech_server::codes::MODEL_UNREADABLE];
 
 /// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
