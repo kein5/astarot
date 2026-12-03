@@ -5,6 +5,8 @@ import { requestCommand } from "../../../../../../logics/common/ipcClient.ts";
 import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { SAYS_REFUSAL, refusalOf, wasSent } from "../../../../../../logics/errors/featureRefusal.ts";
 import { useHotkeys, useSavedPhrases, useSaveButtonLogic } from "@logics_configs";
+import { useSavedPhraseRecording } from "../../../../../../logics/savedPhrases/useSavedPhraseRecording.ts";
+import { savedPhraseRecordingWords } from "../../../../../../logics/savedPhrases/savedPhraseRecording.ts";
 import * as styles from "./SavedPhrases.css.ts";
 import { SectionLabelComponent } from "../_components";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
@@ -18,8 +20,8 @@ import { isSettingsWindow, showingHotkeysPage } from "../../../../../../logics/c
 import { CHATBOX_MAX_LENGTH } from "../../../../../../logics/common/chatboxLength.ts";
 import {
     SAVED_PHRASE_AUDIO_EXTENSIONS, SAVED_PHRASE_AUDIO_MAX_SECONDS, SAVED_PHRASE_IDS, SAVED_PHRASE_MAX_CHARS, savedPhraseAudio,
-    savedPhraseAudioError, savedPhraseAudioSeconds, savedPhraseNumber, savedPhraseProblem, savedPhraseRequest, savedPhraseText,
-    type SavedPhraseId,
+    savedPhraseAudioError, savedPhraseAudioSeconds, savedPhraseNumber, savedPhraseProblem, savedPhraseRecordingStale, savedPhraseRequest,
+    savedPhraseText, type SavedPhraseAudio, type SavedPhraseId,
 } from "../../../../../../logics/savedPhrases/savedPhrases.ts";
 
 // Saved phrases (#445): eight slots, each a phrase, the audio that may play in place of reading it
@@ -99,19 +101,38 @@ const SavedPhraseSlot = ({ id }: { id: SavedPhraseId }) => {
     );
 };
 
-// A slot's audio (#1746): a WAV file that plays in place of reading the phrase aloud. The core keeps
-// a copy of the chosen file, so moving or deleting the file later changes nothing; choosing another
-// replaces it, and Remove goes back to reading the phrase aloud. The answer to either is every slot,
-// which the setting takes (ui_config_setter.ts); a refusal is said under the row.
+// What the row says of a slot's audio: none, the file chosen, or the voice recorded, and whether a
+// recording still says the phrase's words.
+const audioStatus = (t: (key: string, options?: Record<string, unknown>) => string, audio: SavedPhraseAudio | null, text: string) => {
+    if (!audio) return t("config_page.saved_phrases.audio.none");
+    const seconds = savedPhraseAudioSeconds(audio);
+    if (audio.source === "file") return t("config_page.saved_phrases.audio.chosen", { name: audio.name, seconds });
+    const recorded = t(audio.converted ? "config_page.saved_phrases.audio.recorded_converted" : "config_page.saved_phrases.audio.recorded", { seconds });
+    return savedPhraseRecordingStale(audio, text) ? `${recorded} ${t("config_page.saved_phrases.audio.stale")}` : recorded;
+};
+
+// A slot's audio (#1746): a WAV file, or the phrase's own speech recorded after the voice changer,
+// that plays in place of reading the phrase aloud. The core keeps a copy of a chosen file, so moving
+// or deleting the file later changes nothing; choosing another or recording replaces it, and Remove
+// goes back to reading the phrase aloud. The answer to a choice or a removal is every slot, which
+// the setting takes (ui_config_setter.ts); a recording's end reads the phrases again
+// (useSavedPhraseRecording.ts). A refusal is said under the row.
 const SavedPhraseAudioRow = ({ id }: { id: SavedPhraseId }) => {
     const { t } = useI18n();
     const { currentSavedPhrases } = useSavedPhrases();
+    const { recording, record, stop } = useSavedPhraseRecording();
     const problemId = useId();
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const number = savedPhraseNumber(id);
     const audio = savedPhraseAudio(currentSavedPhrases.data, id);
+    const text = savedPhraseText(currentSavedPhrases.data, id);
     const label = t("config_page.saved_phrases.audio.label", { number });
+    // This slot's recording, running or waiting for its answer; any recording keeps the others' Record.
+    const recordingHere = recording.phase !== "idle" && recording.slot === id;
+    const recordingElsewhere = recording.phase !== "idle" && recording.slot !== id;
+    const recordingError = recording.phase === "idle" && recording.slot === id && recording.error
+        ? (({ key, code }) => t(key, { code, max: SAVED_PHRASE_AUDIO_MAX_SECONDS }))(savedPhraseRecordingWords(recording.error)) : null;
     const say = (code: unknown) => setProblem(t(`config_page.saved_phrases.audio.errors.${savedPhraseAudioError(code)}`, { max: SAVED_PHRASE_AUDIO_MAX_SECONDS }));
     const change = async (endpoint: string, body: Readonly<Record<string, unknown>>) => {
         setBusy(true);
@@ -125,16 +146,28 @@ const SavedPhraseAudioRow = ({ id }: { id: SavedPhraseId }) => {
             setBusy(false);
         }
     };
-    const status = audio
-        ? t("config_page.saved_phrases.audio.chosen", { name: audio.name, seconds: savedPhraseAudioSeconds(audio) })
-        : t("config_page.saved_phrases.audio.none");
+    const status = recordingHere
+        ? t(`config_page.saved_phrases.audio.stages.${recording.stage ?? "pending"}`)
+        : audioStatus(t, audio, text);
+    const shown = problem ?? recordingError;
+    const locked = busy || recordingHere;
     return (
         <FormRow label={label} status={status} group
-            actions={problem && <FieldProblem id={problemId} text={problem} />}>
+            actions={shown && <FieldProblem id={problemId} text={shown} />}>
             <PathPickButton pick={{ kind: "file", extensions: [...SAVED_PHRASE_AUDIO_EXTENSIONS] }} label={label} current={null}
-                disabled={busy} onPicked={path => { void change("/run/import_saved_phrases_audio", { slot: id, path }); }}
+                disabled={locked} onPicked={path => { void change("/run/import_saved_phrases_audio", { slot: id, path }); }}
                 onUnavailable={code => setProblem(t(`path_picker.${code}`))} />
-            {audio && <Button disabled={busy} aria-label={t("config_page.saved_phrases.audio.remove_for", { number })}
+            {recordingHere
+                ? <Button disabled={recording.phase !== "recording"} aria-label={t("config_page.saved_phrases.audio.stop_for", { number })}
+                    onClick={() => { void stop(); }}>
+                    {t("config_page.saved_phrases.audio.stop")}
+                </Button>
+                // Recording reads the phrase's words: a slot without them has nothing to record.
+                : <Button disabled={busy || recordingElsewhere || !text.trim()} aria-label={t("config_page.saved_phrases.audio.record_for", { number })}
+                    onClick={() => { setProblem(null); void record(id); }}>
+                    {t("config_page.saved_phrases.audio.record")}
+                </Button>}
+            {audio && <Button disabled={locked} aria-label={t("config_page.saved_phrases.audio.remove_for", { number })}
                 onClick={() => { void change("/run/remove_saved_phrases_audio", { slot: id }); }}>
                 {t("config_page.saved_phrases.audio.remove")}
             </Button>}

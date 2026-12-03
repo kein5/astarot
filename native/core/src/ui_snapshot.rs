@@ -280,8 +280,14 @@ impl Slices {
                     let text = slot.get("text")?.as_str()?;
                     // The slot's audio as the core reads a saved slot's (#1746).
                     let audio = crate::config::schema::saved_phrase(id, slot).and_then(|phrase| phrase.get("audio").cloned());
-                    // A slot with only its audio is shown by the name of its file.
-                    let shown = if text.trim().is_empty() { audio.as_ref()?.get("name")?.as_str()? } else { text };
+                    // A slot with only its audio is shown by the name of its file, or by the words
+                    // it was recorded from.
+                    let shown = if text.trim().is_empty() {
+                        let audio = audio.as_ref()?;
+                        audio.get("name").or_else(|| audio.get("text"))?.as_str()?
+                    } else {
+                        text
+                    };
                     Some(SavedPhrase { id: (*id).into(), label: saved_phrase_label(shown, SAVED_PHRASE_LABEL_MAX_CHARS), audio: audio.is_some() })
                 })
                 .collect()
@@ -492,6 +498,11 @@ mod tests {
             ("saved_phrase_2", "laughter.wav", true),
             ("saved_phrase_5", "またね", false),
         ]);
+        // A recording whose words were cleared from the phrase afterwards: shown by them.
+        let recorded = json!({ "saved_phrase_6": { "text": "", "audio": {
+            "file": "saved_phrase_6-0123456789abcdef.wav", "source": "recording", "text": "おつかれさま", "converted": true, "ms": 900 } } });
+        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": recorded, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        assert_eq!(on.companion.saved_phrases.iter().map(|phrase| (phrase.label.as_str(), phrase.audio)).collect::<Vec<_>>(), vec![("おつかれさま", true)]);
     }
 
     #[test]

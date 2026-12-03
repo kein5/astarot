@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, componentOf } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
+import * as recordingShapes from "../../../../../../logics/savedPhrases/savedPhraseRecording.ts";
 
 // What a slot gives the field's save logic (useSaveButtonLogic), as the page hands it over.
 interface SaveOptions {
@@ -17,8 +18,11 @@ async function setup(inSettingsWindow = false, refused = false) {
     // The requests of a slot's audio (#1746), and the reply each gets.
     const requests: unknown[][] = [];
     let reply: unknown = { ok: true, endpoint: "/run/import_saved_phrases_audio", status: 200, result: {} };
-    // The field's own save, as the save logic reports it.
+    // The field's own save, as the save logic reports it, and the recording the page shows (#1746).
     const state = { saveState: "saved" };
+    const recorded: string[] = [];
+    let stops = 0;
+    const recordingState = { view: { phase: "idle", slot: null, stage: null, run: null, error: null, completed: 0 } as Record<string, unknown> };
     const phrases = { saved_phrase_1: { text: "こんにちは", audio: { file: "saved_phrase_1-0123456789abcdef.wav", source: "file", name: "hello.wav", ms: 1260 } },
         saved_phrase_2: { text: "" } };
     let answer: unknown = { status: 200, result: { ...phrases, saved_phrase_2: { text: "saved" } } };
@@ -40,6 +44,11 @@ async function setup(inSettingsWindow = false, refused = false) {
         "../../../../../../logics/common/ipcClient.ts": {
             requestCommand: async (...args: unknown[]) => { requests.push(args); return reply; },
         },
+        "../../../../../../logics/savedPhrases/savedPhraseRecording.ts": recordingShapes,
+        "../../../../../../logics/savedPhrases/useSavedPhraseRecording.ts": {
+            useSavedPhraseRecording: () => ({ recording: recordingState.view,
+                record: async (slot: string) => { recorded.push(slot); return true; }, stop: async () => { stops++; return true; } }),
+        },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
         "../_components/lead/Lead": { Lead: "lead" },
@@ -59,7 +68,7 @@ async function setup(inSettingsWindow = false, refused = false) {
         const row = findIn(s.slot(index), node => componentName(node) === "SavedPhraseAudioRow");
         return runtime.render(componentOf(row), row.props);
     };
-    const s = { runtime, page, slots, slot, calls, sets, writes, saves, state, requests, audioRow,
+    const s = { runtime, page, slots, slot, calls, sets, writes, saves, state, requests, audioRow, recorded, recordingState, stops: () => stops,
         answer: (next: unknown) => { answer = next; }, reply: (next: unknown) => { reply = next; } };
     return s;
 }
@@ -179,10 +188,11 @@ test("a slot's audio row names its slot and says which file plays, or that the p
         ["config_page.saved_phrases.audio.label:{\"number\":1}", "config_page.saved_phrases.audio.chosen:{\"name\":\"hello.wav\",\"seconds\":\"1.3\"}", true]);
     const pick = findIn(chosen, node => node.type === "pick");
     assert.deepEqual([pick.props.pick, pick.props.label, pick.props.current], [{ kind: "file", extensions: ["wav"] }, chosen.props.label, null]);
-    assert.equal(findIn(chosen, node => componentName(node) === "Button").props["aria-label"], "config_page.saved_phrases.audio.remove_for:{\"number\":1}");
+    const remove = (tree: TreeNode) => find(tree, (node: TreeNode) => componentName(node) === "Button" && String(node.props["aria-label"]).startsWith("config_page.saved_phrases.audio.remove_for"));
+    assert.equal(remove(chosen)?.props["aria-label"], "config_page.saved_phrases.audio.remove_for:{\"number\":1}");
     const none = findIn(s.audioRow(1), node => node.type === "row");
     assert.equal(none.props.status, "config_page.saved_phrases.audio.none");
-    assert.equal(find(none, (node: TreeNode) => componentName(node) === "Button"), null, "nothing to remove");
+    assert.equal(remove(none), null, "nothing to remove");
     s.runtime.unmount();
 });
 
@@ -211,7 +221,75 @@ test("a chosen file and Remove go to the core for the slot, and a refusal is sai
     assert.equal(row().props.actions.props.text, "path_picker.file_picker_unavailable");
 
     s.reply({ ok: true, endpoint: "/run/remove_saved_phrases_audio", status: 200, result: {} });
-    findIn(findIn(s.audioRow(0), node => node.type === "row"), node => componentName(node) === "Button").props.onClick();
+    findIn(findIn(s.audioRow(0), node => node.type === "row"),
+        node => componentName(node) === "Button" && String(node.props["aria-label"]).startsWith("config_page.saved_phrases.audio.remove_for")).props.onClick();
     assert.deepEqual(s.requests.at(-1)?.slice(0, 2), ["/run/remove_saved_phrases_audio", { slot: "saved_phrase_1" }]);
+    s.runtime.unmount();
+});
+
+// #1746: a slot with words can be recorded into its audio; one recording runs at a time.
+test("Record reads the slot's own words, and a recording shows its stage and a Stop on its slot only", async () => {
+    const s = await setup();
+    const row = (index: number) => findIn(s.audioRow(index), node => node.type === "row");
+    const named = (tree: TreeNode, name: string) => findIn(tree, node => componentName(node) === "Button" && String(node.props["aria-label"]).startsWith(name));
+    const record = (index: number) => named(row(index), "config_page.saved_phrases.audio.record_for");
+    assert.equal(record(0).props.disabled, false);
+    assert.equal(record(1).props.disabled, true, "a slot without words has nothing to record");
+    record(0).props.onClick();
+    assert.deepEqual(s.recorded, ["saved_phrase_1"]);
+
+    s.recordingState.view = { phase: "recording", slot: "saved_phrase_1", stage: "converting", run: 1, error: null, completed: 0 };
+    const recording = row(0);
+    assert.equal(recording.props.status, "config_page.saved_phrases.audio.stages.converting");
+    assert.equal(findIn(recording, node => node.type === "pick").props.disabled, true, "nothing else changes the slot meanwhile");
+    named(recording, "config_page.saved_phrases.audio.stop_for").props.onClick();
+    assert.equal(s.stops(), 1);
+    assert.equal(record(2).props.disabled, true, "another slot waits for the recording to end");
+
+    s.recordingState.view = { phase: "idle", slot: "saved_phrase_1", stage: null, run: 1, error: "saved_phrase_recording_conversion_running", completed: 0 };
+    assert.equal(row(0).props.actions.props.text, 'config_page.saved_phrases.audio.recording_errors.saved_phrase_recording_conversion_running:{"code":"saved_phrase_recording_conversion_running","max":30}');
+    assert.equal(row(1).props.actions, null, "the error is the slot's that was recorded");
+    s.recordingState.view = { phase: "idle", slot: "saved_phrase_1", stage: null, run: 1, error: "tts_engine_voice_unset", completed: 0 };
+    assert.equal(row(0).props.actions.props.text, 'config_page.saved_phrases.audio.recording_errors.failed:{"code":"tts_engine_voice_unset","max":30}');
+    s.runtime.unmount();
+});
+
+test("a recorded voice says whether it was converted and when the words changed since", async () => {
+    const s = await setup();
+    const recordedAudio = (text: string, converted: boolean) => ({ file: "saved_phrase_1-0123456789abcdef.wav", source: "recording", text, converted, ms: 2000 });
+    const status = async (audio: unknown) => {
+        const phrases = { saved_phrase_1: { text: "こんにちは", audio } };
+        const runtime = hooks();
+        const { SavedPhrases } = await loadModule<typeof import("./SavedPhrases.tsx")>(new URL("./SavedPhrases.tsx", import.meta.url), runtime, {
+            "@useI18n": { useI18n: () => ({ t: (key: string, options?: Record<string, unknown>) => options ? `${key}:${JSON.stringify(options)}` : key }) },
+            "@logics_configs": {
+                useHotkeys: () => ({ currentHotkeys: { data: {}, state: "ok" }, setHotkeys: async () => true }),
+                useSavedPhrases: () => ({ currentSavedPhrases: { data: phrases, state: "ok" }, setSavedPhrases: async () => ({}) }),
+                useSaveButtonLogic: (options: SaveOptions) => ({ variable: options.variable, onChangeFunction() {}, saveFunction() {}, leaveFunction() {}, revert() {}, error: null, saveState: "saved" }),
+            },
+            "../_components": { SectionLabelComponent: "heading" },
+            "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+            "../_components/field_problem/FieldProblem": { FieldProblem: "problem" },
+            "../_components/form_row/FormRow": { FormRow: "row" },
+            "../_components/path_field/PathField": { PathPickButton: "pick" },
+            "../_components/hint/Hint": { HintDescriptions: "hints" },
+            "../_components/lead/Lead": { Lead: "lead" },
+            "../_templates/Templates": { EntryWithSaveButtonContainer: "entry", HotkeysEntryContainer: "hotkey" },
+            "../../../../../../logics/common/chatboxLength.ts": { CHATBOX_MAX_LENGTH: 144 },
+            "../../../../../../logics/savedPhrases/savedPhraseRecording.ts": recordingShapes,
+        "../../../../../../logics/savedPhrases/useSavedPhraseRecording.ts": { useSavedPhraseRecording: () => ({ recording: s.recordingState.view, record: async () => true, stop: async () => true }) },
+            "../../../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => false, showingHotkeysPage: async () => {} },
+        });
+        const page = runtime.render(SavedPhrases);
+        const slot = nodesIn(page).find(node => componentName(node) === "SavedPhraseSlot");
+        assert.ok(slot);
+        const audioRow = findIn(runtime.render(componentOf(slot), slot.props), node => componentName(node) === "SavedPhraseAudioRow");
+        const shown = findIn(runtime.render(componentOf(audioRow), audioRow.props), node => node.type === "row").props.status;
+        runtime.unmount();
+        return shown;
+    };
+    assert.equal(await status(recordedAudio("こんにちは", true)), 'config_page.saved_phrases.audio.recorded_converted:{"seconds":"2.0"}');
+    assert.equal(await status(recordedAudio("こんにちは", false)), 'config_page.saved_phrases.audio.recorded:{"seconds":"2.0"}');
+    assert.equal(await status(recordedAudio("またね", false)), 'config_page.saved_phrases.audio.recorded:{"seconds":"2.0"} config_page.saved_phrases.audio.stale');
     s.runtime.unmount();
 });

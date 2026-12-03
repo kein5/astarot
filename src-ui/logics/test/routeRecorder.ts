@@ -8,6 +8,7 @@ import * as exitExpectation from "../common/sidecarExitExpectation.ts";
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
 import * as virtualMicShapes from "../voice/virtualMic.ts";
 import * as voiceAuditionShapes from "../voice/voiceAudition.ts";
+import * as savedPhraseRecordingShapes from "../savedPhrases/savedPhraseRecording.ts";
 import * as stopVoiceShapes from "../voice/stopVoice.ts";
 import * as gpuCheckShapes from "../support/gpuCheck.ts";
 import * as talkAiShapes from "../talk_ai/talkAi.ts";
@@ -109,6 +110,7 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
     ["./voice/useVcRuntimes", "../voice/useVcRuntimes.ts", {}],
     ["./voice/useVirtualMic", "../voice/useVirtualMic.ts", { "./virtualMic.ts": virtualMicShapes }],
     ["./voice/useVoiceAudition", "../voice/useVoiceAudition.ts", { "./voiceAudition.ts": voiceAuditionShapes }],
+    ["./savedPhrases/useSavedPhraseRecording", "../savedPhrases/useSavedPhraseRecording.ts", { "./savedPhraseRecording.ts": savedPhraseRecordingShapes }],
     // The stop gives a refusal to the voice's page (#1328), which its own tests read.
     ["./voice/useStopVoice", "../voice/useStopVoice.ts", { "./stopVoice.ts": stopVoiceShapes, "./useVoice.ts": { updateError: () => {} } }],
     ["./support/useGpuCheck", "../support/useGpuCheck.ts", { "./gpuCheck.ts": gpuCheckShapes }],
