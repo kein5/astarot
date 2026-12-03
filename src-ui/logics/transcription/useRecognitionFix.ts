@@ -12,7 +12,8 @@ import type { Sent } from "../voice/useModelDownloads";
 // again: a model downloaded again in the same place (#517). source: "speaker" when it is Listening's
 // own model, for the apply. field: the asr row's field the file fills, which has to hold it still
 // for the switch to turn on.
-// applying: the ready job whose apply was sent, so that it is sent once; refused: the code of that
+// applying: the ready job whose apply was sent, so that it is sent once; applied: that apply's answer
+// says the core wrote the job's file into the field the apply named; refused: the code of that
 // apply's refusal, which the dialog says. unanswered: the start's answer never came, so the wait
 // ends, and the dialog says how to go on (decision 1 of PR #1806, decided (c)).
 export interface RecognitionFixWait {
@@ -25,6 +26,7 @@ export interface RecognitionFixWait {
     source?: "speaker";
     field?: AsrFileField;
     applying?: string;
+    applied?: boolean;
     refused?: string;
     unanswered?: boolean;
 }
@@ -55,16 +57,21 @@ const follow = (wait: RecognitionFixWait, started: Promise<Sent>) => {
     }));
 };
 
-// The apply of the wait's ready job, sent once. One the sender did not send, as it sends no request
-// while another of the downloads waits for its answer, is sent again once none waits. One the core
-// refused, or that did not reach it, gives the wait its code. Without an answer, the job's phase
-// says whether it went through.
+// The apply of the wait's ready job, sent once. It reads the wait as it is now, not as the render
+// that asked drew it: React runs an effect twice when it mounts in a development build, and the
+// second run would send it again. One the sender did not send, as it sends no request while another
+// of the downloads waits for its answer, is sent again once none waits. One that went through marks
+// the wait applied; one the core refused, or that did not reach it, gives the wait its code.
+// Without an answer, the job's phase says whether it went through.
 const apply = (wait: RecognitionFixWait, job: string, send: () => Promise<Sent>) => {
-    const sent = { ...wait, applying: job };
+    const now = fixes.get("waiting");
+    if (!now || now.model !== wait.model || now.job !== wait.job || now.applying === job) return;
+    const sent = { ...now, applying: job };
     fixes.set("waiting", sent);
     void send().then(answers(sent, reply => {
         if (!reply) return { ...sent, applying: undefined };
-        if (reply.ok || reply.reason === "unconfirmed" || reply.reason === "relayed") return sent;
+        if (reply.ok) return { ...sent, applied: true };
+        if (reply.reason === "unconfirmed" || reply.reason === "relayed") return sent;
         return { ...sent, refused: refusalOf(reply)?.code || (reply.reason === "refused" ? "download_failed" : "backend_unavailable") };
     }));
 };

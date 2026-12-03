@@ -737,13 +737,52 @@ test("an apply the sender did not send while another request waited is sent once
     s.render();
     s.render();
     assert.deepEqual(s.events, [applyOf("new"), applyOf("new")]);
+    // Another request's refusal is that request's: this apply's own answer says it went through.
     await settled();
-    s.render();
-    assert.equal(waitingOf(s)?.job, "new", "another request's refusal is not this apply's");
-    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
     assert.deepEqual(s.events.slice(2), [["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(waitingOf(s), null);
+});
+
+// React runs an effect twice when it mounts in a development build, both times with the wait it drew
+// with. The apply reads the wait as it is now, so the second run sends nothing.
+test("the apply of a ready job is sent once, also when the effect runs again with the wait it drew with", async context => {
+    const s = await fixture(context);
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    const drawn = waitingOf(s);
+    assert.ok(drawn);
+    const sent: string[] = [];
+    const send = () => { sent.push("apply"); return new Promise<IpcReply | null>(() => {}); };
+    const { apply } = s.runtime.render(s.hook.useRecognitionFix);
+    apply(drawn, "new", send);
+    apply(drawn, "new", send);
+    assert.deepEqual(sent, ["apply"]);
+    assert.equal(waitingOf(s)?.applying, "new");
+});
+
+// The dialog's own apply names the input, and its answer says the core wrote the file there: the
+// language fix is done then, even when a later job of the model takes this one's place before the
+// saved settings come back.
+test("the language fix is done once its own apply went through, though a later job of the model followed", async context => {
+    const s = await fixture(context);
+    const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    await settled();
+    s.events.length = 0;
+    const paths = { model: "/models/qwen3-asr.gguf" };
+    s.state.observation = "11";
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready", paths } };
+    s.render();
+    assert.deepEqual(s.events, [["/run/apply_model_download", { id: "qwen3-asr-06b-q8", job_id: "new", expected: { model: "" }, source: "speaker" }]]);
+    s.state.observation = "12";
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "checked", phase: "verifying" } };
+    await settled();
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
+    assert.equal(waitingOf(s), null);
 });
 
 // The start's answer may come late (the downloads' requests wait for theirs as long as any takes):

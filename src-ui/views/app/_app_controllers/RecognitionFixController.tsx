@@ -107,13 +107,15 @@ export const RecognitionFixController = () => {
             ...(source && { source }) }));
     }, [ready, busy, waiting]);
     // The model is there once this job's apply has gone through: a path saved does not say whose
-    // apply saved it, and a model downloaded again keeps its path (#517). A model that tells the
-    // language is the switch's once the field its server loads holds the job's file as well: an
-    // Apply that names no input (the catalog page's) writes Mic input's field, and the saved settings
-    // come after the apply's answer.
-    const arrived = !!waiting && ours?.phase === "applied" && (!!waiting.again || loadsDownload(waiting.fix.source, asr, ours));
-    // Cancelled, failed, or a later download or check of the model took its place: its own card says why.
-    const abandoned = followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled";
+    // apply saved it, and a model downloaded again keeps its path (#517). The dialog's own apply names
+    // the input, so its answer says so by itself (waiting.applied). Another apply of the job, seen in
+    // its phase, may not: a model that tells the language is the switch's once the field its server
+    // loads holds the job's file as well, as an Apply that names no input (the catalog page's) writes
+    // Mic input's field, and the saved settings come after the apply's answer.
+    const arrived = !!waiting && (!!waiting.applied || (ours?.phase === "applied" && (!!waiting.again || loadsDownload(waiting.fix.source, asr, ours))));
+    // Cancelled, failed, or a later download or check of the model took its place: its own card says
+    // why. Not once the dialog's own apply went through: the model is there whatever came after.
+    const abandoned = !waiting?.applied && (followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled");
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
     // model it loaded until it is stopped (#1149 links the server to the switches). Only this
     // apply's own answer says so: another request's refusal is that request's.
