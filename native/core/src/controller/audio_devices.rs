@@ -708,7 +708,7 @@ impl AudioDevices {
                 result["tts_output_is_cable"] = json!(!output.is_empty() && pairs.iter().any(|p| same_output(&output, &p.playback)));
                 result["cables"] = Value::Array(pairs.iter().map(Self::cable_json).collect());
             }
-            Err(_) => result["error"] = json!("audio_devices_unavailable"),
+            Err(_) => result["error"] = json!(UiErrorCode::AudioDevicesUnavailable.as_str()),
         }
         result
     }
@@ -717,7 +717,7 @@ impl AudioDevices {
     fn virtual_mic_test(&self, data: &Value) -> Reply {
         let Some(devices) = self.platform.cables() else { return Reply::conflict("virtual_mic_unsupported") };
         let playback = data.get("playback").filter(|_| data.is_object());
-        let Ok(cables) = devices.find_cables() else { return Reply::conflict("audio_devices_unavailable") };
+        let Ok(cables) = devices.find_cables() else { return Reply::conflict(UiErrorCode::AudioDevicesUnavailable.as_str()) };
         let Some(pair) = cables.into_iter().find(|c| playback.and_then(Value::as_str) == Some(c.playback.as_str())) else {
             return Reply::conflict("virtual_mic_missing");
         };

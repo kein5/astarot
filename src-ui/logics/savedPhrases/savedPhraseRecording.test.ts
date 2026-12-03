@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
+import { codesNamedIn } from "../test/coreCodes.ts";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
 import { replyOf, trackedRequests } from "../test/featureAnswers.ts";
@@ -12,7 +12,6 @@ import * as shapes from "./savedPhraseRecording.ts";
 import type { RecordingState, RecordingView } from "./savedPhraseRecording.ts";
 import { SAVED_PHRASE_AUDIO_ERRORS } from "./savedPhrases.ts";
 
-const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 const recording = (run: number, slot = "saved_phrase_1", stage: RecordingState["stage"] = "speaking"): RecordingState =>
     ({ state: "recording", run, slot: slot as RecordingState["slot"], stage, last_run: null, last_slot: null, outcome: null, error_code: null });
 const ended = (run: number, last: number | null, outcome: RecordingState["outcome"], error_code: string | null = null): RecordingState =>
@@ -57,9 +56,9 @@ test("a recording shown runs until the core says its own run ended, and only a c
 
 test("each code a recording ends with has its words in both languages, and others name the code", () => {
     // Every recording code the core answers with is one the page says in words.
-    const sources = ["native/core/src/controller/saved_phrases.rs", "native/core/src/controller/voice/mod.rs", "native/core/src/controller/voice/recording.rs"]
-        .map(read).join("\n");
-    const core = new Set([...sources.matchAll(/"(saved_phrase_recording_[a-z_]+)"/g)].map(match => match[1]));
+    const core = codesNamedIn(["native/core/src/controller/saved_phrases.rs", "native/core/src/controller/voice/mod.rs", "native/core/src/controller/voice/recording.rs"],
+        /saved_phrase_recording_[a-z_]+/);
+    assert.ok(core.size > 5, String(core.size));
     for (const code of core) assert.ok((shapes.SAVED_PHRASE_RECORDING_ERRORS as readonly string[]).includes(code), code);
     assert.deepEqual(shapes.savedPhraseRecordingWords("saved_phrase_recording_busy"),
         { key: "config_page.saved_phrases.audio.recording_errors.saved_phrase_recording_busy", code: "saved_phrase_recording_busy" });

@@ -23,6 +23,7 @@ use super::messages::{SpeechStage, SpokenMessage};
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::Platform;
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use crate::protocol::input::{DirectVoiceSettings, ObjectSetting, VoiceSettingsChange};
 use flow::{FlowState, IoTrace, IoTraces};
@@ -32,12 +33,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
+use astarot_audio_routing::Code as RouteCode;
 use astarot_audio_routing::graph::{Source, SourceId, parse_source};
 use astarot_audio_routing::monitor::{MonitorOptions, MonitorSpec, MonitorTee};
 use astarot_audio_routing::mute_state::MuteState;
 use astarot_audio_routing::router::{Output, PlaybackToken};
 use astarot_audio_routing::voice_route::{MuteBus, RouteOptions, VoiceRoute};
 use astarot_speech_server::{Code as SpeechCode, Profile};
+use astarot_tts::Code as TtsCode;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
 use astarot_tts::in_app_voicevox::InAppVoicevox;
@@ -73,7 +76,7 @@ const TTS_START_FAILURES: [SpeechCode; 6] = [
 /// The code a failed server start is told by: the server's own when it has its own next step
 /// ([`TTS_START_FAILURES`]), else the generic one.
 fn tts_start_failure(code: Option<SpeechCode>) -> &'static str {
-    code.filter(|code| TTS_START_FAILURES.contains(code)).map_or("speech_server_start_failed", SpeechCode::as_str)
+    code.filter(|code| TTS_START_FAILURES.contains(code)).map_or(UiErrorCode::SpeechServerStartFailed.as_str(), SpeechCode::as_str)
 }
 const ENGINE_URL_FIELDS: [&str; 4] = ["voicevox", "coeiroink", "aivis", "sharevox"];
 const ENGINE_VOICE_LIMIT: usize = 500;
@@ -103,11 +106,11 @@ impl AuditionServer {
     fn ready_url(&self, core: &Weak<Core>, token: &CancelToken) -> Result<String, String> {
         let deadline = Instant::now() + TTS_SERVER_WAIT;
         loop {
-            let core = core.upgrade().ok_or("voice_audition_closed")?;
+            let core = core.upgrade().ok_or(UiErrorCode::VoiceAuditionClosed.as_str())?;
             let hub = core.speech_servers().hub();
             // The run, unlike the public generation, stays when a server ends by itself.
             if hub.current_run(profile(self.role)) != Some(self.run) {
-                return Err("voice_audition_server_not_ready".into());
+                return Err(UiErrorCode::VoiceAuditionServerNotReady.as_str().into());
             }
             let row = hub.profile_state(profile(self.role));
             match row.health.state {
@@ -115,15 +118,15 @@ impl AuditionServer {
                     return Err(tts_start_failure(row.health.error_code).into());
                 }
                 astarot_speech_server::State::Ready => {
-                    return hub.binding(profile(self.role)).map_err(|_| "voice_audition_server_not_ready".into());
+                    return hub.binding(profile(self.role)).map_err(|_| UiErrorCode::VoiceAuditionServerNotReady.as_str().into());
                 }
                 astarot_speech_server::State::Preparing => {}
                 // Stopped meanwhile, by the switch's OFF.
-                _ => return Err("voice_audition_server_not_ready".into()),
+                _ => return Err(UiErrorCode::VoiceAuditionServerNotReady.as_str().into()),
             }
             drop(core);
             if Instant::now() >= deadline {
-                return Err("speech_server_start_timeout".into());
+                return Err(UiErrorCode::SpeechServerStartTimeout.as_str().into());
             }
             if token.wait(Duration::from_millis(50)) {
                 return Err(token.reason().code().to_owned());
@@ -680,14 +683,14 @@ impl Voice {
     fn tts_roles(&self, core: &Core, generation: u64, allow_muted: bool) -> Result<Vec<&'static str>, &'static str> {
         let state = self.bus.status();
         if generation != state.tts_generation {
-            return Err("tts_state_changed");
+            return Err(UiErrorCode::TtsStateChanged.as_str());
         }
         // Name the blocking condition: the UI turns each code into its next step.
         if state.closed {
-            return Err("voice_route_closed");
+            return Err(RouteCode::VoiceRouteClosed.as_str());
         }
         if state.muted && !allow_muted {
-            return Err("voice_route_muted");
+            return Err(UiErrorCode::VoiceRouteMuted.as_str());
         }
         Self::roles_of(core, &self.bus.settings(), core.config().read(keys::ENABLE_TRANSLATION))
     }
@@ -696,32 +699,32 @@ impl Voice {
     /// selected tab that the modes read, each as its server's role.
     fn roles_of(core: &Core, settings: &VoiceSettings, translating: bool) -> Result<Vec<&'static str>, &'static str> {
         if settings.mode == "off" && settings.mic_mode == "off" {
-            return Err("tts_source_not_selected");
+            return Err(UiErrorCode::TtsSourceNotSelected.as_str());
         }
         let config = core.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
         let your_language = config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab]["1"]["language"].clone();
         let mut languages = Vec::new();
         if settings.mode == "original" {
-            languages.push(your_language.as_str().ok_or("speech_server_or_settings_not_ready")?.to_owned());
+            languages.push(your_language.as_str().ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?.to_owned());
         }
         if settings.mic_mode == "original" {
-            languages.push(core.mic_speech_language(your_language.as_str()).ok_or("speech_server_or_settings_not_ready")?);
+            languages.push(core.mic_speech_language(your_language.as_str()).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
         }
         if settings.mode == "translated" || settings.mic_mode == "translated" {
             let target = config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab][&settings.target_slot].clone();
             if target.is_null() && settings.mic_mode != "original" {
-                return Err("speech_server_or_settings_not_ready");
+                return Err(UiErrorCode::SpeechServerOrSettingsNotReady.as_str());
             }
             if translating && target["enable"] == true {
-                languages.push(target["language"].as_str().ok_or("speech_server_or_settings_not_ready")?.to_owned());
+                languages.push(target["language"].as_str().ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?.to_owned());
             } else if settings.mic_mode != "original" {
-                return Err("tts_translation_not_ready");
+                return Err(UiErrorCode::TtsTranslationNotReady.as_str());
             }
         }
         let mut roles = Vec::new();
         for language in languages {
-            let tag = tts_settings::language_tag(&language).map_err(|_| "tts_language_unsupported")?;
+            let tag = tts_settings::language_tag(&language).map_err(|_| UiErrorCode::TtsLanguageUnsupported.as_str())?;
             let role = if tag == "ja" { "japanese" } else { "multilingual" };
             if !roles.contains(&role) {
                 roles.push(role);
@@ -729,7 +732,7 @@ impl Voice {
         }
         // Checked before any server starts, so this never costs a model load.
         if settings.playback_device().chars().all(char::is_whitespace) {
-            return Err("tts_output_missing");
+            return Err(UiErrorCode::TtsOutputMissing.as_str());
         }
         Ok(roles)
     }
@@ -744,7 +747,7 @@ impl Voice {
 
     fn enable_tts(&self, core: &Core, data: &Value) -> Reply {
         let generation = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("generation")).filter(|g| g.is_u64()).and_then(Value::as_u64);
-        let Some(generation) = generation else { return refused(400, "invalid_tts_toggle") };
+        let Some(generation) = generation else { return refused(400, UiErrorCode::InvalidTtsToggle.as_str()) };
         let attempt = Arc::new(AtomicBool::new(false));
         self.owner.lock().unwrap().attempts.push(attempt.clone());
         let mut started: HashMap<&'static str, u64> = HashMap::new();
@@ -754,7 +757,7 @@ impl Voice {
             // A failed or cancelled ON leaves no server of its own running.
             self.release_tts_servers(core, Some(&started), false);
             // OFF during ON is the user's choice, not an error to report.
-            return refused(409, if attempt.load(Ordering::SeqCst) { "tts_enable_cancelled" } else { code });
+            return refused(409, if attempt.load(Ordering::SeqCst) { UiErrorCode::TtsEnableCancelled.as_str() } else { code });
         }
         ok(self.status())
     }
@@ -782,10 +785,10 @@ impl Voice {
         };
         if let Some((voice, device)) = in_app {
             if voice.is_empty() {
-                return Err("tts_engine_voice_unset");
+                return Err(TtsCode::TtsEngineVoiceUnset.as_str());
             }
-            let style: u32 = voice.parse().map_err(|_| "tts_engine_voice_missing")?;
-            self.voicevox.prepare(device, style, &|| attempt.load(Ordering::SeqCst)).map_err(|error| if error.code() == "cancelled" { "tts_enable_cancelled" } else { voicevox::static_code(error.code()) })?;
+            let style: u32 = voice.parse().map_err(|_| TtsCode::TtsEngineVoiceMissing.as_str())?;
+            self.voicevox.prepare(device, style, &|| attempt.load(Ordering::SeqCst)).map_err(|error| if error.code() == "cancelled" { UiErrorCode::TtsEnableCancelled.as_str() } else { voicevox::static_code(error.code()) })?;
         }
         let _settings = self.settings_lock.lock().unwrap();
         let roles = self.tts_roles(core, generation, false)?;
@@ -794,16 +797,16 @@ impl Voice {
             // Japanese is read by an engine the user installed and runs (ADR-008): it must
             // answer and have a voice chosen. The app never starts it.
             if settings.engine_voice_id.is_empty() {
-                return Err("tts_engine_voice_unset");
+                return Err(TtsCode::TtsEngineVoiceUnset.as_str());
             }
             let engine = settings.japanese_engine.as_str();
-            let client = EngineClient::new(engine, settings.engine_url(engine)).map_err(|_| "speech_server_or_settings_not_ready")?;
-            client.check_health(None).map_err(|_| "tts_engine_not_ready")?;
+            let client = EngineClient::new(engine, settings.engine_url(engine)).map_err(|_| UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?;
+            client.check_health(None).map_err(|_| TtsCode::TtsEngineNotReady.as_str())?;
         }
         let mut urls = Vec::new();
         for role in roles.iter().filter(|role| settings.uses_speechcpp(role)) {
             let url = if Self::role_server(&settings, role) == "bundled" {
-                core.speech_servers().hub().binding(profile(role)).map_err(|_| "speech_server_not_ready")?
+                core.speech_servers().hub().binding(profile(role)).map_err(|_| UiErrorCode::SpeechServerNotReady.as_str())?
             } else {
                 Self::role_url(&settings, role).to_owned()
             };
@@ -814,18 +817,18 @@ impl Voice {
         for url in urls {
             // A stopped bundled server and an unreachable external URL both need the user to
             // start (or fix) the server for that language.
-            let client = SpeechCppTts::new(&url).map_err(|_| "speech_server_or_settings_not_ready")?;
-            client.check_health().map_err(|_| "speech_server_not_ready")?;
+            let client = SpeechCppTts::new(&url).map_err(|_| UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?;
+            client.check_health().map_err(|_| UiErrorCode::SpeechServerNotReady.as_str())?;
         }
         // OFF bypasses the settings lock: the epoch is checked again under the owner's.
         let owner = self.owner.lock().unwrap();
         for role in roles.iter().filter(|role| settings.uses_speechcpp(role) && Self::role_server(&settings, role) == "bundled") {
-            core.speech_servers().hub().binding(profile(role)).map_err(|_| "speech_server_not_ready")?;
+            core.speech_servers().hub().binding(profile(role)).map_err(|_| UiErrorCode::SpeechServerNotReady.as_str())?;
         }
         let enabled = self.bus.set_enabled(true, Some(generation));
         drop(owner);
         if !enabled {
-            return Err("tts_state_changed");
+            return Err(UiErrorCode::TtsStateChanged.as_str());
         }
         Ok(())
     }
@@ -843,14 +846,14 @@ impl Voice {
                     Self::take_held(&mut self.owner.lock().unwrap(), role, current.generation, started);
                     continue;
                 }
-                astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
+                astarot_speech_server::State::Stopping => return Err(SpeechCode::SpeechServerBusy.as_str()),
                 _ => {}
             }
-            let options = core.speech_servers().start_options(core, profile(role)).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" })?;
+            let options = core.speech_servers().start_options(core, profile(role)).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() })?;
             let mut owner = self.owner.lock().unwrap();
             // OFF takes this lock too: it either cancels first or sees ownership.
             if attempt.load(Ordering::SeqCst) {
-                return Err("tts_enable_cancelled");
+                return Err(UiErrorCode::TtsEnableCancelled.as_str());
             }
             // The launch starts its servers under this lock (#1154): read the server again.
             let current = row(role);
@@ -859,10 +862,10 @@ impl Voice {
                     Self::take_held(&mut owner, role, current.generation, started);
                     continue;
                 }
-                astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
+                astarot_speech_server::State::Stopping => return Err(SpeechCode::SpeechServerBusy.as_str()),
                 _ => {}
             }
-            hub.start(profile(role), options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
+            hub.start(profile(role), options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() })?;
             // A start succeeds only from this generation and takes the next one.
             started.insert(role, current.generation + 1);
             owner.owned.insert(role, current.generation + 1);
@@ -879,20 +882,20 @@ impl Voice {
                 }
                 if rows.iter().any(|(role, row)| matches!(row.health.state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Stopping) || started.get(role).is_some_and(|run| *run != row.generation)) {
                     // Stopped from Settings meanwhile.
-                    return Err("speech_server_not_ready");
+                    return Err(UiErrorCode::SpeechServerNotReady.as_str());
                 }
                 if rows.iter().all(|(_, row)| row.health.state == astarot_speech_server::State::Ready) {
                     return Ok(());
                 }
                 if self.bus.generation() != generation {
-                    return Err("tts_state_changed");
+                    return Err(UiErrorCode::TtsStateChanged.as_str());
                 }
                 if Instant::now() >= deadline {
-                    return Err("speech_server_start_timeout");
+                    return Err(UiErrorCode::SpeechServerStartTimeout.as_str());
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            Err("tts_enable_cancelled")
+            Err(UiErrorCode::TtsEnableCancelled.as_str())
         })();
         let mut owner = self.owner.lock().unwrap();
         for role in roles {
@@ -937,14 +940,14 @@ impl Voice {
             return Ok(None);
         }
         let role = server.name();
-        let options = core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" })?;
+        let options = core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() })?;
         let hub = core.speech_servers().hub();
         let mut owner = self.owner.lock().unwrap();
         let current = hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
         if !matches!(current.health.state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed) {
             return Ok(None);
         }
-        hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
+        hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() })?;
         owner.held.insert(role, current.generation + 1);
         Ok(Some(current.generation + 1))
     }
@@ -1008,7 +1011,7 @@ impl Voice {
             }
             // Saves and language changes can alter the roles while TTS stays on.
             match self.tts_roles(core, state.tts_generation, true) {
-                Err("tts_state_changed") => continue,
+                Err(code) if code == UiErrorCode::TtsStateChanged.as_str() => continue,
                 Ok(roles) if roles.contains(&role) => return Some(state.tts_generation),
                 _ => return None,
             }
@@ -1063,7 +1066,7 @@ impl Voice {
             shaped && ROLES.contains(&o["role"].as_str().unwrap_or("")) && o.get("request_id").is_none_or(|id| request_id(id).is_some())
         });
         if !valid {
-            return refused(400, "tts_role_invalid");
+            return refused(400, UiErrorCode::TtsRoleInvalid.as_str());
         }
         let object = object.expect("checked above");
         let role: &'static str = if object["role"] == "japanese" { "japanese" } else { "multilingual" };
@@ -1086,14 +1089,14 @@ impl Voice {
             result.insert("request_id".into(), id.clone());
         }
         // The base is set before the server is asked, so it stays when the asking fails.
-        let base = if server == "bundled" { core.speech_servers().hub().binding(profile(role)).map_err(|_| "speech_server_not_ready".to_owned()) } else { Ok(configured_url.clone()) };
+        let base = if server == "bundled" { core.speech_servers().hub().binding(profile(role)).map_err(|_| UiErrorCode::SpeechServerNotReady.as_str().to_owned()) } else { Ok(configured_url.clone()) };
         let outcome = base.and_then(|base| {
             result.insert("base_url".into(), json!(base));
-            let client = SpeechCppTts::new(&base).map_err(|_| "tts_model_options_unavailable".to_owned())?;
+            let client = SpeechCppTts::new(&base).map_err(|_| TtsCode::TtsModelOptionsUnavailable.as_str().to_owned())?;
             let options = client.get_model_options(None).map_err(|e| e.code().to_owned())?;
             let current = core.speech_servers().hub().state().iter().find(|(p, _)| *p == profile(role)).map(|(_, s)| s.generation);
             if server == "bundled" && current != generation {
-                return Err("tts_state_changed".to_owned());
+                return Err(UiErrorCode::TtsStateChanged.as_str().to_owned());
             }
             Ok(serde_json::to_value(options).expect("options serialize"))
         });
@@ -1114,7 +1117,7 @@ impl Voice {
         // In-app VOICEVOX has no URL: its voices are those of the downloaded voice models.
         if data.get("engine").and_then(Value::as_str) == Some(tts_settings::VOICEVOX_CORE) {
             let id = data.as_object().filter(|o| o.len() <= 3 && o.keys().all(|k| ["engine", "url", "request_id"].contains(&k.as_str()))).and_then(|o| request_id(o.get("request_id")?));
-            let Some(id) = id else { return refused(400, "tts_engine_request_invalid") };
+            let Some(id) = id else { return refused(400, UiErrorCode::TtsEngineRequestInvalid.as_str()) };
             let places = &self.voicevox_places;
             return ok(voicevox::voices_answer(id, places.worker.as_deref(), &places.runtimes_root, &places.models_root, places.target, self.voicevox.status()));
         }
@@ -1125,7 +1128,7 @@ impl Voice {
             let id = request_id(&o["request_id"])?;
             Some((engine, url, id))
         });
-        let Some((engine, url, id)) = shaped else { return refused(400, "tts_engine_request_invalid") };
+        let Some((engine, url, id)) = shaped else { return refused(400, UiErrorCode::TtsEngineRequestInvalid.as_str()) };
         let mut result = Map::new();
         result.insert("request_id".into(), json!(id));
         result.insert("engine".into(), json!(engine));
@@ -1135,14 +1138,14 @@ impl Voice {
         result.insert("voices".into(), json!([]));
         result.insert("error_code".into(), Value::Null);
         let Ok(url) = tts_settings::local_url(url) else {
-            result.insert("error_code".into(), json!("tts_engine_url_invalid"));
+            result.insert("error_code".into(), json!(UiErrorCode::TtsEngineUrlInvalid.as_str()));
             return ok(Value::Object(result));
         };
         result.insert("url".into(), json!(url));
         let client = match EngineClient::new(engine, &url) {
             Ok(client) => client,
             Err(_) => {
-                result.insert("error_code".into(), json!("tts_engine_not_ready"));
+                result.insert("error_code".into(), json!(TtsCode::TtsEngineNotReady.as_str()));
                 return ok(Value::Object(result));
             }
         };
@@ -1165,7 +1168,7 @@ impl Voice {
             Ok(())
         })();
         if let Err(error) = outcome {
-            let code = if error.code().is_empty() { "tts_engine_not_ready" } else { error.code() };
+            let code = if error.code().is_empty() { TtsCode::TtsEngineNotReady.as_str() } else { error.code() };
             result.insert("error_code".into(), json!(code));
         }
         ok(Value::Object(result))
@@ -1186,7 +1189,7 @@ impl Voice {
         if settings.routing != current.routing || (device_route && settings.output_device != current.output_device) {
             let direct = self.direct.health();
             if direct.requested || direct.pending || direct.stopping {
-                return refused(409, "direct_voice_stop_required");
+                return refused(409, UiErrorCode::DirectVoiceStopRequired.as_str());
             }
         }
         // On Windows direct voice writes to the external output device.
@@ -1212,7 +1215,7 @@ impl Voice {
         let settings = self.bus.settings();
         match core.audio_devices().outputs(&[settings.output_device.clone(), settings.monitor_device.clone()]) {
             Ok(devices) => ok(json!({ "devices": devices.iter().map(|d| json!({ "id": d.id, "label": d.label })).collect::<Vec<_>>(), "error": null })),
-            Err(_) => ok(json!({ "devices": [], "error": "audio_devices_unavailable" })),
+            Err(_) => ok(json!({ "devices": [], "error": UiErrorCode::AudioDevicesUnavailable.as_str() })),
         }
     }
 
@@ -1316,13 +1319,13 @@ impl Voice {
     /// the model's files. A TTS press starts its server when it does not run (#1398 ★2, decided on
     /// 2026-11-28): Settings has no start of its own for the TTS servers.
     fn start_audition(&self, core: &Core, data: &Value) -> Reply {
-        let Some(request) = audition::parse(data) else { return refused(400, "voice_audition_request_invalid") };
+        let Some(request) = audition::parse(data) else { return refused(400, UiErrorCode::VoiceAuditionRequestInvalid.as_str()) };
         if self.audition.closed() || self.bus.status().closed {
-            return refused(409, "voice_audition_closed");
+            return refused(409, UiErrorCode::VoiceAuditionClosed.as_str());
         }
         // As the virtual microphone check: nothing sounds while the voice is muted.
         if self.route.status().requested_muted || self.bus.status().muted {
-            return refused(409, "voice_audition_muted");
+            return refused(409, UiErrorCode::VoiceAuditionMuted.as_str());
         }
         let settings = self.bus.settings();
         let target = match audition::monitor_target(&settings, core.audio_devices().cable_playbacks(), self.platform.monitor_output()) {
@@ -1343,7 +1346,7 @@ impl Voice {
                 let core = self.core.clone();
                 let prepare: audition::Prepare = Box::new(move |token| {
                     let url = server.ready_url(&core, token)?;
-                    let client = SpeechCppTts::new(&url).map_err(|_| "voice_audition_server_not_ready".to_owned())?;
+                    let client = SpeechCppTts::new(&url).map_err(|_| UiErrorCode::VoiceAuditionServerNotReady.as_str().to_owned())?;
                     let _hold = server.lease.map(|lease| Box::new(lease) as Box<dyn Send>);
                     Ok(audition::Speech { client, voice, options, language, text, _hold })
                 });
@@ -1356,7 +1359,7 @@ impl Voice {
                 };
                 // The sample (`source` `recording`): the user's voice from the input chosen on
                 // the RVC page, opened only now and as the live conversion captures it.
-                let Some(open) = self.audition_capture() else { return refused(409, "voice_audition_input_unavailable") };
+                let Some(open) = self.audition_capture() else { return refused(409, UiErrorCode::VoiceAuditionInputUnavailable.as_str()) };
                 let recording = audition::Recording { open, input: request.input.clone(), seconds: request.seconds };
                 self.audition.start_rvc(request.entry, prepared, recording, target)
             }
@@ -1384,9 +1387,9 @@ impl Voice {
     /// conversion runs: it holds the GPU, and the audition would compete with the voice heard.
     fn rvc_audition_worker(&self, core: &Core, request: &audition::RvcRequest) -> Result<astarot_voice_conversion::PreparedRvc, String> {
         if self.converting() {
-            return Err("voice_audition_conversion_running".into());
+            return Err(UiErrorCode::VoiceAuditionConversionRunning.as_str().into());
         }
-        let (model, index) = core.rvc_model_files(&request.entry).ok_or("voice_audition_model_missing")?;
+        let (model, index) = core.rvc_model_files(&request.entry).ok_or(UiErrorCode::VoiceAuditionModelMissing.as_str())?;
         let direct = core.config().read(DIRECT_KEY);
         let runtime = self.rvc_runtime(&direct)?;
         self.prepare_rvc_worker(core, &audition::rvc_start_options(request, &runtime, &model, &index, &direct))
@@ -1423,11 +1426,11 @@ impl Voice {
     /// (`saved_phrase_recording_model_missing`).
     fn recording_worker(&self, core: &Core) -> Result<astarot_voice_conversion::PreparedRvc, String> {
         if self.converting() {
-            return Err("saved_phrase_recording_conversion_running".into());
+            return Err(UiErrorCode::SavedPhraseRecordingConversionRunning.as_str().into());
         }
         let direct = core.config().read(DIRECT_KEY);
         if direct.rvc_model.trim().is_empty() {
-            return Err("saved_phrase_recording_model_missing".into());
+            return Err(UiErrorCode::SavedPhraseRecordingModelMissing.as_str().into());
         }
         let runtime = self.rvc_runtime(&direct)?;
         // Without an index file the rate has nothing to blend and is 0, as in the RVC audition.
@@ -1446,7 +1449,7 @@ impl Voice {
     pub(crate) fn start_saved_phrase_recording(&self, core: &Core, slot: &'static str, text: String, language: Option<String>) -> Reply {
         let status = self.bus.status();
         if status.closed || !status.tts_enabled {
-            return refused(409, "saved_phrase_recording_speech_off");
+            return refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str());
         }
         // The voice of the phrase's language must be there now (its bundled server running), so
         // that a recording is not started only to fail.
@@ -1475,7 +1478,7 @@ impl Voice {
             };
             token.check().map_err(|error| error.code().to_owned())?;
             stage.set("saving");
-            let core = owner.upgrade().ok_or("saved_phrase_recording_closed")?;
+            let core = owner.upgrade().ok_or(UiErrorCode::SavedPhraseRecordingClosed.as_str())?;
             core.keep_recorded_saved_phrase(slot, &clip, &text, converted, &|| token.check().map_err(|error| error.code().to_owned()))
         });
         match self.recorder.start(slot, recording::TIMEOUT, job) {
@@ -1502,7 +1505,7 @@ impl Voice {
         let hub = core.speech_servers().hub();
         let row = || hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
         let startable = |state: astarot_speech_server::State| matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed);
-        let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" });
+        let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() });
         let mut options = if startable(row().health.state) { Some(start_options()?) } else { None };
         // The switch's ON and the launch start servers under this lock too: read the server again.
         let mut owner = self.owner.lock().unwrap();
@@ -1513,13 +1516,13 @@ impl Voice {
                 let held = owner.auditioned.get(role).is_some_and(|(held, _)| *held == current.generation);
                 (current.generation, current.health.state == astarot_speech_server::State::Ready, held)
             }
-            astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
+            astarot_speech_server::State::Stopping => return Err(SpeechCode::SpeechServerBusy.as_str()),
             _ => {
                 let options = match options.take() {
                     Some(options) => options,
                     None => start_options()?,
                 };
-                hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
+                hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() })?;
                 // A start succeeds only from this generation and takes the next one.
                 (current.generation + 1, false, true)
             }
@@ -1581,7 +1584,7 @@ impl Voice {
     fn sources(&self, core: &Core) -> Reply {
         let (sources, error) = match self.platform.direct_sources() {
             Ok(sources) => (sources, Value::Null),
-            Err(_) => (Vec::new(), json!(if self.windows { "source_bridge_devices_unavailable" } else { "source_bridge_graph_unavailable" })),
+            Err(_) => (Vec::new(), json!(if self.windows { UiErrorCode::SourceBridgeDevicesUnavailable.as_str() } else { RouteCode::SourceBridgeGraphUnavailable.as_str() })),
         };
         let preferred = self.preferred_source(core, &sources);
         let rows: Vec<Value> = sources.iter().map(|s| json!({ "id": s.id.to_json(), "label": s.label })).collect();
@@ -1635,7 +1638,7 @@ impl Voice {
     }
 
     fn start_direct(&self, data: &Value) -> Reply {
-        let invalid = || refused(400, "source_bridge_source_invalid");
+        let invalid = || refused(400, RouteCode::SourceBridgeSourceInvalid.as_str());
         let Some(object) = data.as_object() else { return invalid() };
         let Some(generation) = object.get("_direct_generation").filter(|g| g.is_u64()).and_then(Value::as_u64) else { return invalid() };
         let Ok(source) = parse_source(object.get("source").unwrap_or(&Value::Null)) else { return invalid() };
@@ -1756,13 +1759,13 @@ impl Voice {
     pub(crate) fn play_saved_phrase(&self, clip: astarot_tts::Clip, generation: u64) -> Result<(), &'static str> {
         let status = self.bus.status();
         if status.tts_generation != generation {
-            return Err("saved_phrase_audio_stopped");
+            return Err(UiErrorCode::SavedPhraseAudioStopped.as_str());
         }
         if status.muted || self.route.status().requested_muted {
-            return Err("saved_phrase_audio_muted");
+            return Err(UiErrorCode::SavedPhraseAudioMuted.as_str());
         }
         if status.closed || !status.tts_enabled || status.mode == "off" {
-            return Err("saved_phrase_audio_speech_off");
+            return Err(UiErrorCode::SavedPhraseAudioSpeechOff.as_str());
         }
         let id = format!("saved-phrase-{}", super::saved_phrases::random_hex());
         let event = astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, "");
@@ -1772,7 +1775,7 @@ impl Voice {
         // Refused after the checks above: a Stop speech came between (the generation moved on), or
         // speech was turned off or muted meanwhile.
         let now = self.bus.status();
-        Err(if now.tts_generation != generation && now.tts_enabled && !now.muted { "saved_phrase_audio_stopped" } else if now.muted { "saved_phrase_audio_muted" } else { "saved_phrase_audio_speech_off" })
+        Err(if now.tts_generation != generation && now.tts_enabled && !now.muted { UiErrorCode::SavedPhraseAudioStopped.as_str() } else if now.muted { UiErrorCode::SavedPhraseAudioMuted.as_str() } else { UiErrorCode::SavedPhraseAudioSpeechOff.as_str() })
     }
 
     /// The audio of the saved phrase `slot` for a message about to be read aloud: queued in place
@@ -2026,24 +2029,24 @@ impl Core {
     /// Puts a downloaded RVC model (and index) into the direct voice settings
     /// (`applyModelDownload` for the `rvc` target): refused while a conversion runs.
     pub(crate) fn apply_rvc_download(&self, expected: &Value, model: &str, index: &str) -> Result<(), &'static str> {
-        let Some(voice) = self.voice() else { return Err("model_target_busy") };
+        let Some(voice) = self.voice() else { return Err(UiErrorCode::ModelTargetBusy.as_str()) };
         let _settings = voice.settings_lock.lock().unwrap();
         if !voice.direct_idle() {
-            return Err("model_target_busy");
+            return Err(UiErrorCode::ModelTargetBusy.as_str());
         }
         let mut settings = self.config().read(DIRECT_KEY);
         if expected["model"] != settings.rvc_model || expected["index"] != settings.rvc_index {
-            return Err("settings_changed");
+            return Err(UiErrorCode::SettingsChanged.as_str());
         }
         settings.rvc_model = model.to_owned();
         settings.rvc_index = index.to_owned();
         // Paths the check refuses fail before the queued starts are given up.
         if crate::voice_settings::normalize_direct(&settings.to_stored()).is_none() {
-            return Err("download_apply_failed");
+            return Err(UiErrorCode::DownloadApplyFailed.as_str());
         }
         // Invalidate queued starts, as the settings setter does.
         voice.direct.stop();
-        self.config().write(DIRECT_KEY, settings).map(|_| ()).map_err(|_| "download_apply_failed")
+        self.config().write(DIRECT_KEY, settings).map(|_| ()).map_err(|_| UiErrorCode::DownloadApplyFailed.as_str())
     }
 
     /// Whether nothing runs on a model download's target, as far as speech and conversion go:
@@ -2326,7 +2329,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/cancel_vc_runtime_setup", OPEN, |core, data| {
         with_voice(core, |voice| {
             let shaped = data.as_object().filter(|o| o.len() == 2).and_then(|o| Some((o.get("id")?.as_str().filter(|s| !s.is_empty())?, o.get("job_id")?.as_str().filter(|s| !s.is_empty())?)));
-            let Some((id, job)) = shaped else { return refused(400, "download_request_invalid") };
+            let Some((id, job)) = shaped else { return refused(400, UiErrorCode::DownloadRequestInvalid.as_str()) };
             match voice.runtimes.cancel(id, job) {
                 Ok(state) => ok(state),
                 Err(code) => runtime_refused(code),

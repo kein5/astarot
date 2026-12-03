@@ -30,6 +30,7 @@
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::keys;
+use crate::errors::UiErrorCode;
 use crate::config::schema::{SAVED_PHRASE_AUDIO_NAME_MAX_CHARS, SAVED_PHRASE_IDS, is_saved_phrase_audio_file};
 use crate::protocol::Reply;
 use astarot_tts::{Clip, ClipError};
@@ -41,10 +42,10 @@ use std::sync::Mutex;
 const FEATURE: &str = "saved_phrases";
 /// The folder of the slots' audio, beside `config.json`.
 const FOLDER: &str = "saved_phrases";
-const REQUEST_INVALID: &str = "saved_phrase_audio_request_invalid";
-const FEATURE_OFF: &str = "saved_phrases_off";
+const REQUEST_INVALID: UiErrorCode = UiErrorCode::SavedPhraseAudioRequestInvalid;
+const FEATURE_OFF: UiErrorCode = UiErrorCode::SavedPhrasesOff;
 /// A slot without audio was asked to play it.
-const MISSING: &str = "saved_phrase_audio_missing";
+const MISSING: UiErrorCode = UiErrorCode::SavedPhraseAudioMissing;
 
 /// One change of the slots' audio at a time: each writes or removes a file and then the setting.
 static CHANGES: Mutex<()> = Mutex::new(());
@@ -146,12 +147,12 @@ impl Core {
     }
 
     fn import_saved_phrase_audio(&self, data: &Value) -> Reply {
-        let Some(slot) = slot_of(data, &["slot", "path"]) else { return refused(400, REQUEST_INVALID) };
+        let Some(slot) = slot_of(data, &["slot", "path"]) else { return refused(400, REQUEST_INVALID.as_str()) };
         let Some(path) = data["path"].as_str().map(Path::new).filter(|path| path.is_absolute()) else {
-            return refused(400, REQUEST_INVALID);
+            return refused(400, REQUEST_INVALID.as_str());
         };
         if !self.saved_phrases_on() {
-            return refused(409, FEATURE_OFF);
+            return refused(409, FEATURE_OFF.as_str());
         }
         let clip = match Clip::open(path) {
             Ok(clip) => clip,
@@ -200,25 +201,25 @@ impl Core {
     }
 
     fn record_saved_phrase_audio(&self, data: &Value) -> Reply {
-        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID) };
+        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID.as_str()) };
         if !self.saved_phrases_on() {
-            return refused(409, FEATURE_OFF);
+            return refused(409, FEATURE_OFF.as_str());
         }
         let phrases = self.config().read(keys::SAVED_PHRASES);
         let text = phrases.get(slot).and_then(|phrase| phrase.get("text")).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
         if text.is_empty() {
-            return refused(409, "saved_phrase_recording_no_text");
+            return refused(409, UiErrorCode::SavedPhraseRecordingNoText.as_str());
         }
-        let Some(voice) = self.voice() else { return refused(409, "saved_phrase_recording_speech_off") };
+        let Some(voice) = self.voice() else { return refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()) };
         // The language the user speaks, as typed text is read aloud in it.
         let language = super::messages::Snapshot::capture(self, &super::messages::CHAT, None).source_language;
         voice.start_saved_phrase_recording(self, slot, text, language)
     }
 
     fn remove_saved_phrase_audio(&self, data: &Value) -> Reply {
-        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID) };
+        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID.as_str()) };
         if !self.saved_phrases_on() {
-            return refused(409, FEATURE_OFF);
+            return refused(409, FEATURE_OFF.as_str());
         }
         let _change = CHANGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         ok(self.set_saved_phrase_audio(slot, None))
@@ -229,16 +230,16 @@ impl Core {
         // while it waited, or while the file is read, refuses it, as it refuses typed text.
         let mut request = data.clone();
         let stamped = request.as_object_mut().and_then(|object| object.remove("_voice_generation")).and_then(|value| value.as_u64());
-        let Some(slot) = slot_of(&request, &["slot"]) else { return refused(400, REQUEST_INVALID) };
+        let Some(slot) = slot_of(&request, &["slot"]) else { return refused(400, REQUEST_INVALID.as_str()) };
         if !self.saved_phrases_on() {
-            return refused(409, FEATURE_OFF);
+            return refused(409, FEATURE_OFF.as_str());
         }
-        let Some(voice) = self.voice() else { return refused(409, "saved_phrase_audio_speech_off") };
+        let Some(voice) = self.voice() else { return refused(409, UiErrorCode::SavedPhraseAudioSpeechOff.as_str()) };
         let generation = stamped.or_else(|| self.voice_generation()).unwrap_or_default();
         let clip = match self.saved_phrase_clip(slot) {
             Some(Ok(clip)) => clip,
             Some(Err(error)) => return refused(409, error.code()),
-            None => return refused(409, MISSING),
+            None => return refused(409, MISSING.as_str()),
         };
         match voice.play_saved_phrase(clip, generation) {
             Ok(()) => {
@@ -260,12 +261,12 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/record_saved_phrases_audio", OPEN, |core, data| core.record_saved_phrase_audio(data));
     b.with("/get/data/saved_phrases_recording", OPEN, |core, _| match core.voice() {
         Some(voice) => ok(voice.saved_phrase_recording()),
-        None => refused(409, "saved_phrase_recording_speech_off"),
+        None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
     });
     // Answered as it arrives: it only stops.
     b.with("/run/stop_saved_phrases_recording", OPEN, |core, _| match core.voice() {
         Some(voice) => ok(voice.stop_saved_phrase_recording()),
-        None => refused(409, "saved_phrase_recording_speech_off"),
+        None => refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str()),
     });
 }
 
