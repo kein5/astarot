@@ -246,6 +246,12 @@ impl Ui {
         serde_json::from_str(&std::fs::read_to_string(self.dir.join("config.json")).unwrap()).unwrap()
     }
 
+    /// Waits until the log has written every line it was handed so far. It writes on a thread of
+    /// its own (#1797), so a file read right after an answer may not hold the answer's line yet.
+    pub fn flush_log(&self) {
+        assert!(self.backend.core().log().flush(TIMEOUT), "the log did not write its lines in time");
+    }
+
     /// One saved API key, from the key store (`config.json` holds none): `null` if none is kept.
     pub fn kept_key(&self, map: &str, provider: &str) -> Value {
         assert!(self.saved().get(map).is_none(), "{map} is not written to config.json");

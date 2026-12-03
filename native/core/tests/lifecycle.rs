@@ -180,6 +180,95 @@ fn a_start_up_past_its_deadline_starts_nothing_once_it_goes_on() {
     assert!(!ui.backend.dispatcher().is_open());
 }
 
+// #1797: the log writes on a thread of its own. The end of a run waits for what it was handed,
+// so the cause of a failure just before the app exits is in error.log when the UI hears the end,
+// even when the disk is slow to take it.
+#[test]
+fn a_line_handed_to_the_log_just_before_the_end_is_in_the_file_when_the_end_is_heard() {
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("The last failure before the end");
+    let backend = ui.backend.clone();
+    let (read, at_end) = std::sync::mpsc::channel();
+    // `kill` returns once the end has been heard.
+    std::thread::spawn(move || {
+        backend.kill();
+        let _ = read.send(std::fs::read_to_string(errors).unwrap_or_default());
+    });
+    // A write that stalls for a while.
+    std::thread::sleep(Duration::from_millis(200));
+    drop(held);
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(-1));
+    let text = at_end.recv_timeout(common::TIMEOUT).expect("the run ended");
+    assert!(text.contains("The last failure before the end"), "{text}");
+}
+
+#[test]
+fn wait_gives_the_exit_code_only_once_the_log_is_written() {
+    // A host may end the process as soon as `wait` answers.
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("The last failure before the end");
+    let killer = ui.backend.clone();
+    std::thread::spawn(move || killer.kill());
+    // The end has begun, and waits for the log.
+    std::thread::sleep(Duration::from_millis(100));
+    let waiter = ui.backend.clone();
+    let (read, at_end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let code = waiter.wait(common::TIMEOUT);
+        let _ = read.send((code, std::fs::read_to_string(errors).unwrap_or_default()));
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    drop(held);
+    let (code, text) = at_end.recv_timeout(common::TIMEOUT).expect("the run ended");
+    assert_eq!(code, Some(-1));
+    assert!(text.contains("The last failure before the end"), "{text}");
+}
+
+#[test]
+fn a_log_that_cannot_write_holds_the_end_up_for_its_limit_at_most() {
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("A line the disk does not take");
+    let began = Instant::now();
+    // The stop that waits says that the old run's lines are not all written.
+    assert!(!ui.backend.kill_and_wait(Duration::from_secs(1)));
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(-1));
+    let took = began.elapsed();
+    assert!(took >= astarot_core::log::FLUSH_LIMIT && took < common::TIMEOUT, "the end took {took:?}");
+    drop(held);
+    assert!(log.flush(common::TIMEOUT), "the line is written once the disk takes it");
+}
+
+#[test]
+fn a_stop_that_waits_gives_the_log_the_rest_of_its_limit() {
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("A line the disk takes late");
+    let stopper = ui.backend.clone();
+    let (told, stopped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = told.send(stopper.kill_and_wait(common::TIMEOUT));
+    });
+    // Longer than the end of the run waits for the log.
+    std::thread::sleep(astarot_core::log::FLUSH_LIMIT + Duration::from_millis(500));
+    drop(held);
+    assert_eq!(stopped.recv_timeout(common::TIMEOUT), Ok(true), "the old run's lines were written within the limit");
+    assert!(std::fs::read_to_string(errors).unwrap_or_default().contains("A line the disk takes late"));
+}
+
 #[test]
 fn a_run_started_again_waits_for_the_old_stop_and_keeps_its_log() {
     // #427: the retry started the new run while the old one was still stopping (two settings
@@ -193,12 +282,14 @@ fn a_run_started_again_waits_for_the_old_stop_and_keeps_its_log() {
 
     let second = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), continue_logs: true, ..Setup::default() });
     second.ready();
+    second.flush_log();
     assert_eq!(log().matches("Start Initialization").count(), 2, "both runs are in process.log");
     second.stop();
 
     // A normal start still begins with an empty process.log.
     let third = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     third.ready();
+    third.flush_log();
     assert_eq!(log().matches("Start Initialization").count(), 1);
     third.stop();
 }
@@ -474,6 +565,7 @@ fn the_end_of_the_run_waits_five_seconds_at_most_for_the_local_model_to_stop() {
     assert_eq!(ui.ok("/run/shutdown", None), true);
     let took = began.elapsed();
     assert!((Duration::from_millis(4900)..Duration::from_secs(9)).contains(&took), "the end took {took:?}");
+    ui.flush_log();
     let log = std::fs::read_to_string(dir.path().join("logs").join("process.log")).unwrap_or_default();
     assert!(log.contains("shutdown: the local translation did not stop in time"), "{log}");
     *release.0.lock().unwrap() = true;
