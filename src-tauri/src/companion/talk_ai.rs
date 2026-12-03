@@ -231,6 +231,7 @@ mod tests {
     }
 
     /// The control panel makes room for the strip only while a conversation is open.
+    #[cfg(not(windows))]
     #[test]
     fn the_panel_makes_room_for_the_strip_only_while_a_conversation_is_open() {
         let app = crate::ui_state::mock::app("{}");

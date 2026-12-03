@@ -44,9 +44,10 @@ pub(crate) fn script<R: Runtime, M: Manager<R>>(manager: &M) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{GLOBAL, saved, script, script_for};
+    use super::{GLOBAL, saved, script_for};
     use crate::quick_chat::{ThemeColors, ThemeSetting};
-    use crate::ui_state::mock;
+    #[cfg(not(windows))]
+    use {super::script, crate::ui_state::mock};
 
     fn theme(preset: &str, base: &str, accent: &str) -> ThemeSetting {
         ThemeSetting { preset: preset.into(), custom: ThemeColors { base: base.into(), accent: accent.into() } }
@@ -88,6 +89,7 @@ mod tests {
 
     /// A window made now starts with the theme the shell holds now: the saved one before the core
     /// runs, then the one the run sends, and none once the run's is not a theme.
+    #[cfg(not(windows))]
     #[test]
     fn a_window_starts_with_the_theme_the_shell_holds_when_it_is_made() {
         let midnight = theme("midnight", "#14203a", "#6ea8fe");

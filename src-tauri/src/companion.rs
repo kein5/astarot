@@ -2313,6 +2313,7 @@ mod tests {
     }
 
     /// An app on Tauri's mock runtime with the companion, whose shell holds what `saved` holds.
+    #[cfg(not(windows))]
     fn companion_app(saved: &str) -> tauri::App<tauri::test::MockRuntime> {
         let app = crate::ui_state::mock::app(saved);
         app.manage(Companion::default());
@@ -2322,6 +2323,7 @@ mod tests {
     /// What the panel, the hexagram and the tray ask for waits, in order, for the main window, which
     /// is told each time to take it. An action of no list is refused, a monitor only while it is
     /// connected, and the ninth while eight wait; a refusal tells the main window nothing.
+    #[cfg(not(windows))]
     #[test]
     fn the_main_window_is_told_of_each_action_and_takes_them_in_order() {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -2354,6 +2356,7 @@ mod tests {
 
     /// The hexagram is on only once its start has made its window. Without the companion's state,
     /// or with one a panic left behind, it counts as off and Talk AI's strip as closed.
+    #[cfg(not(windows))]
     #[test]
     fn the_hexagram_counts_as_on_only_once_its_window_is_made() {
         let app = crate::ui_state::mock::app("{}");
@@ -2368,6 +2371,7 @@ mod tests {
 
     /// A thread that panicked while it held the companion's state leaves it unusable: a request is
     /// refused with a code of its own, the hexagram counts as off and Talk AI's strip as closed.
+    #[cfg(not(windows))]
     #[test]
     fn a_companion_state_left_by_a_panic_refuses_requests() {
         let app = companion_app("{}");
@@ -2395,6 +2399,7 @@ mod tests {
 
     /// The hexagram comes out at the edge, the place along it and on the monitor the shell holds
     /// now: the saved ones at launch, then the run's.
+    #[cfg(not(windows))]
     #[test]
     fn the_hexagram_comes_out_where_the_shell_holds_it_now() {
         let app = crate::ui_state::mock::app(r#"{"TRAY_COMPANION_EDGE": "bottom", "TRAY_COMPANION_POSITION": "end",
@@ -2411,6 +2416,7 @@ mod tests {
 
     /// The panel and the hexagram show the main window's switches with the settings and the
     /// readiness the shell holds now.
+    #[cfg(not(windows))]
     #[test]
     fn the_panel_shows_the_main_windows_switches_with_what_the_shell_holds_now() {
         let app = companion_app(r#"{"UI_LANGUAGE": "ja", "TRAY_COMPANION_EDGE": "top"}"#);
@@ -2431,6 +2437,7 @@ mod tests {
     /// The panel is made hidden at start-up, once. A click on the tray icon while it is open (Tauri's
     /// mock runtime says every window is) hides it and notes when, so that the click that follows
     /// the loss of focus does not open it again ([`REOPEN_GUARD`]).
+    #[cfg(not(windows))]
     #[test]
     fn a_click_on_the_tray_icon_while_the_panel_is_open_hides_it_and_notes_when() {
         let app = companion_app("{}");

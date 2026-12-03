@@ -199,6 +199,7 @@ mod tests {
 
     /// Each window goes where the shell holds its place now: the saved one at launch, then the one
     /// the run sends. The settings window keeps a place of its own (#1236).
+    #[cfg(not(windows))]
     #[test]
     fn each_window_goes_where_the_shell_holds_its_place_now() {
         let app = crate::ui_state::mock::app(r#"{"MAIN_WINDOW_GEOMETRY":{"x_pos":5,"y_pos":6,"width":700,"height":500}}"#);

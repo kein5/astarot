@@ -1320,6 +1320,7 @@ mod tests {
 
     /// An app of version `version` on Tauri's mock runtime, with the update state and the shell's
     /// view of the core (which every window's first paint reads) the app keeps.
+    #[cfg(not(windows))]
     fn mock_app(version: &str) -> tauri::App<tauri::test::MockRuntime> {
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.package_info_mut().version = version.parse().unwrap();
@@ -1331,11 +1332,13 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(not(windows))]
     fn window(app: &tauri::App<tauri::test::MockRuntime>, label: &str) -> WebviewWindow<tauri::test::MockRuntime> {
         crate::webview_environment::window(app, label, tauri::WebviewUrl::default()).build().unwrap()
     }
 
     /// Nothing was asked of the update state: no channel's check is pending and none runs.
+    #[cfg(not(windows))]
     fn untouched(app: &tauri::App<tauri::test::MockRuntime>) -> bool {
         let state = app.state::<AppUpdateState>();
         let pending = state.pending.lock().unwrap();
@@ -1345,6 +1348,7 @@ mod tests {
     /// The tests are a debug build, which never checks ([`detect_install`]). The update page of the
     /// main window and of the settings window (#1236) is told so, with the running version and its
     /// channel, and a check or an install is refused before the update state or the network is used.
+    #[cfg(not(windows))]
     #[test]
     #[cfg_attr(not(debug_assertions), ignore = "a release build of the tests is a copy that checks for updates over the network")]
     fn a_debug_build_tells_the_update_page_it_never_checks_and_refuses_to() {
@@ -1367,6 +1371,7 @@ mod tests {
 
     /// Only the main window and the settings window's Updater page (#1236) may ask about updates,
     /// whatever the copy is.
+    #[cfg(not(windows))]
     #[test]
     fn only_the_main_window_and_the_settings_window_may_ask_about_updates() {
         let app = mock_app("0.8.0");
@@ -1384,6 +1389,7 @@ mod tests {
     /// The core's update endpoints in a copy that never checks (the tests are a debug build): the
     /// start-up hears that there is no update and the version list is empty, on either channel,
     /// without the update state or the network.
+    #[cfg(not(windows))]
     #[test]
     #[cfg_attr(not(debug_assertions), ignore = "a release build of the tests is a copy that checks for updates over the network")]
     fn the_cores_update_endpoints_find_nothing_in_a_copy_that_never_checks() {
