@@ -36,7 +36,7 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 
 - Under Settings → "Saved phrases", write the phrase in the fields "Saved phrase 1" to "Saved phrase 8". It is saved when you leave the field or press Enter. All are empty at first.
 - Assign a key in the field under it, such as "Key for saved phrase 1", and that key sends the phrase. No key is assigned at first.
-- A phrase you send works the same as text sent from the input box. It appears in the conversation log, and it is translated, sent to the chatbox and read aloud by the switches and settings you use then. It is read aloud only while "Text to speech (TTS)" is on, and in the changed voice while "Voice changer (RVC)" is on. A phrase with audio plays the audio instead (see the next section).
+- A phrase you send works the same as text sent from the input box. It appears in the conversation log, and it is translated, sent to the chatbox and read aloud by the switches and settings you use then. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
 - A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
 - Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
 - While "Hexagram overlay" is on under Settings → "Experimental", the saved phrases with text or audio in them are also listed under the switches in the control panel. Pressing one sends it.
