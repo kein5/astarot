@@ -16,6 +16,7 @@ mod objects;
 mod persistence;
 pub mod schema;
 pub mod secrets;
+mod translation;
 mod typed;
 
 pub use persistence::{
@@ -24,6 +25,10 @@ pub use persistence::{
 };
 pub use objects::{
     AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+};
+pub use translation::{
+    AuthKeys, ComputeDevice, KEY_SERVICES, LOCAL_ENGINE, LanguageChoice, OWN_SLOT, Own, SlotsOfTab, TABS, TARGET_SLOTS, TabEngines,
+    TabLanguages, TabSlots, TargetLanguages, Targets, YourLanguages,
 };
 pub(crate) use persistence::{random_suffix, remove_leftover_temporaries, write_config};
 pub use typed::{
@@ -35,7 +40,7 @@ pub use typed::{
 use persistence::{local_stamp, lock};
 
 use base64::Engine;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -89,7 +94,7 @@ pub struct Environment {
 impl Environment {
     /// The CPU device as the translation settings have always listed it.
     pub fn cpu_device() -> Value {
-        json!({ "device": "cpu", "device_index": 0, "device_name": "cpu", "compute_types": ["auto", "float32", "int8", "int8_float32"] })
+        ComputeDevice::cpu().to_stored()
     }
 }
 
@@ -309,10 +314,20 @@ impl Config {
         stored
     }
 
-    /// Changes one credential without overwriting another provider's (`updateCredential`).
+    /// Changes one translation service's key without overwriting another's (`updateCredential`).
+    pub fn update_translation_key(&self, service: &str, key: Option<&str>) -> Result<(), Invalid> {
+        let mut saved = self.read(keys::AUTH_KEYS);
+        if !saved.set(service, key) {
+            return Err(Invalid { key: keys::AUTH_KEYS.name().to_string() });
+        }
+        self.write(keys::AUTH_KEYS, saved).map(|_| ())
+    }
+
+    /// Changes one recognition service's key without overwriting another's (`updateCredential`).
+    /// The translation services' keys have a type of their own ([`Config::update_translation_key`]).
     pub fn update_credential(&self, map: Setting<Value>, provider: &str, value: Option<&str>) -> Result<(), Invalid> {
         let invalid = || Invalid { key: map.name().to_string() };
-        if map != keys::AUTH_KEYS && map != keys::TRANSCRIPTION_AUTH_KEYS {
+        if map != keys::TRANSCRIPTION_AUTH_KEYS {
             return Err(invalid());
         }
         let mut saved = self.read(map);

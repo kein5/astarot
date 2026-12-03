@@ -22,7 +22,7 @@ pub use platform::{NativeVoice, NoGate, VoicePlatform};
 use super::messages::{SpeechStage, SpokenMessage};
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
-use crate::config::Platform;
+use crate::config::{Platform, TabSlots};
 use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use crate::protocol::input::{DirectVoiceSettings, ObjectSetting, VoiceSettingsChange};
@@ -697,23 +697,24 @@ impl Voice {
         }
         let config = core.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let your_language = config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab]["1"]["language"].clone();
+        let your_language = config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).first().map(|own| own.language.clone());
         let mut languages = Vec::new();
         if settings.mode == "original" {
-            languages.push(your_language.as_str().ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?.to_owned());
+            languages.push(your_language.clone().ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
         }
         if settings.mic_mode == "original" {
-            languages.push(core.mic_speech_language(your_language.as_str()).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
+            languages.push(core.mic_speech_language(your_language.as_deref()).ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?);
         }
         if settings.mode == "translated" || settings.mic_mode == "translated" {
-            let target = config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab][&settings.target_slot].clone();
-            if target.is_null() && settings.mic_mode != "original" {
+            let targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+            let target = targets.tab(&tab).get(&settings.target_slot);
+            if target.is_none() && settings.mic_mode != "original" {
                 return Err(UiErrorCode::SpeechServerOrSettingsNotReady.as_str());
             }
-            if translating && target["enable"] == true {
-                languages.push(target["language"].as_str().ok_or(UiErrorCode::SpeechServerOrSettingsNotReady.as_str())?.to_owned());
-            } else if settings.mic_mode != "original" {
-                return Err(UiErrorCode::TtsTranslationNotReady.as_str());
+            match target.filter(|target| translating && target.enable) {
+                Some(target) => languages.push(target.language.clone()),
+                None if settings.mic_mode != "original" => return Err(UiErrorCode::TtsTranslationNotReady.as_str()),
+                None => {}
             }
         }
         let mut roles = Vec::new();
@@ -1809,16 +1810,11 @@ impl Voice {
     }
 }
 
-fn targets_of(destinations: &Value) -> Vec<TranslationTarget> {
+fn targets_of(destinations: &TabSlots) -> Vec<TranslationTarget> {
     destinations
-        .as_object()
-        .map(|slots| {
-            slots
-                .iter()
-                .map(|(slot, row)| TranslationTarget { slot: slot.clone(), enable: row["enable"] == true, language: row["language"].as_str().map(str::to_owned) })
-                .collect()
-        })
-        .unwrap_or_default()
+        .iter()
+        .map(|(slot, row)| TranslationTarget { slot: slot.to_owned(), enable: row.enable, language: Some(row.language.clone()) })
+        .collect()
 }
 
 /// Speech's counts, as [`Voice::speech_counts`] reads them.
@@ -1913,12 +1909,12 @@ impl Core {
     /// Readies the speech server that will speak a message's translation while it is translated
     /// (#556): the speech of `mic` (the microphone's translated voice) or of a typed or
     /// recognised message, in the language of the speech's target slot among `destinations`.
-    pub(crate) fn warm_speech(&self, mic: bool, destinations: &Value) {
+    pub(crate) fn warm_speech(&self, mic: bool, destinations: &TabSlots) {
         let Some(voice) = self.voice() else { return };
         let settings = voice.bus.settings();
-        let Some(language) = destinations[&settings.target_slot]["language"].as_str() else { return };
+        let Some(target) = destinations.get(&settings.target_slot) else { return };
         let source = if mic { astarot_tts::events::Source::Mic } else { astarot_tts::events::Source::Chat };
-        voice.bus.warm(&source, language);
+        voice.bus.warm(&source, &target.language);
     }
 
     /// Queue a realtime microphone final. Translated mode requires a successful translation
@@ -1930,7 +1926,7 @@ impl Core {
         update: &TranscriptUpdate,
         tab: &str,
         source_language: Option<&str>,
-        targets: &Value,
+        targets: &TabSlots,
         translations: &[String],
         success: &[bool],
         provenance: &[&str],
@@ -1947,7 +1943,7 @@ impl Core {
         } else {
             // Text keeps its snapshot; translated speech also requires the target to remain current.
             let slot = &snapshot.settings.target_slot;
-            if !config.read(keys::ENABLE_TRANSLATION) || config.read_json(keys::SELECTED_TARGET_LANGUAGES)[tab][slot] != targets[slot] {
+            if !config.read(keys::ENABLE_TRANSLATION) || config.read(keys::SELECTED_TARGET_LANGUAGES).tab(tab).get(slot) != targets.get(slot) {
                 return false;
             }
             let usable: Vec<bool> = success.iter().zip(provenance).map(|(ok, origin)| *ok && *origin == "translated").collect();
@@ -2090,15 +2086,15 @@ impl Core {
         let Some(voice) = self.voice() else { return ok(Value::Null) };
         let config = self.config();
         let tab = config.read(keys::SELECTED_TAB_NO);
-        let targets = config.read_json(keys::SELECTED_TARGET_LANGUAGES)[&tab].clone();
-        let enabled: Vec<Value> = targets.as_object().map(|slots| slots.values().filter(|row| row["enable"] == true).map(|row| row["language"].clone()).collect()).unwrap_or_default();
+        let targets = config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone();
+        let enabled: Vec<Value> = targets.enabled().map(|(_, row)| json!(row.language)).collect();
         let settings = voice.bus.settings();
-        let selected = &targets[&settings.target_slot];
+        let selected = targets.get(&settings.target_slot);
         let status = voice.bus.status();
         let direct = voice.direct.health();
         let realtime_requested = voice.realtime_mic.lock().unwrap().clone().is_some_and(|probe| probe());
         let realtime = !voice.windows || config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE) == "SpeechCpp";
-        let source_language = config.read_json(keys::SELECTED_YOUR_LANGUAGES)[&tab]["1"]["language"].clone();
+        let source_language = config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).first().map_or(Value::Null, |own| json!(own.language));
         let state = FlowState {
             mic_on: config.read(keys::ENABLE_TRANSCRIPTION_SEND) || realtime_requested,
             realtime,
@@ -2107,7 +2103,7 @@ impl Core {
             mic_language: json!(self.mic_speech_language(source_language.as_str())),
             source_language,
             targets: enabled,
-            speech_language: if selected["enable"] == true { selected["language"].clone() } else { Value::Null },
+            speech_language: selected.filter(|target| target.enable).map_or(Value::Null, |target| json!(target.language)),
             send_to_vrc: config.read(keys::SEND_MESSAGE_TO_VRC),
             routes: config.read(keys::ROUTE_SWITCHES),
             only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),

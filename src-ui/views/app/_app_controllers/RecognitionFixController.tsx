@@ -7,7 +7,8 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, languageSettingId, retriesServer, stillLoads, withLanguage } from "../../../logics/transcription/recognitionFix";
+import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, followedJob, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
+    from "../../../logics/transcription/recognitionFix";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
 import { useRealtimeASR } from "../../../logics/transcription/useRealtimeASR";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
@@ -25,6 +26,8 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot
 
 // Where Settings shows the speech.cpp models and servers (Transcription.tsx).
 const MODELS_SETTING_ID = "speechcpp_section";
+// The switch's name, in the dialog's title and in the notices of its wait.
+const SWITCH_NAMES = { mic: "main_page.transcription_send", speaker: "main_page.transcription_receive" } as const;
 
 // Turning Mic transcription or Listening on without what speech recognition needs used to end in a
 // notice that named a settings page (#1225). This says what is missing where the user is and
@@ -40,15 +43,18 @@ const MODELS_SETTING_ID = "speechcpp_section";
 //   driver failed. A model file the server could not use that the catalog downloaded (#517) is
 //   offered to download again, through the catalog's review; once it is back in place and applied,
 //   the switch is turned on.
+// A download started here is followed by the job the core accepted for it, and no other (#517,
+// decision 5 of PR #1781, decided (a)): it is applied, and the switch turned on, only once that
+// job is ready and applied.
 // Either way, "Open the setting" leads to the exact setting instead.
 export const RecognitionFixController = () => {
     const { t, i18n } = useI18n();
-    const { request, setRequest, waiting, setWaiting } = useRecognitionFix();
+    const { request, setRequest, waiting, setWaiting, follow, apply, confirm } = useRecognitionFix();
     const { settings: realtime, send: sendRealtime } = useRealtimeASR();
     const { settings: speech, send: sendSpeech } = useSpeechServers();
-    const { catalog, state: downloads, error: downloadError, pending, send: sendDownload } = useModelDownloads();
+    const { catalog, state: downloads, pending, send: sendDownload } = useModelDownloads();
     const { switches } = useMainFunction();
-    const { showNotification_Success, showNotification_Error } = useNotificationStatus();
+    const { showNotification_Success, showNotification_Warning, showNotification_Error } = useNotificationStatus();
     const { openSetup } = useFirstRunSetup();
     const openSettings = useOpenSettings();
     const { dialog, close } = useConsentDialog(!!request);
@@ -79,44 +85,67 @@ export const RecognitionFixController = () => {
     }, [realtime]);
 
     // The download of a model that tells the language: applied once it is verified, as the
-    // first-run setup applies its downloads; the switch is turned on once its path is saved. For
-    // Listening it is Listening's own model (#1242): Mic input keeps its model.
+    // first-run setup applies its downloads; the switch is turned on once that apply has gone
+    // through. For Listening it is Listening's own model (#1242): Mic input keeps its model.
+    // Only the job the core accepted for the start is this download (#517): another download of
+    // the same model, started elsewhere, is neither applied nor taken for it.
     const asr = speech?.profiles?.asr;
     const savedFor = (source: RecognitionFix["source"] | undefined) => (source === "speaker" ? asr?.listening_model : asr?.model) ?? "";
-    const saved = savedFor(waiting?.fix.source ?? request?.source);
-    const job = waiting ? downloads.jobs[waiting.model] : undefined;
-    const ours = job?.job_id && job.job_id !== waiting?.before ? job : undefined;
+    // The path the dialog's offer expects is its own input's: the wait of an earlier fix keeps its
+    // own (waiting.expected), and may still be on while another fix is shown.
+    const saved = savedFor(request?.source);
+    const followed = followedJob(waiting, downloads);
+    const ours = followed === "gone" ? undefined : followed ?? undefined;
     const ready = ours?.phase === "ready" ? ours.job_id : null;
-    const applied = useRef<string | null>(null);
-    // Sent once no other request of the downloads waits for its answer (the start's, while a poll
-    // already shows the job ready): the sender drops a request then, and it would not be sent again.
+    // Sent once no other request of the downloads waits for its answer: the sender sends none then.
+    // One it did not send all the same is sent again once none waits (useRecognitionFix.ts apply).
     const busy = !!pending?.length;
     useEffect(() => {
-        if (!ready || !waiting || applied.current === ready || busy) return;
-        applied.current = ready;
+        if (!ready || !waiting || waiting.applying === ready || busy) return;
         const source = waiting.again ? waiting.source : waiting.fix.source === "speaker" ? "speaker" : undefined;
-        void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
-            ...(source && { source }) });
-    }, [ready, busy]);
-    // A model downloaded again keeps its path: it is back once its apply has gone through (#517).
-    const arrived = !!waiting && (waiting.again ? ours?.phase === "applied" : saved !== "" && saved !== waiting.expected);
-    // A start the core refused made no job (the send clears the error, a refusal sets it): the wait
-    // ends there, so that a later download of the same model, from elsewhere, is not taken for it
-    // and turns no switch on.
-    // No answer in time (request_unconfirmed) is not a refusal: the start may have gone through, and
-    // its job is still awaited.
-    const notStarted = !!waiting && !ours && !!downloadError && downloadError !== "request_unconfirmed";
-    const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled" || notStarted;
+        apply(waiting, ready, () => sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
+            ...(source && { source }) }));
+    }, [ready, busy, waiting]);
+    // The job shows the dialog's own apply went through before its answer came: the wait keeps that,
+    // as the answer would, whatever job of the model comes after.
+    useEffect(() => {
+        if (waiting && !waiting.applied && waiting.applying && ours?.phase === "applied" && ours.job_id === waiting.applying) confirm(waiting);
+    }, [waiting, ours, confirm]);
+    // Whether the model is there is decided once, when an apply of this job is known to have gone
+    // through; nothing waits on the saved settings afterwards, so no later, separate choice of the
+    // file turns a switch on. The dialog's own apply names the input, so its answer, or the job's
+    // phase for the apply it sent (waiting.applied), says the input has the model: done, whatever job
+    // of the model comes after. An apply the dialog did not send, seen in the job's phase, may have
+    // named no input (the catalog page's writes Mic input's field): a model that tells the language is
+    // done then only when the field the switch's server loads holds the job's file already, and the
+    // fix ends otherwise. A model downloaded again keeps its path (#517), so its apply is enough.
+    const own = !!waiting?.applied;
+    const other = !!waiting && !own && !waiting.applying && ours?.phase === "applied";
+    const loads = !!waiting && loadsDownload(waiting.fix.source, asr, ours?.paths?.model);
+    const arrived = !!waiting && (own || (other && (!!waiting.again || loads)));
+    // Cancelled, failed, or a later download or check of the model took its place: its own card says
+    // why. Not once the dialog's own apply went through: the model is there whatever came after.
+    const replaced = followed === "gone";
+    const lost = !!waiting && !own && (replaced || ours?.phase === "failed" || ours?.phase === "cancelled");
+    const abandoned = lost || (other && !arrived);
+    // The job was replaced while the apply sent for it had not been seen to go through: whether it
+    // did is not known, so the notice says how to go on (decision 1 of PR #1806).
+    const unknown = lost && replaced && !!waiting?.applying;
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
-    // model it loaded until it is stopped (#1149 links the server to the switches).
-    // No answer in time is not a refusal either: the apply may have gone through, which its job's
-    // phase says once the state is read again.
-    const refused = !!waiting && !!ready && applied.current === ready && !arrived && downloadError && downloadError !== "request_unconfirmed"
-        ? downloadError : null;
+    // model it loaded until it is stopped (#1149 links the server to the switches). Only this
+    // apply's own answer says so: another request's refusal is that request's.
+    const refused = waiting?.refused ?? null;
+    // The start's answer never came, or the apply's before its job was replaced: nothing is applied
+    // or turned on by itself, so the notice says how to go on once the download is done (decision 1
+    // of PR #1806, decided (c)).
+    const unanswered = !!waiting?.unanswered || unknown;
     useEffect(() => {
         if (!waiting) return;
-        if (arrived) {
-            const fix = waiting.fix;
+        const fix = waiting.fix;
+        if (unanswered) {
+            setWaiting(null);
+            showNotification_Warning(t("recognition_fix.start_unanswered", { name: t(SWITCH_NAMES[fix.source]) }), { category_id: "recognition_fix_unanswered" });
+        } else if (arrived) {
             setWaiting(null);
             showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
             // A model downloaded again turns the switch on only while the captions still use the
@@ -125,13 +154,13 @@ export const RecognitionFixController = () => {
             const used = realtime?.server === "bundled" && !!waiting.field && stillLoads(fix.source, waiting.field, waiting.expected, asr);
             if (!waiting.again || used) turnOn(fix);
         } else if (abandoned) {
-            setWaiting(null);  // cancelled or failed; its own card says why
+            setWaiting(null);
         } else if (refused) {
             setWaiting(null);
             showNotification_Error(refused === "model_target_busy" ? t("recognition_fix.server_running")
                 : resolveErrorText(t, refused, "model_download"), { category_id: "recognition_fix_apply" });
         }
-    }, [arrived, abandoned, refused]);
+    }, [arrived, abandoned, refused, unanswered]);
 
     // One model for both (#1242): Listening's own model is taken away, and the switch is turned on
     // again once the saved settings come back without it.
@@ -150,7 +179,7 @@ export const RecognitionFixController = () => {
         cancel();
         openSettings({ page: "transcription", target: settingId });
     };
-    const name = t(fix.source === "mic" ? "main_page.transcription_send" : "main_page.transcription_receive");
+    const name = t(SWITCH_NAMES[fix.source]);
     const installUrl = generateLocalizedDocumentUrl(i18n.language).vrct_document_install_url;
     const openInstallGuide = async () => {
         if (!isTauri()) { setLinkFailed(true); return; }
@@ -208,7 +237,8 @@ export const RecognitionFixController = () => {
                 <h3>{t("recognition_fix.detect_heading")}</h3>
                 <p>{t(detectBody, { model: familyLabel(detecting), name, count: detecting.speech.languages.length })}</p>
                 <ModelDownloads targets={["asr"]} only={[detecting.id]} expected={{ asr: { model: saved } }}
-                    onStart={id => setWaiting({ fix, model: id, before: downloads.jobs[id]?.job_id ?? null, expected: saved })} />
+                    applySource={fix.source === "speaker" ? "speaker" : undefined}
+                    onStart={(id, started) => follow({ fix, model: id, job: null, expected: saved }, started)} />
             </section>}
             {/* A model the catalog downloaded whose file the server could not use (#517): its review
                 shows the size and license before it is downloaded again, in the same place. */}
@@ -216,9 +246,9 @@ export const RecognitionFixController = () => {
                 <h3>{t("recognition_fix.damaged_heading")}</h3>
                 <p>{t("recognition_fix.damaged_body", { name })}</p>
                 {damaged.map(model => <ModelDownloads key={model.entry.id} targets={[model.entry.target]} only={[model.entry.id]}
-                    expected={{ [model.entry.target]: { model: model.expected } }}
-                    onStart={id => setWaiting({ fix, model: id, before: downloads.jobs[id]?.job_id ?? null, expected: model.expected, again: true,
-                        field: model.field, ...(model.source && { source: model.source }) })} />)}
+                    expected={{ [model.entry.target]: { model: model.expected } }} applySource={model.source}
+                    onStart={(id, started) => follow({ fix, model: id, job: null, expected: model.expected, again: true,
+                        field: model.field, ...(model.source && { source: model.source }) }, started)} />)}
             </section>}
             {fix.kind === "bundle" && linkFailed && <p role="alert">{t("model_downloads.link_error")} <code>{installUrl}</code></p>}
             <DialogFooter>

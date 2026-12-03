@@ -306,7 +306,8 @@ impl Dispatcher {
                 || origin.as_str() == Some(VR_PANEL_ORIGIN) && endpoint.as_deref().is_some_and(|e| self.vr_panel.contains(e));
             if !allowed {
                 self.output.note("Refused a request relayed for the VR panel");
-                self.output.answer_for(403, endpoint.as_deref(), &json!({ "error_code": "vr_panel_request_refused" }), &reply_to);
+                let code = crate::errors::UiErrorCode::VrPanelRequestRefused;
+                self.output.answer_for(crate::errors::refusal_status(code.as_str()), endpoint.as_deref(), &json!({ "error_code": code.as_str() }), &reply_to);
                 return;
             }
         }

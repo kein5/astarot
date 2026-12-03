@@ -10,6 +10,7 @@
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
 use std::sync::Mutex;
@@ -19,7 +20,7 @@ const MAX_LABELS: usize = 8;
 /// The longest name, in characters.
 pub const MAX_NAME: usize = 32;
 const MAX_NAMESPACE: usize = 128;
-const INVALID: &str = "speaker_names_invalid";
+const INVALID: UiErrorCode = UiErrorCode::SpeakerNamesInvalid;
 /// The sessions whose names are kept for the WebSocket messages, as many as the VR logs keep.
 const MAX_NAMED_SESSIONS: usize = 4;
 
@@ -59,7 +60,7 @@ fn is_label(label: &str) -> bool {
 
 /// `{"namespace": <session>, "names": {"A": "Mika", "B": ""}}`: the whole set of names of the
 /// session. Spaces inside a name are made single and an empty name leaves its label unnamed.
-fn request(data: &Value) -> Result<(String, Vec<(String, String)>), &'static str> {
+fn request(data: &Value) -> Result<(String, Vec<(String, String)>), UiErrorCode> {
     let object = data.as_object().filter(|o| o.len() == 2).ok_or(INVALID)?;
     let namespace = object
         .get("namespace")
@@ -87,7 +88,7 @@ fn request(data: &Value) -> Result<(String, Vec<(String, String)>), &'static str
 fn set_names(core: &Core, data: &Value) -> Reply {
     let (namespace, names) = match request(data) {
         Ok(request) => request,
-        Err(code) => return Reply::status(400, json!({ "error_code": code })),
+        Err(code) => return Reply::status(400, json!({ "error_code": code.as_str() })),
     };
     let answer: Map<String, Value> = names.iter().map(|(label, name)| (label.clone(), json!(name))).collect();
     core.speaker_names.keep(&namespace, &names);

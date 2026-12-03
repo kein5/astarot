@@ -8,10 +8,13 @@
 
 mod common;
 
+use astarot_core::config::secrets::{Faults, MemoryStore};
+use astarot_core::config::{Config, Environment, Platform};
 use astarot_speech_server::Profile;
 use common::{Setup, Ui};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The lines of `config.json` that hold `key`, as the file has them: from the key's name to the
 /// end of its value, with the comma after it.
@@ -789,4 +792,299 @@ fn direct_voice_settings_only_a_newer_version_reads_stay_as_they_were_and_an_old
     let older = r#"{"DIRECT_VOICE_SETTINGS": {"engine": "beatrice", "mode": "converted", "beatrice_model": "/b.bin", "rvc_index_rate": 0.50}}"#;
     run(dir.path(), Some(older), |_| {});
     assert_eq!(entry(dir.path(), "DIRECT_VOICE_SETTINGS"), DIRECT_DEFAULT);
+}
+
+// The translation settings: each tab's engine and languages, the translation services' keys and
+// the device the local translation runs on.
+
+const ENGINES_DEFAULT: &str = r#"    "SELECTED_TRANSLATION_ENGINES": {
+        "1": "CTranslate2",
+        "2": "CTranslate2",
+        "3": "CTranslate2"
+    },"#;
+
+const DEVICE_DEFAULT: &str = r#"    "SELECTED_TRANSLATION_COMPUTE_DEVICE": {
+        "device": "cpu",
+        "device_index": 0,
+        "device_name": "cpu",
+        "compute_types": [
+            "auto",
+            "float32",
+            "int8",
+            "int8_float32"
+        ]
+    },"#;
+
+/// One slot of a tab's languages, with its fields in the order given, as the file has it.
+fn slot(name: &str, fields: [(&str, &str); 3]) -> String {
+    let fields: Vec<String> = fields.iter().map(|(field, value)| format!("                \"{field}\": {value}")).collect();
+    format!("            \"{name}\": {{\n{}\n            }}", fields.join(",\n"))
+}
+
+/// One tab of a language setting.
+fn tab(name: &str, slots: &[String]) -> String {
+    format!("        \"{name}\": {{\n{}\n        }}", slots.join(",\n"))
+}
+
+/// The lines of a language setting with these tabs.
+fn languages(key: &str, tabs: &[String]) -> String {
+    format!("    \"{key}\": {{\n{}\n    }},", tabs.join(",\n"))
+}
+
+const JAPANESE: [(&str, &str); 3] = [("language", r#""Japanese""#), ("country", r#""Japan""#), ("enable", "true")];
+
+fn english(enable: &'static str) -> [(&'static str, &'static str); 3] {
+    [("language", r#""English""#), ("country", r#""United States""#), ("enable", enable)]
+}
+
+/// A tab's own language as a new install has it.
+fn own_default(name: &str) -> String {
+    tab(name, &[slot("1", JAPANESE)])
+}
+
+/// A tab's target languages as a new install has them: English, used in the first slot only.
+fn targets_default(name: &str) -> String {
+    tab(name, &[slot("1", english("true")), slot("2", english("false")), slot("3", english("false"))])
+}
+
+/// Starts the core on `dir` with `store` as the key store, as [`run`] does.
+fn run_on_store(dir: &Path, store: &Arc<MemoryStore>, raw: Option<&str>, act: impl FnOnce(&Ui)) {
+    let ui = Ui::with(Setup {
+        dir: Some(dir.to_path_buf()),
+        raw: raw.map(str::to_owned),
+        services: Setup::default().services.with(|s| s.secret_store = store.source()),
+        ..Setup::default()
+    });
+    ui.ready();
+    act(&ui);
+    assert_eq!(ui.ok("/run/shutdown", None), true);
+    ui.stop();
+}
+
+#[test]
+fn a_new_install_saves_the_default_translation_settings_and_no_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), None, |_| {});
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"), ENGINES_DEFAULT);
+    let own = ["1", "2", "3"].map(own_default);
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), languages("SELECTED_YOUR_LANGUAGES", &own));
+    let targets = ["1", "2", "3"].map(targets_default);
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), languages("SELECTED_TARGET_LANGUAGES", &targets));
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"), DEVICE_DEFAULT);
+    let text = std::fs::read_to_string(dir.path().join("config.json")).unwrap();
+    assert!(!text.contains(r#""AUTH_KEYS""#), "the keys are in the key store, not the file:\n{text}");
+}
+
+#[test]
+fn saved_translation_settings_keep_their_checks_form_and_the_core_s_changes_keep_each_slot_s_order() {
+    let dir = tempfile::tempdir().unwrap();
+    // Saved by an earlier version, or by hand: tabs in another order, a tab this version does not
+    // have, an engine that is not one, a language that is not one, a slot whose switch is not a
+    // switch, slots whose fields are in another order, and a device of the list without its
+    // compute types. The check keeps a slot as it was written, its fields in their order.
+    let saved = r#"{
+        "SELECTED_TAB_NO": "1",
+        "SELECTED_TRANSLATION_ENGINES": {"4": "CTranslate2", "3": "DeepL_API", "2": "DeepL_API", "1": "NoSuchEngine"},
+        "SELECTED_YOUR_LANGUAGES": {
+            "3": "broken",
+            "2": {"1": {"enable": true, "country": "United States", "language": "English"}},
+            "1": {"1": {"language": "Klingon", "country": "Qo'noS", "enable": true}}
+        },
+        "SELECTED_TARGET_LANGUAGES": {"2": {
+            "2": {"country": "Germany", "language": "German", "enable": true},
+            "1": {"language": "Japanese", "enable": true, "country": "Japan"},
+            "3": {"language": "French", "country": "France", "enable": "yes"}
+        }},
+        "SELECTED_TRANSLATION_COMPUTE_DEVICE": {"device_name": "cpu", "device_index": 0, "device": "cpu"}
+    }"#;
+    run(dir.path(), Some(saved), |_| {});
+    assert_eq!(
+        entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"),
+        r#"    "SELECTED_TRANSLATION_ENGINES": {
+        "1": "CTranslate2",
+        "2": "DeepL_API",
+        "3": "DeepL_API"
+    },"#
+    );
+    let english_reordered = [("enable", "true"), ("country", r#""United States""#), ("language", r#""English""#)];
+    let own = [own_default("1"), tab("2", &[slot("1", english_reordered)]), own_default("3")];
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), languages("SELECTED_YOUR_LANGUAGES", &own));
+    let german = slot("2", [("country", r#""Germany""#), ("language", r#""German""#), ("enable", "true")]);
+    let japanese = slot("1", [("language", r#""Japanese""#), ("enable", "true"), ("country", r#""Japan""#)]);
+    let targets = [targets_default("1"), tab("2", &[japanese, german.clone(), slot("3", english("false"))]), targets_default("3")];
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), languages("SELECTED_TARGET_LANGUAGES", &targets));
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"), DEVICE_DEFAULT);
+
+    run(dir.path(), None, |ui| {
+        // The second tab: its engine has no key, so the core falls back to the local one.
+        assert_eq!(ui.ok("/set/data/selected_tab_no", Some(json!("2"))), "2");
+        // The own language and the first target change places, each slot with its fields.
+        let swapped = ui.ok("/run/swap_your_language_and_target_language", None);
+        assert_eq!(swapped["your"]["2"]["1"]["language"], "Japanese");
+        // A target the local translation cannot take: the core puts another language in its
+        // place, in the slot as it was written.
+        let mut targets = ui.ok("/get/data/selected_target_languages", None);
+        targets["2"]["3"] = json!({ "country": "Spain", "enable": true, "language": "Basque" });
+        let answer = ui.ok("/set/data/selected_target_languages", Some(targets));
+        assert_eq!(answer["2"]["3"]["language"], "Chinese Simplified");
+        // An own language it cannot take: the core gives the tab a new one.
+        let mut own = ui.ok("/get/data/selected_your_languages", None);
+        own["2"]["1"] = json!({ "country": "India", "language": "Telugu", "enable": true });
+        assert_eq!(ui.ok("/set/data/selected_your_languages", Some(own))["2"]["1"]["language"], "Japanese");
+        // The device as the list gives it, whatever the order of the fields sent.
+        let device = json!({ "device_index": 0, "device_name": "cpu", "device": "cpu" });
+        assert_eq!(ui.ok("/set/data/selected_translation_compute_device", Some(device))["compute_types"][0], "auto");
+        assert_eq!(ui.ok("/delete/data/deepl_auth_key", None), Value::Null);
+    });
+    assert_eq!(
+        entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"),
+        r#"    "SELECTED_TRANSLATION_ENGINES": {
+        "1": "CTranslate2",
+        "2": "CTranslate2",
+        "3": "DeepL_API"
+    },"#
+    );
+    let own = ["1", "2", "3"].map(own_default);
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), languages("SELECTED_YOUR_LANGUAGES", &own));
+    let chinese = slot("3", [("country", r#""China""#), ("enable", "true"), ("language", r#""Chinese Simplified""#)]);
+    let targets = [targets_default("1"), tab("2", &[slot("1", english_reordered), german, chinese]), targets_default("3")];
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), languages("SELECTED_TARGET_LANGUAGES", &targets));
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"), DEVICE_DEFAULT);
+    let text = std::fs::read_to_string(dir.path().join("config.json")).unwrap();
+    assert!(!text.contains(r#""AUTH_KEYS""#), "{text}");
+}
+
+#[test]
+fn translation_keys_the_store_does_not_take_stay_in_the_file_in_the_order_of_the_services() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::new();
+    store.set_faults(Faults { write: true, ..Faults::default() });
+    // Saved by 0.4, in another order and with a service this version does not have.
+    let saved = r#"{"AUTH_KEYS": {"OpenAI_API": "sk-older-openai", "Unknown_API": "unknown", "DeepL_API": "older-deepl:fx", "Gemini_API": null}}"#;
+    run_on_store(dir.path(), &store, Some(saved), |_| {});
+    assert_eq!(
+        entry(dir.path(), "AUTH_KEYS"),
+        r#"    "AUTH_KEYS": {
+        "DeepL_API": "older-deepl:fx",
+        "OpenAI_API": "sk-older-openai"
+    },"#
+    );
+
+    // A key deleted while the store still refuses: the file keeps the other.
+    run_on_store(dir.path(), &store, None, |ui| {
+        assert_eq!(ui.ok("/delete/data/openai_auth_key", None), Value::Null);
+    });
+    assert_eq!(
+        entry(dir.path(), "AUTH_KEYS"),
+        r#"    "AUTH_KEYS": {
+        "DeepL_API": "older-deepl:fx"
+    },"#
+    );
+}
+
+#[test]
+fn a_translation_device_that_needs_a_restart_is_saved_as_the_list_gives_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let cuda = json!({ "device": "cuda", "device_index": 0, "device_name": "NVIDIA GPU (CUDA)", "compute_types": ["auto", "float16"] });
+    let mut waiting = cuda.clone();
+    waiting["restart_required"] = json!(true);
+    let start = |device: &Value| {
+        let mut env = common::environment(dir.path(), Platform::current());
+        env.compute_devices = vec![Environment::cpu_device(), device.clone()];
+        Config::open_with(env, MemoryStore::new())
+    };
+    let config = start(&waiting);
+    let sent = json!({ "device_name": "NVIDIA GPU (CUDA)", "device_index": 0, "device": "cuda" });
+    config.set("SELECTED_TRANSLATION_COMPUTE_DEVICE", sent).unwrap();
+    config.save_now();
+    config.close();
+    drop(config);
+    assert_eq!(
+        entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"),
+        r#"    "SELECTED_TRANSLATION_COMPUTE_DEVICE": {
+        "device": "cuda",
+        "device_index": 0,
+        "device_name": "NVIDIA GPU (CUDA)",
+        "compute_types": [
+            "auto",
+            "float16"
+        ],
+        "restart_required": true
+    },"#
+    );
+
+    // The next start loads it: the list gives it without the mark, and so does the file.
+    let config = start(&cuda);
+    config.save_now();
+    config.close();
+    drop(config);
+    assert_eq!(
+        entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"),
+        r#"    "SELECTED_TRANSLATION_COMPUTE_DEVICE": {
+        "device": "cuda",
+        "device_index": 0,
+        "device_name": "NVIDIA GPU (CUDA)",
+        "compute_types": [
+            "auto",
+            "float16"
+        ]
+    },"#
+    );
+}
+
+#[test]
+fn translation_settings_only_a_newer_version_reads_stay_as_they_were_and_an_older_ones_are_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = astarot_core::config::NEWEST_SAVING_VERSION;
+    // Values this version's checks refuse, as a newer version might save them (#560).
+    let values = json!({
+        "SELECTED_TRANSLATION_ENGINES": ["DeepL_API"],
+        "SELECTED_YOUR_LANGUAGES": "Japanese",
+        "SELECTED_TARGET_LANGUAGES": [],
+        "SELECTED_TRANSLATION_COMPUTE_DEVICE": { "device": "npu", "device_index": 0, "device_name": "NPU" },
+    });
+    let mut newer = values.clone();
+    newer[mark] = json!("99.0.0");
+    run(dir.path(), Some(&newer.to_string()), |ui| {
+        assert_eq!(ui.ok("/get/data/selected_translation_compute_device", None)["device"], "cpu", "this version uses its default");
+        assert_eq!(ui.ok("/get/data/selected_translation_engines", None), json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2" }));
+        // The core checks the tab's engine at the start and again here; the engine stays the
+        // same, so the engines are not written (#1821).
+        assert_eq!(ui.ok("/set/data/selected_tab_no", Some(json!("2"))), "2");
+    });
+    let engines_newer = r#"    "SELECTED_TRANSLATION_ENGINES": [
+        "DeepL_API"
+    ],"#;
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"), engines_newer);
+    let own_newer = r#"    "SELECTED_YOUR_LANGUAGES": "Japanese","#;
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), own_newer);
+    let targets_newer = r#"    "SELECTED_TARGET_LANGUAGES": [],"#;
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), targets_newer);
+    assert_eq!(
+        entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"),
+        r#"    "SELECTED_TRANSLATION_COMPUTE_DEVICE": {
+        "device": "npu",
+        "device_index": 0,
+        "device_name": "NPU"
+    },"#
+    );
+
+    // The engines chosen in this version replace the newer version's; the languages nobody
+    // changed stay as the newer version saved them.
+    run(dir.path(), None, |ui| {
+        let engines = ui.ok("/get/data/selected_translation_engines", None);
+        assert_eq!(ui.ok("/set/data/selected_translation_engines", Some(engines.clone())), engines);
+    });
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"), ENGINES_DEFAULT);
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), own_newer);
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), targets_newer);
+
+    // The same values saved by this version or an older one are refused, and the defaults are saved.
+    run(dir.path(), Some(&values.to_string()), |_| {});
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_ENGINES"), ENGINES_DEFAULT);
+    let own = ["1", "2", "3"].map(own_default);
+    assert_eq!(entry(dir.path(), "SELECTED_YOUR_LANGUAGES"), languages("SELECTED_YOUR_LANGUAGES", &own));
+    let targets = ["1", "2", "3"].map(targets_default);
+    assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), languages("SELECTED_TARGET_LANGUAGES", &targets));
+    assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"), DEVICE_DEFAULT);
 }

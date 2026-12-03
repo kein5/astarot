@@ -14,8 +14,14 @@
 
 use crate::Code;
 
-/// The bundle: no build of it passed its check.
+/// The bundle: a folder of another name than the app's ([`BUNDLE_FOLDERS`]) that failed its check,
+/// or no folder to check.
 pub(crate) const BUNDLE: &str = "speech_server.bundle";
+/// The app's bundle folders, by name, and the origin of each when it fails its check: the Vulkan
+/// build's `build/speechcpp` and, on Linux, the CPU build's `build/speechcpp-cpu` (`BUNDLES` in
+/// `native/core/src/controller/speech.rs`). The reason is the check's ([`crate::bundle::checked_bundle`]).
+pub(crate) const BUNDLE_FOLDERS: [(&str, &str); 2] =
+    [("speechcpp", "speech_server.bundle.speechcpp"), ("speechcpp-cpu", "speech_server.bundle.speechcpp-cpu")];
 /// The server's process and the threads that watch it: their start, the wait for the process,
 /// and how it ended (its exit status, and speech.cpp's own code when it printed one).
 pub(crate) const LAUNCH: &str = "speech_server.launch";

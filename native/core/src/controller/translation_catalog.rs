@@ -137,7 +137,7 @@ impl Core {
             .collect();
         let url = config.read(keys::OPENAI_COMPATIBLE_URL);
         let model = config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
-        let keyed = config.read_json(keys::AUTH_KEYS)[COMPATIBLE_ENGINE].as_str().is_some_and(|k| !k.is_empty());
+        let keyed = config.read(keys::AUTH_KEYS).has(COMPATIBLE_ENGINE);
         for entry in entries.iter().filter(|e| e["group"] == "api") {
             let mut item = entry.as_object().cloned().unwrap_or_default();
             let same_model = entry["model"] == "" || entry["model"] == model;

@@ -275,7 +275,7 @@ mod tests {
     }
 
     fn setup(weight: &str) -> LocalSetup {
-        LocalSetup { weight: weight.into(), device: Value::Null, compute_type: "auto".into() }
+        LocalSetup { weight: weight.into(), device: crate::config::ComputeDevice::cpu(), compute_type: "auto".into() }
     }
 
     #[test]

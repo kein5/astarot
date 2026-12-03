@@ -5,7 +5,7 @@
 //!
 //! [`src-python/config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
-use super::{Ctx, Environment, Platform};
+use super::{AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, YourLanguages};
 use crate::languages;
 use crate::net_policy::valid_saved_api_url;
 use crate::voice_settings;
@@ -1208,21 +1208,11 @@ fn obs_numeric(name: &'static str) -> Check {
 
 /// The values of a fresh start (`init_config`), before `config.json` is read.
 pub fn defaults(env: &Environment) -> Map<String, Value> {
-    let tabs = json!(["1", "2", "3"]);
     let engines = languages::translation_engines();
     let transcription_engines = languages::transcription_engines();
     let compute = Value::Array(env.compute_devices.clone());
     // A device that needs the app started again is not in use yet.
     let compute_mode = if env.compute_devices.iter().any(|d| d["device"] == "cuda" && d["restart_required"] != true) { "cuda" } else { "cpu" };
-    let target_slot = |slot: &str| json!({ "language": "English", "country": "United States", "enable": slot == "1" });
-    let mut your = Map::new();
-    let mut target = Map::new();
-    let mut selected_engines = Map::new();
-    for tab in ["1", "2", "3"] {
-        your.insert(tab.into(), json!({ "1": { "language": "Japanese", "country": "Japan", "enable": true } }));
-        target.insert(tab.into(), json!({ "1": target_slot("1"), "2": target_slot("2"), "3": target_slot("3") }));
-        selected_engines.insert(tab.into(), json!("CTranslate2"));
-    }
     // The built-in weights, then the engine entries the user added (`user:<id>`).
     let weights = crate::controller::translation::weight_ids(env);
     let weight_dict: Map<String, Value> = weights.iter().map(|w| (w.clone(), json!(false))).collect();
@@ -1256,8 +1246,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("MAX_SPEAKER_THRESHOLD", json!(2000)),
         ("WATCHDOG_TIMEOUT", json!(60)),
         ("WATCHDOG_INTERVAL", json!(20)),
-        ("SELECTABLE_TAB_NO_LIST", tabs.clone()),
-        ("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST", tabs),
+        ("SELECTABLE_TAB_NO_LIST", json!(TABS)),
+        ("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST", json!(TARGET_SLOTS)),
         ("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST", json!(weights)),
         ("SELECTABLE_TRANSLATION_ENGINE_LIST", json!(engines)),
         ("SELECTABLE_TRANSCRIPTION_ENGINE_LIST", json!(transcription_engines)),
@@ -1354,11 +1344,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SPEAKER_NO_SPEECH_PROB", json!(0.6)),
         ("MIC_ENABLE_VAD", json!(false)),
         ("SPEAKER_ENABLE_VAD", json!(false)),
-        ("AUTH_KEYS", json!({
-            "DeepL_API": null, "Plamo_API": null, "Gemini_API": null, "OpenAI_API": null,
-            "OpenAI_Compatible": null, "Groq_API": null, "OpenRouter_API": null,
-            "Google_Cloud_API": null, "Papago_API": null,
-        })),
+        // Every translation service of `KEY_SERVICES`, without a key.
+        ("AUTH_KEYS", AuthKeys::default().to_stored()),
         ("LMSTUDIO_URL", json!("http://127.0.0.1:1234/v1")),
         ("OLLAMA_URL", json!("http://localhost:11434")),
         ("PAPAGO_CLIENT_ID", json!("")),
@@ -1454,9 +1441,10 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SELECTED_DEEPGRAM_MODEL", Value::Null),
         ("MIC_WORD_FILTER", json!([])),
         ("MIC_CONFIRM_BEFORE_SEND", json!(false)),
-        ("SELECTED_TRANSLATION_ENGINES", Value::Object(selected_engines)),
-        ("SELECTED_YOUR_LANGUAGES", Value::Object(your)),
-        ("SELECTED_TARGET_LANGUAGES", Value::Object(target)),
+        // The local translation in every tab, from Japanese to English.
+        ("SELECTED_TRANSLATION_ENGINES", TabEngines::default().to_stored()),
+        ("SELECTED_YOUR_LANGUAGES", YourLanguages::default().to_stored()),
+        ("SELECTED_TARGET_LANGUAGES", TargetLanguages::default().to_stored()),
         ("SELECTED_TRANSLATION_COMPUTE_TYPE", json!("auto")),
         ("AUTO_MIC_SELECT", json!(true)),
         ("AUTO_SPEAKER_SELECT", json!(true)),
