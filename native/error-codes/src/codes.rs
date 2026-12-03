@@ -242,7 +242,6 @@ codes! {
 
     // The voice changer and its source bridge ([`Area::VoiceConversion`]).
     VcCaptureOverrun = "vc_capture_overrun" => failure(VoiceConversion),
-    VcCaptureInvalid = "vc_capture_invalid" => failure(VoiceConversion),
     VcCaptureFailed = "vc_capture_failed" => failure(VoiceConversion),
     VcWorkerEof = "vc_worker_eof" => failure(VoiceConversion),
     VcWorkerFailed = "vc_worker_failed" => failure(VoiceConversion),
