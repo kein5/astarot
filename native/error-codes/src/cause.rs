@@ -28,6 +28,8 @@ pub enum Detail {
     Io(std::io::ErrorKind),
     /// The exit status of a child process.
     ExitStatus(i32),
+    /// The signal that ended a child process, which then has no exit status (Unix).
+    Signal(i32),
     /// The HTTP status a server answered with.
     HttpStatus(u16),
 }
@@ -54,6 +56,20 @@ impl DiagnosticCause {
         Self::new(origin, reason).with(detail)
     }
 
+    /// The cause of a child process's end: its exit status, else the signal that ended it (Unix),
+    /// else no number.
+    pub fn exit(origin: &'static str, reason: &'static str, status: std::process::ExitStatus) -> Self {
+        let cause = Self::new(origin, reason);
+        if let Some(code) = status.code() {
+            return cause.with(Detail::ExitStatus(code));
+        }
+        #[cfg(unix)]
+        if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+            return cause.with(Detail::Signal(signal));
+        }
+        cause
+    }
+
     pub const fn with(mut self, detail: Detail) -> Self {
         self.detail = Some(detail);
         self
@@ -74,7 +90,7 @@ impl DiagnosticCause {
 
 impl fmt::Display for DiagnosticCause {
     /// `origin: reason`, then the detail: `(os error 5)`, `(io NotFound)`, `(exit status 1)`,
-    /// `(http 503)`.
+    /// `(signal 9)`, `(http 503)`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.origin, self.reason)?;
         match self.detail {
@@ -82,6 +98,7 @@ impl fmt::Display for DiagnosticCause {
             Some(Detail::OsError(number)) => write!(f, " (os error {number})"),
             Some(Detail::Io(kind)) => write!(f, " (io {kind:?})"),
             Some(Detail::ExitStatus(status)) => write!(f, " (exit status {status})"),
+            Some(Detail::Signal(signal)) => write!(f, " (signal {signal})"),
             Some(Detail::HttpStatus(status)) => write!(f, " (http {status})"),
         }
     }

@@ -15,6 +15,7 @@ fn a_cause_reads_origin_reason_and_its_number() {
     let cause = DiagnosticCause::new("ops.secret_store", "write_failed");
     assert_eq!(cause.with(Detail::OsError(5)).to_string(), "ops.secret_store: write_failed (os error 5)");
     assert_eq!(cause.with(Detail::ExitStatus(-1)).to_string(), "ops.secret_store: write_failed (exit status -1)");
+    assert_eq!(cause.with(Detail::Signal(9)).to_string(), "ops.secret_store: write_failed (signal 9)");
     assert_eq!(cause.with(Detail::HttpStatus(503)).to_string(), "ops.secret_store: write_failed (http 503)");
     assert_eq!(cause.with(Detail::Io(std::io::ErrorKind::NotFound)).to_string(), "ops.secret_store: write_failed (io NotFound)");
     assert_eq!(cause.origin(), "ops.secret_store");
@@ -66,12 +67,34 @@ fn an_io_error_gives_its_number_or_kind_never_its_message() {
 }
 
 #[test]
+fn a_child_s_end_gives_its_exit_status_or_the_signal_that_ended_it() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        // The wait status of a child that exited with 3, and of one that SIGKILL ended.
+        let exited = DiagnosticCause::exit("speech_server.launch", "exited", std::process::ExitStatus::from_raw(3 << 8));
+        assert_eq!(exited.to_string(), "speech_server.launch: exited (exit status 3)");
+        let killed = DiagnosticCause::exit("speech_server.launch", "exited", std::process::ExitStatus::from_raw(9));
+        assert_eq!(killed.detail(), Some(Detail::Signal(9)));
+        assert_eq!(killed.to_string(), "speech_server.launch: exited (signal 9)");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::ExitStatusExt;
+        // STATUS_DLL_NOT_FOUND: an NTSTATUS is the exit status, as a negative number.
+        let cause = DiagnosticCause::exit("speech_server.launch", "exited", std::process::ExitStatus::from_raw(0xC000_0135));
+        assert_eq!(cause.to_string(), "speech_server.launch: exited (exit status -1073741515)");
+    }
+}
+
+#[test]
 fn display_and_debug_hold_only_names_and_numbers() {
     let details = [
         None,
         Some(Detail::OsError(-2147024891)),
         Some(Detail::Io(std::io::ErrorKind::PermissionDenied)),
         Some(Detail::ExitStatus(137)),
+        Some(Detail::Signal(11)),
         Some(Detail::HttpStatus(429)),
     ];
     for (origin, reason) in [("speech_server.launch", "speech_server_exited"), ("/tmp/x", "a b"), ("transcription.providers", "TRANSCRIPTION_API_TIMEOUT")] {
