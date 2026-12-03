@@ -14,7 +14,8 @@
 //! that owns it lives here.
 //!
 //! Nothing in this crate logs or returns what the server prints, a model path, text
-//! or audio. A failure is one of the fixed codes of [`Code`] (`code.rs`). The one exception is
+//! or audio. A failure is one of the fixed codes of [`Code`] (`code.rs`), and why it happened goes
+//! to the diagnostic log as fixed names and numbers only (`cause.rs`, #1796). The one exception is
 //! [`check`]: a run of the command line hands its stdout (the recognized text) to the caller,
 //! which compares it and drops it. [`SpeechServers::unreadable_file`] hands its owner back a
 //! path of the owner's own start options (the file a failed run could not read, #517), never
@@ -22,6 +23,7 @@
 
 pub mod builds;
 pub mod bundle;
+pub mod cause;
 pub mod check;
 pub mod code;
 pub mod devices;

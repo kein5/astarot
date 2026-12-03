@@ -1,15 +1,18 @@
 //! Optional bounded warm requests to an owned Irodori-TTS GPU server.
 //!
 //! Generated audio is discarded here: no router, user text, microphone or queue. This
-//! trades idle power for latency; it is never enabled by default.
+//! trades idle power for latency; it is never enabled by default. Why a standby failed goes to the
+//! diagnostic log as its thread's last step (`crate::cause`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use astarot_server_runner::http::{request, Body, Cancel};
+use astarot_error_codes::{Detail, DiagnosticCause};
+use astarot_server_runner::http::{request, Body, Cancel, Response};
 
+use crate::cause::{Failure, STANDBY};
 use crate::warmup::speech_request;
 use crate::Code;
 
@@ -74,9 +77,11 @@ impl LowLatencyStandby {
         let thread = std::thread::Builder::new().name("astarot-standby".into()).spawn(move || inner.run());
         match thread {
             Ok(thread) => shared.thread = Some(thread),
-            Err(_) => {
+            Err(error) => {
                 shared.finished = true;
                 shared.health = Health { state: "failed", completed: 0, error_code: Some(Code::SpeechServerLowLatencyFailed) };
+                drop(shared);
+                Failure::io(Code::SpeechServerLowLatencyFailed, STANDBY, "thread_spawn_failed", &error).report();
             }
         }
         Ok(())
@@ -106,11 +111,20 @@ impl LowLatencyStandby {
     }
 }
 
+/// Why a standby request failed: its I/O error's number or kind, or the HTTP status the server
+/// answered with.
+fn request_cause(answer: &std::io::Result<Response>) -> DiagnosticCause {
+    match answer {
+        Err(error) => DiagnosticCause::io(STANDBY, "request_failed", error),
+        Ok(response) => DiagnosticCause::new(STANDBY, "status").with(Detail::HttpStatus(response.status)),
+    }
+}
+
 impl Inner {
     fn run(&self) {
         // The standby is Irodori-TTS's, in the Japanese profile (`PROFILES`).
         let body = speech_request("あ。", "ja", Some(0));
-        let mut failed = false;
+        let mut failed = None;
         while !self.stop.load(Ordering::SeqCst) {
             let token = Arc::new(Cancel::new());
             {
@@ -122,7 +136,7 @@ impl Inner {
             }
             // Bound the entire discard operation, including a stalled body.
             let deadline = Instant::now() + Duration::from_secs(2);
-            let spoken = request(
+            let answer = request(
                 self.port,
                 "POST",
                 "/v1/audio/speech",
@@ -130,12 +144,12 @@ impl Inner {
                 Body::Discard,
                 deadline,
                 Some(&token),
-            )
-            .is_ok_and(|response| response.status == 200);
+            );
+            let spoken = answer.as_ref().is_ok_and(|response| response.status == 200);
             let mut shared = self.shared.lock().unwrap();
             shared.token = None;
             if !spoken || token.is_cancelled() {
-                failed = !self.stop.load(Ordering::SeqCst);
+                failed = (!self.stop.load(Ordering::SeqCst)).then(|| request_cause(&answer));
                 break;
             }
             shared.health.state = "ready";
@@ -148,11 +162,17 @@ impl Inner {
         if self.stop.load(Ordering::SeqCst) {
             shared.health.state = "stopped";
             shared.health.error_code = None;
-        } else if failed {
+            failed = None;
+        } else if failed.is_some() {
             shared.health.state = "failed";
             shared.health.error_code = Some(Code::SpeechServerLowLatencyFailed);
         }
         shared.finished = true;
         self.changed.notify_all();
+        drop(shared);
+        // The thread's last step, after `close` was told the standby finished.
+        if let Some(cause) = failed {
+            Failure { code: Code::SpeechServerLowLatencyFailed, cause }.report();
+        }
     }
 }
