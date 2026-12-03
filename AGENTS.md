@@ -64,7 +64,7 @@ After a change, run the light checks and the scope that matches what you changed
 
 | What you changed | Also run |
 |---|---|
-| Python tools and their tests (`tools/`, `tests/voice/`), checks of the packages | `check --scope voice` (in a new Linux checkout, run `python tools/build_voice_gate.py` first) |
+| Python tools and their tests (`tools/`, `tests/voice/`), checks of the packages | `check --scope voice` (on Linux it needs a C compiler, pkg-config and the PipeWire development files) |
 | The UI (`src-ui/`), its kit Segal (`packages/segal/`) or its text | `check --scope ui` |
 | The Rust backend core (`native/core`) and the crates in `native/`, Tauri (`src-tauri/`) | `check --scope rust` (the crates it covers are `NATIVE_CRATES` in `tools/dev.py`; for other crates, `cargo test --manifest-path native/<crate>/Cargo.toml`) |
 | Flows from the UI through the core (changes that touch both `src-ui/` and `native/core`), integration tests (`tests/integration/`, `native/browser-core-bridge`) | `check --scope integration` (run `setup --scope integration` first; ADR-017) |
@@ -215,7 +215,7 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 
 | 変更したもの | 追加で実行するもの |
 |---|---|
-| Python の道具とその試験（`tools/`、`tests/voice/`）、配布の検査 | `check --scope voice`（新しい Linux の checkout では先に `python tools/build_voice_gate.py`） |
+| Python の道具とその試験（`tools/`、`tests/voice/`）、配布の検査 | `check --scope voice`（Linux では C コンパイラー、pkg-config、PipeWire の開発ファイルが要ります） |
 | UI（`src-ui/`）、そのキットのSegal（`packages/segal/`）、文言 | `check --scope ui` |
 | Rust のバックエンド中核（`native/core`）と `native/` のクレート、Tauri（`src-tauri/`） | `check --scope rust`（対象のクレートは `tools/dev.py` の `NATIVE_CRATES`。ほかのクレートは `cargo test --manifest-path native/<crate>/Cargo.toml`） |
 | 画面から中核を通る流れ（`src-ui/` と `native/core` の両方にかかる変更）、結合テスト（`tests/integration/`、`native/browser-core-bridge`） | `check --scope integration`（先に `setup --scope integration`。ADR-017） |
