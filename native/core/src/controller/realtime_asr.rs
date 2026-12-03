@@ -882,6 +882,11 @@ impl Core {
                 if profile == Profile::AsrListening && code == astarot_speech_server::codes::OUT_OF_MEMORY && beside {
                     return Some("realtime_asr_models_do_not_fit".into());
                 }
+                // A model file speech.cpp could not read (#517): its download is marked before the
+                // refusal, so the fix that follows finds it to download again.
+                if code == astarot_speech_server::codes::MODEL_UNREADABLE {
+                    self.unreadable_download(profile);
+                }
                 return Some(if ASR_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" }.into());
             }
             if row["generation"].as_u64() != Some(run) || matches!(row["state"].as_str(), Some("stopped" | "stopping")) {
