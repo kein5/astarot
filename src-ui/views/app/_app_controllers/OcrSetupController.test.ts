@@ -347,10 +347,17 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     // A start whose answer is still to come, or never came, stays once its model is no longer missing.
     const pending = [{ id: "base", job: null, answering: true }, { id: "korean", job: null }];
     assert.deepEqual(setup.ocrWaitFor(["korean"], pending, "korean"), [{ id: "korean", job: null, answering: true }, pending[0]]);
-    assert.deepEqual(setup.ocrWaitFor([], [{ id: "base", job: null, unanswered: true }], "korean"), [{ id: "base", job: null, unanswered: true }]);
-    assert.equal(setup.ocrWaitFor(["korean"], both, "korean")?.length, 1, "a settled model no longer missing goes");
+    assert.deepEqual(setup.ocrWaitFor([], [{ id: "base", job: null, unanswered: true }], "korean"),
+        [{ id: "korean", job: null, answering: true }, { id: "base", job: null, unanswered: true }]);
+    // A model the dialog started stays once it is no longer missing, as its job may still be taken
+    // over; one it never started goes.
+    assert.deepEqual(setup.ocrWaitFor(["korean"], both, "korean"), [{ id: "korean", job: null, answering: true }, both[0]]);
+    assert.deepEqual(setup.ocrWaitFor(["korean"], [{ id: "base", job: null }, both[1]], "korean"), [{ id: "korean", job: null, answering: true }]);
+    // A model started while the readiness no longer lists it as missing is waited for all the same.
+    assert.deepEqual(setup.ocrWaitFor(["korean"], null, "base"), [{ id: "korean", job: null }, { id: "base", job: null, answering: true }]);
     // A model waited for once only: started again, or still missing.
     assert.deepEqual(setup.ocrWaitFor(["base"], [pending[0]], "base"), [{ id: "base", job: null, answering: true }]);
+    assert.deepEqual(setup.ocrWaitFor(["korean"], [pending[0]], "base"), [{ id: "korean", job: null }, { id: "base", job: null, answering: true }]);
     assert.deepEqual(setup.ocrWaitFor(["base", "korean"], [pending[0]], "korean"), [pending[0], { id: "korean", job: null, answering: true }]);
 });
 
@@ -482,4 +489,33 @@ test("a later job of a model that took the place of the dialog's ends the wait, 
     s.render(); s.render();
     assert.equal(s.waiting(), null);
     assert.equal(s.events.some(event => event[0] === "chat reading" || event[0] === "success"), false);
+});
+
+test("a model the dialog started is still followed once the readiness no longer lists it as missing", async context => {
+    // Its job, accepted and ready, is taken over by a later one after the second model was started:
+    // the wait ends, and the second model's arrival turns nothing on.
+    const replaced = await fixture(context);
+    replaced.show();
+    await replaced.start("base", accepted("base", "1"));
+    replaced.state.jobs = { base: { job_id: "1", phase: "ready" } };
+    replaced.state.readiness = { required_models: ["base", "korean"], missing_models: ["korean"] };
+    replaced.render();
+    await replaced.start("korean", accepted("korean", "2", "11"));
+    assert.deepEqual(replaced.waiting(), [{ id: "korean", job: "2", observed: "11" }, { id: "base", job: "1", observed: "10" }]);
+    replaced.state.jobs = { base: { job_id: "later", phase: "verifying" }, korean: { job_id: "2", phase: "ready" } };
+    replaced.state.observation = "12";
+    replaced.render(); replaced.render();
+    assert.equal(replaced.waiting(), null);
+    assert.equal(replaced.events.some(event => event[0] === "chat reading"), false);
+    // A review left open while the readiness came to call its model present: the start it sends is
+    // still waited for, and its answer, never come, ends the wait with the notice.
+    const late = await fixture(context);
+    late.show();
+    late.state.readiness = { required_models: ["base", "korean"], missing_models: ["korean"] };
+    late.render();
+    await late.start("base", Promise.resolve({ ok: false, reason: "unconfirmed" }));
+    late.render(); late.render();
+    assert.equal(late.waiting(), null);
+    assert.deepEqual(late.events.filter(event => event[0] === "warning" || event[0] === "chat reading"),
+        [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
 });

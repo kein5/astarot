@@ -76,14 +76,17 @@ export const ocrWaitOnItsWay = (waiting: readonly OcrWait[] | null, state: Waite
         return !!wait && (!!wait.answering || isHere(wait, state, missing) || ACTIVE.includes(ownPhase(wait, state)));
     });
 // The wait for the models missing now, as a download is started for `id`: that model's wait begins
-// anew, waiting for this start's answer, and follows the job it names; another model already
-// waited for keeps its own. A start whose answer is still to come, or never came, stays in the wait
-// even once its model is no longer missing: that answer decides whether anything turns on by itself.
+// anew, waiting for this start's answer, and follows the job it names, even when the readiness no
+// longer lists it as missing; another model already waited for keeps its own. Every model the
+// dialog started stays in the wait once its model is no longer missing: the start's answer, and
+// whether a later job takes the place of its job, still decide whether anything turns on by
+// itself. With nothing missing and nothing started before, there is nothing to wait for.
 export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait[] | null, id: string): readonly OcrWait[] | null => {
-    const unsettled = (waiting ?? []).filter(wait => wait.id !== id && !missing.includes(wait.id) && (wait.answering || wait.unanswered));
-    if (missing.length === 0 && unsettled.length === 0) return null;
-    return [...missing.map(model => model === id ? { id: model, job: null, answering: true }
-        : waiting?.find(wait => wait.id === model) ?? { id: model, job: null }), ...unsettled];
+    const started = (waiting ?? []).filter(wait => wait.id !== id && !missing.includes(wait.id) && (wait.job !== null || wait.answering || wait.unanswered));
+    if (missing.length === 0 && started.length === 0) return null;
+    const fresh: OcrWait = { id, job: null, answering: true };
+    return [...missing.map(model => model === id ? fresh : waiting?.find(wait => wait.id === model) ?? { id: model, job: null }),
+        ...(missing.includes(id) ? [] : [fresh]), ...started];
 };
 
 // Main-window only. Raised when the user turns chat reading on and the models for
