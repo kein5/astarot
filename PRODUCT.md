@@ -21,7 +21,7 @@ The maintainer requested the name VRCT-VOX and a full application redesign on 20
 The current components live under src-ui/views. Functional tests cover voice settings, model downloads, Quick Chat and native AppImage startup. Historical acceptance reports are under docs/records; their old artifact names and measurement boundaries remain factual.
 
 ## Accessibility and implementation
-Keyboard access, visible focus, readable contrast, reduced motion, long Japanese labels, window resizing, and existing font/size preferences are part of acceptance. [ACCESSIBILITY.md](ACCESSIBILITY.md) tells users which help the app gives for hearing, speaking and reading, and its known limits; keep it in step when a change adds, removes or limits one of them. Keep React 19, SCSS Modules, Jotai and i18next. The staged move to TypeScript, vanilla-extract and Radix UI follows ADR-010, with the conventions for the mixed period in [docs/development.md](docs/development.md). Do not migrate frameworks or add remote fonts.
+Keyboard access, visible focus, readable contrast, reduced motion, long Japanese labels, window resizing, and existing font/size preferences are part of acceptance. [ACCESSIBILITY.md](ACCESSIBILITY.md) tells users which help the app gives for hearing, speaking and reading, and its known limits; keep it in step when a change adds, removes or limits one of them. Keep React 19, vanilla-extract, Jotai and i18next. The staged move to TypeScript and Radix UI follows ADR-010, with the conventions for the mixed period in [docs/development.md](docs/development.md). Do not migrate frameworks or add remote fonts.
 
 ---
 
@@ -46,4 +46,4 @@ Tauri、React 19、Rustのバックエンドで作った、デスクトップで
 いまの部品は`src-ui/views`にあります。機能の試験は、音声の設定、モデルの取得、Quick Chat、AppImageでのネイティブの起動を確かめます。過去の受け入れの報告は`docs/records`にあります。その中の古い成果物の名前と計測の範囲は、記録として正しいままです。
 
 ## アクセシビリティと実装
-キーボードでの操作、見えるフォーカス、読みやすいコントラスト、動きを減らす設定、長い日本語のラベル、ウィンドウの大きさの変更、既存のフォントと文字の大きさの設定は、受け入れの条件に入ります。[ACCESSIBILITY.md](ACCESSIBILITY.md)は、聞く、話す、読むことについてアプリが用意している手助けと、分かっている限界を利用者に伝えます。変更でそのどれかを足したり、なくしたり、制限したりするときは、ACCESSIBILITY.mdもそろえて直します。React 19、SCSS Modules、Jotai、i18nextを保ちます。TypeScript、vanilla-extract、Radix UIへの段階的な移行はADR-010に従い、混在する期間の決まりは[docs/development.md](docs/development.md)にあります。フレームワークを移したり、リモートのフォントを足したりしません。
+キーボードでの操作、見えるフォーカス、読みやすいコントラスト、動きを減らす設定、長い日本語のラベル、ウィンドウの大きさの変更、既存のフォントと文字の大きさの設定は、受け入れの条件に入ります。[ACCESSIBILITY.md](ACCESSIBILITY.md)は、聞く、話す、読むことについてアプリが用意している手助けと、分かっている限界を利用者に伝えます。変更でそのどれかを足したり、なくしたり、制限したりするときは、ACCESSIBILITY.mdもそろえて直します。React 19、vanilla-extract、Jotai、i18nextを保ちます。TypeScriptとRadix UIへの段階的な移行はADR-010に従い、混在する期間の決まりは[docs/development.md](docs/development.md)にあります。フレームワークを移したり、リモートのフォントを足したりしません。

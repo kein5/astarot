@@ -2,7 +2,7 @@
 
 [日本語版](#アクセシビリティ日本語)
 
-ASTAROT puts captions, text to speech and chat reading into one app, so that people who find hearing, speaking or reading hard can still hold a conversation in VRChat. This page lists the help the app gives, how the app itself tries to be easy to use, and what it cannot do yet. It describes version 0.5.0. Anything planned for a later version is marked as planned.
+ASTAROT puts captions, text to speech and chat reading into one app, so that people who find hearing, speaking or reading hard can still hold a conversation in VRChat. This page lists the help the app gives, how the app itself tries to be easy to use, and what it cannot do yet. It describes version 0.7.0. Anything planned for a later version is marked as planned.
 
 ## Help the app gives
 
@@ -25,7 +25,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 
 ### Seeing
 
-- **Chat reading (OCR).** The app reads the text in VRChat's chat bubbles, shows it in the conversation log and the captions, and translates it. Small bubble text can be read there at the size you choose. Version 0.5.0 does not read this text aloud.
+- **Chat reading (OCR).** The app reads the text in VRChat's chat bubbles, shows it in the conversation log and the captions, and translates it. Small bubble text can be read there at the size you choose. Version 0.7.0 does not read this text aloud.
 - **Font and text size.**
   - Main window: UI size, the log's font size, and the font.
   - Desktop captions: the text size (also Ctrl and + or − while the pointer is over the captions), the background's opacity, and the captions' font.
@@ -69,7 +69,7 @@ These came after version 0.7.0.
 
 ## アクセシビリティ（日本語）
 
-ASTAROT は字幕と読み上げとチャットの読み取りを1つにまとめたアプリです。聞くことや話すこと、文字を読むことに困りごとがある人も VRChat で会話できるようにします。この文書には、アプリが提供する支援と、アプリ自体の使いやすさへの配慮と、まだできないことを書きます。対象は 0.5.0 です。後の版で予定しているものは、予定と書きます。
+ASTAROT は字幕と読み上げとチャットの読み取りを1つにまとめたアプリです。聞くことや話すこと、文字を読むことに困りごとがある人も VRChat で会話できるようにします。この文書には、アプリが提供する支援と、アプリ自体の使いやすさへの配慮と、まだできないことを書きます。対象は 0.7.0 です。後の版で予定しているものは、予定と書きます。
 
 ### アプリが提供する支援
 
@@ -92,7 +92,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 
 #### 見えの支援
 
-- チャット読み取り（OCR）：VRChat のチャットの吹き出しの文字を読み取って、会話ログと字幕に出し、翻訳します。吹き出しの小さな文字を好きな大きさで読めます。読み取った文の読み上げは、0.5.0 ではできません。
+- チャット読み取り（OCR）：VRChat のチャットの吹き出しの文字を読み取って、会話ログと字幕に出し、翻訳します。吹き出しの小さな文字を好きな大きさで読めます。読み取った文の読み上げは、0.7.0 ではできません。
 - 文字の大きさと書体
   - メイン画面：UI サイズ、ログのフォントサイズ、使用フォント
   - デスクトップの字幕：字幕の文字の大きさ（字幕の上にマウスを置いて Ctrl と「+」か「-」でも変えられます）、字幕の背景の濃さ、字幕の書体

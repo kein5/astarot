@@ -31,6 +31,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `diagrams` | Rebuilds the [crate dependencies](spec/reference/crate-dependencies.md) and the [state machines](spec/reference/state-machines.md) (`python tools/spec_diagrams.py --write`) |
 | `build:voice-gate`, `build:rvc-worker`, `build:voicevox-worker` | Builds the audio helper programs, the RVC worker and the VOICEVOX worker into `build/` |
 | `build:windows`, `build:linux` | `npm run build`, `python tools/build_linux.py` |
+| `mutation:changed` | `python tools/mutation_changed.py`: mutation testing of only what your branch changed, in the UI and in Rust ([Mutation testing for changed code](#mutation-testing-for-changed-code)). Not part of the checks |
 | `changelog:print` | Shows the changes for the next release without writing them |
 | `changelog:notes` | Creates the template of the release notes for a stable release at `docs/release-notes/<version>.md`. Does not overwrite an existing file ([release notes format](release-notes/README.md#雛形から書き始める)) |
 | `dev:web` | The development server for the web UI (Vite). Not part of the checks |
@@ -75,6 +76,8 @@ Install mise with [the official instructions](https://mise.jdx.dev/getting-start
 | zizmor | 1.32.0 | Checks workflows for security problems |
 | cargo-deny | 0.20.2 | Checks the licenses, known vulnerabilities and sources of Rust crates |
 | cargo-nextest | 0.9.151 | Runs the Rust tests. The command is `cargo nextest`. It is not in mise's registry, so `[tool_alias]` in `mise.toml` takes it from the GitHub releases |
+| cargo-llvm-cov | 0.9.1 | Measures the coverage of the Rust crates. `mise.toml` names it `cargo:cargo-llvm-cov`, and cargo builds it from source ([Rust coverage and mutation testing](#rust-coverage-and-mutation-testing)). The coverage job in CI runs it; `check` does not |
+| cargo-mutants | 27.1.0 | Runs mutation testing on the Rust crates. `mise.toml` names it `cargo:cargo-mutants`, and cargo builds it from source. Run by hand and not part of `check` |
 | gitleaks | 8.30.1 | Checks the history and the files for keys and tokens |
 | osv-scanner | 2.7.0 | Checks the dependencies in the lock files for known vulnerabilities |
 | lychee | 0.24.2 | Checks the links in the documents and the guide |
@@ -104,6 +107,8 @@ The only value in `[env]` is `ORT_DISABLE_TELEMETRY=1`. With nothing set, ONNX R
 | zizmor | [zizmor installation](https://docs.zizmor.sh/installation/) |
 | cargo-deny | [cargo-deny](https://embarkstudios.github.io/cargo-deny/) |
 | cargo-nextest | [cargo-nextest installation](https://nexte.st/docs/installation/pre-built-binaries/) |
+| cargo-llvm-cov | [cargo-llvm-cov installation](https://github.com/taiki-e/cargo-llvm-cov#installation) |
+| cargo-mutants | [cargo-mutants installation](https://mutants.rs/installation.html) |
 | gitleaks | [gitleaks](https://github.com/gitleaks/gitleaks#installing) |
 | osv-scanner | [OSV-Scanner installation](https://google.github.io/osv-scanner/installation/) |
 | lychee | [lychee installation](https://github.com/lycheeverse/lychee#installation) |
@@ -676,6 +681,7 @@ mise run check               # 軽量チェック
 | `diagrams` | [クレートの依存](spec/reference/crate-dependencies.md#クレートの依存日本語版)と[状態機械](spec/reference/state-machines.md#状態機械日本語版)を作り直す（`python tools/spec_diagrams.py --write`） |
 | `build:voice-gate`、`build:rvc-worker`、`build:voicevox-worker` | 音声の補助プログラム、RVCのワーカー、VOICEVOXのワーカーを `build/` にビルドする |
 | `build:windows`、`build:linux` | `npm run build`、`python tools/build_linux.py` |
+| `mutation:changed` | `python tools/mutation_changed.py`。作業中の枝が変えた所だけを、画面とRustでミューテーションテストにかける（[変えた所のミューテーションテスト](#変えた所のミューテーションテスト)）。検証には含めない |
 | `changelog:print` | 次のリリースの変更を、書き込まずに表示する |
 | `changelog:notes` | 正式版のリリースノートの雛形を `docs/release-notes/<版>.md` に作る。既にあれば上書きしない（[リリースノートの書式](release-notes/README.md#雛形から書き始める)） |
 | `dev:web` | Web UIの開発サーバー（Vite）。検証には含めない |
@@ -720,6 +726,8 @@ miseを[公式の手順](https://mise.jdx.dev/getting-started.html)で入れ、�
 | zizmor | 1.32.0 | ワークフローの安全の問題を確かめる |
 | cargo-deny | 0.20.2 | Rustのクレートのライセンス、既知の脆弱性、取得元を確かめる |
 | cargo-nextest | 0.9.151 | Rustの試験を流す。コマンドは `cargo nextest`。miseのレジストリにないので、`mise.toml` の `[tool_alias]` でGitHubのリリースから取る |
+| cargo-llvm-cov | 0.9.1 | Rustのクレートのカバレッジを測る。`mise.toml` では `cargo:cargo-llvm-cov` と書き、cargo がソースから組む（[Rustのカバレッジとミューテーションテスト](#rustのカバレッジとミューテーションテスト)）。CIのカバレッジのジョブが使い、`check` には入れない |
+| cargo-mutants | 27.1.0 | Rustのクレートのミューテーションテストを回す。`mise.toml` では `cargo:cargo-mutants` と書き、cargo がソースから組む。手で回し、`check` には入れない |
 | gitleaks | 8.30.1 | 履歴とファイルに鍵やトークンが入っていないかを確かめる |
 | osv-scanner | 2.7.0 | ロックファイルの依存に既知の脆弱性がないかを確かめる |
 | lychee | 0.24.2 | 文書とガイドのリンクを確かめる |
@@ -749,6 +757,8 @@ uvはmise以外で入れたPython（uvが自分で取得したものを含む）
 | zizmor | [zizmor installation](https://docs.zizmor.sh/installation/) |
 | cargo-deny | [cargo-deny](https://embarkstudios.github.io/cargo-deny/) |
 | cargo-nextest | [cargo-nextest installation](https://nexte.st/docs/installation/pre-built-binaries/) |
+| cargo-llvm-cov | [cargo-llvm-cov installation](https://github.com/taiki-e/cargo-llvm-cov#installation) |
+| cargo-mutants | [cargo-mutants installation](https://mutants.rs/installation.html) |
 | gitleaks | [gitleaks](https://github.com/gitleaks/gitleaks#installing) |
 | osv-scanner | [OSV-Scanner installation](https://google.github.io/osv-scanner/installation/) |
 | lychee | [lychee installation](https://github.com/lycheeverse/lychee#installation) |
