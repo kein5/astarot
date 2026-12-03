@@ -13,9 +13,8 @@ import type { Sent } from "../voice/useModelDownloads";
 // own model, for the apply. field: the asr row's field the file fills, which has to hold it still
 // for the switch to turn on.
 // applying: the ready job whose apply was sent, so that it is sent once, and file: the file that job
-// put, which the input has to hold for the fix to be done; applied: that apply's answer says the
-// core wrote the file into the field the apply named; applyUnanswered: that apply's answer never
-// came; refused: the code of that apply's refusal, which the dialog says. unanswered: the start's answer never came, so the wait
+// put, which the input has to hold for the fix to be done; applied: that apply went through, as its
+// answer or the job's phase says; refused: the code of that apply's refusal, which the dialog says. unanswered: the start's answer never came, so the wait
 // ends, and the dialog says how to go on (decision 1 of PR #1806, decided (c)).
 export interface RecognitionFixWait {
     fix: RecognitionFix;
@@ -29,7 +28,6 @@ export interface RecognitionFixWait {
     applying?: string;
     file?: string;
     applied?: boolean;
-    applyUnanswered?: boolean;
     refused?: string;
     unanswered?: boolean;
 }
@@ -65,7 +63,7 @@ const follow = (wait: RecognitionFixWait, started: Promise<Sent>) => {
 // second run would send it again. One the sender did not send, as it sends no request while another
 // of the downloads waits for its answer, is sent again once none waits. One that went through marks
 // the wait applied; one the core refused, or that did not reach it, gives the wait its code.
-// Without an answer, the job's phase says whether it went through, and the wait is marked so.
+// Without an answer, the job's phase says whether it went through (confirm).
 const apply = (wait: RecognitionFixWait, job: string, file: string | undefined, send: () => Promise<Sent>) => {
     const now = fixes.get("waiting");
     if (!now || now.model !== wait.model || now.job !== wait.job || now.applying === job) return;
@@ -74,14 +72,20 @@ const apply = (wait: RecognitionFixWait, job: string, file: string | undefined, 
     void send().then(answers(sent, reply => {
         if (!reply) return { ...sent, applying: undefined };
         if (reply.ok) return { ...sent, applied: true };
-        if (reply.reason === "unconfirmed" || reply.reason === "relayed") return { ...sent, applyUnanswered: true };
+        if (reply.reason === "unconfirmed" || reply.reason === "relayed") return sent;
         return { ...sent, refused: refusalOf(reply)?.code || (reply.reason === "refused" ? "download_failed" : "backend_unavailable") };
     }));
+};
+
+// The job shows the wait's apply went through before its answer came: the wait is marked so, as the
+// answer would mark it.
+const confirm = (wait: RecognitionFixWait) => {
+    if (fixes.get("waiting") === wait) fixes.set("waiting", { ...wait, applied: true });
 };
 
 export const useRecognitionFix = () => {
     const request = fixes.useValue("request"), waiting = fixes.useValue("waiting");
     const { request: setRequest, waiting: setWaiting } = fixes.setters;
     const open = (fix: RecognitionFix) => setRequest(fix);
-    return { request, open, setRequest, waiting, setWaiting, follow, apply };
+    return { request, open, setRequest, waiting, setWaiting, follow, apply, confirm };
 };

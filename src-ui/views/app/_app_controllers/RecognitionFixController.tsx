@@ -49,7 +49,7 @@ const SWITCH_NAMES = { mic: "main_page.transcription_send", speaker: "main_page.
 // Either way, "Open the setting" leads to the exact setting instead.
 export const RecognitionFixController = () => {
     const { t, i18n } = useI18n();
-    const { request, setRequest, waiting, setWaiting, follow, apply } = useRecognitionFix();
+    const { request, setRequest, waiting, setWaiting, follow, apply, confirm } = useRecognitionFix();
     const { settings: realtime, send: sendRealtime } = useRealtimeASR();
     const { settings: speech, send: sendSpeech } = useSpeechServers();
     const { catalog, state: downloads, pending, send: sendDownload } = useModelDownloads();
@@ -108,21 +108,40 @@ export const RecognitionFixController = () => {
         apply(waiting, ready, readyFile, () => sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
             ...(source && { source }) }));
     }, [ready, readyFile, busy, waiting]);
+    // The job shows the dialog's own apply went through before its answer came: the wait keeps that,
+    // as the answer would, whatever job of the model comes after.
+    useEffect(() => {
+        if (waiting && !waiting.applied && waiting.applying && ours?.phase === "applied" && ours.job_id === waiting.applying) confirm(waiting);
+    }, [waiting, ours, confirm]);
+    // The saved settings when the wait's apply was first seen to go through, by its job. The settings
+    // that come after them are read after that apply, so they say whether the input holds the job's
+    // file: a later, separate choice of that file does not turn the switch on long after.
+    const appliedWith = useRef<{ job: string | null; asr: unknown } | null>(null);
+    useEffect(() => {
+        if (waiting?.applied && appliedWith.current?.job !== waiting.job) appliedWith.current = { job: waiting.job, asr };
+    }, [waiting, asr]);
+    const settingsBack = !!waiting?.applied && appliedWith.current?.job === waiting.job && appliedWith.current.asr !== asr;
     // The model is there once this job's apply has gone through: the dialog's own apply says so in its
-    // answer (waiting.applied), which holds whatever job of the model comes after; another apply, in
-    // the job's phase. A path saved does not say whose apply saved it, and a model downloaded again
-    // keeps its path (#517). A model that tells the language is the switch's once the field its
-    // server loads holds the job's file as well: an Apply that names no input (the catalog page's)
-    // writes Mic input's field, another write may put the earlier model back, and the saved settings
-    // come after the apply's answer.
+    // answer or the job's phase (waiting.applied), which holds whatever job of the model comes after;
+    // another apply, in the job's phase. A path saved does not say whose apply saved it, and a model
+    // downloaded again keeps its path (#517). A model that tells the language is the switch's once
+    // the field its server loads holds the job's file as well: an Apply that names no input (the
+    // catalog page's) writes Mic input's field, another write may put the earlier model back, and the
+    // saved settings come after the apply's answer.
     const done = !!waiting?.applied || ours?.phase === "applied";
-    const arrived = !!waiting && done && (!!waiting.again || loadsDownload(waiting.fix.source, asr, waiting.file ?? ours?.paths?.model));
+    const loads = !!waiting && loadsDownload(waiting.fix.source, asr, waiting.file ?? ours?.paths?.model);
+    const arrived = !!waiting && done && (!!waiting.again || loads);
     // Cancelled, failed, or a later download or check of the model took its place: its own card says
     // why. Not once the dialog's own apply went through: the model is there whatever came after.
-    const abandoned = !waiting?.applied && (followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled");
-    // The job was replaced before its apply, whose answer never came, showed in it: whether the
-    // apply went through is not known, so the notice says how to go on (decision 1 of PR #1806).
-    const unknown = abandoned && followed === "gone" && !!waiting?.applyUnanswered;
+    const replaced = followed === "gone";
+    const lost = !!waiting && !waiting.applied && (replaced || ours?.phase === "failed" || ours?.phase === "cancelled");
+    // The settings came back after the apply without the job's file: another write chose the input's
+    // model meanwhile, so nothing is turned on.
+    const stale = !!waiting && !waiting.again && !!waiting.applied && settingsBack && !loads;
+    const abandoned = lost || stale;
+    // The job was replaced while the apply sent for it had not been seen to go through: whether it
+    // did is not known, so the notice says how to go on (decision 1 of PR #1806).
+    const unknown = lost && replaced && !!waiting?.applying;
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
     // model it loaded until it is stopped (#1149 links the server to the switches). Only this
     // apply's own answer says so: another request's refusal is that request's.
