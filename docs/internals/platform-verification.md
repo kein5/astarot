@@ -6,6 +6,8 @@ This is the list of records behind the user-facing [Platform support](../../site
 
 This list was created on 2026-11-18. Its target version is 0.6.0, and it was last updated on 2026-11-22.
 
+This list and the matrix are the record for 0.6.0 and do not cover 0.7.0 (published on 2026-11-28). It was decided on 2026-12-03 not to bring them up to 0.7.0 and to bring them up to date at 0.8.0.
+
 ## Terms
 
 The matrix keeps the level of support apart from how it was checked. Passing CI does not mean that it works on a real PC.
@@ -69,7 +71,7 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 ## Updating the matrix
 
-- Each time a stable or hotfix version is published, bring the matrix and this list up to the published version. The steps are in [Release candidates](release-candidates.md#公開したあとに対応環境の表を更新する) (#516). When a beta is checked on a real PC, add it only to the real-PC records in this list.
+- Each time a stable or hotfix version is published, bring the matrix and this list up to the published version (0.7.0 was skipped; see the top of this list). The steps are in [Release candidates](release-candidates.md#公開したあとに対応環境の表を更新する) (#516). When a beta is checked on a real PC, add it only to the real-PC records in this list.
 - What is checked on a real PC (the Windows OS, the Linux packages and desktops, VR) is in the pre-release check sections of [Release candidates](release-candidates.md). It was decided on 2026-11-18 (#516).
 - A PR that changes the scope of support (packages, OS, runtime requirements, platform-specific code) states in its description the affected platforms, the environments checked, the environments not checked and the effect on backward compatibility ([PR template](../../.github/pull_request_template.md)).
 - After a real-PC check, add the record to this list first, then change the matrix cells. The record gives the version, the OS and its version, the package, and what was and was not checked. Do not write anything that identifies the PC's owner.
@@ -83,6 +85,8 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）の根拠にした記録の一覧です。マトリクスのどの欄もこの一覧のどれかの記録に基づきます。記録がない欄は「未検証」と書きます。
 
 作成日は 2026-11-18 です。対象の版は 0.6.0 で、2026-11-22 に更新しました。
+
+この一覧とマトリクスは 0.6.0 の記録で、0.7.0（2026-11-28 公開）は対象にしていません。2026-12-03 の決定で、0.7.0 には合わせず、0.8.0 で更新します。
 
 ## 言葉の決まり
 
@@ -147,7 +151,7 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 ## マトリクスを更新するとき
 
-- 正式版とホットフィックスの版を公開するたびに、マトリクスとこの一覧を公開した版に合わせて更新します。手順は[配布候補](release-candidates.md#公開したあとに対応環境の表を更新する)にあります（#516）。ベータ版を実機で確かめたときは、この一覧の実機の記録にだけ足します。
+- 正式版とホットフィックスの版を公開するたびに、マトリクスとこの一覧を公開した版に合わせて更新します（0.7.0 は飛ばしました。この一覧の冒頭を見てください）。手順は[配布候補](release-candidates.md#公開したあとに対応環境の表を更新する)にあります（#516）。ベータ版を実機で確かめたときは、この一覧の実機の記録にだけ足します。
 - 実機で確かめる範囲（Windows の OS、Linux の配布形式とデスクトップ、VR）は、[配布候補](release-candidates.md)の公開前の確認の節にあります。2026-11-18 に決めました（#516）。
 - 対応の範囲を変える PR（配布形式、OS、ランタイムの条件、プラットフォーム固有の処理）は、PR の本文に、影響するプラットフォーム、確かめた環境、確かめていない環境、後方互換性への影響を書きます（[PR のテンプレート](../../.github/pull_request_template.md)）。
 - 実機で確かめたら、この一覧に記録を足してから、マトリクスの欄を変えます。記録には版、OS とその版、配布形式、確かめたことと確かめなかったことを書きます。PC の持ち主が分かる情報は書きません。
