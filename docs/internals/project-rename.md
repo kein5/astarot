@@ -56,7 +56,7 @@ Internal crates whose boundaries of responsibility are clear get code names take
 | Code name | Target | What it handles now |
 |---|---|---|
 | Ayperos | `native/core` | The core. Passing requests to and from the UI, settings and their migration, startup and shutdown, and coordinating each feature |
-| Sargatanas | `native/speech-server` | Starting, stopping, restarting and health-checking the inference servers the app runs (the bundled speech.cpp and llama.cpp for the translation LLM) |
+| Sargatanas | `native/speech-server` | Starting, stopping, restarting and health-checking the bundled speech.cpp servers. llama.cpp's server for the translation LLM moved to `native/llama-server` (#1349), and what the two share is in `native/server-runner` (#1478) |
 | Loray | `native/transcription` | Speech recognition. Recording and splitting utterances, cloud engines and real-time recognition with speech.cpp |
 | Hael | `native/translation` | Requests to online translation services (DeepL and others), readings (furigana) and requests to TranslateGemma |
 | Forau | `native/tts` | TTS requests, the order of TTS playback and passing the audio along |
@@ -77,7 +77,7 @@ The following names have not been assigned yet.
 - **Reserved**: Surgat (brokering permissions) and Frucissiere (restoring state and recovering from failures).
 - **Spare**: Valefar and Glasyabolas. No role has been decided for them.
 - **Crates without a name**: `app-identity`, `audio-routing`, `adapters`, `openvr-client`, `onnx-runtime`, `translate-onnx`, `voice-conversion`, `rvc-runtime` and the C helper programs. Not every crate gets a name.
-- **Crates waiting for a naming decision**: `browser-core-bridge` (the integration tests' host, called Aglasis before #689 gave that name to the external repository AGLASIS on 2026-11-24), `talk-ai` and the app's crate in `src-tauri`. Whether they get a name is decided in #689.
+- **Crates waiting for a naming decision**: `browser-core-bridge` (the integration tests' host, called Aglasis before #689 gave that name to the external repository AGLASIS on 2026-11-24), `talk-ai`, the app's crate in `src-tauri`, and these crates, which have no name yet: `llama-server` (llama.cpp's server for the translation LLM), `voicevox` (in-app VOICEVOX CORE), `model-catalog` (the models offered for download), `error-codes` (the error codes and their metadata), `net-transport` (the socket, TLS and HTTP transport), `server-runner` (what the server processes share) and `test-fakes` (the stand-ins the tests share). Whether they get a name is decided in #689.
 
 ## Publishing
 
@@ -141,7 +141,7 @@ WindowsのNSISテンプレートは上記のレジストリキーから前回の
 | コードネーム | 対象 | いま受け持っていること |
 |---|---|---|
 | Ayperos | `native/core` | 中核。UIとの要求の受け渡し、設定とその移行、起動と終了、各機能の取りまとめ |
-| Sargatanas | `native/speech-server` | アプリが動かす推論のサーバー（同梱のspeech.cppと、翻訳のLLMのllama.cpp）の起動、停止、再起動、生存の確認 |
+| Sargatanas | `native/speech-server` | 同梱のspeech.cppのサーバーの起動、停止、再起動、生存の確認。翻訳のLLMのllama.cppのサーバーは`native/llama-server`に移り（#1349）、両方が共有するものは`native/server-runner`にある（#1478） |
 | Loray | `native/transcription` | 音声認識。録音と発話の区切り、クラウドのエンジン、speech.cppでのリアルタイムの認識 |
 | Hael | `native/translation` | オンラインの翻訳先（DeepLなど）への要求、読みがな、TranslateGemmaへの要求 |
 | Forau | `native/tts` | 読み上げの要求、読み上げの順番、音声の受け渡し |
@@ -162,7 +162,7 @@ WindowsのNSISテンプレートは上記のレジストリキーから前回の
 - **予約**: Surgat（権限の仲介）、Frucissiere（状態の復元と障害からの回復）。
 - **予備**: Valefar、Glasyabolas。担当は決めていない。
 - **名前のないクレート**: `app-identity`、`audio-routing`、`adapters`、`openvr-client`、`onnx-runtime`、`translate-onnx`、`voice-conversion`、`rvc-runtime`と、Cの補助プログラム。すべてのクレートに名前を付けるわけではない。
-- **名前の判断を待つクレート**: `browser-core-bridge`（結合テストのホスト。#689が2026-11-24にその名前を外部リポジトリのAGLASISに充てる前は、Aglasisと呼んでいた）、`talk-ai`、`src-tauri`のアプリのクレート。名前を付けるかどうかは#689で決める。
+- **名前の判断を待つクレート**: `browser-core-bridge`（結合テストのホスト。#689が2026-11-24にその名前を外部リポジトリのAGLASISに充てる前は、Aglasisと呼んでいた）、`talk-ai`、`src-tauri`のアプリのクレートと、まだ名前のない次のクレート。`llama-server`（翻訳のLLMのllama.cppのサーバー）、`voicevox`（アプリ内のVOICEVOX CORE）、`model-catalog`（ダウンロードできるモデル）、`error-codes`（エラーコードとその情報）、`net-transport`（ソケット、TLS、HTTPの通信）、`server-runner`（サーバーのプロセスが共有するもの）、`test-fakes`（試験が共有する代役）。名前を付けるかどうかは#689で決める。
 
 ## 公開
 
