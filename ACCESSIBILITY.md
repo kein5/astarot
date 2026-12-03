@@ -21,7 +21,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 - **Voice changer (RVC).** Your voice is changed into the voice of the model you choose. It has its own switch, separate from text to speech.
 - **Stop and mute.** Speech can be stopped, and the voice muted, from the main window or with a hotkey.
 - **Planned for 0.8.0: checking recognized lines before they are sent.** A setting of Speech recognition puts what the microphone recognizes in the message box instead of sending it, so that a misheard line can be corrected or left out before anyone sees or hears it ([#1516](https://github.com/kein5/astarot/issues/1516)). It is off by default. The message box is in the main window. Versions up to 0.7.0 do not have this.
-- **Planned for 0.8.0, as an experimental feature: saved phrases.** Up to 8 phrases you save in advance, each read aloud and sent with its own hotkey ([#445](https://github.com/kein5/astarot/issues/445)). Versions up to 0.7.0 do not have this.
+- **Planned for 0.8.0, as an experimental feature: saved phrases.** Up to 8 phrases you save in advance, each read aloud and sent with its own hotkey ([#445](https://github.com/kein5/astarot/issues/445)). A phrase can play a sound file you prepared (WAV) instead of being read aloud ([#1746](https://github.com/kein5/astarot/issues/1746)). Versions up to 0.7.0 do not have this.
 
 ### Seeing
 
@@ -88,7 +88,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 - ボイスチェンジャー（RVC）：自分の声を選んだモデルの声に変えて届けます。読み上げとは別のスイッチで入り切りできます。
 - 停止とミュート：読み上げの停止とミュートは、メイン画面からもホットキーからもできます。
 - 認識した文を送る前に確かめる（0.8.0 で予定）：音声認識の設定で、マイクで認識した文を送らずにメッセージ入力欄に入れます。聞き違えた文は、誰かが見聞きする前に直すか、送らずにおけます（[#1516](https://github.com/kein5/astarot/issues/1516)）。既定はオフです。入力欄はメイン画面にあります。0.7.0 までの版にはありません。
-- 定型文（0.8.0 で実験的機能として予定）：登録しておいた 8 つまでの文を、それぞれのホットキーから読み上げて送ります（[#445](https://github.com/kein5/astarot/issues/445)）。0.7.0 までの版にはありません。
+- 定型文（0.8.0 で実験的機能として予定）：登録しておいた 8 つまでの文を、それぞれのホットキーから読み上げて送ります（[#445](https://github.com/kein5/astarot/issues/445)）。読み上げの代わりに、用意した音声ファイル（WAV）を流すこともできます（[#1746](https://github.com/kein5/astarot/issues/1746)）。0.7.0 までの版にはありません。
 
 #### 見えの支援
 

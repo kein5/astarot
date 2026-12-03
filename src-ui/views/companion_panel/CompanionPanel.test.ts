@@ -22,8 +22,8 @@ const ready: {
     language: string;
     theme?: ThemeSetting | null;
     menu: { start: string; stop: string; panel: string; main: string; quit: string };
-    // The saved phrases with words in them (#445).
-    phrases?: { id: string; label: string }[];
+    // The saved phrases with words or audio in them (#445, #1746).
+    phrases?: { id: string; label: string; audio?: boolean }[];
 } = { ready: true, mic: { on: false, pending: false }, translation: { on: true, pending: false }, language: "ja", theme: null,
     menu: { start: "s", stop: "s", panel: "p", main: "m", quit: "q" } };
 
@@ -360,6 +360,17 @@ test("the saved phrases are offered under the switches, and each asks the main w
     assert.equal(button.props["aria-label"], "companion.saved_phrase_send:{\"number\":2,\"text\":\"こんにちは\"}");
     assert.equal(button.props.title, "こんにちは");
     assert.equal(button.props.children[0].props.children, 2);
+});
+
+// #1746: a phrase whose audio plays says so in its name; one of audio only is shown by its file's name.
+test("a saved phrase with audio is named as sent with its audio", async context => {
+    const phrases = [{ id: "saved_phrase_1", label: "hello", audio: true }, { id: "saved_phrase_3", label: "laughter.wav", audio: true }];
+    const s = await setup(context, { ...ready, phrases });
+    const rows = nodesIn(s.render()).filter(node => componentName(node) === "PhraseRow");
+    const named = (key: string, options?: Record<string, unknown>) => `${key}:${JSON.stringify(options ?? {})}`;
+    const names = rows.map(row => findIn(hooks().render(componentOf(row), { ...row.props, t: named }), node => node.type === kitStandIns.Button).props["aria-label"]);
+    assert.deepEqual(names, ["companion.saved_phrase_send_audio:{\"number\":1,\"text\":\"hello\"}",
+        "companion.saved_phrase_send_audio:{\"number\":3,\"text\":\"laughter.wav\"}"]);
 });
 
 test("without a saved phrase there is no heading for them", async context => {

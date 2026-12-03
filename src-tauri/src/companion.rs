@@ -239,11 +239,13 @@ impl Voice {
 }
 
 /// A saved phrase the panel offers (#445): its slot and its words on one line, as the user wrote
-/// them in the settings.
+/// them in the settings, or the name of its audio's file when it has no words, and whether its
+/// audio plays in place of reading it aloud (#1746).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhraseButton {
     id: String,
     label: String,
+    audio: bool,
 }
 
 /// What the main window reports (#1352): the six main switches as its main page shows them, and
@@ -425,7 +427,12 @@ fn status_of(report: &Report, slices: &astarot_core::ui_snapshot::Slices) -> Sta
         hinted: Some(slices.companion.wheel_hint_shown),
         turns: slices.companion.rotation,
         theme: slices.appearance.theme.clone(),
-        phrases: slices.companion.saved_phrases.iter().map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone() }).collect(),
+        phrases: slices
+            .companion
+            .saved_phrases
+            .iter()
+            .map(|phrase| PhraseButton { id: phrase.id.clone(), label: phrase.label.clone(), audio: phrase.audio })
+            .collect(),
         talk_ai,
         voice,
     }
@@ -1986,7 +1993,7 @@ mod tests {
         assert_eq!((status.language.as_str(), status.edge.as_str(), status.monitor.as_str()), ("ja", "top", "DISPLAY2"));
         assert_eq!(status.hinted, Some(true));
         assert_eq!(status.theme.map(|theme| theme.preset), Some("midnight".into()));
-        assert_eq!(status.phrases, vec![PhraseButton { id: "saved_phrase_2".into(), label: "またね".into() }]);
+        assert_eq!(status.phrases, vec![PhraseButton { id: "saved_phrase_2".into(), label: "またね".into(), audio: false }]);
         assert!(validate(&reported).is_ok());
         slices.status.ready = true;
         slices.appearance.language = "fr".into();

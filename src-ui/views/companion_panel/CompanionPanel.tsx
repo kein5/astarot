@@ -141,12 +141,14 @@ type PhraseRowProps = {
 };
 
 // A saved phrase (#445): its slot's number and its words, cut to one line. Its name says what
-// pressing it does, with the whole label, since the line may be cut.
+// pressing it does, with the whole label, since the line may be cut, and that its audio plays
+// (#1746).
 const PhraseRow = ({ phrase, disabled, onClick, t }: PhraseRowProps) => {
     const number = savedPhraseNumber(phrase.id);
+    const name = phrase.audio ? "companion.saved_phrase_send_audio" : "companion.saved_phrase_send";
     return (
         <Button size="compact" className={styles.phrase} disabled={disabled} onClick={onClick}
-            aria-label={t("companion.saved_phrase_send", { number, text: phrase.label })} title={phrase.label}>
+            aria-label={t(name, { number, text: phrase.label })} title={phrase.label}>
             <span className={styles.phraseNumber} aria-hidden="true">{number}</span>
             <span className={styles.phraseLabel} aria-hidden="true">{phrase.label}</span>
         </Button>

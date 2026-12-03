@@ -1020,3 +1020,131 @@ fn speech_that_starts_stops_a_warm_up_under_way() {
     assert!(stopped.wait(Some(Duration::from_secs(2))), "the speech stopped the warm-up");
     close(&bus);
 }
+
+/// A saved phrase's audio (#1746): one second of a 22.05 kHz stereo clip.
+fn clip() -> Arc<astarot_tts::Clip> {
+    Arc::new(astarot_tts::Clip::new([3u8, 0, 4, 0].repeat(22050), 22050, 2).unwrap())
+}
+
+#[test]
+fn a_saved_phrases_audio_plays_as_it_is_past_the_conversion_and_never_synthesizes() {
+    let device = Arc::new(Played { played: Mutex::default(), available: true });
+    let converted = Arc::new(Played { played: Mutex::default(), available: true });
+    let through: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let record = through.clone();
+    let mut options = BusOptions::new(device.clone());
+    options.provider_factory = provider(|_, _, _| panic!("a clip is not synthesized"));
+    options.converted_router = Some(converted.clone());
+    options.on_first_audio = Some(Arc::new(move |_: &SpeechMessageEvent, _: i64, via: bool, _: i64| record.lock().unwrap().push(via)));
+    let settings = VoiceSettings { conversion: "on".into(), ..original() };
+    let bus = VoiceEventBus::new(settings, options);
+    // Its text may be empty: a phrase can be only its audio.
+    assert!(bus.publish_clip(SpeechMessageEvent::new("clip-1", Source::Chat, ""), clip(), None));
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(*device.played.lock().unwrap(), vec![(1, false)], "played on the speech output");
+    assert!(converted.played.lock().unwrap().is_empty(), "never through the conversion");
+    assert_eq!(*through.lock().unwrap(), vec![false]);
+}
+
+#[test]
+fn a_saved_phrases_audio_reaches_the_output_in_its_own_format() {
+    let sink = Sink::default();
+    let (router, opens) = router(&sink);
+    let bus = VoiceEventBus::new(original(), BusOptions::new(router));
+    assert!(bus.publish_clip(chat("clip-1"), clip(), None));
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(*opens.lock().unwrap(), vec![("cable".to_owned(), 22050, 2)]);
+    assert_eq!(sink.bytes(), [3u8, 0, 4, 0].repeat(22050));
+}
+
+#[test]
+fn a_saved_phrases_audio_follows_the_rules_of_typed_chat() {
+    let sink = Sink::default();
+    // Speech off, muted, chat not read, an older generation, a microphone message and a repeat:
+    // nothing is queued.
+    let off = bus(original(), &sink, |o| o.enabled = false);
+    assert!(!off.publish_clip(chat("a"), clip(), None));
+    close(&off);
+    let muted = bus(original(), &sink, |_| {});
+    muted.set_muted(true);
+    assert!(!muted.publish_clip(chat("a"), clip(), None));
+    close(&muted);
+    let not_read = bus(VoiceSettings { mode: "off".into(), ..original() }, &sink, |_| {});
+    assert!(!not_read.publish_clip(chat("a"), clip(), None));
+    close(&not_read);
+    let bus = bus(original(), &sink, |_| {});
+    let generation = bus.generation();
+    bus.cancel();
+    assert!(!bus.publish_clip(chat("a"), clip(), Some(generation)));
+    assert!(!bus.publish_clip(mic("a"), clip(), None), "only chat plays a clip");
+    assert!(bus.publish_clip(chat("b"), clip(), Some(bus.generation())));
+    assert!(!bus.publish_clip(chat("b"), clip(), None), "each message plays once");
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(sink.bytes().len(), 22050 * 4, "the clip played once, whole");
+}
+
+#[test]
+fn cancelling_one_message_leaves_the_rest_of_its_source() {
+    // Proxy conversation stops its own answer (#1746): the saved phrase the user pressed as it
+    // yields, queued behind the answer, plays.
+    let sink = Sink::default();
+    let entered = Event::new();
+    let bus = bus(original(), &sink, |o| o.provider_factory = blocking(entered.clone()));
+    assert!(bus.publish(chat("answer-1"), None, None));
+    assert!(entered.wait(Some(Duration::from_secs(1))), "the answer speaks");
+    assert!(bus.publish(chat("answer-2"), None, None));
+    assert!(bus.publish_clip(chat("phrase"), clip(), None));
+    // A queued message goes, and the one speaking speaks on.
+    bus.cancel_event(&Source::Chat, "answer-2");
+    // Another source's message of the same id, and an id nothing has, change nothing.
+    bus.cancel_event(&Source::Mic, "answer-1");
+    bus.cancel_event(&Source::Chat, "nothing");
+    let status = bus.status();
+    assert_eq!((status.dropped, status.cancelled, status.active, status.queued), (1, 0, true, 1));
+    // The one speaking stops, and what waits behind it plays.
+    bus.cancel_event(&Source::Chat, "answer-1");
+    until2(|| bus.status().completed == 1);
+    let status = bus.status();
+    assert_eq!((status.dropped, status.cancelled), (1, 1));
+    close(&bus);
+    assert_eq!(sink.bytes(), [3u8, 0, 4, 0].repeat(22050), "only the phrase was heard");
+}
+
+#[test]
+fn stop_cuts_a_saved_phrases_audio_short_and_it_may_play_longer_than_a_synthesis() {
+    // An output that takes the clip's first 50 blocks, then holds the next one until the speech is
+    // stopped: the clip plays on past the time a synthesis is given, until Stop.
+    struct Held(Sink, Event);
+    impl OutputSink for Held {
+        fn write(&mut self, pcm: &[u8], token: &CancelToken) -> Result<(), TtsError> {
+            if self.0.writes() == 50 {
+                self.1.set();
+                token.wait(Duration::from_secs(10));
+            }
+            self.0.write(pcm, token)
+        }
+        fn close(&mut self, drain: bool, token: &CancelToken) -> Result<(), TtsError> {
+            self.0.close(drain, token)
+        }
+    }
+    let (sink, held) = (Sink::default(), Event::new());
+    let (writing, holding) = (sink.clone(), held.clone());
+    let factory = move |_: &str, _: u32, _: u16| -> Result<Box<dyn OutputSink>, TtsError> { Ok(Box::new(Held(writing.clone(), holding.clone()))) };
+    let mut options = BusOptions::new(Arc::new(astarot_tts::playback::AudioRouter::new(Arc::new(factory))));
+    // A synthesis would be given 200 ms; the clip of two seconds is given its own length.
+    options.request_timeout = ms(200);
+    let bus = VoiceEventBus::new(original(), options);
+    let long = Arc::new(astarot_tts::Clip::new([1u8, 0].repeat(48000 * 2), 48000, 1).unwrap());
+    assert!(bus.publish_clip(chat("long"), long, None));
+    assert!(held.wait(Some(Duration::from_secs(5))), "the clip reached its 50th block");
+    thread::sleep(ms(400));
+    assert_eq!((bus.status().errors, bus.status().active), (0, true), "not ended by the synthesis' time limit");
+    bus.cancel();
+    until2(|| bus.status().cancelled == 1);
+    assert_eq!(sink.writes(), 50, "stopped before its end");
+    assert_eq!(*sink.closed.lock().unwrap(), vec![false], "what was queued is discarded");
+    close(&bus);
+}

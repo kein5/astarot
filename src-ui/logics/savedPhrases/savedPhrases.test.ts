@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import {
-    EMPTY_SAVED_PHRASES, SAVED_PHRASE_IDS, SAVED_PHRASE_LABEL_MAX_CHARS, SAVED_PHRASE_MAX_CHARS, filledSavedPhrases, hasSavedPhrase,
-    isSavedPhraseId, savedPhraseLabel, savedPhraseNumber, savedPhraseProblem, savedPhraseRequest, savedPhraseText, sendSavedPhrase,
+    EMPTY_SAVED_PHRASES, SAVED_PHRASE_AUDIO_ERRORS, SAVED_PHRASE_AUDIO_EXTENSIONS, SAVED_PHRASE_AUDIO_MAX_SECONDS, SAVED_PHRASE_IDS,
+    SAVED_PHRASE_LABEL_MAX_CHARS, SAVED_PHRASE_MAX_CHARS, filledSavedPhrases, hasSavedPhrase, isSavedPhraseId, savedPhraseAudio,
+    savedPhraseAudioError, savedPhraseAudioSeconds, savedPhraseLabel, savedPhraseNumber, savedPhraseProblem, savedPhraseRequest,
+    savedPhraseText, sendSavedPhrase,
 } from "./savedPhrases.ts";
+import type { SavedPhraseId } from "./savedPhrases.ts";
+import { localeAt, readLocale } from "../test/locales.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
@@ -73,4 +77,60 @@ test("a phrase is sent only from a known slot with words in it, and only while s
     assert.equal(sendSavedPhrase(phrases, "saved_phrase_9", true, send), false);
     assert.equal(sendSavedPhrase(phrases, "saved_phrase_1", false, send), false);
     assert.deepEqual(sent, ["hello"]);
+});
+
+// #1746: a slot's audio, as the core keeps it beside the phrase.
+const AUDIO = { file: "saved_phrase_1-0123456789abcdef.wav", source: "file", name: "hello.wav", ms: 1260 } as const;
+
+test("a slot's audio is read from what the core answered, and an odd one is none", () => {
+    const phrases = { saved_phrase_1: { text: "hello", audio: AUDIO }, saved_phrase_2: { text: "", audio: { ...AUDIO, ms: "1" } },
+        saved_phrase_3: { text: "", audio: null }, saved_phrase_4: { text: "", audio: { ...AUDIO, source: "recording" } }, saved_phrase_5: "x" };
+    assert.deepEqual(savedPhraseAudio(phrases, "saved_phrase_1"), AUDIO);
+    for (const id of ["saved_phrase_2", "saved_phrase_3", "saved_phrase_4", "saved_phrase_5", "saved_phrase_6"] as const) {
+        assert.equal(savedPhraseAudio(phrases, id), null, id);
+    }
+    for (const odd of [null, undefined, "x", 1]) assert.equal(savedPhraseAudio(odd, "saved_phrase_1"), null);
+    assert.equal(savedPhraseAudioSeconds(AUDIO), "1.3");
+    assert.equal(savedPhraseAudioSeconds({ ...AUDIO, ms: 1 }), "0.1", "a very short sound is not said as no time");
+    assert.equal(savedPhraseAudioSeconds({ ...AUDIO, ms: 30000 }), "30.0");
+});
+
+test("a slot with audio names itself as its words are sent, and one with only audio plays it", () => {
+    const sent: [string, SavedPhraseId | null][] = [], played: SavedPhraseId[] = [];
+    const phrases = { saved_phrase_1: { text: "hello", audio: AUDIO }, saved_phrase_2: { text: "", audio: { ...AUDIO, file: "saved_phrase_2-0123456789abcdef.wav" } },
+        saved_phrase_3: { text: "words" }, saved_phrase_4: { text: "  " } };
+    const send = (text: string, audioOf: SavedPhraseId | null) => { sent.push([text, audioOf]); };
+    const play = (id: SavedPhraseId) => { played.push(id); };
+    assert.equal(sendSavedPhrase(phrases, "saved_phrase_1", true, send, play), true);
+    assert.equal(sendSavedPhrase(phrases, "saved_phrase_2", true, send, play), true);
+    assert.equal(sendSavedPhrase(phrases, "saved_phrase_3", true, send, play), true);
+    assert.equal(sendSavedPhrase(phrases, "saved_phrase_4", true, send, play), false);
+    assert.equal(sendSavedPhrase(phrases, "saved_phrase_2", false, send, play), false, "nothing while sending cannot start");
+    assert.deepEqual(sent, [["hello", "saved_phrase_1"], ["words", null]]);
+    assert.deepEqual(played, ["saved_phrase_2"]);
+    // Without a way to play, a slot of audio only is still taken as sent (the hotkeys need no other).
+    assert.equal(sendSavedPhrase(phrases, "saved_phrase_2", true, send), true);
+});
+
+test("the audio's limits and codes are the core's, and each code has its words in both languages", () => {
+    const schema = read("native/core/src/config/schema.rs");
+    assert.match(schema, new RegExp(`pub const SAVED_PHRASE_AUDIO_MAX_MS: u64 = ${SAVED_PHRASE_AUDIO_MAX_SECONDS}_000;`));
+    assert.match(read("native/tts/src/clip.rs"), new RegExp(`pub const MAX_DURATION: Duration = Duration::from_secs\\(${SAVED_PHRASE_AUDIO_MAX_SECONDS}\\);`));
+    assert.deepEqual([...SAVED_PHRASE_AUDIO_EXTENSIONS], ["wav"]);
+    // Every code the core can answer a slot's audio with is one the settings say in words.
+    const sources = ["native/tts/src/clip.rs", "native/core/src/controller/saved_phrases.rs", "native/core/src/controller/voice/mod.rs"].map(read).join("\n");
+    const codes = new Set([...sources.matchAll(/"(saved_phrases?_(?:audio_)?[a-z_]+)"/g)].map(match => match[1])
+        .filter(code => code === "saved_phrases_off" || (code.startsWith("saved_phrase_audio_") && !code.endsWith("_"))));
+    assert.deepEqual([...codes].sort(), [...SAVED_PHRASE_AUDIO_ERRORS].sort());
+    for (const code of SAVED_PHRASE_AUDIO_ERRORS) assert.equal(savedPhraseAudioError(code), code);
+    for (const other of ["vc_worker_eof", null, 3]) assert.equal(savedPhraseAudioError(other), "failed");
+    for (const language of ["en", "ja"]) {
+        const locale = readLocale(language);
+        for (const key of ["label", "none", "chosen", "remove", "remove_for", "play_notice"]) {
+            assert.equal(typeof localeAt(locale, `config_page.saved_phrases.audio.${key}`), "string", `${language}: ${key}`);
+        }
+        for (const code of [...SAVED_PHRASE_AUDIO_ERRORS, "failed"]) {
+            assert.equal(typeof localeAt(locale, `config_page.saved_phrases.audio.errors.${code}`), "string", `${language}: ${code}`);
+        }
+    }
 });

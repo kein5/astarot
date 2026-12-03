@@ -135,6 +135,8 @@ impl Default for Companion {
 pub struct SavedPhrase {
     pub id: String,
     pub label: String,
+    /// The slot plays its audio in place of reading its words aloud (#1746).
+    pub audio: bool,
 }
 
 /// How Quick Chat sends.
@@ -274,8 +276,13 @@ impl Slices {
             SAVED_PHRASE_IDS
                 .iter()
                 .filter_map(|id| {
-                    let text = saved.as_ref()?.get(*id)?.get("text")?.as_str()?;
-                    (!text.trim().is_empty()).then(|| SavedPhrase { id: (*id).into(), label: saved_phrase_label(text, SAVED_PHRASE_LABEL_MAX_CHARS) })
+                    let slot = saved.as_ref()?.get(*id)?;
+                    let text = slot.get("text")?.as_str()?;
+                    // The slot's audio as the core reads a saved slot's (#1746).
+                    let audio = crate::config::schema::saved_phrase(id, slot).and_then(|phrase| phrase.get("audio").cloned());
+                    // A slot with only its audio is shown by the name of its file.
+                    let shown = if text.trim().is_empty() { audio.as_ref()?.get("name")?.as_str()? } else { text };
+                    Some(SavedPhrase { id: (*id).into(), label: saved_phrase_label(shown, SAVED_PHRASE_LABEL_MAX_CHARS), audio: audio.is_some() })
                 })
                 .collect()
         } else {
@@ -457,12 +464,34 @@ mod tests {
         assert!(off.companion.saved_phrases.is_empty());
         let on = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
         let labels: Vec<_> = on.companion.saved_phrases.iter().map(|phrase| (phrase.id.as_str(), phrase.label.clone())).collect();
+        assert!(on.companion.saved_phrases.iter().all(|phrase| !phrase.audio));
         assert_eq!(labels[0], ("saved_phrase_1", "こんにちは".to_string()));
         assert_eq!(labels.len(), 2, "an empty phrase is no button");
         assert_eq!(labels[1].0, "saved_phrase_3");
         assert!(labels[1].1.starts_with("a b c x"));
         assert_eq!(labels[1].1.chars().count(), SAVED_PHRASE_LABEL_MAX_CHARS);
         assert!(labels[1].1.ends_with('…'));
+    }
+
+    #[test]
+    fn a_saved_phrase_with_audio_says_so_and_one_with_only_audio_shows_its_files_name() {
+        let audio = |slot: &str, name: &str| json!({ "file": format!("{slot}-0123456789abcdef.wav"), "source": "file", "name": name, "ms": 1200 });
+        let saved = json!({
+            "saved_phrase_1": { "text": "こんにちは", "audio": audio("saved_phrase_1", "hello.wav") },
+            "saved_phrase_2": { "text": "", "audio": audio("saved_phrase_2", "laughter.wav") },
+            // A name of two lines is not the core's: no button either.
+            "saved_phrase_4": { "text": "", "audio": audio("saved_phrase_4", "a\nb.wav") },
+            // Audio the core would not read: another slot's file. The slot has no words, so no button.
+            "saved_phrase_3": { "text": "", "audio": audio("saved_phrase_4", "x.wav") },
+            "saved_phrase_5": { "text": "またね", "audio": { "file": "../../etc/passwd" } },
+        });
+        let on = Slices::saved(&values(json!({ "SAVED_PHRASES": saved, "EXPERIMENTAL_FEATURES": { "saved_phrases": true } })));
+        let shown: Vec<_> = on.companion.saved_phrases.iter().map(|phrase| (phrase.id.as_str(), phrase.label.as_str(), phrase.audio)).collect();
+        assert_eq!(shown, vec![
+            ("saved_phrase_1", "こんにちは", true),
+            ("saved_phrase_2", "laughter.wav", true),
+            ("saved_phrase_5", "またね", false),
+        ]);
     }
 
     #[test]

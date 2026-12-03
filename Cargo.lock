@@ -440,9 +440,11 @@ dependencies = [
  "astarot-net-transport",
  "astarot-ops",
  "astarot-voicevox",
+ "hound",
  "libc",
  "serde",
  "serde_json",
+ "tempfile",
  "uuid",
  "windows-sys 0.61.2",
 ]

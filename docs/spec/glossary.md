@@ -31,7 +31,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | VR UI | The wrist launcher and windows you operate inside VR | `vr_panel` |
 | Quick Chat | An input-only window that opens with a hotkey | `quick_chat` |
 | Avatar parameters | An experimental feature: the values ASTAROT sends the user's own avatar over OSC and hears from its menu's toggles (#382) | `AVATAR_PARAMETERS`, `controller/avatar.rs` |
-| Saved phrases | An experimental feature: eight slots of text, each sent as typed text from its hotkey or the hexagram overlay's control panel (#445) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8` |
+| Saved phrases | An experimental feature: eight slots, each sent from its hotkey or the hexagram overlay's control panel (#445). A slot's text is sent as typed text. A slot may have audio, a WAV file that plays instead of reading the text aloud, and a slot with audio and no text only plays it (#1746) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8`, `saved_phrases/` |
 | Proxy conversation | An experimental feature of Talk AI: while a session is open, the talk AI answers people around the user who call the user by name, through the user's speech into the virtual microphone (#980, #1563) | `talk_ai_proxy`, `TALK_AI_PROXY_*`, `controller/talk_ai/proxy.rs`, `native/talk-ai/src/proxy/` |
 | OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `tinyoscquery` |
 | VRC mic mute sync | The feature that does not send microphone recognition results while you are muted in VRChat | `vrc_mic_mute_sync` |
@@ -70,7 +70,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | VR UI | VRの中で操作する手首のランチャーとウィンドウ | `vr_panel` |
 | チャット入力の小窓 | ホットキーで開く入力専用のウィンドウ | `quick_chat` |
 | アバターのパラメーター | 実験的機能。ASTAROTがOSCで自分のアバターに送り、そのメニューのトグルから受け取る値（#382） | `AVATAR_PARAMETERS`、`controller/avatar.rs` |
-| 定型文 | 実験的機能。8つの文の枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから、入力と同じように送る（#445） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8` |
+| 定型文 | 実験的機能。8つの枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから送る（#445）。枠の文は入力と同じように送る。枠には音声を付けられ、読み上げの代わりにそのWAVファイルを流す。文がなく音声だけの枠は、音声だけを流す（#1746） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8`、`saved_phrases/` |
 | 代理会話 | おしゃべりAIの実験的機能。セッションが開いている間、利用者の名前を呼んだ周りの人に、おしゃべりAIが利用者の読み上げで仮想マイクへ答える（#980、#1563） | `talk_ai_proxy`、`TALK_AI_PROXY_*`、`controller/talk_ai/proxy.rs`、`native/talk-ai/src/proxy/` |
 | OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `tinyoscquery` |
 | VRCマイクミュート同期 | VRChatでミュートしている間、マイクの認識結果を送らない機能 | `vrc_mic_mute_sync` |

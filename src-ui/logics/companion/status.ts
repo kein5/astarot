@@ -85,8 +85,10 @@ export const VOICE_ACTIONS = ["stop_speech", "mute", "unmute"] as const;
 export type VoiceAction = (typeof VOICE_ACTIONS)[number];
 const isVoiceAction = (value: unknown): value is VoiceAction => VOICE_ACTIONS.some(action => action === value);
 
-// A saved phrase the control panel offers (#445): its slot, and its words on one line.
-export type PhraseButton = { id: SavedPhraseId; label: string };
+// A saved phrase the control panel offers (#445): its slot, and its words on one line (the name of
+// its audio's file when it has no words), and whether its audio plays in place of reading it aloud
+// (#1746).
+export type PhraseButton = { id: SavedPhraseId; label: string; audio?: boolean };
 
 export type CompanionStatus = {
     ready: boolean;
@@ -104,7 +106,7 @@ export type CompanionStatus = {
     turns: number;
     // The app's theme (#965, #1105), for the control panel; null means the default theme.
     theme: ThemeSetting | null;
-    // The saved phrases with words in them, in their order (#445).
+    // The saved phrases with words or audio in them, in their order (#445, #1746).
     phrases: PhraseButton[];
     // Talk AI's open conversation (#1501); missing from a shell that does not say it.
     talk_ai?: TalkAiState;

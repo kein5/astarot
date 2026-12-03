@@ -17,6 +17,7 @@
 
 pub mod cancel;
 pub mod client;
+pub mod clip;
 pub mod clock;
 pub mod code;
 pub mod converted;
@@ -38,6 +39,7 @@ pub mod trace;
 
 pub use cancel::CancelToken;
 pub use client::{PcmStream, SpeechCppTts};
+pub use clip::{Clip, ClipError};
 pub use code::Code;
 pub use error::{SpeechError, TtsError};
 pub use events::{AudioFrame, Source, SpeechMessageEvent};

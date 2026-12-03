@@ -158,14 +158,16 @@ export const useMessage = () => {
     const { currentMessageLogs } = useStore_MessageLogs();
     const { currentMessageInputValue, updateMessageInputValue } = useStore_MessageInputValue();
 
-    // Whether the message was sent.
-    const sendMessage = async (message: unknown, uuid: string = crypto.randomUUID()): Promise<boolean> => {
+    // Whether the message was sent. A saved phrase with audio names its slot (#1746): the core plays
+    // the audio in place of reading the words aloud.
+    const sendMessage = async (message: unknown, uuid: string = crypto.randomUUID(), savedPhrase: string | null = null): Promise<boolean> => {
         // Reset before validation/transport so empty and failed sends also stop typing.
         stopTyping();
         if (typeof message !== "string" || !message.trim()) return false;
         const send_message_object = {
             id: uuid,
             message: message,
+            ...(savedPhrase === null ? {} : { saved_phrase: savedPhrase }),
         };
         addMessageLog({
             id: uuid,

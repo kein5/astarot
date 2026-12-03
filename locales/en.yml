@@ -1425,7 +1425,7 @@ config_page:
     # Saved phrases (#445): eight slots, each sent from its hotkey or the hexagram overlay's panel.
     saved_phrases:
         lead: "Send a phrase you saved with one key, or from the hexagram overlay's panel, as if you typed it."
-        lead_details: "It is translated, sent to the chatbox and read aloud in the same way as text you send from the main screen, by the switches and settings you use then. VRChat's chatbox shows up to {{max}} characters."
+        lead_details: "It is translated, sent to the chatbox and read aloud in the same way as text you send from the main screen, by the switches and settings you use then. VRChat's chatbox shows up to {{max}} characters. A phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, as it is and without the voice changer (RVC). It plays only while text to speech is on, as reading aloud does. A phrase with a file and no words only plays the file."
         section_label: "Phrases and their keys"
         # Each slot's two rows are named by its number, so each field has a name of its own.
         slot:
@@ -1439,6 +1439,30 @@ config_page:
         # phrase is sent.
         hotkey_action: "Send saved phrase {{number}}"
         empty_notice: "Saved phrase {{number}} is empty. Write it under Settings → \"Saved phrases\"."
+        # A slot's audio (#1746): a WAV file that plays instead of reading the phrase aloud. ASTAROT
+        # keeps a copy of the file the user chose.
+        audio:
+            label: "Audio for saved phrase {{number}}"
+            none: "No audio file. The phrase is read aloud."
+            chosen: "{{name}} ({{seconds}} s) plays instead of reading the phrase aloud."
+            remove: "Remove"
+            remove_for: "Remove the audio of saved phrase {{number}}"
+            # A press of a phrase with only its audio that played nothing: which phrase, and why.
+            play_notice: "Saved phrase {{number}} did not play. {{reason}}"
+            errors:
+                saved_phrases_off: "Turn on \"Saved phrases\" under Settings → \"Experimental\" first."
+                saved_phrase_audio_request_invalid: "The file you chose did not reach ASTAROT. Choose it again."
+                saved_phrase_audio_unreadable: "This file could not be read as a WAV file. Choose a WAV file, or save the sound as WAV in an audio editor."
+                saved_phrase_audio_unsupported: "This kind of WAV file cannot be used. Use mono or stereo at 8 to 192 kHz, with 8, 16, 24 or 32-bit samples."
+                saved_phrase_audio_empty: "This file has no sound in it."
+                saved_phrase_audio_too_long: "This sound is longer than {{max}} seconds. Shorten it, then choose it again."
+                saved_phrase_audio_too_large: "This file is too large. Choose a file with a sound of up to {{max}} seconds."
+                saved_phrase_audio_write_failed: "ASTAROT could not keep a copy of the sound. Check that the drive with ASTAROT's settings has free space."
+                saved_phrase_audio_missing: "It has no audio. Choose a WAV file under Settings → \"Saved phrases\"."
+                saved_phrase_audio_muted: "Your voice is muted. Unmute it, then send the phrase again."
+                saved_phrase_audio_stopped: "Speech was stopped before it played."
+                saved_phrase_audio_speech_off: "Text to speech (TTS) is off, or it does not read what you send. Turn on Text to speech (TTS) on the main screen, and set Chat voice under Settings → Text to speech (TTS) to something other than Off."
+                failed: "Something went wrong. Try again."
 
     experimental_features:
         notice: "These features are still being tried out. Each one is off until you turn it on here, and only the ones you turn on run. They may change or go away in a later version. If something goes wrong, turn the feature off again."
@@ -1450,7 +1474,7 @@ config_page:
             saved_phrases:
                 label: "Saved phrases"
                 lead: "Settings gain a \"Saved phrases\" page, where you write up to 8 phrases and give each a hotkey."
-                desc: "Send a phrase you use often with one key, or from the hexagram overlay's panel. It is translated, sent to the chatbox and read aloud like text you type. This feature is still being tested."
+                desc: "Send a phrase you use often with one key, or from the hexagram overlay's panel. It is translated, sent to the chatbox and read aloud like text you type. A phrase can also play a WAV file you choose instead of being read aloud. This feature is still being tested."
                 page:
                     label: "Saved phrases page"
                     desc: "The page added under \"Conversation\" in the menu, after Talk AI, where you write the phrases and their keys."
@@ -3601,6 +3625,8 @@ companion:
     # The saved phrases (#445) under the switches: each button sends its phrase.
     saved_phrases: "Saved phrases"
     saved_phrase_send: "Send saved phrase {{number}}: {{text}}"
+    # A phrase whose audio plays instead of reading it aloud (#1746).
+    saved_phrase_send_audio: "Send saved phrase {{number}} with its audio: {{text}}"
     # The tray menu reads on its own (#1234): the main switch it turns on and off, by its name there.
     menu_start: "Turn on Mic input"
     menu_stop: "Turn off Mic input"

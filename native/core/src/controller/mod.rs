@@ -26,6 +26,7 @@ mod lock_order;
 pub mod messages;
 mod microphone;
 mod routes;
+mod saved_phrases;
 mod services;
 mod settings;
 mod speakers;

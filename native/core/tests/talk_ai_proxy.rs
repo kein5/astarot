@@ -267,6 +267,84 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     ui.stop();
 }
 
+/// #1746: a saved phrase of audio only, pressed while the proxy answers, is the user stepping in.
+/// The proxy stops its own answer, and the audio queued behind it plays.
+#[test]
+fn a_saved_phrases_audio_pressed_while_the_proxy_answers_plays_after_the_answer_stops() {
+    let engine = Engine::start(r#"{"action":"reply","text":"みおは今、席を外しています。"}"#);
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    *asr.behaviour.text.lock().unwrap() = "みお、いる？".into();
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let voice = FakeVoice::new();
+    // Three seconds of answer, given slowly: it still speaks when the phrase is pressed.
+    let tts = FakeTts::speechcpp(3.0);
+    tts.set_pace(Duration::from_millis(20));
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": { "saved_phrases": true, "talk_ai_proxy": true },
+        "SAVED_PHRASES": { "saved_phrase_1": { "text": "" } },
+        "REALTIME_ASR_SETTINGS": {
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+        },
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.transcription.capture = capture.factory();
+    let ui = Ui::with(setup);
+    ui.ready();
+    let answer = ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    assert_eq!(answer["status"], 200, "{answer}");
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    assert_eq!(ui.ok("/run/enable_tts", Some(json!({ "generation": generation })))["tts_enabled"], true);
+    // Half a second of a 22.05 kHz stereo tone, the slot's only audio.
+    let files = tempfile::tempdir().unwrap();
+    let wav = files.path().join("laugh.wav");
+    let pcm: Vec<u8> = (0..22050usize).flat_map(|i| (if i % 40 < 20 { 900i16 } else { -900 }).to_le_bytes()).collect();
+    astarot_tts::Clip::new(pcm, 22050, 2).unwrap().save(&wav).unwrap();
+    ui.ok("/run/import_saved_phrases_audio", Some(json!({ "slot": "saved_phrase_1", "path": wav.to_string_lossy() })));
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    ui.ok(
+        "/set/enable/talk_ai_proxy",
+        Some(json!({
+            "backend": "local", "destination": engine.base,
+            "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true,
+        })),
+    );
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+
+    asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(1500)]);
+    eventually("the proxy answers", || status()["proxy_state"] == "answering");
+    eventually("its answer speaks", || ui.ok("/get/data/voice_status", None)["active"] == true);
+    let pressed = ui.ok("/run/play_saved_phrases_audio", Some(json!({ "slot": "saved_phrase_1" })));
+    assert_eq!(pressed, json!({ "slot": "saved_phrase_1" }));
+    eventually("the proxy yields", || status()["proxy_state"] == "yielded");
+    let played = || voice.played().iter().filter(|p| p.device == OUTPUT).map(|p| (p.rate, p.channels, p.bytes.len())).collect::<Vec<_>>();
+    eventually("the audio plays, whole", || played().contains(&(22050, 2, 22050 * 4 / 2)));
+    let answered: usize = played().iter().filter(|(rate, _, _)| *rate == 24000).map(|(_, _, bytes)| bytes).sum();
+    assert!(answered < 24000 * 2 * 3, "the answer was stopped short: {answered} bytes");
+    let ended = ui.ok("/get/data/talk_ai_proxy_transcript", None)["entries"][1]["outcome"].clone();
+    assert_eq!(ended, "yielded");
+
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    ui.stop();
+}
+
 /// #1563, the design's 4.5: while the voice conversion runs on the microphone, the session hears
 /// the user through the conversion's capture and opens no capture of its own. Once the conversion
 /// stops, it opens its own again.

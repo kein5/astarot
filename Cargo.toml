@@ -54,6 +54,8 @@ license = "MIT"
 [workspace.dependencies]
 base64 = "=0.23.1"
 httparse = "=1.10.1"
+# WAV files: the RVC worker's samples and the saved phrases' audio (#1746).
+hound = "=3.5.1"
 jiff = "=1.0.0"
 libc = "=0.2.191"
 # The version `ort` loads ONNX Runtime with.

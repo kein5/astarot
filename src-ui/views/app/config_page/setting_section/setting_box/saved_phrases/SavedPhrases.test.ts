@@ -14,9 +14,13 @@ interface SaveOptions {
 // A refused pause or resume is what the main window answers when it cannot be reached.
 async function setup(inSettingsWindow = false, refused = false) {
     const runtime = hooks(), calls: unknown[] = [], sets: unknown[] = [], writes: unknown[] = [], saves: SaveOptions[] = [];
+    // The requests of a slot's audio (#1746), and the reply each gets.
+    const requests: unknown[][] = [];
+    let reply: unknown = { ok: true, endpoint: "/run/import_saved_phrases_audio", status: 200, result: {} };
     // The field's own save, as the save logic reports it.
     const state = { saveState: "saved" };
-    const phrases = { saved_phrase_1: { text: "こんにちは" }, saved_phrase_2: { text: "" } };
+    const phrases = { saved_phrase_1: { text: "こんにちは", audio: { file: "saved_phrase_1-0123456789abcdef.wav", source: "file", name: "hello.wav", ms: 1260 } },
+        saved_phrase_2: { text: "" } };
     let answer: unknown = { status: 200, result: { ...phrases, saved_phrase_2: { text: "saved" } } };
     const { SavedPhrases } = await loadModule<typeof import("./SavedPhrases.tsx")>(new URL("./SavedPhrases.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, options?: Record<string, unknown>) => options ? `${key}:${JSON.stringify(options)}` : key }) },
@@ -30,6 +34,12 @@ async function setup(inSettingsWindow = false, refused = false) {
             },
         },
         "../_components": { SectionLabelComponent: "heading" },
+        "../_components/field_problem/FieldProblem": { FieldProblem: "problem" },
+        "../_components/form_row/FormRow": { FormRow: "row" },
+        "../_components/path_field/PathField": { PathPickButton: "pick" },
+        "../../../../../../logics/common/ipcClient.ts": {
+            requestCommand: async (...args: unknown[]) => { requests.push(args); return reply; },
+        },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
         "../_components/lead/Lead": { Lead: "lead" },
@@ -44,14 +54,22 @@ async function setup(inSettingsWindow = false, refused = false) {
     const page = runtime.render(SavedPhrases);
     const slots = nodesIn(page).filter(node => componentName(node) === "SavedPhraseSlot");
     const slot = (index: number) => runtime.render(componentOf(slots[index]), slots[index].props);
-    return { runtime, page, slots, slot, calls, sets, writes, saves, state, answer: (next: unknown) => { answer = next; } };
+    // A slot's audio row, drawn on its own.
+    const audioRow = (index: number) => {
+        const row = findIn(s.slot(index), node => componentName(node) === "SavedPhraseAudioRow");
+        return runtime.render(componentOf(row), row.props);
+    };
+    const s = { runtime, page, slots, slot, calls, sets, writes, saves, state, requests, audioRow,
+        answer: (next: unknown) => { answer = next; }, reply: (next: unknown) => { reply = next; } };
+    return s;
 }
 
 test("the page says once what a phrase does, that the hotkeys wait, and has the eight slots in order", async () => {
     const s = await setup();
     const lead = findIn(s.page, node => node.type === "lead");
     assert.equal(lead.props.text, "config_page.saved_phrases.lead");
-    assert.equal(lead.props.details, "config_page.saved_phrases.lead_details:{\"max\":144}", "the chatbox's limit is said");
+    assert.equal(lead.props.details, "config_page.saved_phrases.lead_details:{\"max\":144,\"seconds\":30}",
+        "the chatbox's limit and the longest audio are said");
     const readout = findIn(s.page, node => node.type === "readout");
     assert.deepEqual([readout.props.live, readout.props.children.props.children], [false, "config_page.hotkeys.disabled_notice"]);
     assert.equal(findIn(s.page, node => node.type === "heading").props.label, "config_page.saved_phrases.section_label");
@@ -151,4 +169,49 @@ test("a pause or resume the main window refuses is logged, and the page stays us
     await Promise.resolve();
     assert.deepEqual(errors.map(([message]) => message), ["The hotkeys could not be paused", "The hotkeys could not be resumed"]);
     assert.deepEqual(s.calls, [["hotkeys page", true], ["hotkeys page", false]]);
+});
+
+// #1746: each slot has a row for its audio, which says what is chosen and changes it through the core.
+test("a slot's audio row names its slot and says which file plays, or that the phrase is read aloud", async () => {
+    const s = await setup();
+    const chosen = findIn(s.audioRow(0), node => node.type === "row");
+    assert.deepEqual([chosen.props.label, chosen.props.status, chosen.props.group],
+        ["config_page.saved_phrases.audio.label:{\"number\":1}", "config_page.saved_phrases.audio.chosen:{\"name\":\"hello.wav\",\"seconds\":\"1.3\"}", true]);
+    const pick = findIn(chosen, node => node.type === "pick");
+    assert.deepEqual([pick.props.pick, pick.props.label, pick.props.current], [{ kind: "file", extensions: ["wav"] }, chosen.props.label, null]);
+    assert.equal(findIn(chosen, node => componentName(node) === "Button").props["aria-label"], "config_page.saved_phrases.audio.remove_for:{\"number\":1}");
+    const none = findIn(s.audioRow(1), node => node.type === "row");
+    assert.equal(none.props.status, "config_page.saved_phrases.audio.none");
+    assert.equal(find(none, (node: TreeNode) => componentName(node) === "Button"), null, "nothing to remove");
+    s.runtime.unmount();
+});
+
+test("a chosen file and Remove go to the core for the slot, and a refusal is said under the row", async () => {
+    const s = await setup();
+    const row = () => findIn(s.audioRow(1), node => node.type === "row");
+    findIn(row(), node => node.type === "pick").props.onPicked("/home/user/hello.wav");
+    await Promise.resolve();
+    assert.deepEqual(s.requests.at(-1)?.slice(0, 2), ["/run/import_saved_phrases_audio", { slot: "saved_phrase_2", path: "/home/user/hello.wav" }]);
+    assert.equal((s.requests.at(-1)?.[2] as { errorPolicy?: string } | undefined)?.errorPolicy, "inline", "the row says a refusal itself");
+    await Promise.resolve();
+    assert.equal(row().props.actions, null, "nothing to say after a success");
+    s.reply({ ok: false, reason: "refused", endpoint: "/run/import_saved_phrases_audio", status: 400, result: { error_code: "saved_phrase_audio_too_long" } });
+    findIn(row(), node => node.type === "pick").props.onPicked("/home/user/long.wav");
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+    assert.equal(row().props.actions.props.text, "config_page.saved_phrases.audio.errors.saved_phrase_audio_too_long:{\"max\":30}");
+    s.reply({ ok: false, reason: "refused", endpoint: "/run/import_saved_phrases_audio", status: 409, result: { error_code: "something_new" } });
+    findIn(row(), node => node.type === "pick").props.onPicked("/home/user/x.wav");
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+    assert.equal(row().props.actions.props.text, "config_page.saved_phrases.audio.errors.failed:{\"max\":30}", "a code without words of its own");
+    s.reply({ ok: false, reason: "not_sent" });
+    findIn(row(), node => node.type === "pick").props.onPicked("/home/user/x.wav");
+    for (let turn = 0; turn < 4; turn++) await Promise.resolve();
+    assert.equal(row().props.actions.props.text, "config_page.saved_phrases.audio.errors.failed:{\"max\":30}");
+    findIn(row(), node => node.type === "pick").props.onUnavailable("file_picker_unavailable");
+    assert.equal(row().props.actions.props.text, "path_picker.file_picker_unavailable");
+
+    s.reply({ ok: true, endpoint: "/run/remove_saved_phrases_audio", status: 200, result: {} });
+    findIn(findIn(s.audioRow(0), node => node.type === "row"), node => componentName(node) === "Button").props.onClick();
+    assert.deepEqual(s.requests.at(-1)?.slice(0, 2), ["/run/remove_saved_phrases_audio", { slot: "saved_phrase_1" }]);
+    s.runtime.unmount();
 });

@@ -3,8 +3,14 @@
 // and read aloud by the switches and settings in force. It is sent from the slot's hotkey (the
 // slot's id in HOTKEYS) or from the tray companion's control panel.
 //
-// The core keeps them as SAVED_PHRASES: { slot id: { text } } (native/core/src/config/schema.rs,
-// SAVED_PHRASE_IDS lists the same ids). A set names the slots it changes; the core keeps the others.
+// A slot may also have audio (#1746, the playback deck): a WAV file the user chose, which the core
+// copied for the slot. It plays in place of reading the phrase aloud, by the same switches, and
+// never through the voice conversion; the phrase's words still go everywhere else. A slot with
+// audio and no words only plays it.
+//
+// The core keeps them as SAVED_PHRASES: { slot id: { text, audio? } } (native/core/src/config/schema.rs,
+// SAVED_PHRASE_IDS lists the same ids). A set names the slots it changes; the core keeps the others,
+// and every slot's audio, which changes only through its own endpoints.
 //
 // No hooks here: the settings page, the hotkeys and the control panel read the same helpers.
 
@@ -13,13 +19,20 @@ export const SAVED_PHRASE_IDS = Object.freeze([
     "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8",
 ] as const);
 export type SavedPhraseId = (typeof SAVED_PHRASE_IDS)[number];
-export type SavedPhrase = { readonly text: string };
+// A slot's audio as the core keeps it: its file in the core's folder, where it came from, the name
+// of the file the user chose and how long it plays.
+export type SavedPhraseAudio = { readonly file: string; readonly source: "file"; readonly name: string; readonly ms: number };
+export type SavedPhrase = { readonly text: string; readonly audio?: SavedPhraseAudio };
 export type SavedPhrases = Readonly<Record<SavedPhraseId, SavedPhrase>>;
 
 // The longest phrase the core keeps, in characters (SAVED_PHRASE_MAX_CHARS).
 export const SAVED_PHRASE_MAX_CHARS = 500;
 // The longest label the control panel takes (MAX_LABEL in src-tauri/src/companion.rs).
 export const SAVED_PHRASE_LABEL_MAX_CHARS = 80;
+// The kinds of file a slot's audio can be (astarot_tts::Clip reads WAV only), and its longest length
+// in seconds (SAVED_PHRASE_AUDIO_MAX_MS in the core).
+export const SAVED_PHRASE_AUDIO_EXTENSIONS = Object.freeze(["wav"]);
+export const SAVED_PHRASE_AUDIO_MAX_SECONDS = 30;
 
 export const EMPTY_SAVED_PHRASES: SavedPhrases = Object.freeze(Object.fromEntries(
     SAVED_PHRASE_IDS.map(id => [id, Object.freeze({ text: "" })])) as Record<SavedPhraseId, SavedPhrase>);
@@ -41,6 +54,32 @@ export const savedPhraseText = (phrases: unknown, id: SavedPhraseId): string => 
 
 // A slot has a phrase to send: not empty once trimmed, as sendMessage takes it.
 export const hasSavedPhrase = (phrases: unknown, id: SavedPhraseId): boolean => savedPhraseText(phrases, id).trim() !== "";
+
+// The slot's audio as saved, or null for a slot without it and before the core has answered.
+export const savedPhraseAudio = (phrases: unknown, id: SavedPhraseId): SavedPhraseAudio | null => {
+    if (phrases === null || typeof phrases !== "object") return null;
+    const slot = (phrases as Record<string, unknown>)[id];
+    if (slot === null || typeof slot !== "object") return null;
+    const audio = (slot as Record<string, unknown>).audio;
+    if (audio === null || typeof audio !== "object") return null;
+    const { file, source, name, ms } = audio as Record<string, unknown>;
+    return typeof file === "string" && source === "file" && typeof name === "string" && typeof ms === "number" ? { file, source, name, ms } : null;
+};
+
+// The codes the core refuses a slot's audio with (native/core/src/controller/saved_phrases.rs and
+// astarot_tts::ClipError), each said in its own words (config_page.saved_phrases.audio.errors);
+// anything else is "failed".
+export const SAVED_PHRASE_AUDIO_ERRORS = Object.freeze([
+    "saved_phrases_off", "saved_phrase_audio_request_invalid", "saved_phrase_audio_unreadable", "saved_phrase_audio_unsupported",
+    "saved_phrase_audio_empty", "saved_phrase_audio_too_long", "saved_phrase_audio_too_large", "saved_phrase_audio_write_failed",
+    "saved_phrase_audio_missing", "saved_phrase_audio_muted", "saved_phrase_audio_speech_off", "saved_phrase_audio_stopped",
+] as const);
+export type SavedPhraseAudioError = (typeof SAVED_PHRASE_AUDIO_ERRORS)[number] | "failed";
+export const savedPhraseAudioError = (code: unknown): SavedPhraseAudioError =>
+    (SAVED_PHRASE_AUDIO_ERRORS as readonly unknown[]).includes(code) ? code as SavedPhraseAudioError : "failed";
+
+// How long a slot's audio plays, in seconds with one decimal, as the settings say it.
+export const savedPhraseAudioSeconds = (audio: SavedPhraseAudio): string => (Math.max(audio.ms, 100) / 1000).toFixed(1);
 
 // The slots with a phrase to send, in their order.
 export const filledSavedPhrases = (phrases: unknown): { id: SavedPhraseId; text: string }[] =>
@@ -72,15 +111,23 @@ export const savedPhraseProblem = (text: string): SavedPhraseProblem | null => {
 export type SavedPhraseSender = (id: SavedPhraseId) => boolean;
 export const savedPhraseActions: { send: SavedPhraseSender | null } = { send: null };
 
-// Sends the slot's phrase with `send` (sendMessage): false when the slot has none or sending
-// cannot start now, so nothing went out.
+// Sends the slot's phrase with `send` (sendMessage), naming the slot when its audio plays in place
+// of reading the words aloud (#1746), or plays the audio of a slot without words with `play`: false
+// when the slot has neither or sending cannot start now, so nothing went out.
 export const sendSavedPhrase = (
     phrases: unknown,
     id: unknown,
     ready: boolean,
-    send: (text: string) => unknown,
+    send: (text: string, audioOf: SavedPhraseId | null) => unknown,
+    play: (id: SavedPhraseId) => unknown = () => undefined,
 ): boolean => {
-    if (!ready || !isSavedPhraseId(id) || !hasSavedPhrase(phrases, id)) return false;
-    send(savedPhraseText(phrases, id));
+    if (!ready || !isSavedPhraseId(id)) return false;
+    const audio = savedPhraseAudio(phrases, id) !== null;
+    if (hasSavedPhrase(phrases, id)) {
+        send(savedPhraseText(phrases, id), audio ? id : null);
+        return true;
+    }
+    if (!audio) return false;
+    play(id);
     return true;
 };

@@ -1328,7 +1328,22 @@ impl Core {
         }
         // The receiver's stamp: a stop while this waited in the queue refuses its speech.
         let stamped = data.get("_voice_generation").and_then(Value::as_u64);
-        match self.process_message_stamped(&CHAT, text, None, Some(id_text), None, None, stamped, None, None, None, None, None) {
+        // A saved phrase with audio (#1746): the audio plays in place of reading its words aloud.
+        // The words go everywhere else as typed text does.
+        let saved_phrase = data
+            .get("saved_phrase")
+            .and_then(Value::as_str)
+            .and_then(|slot| crate::config::schema::SAVED_PHRASE_IDS.iter().copied().find(|id| *id == slot))
+            .filter(|slot| self.saved_phrase_has_audio(slot))
+            .and_then(|slot| self.voice().map(|voice| (voice, slot)));
+        if let Some((voice, slot)) = saved_phrase {
+            voice.expect_saved_phrase(&id_text, slot);
+        }
+        let processed = self.process_message_stamped(&CHAT, text, None, Some(id_text.clone()), None, None, stamped, None, None, None, None, None);
+        if let Some((voice, _)) = saved_phrase {
+            voice.forget_saved_phrase(&id_text);
+        }
+        match processed {
             Some(mut result) => {
                 // The id goes back as the UI sent it.
                 result["id"] = id.clone();
