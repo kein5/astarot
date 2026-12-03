@@ -1,6 +1,6 @@
-# P1 Linux / CachyOS / WiVRn
+# Setting up the voice features on Linux
 
-[日本語版](#p1-linux--cachyos--wivrn日本語版)
+[日本語版](#linuxで音声機能を準備する日本語版)
 
 This page gives the steps for development and CLI tests in a source checkout. For the released Linux app, see the [AppImage guide](appimage.md) and the [Linux build steps](linux-build-pipeline.md).
 
@@ -211,7 +211,7 @@ so VRChat's input fallback in that case still needs a check on real hardware.
 
 ---
 
-# P1 Linux / CachyOS / WiVRn（日本語版）
+# Linuxで音声機能を準備する（日本語版）
 
 このページはソースcheckoutでの開発・CLI試験の手順。配布版のLinuxアプリは
 [AppImageガイド](appimage.md)と[Linuxビルド手順](linux-build-pipeline.md)を参照。

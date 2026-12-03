@@ -1,6 +1,6 @@
-# P1 troubleshooting
+# Troubleshooting the voice features
 
-[日本語版](#p1トラブルシューティング日本語版)
+[日本語版](#音声機能のトラブルシューティング日本語版)
 
 | State | What to check |
 |---|---|
@@ -31,7 +31,7 @@ In the settings UI, the voice name is typed in as the name registered with serve
 
 ---
 
-# P1トラブルシューティング（日本語版）
+# 音声機能のトラブルシューティング（日本語版）
 
 | 状態 | 確認すること |
 |---|---|
