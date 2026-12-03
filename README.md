@@ -66,10 +66,13 @@ Development<br>
 ## Features
 
 - **Translated speech.** Speak your chat input and confirmed translations with [speech.cpp](https://github.com/nyosegawa/speech.cpp) TTS (Irodori-TTS for Japanese, Qwen3-TTS for other languages) into a virtual microphone that VRChat uses. Voice output and OSC chat text are configured independently, so you can, for example, keep your own voice while translated speech and text are added.
+- **Japanese voices from engines you install.** Read Japanese in the voices of VOICEVOX, AivisSpeech, SHAREVOX or COEIROINK running on your PC. Install and start the engine yourself: the app does neither. Set its URL and voice under Settings → Text to speech (TTS) → External servers and engines, and credit the voices as their terms say.
 - **Hear yourself.** Optionally play the same speech on your own speakers or headphones.
 - **Voice conversion.** Convert your microphone with RVC. On Windows and Linux the app fetches its runtime after showing its license and size. CUDA conversion needs an NVIDIA GeForce GTX 16 or RTX 20 series GPU or later with driver 580 or later. From 0.6.0, Windows can also use DirectML on a DirectX 12 GPU. CPU conversion has a longer delay and requires a CPU fast enough for live audio. Seed-VC is no longer offered from 0.5.0; a saved Seed-VC setting switches to RVC.
 - **Realtime captions.** Transcribe your microphone and other players with bundled speech.cpp ASR servers.
 - **Bundled servers.** Save, start and stop speech.cpp servers from the settings.
+- **Translation with TranslateGemma.** Add a TranslateGemma GGUF file yourself and translate on your PC with llama.cpp's server (Vulkan build), which the app downloads after you agree. Before you add the file, a checkbox asks you to confirm the Gemma terms of use.
+- **Talk AI (experimental).** Talk with an AI by voice while showing it your screen. Turn it on under Settings → Experimental → Features to try. The AI is an outside service: you need an OpenAI Realtime API key or a vLLM-Omni server you run yourself. Your voice and screen are sent only once you start a conversation on its page and agree.
 - **Model downloads.** Download fixed Irodori-TTS, Qwen3-TTS, RVC, translation (M2M100, NLLB-200) and speech recognition models (every recognizer speech.cpp offers, such as Qwen3-ASR, ReazonSpeech and Haas-ja) from Hugging Face. Each download asks for consent after showing its license and size. Files are checked by size and SHA-256 and applied separately. GPU/VRAM guidance suggests standard or lighter variants; it is a guide, not a guarantee.
 - **Linux desktop.** Global shortcuts on Wayland (XDG portal), a managed PipeWire virtual microphone, PipeWire microphone selection, and Japanese input methods (fcitx/Mozc, ibus) in the AppImage. The VR UI, chat reading from a shared native Wayland window, and pasting in Voice Typing Mode (into X11/XWayland windows) work too.
 
@@ -103,7 +106,7 @@ Report bugs and ask questions on **[Issues](https://github.com/kein5/astarot/iss
 
 ## Getting started
 
-- [TTS quick start (Japanese)](/docs/internals/tts-quickstart-ja.md)
+- [TTS quick start: reading Japanese text aloud](/docs/internals/tts-quickstart-ja.md)
 - [Troubleshooting](/docs/internals/troubleshooting.md)
 - [Accessibility: help with hearing, speaking and reading, and known limits](/ACCESSIBILITY.md)
 - [Model downloads and GPU/VRAM guidance](/docs/internals/model-downloads.md)
