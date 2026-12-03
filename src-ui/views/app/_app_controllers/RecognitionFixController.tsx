@@ -97,7 +97,11 @@ export const RecognitionFixController = () => {
     }, [ready]);
     // A model downloaded again keeps its path: it is back once its apply has gone through (#517).
     const arrived = !!waiting && (waiting.again ? ours?.phase === "applied" : saved !== "" && saved !== waiting.expected);
-    const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled";
+    // A start the core refused made no job (the send clears the error, a refusal sets it): the wait
+    // ends there, so that a later download of the same model, from elsewhere, is not taken for it
+    // and turns no switch on.
+    const notStarted = !!waiting && !ours && !!downloadError;
+    const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled" || notStarted;
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
     // model it loaded until it is stopped (#1149 links the server to the switches).
     const refused = !!waiting && !!ready && applied.current === ready && !arrived && downloadError ? downloadError : null;

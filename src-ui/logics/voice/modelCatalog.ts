@@ -171,13 +171,14 @@ export const isPrepared = (kinds: ModelKinds, target: string, status: DownloadSt
 // What the card says about one file. "in_use" needs the saved path (`expected.model`) to be the
 // downloaded file: a file that is on disk but not set anywhere is only "downloaded". `unreadable`:
 // the ids the core found a speech server cannot use (the download state's list, #517), until a
-// download or a check verifies them again.
+// download or a check verifies them again. It goes before a "ready" job: a download or a check that
+// is ready takes the id off the list as it verifies the files, so a listed id is a newer failure.
 export function downloadStatus(entry: CatalogEntry, job: DownloadJob | undefined,
     downloaded: Record<string, Record<string, string>> | undefined, expected: { model?: string } | undefined,
     unreadable?: readonly string[]): DownloadStatus {
     if (job && ACTIVE.includes(job.phase)) return "working";
-    if (job?.phase === "ready") return "ready";
     if (unreadable?.includes(entry.id)) return "unreadable";
+    if (job?.phase === "ready") return "ready";
     const paths = downloaded?.[entry.id] ?? (job?.phase === "applied" ? job.paths : undefined);
     if (paths?.model && expected?.model && paths.model === expected.model) return "in_use";
     if (paths || job?.phase === "applied") return "downloaded";

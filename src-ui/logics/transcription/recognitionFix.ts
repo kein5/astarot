@@ -118,13 +118,12 @@ export interface DamagedModel {
     readonly source?: "speaker";
 }
 
-// Where a catalog row's download puts its first file, as the core writes it into the settings
-// (its destination joined with the file's name).
-const filePath = (row: ModelCatalogRow): string => {
-    const name = row.artifacts[0]?.filename ?? "";
-    const separator = row.destination.includes("\\") && !row.destination.includes("/") ? "\\" : "/";
-    return row.destination.endsWith(separator) ? `${row.destination}${name}` : `${row.destination}${separator}${name}`;
-};
+// A path with its separators made one: on Windows the core's destination may mix "/" (from a folder
+// given in the environment) and "\\" (from its joins), and the comparison is of the place, not the spelling.
+const samePlace = (path: string): string => path.replaceAll("\\", "/").replace(/\/+$/, "");
+
+// Where a catalog row's download puts its first file: its destination and the file's name.
+const filePath = (row: ModelCatalogRow): string => `${samePlace(row.destination)}/${row.artifacts[0]?.filename ?? ""}`;
 
 const text = (value: unknown): string => typeof value === "string" ? value : "";
 
@@ -143,7 +142,7 @@ export const damagedModels = (fix: RecognitionFix, catalog: { readonly models: r
     return (unreadable ?? []).flatMap(id => {
         const entry = catalog.models.find(row => row.id === id);
         const saved = entry ? fields[entry.target] ?? "" : "";
-        if (!entry || saved === "" || saved !== filePath(entry)) return [];
+        if (!entry || saved === "" || samePlace(saved) !== filePath(entry)) return [];
         return [{ entry, expected: saved, ...(entry.target === "asr" && own && { source: "speaker" as const }) }];
     });
 };

@@ -480,3 +480,27 @@ test("a damaged model of one's own is not offered a download: its setting is the
     assert.equal(find(tree, node => !!node.props?.["data-recognition-fix-damaged"]), null);
     assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", "primary"]]);
 });
+
+// A start the core refused leaves no job: the wait ends, and a later download of the same model
+// (from the catalog, say) is not taken for the repair and turns nothing on.
+test("a refused start of the download again ends the wait, and a later job turns nothing on", async context => {
+    const s = await fixture(context);
+    const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
+        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
+    s.state.catalog = { models: [QWEN, REAZON] };
+    s.state.unreadable = ["reazonspeech-v2-q8"];
+    const card = find(find(s.open(SEND, { reason: "speech_server_model_unreadable" }), node => !!node.props?.["data-recognition-fix-damaged"]),
+        node => node.type === "model-downloads");
+    card?.props.onStart("reazonspeech-v2-q8");
+    s.state.error = "download_busy";
+    s.render();
+    s.render();
+    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+    s.events.length = 0;
+    s.state.error = null;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "ready" } };
+    s.render();
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "applied" } };
+    s.render();
+    assert.equal(s.events.some(event => ["/run/apply_model_download", "send", "success"].includes(String(event[0]))), false, `${JSON.stringify(s.events)}`);
+});

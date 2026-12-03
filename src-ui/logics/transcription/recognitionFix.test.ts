@@ -123,7 +123,10 @@ test("a damaged model the switch's server loads is offered to download again, an
     assert.deepEqual(damagedModels(fix(SEND, "speech_server_out_of_memory"), catalog, ["asr-a"], asr), []);
     assert.deepEqual(damagedModels(fix(SEND), null, ["asr-a"], asr), []);
     assert.deepEqual(damagedModels(fix(SEND), catalog, ["asr-a"], null), []);
-    // A Windows destination joins its file with a backslash, as the core writes the path.
+    // A Windows destination joins its file with a backslash, as the core writes the path; a folder
+    // given with "/" mixes both. The apply expects the path as it is saved.
     const windows = "C:\\state\\downloaded_models\\win-a\\rev\\win-a.gguf";
     assert.deepEqual(ids(damagedModels(fix(SEND), catalog, ["win-a"], { ...asr, model: windows })), [["win-a", windows, null]]);
+    const mixed = "C:/state\\downloaded_models\\win-a\\rev\\win-a.gguf";
+    assert.deepEqual(ids(damagedModels(fix(SEND), catalog, ["win-a"], { ...asr, model: mixed })), [["win-a", mixed, null]]);
 });

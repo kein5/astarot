@@ -59,13 +59,14 @@ test("download status after a restart comes from the files on disk, in use only 
     assert.equal(downloadStatus(entry, { phase: "failed" }, {}, undefined), "not_downloaded");
     // An answer from an older backend has no `downloaded`; an applied job still counts.
     assert.equal(downloadStatus(entry, { phase: "applied", paths: { model: "/m.gguf" } }, undefined, { model: "/m.gguf" }), "in_use");
-    // #517: a file a server could not use is not "in use" or "downloaded", whatever the settings say,
-    // until a download or a check under way or ready says more.
+    // #517: a file a server could not use is not "in use", "downloaded" or "ready", whatever the
+    // settings say, until a download or a check under way says more.
     const unreadable = ["haas-ja-q8"];
     assert.equal(downloadStatus(entry, undefined, downloaded, { model: "C:/models/haas-ja-q8/rev/model.gguf" }, unreadable), "unreadable");
     assert.equal(downloadStatus(entry, undefined, {}, undefined, unreadable), "unreadable");
     assert.equal(downloadStatus(entry, { phase: "downloading" }, downloaded, undefined, unreadable), "working");
-    assert.equal(downloadStatus(entry, { phase: "ready" }, downloaded, undefined, unreadable), "ready");
+    // A ready check or download takes the id off as it verifies the files: one still listed failed after it.
+    assert.equal(downloadStatus(entry, { phase: "ready" }, downloaded, undefined, unreadable), "unreadable");
     assert.equal(downloadStatus(entry, undefined, downloaded, undefined, ["other"]), "downloaded");
 });
 
