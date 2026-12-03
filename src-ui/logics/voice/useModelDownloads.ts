@@ -64,9 +64,11 @@ export interface ModelDownloadJob {
 }
 
 // /get/data/model_download_state, polled. downloaded: the files of each model on disk, by role.
+// unreadable: the models on the PC a speech server could not use in this run (#517).
 export interface ModelDownloadState extends ObservedSnapshot {
     readonly jobs: Readonly<Record<string, ModelDownloadJob>>;
     readonly downloaded?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+    readonly unreadable?: readonly string[];
     readonly [key: string]: unknown;
 }
 

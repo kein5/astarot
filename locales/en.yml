@@ -1951,6 +1951,8 @@ realtime_toggle:
   speech_server_busy: "The ASR server is still stopping. Wait a moment, then turn this on again."
   speech_server_start_failed: "The bundled ASR server could not start. Check its model files and inference device in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD, then turn this on again."
   speech_server_exited: "The bundled ASR server stopped unexpectedly. Check its model files and inference device in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD, then turn this on again."
+  # #517: speech.cpp could not read a model file (not GGUF, or cut short).
+  speech_server_model_unreadable: "The bundled ASR server could not read one of its model files. The file may be damaged or incomplete. Download the model again, or choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
   # #1314 (M-3): kept through the switch's start, so the words say what fixes it.
   speech_bundle_missing_or_invalid: "The bundled speech recognition server (speech.cpp) is missing or damaged. Install ASTAROT again, then turn this on again."
   realtime_platform_unsupported: "Realtime captions are not available on this system."
@@ -1990,6 +1992,10 @@ recognition_fix:
   bundle_body: "The bundled speech recognition server (speech.cpp) is missing or damaged, so it cannot start. Installing ASTAROT again puts it back."
   open_install_guide: "Open the reinstall instructions"
   model_ready: "The new speech recognition model is set."
+  # #517: a model file the server could not use, downloaded again in the same place.
+  damaged_heading: "Download the model again"
+  damaged_body: "This model's file is on your PC, but the server could not read it. It may be damaged or incomplete. Its review shows the size and the license before anything is downloaded. Once it is back, {{name}} turns on."
+  model_back: "The speech recognition model is downloaded again."
   # #1242: Listening's own model does not fit beside Mic input's; one model for both.
   share_body: "Listening's own speech recognition model does not fit in the GPU memory beside Mic input's. Listening can use Mic input's model too, or you can turn Mic input off and turn Listening on again."
   use_shared: "Use {{model}} for Listening too and turn on"
@@ -2061,6 +2067,7 @@ speech_servers:
         speech_server_start_timeout: "The model took too long to load. Choose a smaller model or another inference device, then try again."
         speech_server_readiness: "The server started but did not answer its health check. Try again."
         speech_server_model_tasks: "This model does not fit this server's task (speech or recognition). Check the model files."
+        speech_server_model_unreadable: "The server could not read one of its model files. The file may be damaged or incomplete. Download the model again from its card, or choose another file."
         speech_server_protocol: "The server answered in an unexpected way. Try again."
         speech_server_low_latency_requires_gpu_irodori: "Low-latency standby needs an Irodori-TTS model on the GPU. Turn standby off or choose the GPU."
         speech_server_cleanup_unconfirmed: "Stopping the previous server could not be confirmed. Restart ASTAROT."
@@ -2278,6 +2285,8 @@ voice_ui:
         tts_output_missing: "No output is selected for TTS. Choose an output device in Settings → Text to speech (TTS). On Linux you can also choose the managed virtual microphone in Settings → Device → Voice route."
         speech_server_not_ready: "The TTS server for this language is not responding. If you use an external server, make sure it is running and its URL in Settings → Text to speech (TTS) is correct, then turn on Text to speech (TTS) again."
         speech_server_model_invalid: "The bundled TTS server for this language has no usable model. In Settings → Text to speech (TTS), enter an existing GGUF model file for Japanese TTS or Multilingual TTS, and turn on Text to speech (TTS) again."
+        # #517: speech.cpp could not read a model file (not GGUF, or cut short).
+        speech_server_model_unreadable: "The bundled TTS server could not read its model file. The file may be damaged or incomplete. Download the model again from its card in Settings → Text to speech (TTS), or choose another file, then turn on Text to speech (TTS) again."
         speech_server_start_failed: "The bundled TTS server could not start. Check its model files and inference device in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_vulkan_missing: "The GPU driver's Vulkan library (vulkan-1.dll) was not found. Install or update your GPU driver, then turn on Text to speech (TTS) again."
         speech_server_device_failed: "The selected inference device could not run the TTS model. Update your GPU driver, or choose another inference device or CPU in Settings → Text to speech (TTS), and turn on Text to speech (TTS) again."
@@ -2789,6 +2798,10 @@ model_catalog:
         in_use_both: "In use (Mic input and Listening)"
         working: "Downloading"
         ready: "Verified, not applied"
+        # #517: on your PC, but a server could not use its file.
+        unreadable: "Cannot be read"
+    # #517: a server could not use this model's file; its download puts it back in the same place.
+    unreadable: "A server could not read this model's file. It may be damaged or incomplete. Download it again: the review shows its size and license first, and the new file goes in the same place."
     # #1308 ★1: a speech recognition model is chosen for each input above its catalog.
     choose_above: "On your PC. Choose it for Mic input or Listening under their models above."
     # A recognition model's card chooses it for an input too: its "Use this model" opens a menu of
