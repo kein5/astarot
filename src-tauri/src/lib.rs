@@ -154,6 +154,19 @@ fn append_line(log_path: &Path, message: &str) -> std::io::Result<()> {
     writeln!(log_file, "[{timestamp}] {message}")
 }
 
+/// Writes a window's failed `hide()` to the start-up log. The callers go on as before: a close
+/// they stopped stays stopped, so a window that could not hide stays shown, and this line is the
+/// only trace of why.
+pub(crate) fn log_hide_failure(label: &str, hidden: tauri::Result<()>) {
+    report_hide_failure(label, hidden, startup_log);
+}
+
+fn report_hide_failure(label: &str, hidden: tauri::Result<()>, log: impl FnOnce(&str)) {
+    if let Err(error) = hidden {
+        log(&format!("Window {label} could not hide: {error}"));
+    }
+}
+
 /// The argument the Windows uninstaller starts the installed binary with, before it removes the
 /// files (`src-tauri/nsis/template.nsi`, #1384): the binary takes this install out of SteamVR's
 /// list of applications and ends, with [`astarot_core::controller::steamvr::Unregistered`] as its
@@ -289,7 +302,7 @@ pub fn run() {
             if window.label() == "quick_chat" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = window.hide();
+                    log_hide_failure(window.label(), window.hide());
                 }
             }
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
@@ -500,7 +513,7 @@ async fn get_font_list() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        log_or_echo, restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER,
+        log_or_echo, report_hide_failure, restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER,
     };
     use std::io::Write;
     use std::path::Path;
@@ -673,5 +686,14 @@ mod tests {
             }
         }
         log_or_echo(Err(std::io::Error::other("no path")), "ASTAROT startup began", &mut Broken);
+    }
+
+    #[test]
+    fn a_window_that_could_not_hide_is_written_to_the_log() {
+        let mut lines = Vec::new();
+        report_hide_failure("quick_chat", Ok(()), |line| lines.push(line.to_owned()));
+        assert!(lines.is_empty(), "{lines:?}");
+        report_hide_failure("quick_chat", Err(tauri::Error::WindowNotFound), |line| lines.push(line.to_owned()));
+        assert_eq!(lines, [format!("Window quick_chat could not hide: {}", tauri::Error::WindowNotFound)]);
     }
 }
