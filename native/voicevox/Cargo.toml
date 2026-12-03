@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "In-app VOICEVOX CORE for ASTAROT: the worker that loads the official C API, and the pipe contract it speaks (ADR-019)"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]

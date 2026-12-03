@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Speech synthesis requests, speech scheduling and PCM hand-off for ASTAROT (codename Forau)"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]

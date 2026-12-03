@@ -3,6 +3,7 @@ name = "astarot-ops"
 version = "0.0.0"
 description = "Model downloads, usage events and the backend watchdog of ASTAROT (codename Nebiros)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 # The versions the crates share come from the workspace (the root Cargo.toml). The others are

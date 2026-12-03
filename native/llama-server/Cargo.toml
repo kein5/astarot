@@ -3,6 +3,7 @@ name = "astarot-llama-server"
 version = "0.0.0"
 description = "Owns the llama.cpp server process that runs a translation LLM in ASTAROT: start, stop and liveness"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]

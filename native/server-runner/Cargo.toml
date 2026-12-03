@@ -3,6 +3,7 @@ name = "astarot-server-runner"
 version = "0.0.0"
 description = "What the server processes ASTAROT owns share: the loopback client, the start environment, the server states and the device rules"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]

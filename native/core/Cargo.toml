@@ -3,6 +3,7 @@ name = "astarot-core"
 version = "0.0.0"
 description = "The ASTAROT backend core: the UI request protocol, settings and their migration, start-up and shut-down (codename Ayperos)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]

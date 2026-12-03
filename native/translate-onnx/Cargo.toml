@@ -3,6 +3,7 @@ name = "astarot-translate-onnx"
 version = "0.0.0"
 description = "Local translation for ASTAROT: M2M100 and NLLB-200 on ONNX Runtime, with their SentencePiece tokenizers"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]
