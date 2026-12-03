@@ -21,7 +21,7 @@ use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
-use crate::protocol::input::Trimmed;
+use crate::protocol::input::{TranscriptionOff, TranscriptionOn, Trimmed};
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError, Weak};
@@ -200,7 +200,7 @@ impl Transcription {
                 core.transcription.revoke(Source::Mic);
                 let _ = core.config().write(keys::ENABLE_TRANSCRIPTION_SEND, false);
                 std::thread::spawn(move || {
-                    core.set_disable_transcription(Source::Mic, &Value::Null);
+                    core.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: false });
                 });
             }
         });
@@ -780,13 +780,13 @@ impl Core {
     }
 
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
-    pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, data: &Value) -> Reply {
+    pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let Ok(microphone) = self.microphone.recognition(source) else {
             return Reply::conflict(super::microphone::IN_USE);
         };
         if self.realtime_toggles() {
-            return self.enable_realtime_toggle(source, data, &microphone);
+            return self.enable_realtime_toggle(source, on, &microphone);
         }
         let key = flags(source).0;
         let guard = self.audio_devices().lock_source(source);
@@ -812,14 +812,13 @@ impl Core {
     }
 
     /// `setDisableTranscriptionSend` / `setDisableTranscriptionReceive`.
-    pub(crate) fn set_disable_transcription(self: &Arc<Self>, source: Source, data: &Value) -> Reply {
-        let settings_pause = data.get("reason").and_then(Value::as_str) == Some("settings_pause");
-        if !settings_pause {
+    pub(crate) fn set_disable_transcription(self: &Arc<Self>, source: Source, off: TranscriptionOff) -> Reply {
+        if !off.settings_pause {
             self.transcription.revoke(source);
         }
         let key = flags(source).0;
         if self.realtime_toggles() {
-            self.note_realtime_pause(source, data);
+            self.note_realtime_pause(source, off.settings_pause);
             if !self.config().read(key) {
                 return self.disable_realtime_toggle(source);
             }
@@ -869,7 +868,7 @@ impl Core {
         for source in [Source::Mic, Source::Speaker] {
             if core.config().read(flags(source).0) {
                 // The recorder stops as one, whatever the engine now is.
-                core.set_disable_transcription(source, &Value::Null);
+                core.set_disable_transcription(source, TranscriptionOff { settings_pause: false });
                 core.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
             }
         }
@@ -1201,11 +1200,11 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     for source in [Source::Mic, Source::Speaker] {
         let dir = direction(source);
-        b.with(&format!("/set/enable/transcription_{dir}"), super::routes::WAIT, move |core, data| {
-            core.set_enable_transcription(source, data)
+        b.command(&format!("/set/enable/transcription_{dir}"), super::routes::WAIT, move |core, on| {
+            core.set_enable_transcription(source, on)
         });
-        b.with(&format!("/set/disable/transcription_{dir}"), super::routes::WAIT, move |core, data| {
-            core.set_disable_transcription(source, data)
+        b.command(&format!("/set/disable/transcription_{dir}"), super::routes::WAIT, move |core, off| {
+            core.set_disable_transcription(source, off)
         });
         let s = source.as_str();
         b.with(&format!("/set/enable/check_{s}_threshold"), OPEN, move |core, _| core.set_enable_check(source));

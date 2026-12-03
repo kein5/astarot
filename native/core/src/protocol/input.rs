@@ -15,9 +15,15 @@
 //! their own, which `config.json` is read with too, and their inputs make their settings with it:
 //! there a missing field takes its default or keeps the saved value, as each endpoint did, and an
 //! unknown field or one of the wrong type refuses the object.
+//!
+//! Realtime recognition's settings are read the same way, with their own normalization. Its other
+//! requests and the main switches read only some fields of an object and leave the rest: the
+//! source a request names, the generation the queue stamps on a start or a switch's ON, and the
+//! reason Settings gives for a pause or a resume.
 
 use super::coerce::{python_float, python_int, python_str, truthy};
-use crate::voice_settings::{RETIRED_ENGINE, normalize_direct};
+use crate::voice_settings::{RETIRED_ENGINE, normalize_direct, normalize_realtime};
+use astarot_audio_routing::selection::Source;
 use astarot_speech_server::settings::{Settings as SpeechServerSettings, normalize_settings};
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Number, Value, json};
@@ -497,6 +503,127 @@ impl FromRequest for Option<DirectVoiceSettings> {
     }
 }
 
+/// Realtime recognition's settings as the Settings page sends them
+/// (`/set/data/realtime_asr_settings`): what [`normalize_realtime`] makes of them, which
+/// `config.json` is read with too. A missing field takes its default, not the saved value, and
+/// `start_server`, which the versions before #1396 saved, is read for its shape and left out. An
+/// unknown or misplaced field, or one of the wrong type or out of its range, refuses the object
+/// (`None`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RealtimeSettings(pub Value);
+
+impl FromRequest for Option<RealtimeSettings> {
+    fn from_request(data: &Value) -> Self {
+        normalize_realtime(data).ok().map(RealtimeSettings)
+    }
+}
+
+/// The source a request of realtime recognition names (`/get/data/realtime_asr_endpoints`,
+/// `/run/stop_realtime_asr`): an object whose `source` is `"mic"` or `"speaker"`. Its other fields
+/// are not read. Anything else is `None`, which the endpoint refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RealtimeSource(pub Source);
+
+impl FromRequest for Option<RealtimeSource> {
+    fn from_request(data: &Value) -> Self {
+        match data.as_object()?.get("source")?.as_str()? {
+            "mic" => Some(RealtimeSource(Source::Mic)),
+            "speaker" => Some(RealtimeSource(Source::Speaker)),
+            _ => None,
+        }
+    }
+}
+
+/// The source whose server's models a request asks for (`/get/data/realtime_asr_models`): the one
+/// it names, as [`RealtimeSource`], or Mic input's when it names none (no object, no `source`, or
+/// a null one). A `source` that names neither is `None`, which the endpoint refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelsSource(pub Source);
+
+impl FromRequest for Option<ModelsSource> {
+    fn from_request(data: &Value) -> Self {
+        match data.get("source") {
+            None | Some(Value::Null) => Some(ModelsSource(Source::Mic)),
+            Some(_) => Option::<RealtimeSource>::from_request(data).map(|RealtimeSource(source)| ModelsSource(source)),
+        }
+    }
+}
+
+/// The realtime generation the queue stamped on a start or a main switch's ON as it arrived
+/// (`_realtime_generation`, `Core::stamp_realtime`), over any the request held: a stop that comes
+/// later makes the start stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RealtimeGeneration {
+    /// None was stamped: the request did not come through the queue.
+    Unstamped,
+    /// A whole number of zero or more.
+    At(u64),
+    /// Anything else.
+    Unreadable,
+}
+
+impl RealtimeGeneration {
+    fn of(data: &Value) -> Self {
+        match data.get("_realtime_generation") {
+            None => Self::Unstamped,
+            Some(generation) => generation.as_u64().map_or(Self::Unreadable, Self::At),
+        }
+    }
+}
+
+/// A start of realtime recognition from the Settings page (`/run/start_realtime_asr`): the source
+/// it names, as [`RealtimeSource`], and its generation. Without a source it is `None`, which the
+/// endpoint refuses at once; it refuses a generation that is not [`RealtimeGeneration::At`] only
+/// once Talk AI has not taken the microphone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RealtimeStart {
+    pub source: Source,
+    pub generation: RealtimeGeneration,
+}
+
+impl FromRequest for Option<RealtimeStart> {
+    fn from_request(data: &Value) -> Self {
+        let RealtimeSource(source) = Option::<RealtimeSource>::from_request(data)?;
+        Some(RealtimeStart { source, generation: RealtimeGeneration::of(data) })
+    }
+}
+
+/// The reason a main switch's request gives: Settings turns the switches off while it is open
+/// and on again as it closes. Only these two strings in an object's `reason` count.
+fn reason_is(data: &Value, reason: &str) -> bool {
+    data.get("reason").and_then(Value::as_str) == Some(reason)
+}
+
+/// A main switch's ON (`/set/enable/transcription_send` and `_receive`): whether Settings resumes
+/// it as it closes (`{"reason": "settings_resume"}`), and its generation, which the switch reads
+/// while realtime recognition runs it. Any other request is a plain ON; its other fields are not
+/// read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TranscriptionOn {
+    pub settings_resume: bool,
+    pub generation: RealtimeGeneration,
+}
+
+impl FromRequest for TranscriptionOn {
+    fn from_request(data: &Value) -> Self {
+        TranscriptionOn { settings_resume: reason_is(data, "settings_resume"), generation: RealtimeGeneration::of(data) }
+    }
+}
+
+/// A main switch's OFF (`/set/disable/transcription_send` and `_receive`): whether Settings pauses
+/// it while it is open (`{"reason": "settings_pause"}`), which keeps what was already heard. Any
+/// other request is a plain OFF; its other fields are not read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptionOff {
+    pub settings_pause: bool,
+}
+
+impl FromRequest for TranscriptionOff {
+    fn from_request(data: &Value) -> Self {
+        TranscriptionOff { settings_pause: reason_is(data, "settings_pause") }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -819,6 +946,86 @@ mod tests {
             json!({ "rvc_model": "a\nb" }),
         ] {
             assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_realtime_settings_are_over_the_defaults_and_leave_out_start_server() {
+        let decode = |data: Value| Option::<RealtimeSettings>::from_request(&data).map(|RealtimeSettings(settings)| settings.to_string());
+        let defaults = normalize_realtime(&json!({})).unwrap().to_string();
+        for empty in [json!({}), json!({ "version": 1 }), json!({ "start_server": true }), json!({ "vad_threshold": null, "vocabulary": null })] {
+            assert_eq!(decode(empty.clone()).as_ref(), Some(&defaults), "{empty}");
+        }
+        // A missing field takes its default, whatever was saved; the order is the settings'.
+        assert_eq!(
+            decode(json!({ "speaker": { "language": "en" }, "silence_duration_ms": 600, "model": "haas-ja", "server": "bundled" })).unwrap(),
+            r#"{"version":1,"server":"bundled","base_url":"http://127.0.0.1:8080","model":"haas-ja","vocabulary":{"builtin":true,"terms":[]},"silence_duration_ms":600,"mic":{"language":"ja","endpoint":null,"follow_default":true},"speaker":{"language":"en","endpoint":null,"follow_default":true}}"#
+        );
+        let source = |name: &str, row: Value| json!({ name: row });
+        for refused in [
+            json!(null),
+            json!("external"),
+            json!([]),
+            json!({ "running": true }),
+            json!({ "version": 2 }),
+            json!({ "version": "1" }),
+            json!({ "server": "cloud" }),
+            json!({ "start_server": "yes" }),
+            json!({ "base_url": "http://192.168.0.2:8080" }),
+            json!({ "model": 5 }),
+            json!({ "silence_duration_ms": 2001 }),
+            json!({ "vad_threshold": 0.01 }),
+            json!({ "vocabulary": { "terms": "猫=ねこ" } }),
+            source("listening", json!({})),
+            source("mic", json!([])),
+            source("mic", json!({ "device": "USB Mic" })),
+            source("speaker", json!({ "follow_default": 1 })),
+            source("speaker", json!({ "language": "EN" })),
+        ] {
+            assert_eq!(decode(refused.clone()), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_realtime_request_names_its_source_and_the_models_take_mic_inputs_without_one() {
+        let named = |data: Value| Option::<RealtimeSource>::from_request(&data).map(|RealtimeSource(source)| source);
+        let models = |data: Value| Option::<ModelsSource>::from_request(&data).map(|ModelsSource(source)| source);
+        assert_eq!(named(json!({ "source": "mic" })), Some(Source::Mic));
+        assert_eq!(named(json!({ "source": "speaker", "other": 1 })), Some(Source::Speaker));
+        assert_eq!(models(json!({ "source": "speaker" })), Some(Source::Speaker));
+        for none in [json!(null), json!("speaker"), json!([]), json!({}), json!({ "source": null }), json!({ "other": "speaker" })] {
+            assert_eq!(named(none.clone()), None, "{none}");
+            assert_eq!(models(none.clone()), Some(Source::Mic), "{none}");
+        }
+        for misnamed in [json!({ "source": "Mic" }), json!({ "source": "both" }), json!({ "source": "" }), json!({ "source": 1 }), json!({ "source": ["mic"] })] {
+            assert_eq!(named(misnamed.clone()), None, "{misnamed}");
+            assert_eq!(models(misnamed.clone()), None, "{misnamed}");
+        }
+    }
+
+    #[test]
+    fn a_start_and_a_switch_read_the_stamped_generation_and_settings_reason() {
+        let start = |data: Value| Option::<RealtimeStart>::from_request(&data);
+        assert_eq!(start(json!({ "source": "mic", "_realtime_generation": 3 })), Some(RealtimeStart { source: Source::Mic, generation: RealtimeGeneration::At(3) }));
+        assert_eq!(start(json!({ "source": "speaker" })), Some(RealtimeStart { source: Source::Speaker, generation: RealtimeGeneration::Unstamped }));
+        for unreadable in [json!(null), json!(-1), json!(3.0), json!("3"), json!(true)] {
+            let data = json!({ "source": "mic", "_realtime_generation": unreadable });
+            assert_eq!(start(data.clone()).map(|start| start.generation), Some(RealtimeGeneration::Unreadable), "{data}");
+        }
+        assert_eq!(start(json!({ "source": "both", "_realtime_generation": 3 })), None, "no source, whatever the generation");
+        assert_eq!(start(json!(null)), None);
+
+        let on = |data: Value| TranscriptionOn::from_request(&data);
+        let off = |data: Value| TranscriptionOff::from_request(&data);
+        assert_eq!(on(json!({ "reason": "settings_resume", "_realtime_generation": 0 })), TranscriptionOn { settings_resume: true, generation: RealtimeGeneration::At(0) });
+        assert!(on(json!({ "reason": "settings_resume", "other": 1 })).settings_resume);
+        assert_eq!(off(json!({ "reason": "settings_pause", "other": 1 })), TranscriptionOff { settings_pause: true });
+        assert_eq!(on(json!({ "_realtime_generation": "x" })).generation, RealtimeGeneration::Unreadable);
+        for plain in [json!(null), json!("settings_resume"), json!([]), json!({}), json!({ "reason": "Settings_resume" }), json!({ "reason": 1 })] {
+            assert_eq!(on(plain.clone()), TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped }, "{plain}");
+        }
+        for plain in [json!(null), json!("settings_pause"), json!({ "reason": "settings_resume" }), json!({ "reason": "settings_pause " })] {
+            assert_eq!(off(plain.clone()), TranscriptionOff::default(), "{plain}");
         }
     }
 }
