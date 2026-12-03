@@ -3677,6 +3677,10 @@ talk_ai:
         desc: "「日本語で短く答えて」のように、AIにどう答えてほしいかを書きます。始めるたびにサービスへ送ります。空のときは送りません。"
         given: "指示文あり"
         none: "指示文なし"
+        errors:
+            too_long: "指示文は1,000文字までです。いまは{{count}}文字なので、短くしてください。"
+            # Also the core's refusal of the instructions (talk_ai.rs valid_instructions).
+            talk_settings_invalid: "指示文は1,000文字までです。タブなどの制御文字は使えません。"
     local_url:
         label: "サーバーのアドレス"
         desc: "vLLM-Omniの受け口（/v1/realtime）のアドレスです。「ws://」か「wss://」で始め、お使いのPCかLANの中のアドレスにします。「wss://」のときはIPアドレスで書きます。"

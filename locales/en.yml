@@ -3685,6 +3685,10 @@ talk_ai:
         desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Leave it empty for none."
         given: "Instructions given"
         none: "No instructions"
+        errors:
+            too_long: "Instructions are up to 1,000 characters, and these are {{count}}. Shorten them."
+            # Also the core's refusal of the instructions (talk_ai.rs valid_instructions).
+            talk_settings_invalid: "Instructions are up to 1,000 characters. Tabs and other control characters cannot be used."
     local_url:
         label: "Server address"
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
