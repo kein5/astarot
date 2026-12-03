@@ -1,20 +1,30 @@
 import { createDomainStore } from "../state/createDomainStore.ts";
+import { refusalOf } from "../errors/featureRefusal.ts";
+import { acceptedJob } from "./recognitionFix";
 import type { AsrFileField, RecognitionFix } from "./recognitionFix";
+import type { Sent } from "../voice/useModelDownloads";
 
-// A model download started from the fix (#1225): the switch it fixes, the catalog id, the job id
-// the state showed before it was started (an earlier job is not this one), and the recognition
-// model path saved when it started, which the apply expects and whose change says it was applied.
-// again: a model downloaded again in the same place (#517), whose path does not change: it is done
-// once its apply has gone through. source: "speaker" when it is Listening's own model, for the apply.
-// field: the asr row's field the file fills, which has to hold it still for the switch to turn on.
+// A model download started from the fix (#1225): the switch it fixes, the catalog id, and the
+// recognition model path saved when it started, which the apply expects.
+// job: the job the core accepted for the start, which the wait follows and no other (#517, decision 5
+// of PR #1781, decided (a)); null until the start's answer names it. observed: that answer's
+// observation, which says which states are as new as it (followedJob in recognitionFix.ts).
+// again: a model downloaded again in the same place (#517). source: "speaker" when it is Listening's
+// own model, for the apply. field: the asr row's field the file fills, which has to hold it still
+// for the switch to turn on.
+// applying: the ready job whose apply was sent, so that it is sent once; refused: the code of that
+// apply's refusal, which the dialog says.
 export interface RecognitionFixWait {
     fix: RecognitionFix;
     model: string;
-    before: string | null;
+    job: string | null;
+    observed?: string;
     expected: string;
     again?: boolean;
     source?: "speaker";
     field?: AsrFileField;
+    applying?: string;
+    refused?: string;
 }
 
 // Main-window only. A refused Mic transcription or Listening switch opens the fix; a newer refusal
@@ -25,9 +35,40 @@ interface RecognitionFixState {
 }
 const fixes = createDomainStore<RecognitionFixState>("recognitionFix", { request: null, waiting: null });
 
+// What an answer says to the wait that asked: only that wait, while it is still the one waiting.
+const answers = (wait: RecognitionFixWait, then: (reply: Sent) => RecognitionFixWait | null) => (reply: Sent) => {
+    if (fixes.get("waiting") === wait) fixes.set("waiting", then(reply));
+};
+
+// A download or a check started from the fix: the wait begins at once, and follows the job the core
+// accepted once the start's answer names it. A start that made no job ends the wait, and so does
+// one whose answer never came: its job cannot be told from another's, and the card still offers
+// to apply what it made.
+const follow = (wait: RecognitionFixWait, started: Promise<Sent>) => {
+    fixes.set("waiting", wait);
+    void started.then(answers(wait, reply => {
+        const job = acceptedJob(reply, wait.model);
+        return typeof job === "object" ? { ...wait, job: job.job_id, observed: job.observation_id } : null;
+    }));
+};
+
+// The apply of the wait's ready job, sent once. One the sender did not send, as it sends no request
+// while another of the downloads waits for its answer, is sent again once none waits. One the core
+// refused, or that did not reach it, gives the wait its code. Without an answer, the job's phase
+// says whether it went through.
+const apply = (wait: RecognitionFixWait, job: string, send: () => Promise<Sent>) => {
+    const sent = { ...wait, applying: job };
+    fixes.set("waiting", sent);
+    void send().then(answers(sent, reply => {
+        if (!reply) return { ...sent, applying: undefined };
+        if (reply.ok || reply.reason === "unconfirmed" || reply.reason === "relayed") return sent;
+        return { ...sent, refused: refusalOf(reply)?.code || (reply.reason === "refused" ? "download_failed" : "backend_unavailable") };
+    }));
+};
+
 export const useRecognitionFix = () => {
     const request = fixes.useValue("request"), waiting = fixes.useValue("waiting");
     const { request: setRequest, waiting: setWaiting } = fixes.setters;
     const open = (fix: RecognitionFix) => setRequest(fix);
-    return { request, open, setRequest, waiting, setWaiting };
+    return { request, open, setRequest, waiting, setWaiting, follow, apply };
 };

@@ -6,8 +6,15 @@ import type { TreeNode } from "../../../logics/test/hookHarness.ts";
 import * as fixes from "../../../logics/transcription/recognitionFix.ts";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix.ts";
 import { localeAt, readLocale } from "../../../logics/test/locales.ts";
+import type { IpcReply } from "../../../logics/common/inFlightRequests.ts";
 
 type Realtime = { server: string; mic: { language: string }; speaker: { language: string } };
+// The core's answer to a start or a check (#517, decision 5 of PR #1781): the downloads' state with
+// the job it accepted for the model, which the fix then follows, and no other.
+const accepted = (model: string, job_id: string, observation_id = "10"): Promise<IpcReply> => Promise.resolve({ ok: true,
+    endpoint: "/run/start_model_download", status: 200, result: { observation_id, jobs: { [model]: { job_id, phase: "queued", received_bytes: 0, total_bytes: 1 } } } });
+// The answers the requests waited for have come: what was queued after them runs.
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 const QWEN = { id: "qwen3-asr-06b-q8", target: "asr", name: "Qwen3-ASR 0.6B · Q8_0", total_bytes: 841502336,
     speech: { name: "qwen3-asr-0.6b", label: "Qwen3-ASR 0.6B", type: "q8_0", default: true, detects: true, languages: ["ja", "en"] },
     profile: { recommended_for: ["en"] } };
@@ -21,6 +28,10 @@ async function fixture(context: TestContext) {
         listening: "",
         catalog: { models: [QWEN] } as unknown,
         jobs: {} as Record<string, { job_id?: string; phase?: string } | undefined>,
+        // The downloads' state's observation, which counts up as the core answers.
+        observation: "1",
+        // The answers the applies get, in turn; then the core takes each (null: the sender did not send it).
+        applyReplies: [] as (IpcReply | null)[],
         error: null as string | null,
         // In the app's window, the browser opens the user guide; in a browser, there is no app to open it.
         tauri: true,
@@ -36,7 +47,8 @@ async function fixture(context: TestContext) {
     };
     // What the words were asked for with.
     const words: [string, unknown][] = [];
-    const hook = await loadModule<typeof import("../../../logics/transcription/useRecognitionFix.ts")>(new URL("../../../logics/transcription/useRecognitionFix.ts", import.meta.url), runtime);
+    const hook = await loadModule<typeof import("../../../logics/transcription/useRecognitionFix.ts")>(new URL("../../../logics/transcription/useRecognitionFix.ts", import.meta.url), runtime,
+        { "./recognitionFix": fixes });
     const { RecognitionFixController } = await loadModule<typeof import("./RecognitionFixController.tsx")>(new URL("./RecognitionFixController.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: unknown) => { words.push([key, values]); return key; }, i18n: { language: "ja" } }) },
         "@logics_main": { useMainFunction: () => ({ switches: {
@@ -58,8 +70,13 @@ async function fixture(context: TestContext) {
         "../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({
             settings: state.speechRead ? { profiles: { asr: { model: state.saved, listening_model: state.listening } } } : null,
             send: (endpoint: string, value: unknown) => events.push([endpoint, value]) }) },
-        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog, state: { jobs: state.jobs, downloaded: state.downloaded, unreadable: state.unreadable }, error: state.error, pending: state.pending,
-            send: (endpoint: string, value?: unknown) => events.push(value === undefined ? [endpoint] : [endpoint, value]) }) },
+        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog,
+            state: { observation_id: state.observation, jobs: state.jobs, downloaded: state.downloaded, unreadable: state.unreadable }, error: state.error, pending: state.pending,
+            send: (endpoint: string, value?: unknown) => {
+                events.push(value === undefined ? [endpoint] : [endpoint, value]);
+                const taken: IpcReply = { ok: true, endpoint, status: 200, result: null };
+                return Promise.resolve(endpoint === "/run/apply_model_download" && state.applyReplies.length ? state.applyReplies.shift() ?? null : taken);
+            } }) },
         "../../../logics/voice/modelCatalog": { familyLabel: (entry: { speech?: { label?: string } }) => entry.speech?.label },
         "../../../logics/setup/useFirstRunSetup": { useFirstRunSetup: () => ({ openSetup: () => events.push(["setup"]) }) },
         "../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: () => events.push(["close"]) }) },
@@ -178,15 +195,18 @@ test("on the bundled server, a model that tells the language is offered through 
     assert.equal(find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads"), null);
 });
 
-test("the downloaded model is applied once, and the switch turns on when its path is saved", async context => {
+test("the downloaded model is applied once, and the switch turns on once that apply has gone through", async context => {
     const s = await fixture(context);
     const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "old", phase: "applied" } };
-    offer?.props.onStart("qwen3-asr-06b-q8");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
     s.events.length = 0;
     // An earlier job is not this download.
     s.render();
+    await settled();
+    s.render();
     assert.deepEqual(s.events, []);
+    s.state.observation = "11";
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "downloading" } };
     s.render();
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready" } };
@@ -194,7 +214,12 @@ test("the downloaded model is applied once, and the switch turns on when its pat
     s.render();
     // Applied for Listening alone: Mic input keeps its model (#1242).
     assert.deepEqual(s.events, [["/run/apply_model_download", { id: "qwen3-asr-06b-q8", job_id: "new", expected: { model: "" }, source: "speaker" }]]);
+    // A path saved does not say whose apply saved it: this one has gone through once its job says so.
     s.state.listening = "/models/qwen3-asr.gguf";
+    s.render();
+    s.render();
+    assert.equal(s.events.length, 1);
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
     assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
@@ -204,10 +229,12 @@ test("the downloaded model is applied once, and the switch turns on when its pat
 test("an apply refused while the ASR server runs says how to go on and turns nothing on", async context => {
     const s = await fixture(context);
     const offer = find(s.open(SEND, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
-    offer?.props.onStart("qwen3-asr-06b-q8");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    await settled();
+    s.state.applyReplies = [{ ok: false, reason: "refused", endpoint: "/run/apply_model_download", status: 409, result: { error_code: "model_target_busy" } }];
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready" } };
     s.render();
-    s.state.error = "model_target_busy";
+    await settled();
     s.render();
     s.render();
     assert.deepEqual(s.events.filter(event => ["error", "send", "receive"].includes(String(event[0]))), [["error", "recognition_fix.server_running"]]);
@@ -241,7 +268,8 @@ test("for Mic input, the model that tells the language becomes Mic input's", asy
     const s = await fixture(context);
     const offer = find(s.open(SEND, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
     assert.deepEqual(offer?.props.expected, { asr: { model: "/models/reazonspeech.gguf" } });
-    offer?.props.onStart("qwen3-asr-06b-q8");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    await settled();
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready" } };
     s.events.length = 0;
     s.render();
@@ -354,7 +382,8 @@ test("a download that failed or was cancelled stops the wait without a word or a
     for (const phase of ["failed", "cancelled"]) {
         const s = await fixture(context);
         const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
-        offer?.props.onStart("qwen3-asr-06b-q8");
+        offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+        await settled();
         assert.ok(s.runtime.render(s.hook.useRecognitionFix).waiting, phase);
         s.events.length = 0;
         s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase } };
@@ -368,10 +397,12 @@ test("a download that failed or was cancelled stops the wait without a word or a
 test("an apply refused for another reason says that reason", async context => {
     const s = await fixture(context);
     const offer = find(s.open(SEND, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
-    offer?.props.onStart("qwen3-asr-06b-q8");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    await settled();
+    s.state.applyReplies = [{ ok: false, reason: "refused", endpoint: "/run/apply_model_download", status: 409, result: { error_code: "catalog_changed" } }];
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready" } };
     s.render();
-    s.state.error = "catalog_changed";
+    await settled();
     s.render();
     s.render();
     // The refusal's own words, or the download's general failure where it has none.
@@ -385,7 +416,9 @@ test("an apply refused for another reason says that reason", async context => {
 test("a download started from the fix is followed after the controller is drawn again", async context => {
     const s = await fixture(context);
     const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
-    offer?.props.onStart("qwen3-asr-06b-q8");
+    offer?.props.onStart("qwen3-asr-06b-q8", accepted("qwen3-asr-06b-q8", "new"));
+    s.runtime.remount();
+    await settled();
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "downloading" } };
     s.render();
     s.runtime.remount();
@@ -394,7 +427,11 @@ test("a download started from the fix is followed after the controller is drawn 
     assert.deepEqual(s.events, [], "still downloading: nothing to do yet");
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "ready" } };
     s.render();
+    // Its apply is sent once, however often the controller is drawn again meanwhile.
+    s.runtime.remount();
+    s.render();
     s.state.listening = "/models/qwen3-asr.gguf";
+    s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
     assert.deepEqual(s.events, [["/run/apply_model_download", { id: "qwen3-asr-06b-q8", job_id: "new", expected: { model: "" }, source: "speaker" }],
@@ -460,7 +497,8 @@ test("a damaged model the catalog downloaded is downloaded again, applied in pla
     // Its review is the main action: the setting is not.
     assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", undefined]]);
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "old", phase: "applied" } };
-    card?.props.onStart("reazonspeech-v2-q8");
+    card?.props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
     s.events.length = 0;
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
     s.render();
@@ -483,88 +521,191 @@ test("a damaged model of one's own is not offered a download: its setting is the
     assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", "primary"]]);
 });
 
-// A start the core refused leaves no job: the wait ends, and a later download of the same model
-// (from the catalog, say) is not taken for the repair and turns nothing on.
-test("a refused start of the download again ends the wait, and a later job turns nothing on", async context => {
-    const s = await fixture(context);
-    const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
-        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
+// The repair's own download (#517, decision 5 of PR #1781, decided (a)): the model the catalog
+// downloaded, whose file the server could not use, and the dialog's card for it.
+const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
+    destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
+const damagedCard = (s: Awaited<ReturnType<typeof fixture>>) => {
     s.state.catalog = { models: [QWEN, REAZON] };
     s.state.unreadable = ["reazonspeech-v2-q8"];
     const card = find(find(s.open(SEND, { reason: "speech_server_model_unreadable" }), node => !!node.props?.["data-recognition-fix-damaged"]),
         node => node.type === "model-downloads");
-    card?.props.onStart("reazonspeech-v2-q8");
-    s.state.error = "download_busy";
-    s.render();
-    s.render();
-    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
-    s.events.length = 0;
-    s.state.error = null;
-    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "ready" } };
-    s.render();
-    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "applied" } };
-    s.render();
-    assert.equal(s.events.some(event => ["/run/apply_model_download", "send", "success"].includes(String(event[0]))), false, `${JSON.stringify(s.events)}`);
+    assert.ok(card);
+    return card;
+};
+const APPLY = "/run/apply_model_download";
+const applyOf = (job_id: string) => [APPLY, { id: "reazonspeech-v2-q8", job_id, expected: { model: "/models/reazonspeech.gguf" } }];
+const waitingOf = (s: Awaited<ReturnType<typeof fixture>>) => s.runtime.render(s.hook.useRecognitionFix).waiting;
+
+// A start that made no job ends the wait: the sender did not send it, it did not leave, the core
+// refused it, or the session ended. So does one whose answer never came: its job cannot be told
+// from another's. A later download of the same model (from the catalog, say) is not taken for the
+// repair, and turns nothing on.
+test("a start that made no job, or whose answer never came, ends the wait, and a later job turns nothing on", async context => {
+    const replies: [string, IpcReply | null][] = [["not sent while another request waited", null], ["not sent", { ok: false, reason: "not_sent" }],
+        ["refused", { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } }],
+        ["the session ended", { ok: false, reason: "stopped" }], ["no answer came", { ok: false, reason: "unconfirmed" }]];
+    for (const [label, reply] of replies) {
+        const s = await fixture(context);
+        damagedCard(s).props.onStart("reazonspeech-v2-q8", Promise.resolve(reply));
+        await settled();
+        s.render();
+        assert.equal(waitingOf(s), null, label);
+        s.events.length = 0;
+        s.state.observation = "20";
+        s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "ready" } };
+        s.render();
+        s.state.jobs = { "reazonspeech-v2-q8": { job_id: "later", phase: "applied" } };
+        s.render();
+        s.render();
+        assert.equal(s.events.some(event => [APPLY, "send", "success"].includes(String(event[0]))), false, `${label}: ${JSON.stringify(s.events)}`);
+    }
 });
 
-// A start without an answer in time is not a refusal: its job is still awaited. The apply waits for
-// the start's answer, since the sender drops a request while another waits. A model downloaded again
-// turns the switch on only while the switch's server still loads that file.
-test("the download again waits out a slow answer and the start's own, and turns on only the model still used", async context => {
+// The core takes one download at a time: a download of the same model started elsewhere just before
+// this start runs, and may be done, before the core answers this one. It is not this download: it
+// is neither applied nor turns the switch on, before the answer or after it.
+test("a download of the same model started elsewhere before the start's answer is not taken for the repair", async context => {
     const s = await fixture(context);
-    const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
-        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
-    s.state.catalog = { models: [QWEN, REAZON] };
-    s.state.unreadable = ["reazonspeech-v2-q8"];
-    const card = () => find(find(s.open(SEND, { reason: "speech_server_model_unreadable" }), node => !!node.props?.["data-recognition-fix-damaged"]),
-        node => node.type === "model-downloads");
-    card()?.props.onStart("reazonspeech-v2-q8");
-    s.state.error = "request_unconfirmed";
-    s.state.pending = [{ endpoint: "/run/start_model_download" }];
+    let answer!: (reply: IpcReply) => void;
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", new Promise<IpcReply>(done => { answer = done; }));
+    s.events.length = 0;
+    s.state.observation = "5";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "elsewhere", phase: "ready" } };
     s.render();
-    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null, "no answer in time is not a refusal");
+    s.state.observation = "6";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "elsewhere", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [], "the start's answer is still awaited");
+    assert.notEqual(waitingOf(s), null);
+    answer(await accepted("reazonspeech-v2-q8", "new", "10"));
+    await settled();
+    // A state older than the answer still shows the other job.
+    s.state.observation = "9";
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, []);
+    assert.equal(waitingOf(s)?.job, "new");
+    s.state.observation = "11";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [applyOf("new")]);
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(waitingOf(s), null);
+});
+
+// A completion that is not the repair's download does not end the wait as done: once a later
+// download or check of the model took the place of the repair's (the core starts one only after the
+// repair's is done), the wait ends without a word, and nothing turns on.
+test("once a later job of the model takes the place of the repair's, the wait ends and nothing turns on", async context => {
+    const s = await fixture(context);
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new", "10"));
+    await settled();
+    s.events.length = 0;
+    // Ready while another request waits for its answer: its apply waits too.
+    s.state.pending = [{ endpoint: "/run/check_model_download" }];
+    s.state.observation = "11";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.state.observation = "12";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "checked", phase: "verifying" } };
+    s.render();
+    s.render();
+    assert.equal(waitingOf(s), null);
+    s.state.pending = null;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "checked", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, []);
+});
+
+// The sender keeps one request of the downloads at a time and does not send another meanwhile: an
+// apply it did not send is sent once none waits. Another request's refusal is that request's: the
+// repair's wait goes on.
+test("an apply the sender did not send while another request waited is sent once none waits, and another's refusal leaves the wait", async context => {
+    const s = await fixture(context);
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    s.events.length = 0;
+    s.state.applyReplies = [null];
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    assert.deepEqual(s.events, [applyOf("new")]);
+    // Another request had gone first: this apply was not sent.
+    s.state.pending = [{ endpoint: "/run/start_model_download" }];
+    await settled();
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [applyOf("new")], "not while that request waits");
+    s.state.error = "download_busy";
+    s.state.pending = null;
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [applyOf("new"), applyOf("new")]);
+    await settled();
+    s.render();
+    assert.equal(waitingOf(s)?.job, "new", "another request's refusal is not this apply's");
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.slice(2), [["success", "recognition_fix.model_back"], ["send", true]]);
+});
+
+// The start's answer may come late (the downloads' requests wait for theirs as long as any takes):
+// the ready job is applied once that answer names it. A model downloaded again turns the switch on
+// only while the switch's server still loads that file.
+test("the download again waits for the start's answer, however late, and turns on only the model still used", async context => {
+    const s = await fixture(context);
+    let answer!: (reply: IpcReply) => void;
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", new Promise<IpcReply>(done => { answer = done; }));
+    // The page says the answer is late; the request still waits for it.
+    s.state.error = "request_unconfirmed";
+    s.render();
+    assert.notEqual(waitingOf(s), null, "a late answer is not a refusal");
     s.events.length = 0;
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
     s.render();
     assert.deepEqual(s.events, [], "the start's answer is still awaited");
-    s.state.pending = null;
+    answer(await accepted("reazonspeech-v2-q8", "new"));
     s.state.error = null;
+    await settled();
     s.render();
     s.render();
-    assert.deepEqual(s.events, [["/run/apply_model_download", { id: "reazonspeech-v2-q8", job_id: "new", expected: { model: "/models/reazonspeech.gguf" } }]]);
+    assert.deepEqual(s.events, [applyOf("new")]);
     // Mic input was given another model while the download ran: back, but nothing turns on.
     s.state.saved = "/models/other.gguf";
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
     assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"]]);
-    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+    assert.equal(waitingOf(s), null);
 });
 
-// An apply without an answer in time keeps the wait: the poll then shows whether it went through.
-// The switch turns on only while the captions still use the bundled server.
-test("the download again waits out a slow apply, and turns nothing on once the captions use another server", async context => {
+// An apply without an answer keeps the wait: the poll then shows whether it went through. The
+// switch turns on only while the captions still use the bundled server.
+test("the download again waits out an apply without an answer, and turns nothing on once the captions use another server", async context => {
     const s = await fixture(context);
-    const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
-        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] };
-    s.state.catalog = { models: [QWEN, REAZON] };
-    s.state.unreadable = ["reazonspeech-v2-q8"];
-    find(find(s.open(SEND, { reason: "speech_server_model_unreadable" }), node => !!node.props?.["data-recognition-fix-damaged"]),
-        node => node.type === "model-downloads")?.props.onStart("reazonspeech-v2-q8");
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    s.state.applyReplies = [{ ok: false, reason: "unconfirmed" }];
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
     s.render();
     s.events.length = 0;
-    s.state.error = "request_unconfirmed";
+    await settled();
     s.render();
     s.render();
-    assert.notEqual(s.runtime.render(s.hook.useRecognitionFix).waiting, null, "no answer in time is not a refusal");
-    assert.equal(s.events.some(event => event[0] === "error"), false);
+    assert.notEqual(waitingOf(s), null, "no answer is not a refusal");
+    assert.deepEqual(s.events, [], "nor is it sent again");
     // The captions were moved to another server meanwhile: back, but nothing turns on.
     s.state.realtime = { server: "external", mic: { language: "ja" }, speaker: { language: "auto" } };
-    s.state.error = null;
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
     assert.deepEqual(s.events, [["success", "recognition_fix.model_back"]]);
-    assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
+    assert.equal(waitingOf(s), null);
 });

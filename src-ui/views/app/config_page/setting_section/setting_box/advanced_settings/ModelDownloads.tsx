@@ -27,7 +27,7 @@ import { AuditionButton, AuditionNote } from "./VoiceAudition";
 import { InputChoice } from "./InputChoice";
 import { userModelStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { CatalogFamily, DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
-import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
+import type { ModelCatalogRow, ModelDownloadJob, Sent } from "../../../../../../logics/voice/useModelDownloads";
 import type { HardwareWarning, TranslationDevice } from "../../../../../../logics/voice/modelHardwareWarning";
 import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
@@ -135,6 +135,8 @@ const WarningNote = ({ warning }: { warning: HardwareWarning }) => {
 // the user chooses to use, for a caller that goes on once that model is there (the switch that
 // asked for the translation model, #1015). Such a caller applies what is ready itself (the
 // recognition fix); without one, a model chosen to use is applied here once its files are checked.
+// It is handed the answer of that start or check as well, which names the job the core accepted:
+// the recognition fix follows that job and no other (#517).
 // reviewAtOnce: with `only`, the review of that one model opens at once when its card would offer
 // it, so the one press that asked reaches the consent (#1266 T-3); onReviewDone hears how it ended,
 // started or not, for a caller that closes with it.
@@ -158,7 +160,7 @@ export interface ModelDownloadsProps {
     // What an RVC card's audition uses (#415): the RVC form's pitch and index rate, and the input
     // chosen on the page, which the user's voice is recorded from.
     audition?: RvcAudition | null;
-    onStart?: (id: string) => void;
+    onStart?: (id: string, started: Promise<Sent>) => void;
     reviewAtOnce?: boolean;
     onReviewDone?: (started: boolean) => void;
     chooseIn?: readonly string[];
@@ -277,8 +279,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const use = (entry: ModelCatalogRow, version: string) => {
         const savedPaths = expected?.[entry.target];
         if (!onStart && savedPaths) follow({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, target: entry.target, apply: savedPaths });
-        void send("/run/check_model_download", { id: entry.id, catalog_version: version });
-        onStart?.(entry.id);
+        const started = send("/run/check_model_download", { id: entry.id, catalog_version: version });
+        onStart?.(entry.id, started);
     };
     // A model chosen for an input is applied for it once its check is ready, with the saved file
     // of that input; a check that failed or was stopped applies nothing and says why on its card.
@@ -541,7 +543,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             consent, setConsent, acknowledged, acknowledge, restrictionId, language: i18n?.language, linkError, openLink, busy,
             onStart: () => {
                 const before = state.jobs[selected.id]?.job_id ?? null, savedPaths = expected?.[selected.target];
-                void send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);
+                const started = send("/run/start_model_download", startRequest(selected, acknowledged));
+                onStart?.(selected.id, started);
                 if (askedReview.current) askedReview.current = "started";
                 // Applied once ready, and the VAD follows with the same consent (#1266).
                 const apply = appliesOnceReady(selected) ? savedPaths : undefined;

@@ -1,4 +1,5 @@
 import { requestCommand } from "../common/ipcClient.ts";
+import type { IpcReply } from "../common/ipcClient.ts";
 import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
 import { sameSnapshot } from "../common/polledState.ts";
 import type { ObservedSnapshot } from "../common/polledState.ts";
@@ -176,15 +177,21 @@ const READ_AFTER_FAILURE: Readonly<Record<string, string>> = {
     "/run/apply_model_download": STATE, "/run/refresh_model_download_hardware": HARDWARE,
     "/run/register_user_model": USER_MODELS, "/run/remove_user_model": USER_MODELS, "/run/apply_user_model": USER_MODELS,
 };
+// What became of a request (#517): the core's answer as requestCommand gives it, or null when it was
+// not sent because another command waits for its answer. A caller that goes on once its request
+// is done reads it: the answer to a start or a check names the job the core accepted
+// (transcription/recognitionFix.ts acceptedJob), and an apply that was not sent is sent again.
+export type Sent = IpcReply | null;
+
 // The pages say a refusal of any of these requests, the reads too (errors/featureRefusal.ts).
-export const send = async (endpoint: string, data?: ModelDownloadRequestData): Promise<void> => {
+export const send = async (endpoint: string, data?: ModelDownloadRequestData): Promise<Sent> => {
     const isHardware = endpoint.includes("model_download_hardware");
     let request: PendingModelRequest | undefined;
     if (endpoint.startsWith("/run/") && !isHardware) {
         const pending = modelDownloads.get("pending");
         // Every /run/ command but the hardware probe names its model (data.id).
         if (pending && !(endpoint === "/run/cancel_model_download" && pending.every(item =>
-            item.endpoint === "/run/apply_model_download" && item.id === data?.id && item.job_id === data?.job_id))) return;
+            item.endpoint === "/run/apply_model_download" && item.id === data?.id && item.job_id === data?.job_id))) return null;
         request = { endpoint, id: data?.id, job_id: data?.job_id };
         modelDownloads.set("error", null); modelDownloads.set("pending", [...(pending ?? []), request]);
     }
@@ -199,6 +206,7 @@ export const send = async (endpoint: string, data?: ModelDownloadRequestData): P
         if (isHardware) modelDownloads.set("hardware", { ...modelDownloads.get("hardware"), phase: "failed", error_code: "backend_unavailable" });
         else if (!request || modelDownloads.get("pending")?.includes(request)) updateError("backend_unavailable", endpoint);
     }
+    return reply;
 };
 const ensureHardware = () => {
     if (modelDownloads.get("hardware").phase === "unknown") void send("/run/refresh_model_download_hardware", {});
