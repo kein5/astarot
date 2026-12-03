@@ -169,16 +169,20 @@ fn writer() -> Option<&'static Writer> {
     WRITER
         .get_or_init(|| {
             let (sender, receiver) = sync_channel(QUEUED);
-            std::thread::Builder::new().name("astarot-cause-log".into()).spawn(move || write_all(receiver)).ok()?;
+            std::thread::Builder::new()
+                .name("astarot-cause-log".into())
+                .spawn(move || write_all(receiver, crate::startup_log))
+                .ok()?;
             Some(Writer(sender))
         })
         .as_ref()
 }
 
-fn write_all(tasks: Receiver<Task>) {
+/// Writes each line with `write`, in order, and answers each flush once the lines before it are.
+fn write_all(tasks: Receiver<Task>, write: impl Fn(&str)) {
     for task in tasks {
         match task {
-            Task::Line(line) => crate::startup_log(&line),
+            Task::Line(line) => write(&line),
             Task::Flush(done) => {
                 let _ = done.send(());
             }
@@ -239,12 +243,23 @@ mod tests {
     }
 
     #[test]
-    fn a_reported_cause_is_written_after_the_command_has_its_code() {
-        // The writer's thread writes it; the flush waits for every line handed over before it.
-        assert_eq!(super::report(Code::CompanionUnavailable, &astarot_error_codes::DiagnosticCause::new("app.test", "show")), Code::CompanionUnavailable);
-        let began = std::time::Instant::now();
-        super::flush(std::time::Duration::from_secs(5));
-        assert!(began.elapsed() < std::time::Duration::from_secs(5), "the flush waited past its limit");
+    fn the_writer_writes_the_lines_in_order_and_answers_a_flush_after_them() {
+        // Not the app's writer: its log is the real startup.log, whose folder a process settles
+        // once (the Windows test of lib.rs settles it from a path of its own).
+        use super::{Task, write_all};
+        use std::sync::{Arc, Mutex, mpsc::sync_channel};
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let (tasks, received) = sync_channel(4);
+        let into = Arc::clone(&written);
+        let thread = std::thread::spawn(move || write_all(received, |line: &str| into.lock().unwrap().push(line.to_owned())));
+        let (done, flushed) = sync_channel(1);
+        for task in [Task::Line("first".into()), Task::Line("second".into()), Task::Flush(done)] {
+            tasks.send(task).unwrap();
+        }
+        flushed.recv_timeout(std::time::Duration::from_secs(5)).expect("the flush is answered");
+        assert_eq!(*written.lock().unwrap(), ["first", "second"]);
+        drop(tasks);
+        thread.join().unwrap();
     }
 
     #[test]
