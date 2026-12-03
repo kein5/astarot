@@ -244,6 +244,7 @@ impl Core {
             Ok(()) => {
                 // The user speaks: proxy conversation yields, as it does to typed text (#1563). Only
                 // once the audio is queued: a press that plays nothing says nothing for the user.
+                // The proxy then stops its own answer only, so the audio queued plays on.
                 self.proxy_user_typed();
                 ok(json!({ "slot": slot }))
             }

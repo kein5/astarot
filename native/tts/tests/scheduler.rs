@@ -1087,6 +1087,33 @@ fn a_saved_phrases_audio_follows_the_rules_of_typed_chat() {
 }
 
 #[test]
+fn cancelling_one_message_leaves_the_rest_of_its_source() {
+    // Proxy conversation stops its own answer (#1746): the saved phrase the user pressed as it
+    // yields, queued behind the answer, plays.
+    let sink = Sink::default();
+    let entered = Event::new();
+    let bus = bus(original(), &sink, |o| o.provider_factory = blocking(entered.clone()));
+    assert!(bus.publish(chat("answer-1"), None, None));
+    assert!(entered.wait(Some(Duration::from_secs(1))), "the answer speaks");
+    assert!(bus.publish(chat("answer-2"), None, None));
+    assert!(bus.publish_clip(chat("phrase"), clip(), None));
+    // A queued message goes, and the one speaking speaks on.
+    bus.cancel_event(&Source::Chat, "answer-2");
+    // Another source's message of the same id, and an id nothing has, change nothing.
+    bus.cancel_event(&Source::Mic, "answer-1");
+    bus.cancel_event(&Source::Chat, "nothing");
+    let status = bus.status();
+    assert_eq!((status.dropped, status.cancelled, status.active, status.queued), (1, 0, true, 1));
+    // The one speaking stops, and what waits behind it plays.
+    bus.cancel_event(&Source::Chat, "answer-1");
+    until2(|| bus.status().completed == 1);
+    let status = bus.status();
+    assert_eq!((status.dropped, status.cancelled), (1, 1));
+    close(&bus);
+    assert_eq!(sink.bytes(), [3u8, 0, 4, 0].repeat(22050), "only the phrase was heard");
+}
+
+#[test]
 fn stop_cuts_a_saved_phrases_audio_short_and_it_may_play_longer_than_a_synthesis() {
     // An output that takes the clip's first 50 blocks, then holds the next one until the speech is
     // stopped: the clip plays on past the time a synthesis is given, until Stop.
