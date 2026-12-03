@@ -41,14 +41,14 @@ Each row has this metadata (`Metadata`):
 
 ## Each crate's own codes
 
-A crate that fails with codes of its own names them by an enum. The crates with many codes keep them in one table of their own (`code.rs`), made by a macro in the same way: the enum `Code`, `Code::ALL`, `Code::as_str` and `Code::from_wire`, with the crate denying `unreachable_patterns`. A row may carry what the crate needs to know about a code, such as the audio route's `Kind` and `Group` or the voice changer's `Stage`. The tables are:
+A crate that fails with codes of its own names them by an enum. The crates with many codes keep them in one table of their own (`code.rs`) with the enum `Code`, `Code::ALL`, `Code::as_str` and `Code::from_wire`. A plain table, one wire string per row, is made with the macro `astarot_error_codes::code_table!` (`native/error-codes/src/table.rs`), which denies two rows with the same wire string. A table whose rows carry more, such as the audio route's `Kind` and `Group` or the voice changer's `Stage`, has a macro of its own made the same way, in a crate that denies `unreachable_patterns`. The tables are:
 
 | Crate | Table | What a row adds |
 |---|---|---|
 | `astarot-audio-routing` | `native/audio-routing/src/code.rs` | `Kind` (speech, control, request) and `Group` (the voice changer, the source bridge, the speech outputs, a capture) |
 | `astarot-voice-conversion` | `native/voice-conversion/src/code.rs` | `Stage` (a start, what a worker may say, the pipe, a session, a runtime setup, the audition) |
-| `astarot-tts` | `native/tts/src/code.rs` | Nothing |
-| `astarot-transcription` (realtime recognition) | `native/transcription/src/realtime/code.rs` | Nothing |
+| `astarot-tts` | `native/tts/src/code.rs` | Nothing (`code_table!`) |
+| `astarot-transcription` (realtime recognition) | `native/transcription/src/realtime/code.rs` | Nothing (`code_table!`) |
 
 Other crates write their few codes in a `match` on their error enum (`Failure::code` in `native/talk-ai/src/session.rs`), or answer with a `UiErrorCode` itself (`StartError::code` in `native/ocr-runtime/src/pipeline.rs`).
 
@@ -75,17 +75,18 @@ A cause goes to `error.log`. Who writes it depends on where the failure is seen:
 
 ## Adding a failure
 
-1. If the user is told about it or the UI acts on it, add a row to the core's table with its family. For a `Reply` row, also add the UI's route (`src-ui/logics/errors/backendErrorRoutes.ts`) and the `backend_errors.<code>` string in `locales/en.yml` and `locales/ja.yml` ([Cross-cutting behavior](cross-cutting.md#error-handling)), then run `mise run spec`.
-2. If a crate below the core raises it, add a row to that crate's table too, and raise it as a variant, not as a string.
-3. Put why it happened in a cause, not in the code, a message or a log line made from the error's text.
-4. Never change or reuse the wire string of a released code.
+1. If the user is told about it or the UI acts on it, add a row to the core's table with its family. For a `Reply` row, also add the UI's route (`src-ui/logics/errors/backendErrorRoutes.ts`) and the `backend_errors.<code>` string in `locales/en.yml` and `locales/ja.yml` ([Cross-cutting behavior](cross-cutting.md#error-handling)).
+2. After any change to the core's table, run `mise run spec` in the same change, whatever the row's family ([Update rules](README.md#update-rules)).
+3. If a crate below the core raises it, add a row to that crate's table too, and raise it as a variant, not as a string.
+4. Put why it happened in a cause, not in the code, a message or a log line made from the error's text.
+5. Never change or reuse the wire string of a released code.
 
 ## What the checks catch
 
 - `native/error-codes/tests/codes.rs`: every row comes back from its wire string, no two rows share one, the wire strings are upper case for `Reply` and lower case for the other families, `Reply` is answered with 400 and `Refusal` with 409, and only the expected states are kept out of the usage events.
 - `native/error-codes/tests/cause.rs`: a name that is not a name is held as `unnamed`, and a cause's text holds only names and numbers.
 - `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each of them as a `UiErrorCode` variant, not as a string; and each code the core reports under the voice changer's, text to speech's and realtime recognition's areas is in the table of a crate that raises it.
-- Each crate's table has a test that every row comes back from its wire string.
+- Each crate's table has a test that every row comes back from its wire string. The examples of `code_table!` (`cargo test --doc` of `native/error-codes`) check that two rows with the same wire string do not build.
 
 What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. This is the case for the parts listed in the next section.
 
@@ -141,14 +142,14 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 
 ## クレートごとのコード
 
-自分のコードで失敗するクレートは、コードを列挙型で名付ける。コードの多いクレートは、自分の表（`code.rs`）を1つ持ち、同じやり方のマクロで作る。列挙型`Code`、`Code::ALL`、`Code::as_str`、`Code::from_wire`を作り、クレートは`unreachable_patterns`を禁じる。行には、音声経路の`Kind`と`Group`、ボイスチェンジャーの`Stage`のように、そのクレートがコードについて知る必要のあることを足してよい。表は次のとおり。
+自分のコードで失敗するクレートは、コードを列挙型で名付ける。コードの多いクレートは、自分の表（`code.rs`）を1つ持ち、列挙型`Code`、`Code::ALL`、`Code::as_str`、`Code::from_wire`を作る。1行に通信の文字列が1つだけの表は、マクロ`astarot_error_codes::code_table!`（`native/error-codes/src/table.rs`）で作る。このマクロは同じ通信の文字列の2行を禁じる。音声経路の`Kind`と`Group`、ボイスチェンジャーの`Stage`のように、行にほかのことも持たせる表は、同じやり方の自分のマクロで作り、そのクレートは`unreachable_patterns`を禁じる。表は次のとおり。
 
 | クレート | 表 | 行が足すもの |
 |---|---|---|
 | `astarot-audio-routing` | `native/audio-routing/src/code.rs` | `Kind`（読み上げ、制御、要求）と`Group`（ボイスチェンジャー、ソースブリッジ、読み上げの出力、録音） |
 | `astarot-voice-conversion` | `native/voice-conversion/src/code.rs` | `Stage`（開始、ワーカーが言えること、パイプ、セッション、ランタイムの準備、試聴） |
-| `astarot-tts` | `native/tts/src/code.rs` | なし |
-| `astarot-transcription`（リアルタイム認識） | `native/transcription/src/realtime/code.rs` | なし |
+| `astarot-tts` | `native/tts/src/code.rs` | なし（`code_table!`） |
+| `astarot-transcription`（リアルタイム認識） | `native/transcription/src/realtime/code.rs` | なし（`code_table!`） |
 
 ほかのクレートは、少ないコードをエラーの列挙型の`match`で書く（`native/talk-ai/src/session.rs`の`Failure::code`）か、`UiErrorCode`そのもので答える（`native/ocr-runtime/src/pipeline.rs`の`StartError::code`）。
 
@@ -175,17 +176,18 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 
 ## 失敗を足すとき
 
-1. 利用者に伝えるか、UIが何かをするなら、中核の表に種類を決めて行を足す。`Reply`の行なら、UIの経路（`src-ui/logics/errors/backendErrorRoutes.ts`）と、`locales/en.yml`と`locales/ja.yml`の`backend_errors.<コード>`の文言も足し（[横断的な振る舞い](cross-cutting.md#エラーの扱い)）、`mise run spec`を実行する。
-2. 中核より下のクレートが出すなら、そのクレートの表にも行を足し、文字列ではなく列挙子で出す。
-3. なぜ起きたかは原因に入れる。コード、メッセージ、エラーの文から作ったログの行には入れない。
-4. 公開したコードの通信の文字列は、変えず、使い回さない。
+1. 利用者に伝えるか、UIが何かをするなら、中核の表に種類を決めて行を足す。`Reply`の行なら、UIの経路（`src-ui/logics/errors/backendErrorRoutes.ts`）と、`locales/en.yml`と`locales/ja.yml`の`backend_errors.<コード>`の文言も足す（[横断的な振る舞い](cross-cutting.md#エラーの扱い)）。
+2. 中核の表を変えたら、行の種類にかかわらず、同じ変更の中で`mise run spec`を実行する（[更新の決まり](README.md#更新の決まり)）。
+3. 中核より下のクレートが出すなら、そのクレートの表にも行を足し、文字列ではなく列挙子で出す。
+4. なぜ起きたかは原因に入れる。コード、メッセージ、エラーの文から作ったログの行には入れない。
+5. 公開したコードの通信の文字列は、変えず、使い回さない。
 
 ## 検査が見つけること
 
 - `native/error-codes/tests/codes.rs`：どの行も通信の文字列から引き当てられること、2行が同じ文字列を持たないこと、通信の文字列が`Reply`では大文字でほかの種類では小文字であること、`Reply`は400、`Refusal`は409で答えること、利用状況の通知から外すのは想定した状態だけであること。
 - `native/error-codes/tests/cause.rs`：名前にならない名前は`unnamed`として持つこと、原因の文には名前と数しか入らないこと。
 - `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードがそれらを文字列ではなく`UiErrorCode`の列挙子で書いていること、中核がボイスチェンジャー、読み上げ、リアルタイム認識の領域で報告するコードが、それを出すクレートの表にあること。
-- 各クレートの表には、どの行も通信の文字列から引き当てられることを確かめる試験がある。
+- 各クレートの表には、どの行も通信の文字列から引き当てられることを確かめる試験がある。`code_table!`の例（`native/error-codes`の`cargo test --doc`）は、同じ通信の文字列の2行がビルドできないことを確かめる。
 
 検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。次の節に挙げる部分がこれに当たる。
 
