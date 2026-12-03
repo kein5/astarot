@@ -71,6 +71,21 @@ class KeepRevisions(unittest.TestCase):
                         speechcpp_models.main(["--json", str(given)])
                 self.assertEqual(out.read_text(encoding="utf-8"), broken)
 
+    def test_each_offered_recognizer_is_pinned_at_its_reviewed_revision(self):
+        # The license review (licenses/speechcpp-models/NOTICE.md) names the repository and revision
+        # it was made against; a pin the tool kept or took must be the one reviewed.
+        ledger = {}
+        for line in (ROOT / "licenses/speechcpp-models/NOTICE.md").read_text(encoding="utf-8").splitlines():
+            cells = [cell.strip() for cell in line.split("|")]
+            if len(cells) > 4 and cells[1].startswith("`") and " @ `" in cells[3]:
+                repository = cells[3].split("](https://huggingface.co/", 1)[1].split("/tree/", 1)[0]
+                ledger[cells[1].strip("`")] = (repository, cells[3].rsplit(" @ `", 1)[1].rstrip("`"))
+        offered = json.loads((ROOT / "native/ops/data/speechcpp_asr.json").read_text(encoding="utf-8"))["offers"]
+        pinned = {m["name"]: (m["repository"], m["revision"]) for m in speechcpp_models.current()["models"]}
+        self.assertTrue(offered)
+        for offer in offered:
+            self.assertEqual(pinned[offer["name"]], ledger.get(offer["name"]), offer["name"])
+
     def test_the_written_snapshot_is_what_the_check_accepts(self):
         current = speechcpp_models.current()
         normalized = speechcpp_models.normalize(copy.deepcopy(current), current["version"])
