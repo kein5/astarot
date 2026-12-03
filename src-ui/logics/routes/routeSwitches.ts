@@ -182,13 +182,21 @@ const outputChanges = (id: RouteId, on: boolean, translate: boolean | undefined,
             }
             break;
         case "voice_chatbox":
-            changes.push(coreRoute("mic_chatbox", on, translate));
-            if (on && !s.sendToVrc) changes.push({ kind: "toggle", endpoint: "send_message_to_vrc", on: true });
+        case "chat_chatbox": {
+            const own = id === "voice_chatbox" ? "mic_chatbox" : "chat_chatbox";
+            const sibling = id === "voice_chatbox" ? "chat_chatbox" : "mic_chatbox";
+            const route = coreRoute(own, on, translate);
+            if (on && !s.sendToVrc && route.kind === "route_switches") {
+                // Sending to VRChat is shared by the two chatbox routes: turned on for this one, it
+                // would also start the other, which it held off. That one is turned off by its own
+                // switch, so it stays as it was.
+                changes.push({ kind: "route_switches", value: { ...route.value, [sibling]: { on: false } } });
+                changes.push({ kind: "toggle", endpoint: "send_message_to_vrc", on: true });
+            } else {
+                changes.push(route);
+            }
             break;
-        case "chat_chatbox":
-            changes.push(coreRoute("chat_chatbox", on, translate));
-            if (on && !s.sendToVrc) changes.push({ kind: "toggle", endpoint: "send_message_to_vrc", on: true });
-            break;
+        }
         case "voice_tts":
             changes.push({ kind: "voice_settings", value: { mic_mode: mode } });
             break;
@@ -302,7 +310,10 @@ export const presetChanges = (s: RouteSources, presetId: string): RouteChange[] 
     }
     for (const input of ["transcription_send", "transcription_receive", "ocr", "tts", "rvc"] as const) {
         const need = inputs.has(input);
-        if (s.switches[input].on !== need) changes.push({ kind: "switch", id: input, on: need });
+        const { on, pending } = s.switches[input];
+        // An input the preset does not use is turned off also while it is on its way, as "stop
+        // all" does, so that a start not answered yet does not leave it on.
+        if (need ? !on : on || pending) changes.push({ kind: "switch", id: input, on: need });
     }
     return changes;
 };

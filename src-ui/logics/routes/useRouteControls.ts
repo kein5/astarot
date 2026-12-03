@@ -1,7 +1,7 @@
 import { atom, getDefaultStore } from "jotai";
 import type { Getter } from "jotai";
 import { selectAtom } from "jotai/utils";
-import { Atom_SwitchBlocks, Atom_SwitchStates } from "@store";
+import { Atom_MainFunctionsStateMemory, Atom_SwitchBlocks, Atom_SwitchStates } from "@store";
 import { sendCommand } from "../common/ipcClient.ts";
 import { settingAtomOf } from "../configs/config_page_setter/ui_config_setter.ts";
 import { setMainSwitch } from "../main/useMainFunction.ts";
@@ -59,11 +59,19 @@ export const vrRoutesAtom = selectAtom(atom(get => vrRoutesOf(get(sourcesAtom)))
 const run = (change: RouteChange): void => {
     switch (change.kind) {
         case "switch": {
-            // A voice switch on its way counts as on, so that an off reaches a start not answered
-            // yet: the press then cancels it (useVoiceControls.ts).
-            const active = (voiceSwitch: { on: boolean; pending: boolean }) => voiceSwitch.on || voiceSwitch.pending;
-            if (change.id === "tts") { if (active(getDefaultStore().get(ttsSwitchAtom)) !== change.on) voiceControls.toggleTts(); return; }
-            if (change.id === "rvc") { if (active(getDefaultStore().get(rvcSwitchAtom)) !== change.on) voiceControls.toggleRvc(); return; }
+            // The voice switches' presses have no direction (useVoiceControls.ts). An off presses
+            // one that is on or starting (the press then cancels the start), never one that is
+            // stopping, which the press would start again; an on presses one that is off and
+            // waits for nothing.
+            const store = getDefaultStore();
+            if (change.id === "tts" || change.id === "rvc") {
+                const voiceSwitch = store.get(change.id === "tts" ? ttsSwitchAtom : rvcSwitchAtom);
+                const starting = change.id === "tts" ? voice.get("ttsPending")?.intent === true
+                    : voice.get("directPending")?.intent === true || (voice.get("directOwner") === "rvc" && voice.get("directState").pending === true);
+                const press = change.on ? !voiceSwitch.on && !voiceSwitch.pending : voiceSwitch.on || starting;
+                if (press) (change.id === "tts" ? voiceControls.toggleTts : voiceControls.toggleRvc)();
+                return;
+            }
             setMainSwitch(change.id, change.on);
             return;
         }
@@ -89,6 +97,12 @@ export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
     if (!action || (paused && !("stop_all" in action))) return false;
     const store = getDefaultStore();
     for (const change of actionChanges(sourcesOf(target => store.get(target)), action)) run(change);
+    // The settings page brings back on leaving what it paused (ConfigPageCloseTriggerController).
+    // "Stop all" pressed meanwhile stops the inputs for good: they are not brought back.
+    if ("stop_all" in action) {
+        store.set(Atom_MainFunctionsStateMemory, previous =>
+            ({ ...previous, data: { ...previous.data, transcription_send: false, transcription_receive: false } }));
+    }
     return true;
 };
 

@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import { atom } from "jotai/vanilla";
+import type { Atom } from "jotai/vanilla";
+import { selectAtom } from "jotai/utils";
+import { hooks, loadModule } from "../test/hookHarness.ts";
+import { DEFAULT_CORE_ROUTES } from "./routeSwitches.ts";
+
+// #1077: what the route window's presses do in the main window. A voice switch's press has no
+// direction, so an off presses one that is on or starting, never one that is stopping; "stop all"
+// also keeps the settings page from bringing the inputs back.
+
+type VoiceSwitch = { on: boolean; pending: boolean };
+const ok = <T>(data: T) => ({ state: "ok", data });
+
+async function setup({ tts = { on: false, pending: false }, rvc = { on: false, pending: false }, voiceState = {} as Record<string, unknown>,
+    mic = { state: "ok", data: false } } = {}) {
+    const runtime = hooks(), calls: unknown[][] = [];
+    const memory = atom(ok({ translation: true, transcription_send: true, transcription_receive: true }));
+    const states = atom({ translation: ok(false), transcription_send: mic, transcription_receive: ok(false), ocr: ok(false) });
+    const settings: Record<string, Atom<unknown>> = {
+        RouteSwitches: atom(ok(DEFAULT_CORE_ROUTES)), EnableSendMessageToVrc: atom(ok(true)),
+        IsEnabledOverlaySmallLog: atom(ok(false)), IsEnabledOverlayLargeLog: atom(ok(false)),
+    };
+    const { runVrRouteAction } = await loadModule<typeof import("./useRouteControls.ts")>(new URL("./useRouteControls.ts", import.meta.url), runtime, {
+        "jotai/utils": { selectAtom },
+        "@store": { Atom_MainFunctionsStateMemory: memory, Atom_SwitchBlocks: atom(ok({})), Atom_SwitchStates: states },
+        "../common/ipcClient.ts": { sendCommand: (...args: unknown[]) => { calls.push(["send", ...args]); } },
+        "../configs/config_page_setter/ui_config_setter.ts": { settingAtomOf: (name: string) => settings[name] },
+        "../main/useMainFunction.ts": { setMainSwitch: (id: string, on: boolean) => { calls.push(["switch", id, on]); } },
+        "../voice/useVoice.ts": { send: (...args: unknown[]) => { calls.push(["voice", ...args]); },
+            voice: { atoms: { settings: atom(null) }, get: (key: string) => voiceState[key] } },
+        "../voice/useVoiceControls.ts": { ttsSwitchAtom: atom<VoiceSwitch>(tts), rvcSwitchAtom: atom<VoiceSwitch>(rvc),
+            voiceControls: { toggleTts: () => calls.push(["toggleTts"]), toggleRvc: () => calls.push(["toggleRvc"]), pressStop: () => calls.push(["stop"]) } },
+    });
+    return { runVrRouteAction, calls, memory: () => runtime.store.get(memory).data };
+}
+
+test("stop all stops speech, turns the inputs off and keeps the settings page from bringing them back", async () => {
+    const view = await setup({ tts: { on: true, pending: false }, mic: { state: "ok", data: true } });
+    assert.equal(view.runVrRouteAction({ stop_all: true }), true);
+    assert.deepEqual(view.calls, [["stop"], ["switch", "transcription_send", false], ["toggleTts"]]);
+    assert.deepEqual(view.memory(), { translation: true, transcription_send: false, transcription_receive: false });
+    // Paused by the settings page, only stop all is taken.
+    assert.equal(view.runVrRouteAction({ route: "chat_tts", part: "on", value: true }, true), false);
+    assert.equal(view.runVrRouteAction({ stop_all: true }, true), true);
+});
+
+test("an off presses a voice switch that is starting, and never one that is stopping", async () => {
+    // Stopping: the press would start it again.
+    const stopping = await setup({ tts: { on: false, pending: true }, voiceState: { ttsPending: null } });
+    stopping.runVrRouteAction({ stop_all: true });
+    assert.deepEqual(stopping.calls, [["stop"]]);
+    // Starting: the press cancels the start.
+    const starting = await setup({ tts: { on: false, pending: true }, voiceState: { ttsPending: { intent: true } } });
+    starting.runVrRouteAction({ stop_all: true });
+    assert.deepEqual(starting.calls, [["stop"], ["toggleTts"]]);
+    const rvc = await setup({ rvc: { on: false, pending: true }, voiceState: { directPending: { intent: true }, directState: {} } });
+    rvc.runVrRouteAction({ stop_all: true });
+    assert.deepEqual(rvc.calls, [["stop"], ["toggleRvc"]]);
+    const rvcStopping = await setup({ rvc: { on: false, pending: true }, voiceState: { directPending: null, directState: { stopping: true } } });
+    rvcStopping.runVrRouteAction({ stop_all: true });
+    assert.deepEqual(rvcStopping.calls, [["stop"]]);
+});
+
+test("a route's press goes through the main window's switches and the core's route switches", async () => {
+    const view = await setup();
+    assert.equal(view.runVrRouteAction({ route: "voice_chatbox", part: "on", value: true }), true);
+    assert.deepEqual(view.calls, [["switch", "transcription_send", true], ["send", "/set/data/route_switches", { mic_chatbox: { on: true } }]]);
+    assert.equal(view.runVrRouteAction({ route: "voice", part: "on", value: true }), false, "a press of another shape does nothing");
+});

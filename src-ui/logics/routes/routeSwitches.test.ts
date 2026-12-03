@@ -71,9 +71,15 @@ test("a route is on while its input and its output are, and translates as its ow
 // Turning a route on turns on its input and its output; off, only its output.
 test("turning a route on turns its input on, and turning it off leaves the input", () => {
     // The route's own translation choice is kept: on and off write only its switch.
+    // Sending to VRChat is shared: turned on for the voice, it does not start typed chat, which it
+    // held off.
     assert.deepEqual(routeChanges(sources({ sendToVrc: false }), "voice_chatbox", "on", true), [
         { kind: "switch", id: "transcription_send", on: true },
-        { kind: "route_switches", value: { mic_chatbox: { on: true } } },
+        { kind: "route_switches", value: { mic_chatbox: { on: true }, chat_chatbox: { on: false } } },
+        { kind: "toggle", endpoint: "send_message_to_vrc", on: true },
+    ]);
+    assert.deepEqual(routeChanges(sources({ sendToVrc: false }), "chat_chatbox", "on", true), [
+        { kind: "route_switches", value: { chat_chatbox: { on: true }, mic_chatbox: { on: false } } },
         { kind: "toggle", endpoint: "send_message_to_vrc", on: true },
     ]);
     assert.deepEqual(routeChanges(sources({ translation: true }, { transcription_send: on }), "voice_chatbox", "on", false),
@@ -148,6 +154,9 @@ test("a preset turns its routes on, the others off, and every input to what they
         { kind: "switch", id: "rvc", on: false },
     ]);
     assert.deepEqual(presetChanges(sources(), "voice_changer"), [{ kind: "switch", id: "rvc", on: true }]);
+    // An input the preset does not use is turned off while it starts too.
+    assert.deepEqual(presetChanges(sources({}, { rvc: on, transcription_send: { on: false, pending: true } }), "voice_changer"),
+        [{ kind: "switch", id: "transcription_send", on: false }]);
     // A preset writes its routes' own translation choice even while translation is off as a whole:
     // a subtitle route saved as translated would otherwise translate once translation is on.
     const savedTranslated = sources({ largeLog: true }, { transcription_receive: on, ocr: on });
