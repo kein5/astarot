@@ -10,10 +10,14 @@ mod common;
 use astarot_translate_onnx::{codes, runtime, Accelerator, Bundle, Provider, Translator};
 use common::Model;
 
-/// Before each test: the library this process loads is a file that does not exist. The first
-/// test to get here chooses it; ONNX Runtime has not been loaded before.
+/// Before each test: the library this process loads is one no file can be, a path under this
+/// test's own source file (not under the shared temporary folder, where another user could put a
+/// library to be loaded). The first test to get here chooses it; ONNX Runtime has not been loaded
+/// before.
 fn without_onnx_runtime() {
-    let missing = std::env::temp_dir().join("astarot-translate-no-onnx-runtime").join("onnxruntime");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("load.rs");
+    assert!(source.is_file(), "{} is this test's source", source.display());
+    let missing = source.join("onnxruntime");
     match astarot_onnx_runtime::load(&missing) {
         Err(astarot_onnx_runtime::Error::Unavailable(_)) | Err(astarot_onnx_runtime::Error::AlreadyLoaded) => {}
         Ok(()) => panic!("no ONNX Runtime library is at {}", missing.display()),
