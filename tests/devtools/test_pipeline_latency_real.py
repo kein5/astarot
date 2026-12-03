@@ -293,13 +293,17 @@ class SendTests(unittest.TestCase):
         self.assertNotIn("sent_at", self.kept())
         self.assertFalse((self.folder / real.LOCK).exists())
 
-    def test_a_failed_send_is_not_recorded(self):
+    def test_a_failed_send_is_not_recorded_and_stays_locked(self):
+        # Bencher may have taken the report before its answer was lost.
         self.keep(measurement())
         code, calls, _ = self.send(returncode=1)
         self.assertEqual(code, 2)
         self.assertEqual(len(calls), 2)
         self.assertNotIn("sent_at", self.kept())
-        self.assertFalse((self.folder / real.LOCK).exists())
+        self.assertTrue((self.folder / real.LOCK).exists())
+        code, calls, asked = self.send()
+        self.assertEqual(code, 2)
+        asked.assert_not_called()
 
     def test_a_send_that_finished_meanwhile_is_not_repeated(self):
         # Two sends checked the same unsent folder; the first one finished before the second

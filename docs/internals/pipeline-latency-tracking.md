@@ -189,7 +189,7 @@ The maintainer enters the key for sending to Bencher on each PC. The CI key (the
    - It builds `pipeline_latency`, measures with `--runs 10` and keeps the results, the BMF file and the output in `build/pipeline-latency/<testbed>-<commit>-<time>/`.
    - It checks the result and shows what would be sent (branch, commit, testbed and the 8 values) with `bencher run --dry-run`. A dry run needs no key and saves nothing to Bencher.
 4. A measurement can be sent when 20 or more utterances were counted and the PC was quiet both when the measurement started and when it ended (a load average of 1 or less on Linux, a CPU usage of 10% or less on Windows). Otherwise `measure` lists the reasons and ends with exit code 1. Do not send that measurement; measure again.
-5. The maintainer sends with `send`. It checks the measurement again, shows the dry run, asks for the key and sends the measurement. It records the time of the send in `measurement.json` and refuses to send the same measurement twice. While it sends, it keeps a file `send.lock` in the folder. If a send is interrupted, the file stays and `send` refuses to go on: look in the `real-models` branch on Bencher for a report of that commit and testbed, and delete the file only if there is none.
+5. The maintainer sends with `send`. It checks the measurement again, shows the dry run, asks for the key and sends the measurement. It records the time of the send in `measurement.json` and refuses to send the same measurement twice. While it sends, it keeps a file `send.lock` in the folder. If a send fails or is interrupted, the file stays and `send` refuses to go on, because Bencher may have taken the report anyway: look in the `real-models` branch on Bencher for a report of that commit and testbed, and delete the file only if there is none.
 
 On Linux (bash):
 
@@ -400,7 +400,7 @@ Bencherに送る鍵は、保守担当者が各PCで自分で入れます。CIの
    - `pipeline_latency`をビルドし、`--runs 10`で測り、結果、BMFのファイル、出力を`build/pipeline-latency/<テストベッド>-<コミット>-<時刻>/`に残す。
    - 結果を確かめ、送る中身（枝、コミット、テストベッド、8つの値）を`bencher run --dry-run`で表示する。dry runは鍵が要らず、Bencherに何も保存しない。
 4. 送ってよい計測は、数えた発話が20件以上で、計測の始めと終わりのどちらでもPCが静かだったもの（Linuxは負荷平均1以下、WindowsはCPUの使用率10%以下）です。そうでないときは、`measure`が理由を並べて終了コード1で終わります。その計測は送らずに、測り直します。
-5. 保守担当者が`send`で送る。`send`は計測をもう一度確かめ、dry runを表示し、鍵を尋ねて送ります。送った時刻を`measurement.json`に書き、同じ計測を2回は送りません。送っているあいだは、フォルダーに`send.lock`というファイルを置きます。送信が途中で止まるとこのファイルが残り、`send`は先に進みません。Bencherの`real-models`の枝に、そのコミットとテストベッドの報告があるかを確かめ、ないときだけファイルを消します。
+5. 保守担当者が`send`で送る。`send`は計測をもう一度確かめ、dry runを表示し、鍵を尋ねて送ります。送った時刻を`measurement.json`に書き、同じ計測を2回は送りません。送っているあいだは、フォルダーに`send.lock`というファイルを置きます。送信が失敗したときや途中で止まったときは、Bencherが報告を受け取っていることがあるので、このファイルが残り、`send`は先に進みません。Bencherの`real-models`の枝に、そのコミットとテストベッドの報告があるかを確かめ、ないときだけファイルを消します。
 
 Linux（bash）では次のとおりです。
 

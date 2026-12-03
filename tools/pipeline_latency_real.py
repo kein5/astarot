@@ -86,7 +86,9 @@ QUIET_CPU_USAGE = 10.0
 MIN_COUNTED = 20
 RUNS = 10
 MEASUREMENT = "measurement.json"
-# Exists from just before the key is asked for until the send is recorded (or did not happen).
+# Exists from just before the key is asked for until the send is recorded. It is removed without
+# a send only when no key was entered; after a failed or interrupted send it stays until the
+# maintainer has looked on Bencher.
 LOCK = "send.lock"
 
 
@@ -470,10 +472,12 @@ def send(args):
         sent = run(bencher_command(bencher, measurement, bmf_path, dry_run=False), env=bencher_environment(os.environ, key))
         del key
     if sent.returncode != 0:
-        lock.unlink()
-        raise ToolError(f"`bencher run` failed (exit {sent.returncode}); nothing is recorded as sent. If the Bencher "
-                        f"project shows a report of commit {measurement['commit'][:9]} on {measurement['testbed']} "
-                        "anyway, do not send it again")
+        # Bencher may have taken the report before the answer was lost: the lock stays until
+        # someone has looked.
+        raise ToolError(f"`bencher run` failed (exit {sent.returncode}). Look in the branch {BRANCH} of the Bencher "
+                        f"project {PROJECT} for a report of commit {measurement['commit'][:9]} on "
+                        f"{measurement['testbed']}: if there is one, it was sent; if there is none, delete {lock} "
+                        "and send again")
     measurement["sent_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         (folder / MEASUREMENT).write_text(json.dumps(measurement, indent=2) + "\n", encoding="utf-8")
