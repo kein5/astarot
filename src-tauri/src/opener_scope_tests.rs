@@ -124,6 +124,16 @@ fn the_links_the_app_shows_can_be_opened() {
         "https://zunko.jp/con_ongen_kiyaku.html",
         "https://tsumugi-official.studio.site/rule",
         "https://amehau.com/?page_id=225",
+        // The terms pages of the characters whose use TERMS.txt limits, and of the others in
+        // their packs, as TERMS.txt writes them (Issue #1747).
+        "https://voiceseven.com/#j0200",
+        "https://ついなちゃん.com/voicevox_terms/",
+        "https://www.virvoxproject.com/voicevoxの利用規約",
+        "https://vtubermochio.wixsite.com/mochizora/利用規約",
+        "https://316soramegu.wixsite.com/sayo-official/guideline",
+        "https://blog.nicovideo.jp/niconews/224589.html",
+        "https://zonko.zone-energy.jp/guideline",
+        "https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/",
         // The virtual cable's download page in the virtual microphone guide (#321).
         "https://vb-audio.com/Cable/",
         // The GPU report's new issue, with the report filled in (#288).
@@ -151,6 +161,10 @@ fn other_urls_and_other_schemes_are_refused() {
         "https://github.com/ggml-org/other",
         "https://vb-audio.com/Cable/../../other",
         "https://vb-audio.com/Voicemeeter/",
+        // Only the terms pages themselves of the VOICEVOX characters.
+        "https://voiceseven.com/other",
+        "https://www.virvoxproject.com/voicevoxの利用規約/../../other",
+        "https://ついなちゃん.com/mail/",
         "https://huggingface.co@example.com/",
         "https://twitter.com/someone_else",
         // The original VRCT's developers' pages, which About no longer links to (#1097, #1224).

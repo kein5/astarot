@@ -2,7 +2,7 @@
   "_comment": "Written by native/core/tests/ui_payloads.rs from the core; the UI's codecs are tested against it (contract.test.ts). Do not edit by hand.",
   "answers": {
     "/get/data/model_download_catalog": {
-      "catalog_version": "2026-12-03.1",
+      "catalog_version": "2026-12-03.2",
       "models": [
         {
           "id": "irodori-v41-f16",
@@ -4543,6 +4543,594 @@
                 {
                   "id": 10,
                   "name": "ノーマル"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-6",
+          "target": "voicevox",
+          "name": "VOICEVOX 6.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://voiceseven.com/#j0200"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "6.vvm",
+              "size": 59304854,
+              "sha256": "975d29f225cf605b0e75a0bb66f3f952821b16bbfa49a3a9b96a7688bf21abbe",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59304854,
+          "destination": "<state>/downloaded_models/voicevox-vvm-6/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "personal_non_commercial"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "044830d2-f23b-44d6-ac0d-b5d733caa900",
+              "name": "No.7",
+              "credit": "VOICEVOX:No.7",
+              "terms": "https://voiceseven.com/#j0200",
+              "restrictions": [
+                "personal_non_commercial"
+              ],
+              "styles": [
+                {
+                  "id": 29,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 30,
+                  "name": "アナウンス"
+                },
+                {
+                  "id": 31,
+                  "name": "読み聞かせ"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-7",
+          "target": "voicevox",
+          "name": "VOICEVOX 7.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://ついなちゃん.com/voicevox_terms/"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "7.vvm",
+              "size": 58326212,
+              "sha256": "d8e3bc97610805901fb7647226a233fe15056f30d1f91d270895c60198625569",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 58326212,
+          "destination": "<state>/downloaded_models/voicevox-vvm-7/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0f56c2f2-644c-49c9-8989-94e11f7129d0",
+              "name": "後鬼",
+              "credit": "VOICEVOX:後鬼",
+              "terms": "https://ついなちゃん.com/voicevox_terms/",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 27,
+                  "name": "人間ver."
+                },
+                {
+                  "id": 28,
+                  "name": "ぬいぐるみver."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-15",
+          "target": "voicevox",
+          "name": "VOICEVOX 15.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://zunko.jp/con_ongen_kiyaku.html",
+            "https://www.virvoxproject.com/voicevoxの利用規約",
+            "https://vtubermochio.wixsite.com/mochizora/利用規約",
+            "https://316soramegu.wixsite.com/sayo-official/guideline"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "15.vvm",
+              "size": 67265793,
+              "sha256": "c29b0c0f8e332fcedc2a5de4b4426feb75fc9f587c314da99af8dbc964287221",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 67265793,
+          "destination": "<state>/downloaded_models/voicevox-vvm-15/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission",
+            "no_audio_works"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9",
+              "name": "ずんだもん",
+              "credit": "VOICEVOX:ずんだもん",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 75,
+                  "name": "ヘロヘロ"
+                },
+                {
+                  "id": 76,
+                  "name": "なみだめ"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "4f51116a-d9ee-4516-925d-21f183e2afad",
+              "name": "青山龍星",
+              "credit": "VOICEVOX:青山龍星",
+              "terms": "https://www.virvoxproject.com/voicevoxの利用規約",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 13,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 81,
+                  "name": "熱血"
+                },
+                {
+                  "id": 82,
+                  "name": "不機嫌"
+                },
+                {
+                  "id": 83,
+                  "name": "喜び"
+                },
+                {
+                  "id": 84,
+                  "name": "しっとり"
+                },
+                {
+                  "id": 85,
+                  "name": "かなしみ"
+                },
+                {
+                  "id": 86,
+                  "name": "囁き"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "9f3ee141-26ad-437e-97bd-d22298d02ad2",
+              "name": "もち子さん",
+              "credit": "VOICEVOX:もち子(cv 明日葉よもぎ)",
+              "terms": "https://vtubermochio.wixsite.com/mochizora/利用規約",
+              "restrictions": [
+                "company_use_needs_permission",
+                "no_audio_works"
+              ],
+              "styles": [
+                {
+                  "id": 20,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 66,
+                  "name": "セクシー／あん子"
+                },
+                {
+                  "id": 77,
+                  "name": "泣き"
+                },
+                {
+                  "id": 78,
+                  "name": "怒り"
+                },
+                {
+                  "id": 79,
+                  "name": "喜び"
+                },
+                {
+                  "id": 80,
+                  "name": "のんびり"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "a8cc6d22-aad0-4ab8-bf1e-2f843924164a",
+              "name": "小夜/SAYO",
+              "credit": "VOICEVOX:小夜/SAYO",
+              "terms": "https://316soramegu.wixsite.com/sayo-official/guideline",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 46,
+                  "name": "ノーマル"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-16",
+          "target": "voicevox",
+          "name": "VOICEVOX 16.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://ついなちゃん.com/voicevox_terms/"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "16.vvm",
+              "size": 59303880,
+              "sha256": "545a2365dbb3f457d2ee9e24b45313968aa4c8351d513f3a79d9922a17569cab",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59303880,
+          "destination": "<state>/downloaded_models/voicevox-vvm-16/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0f56c2f2-644c-49c9-8989-94e11f7129d0",
+              "name": "後鬼",
+              "credit": "VOICEVOX:後鬼",
+              "terms": "https://ついなちゃん.com/voicevox_terms/",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 87,
+                  "name": "人間（怒り）ver."
+                },
+                {
+                  "id": 88,
+                  "name": "鬼ver."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-17",
+          "target": "voicevox",
+          "name": "VOICEVOX 17.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://blog.nicovideo.jp/niconews/224589.html"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "17.vvm",
+              "size": 59304258,
+              "sha256": "eb96b6c71fa80f905a86ec7f221f10fbf31f84c0675f919a25d198d8561e3f9a",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 59304258,
+          "destination": "<state>/downloaded_models/voicevox-vvm-17/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "company_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0ebe2c7d-96f3-4f0e-a2e3-ae13fe27c403",
+              "name": "Voidoll",
+              "credit": "VOICEVOX:Voidoll(CV:丹下桜)",
+              "terms": "https://blog.nicovideo.jp/niconews/224589.html",
+              "restrictions": [
+                "company_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 89,
+                  "name": "ノーマル"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-18",
+          "target": "voicevox",
+          "name": "VOICEVOX 18.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://zonko.zone-energy.jp/guideline",
+            "https://zunko.jp/con_ongen_kiyaku.html"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "18.vvm",
+              "size": 62519486,
+              "sha256": "33e5177ebbe1ec5829769c1017f1294641dbf22c43cd2af4896ae0738a14ed13",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 62519486,
+          "destination": "<state>/downloaded_models/voicevox-vvm-18/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "commercial_use_needs_permission"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "0156da66-4300-474a-a398-49eb2e8dd853",
+              "name": "ぞん子",
+              "credit": "VOICEVOX:ぞん子",
+              "terms": "https://zonko.zone-energy.jp/guideline",
+              "restrictions": [
+                "commercial_use_needs_permission"
+              ],
+              "styles": [
+                {
+                  "id": 90,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 91,
+                  "name": "低血圧"
+                },
+                {
+                  "id": 92,
+                  "name": "覚醒"
+                },
+                {
+                  "id": 93,
+                  "name": "実況風"
+                }
+              ]
+            },
+            {
+              "speaker_uuid": "4614a7de-9829-465d-9791-97eb8a5f9b86",
+              "name": "中部つるぎ",
+              "credit": "VOICEVOX:中部つるぎ",
+              "terms": "https://zunko.jp/con_ongen_kiyaku.html",
+              "restrictions": [],
+              "styles": [
+                {
+                  "id": 94,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 95,
+                  "name": "怒り"
+                },
+                {
+                  "id": 96,
+                  "name": "ヒソヒソ"
+                },
+                {
+                  "id": 97,
+                  "name": "おどおど"
+                },
+                {
+                  "id": 98,
+                  "name": "絶望と敗北"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "voicevox-vvm-20",
+          "target": "voicevox",
+          "name": "VOICEVOX 20.vvm",
+          "provider": "VOICEVOX",
+          "repo": "VOICEVOX/voicevox_vvm",
+          "revision": "2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "license": "VOICEVOX 音声モデル 利用規約",
+          "licenses": [
+            "https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt",
+            "https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/"
+          ],
+          "notice": "voicevox",
+          "artifacts": [
+            {
+              "filename": "20.vvm",
+              "size": 60535324,
+              "sha256": "fcfa6438d71df86c2013a8f285224fb96b632c4f07486d9855474f3df9a50a09",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 60535324,
+          "destination": "<state>/downloaded_models/voicevox-vvm-20/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d",
+          "source": "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1",
+          "sources": [
+            "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/0.17.1"
+          ],
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": null,
+          "profile": null,
+          "restrictions": [
+            "personal_non_commercial"
+          ],
+          "voices": [
+            {
+              "speaker_uuid": "462cd6b4-c088-42b0-b357-3816e24f112e",
+              "name": "ユーレイちゃん",
+              "credit": "VOICEVOX:ユーレイちゃん(CV:神崎零)",
+              "terms": "https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/",
+              "restrictions": [
+                "personal_non_commercial"
+              ],
+              "styles": [
+                {
+                  "id": 102,
+                  "name": "ノーマル"
+                },
+                {
+                  "id": 103,
+                  "name": "甘々"
+                },
+                {
+                  "id": 104,
+                  "name": "哀しみ"
+                },
+                {
+                  "id": 105,
+                  "name": "ささやき"
+                },
+                {
+                  "id": 106,
+                  "name": "ツクモちゃん"
                 }
               ]
             }
