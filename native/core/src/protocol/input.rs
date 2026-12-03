@@ -913,8 +913,10 @@ pub struct VcRuntimeCancel {
 impl FromRequest for Option<VcRuntimeCancel> {
     fn from_request(data: &Value) -> Self {
         let object = exactly(data, &["id", "job_id"])?;
-        let text = |name: &str| object[name].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-        Some(VcRuntimeCancel { id: text("id")?, job_id: text("job_id")? })
+        let text = |name: &str| object[name].as_str().filter(|s| !s.is_empty());
+        // Both are read before either is copied.
+        let (id, job_id) = (text("id")?, text("job_id")?);
+        Some(VcRuntimeCancel { id: id.to_owned(), job_id: job_id.to_owned() })
     }
 }
 
