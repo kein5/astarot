@@ -109,7 +109,8 @@ test("a check refused, or answered in another shape, ends as not connected", asy
     for (const [answer, code] of [[{ status: 500, result: null }, "voice_request_failed"],
         [{ status: 400, result: { error_code: "tts_engine_request_invalid" } }, "tts_engine_request_invalid"]] as const) {
         const s = await load(context, () => answer);
-        await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+        // A command without the answer says only that it was sent.
+        assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }), true);
         await s.render().send("/get/data/tts_engine_voices", { engine: "aivisspeech", url: "http://127.0.0.1:10101", catalog: true });
         const { engineVoices, engineChecks, error } = s.render();
         assert.deepEqual(engineVoices && { ...engineVoices, request_id: "" }, { request_id: "", engine: "voicevox", pending: false, voices: [],
@@ -119,6 +120,25 @@ test("a check refused, or answered in another shape, ends as not connected", asy
         // The refusal is the notice's to say, as before: the page's error stays as it was.
         assert.equal(error, null);
     }
+});
+
+// A refused check ends only itself: the check being edited and the catalog's are kept apart.
+test("a refused check ends only itself", async context => {
+    const s = await load(context, endpoint => endpoint === "/get/data/tts_engine_voices" && refuseNext.value
+        ? { status: 400, result: { error_code: "tts_engine_request_invalid" } } : true);
+    const refuseNext = { value: false };
+    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+    const edited = s.render().engineVoices;
+    refuseNext.value = true;
+    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021", catalog: true });
+    assert.deepEqual(s.render().engineVoices, edited, "the check being edited still waits");
+    assert.deepEqual(s.render().engineChecks.voicevox && { ...s.render().engineChecks.voicevox, request_id: "" },
+        { request_id: "", pending: false, connected: false, error_code: "tts_engine_request_invalid" });
+    // A refused edited check leaves a catalog check of the same engine as it was.
+    const catalog = s.render().engineChecks.voicevox;
+    await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+    assert.equal(s.render().engineVoices?.pending, false);
+    assert.equal(s.render().engineChecks.voicevox, catalog);
 });
 
 // A check whose answer never came (its wait ran out) ends on its own, as not confirmed: the voice
@@ -134,6 +154,8 @@ test("a check whose answer never came ends as not confirmed, and leaves the page
     assert.deepEqual(engineChecks.aivisspeech && { ...engineChecks.aivisspeech, request_id: "" },
         { request_id: "", pending: false, connected: false, error_code: "voice_request_unconfirmed" });
     assert.equal(error, "voice_route_closed");
+    // A caller that reads the answer has none.
+    assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }, {}), false);
 });
 
 test("a switch that could not be sent waits for nothing, and a late failure leaves a newer switch waiting", async context => {

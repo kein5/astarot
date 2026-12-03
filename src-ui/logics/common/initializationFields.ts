@@ -1,5 +1,5 @@
 import { answerCodecs } from "../ipc/codecs/index.ts";
-import { like } from "../ipc/codecs/decode.ts";
+import { codec, like } from "../ipc/codecs/decode.ts";
 
 // How a setting of SETTINGS_ARRAY (ui_config_setter.ts) talks to the backend.
 export type SettingLogicsTemplateId =
@@ -40,7 +40,7 @@ export const initialLanguages = (target = false): LanguageSelections => Object.f
     Object.fromEntries((target ? tabs : ["1"]).map(slot => [slot, { language: "", country: "", enable: slot === "1" }]))]));
 // A value of the kind of a setting's default (decode.ts, like): the check the setting's later
 // answers go through too, where its value is an object (codecs/settings.ts).
-const matches = (fallback: unknown): InitializationValidator => value => like(fallback)(value, "value") === null;
+const matches = (fallback: unknown): InitializationValidator => value => codec(like(fallback)).decode(value).ok;
 
 export const createInitializationValidators = (settings: readonly SettingDefinition[]): InitializationValidators => {
     const validators: InitializationValidators = {};

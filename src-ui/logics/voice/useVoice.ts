@@ -323,10 +323,10 @@ const ENGINE_VOICES = "/get/data/tts_engine_voices";
 // connected, with the refusal's code. The refusal is said by its notice, as before. A check whose
 // answer never came ends as not confirmed, on its own: the voice page's error is not the check's.
 const endEngineCheck = (data: VoiceRequestData | null | undefined, error_code: string) => {
-    const request_id = data?.request_id, engineVoices = voice.get("engineVoices");
-    if (!request_id) return;
+    if (!data?.request_id) return;
+    const { request_id } = data, engineVoices = voice.get("engineVoices");
     if (engineVoices?.request_id === request_id) voice.set("engineVoices", { ...engineVoices, pending: false, connected: false, error_code });
-    const checks = voice.get("engineChecks"), engine = `${data?.engine}`;
+    const checks = voice.get("engineChecks"), engine = `${data.engine}`;
     if (checks[engine]?.request_id === request_id)
         voice.set("engineChecks", { ...checks, [engine]: { request_id, pending: false, connected: false, error_code } });
 };

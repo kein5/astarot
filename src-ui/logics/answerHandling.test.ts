@@ -460,6 +460,15 @@ test("a typed message answered in another shape is marked as failed", async () =
     assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), []);
 });
 
+// Another Talk AI partner starts with its own voice: the core cleared the voice (#1504).
+test("a partner chosen asks for the Talk AI voice again", async () => {
+    const r = await loadRecordedRoutes();
+    r.receive("/set/data/talk_ai_provider", 400, { error_code: "invalid" });
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), []);
+    r.receive("/set/data/talk_ai_provider", 200, "openai");
+    assert.deepEqual(r.argsOf("ipcClient.sendCommand"), [["/get/data/talk_ai_voice"]]);
+});
+
 // What the core changed is read again whatever the shape of its answer: the core did what was
 // asked before it answered.
 test("an answer of another shape still has what the core changed read again", async () => {

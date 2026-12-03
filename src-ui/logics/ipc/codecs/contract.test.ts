@@ -43,6 +43,8 @@ test("the settings whose value is an object refuse an answer their pages could n
         ["/set/data/hotkeys", settingWith("hotkeys", { toggle_tts: "Control+T" }), "answer.toggle_tts is not a list"],
         ["/get/data/hotkeys", settingWith("hotkeys", { saved_phrase_1: [84] }), "answer.saved_phrase_1[0] is not a string"],
         ["/get/data/theme", { preset: "dark_plum", custom: { base: "#26163", accent: "#a47af5" } }, "answer.custom.base is not a colour"],
+        ["/get/data/theme", { preset: "dark_plum", custom: { base: "#2616330", accent: "#a47af5" } }, "answer.custom.base is not a colour"],
+        ["/set/data/theme", { preset: "dark_plum", custom: { base: "#261633", accent: "x#a47af5" } }, "answer.custom.accent is not a colour"],
         ["/set/data/overlay_desktop_placement", { x: 1.5, y: 2 }, "answer.x is not a whole number"],
         ["/get/data/overlay_desktop_placement", { x: null, y: 2 }, "answer.x is not a whole number"],
         ["/get/data/path_logs", { path: "<state>/logs", error_code: 1 }, "answer.error_code is not a string"],
@@ -93,6 +95,9 @@ const catalogEntry = (group: "engine" | "api", change: Record<string, unknown>) 
     const catalog = coreAnswerOf("/get/data/translation_catalog") as Record<"engine" | "api", Record<string, unknown>[]>;
     return { ...catalog, [group]: [{ ...catalog[group][0], ...change }, ...catalog[group].slice(1)] };
 };
+// A speech recognition API the user added, as transcription_catalog_view makes it.
+const asrEntry = (change: Record<string, unknown>) => ({ id: "a", origin: "user", name: "Home", protocol: "openai_compatible",
+    url: "http://127.0.0.1:8000/v1", model: "", has_key: false, status: "ok", ...change });
 // The core's speech server state with one server's row changed.
 const serversWith = (server: string, change: Record<string, unknown>) => {
     const state = coreAnswerOf("/get/data/speech_server_state") as Record<string, Record<string, unknown>>;
@@ -105,6 +110,25 @@ const text = { message: "a", transliteration: [] };
 test("/get/data/io_flow takes a map whose lanes list no live voice", () => {
     const map = flowWith(lane => ({ ...lane, outputs: lane.outputs.filter(row => row.id !== "live_voice") }));
     assert.deepEqual(decodeAnswer("/get/data/io_flow", map), { ok: true, value: map });
+});
+
+// Each word a codec takes passes: the states, phases, kinds, roles and sources the core sends.
+test("every word a codec allows passes", () => {
+    const hardware = "/get/data/model_download_hardware", endpoints = "/get/data/realtime_asr_endpoints", options = "/get/data/tts_model_options";
+    const cases: [string, unknown][] = [
+        ...["ok", "missing", "unsupported"].map((status): [string, unknown] => ["/get/data/translation_catalog", catalogEntry("engine", { status })]),
+        ...["builtin", "user"].map((origin): [string, unknown] => ["/get/data/translation_catalog", catalogEntry("api", { origin, status: "ok" })]),
+        ...["ok", "unsupported"].map((status): [string, unknown] => ["/get/data/transcription_catalog", { api: [asrEntry({ status })], protocols: [] }]),
+        ...["cpu", "gpu", "igpu"].map((kind): [string, unknown] => [hardware,
+            answerWith(hardware, { devices: [{ name: "Vulkan0", description: "a", kind, memory_total: 1, memory_free: null }] })]),
+        ...["unknown", "probing", "ready", "failed", "closed"].map((phase): [string, unknown] => [hardware, answerWith(hardware, { phase })]),
+        ...["ok", "missing", "changed"].map((status): [string, unknown] => ["/get/data/user_models", { models: [userModel({ status })] }]),
+        ...["mic", "speaker"].map((source): [string, unknown] => [endpoints, answerWith(endpoints, { source })]),
+        ...["stopped", "preparing", "ready", "stopping", "failed"].map((state): [string, unknown] => ["/get/data/speech_server_state",
+            serversWith("asr", { state, low_latency: { state: "ready", error_code: null }, notice: "speech_server_cpu_fallback" })]),
+        ...["japanese", "multilingual"].map((role): [string, unknown] => [options, answerWith(options, { role })]),
+    ];
+    for (const [endpoint, value] of cases) assert.deepEqual(decodeAnswer(endpoint, value), { ok: true, value }, JSON.stringify(value).slice(0, 120));
 });
 
 // The start-up snapshot reads every value with nothing (lifecycle.rs, snapshot_of): a read that
@@ -217,6 +241,13 @@ for (const [endpoint, broken, error] of [
     ["/get/data/speech_server_state", serversWith("asr", { state: "waiting" }), "answer.asr.state is not a phase of a server"],
     ["/get/data/speech_server_state", serversWith("japanese", { generation: -1 }), "answer.japanese.generation is not a count"],
     ["/get/data/speech_server_state", serversWith("asr_listening", { low_latency: "on" }), "answer.asr_listening.low_latency is not an object"],
+    ["/get/data/speech_server_state", serversWith("japanese", { low_latency: { state: 1 } }), "answer.japanese.low_latency.state is not a string"],
+    ["/get/data/speech_server_state", serversWith("japanese", { low_latency: { state: "ready", error_code: 1 } }),
+        "answer.japanese.low_latency.error_code is not a string"],
+    ["/get/data/speech_server_state", serversWith("multilingual", { generation: "1" }), "answer.multilingual.generation is not a count"],
+    ["/get/data/translation_catalog", catalogEntry("engine", { status: "gone" }), "answer.engine[0].status is not an entry's state"],
+    ["/get/data/transcription_catalog", { api: [asrEntry({ status: "missing" })], protocols: [] }, "answer.api[0].status is not an entry's state"],
+    ["/get/data/transcription_catalog", { api: [asrEntry({ origin: "builtin" })], protocols: [] }, "answer.api[0].origin is not an entry the user added"],
     ["/get/data/speech_server_devices", { devices: [{ kind: "gpu", name: "Vulkan0" }] }, "answer.devices[0].label is not a string"],
     // The log says a notice's code for its source, or its message.
     ["/run/word_filter", { message: 1 }, "answer.message is not a string"],
