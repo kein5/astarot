@@ -217,14 +217,7 @@ fn without_tests(text: &str) -> &str {
 /// The files of `src/` that still write a code of the core's table, other than the full error
 /// body's, as a string: files whose own codes are not all rows yet (#1796). A pull request that
 /// moves a file's codes into the table takes the file out.
-const STILL_STRINGS: &[&str] = &[
-    "controller/downloads.rs",
-    "controller/realtime_asr.rs",
-    "controller/transcription_catalog.rs",
-    "controller/translation_catalog.rs",
-    "controller/voice/audition.rs",
-    "controller/voice/mod.rs",
-];
+const STILL_STRINGS: &[&str] = &["controller/realtime_asr.rs", "controller/voice/audition.rs", "controller/voice/mod.rs"];
 
 #[test]
 fn the_core_names_every_code_of_the_table_by_its_variant() {

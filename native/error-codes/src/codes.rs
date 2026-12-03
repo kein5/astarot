@@ -285,11 +285,17 @@ codes! {
     ModelTargetBusy = "model_target_busy" => refusal(Conflict),
     /// A check of a model that is not on the PC: it may pass once the model is downloaded (#1263).
     ModelNotDownloaded = "model_not_downloaded" => refusal(Conflict),
+    /// The engine entry is the selected local model: choose another before removing it.
     TranslationCatalogInUse = "translation_catalog_in_use" => refusal(Conflict),
+    /// The entry cannot be used now: its folder is gone or its runtime or protocol is unknown.
     TranslationCatalogUnusable = "translation_catalog_unusable" => refusal(Conflict),
+    /// The secret store could not be read now (locked, not running, a file it cannot read): the
+    /// key may well be there, so nothing is changed.
     TranslationCatalogKeyUnreadable = "translation_catalog_key_unreadable" => refusal(Conflict),
     TranslationCatalogExists = "translation_catalog_exists" => refusal(Conflict),
+    /// The entry names a protocol this version cannot use.
     TranscriptionCatalogUnusable = "transcription_catalog_unusable" => refusal(Conflict),
+    /// As `translation_catalog_key_unreadable`, for the transcription catalog.
     TranscriptionCatalogKeyUnreadable = "transcription_catalog_key_unreadable" => refusal(Conflict),
     TranscriptionCatalogExists = "transcription_catalog_exists" => refusal(Conflict),
     TranscriptionCatalogUnreadable = "transcription_catalog_unreadable" => refusal(Conflict),
@@ -310,4 +316,38 @@ codes! {
     LogDirectoryNotDirectory = "log_directory_not_directory" => refusal(BadRequest),
     LogDirectoryMissing = "log_directory_missing" => refusal(BadRequest),
     LogDirectoryUnwritable = "log_directory_unwritable" => refusal(BadRequest),
+    // The model downloads and the user's models (`controller/downloads.rs`), and the user's
+    // catalogs (`controller/translation_catalog.rs`, `controller/transcription_catalog.rs`) with
+    // local translation's checks of an entry (`controller/translation_llama.rs`,
+    // `controller/translation_onnx.rs`). Each is answered with 400 (`errors::refusal_status`).
+    /// A request to the downloads that is not of the expected shape.
+    DownloadRequestInvalid = "download_request_invalid" => refusal(BadRequest),
+    /// A download's start, check or cancel failed without a code of its own.
+    DownloadFailed = "download_failed" => refusal(BadRequest),
+    /// Putting a downloaded or registered model into the settings failed without a code of its
+    /// own.
+    DownloadApplyFailed = "download_apply_failed" => refusal(BadRequest),
+    /// A model of the user's could not be registered or removed, without a code of its own.
+    UserModelsWriteFailed = "user_models_write_failed" => refusal(BadRequest),
+    /// A request to use a model of the user's that is not of the expected shape.
+    UserModelInvalid = "user_model_invalid" => refusal(BadRequest),
+    /// An OpenAI-compatible entry needs a key, as the engine it switches does.
+    TranslationCatalogKeyRequired = "translation_catalog_key_required" => refusal(BadRequest),
+    /// The entry's key is neither in memory nor in the secret store.
+    TranslationCatalogKeyMissing = "translation_catalog_key_missing" => refusal(BadRequest),
+    /// The address did not answer, or did not accept the key.
+    TranslationCatalogConnectFailed = "translation_catalog_connect_failed" => refusal(BadRequest),
+    /// Switching the local model failed.
+    TranslationCatalogUseFailed = "translation_catalog_use_failed" => refusal(BadRequest),
+    /// The file is not a GGUF file of Gemma 3's architecture (TranslateGemma's).
+    TranslationCatalogGgufInvalid = "translation_catalog_gguf_invalid" => refusal(BadRequest),
+    /// A model whose languages the app cannot name: none of the codes the entry or the model
+    /// names is one its runtime knows.
+    TranslationLanguagesUnknown = "translation_languages_unknown" => refusal(BadRequest),
+    /// An entry needs a key, as the custom Whisper server engine does.
+    TranscriptionCatalogKeyRequired = "transcription_catalog_key_required" => refusal(BadRequest),
+    /// As `translation_catalog_key_missing`, for the transcription catalog.
+    TranscriptionCatalogKeyMissing = "transcription_catalog_key_missing" => refusal(BadRequest),
+    /// As `translation_catalog_connect_failed`, for the transcription catalog.
+    TranscriptionCatalogConnectFailed = "transcription_catalog_connect_failed" => refusal(BadRequest),
 }
