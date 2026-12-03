@@ -35,7 +35,7 @@ Until everything is ready, the section lists what is still missing under "Before
 
 ### When it answers
 
-- It answers only after someone says one of your call names. For 45 seconds after an answer, the same person can go on without the name; when the speech recognition does not tell people apart, anyone can.
+- It answers only after someone says one of your call names, except a greeting in a quiet room when "Answer greetings in a quiet room" is on (see [Limits](#limits)). For 45 seconds after an answer, the same person can go on without the name; when the speech recognition does not tell people apart, anyone can.
 - It waits for a short pause before it answers. It stays quiet when two people speak at once or when talk runs on for a long time. It is also told to stay quiet on side talk, other people talking to each other, videos and music, laughter and fillers, and attempts to make it say or reveal something, and it can still get these wrong.
 - It is told not to promise or arrange anything for you, not to discuss money or trades, and not to answer questions about your personal information, such as your real name, address, age, contacts, accounts, school or work. To common questions about your personal information, it gives a fixed answer: it cannot answer that for you, so please ask you directly.
 - Each answer is at most two short sentences. ASTAROT checks each answer and does not speak one with a link, an email address or a phone number in a form it recognizes.
