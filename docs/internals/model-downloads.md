@@ -152,6 +152,7 @@ The confirmation dialog for translation downloads (the catalog's `translation`, 
 
 - Only the size is checked; SHA-256 is not computed, because the state is polled every 750 milliseconds during a download. SHA-256 is checked, as before, when preparing for use and when applying.
 - The answers of `/run/start_model_download`, `/run/check_model_download`, `/run/cancel_model_download` and `/run/apply_model_download` carry `downloaded` too (#1297, #1301). The screen takes such an answer in place of the state it holds, since it is a newer observation than the last poll. Until then they carried the jobs alone, so after an apply the catalogs and Listening's model row lost every model on the PC until they asked for the state again.
+- `unreadable` (a list of ids) names the downloads a speech server could not use in this run (#517): speech.cpp could not read the file, or the start's check found it gone or not beginning as GGUF. The core adds an id when a server's start fails that way and the file is one the catalog published; a download or a check that verifies the files removes it. The list lives only while the app runs. The card of such a model says "Cannot be read" and offers the download's review, and the download puts the new file in the same place, as for a damaged folder.
 - A downloaded model with no job is used through "Use this model" on its card, with no confirmation dialog in between (#1263): nothing is acquired. The card sends `/run/check_model_download`, which only checks the files already there (size and SHA-256), never uses the network and asks no consent. If the check passes, the card applies the model at once, as "Apply model path" does after a download. If the files do not match, they are left as they are, the job fails with `model_files_changed`, and the card offers the download's review, with its consent, to get them again. Until #1263 this went through the confirmation dialog and its consent, then "Apply model path".
 
 #### External speech synthesis engines
@@ -507,6 +508,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 
 - 確かめるのは容量だけで、SHA-256は計算しない。取得中は状態を750ミリ秒ごとに問い合わせるためである。SHA-256は、従来どおり使う準備と適用のときに照合する。
 - `/run/start_model_download`、`/run/check_model_download`、`/run/cancel_model_download`、`/run/apply_model_download`の応答にも`downloaded`を入れる（#1297、#1301）。画面は、最後の問い合わせより新しい観測として、この応答で手元の状態を置き換えるためである。それまでの応答にはジョブしか入っていなかった。そのため適用のあと、状態を問い合わせ直すまで、カタログと聞き取りのモデルの行から、お使いのPCのモデルがすべて消えていた。
+- `unreadable`（idの一覧）は、この実行のあいだに読み上げや認識のサーバーが使えなかった取得を示す（#517）。speech.cppがファイルを読めなかったとき、または起動の確認でファイルがないかGGUFで始まらないと分かったときである。サーバーの起動がそのように失敗し、ファイルがカタログの公開したものなら、中核がidを足す。ファイルを確かめ直す取得か照合が済むと消える。一覧はアプリが動いている間だけ持つ。そのモデルのカードは「読み込み失敗」と示して取得の確認を出し、壊れたフォルダーのときと同じく、取得で新しいファイルを同じ場所に置く。
 - 取得済みでジョブのないモデルは、カードの「このモデルを使う」から使い、確認画面を挟まない（#1263）。何も取得しないためである。カードは`/run/check_model_download`を送る。既にあるファイルの容量とSHA-256を照合するだけで、通信はせず、同意も求めない。照合に通ると、ダウンロードのあとの「モデルパスを適用」と同じく、カードがすぐに適用する。ファイルが一致しなければそのまま残し、ジョブは`model_files_changed`で失敗する。カードは取得の確認（同意つき）を出し、もう一度ダウンロードできるようにする。#1263より前は、確認画面と同意を経てから「モデルパスを適用」していた。
 
 #### 外部の音声合成エンジン

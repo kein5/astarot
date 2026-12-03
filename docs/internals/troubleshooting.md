@@ -13,6 +13,7 @@
 | `language_or_text_unavailable` | Your own language, the selected translation target, a valid translated text, and a separate port for a server in another language |
 | `audio_devices_unavailable` | On Windows, the WASAPI devices (from 0.5.0 the core's `native/audio-routing` reads them directly; up to 0.4, PyAudioWPatch). On Linux, the user's PipeWire session (the 0.5.0 core reads it with libpipewire-0.3; up to 0.4, pw-dump) |
 | `speech_server_vulkan_missing` | The Vulkan build of speech.cpp cannot find the loader. Check `vulkan-1.dll` on Windows and `libvulkan.so.1` on Linux. To use the CPU on Linux, choose "CPU" under "Inference device" |
+| `speech_server_model_unreadable` | speech.cpp could not read a model file: it is not GGUF, or it is shorter than its header says. When the catalog downloaded it, its card says "Cannot be read"; download it again from there (the speech recognition switch's dialog offers this too). For a file of your own, choose another file (#517) |
 | `vc_feedback_blocked` | On Windows, the input and the output are the two ends of the same virtual cable. Choose a real microphone as the input |
 | `vc_capture_overrun`, `vc_block_expired` | Conversion is not keeping up with real time, on the GPU or on the CPU. Stop other apps that use the GPU, and when conversion runs on the CPU, also apps that use much of the CPU. While conversion runs, "Inputs and outputs" shows the measured "Round trip" in ms on the voice changer; a large value means the conversion takes long to return each block. The steps for Windows are [here](local-setup-windows.md#rvc) |
 | `output_missing*` / `output_disconnected` | Refresh the list and choose the device again explicitly. There is no automatic switch to the default device |
@@ -44,6 +45,7 @@ In the settings UI, the voice name is typed in as the name registered with serve
 | `language_or_text_unavailable` | 自分の言語、選択した翻訳先、有効な訳文、他言語サーバーの別ポート |
 | `audio_devices_unavailable` | WindowsはWASAPIのデバイス（0.5.0から中核の`native/audio-routing`が直接読む。0.4まではPyAudioWPatch）、LinuxはユーザーのPipeWireセッション（0.5.0の中核はlibpipewire-0.3で読む。0.4まではpw-dump） |
 | `speech_server_vulkan_missing` | Vulkan版のspeech.cppがローダーを見つけられない。Windowsでは `vulkan-1.dll`、Linuxでは `libvulkan.so.1` を確認する。LinuxでCPUを使う場合は、推論デバイスで「CPU」を選ぶ |
+| `speech_server_model_unreadable` | speech.cppがモデルのファイルを読めなかった。GGUFでないか、ヘッダーが示すより短い。カタログから取得したファイルならカードに「読み込み失敗」と出るので、そこから取得し直す（音声認識のスイッチのダイアログも勧める）。自分のファイルなら、別のファイルを選ぶ（#517） |
 | `vc_feedback_blocked` | Windowsで入力と出力が同じ仮想ケーブルの両端。入力に実際のマイクを選ぶ |
 | `vc_capture_overrun`、`vc_block_expired` | GPUかCPUでの変換が実時間に追いついていない。GPUを使うほかのアプリを止める。CPUで変換しているときは、CPUを多く使うほかのアプリも止める。変換している間は、「入力と出力」のボイスチェンジャーに、計った「往復」の時間（ms）が出る。大きければ、変換がブロックを返すまでに時間がかかっている。Windowsの手順は[ここ](local-setup-windows.md#rvc) |
 | `output_missing*` / `output_disconnected` | 一覧更新・明示再選択。既定デバイスへ自動切替しない |
