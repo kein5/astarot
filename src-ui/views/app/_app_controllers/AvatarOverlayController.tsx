@@ -82,20 +82,25 @@ export const AvatarOverlayController = () => {
     // what the avatar shows now and never from an earlier conversation's.
     // The number of the last cue handed over; null until the window has its first since it opened.
     const sent = useRef<number | null>(null);
+    // Counts the times the window was closed: a cue still waiting to be handed over when it closed
+    // is dropped, so it cannot reach the next window.
+    const closings = useRef(0);
     const handing = useRef(Promise.resolve());
     const session = view.status.session_id;
     useEffect(() => {
         if (!open) {
+            if (sent.current !== null) closings.current += 1;
             sent.current = null;
             return;
         }
+        const opening = closings.current;
         const after = sent.current;
         const due = after === null
             ? recent.filter(entry => entry.session === session).slice(-1)
             : recent.filter(entry => entry.number > after);
         sent.current = count;
         for (const { cue } of due) {
-            handing.current = handing.current.then(() => invoke("avatar_overlay_cue", { cue })).then(() => failure.update.succeeded(), error => {
+            handing.current = handing.current.then(() => opening === closings.current ? invoke("avatar_overlay_cue", { cue }) : undefined).then(() => failure.update.succeeded(), error => {
                 console.error("The avatar's cue could not be handed over", error);
                 notifyFailure("update", error);
             });

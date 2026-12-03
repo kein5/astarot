@@ -30,6 +30,32 @@ export class ModelError extends Error {
     }
 }
 
+// The size of a PNG or JPEG image from its header, without decoding it; null for another kind or a
+// header that cannot be read, which is then measured after decoding.
+export const imageSize = (bytes: Uint8Array): { width: number; height: number } | null => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length >= 24 && view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452) {
+        return { width: view.getUint32(16), height: view.getUint32(20) };
+    }
+    if (bytes.length >= 4 && view.getUint16(0) === 0xffd8) {
+        let at = 2;
+        while (at + 9 <= bytes.length && bytes[at] === 0xff) {
+            const marker = bytes[at + 1];
+            const length = view.getUint16(at + 2);
+            // The start-of-frame markers (SOF0 to SOF15, apart from DHT, JPG and DAC) carry the size.
+            if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+                return { width: view.getUint16(at + 7), height: view.getUint16(at + 5) };
+            }
+            at += 2 + length;
+        }
+    }
+    return null;
+};
+
+// Whether an image this large, with the pixels counted so far, goes past the limits.
+const tooLarge = (width: number, height: number, pixels: number) =>
+    width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE || pixels + width * height > MAX_IMAGE_PIXELS;
+
 // What decoding a model's images found: the bitmaps made, closed when the model goes, and whether
 // an image pointed outside the file.
 export interface DecodedImages {
@@ -56,15 +82,23 @@ export const decodeInlineImages = (parser: GLTFParser, found: DecodedImages = { 
             return Promise.reject(new ModelError("avatar_model_external_image"));
         }
         const texture = parser.getDependency("bufferView", source.bufferView)
-            .then((view: ArrayBuffer) => createImageBitmap(new Blob([view], { type: source.mimeType ?? "image/png" }),
-                { premultiplyAlpha: "none", colorSpaceConversion: "none" }))
+            .then((view: ArrayBuffer) => {
+                // Refused from its header where it says its size, before any of it is decoded.
+                const size = imageSize(new Uint8Array(view));
+                if (size && tooLarge(size.width, size.height, found.pixels ?? 0)) {
+                    found.tooLarge = true;
+                    throw new ModelError("avatar_model_images_too_large");
+                }
+                return createImageBitmap(new Blob([view], { type: source.mimeType ?? "image/png" }),
+                    { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+            })
             .then(bitmap => {
-                found.pixels = (found.pixels ?? 0) + bitmap.width * bitmap.height;
-                if (bitmap.width > MAX_IMAGE_SIDE || bitmap.height > MAX_IMAGE_SIDE || found.pixels > MAX_IMAGE_PIXELS) {
+                if (tooLarge(bitmap.width, bitmap.height, found.pixels ?? 0)) {
                     bitmap.close();
                     found.tooLarge = true;
                     throw new ModelError("avatar_model_images_too_large");
                 }
+                found.pixels = (found.pixels ?? 0) + bitmap.width * bitmap.height;
                 found.bitmaps.push(bitmap);
                 const made = new Texture(bitmap);
                 made.needsUpdate = true;
