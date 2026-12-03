@@ -4,7 +4,6 @@
 //! and the downloads are the stand-ins native/voice-conversion's tests use too
 //! (`astarot-test-fakes`).
 
-use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -152,24 +151,6 @@ pub fn source(name: &str) -> Source {
     let identity = wasapi(name);
     let endpoint = Endpoint { cookie: astarot_audio_routing::naming::crc32(identity.as_bytes()), serial: 0, name: identity, media_class: "Audio/Source".into() };
     Source { id: SourceId::from(&endpoint), label: name.into() }
-}
-
-/// A runtime folder the fake worker accepts, a model, and the options of an RVC start. The model's
-/// text says how the worker behaves (`convert`, `cpu`, `silence`, ...).
-pub fn rvc_files(behaviour: &str) -> (tempfile::TempDir, Value) {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join("rvc");
-    std::fs::create_dir_all(runtime.join("lib")).unwrap();
-    std::fs::write(runtime.join("lib").join(astarot_voice_conversion::worker::ort_library()), b"x").unwrap();
-    for asset in astarot_voice_conversion::worker::ASSETS {
-        let path = runtime.join("assets").join(asset);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"x").unwrap();
-    }
-    let model = dir.path().join("voice.pth");
-    std::fs::write(&model, behaviour).unwrap();
-    let options = json!({ "engine": "rvc", "runtime": runtime.to_str().unwrap(), "model": model.to_str().unwrap(), "index": "", "pitch": 0, "index_rate": 0 });
-    (dir, options)
 }
 
 impl FakeVoice {

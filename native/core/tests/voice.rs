@@ -16,9 +16,9 @@ mod common;
 
 use common::fake_audio::FakeAudio;
 use common::fake_tts::FakeTts;
-use common::fake_voice::{rvc_files, source, wasapi, FakeVoice, MonitorFault, MANAGED_VC};
+use common::fake_voice::{source, wasapi, FakeVoice, MonitorFault, MANAGED_VC};
 use common::net::{eventually, eventually_or};
-use common::{error_code, Setup, Ui};
+use common::{error_code, rvc_files, Setup, Ui};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};

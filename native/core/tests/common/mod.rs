@@ -282,3 +282,23 @@ pub fn error_code(answer: &Value) -> &str {
 pub fn languages(language: &str, country: &str) -> Value {
     json!({ "language": language, "country": country, "enable": true })
 }
+
+/// A runtime folder the fake RVC worker (`fake_voice`) accepts, a model, and the options of an RVC
+/// start. The model's text says how the worker behaves (`convert`, `cpu`, `silence`, ...). It is
+/// here rather than in `fake_voice.rs`, which the browser's core host includes and which has no
+/// `tempfile` there (native/browser-core-bridge/src/services.rs).
+pub fn rvc_files(behaviour: &str) -> (tempfile::TempDir, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("rvc");
+    std::fs::create_dir_all(runtime.join("lib")).unwrap();
+    std::fs::write(runtime.join("lib").join(astarot_voice_conversion::worker::ort_library()), b"x").unwrap();
+    for asset in astarot_voice_conversion::worker::ASSETS {
+        let path = runtime.join("assets").join(asset);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+    let model = dir.path().join("voice.pth");
+    std::fs::write(&model, behaviour).unwrap();
+    let options = json!({ "engine": "rvc", "runtime": runtime.to_str().unwrap(), "model": model.to_str().unwrap(), "index": "", "pitch": 0, "index_rate": 0 });
+    (dir, options)
+}
