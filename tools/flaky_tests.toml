@@ -1,0 +1,45 @@
+# What was decided about each flaky test: a test that failed and passed when the same CI run was
+# run again (issue #1073). The weekly count (.github/workflows/ci-failures.yml) finds them in the
+# logs and lists them with an owner and a deadline, without an entry here. By the deadline, the
+# owner fixes the test or quarantines it, and records which here; the weekly run fails while a
+# listed test is past its deadline and has no decision. docs/development.md, "Flaky tests", has
+# the steps; `python3 tools/flaky_tests.py --check` (also run by the developer CLI tests) checks
+# the form of this file.
+#
+# A test is named by its file and its name in the file, as the weekly list gives it:
+# "native/adapters/tests/obs.rs::the_page_refuses_invalid_tokens",
+# "tests/integration/startup.spec.ts::<describe> › <test>".
+#
+# - state = "fixed": the fix reached develop on `fixed` (a date), in `pull_request`. The list
+#   leaves out what failed up to that day; a failure that passes when run again after it lists the
+#   test again. An entry whose fix is more than 28 days old can be removed.
+# - state = "quarantined": the test is skipped, with the reason, and `issue` tracks the work to fix
+#   it. The test's file must name the issue (in the skip's reason or a comment by it). When the
+#   test runs again, change the entry to "fixed".
+# - state = "open": a test the list should show though the logs did not make it flaky (a test that
+#   failed on more than one branch, say), or a later deadline. `deadline` and `reason` are needed.
+# - `owner` ("rust", "ts" or "python") is needed only when it is not the side the file is on.
+
+[[tests]]
+test = "native/adapters/tests/obs.rs::the_page_accepts_the_token_and_protects_the_response"
+state = "fixed"
+fixed = 2026-11-28
+pull_request = 1416
+
+[[tests]]
+test = "native/adapters/tests/obs.rs::the_connection_metadata_needs_a_bearer_token"
+state = "fixed"
+fixed = 2026-11-28
+pull_request = 1416
+
+[[tests]]
+test = "native/adapters/tests/obs.rs::the_page_refuses_invalid_tokens"
+state = "fixed"
+fixed = 2026-11-28
+pull_request = 1416
+
+[[tests]]
+test = "native/adapters/tests/obs.rs::the_page_follows_a_new_token_at_once"
+state = "fixed"
+fixed = 2026-11-28
+pull_request = 1416
