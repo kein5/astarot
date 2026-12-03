@@ -5,7 +5,7 @@ era: rust-core
 validity: current
 implementation_status: implemented
 implementation_checked: 2026-12-03
-implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機でアプリを通した確認（DirectML の経路と OS の DirectML.dll）は残っている。制限のあるキャラクターを含む VVM（6、7、15、16、17、18、20.vvm、決定の 4）は Issue #1747 で入った。TERMS.txt が制限する使い方を人物ごとの制限の種類にし、取得の前に種類ごとに確認を求め、声の選択でも示す。"
+implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機（Intel Iris Xe と RTX 3060 Ti の PC）では、2026-12-03 にアプリを通して DirectML の経路の読み上げを確かめた（Issue #1747）。読み込まれた DirectML.dll は System32 の 1.15.6 で、古い 1.13.1 をワーカーとアプリの隣に置いても一度も読み込まれなかった。VRChat を動かしていない条件で実時間の 8.57 倍で合成し、出力先のループバックに音声が届いた。計算に使われた GPU は RTX 3060 Ti で、VOICEVOX CORE のログが示す GPU とは違った（本文の冒頭の計測の注記）。制限のあるキャラクターを含む VVM（6、7、15、16、17、18、20.vvm、決定の 4）は Issue #1747 で入った。TERMS.txt が制限する使い方を人物ごとの制限の種類にし、取得の前に種類ごとに確認を求め、声の選択でも示す。"
 evidence:
   - docs/adr/adr-019-voicevox-core-tts-runtime-exception.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
@@ -48,6 +48,8 @@ In this ADR, "the app" means the app in this repository. Its display name is AST
 > - **The representative pack**: `0.vvm` stays the representative pack, and Amehare Hau (雨晴はう) stays selectable. `TERMS.txt` (`0.16.1` to `0.17.1`) has no entry for this character, so the app links to the character's own terms and shows their conditions (no R18 use, no audio that VOICEVOX did not generate directly). A catalog restriction kind means "no voice conversion" and is set per character: for such a character, the route from TTS into voice conversion is off, and the screen says why.
 > - **Credits in VRChat**: besides the four places of item 6, the voice choice suggests putting the credit in the VRChat profile or a similar place.
 > - **Distribution**: the GitHub release bundles only the worker; the C API, `voicevox_onnxruntime`, the dictionary and the VVMs are downloaded after consent. The SignPath Foundation's conditions do not allow proprietary components in a signed package, and `voicevox_onnxruntime` and the VVMs are proprietary. The Microsoft Store version leaves out in-app VOICEVOX until its handling in the Store is decided, and offers only the external engines of ADR-008.
+
+> **Measurement note** (2026-12-03, Issue #1747): The VOICEVOX CORE log can name a GPU that DirectML does not compute on. On the Windows PC of the measurements, which has an Intel Iris Xe and an NVIDIA GeForce RTX 3060 Ti, the log said that DirectML uses GPU 0 and that GPU 0 is the Iris Xe, but the load appeared on the RTX 3060 Ti every time. The order in which DXGI lists the GPUs seems not to match the GPU that DirectML uses. The worker cannot choose the GPU either: the initialize options of the C API have only the acceleration mode and the number of CPU threads. So in the data of the 2026-11-29 measurements, the runs `smoke_igpu` and `smoke_rtx` both ran on the RTX 3060 Ti, although the name of the first says the integrated GPU. The 1.76 times in the decision note above was measured on the RTX 3060 Ti, and this does not change. To tell which GPU does the work, look at the load on each GPU that the OS shows, not at the log.
 
 ## 1. Context
 
@@ -193,6 +195,8 @@ Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[A
 > - **代表パック**：`0.vvm` を代表パックのままにし、雨晴はうも選べるままにする。`TERMS.txt`（`0.16.1`〜`0.17.1`）にはこの人物の項目がないので、本人の規約へのリンクと、その条件（R18 の利用の禁止、VOICEVOX で直接生成していない音声の禁止）を示す。カタログに「声質変換に使わない」という制限の種類を持たせ、人物ごとに付ける。この制限のある人物では、読み上げから声質変換への経路を止め、その理由を画面に示す。
 > - **VRChat でのクレジット**：6 の 4 か所に加えて、声の選択の近くに、VRChat のプロフィールなどへクレジットを書く案内を出す。
 > - **配布**：GitHub のリリースに同梱するのはワーカーだけで、C API、`voicevox_onnxruntime`、辞書、VVM は同意のあとで取得する。SignPath Foundation の条件は、署名するパッケージに独自の部品を入れることを認めず、`voicevox_onnxruntime` と VVM は独自の部品である。Microsoft Store 版は、Store での扱いが決まるまでアプリ内の VOICEVOX を外し、ADR-008 の外部エンジンだけにする。
+
+> **計測の注記**（2026-12-03、Issue #1747）：VOICEVOX CORE のログが示す GPU と、DirectML が計算に使う GPU は、違うことがある。計測に使った Windows の PC（Intel Iris Xe と NVIDIA GeForce RTX 3060 Ti）では、ログは DirectML に GPU 0 を使い、GPU 0 は Iris Xe だと示したが、負荷は毎回 RTX 3060 Ti に出た。DXGI が GPU を並べる順と、DirectML が実際に使う GPU が一致していないとみられる。ワーカーの側でも GPU は選べない。C API の初期化のオプションには、加速の方式と CPU のスレッド数しかない。このため、2026-11-29 の計測のデータの `smoke_igpu` と `smoke_rtx` は、前者の名前は内蔵 GPU を指すが、どちらも RTX 3060 Ti で動いていた。上の決定の注記の 1.76 倍が RTX 3060 Ti で測った値であることは変わらない。計算に使われている GPU は、ログではなく、OS が示す GPU ごとの負荷で見分ける。
 
 ## 1. Context（背景）
 

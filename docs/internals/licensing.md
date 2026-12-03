@@ -824,6 +824,19 @@ The tests of `native/ocr-runtime` now keep part of their reference data in the r
 - The reordering applies the rules of the Unicode Bidirectional Algorithm (UAX #9) as they stood before Unicode 6.3, written from the specification. python-bidi (LGPL-3.0-or-later) served only to check the results on random lines; none of its code or files is in the repository.
 - The mirror images are the 362 mappings of `BidiMirroring.txt` of Unicode 6.0.0 (© Unicode, Inc., under the Unicode terms of use), which is the version python-bidi's table matches. The source file names that data file and its copyright holder. The bidirectional classes still come from `unicode-bidi` 0.3.18, which carries Unicode data tables of its own under MIT or Apache-2.0. `NOTICE.md` does not change.
 
+## Talk AI's local model and server (2026-12-03, #388)
+
+Talk AI's local family connects to a vLLM-Omni server that the user sets up, and its card recommends Qwen3-Omni with at least 24 GB of GPU memory, or 32 GB to run smoothly (ADR-018). The app neither bundles nor downloads the server or the model, so the release packages, `NOTICE.md` and the component list do not change. The licenses were read on Hugging Face and GitHub on 2026-12-03. No weights were downloaded; the sizes are the totals that the Hugging Face API returned.
+
+| Item | Details |
+|---|---|
+| Qwen3-Omni | [Qwen/Qwen3-Omni-30B-A3B-Instruct](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct/tree/26291f793822fb6be9555850f06dfe95f2d7e695) @ `26291f793822fb6be9555850f06dfe95f2d7e695`, 16-bit safetensors in 15 parts, 70,530,595,574 bytes in all. It takes text, images, audio and video. Of the three published variants, only Instruct has the talker that answers by voice; Thinking (`2f443cfc4c54b14a815c0e2bb9a9d6cbcd9a748b`) and Captioner (`a2bd106cbf527db5676e79662674da22b0545ec0`) answer in text only |
+| License of Qwen3-Omni | Apache-2.0. The model cards of all three variants say `license: other` with `license_name: apache-2.0` in their metadata, and none of the three repositories holds a license text or a license section. The publisher's GitHub repository [QwenLM/Qwen3-Omni](https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE) holds the full Apache-2.0 text with "Copyright 2025 Alibaba Cloud" (SHA-256 `8d5eb5f806d01e8f5ea2c5a52f7d68ebc54b196b1cfbe1cd5dfa4b94e482a9c6`). Hugging Face's license filter lists the models under "other", not under Apache-2.0 |
+| Conditions for redistributing Qwen3-Omni | Apache-2.0 allows redistribution and commercial use, and it puts no use restrictions on the people who use the model. A redistributor gives a copy of the license (from the GitHub repository, because the model repositories have none), marks modified files as modified (a quantized conversion counts as modified), keeps the notices of a `NOTICE` file (there is none) and does not use the Qwen name as a trademark |
+| MiniCPM-o 4.5 | [openbmb/MiniCPM-o-4_5](https://huggingface.co/openbmb/MiniCPM-o-4_5/tree/fb09628e98b1f55d8d5b863e0eccfcdd11bff499) @ `fb09628e98b1f55d8d5b863e0eccfcdd11bff499`, 20,048,635,820 bytes in all. Its card says that the weights and the code are under Apache-2.0 (section "Model License"), and its metadata says `apache-2.0`. The repository has no license file. Earlier MiniCPM models had a model license of their own, so a later version needs its license read again. #388 keeps it only as a record of a full-duplex candidate: it is not in the catalog, because its voice conversation is in English and Chinese only |
+| vLLM-Omni | [vllm-project/vllm-omni](https://github.com/vllm-project/vllm-omni) v0.34.0 (commit `06a28821a7f72bdb436c3df656b10f67fded0846`, 2026-11-21), Apache-2.0. A Python server that the user installs with its own dependencies (vLLM, PyTorch and the GPU's libraries). The app only speaks to its `/v1/realtime` over a WebSocket |
+| Handling | Neither the model nor the server is bundled or downloaded: the model is about 70 GB in 16 bits, and the server needs a Python runtime (ADR-018). The card names the recommended model and the GPU memory, and the user gets both from their providers. Apache-2.0 puts no condition on recommending the model. If the project ever publishes a conversion of Qwen3-Omni, the conditions above apply. Moshi and Shizuku-Duplex, the voice-only candidates of #388, are not in the catalog (decision 7 of PR #969), and their licenses were not read again |
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -1648,3 +1661,16 @@ VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/v
 
 - 並べ替えは、Unicodeの双方向のアルゴリズム（UAX #9）のUnicode 6.3より前の規則を、仕様から書いたもの。python-bidi（LGPL-3.0-or-later）は、乱数の行で結果を照らすためだけに使い、そのコードとファイルはリポジトリに入れていない。
 - 鏡像の表は、Unicode 6.0.0の`BidiMirroring.txt`の362件の対応（© Unicode, Inc.、Unicodeの利用条件）で、python-bidiの表と一致する版である。ソースのファイルに、そのデータのファイルと著作権者を書いた。文字の双方向の種類は引き続き`unicode-bidi` 0.3.18から取る。このクレートも、自身のUnicodeのデータの表をMITかApache-2.0で持つ。`NOTICE.md`は変わらない。
+
+## おしゃべりAIのローカルのモデルとサーバー（2026-12-03、#388）
+
+おしゃべりAIのローカル系は、利用者が立てるvLLM-Omniのサーバーにつなぐ。そのカードは、推奨のモデルにQwen3-Omniを挙げ、GPUのメモリは24 GB以上（快適に動かすには32 GB以上）と案内する（ADR-018）。アプリはサーバーもモデルも同梱せず、取得もしないので、配布物、`NOTICE.md`、部品の一覧は変わらない。ライセンスは2026-12-03にHugging FaceとGitHubで読んだ。重みは取得していない。大きさは、Hugging FaceのAPIが返した合計である。
+
+| 項目 | 内容 |
+|---|---|
+| Qwen3-Omni | [Qwen/Qwen3-Omni-30B-A3B-Instruct](https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct/tree/26291f793822fb6be9555850f06dfe95f2d7e695)@`26291f793822fb6be9555850f06dfe95f2d7e695`。16ビットのsafetensorsが15個で、合わせて70,530,595,574バイト。文字、画像、音声、動画を受ける。公開された3つの版のうち、声で答えるtalkerを持つのはInstructだけで、Thinking（`2f443cfc4c54b14a815c0e2bb9a9d6cbcd9a748b`）とCaptioner（`a2bd106cbf527db5676e79662674da22b0545ec0`）は文字だけで答える |
+| Qwen3-Omniのライセンス | Apache-2.0。3つの版のモデルカードは、どれもメタデータに`license: other`と`license_name: apache-2.0`と書いている。3つのリポジトリのどれにも、ライセンスの文もライセンスの節もない。発行元のGitHubのリポジトリ[QwenLM/Qwen3-Omni](https://github.com/QwenLM/Qwen3-Omni/blob/e4235853125589c789f06a2dd83e9f4126df5e9d/LICENSE)に、「Copyright 2025 Alibaba Cloud」を付けたApache-2.0の全文がある（SHA-256 `8d5eb5f806d01e8f5ea2c5a52f7d68ebc54b196b1cfbe1cd5dfa4b94e482a9c6`）。Hugging Faceのライセンスでの絞り込みでは、このモデルはApache-2.0ではなく「other」に出る |
+| Qwen3-Omniを再配布するときの条件 | Apache-2.0は再配布と商用の利用を認め、モデルを使う人に利用の制限を課さない。再配布する人は、ライセンスの写しを渡し（モデルのリポジトリにはないので、GitHubのリポジトリから取る）、変更したファイルに変更したことを示し（量子化した変換も変更に当たる）、`NOTICE`ファイルの告知を残し（そのファイルはない）、Qwenの名前を商標として使わない |
+| MiniCPM-o 4.5 | [openbmb/MiniCPM-o-4_5](https://huggingface.co/openbmb/MiniCPM-o-4_5/tree/fb09628e98b1f55d8d5b863e0eccfcdd11bff499)@`fb09628e98b1f55d8d5b863e0eccfcdd11bff499`、合わせて20,048,635,820バイト。モデルカードは、重みとコードがApache-2.0だと書き（「Model License」の節）、メタデータも`apache-2.0`である。リポジトリにライセンスのファイルはない。以前のMiniCPMのモデルには独自のモデルのライセンスがあったので、後の版はライセンスを読み直す。#388では全二重の候補の記録に留める。声の対話が英語と中国語だけなので、カタログには載せない |
+| vLLM-Omni | [vllm-project/vllm-omni](https://github.com/vllm-project/vllm-omni)のv0.34.0（コミット`06a28821a7f72bdb436c3df656b10f67fded0846`、2026-11-21）、Apache-2.0。利用者が、その依存（vLLM、PyTorch、GPUのライブラリ）と一緒に入れるPythonのサーバーである。アプリは、その`/v1/realtime`とWebSocketで話すだけである |
+| 扱い | モデルもサーバーも、同梱せず取得もしない。モデルは16ビットで約70 GBあり、サーバーにはPythonの実行環境が要る（ADR-018）。カードは推奨のモデルとGPUのメモリを示し、利用者はどちらもそれぞれの提供元から取る。Apache-2.0には、モデルを推奨することへの条件はない。プロジェクトがQwen3-Omniの変換を公開するときは、上の条件に従う。#388の視覚のない候補のMoshiとShizuku-Duplexは、カタログに載せない（PR #969の判断7）。そのライセンスは読み直していない |

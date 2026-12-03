@@ -173,8 +173,9 @@ const TRANSCRIPTION_TOGGLES = ["/set/enable/transcription_send", "/set/disable/t
 // proxy (useTalkAiProxy.ts), as its section says a refusal of that read.
 const TALK_AI_PROXY_SETTINGS = ["/set/data/talk_ai_proxy_names", "/set/data/talk_ai_proxy_backend", "/set/data/talk_ai_proxy_model",
     "/set/data/talk_ai_proxy_local_url", "/set/data/talk_ai_proxy_notice_ack", "/set/data/talk_ai_auth_key"];
-// The settings whose change moves the local entry's address or ends a conversation.
-const TALK_AI_DESTINATIONS = ["/set/data/talk_ai_provider", "/set/data/talk_ai_local_url", "/set/data/talk_ai_gemini_model"];
+// The settings whose change moves the local entry's address or what it takes, or ends a conversation.
+const TALK_AI_DESTINATIONS = ["/set/data/talk_ai_provider", "/set/data/talk_ai_local_url", "/set/data/talk_ai_gemini_model",
+    "/set/enable/talk_ai_local_vision", "/set/disable/talk_ai_local_vision"];
 const TRANSLATION_CATALOG_CHANGES = ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry",
     "/run/use_translation_catalog_entry"];
 // Using a speech recognition API the user added points the custom Whisper server at it (#414).
@@ -338,7 +339,8 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             realtimeRead("/get/data/realtime_asr_state");
         }
         if (status === 200 && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness", talkAiProxyRead);
-        // The address of the local entry is in the catalog; a new one is read with it.
+        // The address of the local entry and whether it sees the screen are in the catalog; a new
+        // one is read with it.
         if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog", talkAiRead);
         // Another partner starts with its own voice: the core cleared the voice (#1504).
         if (status === 200 && endpoint === "/set/data/talk_ai_provider") askAgain("/get/data/talk_ai_voice");

@@ -37,4 +37,4 @@ pub mod worker;
 pub use code::{Code, Stage};
 pub use direct::{DirectBackend, DirectHealth, DirectVoice};
 pub use error::{Error, Result};
-pub use process::{DeviceRoute, Health, ManagedRoute, PreparedRvc, SpeakFailure, VcProcess, VcRoute};
+pub use process::{DeviceRoute, Health, ManagedRoute, MicrophoneTap, PreparedRvc, SpeakFailure, VcProcess, VcRoute};

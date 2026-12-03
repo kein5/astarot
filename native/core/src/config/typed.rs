@@ -582,6 +582,8 @@ groups! {
         /// `openai`, `vllm_omni` or `gemini` (#1504).
         provider: String = TALK_AI_PROVIDER,
         local_url: String = TALK_AI_LOCAL_URL,
+        /// The user's own server takes pictures of the screen: its model takes images.
+        local_vision: bool = TALK_AI_LOCAL_VISION,
         /// Gemini Live's model; empty until the user gives one.
         gemini_model: String = TALK_AI_GEMINI_MODEL,
         /// The answer's voice by the service's name for it; empty for the service's own.

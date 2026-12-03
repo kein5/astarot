@@ -1,9 +1,10 @@
 name: "Publish: pipeline latency on Bencher"
 # Sends the voice pipeline's times, measured by the core-integration job of voice-tests.yml, to
 # Bencher with one testbed for each OS (#738; docs/internals/pipeline-latency-tracking.md).
-# develop's pushes build the history and keep its thresholds, a statistical test (t-test) on each
-# percentile; a pull request from this repository is compared with its base and told in a
-# comment. An alert fails no required check.
+# develop's pushes build the history and keep its threshold, a statistical test (t-test) on the
+# median (latency-p50) only; a pull request from this repository is compared with its base and
+# told in a comment. An alert fails no required check. Hand measurements on real models go to
+# their own branch from tools/pipeline_latency_real.py, not through this workflow.
 #
 # It runs after that workflow from develop's copy of this file, never a pull request's, and
 # checks out nothing: what it takes from the measuring run is the JSON of the times. The pull

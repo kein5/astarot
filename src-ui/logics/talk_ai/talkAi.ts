@@ -240,3 +240,16 @@ export const choicesWith = (choices: readonly number[], current: unknown, range:
 
 // Seconds for the interval's words: 500 → "0.5", 1000 → "1".
 export const seconds = (ms: number): string => String(Math.round(ms / 100) / 10);
+
+// A server of one's own reached with ws:// on another machine of the LAN: nothing encrypts what goes
+// over the network to it, so whoever can watch that network can see it (#388). An address of this PC
+// stays on it, and wss:// is encrypted.
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+export const unencryptedOverLan = (destination: string): boolean => {
+    try {
+        const url = new URL(destination);
+        return url.protocol === "ws:" && !LOOPBACK.test(url.hostname);
+    } catch {
+        return false;
+    }
+};

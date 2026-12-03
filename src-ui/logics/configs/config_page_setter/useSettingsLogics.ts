@@ -331,6 +331,9 @@ export interface SaveButtonLogicOptions<V = unknown> {
     // What is wrong with a value and what kind of value would do, said beside the field; null when
     // the value may be saved. A value it refuses is never sent.
     validate?: (value: string) => string | null;
+    // Lists of the field's own words for the core's refusal codes, looked in before backend_errors
+    // (errorText.ts `first`): for a code that several settings share, such as talk_settings_invalid.
+    refusals?: readonly string[];
     // An API key or another credential (#1111, decided 2): leaving the field empty keeps the
     // saved value and puts it back; only Enter on the empty field deletes it (or clears it).
     // Taken as true when the field has a deleteFunction.
@@ -350,6 +353,7 @@ export const useSaveButtonLogic = <V>({
     setFunction,
     deleteFunction,
     validate,
+    refusals,
     credential = typeof deleteFunction === "function",
 }: SaveButtonLogicOptions<V>) => {
     const { t } = useI18n();
@@ -435,5 +439,5 @@ export const useSaveButtonLogic = <V>({
     // `saveState` is the field's own save: "saving" while it waits, "save_failed" when refused,
     // not sent or not answered in time.
     return { variable: input_value, onChangeFunction, saveFunction: commit, leaveFunction: leave, revert: discard,
-        error: invalid ?? saveFailureText(t, machine.failure), saveState: machine.phase };
+        error: invalid ?? saveFailureText(t, machine.failure, refusals), saveState: machine.phase };
 };
