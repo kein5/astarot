@@ -7,6 +7,7 @@ import { useTranslationSetup } from "../../../logics/translation/useTranslationS
 import { useOpenTranslatorList } from "../../../logics/translation/useOpenTranslatorList";
 import { translationCatalogIds } from "../../../logics/main/setupNeeds";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
+import { followedJob } from "../../../logics/voice/acceptedJob.ts";
 import { TranslationModelReviewDialog } from "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog";
 
 // Turning Translation on without its model used to fail with a notice that
@@ -16,12 +17,14 @@ import { TranslationModelReviewDialog } from "../config_page/setting_section/set
 // the catalog's download is applied once it is verified, as the first-run setup
 // applies its downloads. The user asked for the switch and agreed to the download,
 // and applying a translation model writes no setting (the core finds it by its catalog id).
+// Only the job the core accepted for the review's start is this download (#1820): another download
+// of the same model, started elsewhere, is neither applied for it nor ends the wait.
 export const TranslationSetupController = () => {
     const { t } = useI18n();
-    const { request, setRequest, waiting, setWaiting, chooseRequests } = useTranslationSetup();
+    const { request, setRequest, waiting, setWaiting, follow, chooseRequests } = useTranslationSetup();
     const { currentCTranslate2WeightTypeStatus, currentSelectedCTranslate2WeightType, currentSelectedTranslationComputeDevice } = useTranslation();
     const { current: currentTranslationStatus, set: setTranslation } = useMainFunction().switches.translation;
-    const { showNotification_Success } = useNotificationStatus();
+    const { showNotification_Success, showNotification_Warning } = useNotificationStatus();
     const openTranslatorList = useOpenTranslatorList();
     const { state: downloads, send: sendDownload } = useModelDownloads();
 
@@ -38,10 +41,14 @@ export const TranslationSetupController = () => {
     const weights = currentCTranslate2WeightTypeStatus.data;
     const awaited = waiting ? weights.find(item => item.id === waiting.weightType) : undefined;
     const arrived = awaited?.is_downloaded === true;
-    // The download's own job, once it has one: a job of an earlier try is not it.
-    const job = waiting ? downloads.jobs[waiting.model] : undefined;
-    const ours = job?.job_id && job.job_id !== waiting?.before ? job : undefined;
-    const abandoned = ours?.phase === "failed" || ours?.phase === "cancelled";
+    // The download's own job, once the start's answer names it: a job of an earlier try, or of a
+    // download started elsewhere, is not it.
+    const followed = followedJob(waiting?.model, waiting, downloads);
+    const ours = followed === "gone" ? undefined : followed ?? undefined;
+    // Cancelled, failed, or a later download or check of the model took its place: its own card says why.
+    const abandoned = followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled";
+    // The start's answer never came: nothing is applied or turned on by itself.
+    const unanswered = !!waiting?.unanswered;
     // Applied once; the core then marks the weight downloaded, and the switch goes on.
     const ready = ours?.phase === "ready" ? ours.job_id : null;
     const applied = useRef<string | null>(null);
@@ -56,21 +63,24 @@ export const TranslationSetupController = () => {
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
             if (currentTranslationStatus.data !== true) setTranslation(true);
+        } else if (unanswered) {
+            setWaiting(null);
+            showNotification_Warning(t("studio.setup_translation_unanswered"), { category_id: "translation_setup_unanswered" });
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
-    }, [arrived, abandoned]);
+    }, [arrived, abandoned, unanswered]);
 
     if (!request) return null;
     const close = () => setRequest(null);
     const reviewed = request.weightType ?? currentSelectedCTranslate2WeightType.data;
     return <TranslationModelReviewDialog weightType={reviewed}
         onCancel={close} computeDevice={currentSelectedTranslationComputeDevice?.data}
-        onCatalogStart={model => {
+        onCatalogStart={(model, started) => {
             // Only a variant of the reviewed model brings the weight the switch asked for; another
             // model the review lists is only fetched.
             if (!request.resume || !translationCatalogIds(reviewed).includes(model)) return;
-            setWaiting({ weightType: reviewed, model, before: downloads.jobs[model]?.job_id ?? null });
+            follow({ weightType: reviewed, model, job: null }, started);
         }}
         note={request.resume ? t("studio.setup_translation_resume") : null}
         extraAction={{ label: t("studio.setup_other_translator"), onClick: openTranslatorList }} />;

@@ -7,6 +7,7 @@ import type { BackendErrorReport } from "../_useBackendErrorHandling.ts";
 import * as translatorLabel from "../main/translatorLabel.ts";
 import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 import { switchStoreStandIn } from "../test/mainSwitches.ts";
+import type { IpcReply } from "../common/inFlightRequests.ts";
 
 const noop = () => {};
 const api = <T extends object>(values: T) => new Proxy(values, { get: (object, name) => Reflect.get(object, name) ?? noop });
@@ -26,6 +27,12 @@ interface CatalogJob {
 }
 type Call = [string, ...unknown[]];
 const applies = (calls: Call[]) => calls.filter(([path]) => path === "/run/apply_model_download");
+// The core's answer to the review's start (#1820): the downloads' state with the job it accepted for
+// the model, which the wait then follows, and no other.
+const accepted = (job_id: string, observation_id = "10", model = "small-onnx-int8"): Promise<IpcReply> => Promise.resolve({ ok: true,
+    endpoint: "/run/start_model_download", status: 200, result: { observation_id, jobs: { [model]: { job_id, phase: "queued" } } } });
+// The answers the requests waited for have come: what was queued after them runs.
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 async function fixture(context: TestContext) {
     const runtime = hooks(), calls: Call[] = [], notices: [string, unknown][] = [];
@@ -53,6 +60,7 @@ async function fixture(context: TestContext) {
     const common: Record<string, unknown> = { useNotificationStatus: () => api({
         showNotification_Error: (_message: unknown, options?: { category_id?: unknown }) => notices.push(["error", options?.category_id]),
         showNotification_Success: (message: unknown) => notices.push(["success", message]),
+        showNotification_Warning: (message: unknown, options?: { category_id?: unknown }) => notices.push(["warning", `${message} ${options?.category_id}`]),
     }) };
     for (const name of ["Volume", "LLMConnection", "IsSoftwareUpdating"]) common[`use${name}`] = () => api({});
     const errors = await loadModule<typeof import("../_useBackendErrorHandling.ts")>(new URL("../_useBackendErrorHandling.ts", import.meta.url), runtime, { "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { exists: () => true } }) },
@@ -71,8 +79,10 @@ async function fixture(context: TestContext) {
         errorHandling({ message: undefined, result: undefined, ...report });
     let selector = false;
     const expanded: boolean[] = [];
-    // The catalog's downloads (#1015): "small" is made into the catalog's small-onnx-* models.
+    // The catalog's downloads (#1015): "small" is made into the catalog's small-onnx-* models. The
+    // state's observation counts up as the core answers.
     const jobs: Record<string, CatalogJob> = {};
+    const observed = { id: "1" };
     const catalogIds = (weightType: unknown) => weightType === "small" ? ["small-onnx-float32", "small-onnx-int8"] : [];
     const controller = async (owner: HookRuntime) => loadModule<typeof import("../../views/app/_app_controllers/TranslationSetupController.tsx")>(
         new URL("../../views/app/_app_controllers/TranslationSetupController.tsx", import.meta.url), owner, {
@@ -85,7 +95,7 @@ async function fixture(context: TestContext) {
             "@store": { useStore_IsOpenedTranslatorSelector: () => ({ updateIsOpenedTranslatorSelector: (value: boolean) => { selector = value; } }) },
         }),
         "../../../logics/main/setupNeeds": { translationCatalogIds: catalogIds },
-        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs },
+        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs, observation_id: observed.id },
             send: async (...args: Call) => { calls.push(args); } }) },
         "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog": { TranslationModelReviewDialog: "review" },
     });
@@ -110,15 +120,20 @@ async function fixture(context: TestContext) {
         assert.ok(review);
         return review;
     };
-    // The download of a variant of the model the review is about, started on its card.
-    const accept = (review: TreeNode | null) => {
+    // The download of a variant of the model the review is about, started on its card, and the
+    // answer of its start, which names the job the core accepted.
+    const accept = async (review: TreeNode | null, answer: Promise<IpcReply | null> = accepted("j1")) => {
         assert.ok(review);
-        review.props.onCatalogStart("small-onnx-int8"); review.props.onCancel(); render();
+        review.props.onCatalogStart("small-onnx-int8", answer); review.props.onCancel(); render();
+        await settled();
+        render();
     };
     const enables = () => calls.filter(([path]) => path === "/set/enable/translation").length;
+    // The model the switch waits for, as the store keeps it.
+    const waiting = () => setup.useTranslationSetup().waiting;
     context.onTestFinished(() => runtime.unmount());
     render();
-    return { render, remount, press, accept, enables, calls, notices, states, weight, setup, error, expanded, jobs, selector: () => selector };
+    return { render, remount, press, accept, enables, waiting, calls, notices, states, weight, setup, error, expanded, jobs, observed, selector: () => selector };
 }
 
 test("turning Translation on without its model opens the review instead of a notice", async context => {
@@ -135,7 +150,7 @@ test("turning Translation on without its model opens the review instead of a not
 
 test("changing the UI language while the model downloads still turns the switch on when it arrives", async context => {
     const s = await fixture(context);
-    s.accept(s.press());
+    await s.accept(s.press());
     s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "downloading" };
     assert.equal(await s.remount(), null);
     assert.equal(s.enables(), 1);
@@ -186,8 +201,7 @@ test("a translation model fetched from the catalog is applied once and then turn
     const s = await fixture(context);
     // A failed try of before: its end is not this download's.
     s.jobs["small-onnx-int8"] = { job_id: "before", phase: "failed" };
-    const review = s.press();
-    review.props.onCatalogStart("small-onnx-int8"); review.props.onCancel();
+    await s.accept(s.press());
     assert.equal(s.render(), null);
     s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "downloading" };
     s.render();
@@ -208,7 +222,7 @@ test("a translation model fetched from the catalog is applied once and then turn
 // model's arrival is still said, and the switch is not sent again.
 test("a model that arrives while Translation is already on is said, and the switch is left as it is", async context => {
     const s = await fixture(context);
-    s.accept(s.press());
+    await s.accept(s.press());
     assert.equal(s.enables(), 1);
     s.states.translation = { data: true, state: "ok" };
     s.weight({ is_downloaded: true });
@@ -222,7 +236,8 @@ test("a model that arrives while Translation is already on is said, and the swit
 test("a failed or cancelled catalog download leaves Translation off, even if the model arrives later", async context => {
     for (const phase of ["failed", "cancelled"]) {
         const s = await fixture(context);
-        s.press().props.onCatalogStart("small-onnx-int8");
+        s.press().props.onCatalogStart("small-onnx-int8", accepted("j1"));
+        await settled();
         s.jobs["small-onnx-int8"] = { job_id: "j1", phase };
         s.render();
         s.weight({ is_downloaded: true });
@@ -237,14 +252,16 @@ test("another model of the catalog, or a review the switch did not open, turns n
     const s = await fixture(context);
     // The review lists every translation model when the catalog has none of the selected one.
     const review = s.press();
-    review.props.onCatalogStart("other-onnx-int8"); review.props.onCancel();
+    review.props.onCatalogStart("other-onnx-int8", accepted("j1", "10", "other-onnx-int8")); review.props.onCancel();
+    await settled();
     s.jobs["other-onnx-int8"] = { job_id: "j1", phase: "ready" };
     s.render();
     assert.deepEqual(applies(s.calls), [], "the user applies it on its card");
     s.setup.useTranslationSetup().open(false);
     const quiet = s.render();
     assert.equal(quiet?.props.note, null, "the review from the empty conversation says nothing is turned on");
-    quiet?.props.onCatalogStart("small-onnx-int8");
+    quiet?.props.onCatalogStart("small-onnx-int8", accepted("j2"));
+    await settled();
     s.jobs["small-onnx-int8"] = { job_id: "j2", phase: "ready" };
     s.render();
     s.weight({ is_downloaded: true });
@@ -252,4 +269,82 @@ test("another model of the catalog, or a review the switch did not open, turns n
     assert.deepEqual(applies(s.calls), []);
     assert.equal(s.enables(), 1);
     assert.deepEqual(s.notices, []);
+});
+
+// #1820: the wait follows the job the core accepted for the review's start, as the recognition fix's
+// does (#517, PR #1806), and no other.
+test("a download of the model started elsewhere is neither applied nor taken for the review's", async context => {
+    const s = await fixture(context);
+    // The state has not been read yet when the review starts its download: a job of the model,
+    // started elsewhere, shows up only after the start's answer.
+    await s.accept(s.press(), accepted("j1", "10"));
+    s.jobs["small-onnx-int8"] = { job_id: "elsewhere", phase: "ready" };
+    s.observed.id = "9";
+    s.render(); s.render();
+    assert.deepEqual(applies(s.calls), [], "a state older than the answer shows a job from before");
+    assert.notEqual(s.setup.useTranslationSetup().waiting, null, "the wait goes on");
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+    s.observed.id = "11";
+    s.render(); s.render();
+    assert.deepEqual(applies(s.calls), [["/run/apply_model_download", { id: "small-onnx-int8", job_id: "j1", expected: {} }]]);
+});
+
+test("a start the core did not take ends the wait, so the same model's download from elsewhere turns nothing on", async context => {
+    const refused: IpcReply = { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } };
+    for (const answer of [refused, null, { ok: false, reason: "not_sent" } as const]) {
+        const s = await fixture(context);
+        // Another download of the model runs, started elsewhere, so the core refuses this one.
+        s.jobs["small-onnx-int8"] = { job_id: "elsewhere", phase: "downloading" };
+        await s.accept(s.press(), Promise.resolve(answer));
+        assert.equal(s.waiting(), null, JSON.stringify(answer));
+        s.jobs["small-onnx-int8"] = { job_id: "elsewhere", phase: "ready" };
+        s.render();
+        s.weight({ is_downloaded: true });
+        s.render();
+        assert.deepEqual([applies(s.calls), s.enables(), s.notices], [[], 1, []], JSON.stringify(answer));
+    }
+});
+
+test("a start whose answer never came ends the wait and says how to go on; nothing is applied or turned on", async context => {
+    const s = await fixture(context);
+    await s.accept(s.press(), Promise.resolve({ ok: false, reason: "unconfirmed" }));
+    s.render();
+    assert.equal(s.setup.useTranslationSetup().waiting, null);
+    assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+    s.render();
+    s.weight({ is_downloaded: true });
+    s.render();
+    assert.deepEqual([applies(s.calls), s.enables()], [[], 1]);
+});
+
+test("the review's download replaced by a later one of the model ends the wait; the later one is not applied for it", async context => {
+    const s = await fixture(context);
+    await s.accept(s.press(), accepted("j1", "10"));
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "downloading" };
+    s.render();
+    // A later download or check of the model, from elsewhere, took its place.
+    s.jobs["small-onnx-int8"] = { job_id: "later", phase: "ready" };
+    s.observed.id = "12";
+    s.render(); s.render();
+    assert.equal(s.setup.useTranslationSetup().waiting, null);
+    s.weight({ is_downloaded: true });
+    s.render();
+    assert.deepEqual([applies(s.calls), s.enables(), s.notices], [[], 1, []]);
+});
+
+test("an answer that comes after the wait was replaced or ended leaves it as it is", async context => {
+    const s = await fixture(context);
+    let answer!: (reply: IpcReply) => void;
+    const late = new Promise<IpcReply>(resolve => { answer = resolve; });
+    const review = s.press();
+    review.props.onCatalogStart("small-onnx-int8", late);
+    const first = s.setup.useTranslationSetup().waiting;
+    assert.deepEqual(first, { weightType: "small", model: "small-onnx-int8", job: null });
+    // Another start from the review takes the wait's place before the first one's answer comes.
+    review.props.onCatalogStart("small-onnx-float32", accepted("f1", "10", "small-onnx-float32"));
+    await settled();
+    answer({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "11", jobs: { "small-onnx-int8": { job_id: "j1", phase: "queued" } } } });
+    await settled();
+    assert.deepEqual(s.setup.useTranslationSetup().waiting, { weightType: "small", model: "small-onnx-float32", job: "f1", observed: "10" });
 });
