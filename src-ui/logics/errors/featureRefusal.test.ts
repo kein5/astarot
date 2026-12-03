@@ -41,6 +41,7 @@ const domain = async (answer: (endpoint: string) => FeatureAnswer) => {
     const ipc = { "../common/ipcClient.ts": {
         sendCommand: async (endpoint: string) => { asked.push([endpoint, "send"]); return answer(endpoint) !== false; },
         requestCommand: async (endpoint: string, _data: unknown, options: unknown) => { asked.push([endpoint, options]); return replyOf(endpoint, answer(endpoint)); },
+        AWAIT_ANSWER: {},
     } };
     const voiceModule = await loadModule<typeof import("../voice/useVoice.ts")>(new URL("../voice/useVoice.ts", import.meta.url), runtime, {
         "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest, "./voiceActionNotice.ts": voiceActionNotices(said), ...ipc,
@@ -181,11 +182,13 @@ test("a refused mute or resume is said where the user is as well; a model's opti
     await s.voice().send("/run/resume_voice");
     assert.deepEqual([s.voice().error, s.said], ["voice_route_closed", [["/run/mute_voice", "voice_route_closed"], ["/run/resume_voice", "voice_route_closed"]]]);
     // A model's options, an engine's voices and the rename notice leave their refusal to the notice,
-    // as before: they are only sent.
+    // as before. An engine's check waits for its answer, with the notice's policy, to end itself on a
+    // refusal (#1334); the others are only sent.
     const other = await domain(() => true);
-    for (const endpoint of ["/get/data/tts_model_options", "/get/data/tts_engine_voices", "/set/disable/managed_route_rename_notice"]) {
+    for (const [endpoint, how] of [["/get/data/tts_model_options", "send"], ["/get/data/tts_engine_voices", {}],
+        ["/set/disable/managed_route_rename_notice", "send"]] as const) {
         await other.voice().send(endpoint, { role: "japanese", engine: "voicevox" });
-        assert.deepEqual(other.asked.filter(([sent]) => sent === endpoint).map(([, how]) => how), ["send"], endpoint);
+        assert.deepEqual(other.asked.filter(([sent]) => sent === endpoint).map(([, asked]) => asked), [how], endpoint);
     }
 });
 

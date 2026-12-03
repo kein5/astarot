@@ -303,6 +303,9 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
         const noticed = sayerOf(errorPolicy) === "notice" && !(misshapen && errorPolicy === null);
+        // The core did what was asked, whatever the shape of its answer: what it changed is read
+        // again below all the same.
+        const done = received.status === 200;
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
@@ -311,15 +314,18 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
         pendingRequestRecovery.receive(parsed_data, readAgain);
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
-            failSentMessageLog(fieldOf(result, "data") ?? result);
+            // A typed message answered in another shape fails its own row when the answer names it,
+            // and every typed message waiting for its answer when it does not.
+            const named = fieldOf(received.result, "id");
+            failSentMessageLog(misshapen ? (typeof named === "string" ? { id: named } : undefined) : fieldOf(result, "data") ?? result);
         }
         // An entry was used: the custom Whisper server's address, key and models changed with it.
-        if (status === 200 && endpoint === TRANSCRIPTION_CATALOG_USE) {
+        if (done && endpoint === TRANSCRIPTION_CATALOG_USE) {
             for (const read of TRANSCRIPTION_CATALOG_READS) askAgain(read);
         }
         // An entry came, went or was used: the local models and the OpenAI-compatible engine
         // the settings show may have changed with it.
-        if (status === 200 && TRANSLATION_CATALOG_CHANGES.includes(endpoint)) {
+        if (done && TRANSLATION_CATALOG_CHANGES.includes(endpoint)) {
             for (const read of TRANSLATION_CATALOG_READS) askAgain(read);
         }
         // The translation model in use changed, from the model list or a catalog card, or a model
@@ -327,22 +333,22 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // counts as downloaded): the catalog's cards say which one is in use and which can be used,
         // so they are read again (#1228). Without the second, a model downloaded from its card
         // stayed "Not downloaded" there, and pressing the card opened its review again.
-        if (status === 200 && TRANSLATION_WEIGHT_CHANGES.includes(endpoint)) catalogRead("/get/data/translation_catalog");
+        if (done && TRANSLATION_WEIGHT_CHANGES.includes(endpoint)) catalogRead("/get/data/translation_catalog");
         // Enabling OBS also starts the WebSocket server it depends on.
-        if (status === 200 && endpoint === "/set/enable/obs_browser_source") askAgain("/get/data/websocket_server");
+        if (done && endpoint === "/set/enable/obs_browser_source") askAgain("/get/data/websocket_server");
         // On Linux the Device page Mic choice is the default RVC input (`preferred`).
-        if (status === 200 && ["/set/data/selected_mic_host", "/set/data/selected_mic_device",
+        if (done && ["/set/data/selected_mic_host", "/set/data/selected_mic_device",
             "/run/selected_mic_host", "/run/selected_mic_device"].includes(endpoint)) {
             voiceRead("/get/data/direct_voice_sources");
         }
-        if (status === 200 && ["/run/apply_model_download", "/run/apply_user_model"].includes(endpoint)) {
+        if (done && ["/run/apply_model_download", "/run/apply_user_model"].includes(endpoint)) {
             speechRead("/get/data/speech_server_settings");
             voiceRead("/get/data/direct_voice_state");
         }
         // Saving the speech settings stops what is being read and starts a new TTS generation
         // (native/tts/src/scheduler.rs). The switch sends the generation it knows, so it must
         // learn the new one now: at the next poll, a press made before it would be refused.
-        if (status === 200 && endpoint === "/set/data/voice_settings") voiceRead("/get/data/voice_status");
+        if (done && endpoint === "/set/data/voice_settings") voiceRead("/get/data/voice_status");
         // The main TTS toggle can start or stop a bundled server; keep Settings in step.
         if (["/run/enable_tts", "/run/disable_tts"].includes(endpoint)) speechRead("/get/data/speech_server_state");
         // On Linux these switches drive realtime ASR and may start or stop the
@@ -351,11 +357,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             speechRead("/get/data/speech_server_state");
             realtimeRead("/get/data/realtime_asr_state");
         }
-        if (status === 200 && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness", talkAiProxyRead);
+        if (done && TALK_AI_PROXY_SETTINGS.includes(endpoint)) askAgain("/get/data/talk_ai_proxy_readiness", talkAiProxyRead);
         // The address of the local entry is in the catalog; a new one is read with it.
-        if (status === 200 && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog", talkAiRead);
+        if (done && TALK_AI_DESTINATIONS.includes(endpoint)) askAgain("/get/data/talk_ai_catalog", talkAiRead);
         // Another partner starts with its own voice: the core cleared the voice (#1504).
-        if (status === 200 && endpoint === "/set/data/talk_ai_provider") askAgain("/get/data/talk_ai_voice");
+        if (done && endpoint === "/set/data/talk_ai_provider") askAgain("/get/data/talk_ai_voice");
         // The microphone is Talk AI's while it talks (#969, decision 9): turning recognition on
         // then is refused, and the switch goes back. Say why where the user pressed it.
         if (noticed && status === 409 && errorCodeOf(result) === "talk_microphone_in_use") {

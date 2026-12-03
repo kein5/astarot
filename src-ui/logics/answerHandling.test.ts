@@ -447,14 +447,33 @@ test("an answer of the shape goes to its route and to the request that waits for
     assert.deepEqual(r.argsOf("useLanguageSettings.updateSelectedPresetTabNumber").map(([value]) => value), ["2"]);
 });
 
-// A typed message whose answer has another shape is not known to have gone: its row is marked as
-// failed, as for a failed answer that names no message (useMessage.ts).
+// A typed message whose answer has another shape is not known to have gone: the row the answer
+// names is marked as failed, and every row waiting for its answer when the answer names none, as
+// for a failed answer that names no message (useMessage.ts).
 test("a typed message answered in another shape is marked as failed", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const r = await loadRecordedRoutes();
     r.receive("/run/send_message_box", 200, { id: "m-1", messages: { original: { message: "a" } } });
-    assert.deepEqual(r.argsOf("useMessage.failSentMessageLog"), [[null]]);
+    r.receive("/run/send_message_box", 200, { id: 1, messages: { original: { message: "a" } } });
+    r.receive("/run/send_message_box", 200, { messages: { original: { message: "a" } } });
+    assert.deepEqual(r.argsOf("useMessage.failSentMessageLog"), [[{ id: "m-1" }], [undefined], [undefined]]);
     assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), []);
+});
+
+// What the core changed is read again whatever the shape of its answer: the core did what was
+// asked before it answered.
+test("an answer of another shape still has what the core changed read again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes();
+    r.receive("/run/apply_model_download", 200, { jobs: "applied" });
+    assert.deepEqual(r.argsOf("useSpeechServers.send"), [["/get/data/speech_server_settings"]]);
+    assert.deepEqual(r.argsOf("useVoice.send"), [["/get/data/direct_voice_state"]]);
+    r.receive("/set/data/voice_settings", 200, { routing: 1 });
+    assert.deepEqual(r.argsOf("useVoice.send").slice(1), [["/get/data/voice_status"]]);
+    // Nothing took either answer; one of the shape is taken.
+    assert.deepEqual([...r.argsOf("useModelDownloads.acknowledge"), ...r.argsOf("useVoice.updateSettings")], []);
+    r.receive("/set/data/voice_settings", 200, answerTo("/set/data/voice_settings"));
+    assert.deepEqual(r.argsOf("useVoice.updateSettings").map(([value]) => value), [answerTo("/set/data/voice_settings")]);
 });
 
 test("the stop's answer is told to the stop button after the voice status it carries", async () => {

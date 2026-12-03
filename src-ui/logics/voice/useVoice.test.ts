@@ -23,6 +23,7 @@ async function load(context: TestContext, sent: (endpoint: string) => FeatureAns
         "../common/ipcClient.ts": {
             sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return await sent(endpoint) !== false; },
             requestCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return replyOf(endpoint, await sent(endpoint)); },
+            AWAIT_ANSWER: {},
         },
     });
     const render = () => runtime.render(voice.useVoice);
@@ -93,6 +94,25 @@ test("a check that could not be sent ends its wait with the engine unavailable",
         { request_id: "", pending: false, connected: false, error_code: "backend_unavailable" });
     assert.equal(engineChecks.voicevox, undefined, "the check being edited is not the catalog's");
     assert.equal(error, "backend_unavailable");
+});
+
+// A check the core refused, or answered in another shape (taken as a failed answer, logics/ipc/codecs),
+// never reaches updateEngineVoices: it ends as not connected, with the refusal's code, so that the
+// catalog's card and the check's button do not wait for good (#1334).
+test("a check refused, or answered in another shape, ends as not connected", async context => {
+    for (const [answer, code] of [[{ status: 500, result: null }, "voice_request_failed"],
+        [{ status: 400, result: { error_code: "tts_engine_request_invalid" } }, "tts_engine_request_invalid"]] as const) {
+        const s = await load(context, () => answer);
+        await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" });
+        await s.render().send("/get/data/tts_engine_voices", { engine: "aivisspeech", url: "http://127.0.0.1:10101", catalog: true });
+        const { engineVoices, engineChecks, error } = s.render();
+        assert.deepEqual(engineVoices && { ...engineVoices, request_id: "" }, { request_id: "", engine: "voicevox", pending: false, voices: [],
+            connected: false, error_code: code });
+        assert.deepEqual(engineChecks.aivisspeech && { ...engineChecks.aivisspeech, request_id: "" },
+            { request_id: "", pending: false, connected: false, error_code: code });
+        // The refusal is the notice's to say, as before: the page's error stays as it was.
+        assert.equal(error, null);
+    }
 });
 
 test("a switch that could not be sent waits for nothing, and a late failure leaves a newer switch waiting", async context => {
