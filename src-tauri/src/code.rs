@@ -120,6 +120,14 @@ impl Cause for std::io::Error {
     }
 }
 
+/// A call of Windows (COM, the shell's dialogs): the HRESULT it answered with, as the OS's number.
+#[cfg(windows)]
+impl Cause for ::windows::core::Error {
+    fn cause(&self, origin: &'static str, reason: &'static str) -> DiagnosticCause {
+        DiagnosticCause::new(origin, reason).with(astarot_error_codes::Detail::OsError(self.code().0))
+    }
+}
+
 /// Answers a failed call with `code`, and writes why it failed to the app's log: `origin`, the
 /// step that failed (`reason`) and, for an I/O error, its number.
 pub(crate) fn failed<E: Cause>(code: Code, origin: &'static str, reason: &'static str) -> impl FnOnce(E) -> Code {
