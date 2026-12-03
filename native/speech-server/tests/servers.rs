@@ -465,6 +465,8 @@ fn a_process_still_there_at_the_checks_limit_leaves_the_end_unconfirmed() {
     assert_eq!((health.state, health.error_code), (State::Failed, unconfirmed), "{health:?}");
     assert!(given_up >= limit, "the check gave up after {given_up:?}, before its limit");
     assert!(!server.close(Duration::ZERO));
+    // The failure is told after the state shows it.
+    wait_for(|| !failed.lock().unwrap().is_empty());
     assert_eq!(*failed.lock().unwrap(), [Code::SpeechServerCleanupUnconfirmed]);
 }
 
@@ -479,10 +481,10 @@ fn a_new_start_waits_until_the_last_process_is_found_gone() {
     let generation = |hub: &SpeechServers| hub.profile_state(profile).generation;
     hub.start(profile, opts.clone(), generation(&hub)).unwrap();
     wait_for(|| hub.profile_state(profile).health.state == State::Ready);
+    let running = generation(&hub);
     assert!(hub.stop(profile, None, None));
     // The stop takes a generation, and the end of the run, after the stop's waits, another.
-    let stopped = generation(&hub);
-    wait_for(|| generation(&hub) == stopped + 1);
+    wait_for(|| generation(&hub) == running + 2);
     assert_eq!(hub.profile_state(profile).health.state, State::Stopping);
     assert_eq!(hub.start(profile, opts.clone(), generation(&hub)).err(), Some(Code::SpeechServerBusy));
     wait_for(|| hub.profile_state(profile).health.state == State::Stopped);
