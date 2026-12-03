@@ -22,6 +22,7 @@ use astarot_core::config::{Environment, Platform};
 use astarot_core::dispatch::SETTINGS_WINDOW_ORIGIN;
 use astarot_core::ui_snapshot::UiSnapshot;
 use astarot_core::{Backend, Options, Sink};
+use crate::code::{Code, failed};
 
 #[derive(Default)]
 pub struct BackendHost {
@@ -34,6 +35,8 @@ pub const UPDATE_STOP_LIMIT: Duration = Duration::from_secs(10);
 /// How long a new run waits for the failed one it replaces to stop. Past this it starts anyway,
 /// as before.
 const RETRY_STOP_LIMIT: Duration = Duration::from_secs(10);
+/// Where a start fails, in the app's log.
+const ORIGIN: &str = "app.backend";
 
 impl BackendHost {
     /// Stops the run when the application ends.
@@ -57,13 +60,13 @@ impl BackendHost {
     }
 }
 
-fn main_only(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" { Ok(()) } else { Err("backend_forbidden".into()) }
+fn main_only(window: &tauri::WebviewWindow) -> Result<(), Code> {
+    if window.label() == "main" { Ok(()) } else { Err(Code::BackendForbidden) }
 }
 
 /// The windows that may write requests: the main window, and the settings window (#1236).
-fn writer(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" || window.label() == crate::settings_window::LABEL { Ok(()) } else { Err("backend_forbidden".into()) }
+fn writer(window: &tauri::WebviewWindow) -> Result<(), Code> {
+    if window.label() == "main" || window.label() == crate::settings_window::LABEL { Ok(()) } else { Err(Code::BackendForbidden) }
 }
 
 impl BackendHost {
@@ -194,7 +197,7 @@ pub async fn backend_start(
     session: String,
     lines: Channel<String>,
     exit: Channel<i32>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     main_only(&window)?;
     let _starting = STARTING.lock().await;
     let host = app.state::<BackendHost>();
@@ -207,13 +210,13 @@ pub async fn backend_start(
             previous.kill_and_wait(RETRY_STOP_LIMIT);
         })
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(failed(Code::BackendStartFailed, ORIGIN, "stop_previous"))?;
     }
     let target = app.clone();
     // A start that panics answers as one that never reported back did on the main thread.
     tauri::async_runtime::spawn_blocking(move || start_run(&target, session, lines, exit, continue_logs))
         .await
-        .unwrap_or_else(|_| Err("backend_start_failed".into()))
+        .unwrap_or_else(|error| Err(failed(Code::BackendStartFailed, ORIGIN, "start")(error)))
 }
 
 /// The start itself, on a blocking worker thread.
@@ -223,8 +226,8 @@ fn start_run(
     lines: Channel<String>,
     exit: Channel<i32>,
     continue_logs: bool,
-) -> Result<(), String> {
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+) -> Result<(), Code> {
+    let executable = std::env::current_exe().map_err(failed(Code::BackendStartFailed, ORIGIN, "current_exe"))?;
     // Every line to the main window. The settings window hears the run through the shell's view
     // of it (ui_state).
     let sink = Sink {
@@ -267,11 +270,11 @@ fn start_run(
     Ok(())
 }
 
-fn with_session<T>(host: &BackendHost, session: &str, action: impl FnOnce(&Backend) -> T) -> Result<T, String> {
+fn with_session<T>(host: &BackendHost, session: &str, action: impl FnOnce(&Backend) -> T) -> Result<T, Code> {
     let current = host.session.lock().unwrap();
     match current.as_ref() {
         Some((id, backend)) if id == session => Ok(action(backend)),
-        _ => Err("backend_session_ended".into()),
+        _ => Err(Code::BackendSessionEnded),
     }
 }
 
@@ -279,7 +282,7 @@ fn with_session<T>(host: &BackendHost, session: &str, action: impl FnOnce(&Backe
 /// window's lines are named its own here, whatever the page wrote, so the core answers them so and
 /// each window tells its answers from the other's (#1236).
 #[tauri::command]
-pub fn backend_write(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String, line: String) -> Result<(), String> {
+pub fn backend_write(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String, line: String) -> Result<(), Code> {
     writer(&window)?;
     let line = if window.label() == crate::settings_window::LABEL { with_origin(&line, SETTINGS_WINDOW_ORIGIN) } else { line };
     with_session(&host, &session, |backend| backend.write_line(&line))
@@ -299,7 +302,7 @@ fn with_origin(line: &str, origin: &str) -> String {
 
 /// Ends the session's run, as killing the sidecar did.
 #[tauri::command]
-pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String) -> Result<(), String> {
+pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String) -> Result<(), Code> {
     main_only(&window)?;
     let mut current = host.session.lock().unwrap();
     match current.take() {
@@ -316,7 +319,7 @@ pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, Backend
 
 #[cfg(test)]
 mod tests {
-    use super::{BackendHost, with_origin, with_session};
+    use super::{BackendHost, Code, with_origin, with_session};
     use serde_json::{Value, json};
 
     /// A request line names its run. Before the main window has started one, or once it has been
@@ -325,7 +328,7 @@ mod tests {
     fn a_request_for_a_run_that_is_not_there_is_refused() {
         let host = BackendHost::default();
         let written = with_session(&host, "0b3c9f2e", |_| unreachable!("there is no run to write to"));
-        assert_eq!(written, Err::<(), _>("backend_session_ended".to_string()));
+        assert_eq!(written, Err::<(), _>(Code::BackendSessionEnded));
     }
 
     #[test]

@@ -1,0 +1,168 @@
+//! The codes the app's own commands fail with, in one table (#1796).
+//!
+//! A command of the app (not the core's requests) that fails answers the window with one of these
+//! codes, by its wire string. Some the windows tell apart (`caption_overlay_no_monitor`,
+//! `portal_timeout`, ...); the others they log or explain with their general words. The
+//! convention's macro (`astarot_error_codes::code_table!`) builds [`Code`] and the lookup by wire
+//! string from the same rows, so a command cannot fail with a code that has no row, and two codes
+//! cannot share a wire string.
+//!
+//! Why a call into Tauri or the system failed is not a code. It goes to the app's log as a
+//! [`DiagnosticCause`] ([`failed`]): fixed names and an I/O error's number, never the error's
+//! text, which may name a file or a window.
+
+use astarot_error_codes::DiagnosticCause;
+
+astarot_error_codes::code_table! {
+    /// One of the codes the app's own commands fail with. Codes never carry the error's text, a
+    /// path, a window's title or what the user wrote.
+    pub enum Code {
+        // The main window and the app: a command from another window, and a main window that
+        // could not be brought back.
+        MainWindowForbidden = "main_window_forbidden";
+        MainWindowUnavailable = "main_window_unavailable";
+        AppRestartForbidden = "app_restart_forbidden";
+
+        // The core's run, which only the main window starts and stops.
+        BackendForbidden = "backend_forbidden";
+        BackendStartFailed = "backend_start_failed";
+        BackendSessionEnded = "backend_session_ended";
+
+        // The VR panel: its window, the page handed to the core, its state and its notices.
+        VrPanelForbidden = "vr_panel_forbidden";
+        VrPanelUnavailable = "vr_panel_unavailable";
+        VrPanelSurfaceTimeout = "vr_panel_surface_timeout";
+        VrPanelStateForbidden = "vr_panel_state_forbidden";
+        VrPanelStateUnavailable = "vr_panel_state_unavailable";
+        VrPanelEventInvalid = "vr_panel_event_invalid";
+
+        // The settings window.
+        SettingsWindowForbidden = "settings_window_forbidden";
+        SettingsWindowInvalid = "settings_window_invalid";
+        SettingsWindowUnavailable = "settings_window_unavailable";
+
+        // Quick Chat.
+        QuickChatForbidden = "quick_chat_forbidden";
+        QuickChatInvalidRequest = "quick_chat_invalid_request";
+        QuickChatEmpty = "quick_chat_empty";
+        QuickChatBusy = "quick_chat_busy";
+        QuickChatNotReady = "quick_chat_not_ready";
+        QuickChatUnavailable = "quick_chat_unavailable";
+
+        // The desktop captions.
+        CaptionOverlayForbidden = "caption_overlay_forbidden";
+        CaptionOverlayInvalid = "caption_overlay_invalid";
+        CaptionOverlayUnavailable = "caption_overlay_unavailable";
+        CaptionOverlayUnsupported = "caption_overlay_unsupported";
+        CaptionOverlayNoMonitor = "caption_overlay_no_monitor";
+
+        // The tray companion: its panel, its hexagram and the main window it shows.
+        CompanionForbidden = "companion_forbidden";
+        CompanionOff = "companion_off";
+        CompanionInvalid = "companion_invalid";
+        CompanionBusy = "companion_busy";
+        CompanionUnavailable = "companion_unavailable";
+        CompanionNoMain = "companion_no_main";
+        CompanionNoMonitor = "companion_no_monitor";
+        CompanionNoHandle = "companion_no_handle";
+
+        // The system's folder and file pickers.
+        FilePickerInvalid = "file_picker_invalid";
+        FolderPickerUnavailable = "folder_picker_unavailable";
+        FilePickerUnavailable = "file_picker_unavailable";
+
+        // The desktop's portals (Linux): their requests, and the global shortcuts.
+        PortalForbidden = "portal_forbidden";
+        PortalUnavailable = "portal_unavailable";
+        PortalTimeout = "portal_timeout";
+        PortalCancelled = "portal_cancelled";
+        PortalRequestFailed = "portal_request_failed";
+        PortalAppIdUnavailable = "portal_app_id_unavailable";
+        PortalDesktopFileFailed = "portal_desktop_file_failed";
+        PortalShortcutsUnsupported = "portal_shortcuts_unsupported";
+        PortalShortcutUnknown = "portal_shortcut_unknown";
+        PortalShortcutInvalid = "portal_shortcut_invalid";
+
+        // A window shared through the ScreenCast portal for chat reading (Linux).
+        ScreencastForbidden = "screencast_forbidden";
+        ScreencastUnavailable = "screencast_unavailable";
+        ScreencastUnsupported = "screencast_unsupported";
+        ScreencastHelperMissing = "screencast_helper_missing";
+        ScreencastHelperFailed = "screencast_helper_failed";
+        ScreencastStreamTimeout = "screencast_stream_timeout";
+    }
+}
+
+/// A command's failure goes to the window as the code's wire string, as the strings did.
+impl serde::Serialize for Code {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+/// What a failed call keeps for the log: an I/O error's number or kind, never its message.
+pub(crate) trait Cause {
+    fn cause(&self, origin: &'static str, reason: &'static str) -> DiagnosticCause;
+}
+
+impl Cause for tauri::Error {
+    fn cause(&self, origin: &'static str, reason: &'static str) -> DiagnosticCause {
+        match self {
+            tauri::Error::Io(error) => DiagnosticCause::io(origin, reason, error),
+            _ => DiagnosticCause::new(origin, reason),
+        }
+    }
+}
+
+impl Cause for std::io::Error {
+    fn cause(&self, origin: &'static str, reason: &'static str) -> DiagnosticCause {
+        DiagnosticCause::io(origin, reason, self)
+    }
+}
+
+/// Answers a failed call with `code`, and writes why it failed to the app's log: `origin`, the
+/// step that failed (`reason`) and, for an I/O error, its number.
+pub(crate) fn failed<E: Cause>(code: Code, origin: &'static str, reason: &'static str) -> impl FnOnce(E) -> Code {
+    move |error| report(code, &error.cause(origin, reason))
+}
+
+/// Writes `cause` to the app's log as one line, `CODE: origin: reason (detail)`, and gives back
+/// `code`. The app's log is the start-up log (`logs/startup.log`), which the app writes from
+/// before the core starts and after it ends.
+pub(crate) fn report(code: Code, cause: &DiagnosticCause) -> Code {
+    crate::startup_log(&format!("{code}: {cause}"));
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cause, Code};
+
+    #[test]
+    fn every_code_is_found_by_its_wire_string() {
+        for &code in Code::ALL {
+            assert_eq!(Code::from_wire(code.as_str()), Some(code));
+            assert_eq!(code.to_string(), code.as_str());
+        }
+        assert_eq!(Code::from_wire("anything"), None);
+    }
+
+    #[test]
+    fn a_code_reaches_the_window_as_its_wire_string() {
+        for &code in Code::ALL {
+            assert_eq!(serde_json::to_value(code).unwrap(), serde_json::json!(code.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_cause_keeps_an_io_errors_number_and_never_its_text() {
+        let denied = std::io::Error::from_raw_os_error(13);
+        let cause = tauri::Error::Io(std::io::Error::from_raw_os_error(13)).cause("app.test", "open");
+        assert_eq!(cause.to_string(), "app.test: open (os error 13)");
+        assert_eq!(denied.cause("app.test", "open"), cause);
+        let named = std::io::Error::new(std::io::ErrorKind::NotFound, "/home/taro/secret.txt");
+        assert_eq!(named.cause("app.test", "read").to_string(), "app.test: read (io NotFound)");
+        // Another of Tauri's errors keeps the step only.
+        assert_eq!(tauri::Error::WindowNotFound.cause("app.test", "show").to_string(), "app.test: show");
+    }
+}

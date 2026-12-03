@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow};
 
+use crate::code::{Code, failed};
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Request {
     id: String,
@@ -19,6 +21,8 @@ pub struct Reply {
 pub use astarot_core::config::bootstrap::{Theme as ThemeSetting, ThemeColors};
 /// The languages the Quick Chat page has words in; another one shows in English.
 const LANGUAGES: [&str; 5] = ["en", "ja", "ko", "zh-Hans", "zh-Hant"];
+/// Where Quick Chat fails, in the app's log.
+const ORIGIN: &str = "app.quick_chat";
 /// What the Quick Chat page reads: whether the core is ready, how it sends, and how every window
 /// looks. From the core's snapshot (`ui_state`, #1352); the main window reported it before.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -58,14 +62,14 @@ struct Mailbox {
 }
 #[derive(Default)]
 pub struct QuickChatState(Mutex<Mailbox>);
-fn sender(label: &str, expected: &str) -> Result<(), String> {
+fn sender(label: &str, expected: &str) -> Result<(), Code> {
     if label == expected {
         Ok(())
     } else {
-        Err("quick_chat_forbidden".into())
+        Err(Code::QuickChatForbidden)
     }
 }
-fn validate(label: &str, request: &Request) -> Result<(), String> {
+fn validate(label: &str, request: &Request) -> Result<(), Code> {
     sender(label, "quick_chat")?;
     if request.id.is_empty()
         || request.id.len() > 64
@@ -74,16 +78,16 @@ fn validate(label: &str, request: &Request) -> Result<(), String> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-')
     {
-        return Err("quick_chat_invalid_request".into());
+        return Err(Code::QuickChatInvalidRequest);
     }
     if request.message.trim().is_empty() {
-        return Err("quick_chat_empty".into());
+        return Err(Code::QuickChatEmpty);
     }
     Ok(())
 }
 impl Mailbox {
     /// `ready`: the core is ready, so the main window can send.
-    fn submit(&mut self, request: Request, ready: bool) -> Result<Option<Reply>, String> {
+    fn submit(&mut self, request: Request, ready: bool) -> Result<Option<Reply>, Code> {
         if let Some(reply) = self.completed.iter().find(|r| r.id == request.id) {
             return Ok(Some(reply.clone()));
         }
@@ -91,11 +95,11 @@ impl Mailbox {
             return if pending.id == request.id && pending.message == request.message {
                 Ok(None)
             } else {
-                Err("quick_chat_busy".into())
+                Err(Code::QuickChatBusy)
             };
         }
         if !ready {
-            return Err("quick_chat_not_ready".into());
+            return Err(Code::QuickChatNotReady);
         }
         self.pending = Some((request, false));
         Ok(None)
@@ -108,13 +112,13 @@ impl Mailbox {
         *taken = true;
         Some(request.clone())
     }
-    fn finish(&mut self, id: &str, accepted: bool) -> Result<Reply, String> {
+    fn finish(&mut self, id: &str, accepted: bool) -> Result<Reply, Code> {
         if !self
             .pending
             .as_ref()
             .is_some_and(|(r, taken)| r.id == id && *taken)
         {
-            return Err("quick_chat_invalid_request".into());
+            return Err(Code::QuickChatInvalidRequest);
         }
         self.pending = None;
         let reply = Reply {
@@ -129,7 +133,7 @@ impl Mailbox {
     }
 }
 #[tauri::command]
-pub fn quick_chat_context(window: WebviewWindow) -> Result<Context, String> {
+pub fn quick_chat_context(window: WebviewWindow) -> Result<Context, Code> {
     sender(window.label(), "quick_chat")?;
     Ok(Context::of(&crate::ui_state::slices(window.app_handle())))
 }
@@ -138,19 +142,19 @@ pub fn quick_chat_submit(
     window: WebviewWindow,
     state: State<QuickChatState>,
     request: Request,
-) -> Result<Option<Reply>, String> {
+) -> Result<Option<Reply>, Code> {
     validate(window.label(), &request)?;
     let ready = crate::ui_state::slices(window.app_handle()).status.ready;
     let reply = state
         .0
         .lock()
-        .map_err(|_| "quick_chat_unavailable")?
+        .map_err(|_| Code::QuickChatUnavailable)?
         .submit(request, ready)?;
     if reply.is_none() {
         window
             .app_handle()
             .emit_to("main", "quick-chat-requested", ())
-            .map_err(|e| e.to_string())?;
+            .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "tell_main"))?;
     }
     Ok(reply)
 }
@@ -158,9 +162,9 @@ pub fn quick_chat_submit(
 pub fn quick_chat_take(
     window: WebviewWindow,
     state: State<QuickChatState>,
-) -> Result<Option<Request>, String> {
+) -> Result<Option<Request>, Code> {
     sender(window.label(), "main")?;
-    Ok(state.0.lock().map_err(|_| "quick_chat_unavailable")?.take())
+    Ok(state.0.lock().map_err(|_| Code::QuickChatUnavailable)?.take())
 }
 #[tauri::command]
 pub fn quick_chat_finish(
@@ -168,36 +172,36 @@ pub fn quick_chat_finish(
     state: State<QuickChatState>,
     id: String,
     accepted: bool,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     sender(window.label(), "main")?;
     let reply = state
         .0
         .lock()
-        .map_err(|_| "quick_chat_unavailable")?
+        .map_err(|_| Code::QuickChatUnavailable)?
         .finish(&id, accepted)?;
     window
         .app_handle()
         .emit_to("quick_chat", "quick-chat-result", reply)
-        .map_err(|e| e.to_string())
+        .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "tell_result"))
 }
 #[tauri::command]
-pub fn quick_chat_hide(window: WebviewWindow) -> Result<(), String> {
+pub fn quick_chat_hide(window: WebviewWindow) -> Result<(), Code> {
     sender(window.label(), "quick_chat")?;
-    window.hide().map_err(|e| e.to_string())
+    window.hide().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "hide"))
 }
 
 #[cfg(target_os = "linux")]
 async fn present_chat(
     chat: &WebviewWindow,
     activation_token: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     use gtk::prelude::*;
 
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let target = chat.clone();
     chat.run_on_main_thread(move || {
         let result = (|| {
-            let window = target.gtk_window().map_err(|e| e.to_string())?;
+            let window = target.gtk_window().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "gtk_window"))?;
             window.realize();
             // Global shortcuts arrive outside GTK. CURRENT_TIME would reuse
             // GTK's previous input time, which KWin can reject as stale.
@@ -226,8 +230,8 @@ async fn present_chat(
         })();
         let _ = tx.try_send(result);
     })
-    .map_err(|e| e.to_string())?;
-    rx.recv().await.ok_or("quick_chat_unavailable")?
+    .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "present"))?;
+    rx.recv().await.ok_or(Code::QuickChatUnavailable)?
 }
 
 #[tauri::command]
@@ -235,7 +239,7 @@ pub async fn quick_chat_show(
     window: WebviewWindow,
     app: tauri::AppHandle,
     activation_token: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     sender(window.label(), "main")?;
     let chat = if let Some(chat) = app.get_webview_window("quick_chat") {
         chat
@@ -252,7 +256,7 @@ pub async fn quick_chat_show(
         .skip_taskbar(true)
         .visible(false)
         .build()
-        .map_err(|e| e.to_string())?
+        .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "create_window"))?
     };
     #[cfg(target_os = "linux")]
     {
@@ -270,13 +274,13 @@ pub async fn quick_chat_show(
         let _ = activation_token;
         // Focus alone can leave the input behind a fullscreen/topmost game.
         // Apply this on every open, including reused hidden/minimized windows.
-        chat.set_always_on_top(true).map_err(|e| e.to_string())?;
-        chat.show().map_err(|e| e.to_string())?;
-        chat.unminimize().map_err(|e| e.to_string())?;
-        chat.set_focus().map_err(|e| e.to_string())?;
+        chat.set_always_on_top(true).map_err(failed(Code::QuickChatUnavailable, ORIGIN, "set_always_on_top"))?;
+        chat.show().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "show"))?;
+        chat.unminimize().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "unminimize"))?;
+        chat.set_focus().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "set_focus"))?;
     }
     chat.emit("quick-chat-opened", ())
-        .map_err(|e| e.to_string())
+        .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "tell_opened"))
 }
 const TITLE: &str = "ASTAROT Quick Chat";
 
@@ -291,10 +295,10 @@ pub(crate) fn native_wayland() -> bool {
 }
 
 #[tauri::command]
-pub fn quick_chat_shortcut_platform(window: WebviewWindow) -> Result<&'static str, String> {
+pub fn quick_chat_shortcut_platform(window: WebviewWindow) -> Result<&'static str, Code> {
     // The Hotkeys page asks, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("quick_chat_forbidden".into());
+        return Err(Code::QuickChatForbidden);
     }
     Ok(if native_wayland() {
         "wayland"
@@ -360,9 +364,9 @@ mod tests {
             assert_eq!(validate("quick_chat", &named(id)), Ok(()), "{id}");
         }
         for id in ["", too_long.as_str(), "a b", "a_b", "../a", "ｉｄ", "a\n"] {
-            assert_eq!(validate("quick_chat", &named(id)), Err("quick_chat_invalid_request".into()), "{id:?}");
+            assert_eq!(validate("quick_chat", &named(id)), Err(Code::QuickChatInvalidRequest), "{id:?}");
             let empty = Request { id: id.into(), message: " ".into() };
-            assert_eq!(validate("quick_chat", &empty), Err("quick_chat_invalid_request".into()), "{id:?}");
+            assert_eq!(validate("quick_chat", &empty), Err(Code::QuickChatInvalidRequest), "{id:?}");
         }
     }
     /// The acknowledgements of the last 64 requests are kept for their retries; a retry of an
@@ -385,7 +389,7 @@ mod tests {
     #[test]
     fn retries_deliver_once_and_replay_acknowledgement() {
         let mut queue = Mailbox::default();
-        assert_eq!(queue.submit(request(), false), Err("quick_chat_not_ready".into()));
+        assert_eq!(queue.submit(request(), false), Err(Code::QuickChatNotReady));
         assert!(queue.submit(request(), true).unwrap().is_none());
         assert!(queue.submit(request(), true).unwrap().is_none());
         assert!(queue.take().is_some());

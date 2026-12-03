@@ -27,11 +27,11 @@ test("only the main window can start, feed or retire the backend", async () => {
         assert.match(body(command), /main_only\(&window\)\?/, command);
     }
     assert.match(body("backend_write"), /writer\(&window\)\?/);
-    assert.match(host, /fn writer\(window: &tauri::WebviewWindow\) -> Result<\(\), String> \{\n {4}if window\.label\(\) == "main" \|\| window\.label\(\) == crate::settings_window::LABEL/);
+    assert.match(host, /fn writer\(window: &tauri::WebviewWindow\) -> Result<\(\), Code> \{\n {4}if window\.label\(\) == "main" \|\| window\.label\(\) == crate::settings_window::LABEL/);
     assert.doesNotMatch(host, /backend_attach/, "no window joins the main window's lines");
     const settings = await readFile(new URL("../../../src-tauri/src/settings_window.rs", import.meta.url), "utf8");
     const view = settings.split(/pub async fn settings_view_open\(/)[1].split("\n}\n")[0];
-    assert.match(view, /if window\.label\(\) != LABEL \{\n {8}return Err\("settings_window_forbidden"\.into\(\)\);/);
+    assert.match(view, /if window\.label\(\) != LABEL \{\n {8}return Err\(Code::SettingsWindowForbidden\);/);
 });
 
 type Listener = (value: unknown) => void;

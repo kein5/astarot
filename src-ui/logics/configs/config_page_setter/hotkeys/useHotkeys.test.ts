@@ -435,7 +435,7 @@ test("VR window command checks the injected calling window before any mutation o
     const source = await readFile(new URL("../../../../../src-tauri/src/lib.rs", import.meta.url), "utf8");
     const command = source.slice(source.indexOf("async fn set_vr_panel_window("), source.indexOf("use font_kit"));
     assert.match(command, /window: tauri::WebviewWindow/);
-    assert.match(command, /\{\s*if window\.label\(\) != "main" \{\s*return Err\("vr_panel_forbidden"\.into\(\)\);\s*\}\s*let _guard = VR_PANEL_LOCK\.lock\(\)\.await;/);
+    assert.match(command, /\{\s*if window\.label\(\) != "main" \{\s*return Err\(Code::VrPanelForbidden\);\s*\}\s*let _guard = VR_PANEL_LOCK\.lock\(\)\.await;/);
 });
 
 async function owner(platform = "native") {

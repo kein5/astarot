@@ -8,6 +8,8 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+use crate::code::Code;
+
 /// One kind of file a field takes: the name the dialog shows for it, and its extensions
 /// without the dot (`gguf`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -24,7 +26,7 @@ const MAX_EXTENSION_CHARS: usize = 16;
 
 /// The filters as the UI sent them, checked before they reach the system dialog: a few, each
 /// with a name of plain text and with extensions of letters and digits only.
-fn checked_filters(filters: Option<Vec<FileFilter>>) -> Result<Vec<FileFilter>, String> {
+fn checked_filters(filters: Option<Vec<FileFilter>>) -> Result<Vec<FileFilter>, Code> {
     let filters = filters.unwrap_or_default();
     let extension_ok = |extension: &String| {
         (1..=MAX_EXTENSION_CHARS).contains(&extension.len()) && extension.chars().all(|c| c.is_ascii_alphanumeric())
@@ -40,7 +42,7 @@ fn checked_filters(filters: Option<Vec<FileFilter>>) -> Result<Vec<FileFilter>, 
     if filters.len() <= MAX_FILTERS && filters.iter().all(filter_ok) {
         Ok(filters)
     } else {
-        Err("file_picker_invalid".into())
+        Err(Code::FilePickerInvalid)
     }
 }
 
@@ -94,10 +96,10 @@ enum Pick {
 
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 impl Pick {
-    fn unavailable(&self) -> String {
+    fn unavailable(&self) -> Code {
         match self {
-            Pick::Folder => "folder_picker_unavailable".into(),
-            Pick::File(_) => "file_picker_unavailable".into(),
+            Pick::Folder => Code::FolderPickerUnavailable,
+            Pick::File(_) => Code::FilePickerUnavailable,
         }
     }
 }
@@ -109,10 +111,10 @@ pub async fn pick_folder(
     app: tauri::AppHandle,
     initial_path: Option<String>,
     title: Option<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Code> {
     // The settings pages pick paths, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
     let start_dir = initial_directory(initial_path.as_deref());
     pick_linux(window, app, start_dir, title, Pick::Folder).await
@@ -126,10 +128,10 @@ pub async fn pick_file(
     initial_path: Option<String>,
     title: Option<String>,
     filters: Option<Vec<FileFilter>>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Code> {
     // The settings pages pick paths, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
     let filters = checked_filters(filters)?;
     let start_dir = containing_directory(initial_path.as_deref());
@@ -143,7 +145,7 @@ async fn pick_linux(
     start_dir: Option<PathBuf>,
     title: Option<String>,
     pick: Pick,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Code> {
     use gtk::prelude::*;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -191,7 +193,7 @@ async fn pick_linux(
         });
         dialog.show();
     })
-    .map_err(|_| unavailable.clone())?;
+    .map_err(|_| unavailable)?;
 
     tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
         .await
@@ -204,10 +206,10 @@ pub async fn pick_folder(
     window: tauri::WebviewWindow,
     initial_path: Option<String>,
     title: Option<String>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Code> {
     // The settings pages pick paths, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
     let start_dir = initial_directory(initial_path.as_deref());
     pick_windows(&window, start_dir, title, Pick::Folder).await
@@ -220,10 +222,10 @@ pub async fn pick_file(
     initial_path: Option<String>,
     title: Option<String>,
     filters: Option<Vec<FileFilter>>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Code> {
     // The settings pages pick paths, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
     let filters = checked_filters(filters)?;
     let start_dir = containing_directory(initial_path.as_deref());
@@ -236,7 +238,7 @@ async fn pick_windows(
     start_dir: Option<PathBuf>,
     title: Option<String>,
     pick: Pick,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Code> {
     let hwnd_raw = window.hwnd().map(|hwnd| hwnd.0 as isize).unwrap_or(0);
     let unavailable = pick.unavailable();
     tauri::async_runtime::spawn_blocking(move || open_dialog_windows(hwnd_raw, start_dir.as_deref(), title.as_deref(), &pick))
@@ -250,7 +252,7 @@ fn open_dialog_windows(
     start_dir: Option<&Path>,
     title: Option<&str>,
     pick: &Pick,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Code> {
     use windows::Win32::Foundation::{ERROR_CANCELLED, HWND, S_FALSE, S_OK};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
@@ -327,35 +329,35 @@ fn open_dialog_windows(
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 #[tauri::command]
-pub async fn pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+pub async fn pick_folder(window: tauri::WebviewWindow) -> Result<Option<String>, Code> {
     // The settings pages pick paths, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
-    Err("folder_picker_unavailable".into())
+    Err(Code::FolderPickerUnavailable)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 #[tauri::command]
-pub async fn pick_file(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+pub async fn pick_file(window: tauri::WebviewWindow) -> Result<Option<String>, Code> {
     // The settings pages pick paths, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
-    Err("file_picker_unavailable".into())
+    Err(Code::FilePickerUnavailable)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FileFilter, Pick, checked_filters, containing_directory, gtk_patterns, initial_directory, windows_spec};
+    use super::{Code, FileFilter, Pick, checked_filters, containing_directory, gtk_patterns, initial_directory, windows_spec};
 
     /// A picker that cannot open says which kind it was: the field then asks for a folder's or a
     /// file's full path (pickPath.ts, docs/spec/external-interfaces.md).
     #[test]
     fn a_picker_that_cannot_open_says_whether_it_was_for_a_folder_or_a_file() {
-        assert_eq!(Pick::Folder.unavailable(), "folder_picker_unavailable");
-        assert_eq!(Pick::File(Vec::new()).unavailable(), "file_picker_unavailable");
-        assert_eq!(Pick::File(vec![filter("Models", &["gguf"])]).unavailable(), "file_picker_unavailable");
+        assert_eq!(Pick::Folder.unavailable(), Code::FolderPickerUnavailable);
+        assert_eq!(Pick::File(Vec::new()).unavailable(), Code::FilePickerUnavailable);
+        assert_eq!(Pick::File(vec![filter("Models", &["gguf"])]).unavailable(), Code::FilePickerUnavailable);
     }
 
     #[test]
@@ -411,7 +413,7 @@ mod tests {
             vec![filter("Files", &["a", "b", "c", "d", "e", "f", "g", "h", "i"])],
             vec![filter("A", &["a"]), filter("B", &["b"]), filter("C", &["c"]), filter("D", &["d"]), filter("E", &["e"])],
         ] {
-            assert_eq!(checked_filters(Some(refused.clone())), Err("file_picker_invalid".into()), "{refused:?}");
+            assert_eq!(checked_filters(Some(refused.clone())), Err(Code::FilePickerInvalid), "{refused:?}");
         }
     }
 
