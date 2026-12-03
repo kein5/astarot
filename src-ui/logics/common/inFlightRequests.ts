@@ -117,7 +117,7 @@ export function createInFlightRequests(timers: Timers = browserTimers): InFlight
         // the same request_id is not forgotten with this one. Its end stops both of its clocks.
         const settle = (answer: IpcReply) => {
             timers.clearTimeout(timer);
-            if (lateTimer !== undefined) timers.clearTimeout(lateTimer);
+            timers.clearTimeout(lateTimer);
             if (requests.get(requestId)?.settle === settle) requests.delete(requestId);
             resolve(answer);
         };
@@ -126,8 +126,8 @@ export function createInFlightRequests(timers: Timers = browserTimers): InFlight
             unanswered?.();
         }, timeoutMs);
         // Set after the wait's own clock: at the same time, the wait's end comes first and the
-        // answer is not said to be late as well.
-        const lateTimer = late && late.afterMs < timeoutMs ? timers.setTimeout(() => { late.run(); }, late.afterMs) : undefined;
+        // answer is not said to be late as well. A later one is stopped with the wait's end.
+        const lateTimer = late ? timers.setTimeout(() => { late.run(); }, late.afterMs) : undefined;
         requests.set(requestId, { endpoint, errorPolicy, settle });
         return { requestId, reply, end: reason => { settle({ ok: false, reason }); } };
     };
