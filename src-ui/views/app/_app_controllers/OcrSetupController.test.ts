@@ -366,6 +366,10 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     assert.deepEqual(setup.ocrWaitFor(["korean"], [{ id: "base", job: null }, both[1]], "korean"), [{ id: "korean", job: null, answering: true }]);
     // A model started while the readiness no longer lists it as missing is waited for all the same.
     assert.deepEqual(setup.ocrWaitFor(["korean"], null, "base"), [{ id: "korean", job: null }, { id: "base", job: null, answering: true }]);
+    // A refused start stays too, so that nothing arrives; starting that model again gives it a new wait.
+    const refused = [{ id: "base", job: null, refused: true }, { id: "korean", job: null, answering: true }];
+    assert.deepEqual(setup.ocrWaitFor(["detector"], refused, "detector"), [{ id: "detector", job: null, answering: true }, ...refused]);
+    assert.deepEqual(setup.ocrWaitFor(["base"], refused, "base"), [{ id: "base", job: null, answering: true }, refused[1]]);
     // A model waited for once only: started again, or still missing.
     assert.deepEqual(setup.ocrWaitFor(["base"], [pending[0]], "base"), [{ id: "base", job: null, answering: true }]);
     assert.deepEqual(setup.ocrWaitFor(["korean"], [pending[0]], "base"), [{ id: "korean", job: null }, { id: "base", job: null, answering: true }]);
@@ -598,4 +602,25 @@ test("a start the core refused while another start's answer is still to come kee
     answered.render(); answered.render();
     assert.equal(answered.waiting(), null);
     assert.equal(answered.events.some(event => event[0] === "warning" || event[0] === "chat reading"), false);
+});
+
+test("a refused start keeps chat reading from turning on, also after another model is started", async context => {
+    const refused: IpcReply = { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } };
+    const s = await fixture(context, { required_models: ["base", "korean", "detector"], missing_models: ["base", "korean", "detector"] });
+    s.show();
+    let answer!: (reply: IpcReply) => void;
+    s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    await s.start("korean", Promise.resolve(refused));
+    // The readiness no longer lists the refused model as missing, and a third model is started.
+    s.state.readiness = { required_models: ["base", "korean", "detector"], missing_models: ["base", "detector"] };
+    s.render();
+    await s.start("detector", accepted("detector", "d1", "11"));
+    assert.ok(s.waiting()?.some(wait => wait.id === "korean" && wait.refused), "the refusal stays");
+    answer({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "12", jobs: { base: { job_id: "b1", phase: "queued" } } } });
+    await settled();
+    s.state.jobs = { base: { job_id: "b1", phase: "ready" }, detector: { job_id: "d1", phase: "ready" } };
+    s.state.readiness = { required_models: ["base", "korean", "detector"], missing_models: [] };
+    s.render(); s.render();
+    assert.equal(s.waiting(), null);
+    assert.equal(s.events.some(event => event[0] === "chat reading" || event[0] === "warning"), false);
 });

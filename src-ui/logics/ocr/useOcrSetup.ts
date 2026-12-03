@@ -83,11 +83,13 @@ export const ocrWaitOnItsWay = (waiting: readonly OcrWait[] | null, state: Waite
 // The wait for the models missing now, as a download is started for `id`: that model's wait begins
 // anew, waiting for this start's answer, and follows the job it names, even when the readiness no
 // longer lists it as missing; another model already waited for keeps its own. Every model the
-// dialog started stays in the wait once its model is no longer missing: the start's answer, and
-// whether a later job takes the place of its job, still decide whether anything turns on by
-// itself. With nothing missing and nothing started before, there is nothing to wait for.
+// dialog started stays in the wait once its model is no longer missing: the start's answer, its
+// refusal, and whether a later job takes the place of its job, still decide whether anything turns
+// on by itself. Starting a refused model again gives it a new wait. With nothing missing and
+// nothing started before, there is nothing to wait for.
 export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait[] | null, id: string): readonly OcrWait[] | null => {
-    const started = (waiting ?? []).filter(wait => wait.id !== id && !missing.includes(wait.id) && (wait.job !== null || wait.answering || wait.unanswered));
+    const started = (waiting ?? []).filter(wait => wait.id !== id && !missing.includes(wait.id)
+        && (wait.job !== null || wait.answering || wait.unanswered || wait.refused));
     if (missing.length === 0 && started.length === 0) return null;
     const fresh: OcrWait = { id, job: null, answering: true };
     return [...missing.map(model => model === id ? fresh : waiting?.find(wait => wait.id === model) ?? { id: model, job: null }),
