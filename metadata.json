@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-03T17:35:08Z",
-  "commit": "517a86b24a5f02fe2a37f3add4e2e2dce808f1d2",
-  "workflow_run_id": 47161418314,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47161418314",
+  "updated_at": "2026-12-03T17:40:54Z",
+  "commit": "6ad4518bd3b44da274e63b1c8e34b8d67a727936",
+  "workflow_run_id": 47162340708,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47162340708",
   "ui": {
     "lines": {
-      "covered": 18598,
-      "total": 18712,
+      "covered": 18624,
+      "total": 18738,
       "pct": 99.39
     },
     "unit": {
       "passed": true,
       "files": 212,
-      "tests": 2226,
+      "tests": 2227,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 245,
-      "tests": 2054,
+      "files": 246,
+      "tests": 2056,
       "failed": 0
     },
     "other": {
@@ -29,28 +29,26 @@
     }
   },
   "rust_coverage": {
-    "covered": 67412,
-    "count": 77259,
+    "covered": 67452,
+    "count": 77307,
     "pct": 87.25,
     "measured_crates": 23
   },
   "status": {
-    "unit_passed": false,
-    "integration_passed": false,
+    "unit_passed": true,
+    "integration_passed": true,
     "jobs": {
-      "integration (ubuntu-latest)": "success",
-      "headless (windows-latest)": "success",
       "rust-coverage": "success",
       "integration (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
       "core-integration (ubuntu-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "crates (windows-latest)": "failure",
-      "core-integration (windows-latest)": "success"
+      "headless (windows-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "integration (ubuntu-latest)": "success",
+      "headless (ubuntu-latest)": "success",
+      "crates (windows-latest)": "success",
+      "crates (ubuntu-latest)": "success"
     },
     "src_tauri_passed": true,
-    "reasons": [
-      "crates (windows-latest): failure"
-    ]
+    "reasons": []
   }
 }
