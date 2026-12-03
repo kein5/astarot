@@ -531,7 +531,7 @@ config_page:
         # #1266: the fold with the notice's English original, under its wording in another UI language.
         vrchat_disclaimer_original: "英語の原文"
         voicevox_heading: "VOICEVOX"
-        voicevox: "アプリ内のVOICEVOXは、VOICEVOX CORE（MIT）、VOICEVOX用のONNX Runtime、Open JTalkの辞書（BSD-3-Clause）を使います。どれも公式のリリースから取得します。声: VOICEVOX:四国めたん、VOICEVOX:ずんだもん、VOICEVOX:春日部つむぎ、VOICEVOX:雨晴はう。"
+        voicevox: "アプリ内のVOICEVOXは、VOICEVOX CORE（MIT）、VOICEVOX用のONNX Runtime、Open JTalkの辞書（BSD-3-Clause）を使います。どれも公式のリリースから取得します。声: VOICEVOX:四国めたん、VOICEVOX:ずんだもん、VOICEVOX:春日部つむぎ、VOICEVOX:雨晴はう、VOICEVOX:No.7、VOICEVOX:後鬼、VOICEVOX:青山龍星、VOICEVOX:もち子(cv 明日葉よもぎ)、VOICEVOX:小夜/SAYO、VOICEVOX:Voidoll(CV:丹下桜)、VOICEVOX:ぞん子、VOICEVOX:中部つるぎ、VOICEVOX:ユーレイちゃん(CV:神崎零)。"
     search:
         placeholder: "設定を検索..."
         label: "設定を検索"
@@ -2407,6 +2407,9 @@ voice_ui:
         no_conversion_active: "「読み上げを声の変換に通す」がオンですが、この声はそのまま流します。利用規約が、VOICEVOXで直接生成していない音声を禁じているためです。"
         conditions:
             amehare_hau: "雨晴はう本人の利用規約は、R18の利用と、VOICEVOXで直接生成していない音声（この声から作ったボイスチェンジャーのモデルを含む）を禁じています。文章の読み上げは認められています。"
+            # TERMS.txtになく、人物の本人の規約にだけある条項（PR #1778の判断★4 (b)、2026-12-03）。
+            goki: "後鬼本人の利用規約は、別のキャラクターへの声当て（商用のときは先に運営に相談）と、その音声から音声のモデルやボイスチェンジャーを作ることを禁じています。ゆかりねっとのような文章の読み上げは認められています。"
+            mochiko: "もち子さん本人の利用規約は、クレジットを書かずにほかのキャラクターの声として使うことと、その音声から作ったボイスチェンジャーのモデルを使うことや、AIの学習に使うことを禁じています。"
 
 quick_chat:
     label: "チャット入力の小窓を開く"
@@ -2580,8 +2583,26 @@ model_downloads:
             note: "このバージョンのアプリはこのモデルのライセンス（{{license}}）の条件を示せず、同意も確かめられません。ここでは取得できません。"
         no_voice_conversion:
             title: "声の変換に通さない声があります。"
-            note: "このパックの人物には、{{license}}とは別に、VOICEVOXで直接生成していない音声を禁じる利用規約を持つ人がいます。ASTAROTはその声をそのまま読み上げ、「読み上げを声の変換に通す」がオンでも声の変換（RVC）に通しません。"
+            note: "{{names}}の利用規約は、{{license}}とは別に、VOICEVOXで直接生成していない音声を禁じています。ASTAROTはその声をそのまま読み上げ、「読み上げを声の変換に通す」がオンでも声の変換（RVC）に通しません。"
             acknowledge: "この人物の読み上げが声の変換に通らないことを理解しました。"
+        # VOICEVOXの人物の利用規約が制限する使い方（リリースのTERMS.txt、Issue #1747）。注記は
+        # 人物の名前を挙げ、声の選択は選んだ人物の注記を出す。
+        personal_non_commercial:
+            title: "個人の非商用の利用に限られます。"
+            note: "{{names}}の利用規約では、個人が非商用で使う場合に限って使えます。同人の利用と、配信による収入は認められています。ほかの商用の利用には、先に権利者の確認が要ります。"
+            acknowledge: "{{names}}の声は、権利者の了承がない限り、非商用でだけ使います。"
+        company_use_needs_permission:
+            title: "企業が関わる利用には、権利者の確認が要ります。"
+            note: "{{names}}の利用規約では、企業が関わる形で使う前に、権利者の確認が要ります。個人の商用の利用など、ほかの使い方にも条件があります。そうした用途の前に、利用規約を読んでください。"
+            acknowledge: "企業が関わる形で{{names}}の声を使うときは、先に権利者の確認を取ります。"
+        commercial_use_needs_permission:
+            title: "商用の利用には、権利者への問い合わせが要ります。"
+            note: "{{names}}の利用規約では、商用で使う前に権利者への問い合わせが要ります。何が商用に当たるかは、利用規約に書かれています。"
+            acknowledge: "{{names}}の声を商用で使う前に、権利者に問い合わせます。"
+        no_audio_works:
+            title: "音声作品、音声素材、ゲームは対象外です。"
+            note: "{{names}}の利用規約が認める利用に、音声作品（ASMRやシチュエーションボイスなど）、音声素材、ゲームは含まれません。そうした用途の前に、利用規約を読み、権利者に確認してください。"
+            acknowledge: "{{names}}の声は、利用規約か権利者が認めない限り、音声作品、音声素材、ゲームに使いません。"
     start: "同意してダウンロード"
     back: "戻る"
     cancel: "ダウンロードを取消"
@@ -2853,6 +2874,7 @@ model_catalog:
             aivis: "日本語の音声合成ソフトです。声のモデルを追加して使い、モデルごとにライセンスがあります。"
             sharevox: "無料で使える日本語の音声合成ソフトで、VOICEVOXと同じ方式でつなぎます。声によってはクレジットが必要です。"
     voicevox_characters: "声: {{names}}"
+    voicevox_limited: "利用規約に使い方の条件がある声: {{names}}"
     voicevox_terms: "{{names}}の利用規約"
 
 # 読み上げのモデルの試聴（#415）。決まった短い文を、モニター出力先だけで再生する。
@@ -3715,9 +3737,13 @@ talk_ai:
         default: "サービスの声"
     instructions:
         label: "指示文"
-        desc: "「日本語で短く答えて」のように、AIにどう答えてほしいかを書きます。始めるたびにサービスへ送ります。空のときは送りません。"
+        desc: "「日本語で短く答えて」のように、AIにどう答えてほしいかを書きます。始めるたびにサービスへ送ります。1,000文字までです。空のときは送りません。"
         given: "指示文あり"
         none: "指示文なし"
+        errors:
+            too_long: "指示文は1,000文字までです。いまは{{count}}文字なので、短くしてください。"
+            # Also the core's refusal of the instructions (talk_ai.rs valid_instructions).
+            talk_settings_invalid: "指示文は1,000文字までです。タブなどの制御文字は使えません。"
     local_url:
         label: "サーバーのアドレス"
         desc: "vLLM-Omniの受け口（/v1/realtime）のアドレスです。「ws://」か「wss://」で始め、お使いのPCかLANの中のアドレスにします。「wss://」のときはIPアドレスで書きます。"

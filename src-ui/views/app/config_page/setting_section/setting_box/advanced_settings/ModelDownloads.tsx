@@ -9,7 +9,7 @@ import { useDownloadWorkflow } from "../../../../../../logics/voice/downloadWork
 import { modelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import type { ModelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import { hardwareWarning, translationDeviceMode } from "../../../../../../logics/voice/modelHardwareWarning";
-import { restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
+import { limitedCharacters, restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
 import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, isSpeechKind, kindsOf, userModelFiles, variantLabel } from "../../../../../../logics/voice/modelCatalog";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
@@ -391,8 +391,10 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             {/* One file: its type as the first fact, in the terms' column and the values'. */}
             {family.rows.length === 1 && variantLabel(current) !== current.name &&
                 <p className={styles.variant}><span>{t("model_catalog.variant")}</span><span>{variantLabel(current)}</span></p>}
-            {/* A VOICEVOX voice pack: the characters it holds (ADR-019). */}
+            {/* A VOICEVOX voice pack: the characters it holds (ADR-019), and those whose terms limit
+                how the voice may be used (Issue #1747), which its review asks about. */}
             {voicesOf(current).length > 0 && <p>{t("model_catalog.voicevox_characters", { names: voicesOf(current).map(voice => voice.name).join(", ") })}</p>}
+            {limitedCharacters(current).length > 0 && <p>{t("model_catalog.voicevox_limited", { names: limitedCharacters(current).join(", ") })}</p>}
         </>;
         const factsGuidance = guidanceHint ? guidance : undefined;
         // Only after the user picks another file; the file in use shown first is not a choice.
@@ -536,7 +538,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             warning: selectedWarning && <WarningNote warning={selectedWarning} />,
             requirements: ["rvc", "vad", "diarization"].includes(selected.target) && <p>{t(`model_downloads.${selected.target}_requirements`)}</p>,
             breakdownEnd: <p>{t("model_downloads.no_start")}</p>,
-            consent, setConsent, acknowledged, acknowledge, restrictionId, linkError, openLink, busy,
+            consent, setConsent, acknowledged, acknowledge, restrictionId, language: i18n?.language, linkError, openLink, busy,
             onStart: () => {
                 const before = state.jobs[selected.id]?.job_id ?? null, savedPaths = expected?.[selected.target];
                 void send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);

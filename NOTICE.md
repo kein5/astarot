@@ -365,12 +365,27 @@ releases at pinned versions and checks their sizes and SHA-256
 | [voicevox_onnxruntime](https://github.com/VOICEVOX/onnxruntime-builder) (the DirectML build on Windows, the CPU build on Linux) | 1.17.3 | VOICEVOX ONNX Runtime 利用規約 (a credit is required; decompiling and reverse engineering are forbidden), kept beside it as `voicevox_onnxruntime-TERMS.txt` with its third-party notices |
 | Open JTalk system dictionary ([r9y9/open_jtalk](https://github.com/r9y9/open_jtalk)) | 1.11 (release v1.11.1) | BSD-3-Clause; its `COPYING` is kept beside it as `open_jtalk_dic-COPYING` |
 | Voice model `0.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | [VOICEVOX 音声モデル 利用規約](https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt) and each character's own terms: [四国めたん and ずんだもん](https://zunko.jp/con_ongen_kiyaku.html), [春日部つむぎ](https://tsumugi-official.studio.site/rule), [雨晴はう](https://amehau.com/?page_id=225) |
+| Voice models `6.vvm`, `7.vvm`, `15.vvm`, `16.vvm`, `17.vvm`, `18.vvm` and `20.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and each character's own terms: [No.7](https://voiceseven.com/#j0200) (`6.vvm`), [後鬼](https://ついなちゃん.com/voicevox_terms/) (`7.vvm`, `16.vvm`), [青山龍星](https://www.virvoxproject.com/voicevoxの利用規約), [もち子さん](https://vtubermochio.wixsite.com/mochizora/利用規約) and [小夜/SAYO](https://316soramegu.wixsite.com/sayo-official/guideline) with more styles of ずんだもん (`15.vvm`), [Voidoll](https://blog.nicovideo.jp/niconews/224589.html) (`17.vvm`), [ぞん子](https://zonko.zone-energy.jp/guideline) and 中部つるぎ (`18.vvm`, the latter under the terms of ずんだもん), [ユーレイちゃん](https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/) (`20.vvm`) |
 
+<!-- writing-exempt-start: the credits exactly as the voices' terms write them -->
 Credits: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ,
-VOICEVOX:雨晴はう. The app shows the credit of the chosen character below the
-voice choice, on the download consent screen and in "About ASTAROT". Speech in
-the voice of 雨晴はう is not passed through the voice conversion, as that
-character's terms forbid audio that VOICEVOX did not generate directly.
+VOICEVOX:雨晴はう, VOICEVOX:No.7, VOICEVOX:後鬼, VOICEVOX:青山龍星,
+VOICEVOX:もち子(cv 明日葉よもぎ), VOICEVOX:小夜/SAYO, VOICEVOX:Voidoll(CV:丹下桜),
+VOICEVOX:ぞん子, VOICEVOX:中部つるぎ, VOICEVOX:ユーレイちゃん(CV:神崎零).
+<!-- writing-exempt-end -->
+
+The app shows the credit of the chosen character below the voice choice, on
+the download consent screen and in "About ASTAROT". Speech in the voice of
+雨晴はう is not passed through the voice conversion, as that character's terms
+forbid audio that VOICEVOX did not generate directly.
+
+`TERMS.txt` limits the use of seven characters. Individuals may use No.7 and
+ユーレイちゃん only for non-commercial purposes. Use of 青山龍星, もち子さん, 後鬼
+and Voidoll in which a company takes part, and commercial use of ぞん子, need
+the rights holder's confirmation first. The use allowed for もち子さん leaves
+out audio works, voice material and games. Before a voice model with such a
+character downloads, the app asks the user to acknowledge each of these
+limits, and the voice choice repeats them for the chosen character.
 VOICEVOX ENGINE (LGPL-3.0) is not used, bundled or downloaded; connecting to a
 VOICEVOX ENGINE that the user installs (ADR-008) conveys nothing.
 

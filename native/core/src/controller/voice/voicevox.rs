@@ -104,10 +104,14 @@ mod tests {
     use astarot_model_catalog::voicevox::find_pack;
 
     fn place_model(models_root: &Path) {
-        let pack = find_pack("voicevox-vvm-0").unwrap();
+        place(models_root, "voicevox-vvm-0");
+    }
+
+    fn place(models_root: &Path, id: &str) {
+        let pack = find_pack(id).unwrap();
         let folder = models_root.join(pack.model.id).join(pack.model.revision);
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("0.vvm"), b"vvm").unwrap();
+        std::fs::write(folder.join(pack.model.artifacts[0].filename), b"vvm").unwrap();
     }
 
     #[test]
@@ -130,6 +134,31 @@ mod tests {
         assert_eq!(answer["models"], json!(["voicevox-vvm-0"]));
         assert_eq!(answer["gpu_route"], false, "Linux reads on the CPU");
         assert_eq!(voices_answer("r", Some(&worker), &runtimes, &models, Some(Target::Windows), json!({}))["gpu_route"], true);
+    }
+
+    // A voice of a pack with restricted characters (Issue #1747) is listed once that pack is
+    // downloaded, with its characters' restrictions; the pack is found by its own file.
+    #[test]
+    fn the_voices_of_each_downloaded_pack_carry_their_characters_restrictions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtimes, models) = (dir.path().join("vc_runtimes"), dir.path().join("downloaded_models"));
+        let worker = dir.path().join("astarot-voicevox-worker");
+        let mixed = find_pack("voicevox-vvm-15").unwrap();
+        place_model(&models);
+        assert_eq!(downloaded_model(&models, mixed), None);
+        let answer = voices_answer("r", Some(&worker), &runtimes, &models, Some(Target::Linux), json!({}));
+        assert!(answer["voices"].as_array().unwrap().iter().all(|voice| voice["model"] == "voicevox-vvm-0"));
+        place(&models, "voicevox-vvm-15");
+        assert!(downloaded_model(&models, mixed).is_some_and(|path| path.ends_with("15.vvm")));
+        let answer = voices_answer("r", Some(&worker), &runtimes, &models, Some(Target::Linux), json!({}));
+        assert_eq!(answer["models"], json!(["voicevox-vvm-0", "voicevox-vvm-15"]));
+        let mochiko: Vec<&Value> = answer["voices"].as_array().unwrap().iter().filter(|v| v["speaker"] == "もち子さん").collect();
+        assert_eq!(mochiko.len(), 6);
+        assert_eq!(mochiko[0]["credit"], "VOICEVOX:もち子(cv 明日葉よもぎ)");
+        assert_eq!(mochiko[0]["restrictions"], json!(["company_use_needs_permission", "no_audio_works"]));
+        assert_eq!(mochiko[0]["model"], "voicevox-vvm-15");
+        let sayo = answer["voices"].as_array().unwrap().iter().find(|v| v["speaker"] == "小夜/SAYO").unwrap();
+        assert_eq!(sayo["restrictions"], json!([]), "a standard character of the same pack");
     }
 
     #[test]

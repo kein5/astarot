@@ -11,7 +11,8 @@ import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSess
 import type { TalkView } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import type { KeySlot } from "../../../../../../logics/talk_ai/talkView.ts";
 import {
-    DETAIL_CHOICES, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, isActive, isProxy, isScreenSource, seconds, virtualMicDevice,
+    DETAIL_CHOICES, INSTRUCTIONS_REFUSALS, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, instructionsProblem, isActive, isProxy,
+    isScreenSource, seconds, virtualMicDevice,
 } from "../../../../../../logics/talk_ai/talkAi.ts";
 import type { TalkKey, TalkProvider } from "../../../../../../logics/talk_ai/talkAi.ts";
 import { SectionLabelComponent } from "../_components";
@@ -364,10 +365,14 @@ const Behavior = () => {
         state: currentTalkAiVoice.state,
         setFunction: setTalkAiVoice,
     });
+    // Instructions the field's check refuses are not sent; what is wrong is said under the field, in
+    // the words a refusal by the core is said in too.
     const instructions = useSaveButtonLogic({
         variable: currentTalkAiInstructions.data,
         state: currentTalkAiInstructions.state,
         setFunction: setTalkAiInstructions,
+        validate: value => { const key = instructionsProblem(value); return key ? t(key, { count: [...value].length }) : null; },
+        refusals: INSTRUCTIONS_REFUSALS,
     });
     const voiceName = typeof currentTalkAiVoice.data === "string" && currentTalkAiVoice.data !== "" ? currentTalkAiVoice.data : t("talk_ai.voice.default");
     const given = typeof currentTalkAiInstructions.data === "string" && currentTalkAiInstructions.data !== "";

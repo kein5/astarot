@@ -7,6 +7,8 @@
 //! - Reading aloud: answers ready with Zundamon's normal style, then reads every text as 0.1 s of
 //!   near-silence and one loud part per character, in the mode it was started with. Each request
 //!   is appended to `<runtime>/asked` as `<mode> <style>`, never its text.
+//! - Either way, the file name of the voice model it was started with is appended to
+//!   `<runtime>/models` as `measure <file>` or `read <file>`.
 
 use std::io::Write;
 use std::sync::mpsc::channel;
@@ -71,8 +73,12 @@ fn main() {
     exiting::ignore_sigterm_while_exiting();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let runtime = std::path::PathBuf::from(argument(&args, "--runtime").expect("--runtime"));
+    let measuring = args.first().map(String::as_str) == Some("--measure");
+    let model = std::path::PathBuf::from(argument(&args, "--model").expect("--model"));
+    let mut models = std::fs::OpenOptions::new().create(true).append(true).open(runtime.join("models")).unwrap();
+    writeln!(models, "{} {}", if measuring { "measure" } else { "read" }, model.file_name().unwrap().to_string_lossy()).unwrap();
     let mut out = std::io::stdout().lock();
-    if args.first().map(String::as_str) == Some("--measure") {
+    if measuring {
         if let Ok(code) = std::fs::read_to_string(runtime.join("fail")) {
             let code = astarot_voicevox::protocol::codes::START.into_iter().find(|known| *known == code.trim()).expect("a start code");
             Event::Failed { code }.write(&mut out).unwrap();

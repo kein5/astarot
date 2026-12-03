@@ -4,6 +4,8 @@ import { hooks, loadModule, find, findIn, nodesIn, kitStandIns } from "../../../
 import type { EngineVoices, VoiceSettings } from "../../../../../../logics/voice/useVoice.ts";
 import type { VcRuntimeCatalog } from "../../../../../../logics/voice/useVcRuntimes.ts";
 import type { TtsDraftSetter } from "./TtsEngine.tsx";
+import { localeAt, readLocale } from "../../../../../../logics/test/locales.ts";
+import { coreAnswerOf } from "../../../../../../logics/test/coreAnswers.ts";
 
 // In-app VOICEVOX's voice part (ADR-019), with the voice hook and the readout stubbed. `runtimes`:
 // the runtime catalog the page holds (none by default).
@@ -17,6 +19,7 @@ async function setup(draft: VoiceSettings, engineVoices: EngineVoices | null, ru
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices, send: (endpoint: string, data: unknown) => sent.push([endpoint, data]) }) },
         "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ catalog: runtimes, send: (endpoint: string) => sent.push([endpoint, undefined]) }) },
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { catalog_version: "v", models: [{ id: "voicevox-vvm-0", target: "voicevox" }, { id: "irodori-v41-f16", target: "japanese" }] } }) },
+        "../../../../../../logics/voice/modelRestrictions": await import("../../../../../../logics/voice/modelRestrictions.ts"),
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/description/Description": { Description: "description" },
@@ -78,6 +81,39 @@ test("the chosen character's credit, terms and conditions are under the voice, w
     s.state.draft = { ...s.state.draft, conversion: "on" };
     tree = s.render();
     assert.ok(texts(tree).includes("voice_ui.voicevox.no_conversion_active"), "said as a status while the conversion is on");
+    s.unmount();
+});
+
+// Issue #1747: a character whose terms limit how the voice may be used says so under the chosen
+// voice, with the same words its pack's review used, naming the character.
+test("the uses a character's terms limit are under the chosen voice", async () => {
+    const mochiko = voice("20", "もち子さん", "ノーマル", { model: "voicevox-vvm-15", speaker_uuid: "9f3ee141-26ad-437e-97bd-d22298d02ad2", credit: "VOICEVOX:もち子(cv 明日葉よもぎ)",
+        terms: "https://vtubermochio.wixsite.com/mochizora/利用規約", restrictions: ["company_use_needs_permission", "no_audio_works"] });
+    const s = await setup({ japanese_engine: "voicevox_core", engine_voice_id: "20", conversion: "on" }, ready({ voices: [zundamon, hau, mochiko] }));
+    const tree = s.render();
+    const notes = nodesIn(tree).filter(node => node.props?.role === "note").map(node => node.props.children);
+    // The clauses of her own terms first (decision ★4 (b) of PR #1778), then the limits of
+    // TERMS.txt; the words name her (the integration test reads them), here the keys.
+    assert.deepEqual(notes, ["voice_ui.voicevox.conditions.mochiko", "model_downloads.restriction.company_use_needs_permission.note",
+        "model_downloads.restriction.no_audio_works.note"]);
+    // Her voice may go through the voice changer: her terms do not forbid it.
+    assert.ok(!texts(tree).includes("voice_ui.voicevox.no_conversion_active"));
+    s.unmount();
+});
+
+// Every character with conditions of its own terms has words for them in both languages, and its
+// id is VOICEVOX's (the catalog's speaker_uuid).
+test("each character's conditions have words in both languages", async () => {
+    const s = await setup({}, null);
+    const { CONDITIONS } = s.module;
+    assert.deepEqual(Object.values(CONDITIONS), ["amehare_hau", "goki", "mochiko"]);
+    for (const language of ["en", "ja"]) {
+        const locale = readLocale(language);
+        for (const key of Object.values(CONDITIONS)) assert.equal(typeof localeAt(locale, `voice_ui.voicevox.conditions.${key}`), "string", `${language}: ${key}`);
+    }
+    const catalog = coreAnswerOf("/get/data/model_download_catalog") as { models: { voices?: { speaker_uuid: string; name: string }[] }[] };
+    const named = Object.fromEntries(catalog.models.flatMap(model => model.voices ?? []).map(voice => [voice.speaker_uuid, voice.name]));
+    assert.deepEqual(Object.keys(CONDITIONS).map(uuid => named[uuid]), ["雨晴はう", "後鬼", "もち子さん"]);
     s.unmount();
 });
 

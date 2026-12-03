@@ -5,7 +5,7 @@ era: rust-core
 validity: current
 implementation_status: implemented
 implementation_checked: 2026-12-03
-implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機（Intel Iris Xe と RTX 3060 Ti の PC）では、2026-12-03 にアプリを通して DirectML の経路の読み上げを確かめた（Issue #1747）。読み込まれた DirectML.dll は System32 の 1.15.6 で、古い 1.13.1 をワーカーとアプリの隣に置いても一度も読み込まれなかった。VRChat を動かしていない条件で実時間の 8.57 倍で合成し、出力先のループバックに音声が届いた。計算に使われた GPU は RTX 3060 Ti で、VOICEVOX CORE のログが示す GPU とは違った（本文の冒頭の計測の注記）。制限のあるキャラクターを含む VVM への拡張（決定の 4）は、別に進める。"
+implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機（Intel Iris Xe と RTX 3060 Ti の PC）では、2026-12-03 にアプリを通して DirectML の経路の読み上げを確かめた（Issue #1747）。読み込まれた DirectML.dll は System32 の 1.15.6 で、古い 1.13.1 をワーカーとアプリの隣に置いても一度も読み込まれなかった。VRChat を動かしていない条件で実時間の 8.57 倍で合成し、出力先のループバックに音声が届いた。計算に使われた GPU は RTX 3060 Ti で、VOICEVOX CORE のログが示す GPU とは違った（本文の冒頭の計測の注記）。制限のあるキャラクターを含む VVM（6、7、15、16、17、18、20.vvm、決定の 4）は Issue #1747 で入った。TERMS.txt が制限する使い方を人物ごとの制限の種類にし、取得の前に種類ごとに確認を求め、声の選択でも示す。"
 evidence:
   - docs/adr/adr-019-voicevox-core-tts-runtime-exception.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
@@ -19,6 +19,7 @@ evidence:
   - native/voice-conversion/src/runtime.rs
   - native/core/src/controller/voice/voicevox.rs
   - src-ui/views/app/config_page/setting_section/setting_box/tts/InAppVoicevox.tsx
+  - src-ui/logics/voice/modelRestrictions.ts
   - tests/integration/inAppVoicevox.spec.ts
   - tools/distribution_policy.py
   - NOTICE.md
