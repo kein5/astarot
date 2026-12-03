@@ -10,7 +10,8 @@
 
 mod common;
 
-use common::fake_asr::FakeAsr;
+use common::fake_asr::{FakeAsr, KEY};
+use common::fake_audio::{FakeAudio, windows};
 use common::fake_capture::{FakeCapture, Sound, speech};
 use common::fake_tts::FakeTts;
 use common::fake_voice::FakeVoice;
@@ -22,6 +23,7 @@ use std::net::TcpListener;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use astarot_audio_routing::manager::Topology;
 use astarot_core::config::Platform;
 use astarot_transcription::capture::Source;
 
@@ -401,6 +403,74 @@ fn noise_the_listening_recognition_wrote_words_for_does_not_reach_the_proxy() {
     assert!(transcript()["entries"][0]["text"].as_str().unwrap().contains("みお、いる？"));
     ui.ok("/set/disable/talk_ai_proxy", None);
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    ui.stop();
+}
+
+/// #1561: the answers play into the virtual cable, so the proxy does not listen there. The
+/// recorder listens on an output's loopback, which Windows lists as "<output> [Loopback]": on the
+/// cable's, the proxy does not start, and a session whose recorder moves onto it, as Auto Select
+/// follows the system's output, stops. The recorder's device counts only while the recorder is on.
+#[test]
+fn the_proxy_does_not_listen_on_the_loopback_of_the_cable_it_answers_into() {
+    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+    let asr = FakeAsr::start();
+    let capture = FakeCapture::new();
+    // The headphones, then the cable, as the system's output.
+    let lists = |default: &str| {
+        windows(
+            &[("Mic A", "{a}")],
+            Some("{a}"),
+            &[("Headphones (Realtek Audio)", "{p}"), ("CABLE Input (VB-Audio Virtual Cable)", "{c}")],
+            Some(default),
+        )
+    };
+    let audio = FakeAudio::with(lists("{p}"));
+    let voice = FakeVoice::new();
+    let tts = FakeTts::speechcpp(0.3);
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "SELECTED_TRANSCRIPTION_ENGINE": "OpenAI_Whisper",
+        "TRANSCRIPTION_AUTH_KEYS": { "Groq_Whisper": null, "OpenAI_Whisper": KEY, "Custom_Whisper": null, "Deepgram": null },
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.audio = audio.platform();
+    setup.services.transcription.capture = capture.factory();
+    setup.services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    let missing = || ui.ok("/get/data/talk_ai_proxy_readiness", None)["missing"].clone();
+    // The recorder listens on the headphones' loopback, where the people around are.
+    assert_eq!(ui.ok("/get/data/selected_speaker_device", None), "Headphones (Realtek Audio) [Loopback]");
+    assert_eq!(missing(), json!([]));
+    let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent.clone()));
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+
+    // The system's output moves to the cable the answers play into, and the recorder with it onto
+    // the cable's loopback: the session stops.
+    audio.set(lists("{c}"));
+    audio.event(Topology::DefaultChanged);
+    let cable = "CABLE Input (VB-Audio Virtual Cable) [Loopback]";
+    eventually("the recorder follows the system's output", || ui.ok("/get/data/selected_speaker_device", None) == cable);
+    eventually("the session stops", || status()["phase"] == "failed");
+    assert_eq!(status()["error"], "talk_proxy_feedback");
+    // Nor does it start there.
+    assert_eq!(missing(), json!(["talk_proxy_feedback"]));
+    assert_eq!(error_code(&ui.request("/set/enable/talk_ai_proxy", Some(consent))), "talk_proxy_feedback");
+    // With the recorder off, nothing listens on its device.
+    ui.ok("/set/disable/transcription_receive", None);
+    assert_eq!(missing(), json!(["talk_proxy_listening_required"]));
     ui.stop();
 }
 

@@ -7,6 +7,8 @@
 //!
 //! [`src-python/models/audio_routing/devices_windows.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/devices_windows.py
 
+use crate::snapshot::LOOPBACK_SUFFIX;
+
 /// Drivers that connect a playback device straight to a recording device.
 const CABLE_DRIVERS: [&str; 4] = ["cable", "virtual", "steam streaming", "voicemeeter"];
 /// Streams a headset's audio. Its microphone is the headset's, not a loop of its speakers.
@@ -104,8 +106,13 @@ pub fn carries_own_voice(endpoint: &str, output: &str) -> bool {
 /// voices play into; an empty one plays nowhere. A loop through the room or through another
 /// player's microphone has no device to tell it by: the proxy refuses what it hears while it
 /// speaks and what repeats its own answers.
+///
+/// The recorder listens on an output's loopback, which WASAPI lists under the output's name with
+/// [`LOOPBACK_SUFFIX`]: the loopback of the cable's playback end records what plays into it.
 pub fn listening_hears_voice(listening: &str, voice_outputs: &[&str]) -> bool {
-    !listening.is_empty() && voice_outputs.iter().any(|output| carries_own_voice(listening, output))
+    let name = device_name(listening);
+    let name = name.strip_suffix(LOOPBACK_SUFFIX).unwrap_or(&name);
+    !name.is_empty() && voice_outputs.iter().any(|output| carries_own_voice(name, output))
 }
 
 /// A stable 32-bit cookie for a Windows identity (`zlib.crc32` of its UTF-8 bytes).
@@ -230,8 +237,14 @@ mod tests {
             ("CABLE Output (VB-Audio Virtual Cable)", true),
             ("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)", true),
             ("CABLE Input (VB-Audio Virtual Cable)", true),
+            // The recorder's speaker rows are loopbacks, listed with the suffix.
+            ("CABLE Input (VB-Audio Virtual Cable) [Loopback]", true),
+            ("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO) [Loopback]", true),
             // The headphones the user hears VRChat on are where the people around are.
             ("Headphones (Realtek Audio)", false),
+            ("Headphones (Realtek Audio) [Loopback]", false),
+            ("CABLE-A Input (VB-Audio Cable A) [Loopback]", false),
+            (" [Loopback]", false),
             ("Speakers (Steam Streaming Speakers)", false),
             ("CABLE-A Output (VB-Audio Cable A)", false),
             ("", false),
