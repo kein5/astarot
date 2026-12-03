@@ -39,6 +39,7 @@ use astarot_voice_conversion::PreparedRvc;
 use astarot_voice_conversion::protocol::RATE;
 
 use super::Token;
+use crate::voice_settings::DirectSettings;
 
 /// The sentences by id: `(id, language tag, text)`. Short, so that a change of a setting can be
 /// heard again at once.
@@ -572,15 +573,12 @@ pub(super) fn speech_options(settings: &astarot_tts::VoiceSettings, profile: &st
 /// The options of an RVC start for the audition of a model: its files, the request's pitch and
 /// index rate, and the worker's choices saved for the live conversion (`direct`: the saved
 /// direct voice settings). Without an index file the rate has nothing to blend and is 0.
-pub(super) fn rvc_start_options(request: &RvcRequest, runtime: &str, model: &str, index: &str, direct: &Value) -> Value {
+pub(super) fn rvc_start_options(request: &RvcRequest, runtime: &str, model: &str, index: &str, direct: &DirectSettings) -> Value {
     let index_rate = if index.is_empty() { json!(0) } else { request.index_rate.clone() };
-    let mut options = json!({ "engine": "rvc", "runtime": runtime, "model": model, "index": index, "pitch": request.pitch, "index_rate": index_rate });
-    for (key, saved) in [("device", "rvc_device"), ("threads", "rvc_threads"), ("highpass", "rvc_highpass")] {
-        if let Some(value) = direct.get(saved).filter(|value| !value.is_null()) {
-            options[key] = value.clone();
-        }
-    }
-    options
+    json!({
+        "engine": "rvc", "runtime": runtime, "model": model, "index": index, "pitch": request.pitch, "index_rate": index_rate,
+        "device": direct.rvc_device, "threads": direct.rvc_threads, "highpass": direct.rvc_highpass,
+    })
 }
 
 #[cfg(test)]
@@ -664,15 +662,18 @@ mod tests {
 
     #[test]
     fn the_audition_uses_the_requests_values_and_the_saved_worker_choices() {
+        use crate::config::SettingValue;
         let input = parse_source(&microphone()).unwrap();
         let request = RvcRequest { entry: "rvc-saisho".into(), source: "recording", input, seconds: 5, pitch: 5, index_rate: json!(0.75) };
-        let direct = json!({ "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "cpu", "rvc_threads": 4, "rvc_highpass": false });
+        let direct = DirectSettings::from_stored(&json!({ "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "cpu", "rvc_threads": 4, "rvc_highpass": false }));
         let options = rvc_start_options(&request, "/r", "/v.pth", "/v.index", &direct);
         assert_eq!(options, json!({ "engine": "rvc", "runtime": "/r", "model": "/v.pth", "index": "/v.index", "pitch": 5, "index_rate": 0.75, "device": "cpu", "threads": 4, "highpass": false }));
         assert!(astarot_voice_conversion::process::rvc_options(&options).is_ok());
-        // Without an index file there is nothing to blend.
-        let options = rvc_start_options(&request, "/r", "/v.pth", "", &json!({}));
-        assert_eq!((options["index_rate"].clone(), options.get("device")), (json!(0), None));
+        // Without an index file there is nothing to blend. The worker's choices are the saved
+        // ones, here the defaults.
+        let options = rvc_start_options(&request, "/r", "/v.pth", "", &DirectSettings::default());
+        let chosen = |key: &str| options[key].clone();
+        assert_eq!((chosen("index_rate"), chosen("device"), chosen("threads"), chosen("highpass")), (json!(0), json!("auto"), json!(0), json!(true)));
         assert!(astarot_voice_conversion::process::rvc_options(&options).is_ok());
     }
 

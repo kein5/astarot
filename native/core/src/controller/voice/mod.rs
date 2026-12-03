@@ -50,10 +50,11 @@ use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBu
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions};
 use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, MicrophoneTap, SpeakFailure, VcProcess, VcRoute};
-use crate::config::{Setting, keys};
+use crate::config::{Setting, SettingValue, keys};
+use crate::voice_settings::DirectSettings;
 
 const SETTINGS_KEY: Setting<VoiceSettings> = keys::VOICE_SETTINGS;
-const DIRECT_KEY: Setting<Value> = keys::DIRECT_VOICE_SETTINGS;
+const DIRECT_KEY: Setting<DirectSettings> = keys::DIRECT_VOICE_SETTINGS;
 /// The notice that the Linux virtual microphone has a new name (ADR-014, 2.8).
 const RENAME_NOTICE_KEY: Setting<bool> = keys::MANAGED_ROUTE_RENAME_NOTICE_PENDING;
 /// A started server enforces its own start timeout; this only bounds the toggle's wait.
@@ -1382,7 +1383,7 @@ impl Voice {
             return Err("voice_audition_conversion_running".into());
         }
         let (model, index) = core.rvc_model_files(&request.entry).ok_or("voice_audition_model_missing")?;
-        let direct = core.config().read_json(DIRECT_KEY);
+        let direct = core.config().read(DIRECT_KEY);
         let runtime = self.rvc_runtime(&direct)?;
         self.prepare_rvc_worker(core, &audition::rvc_start_options(request, &runtime, &model, &index, &direct))
     }
@@ -1395,9 +1396,9 @@ impl Voice {
     }
 
     /// The runtime the live conversion uses, or else the one the app set up.
-    fn rvc_runtime(&self, direct: &Value) -> Result<String, String> {
+    fn rvc_runtime(&self, direct: &DirectSettings) -> Result<String, String> {
         let installed = self.runtimes.state()["installed"]["rvc"].as_str().unwrap_or_default().to_owned();
-        [direct["rvc_runtime"].as_str().unwrap_or_default().to_owned(), installed]
+        [direct.rvc_runtime.clone(), installed]
             .into_iter()
             .find(|path| !path.trim().is_empty() && astarot_voice_conversion::worker::runtime_complete(Path::new(path)))
             .ok_or_else(|| VcCode::VcRuntimeMissing.as_str().to_owned())
@@ -1420,23 +1421,17 @@ impl Voice {
         if self.converting() {
             return Err("saved_phrase_recording_conversion_running".into());
         }
-        let direct = core.config().read_json(DIRECT_KEY);
-        let model = direct["rvc_model"].as_str().unwrap_or_default();
-        if model.trim().is_empty() {
+        let direct = core.config().read(DIRECT_KEY);
+        if direct.rvc_model.trim().is_empty() {
             return Err("saved_phrase_recording_model_missing".into());
         }
         let runtime = self.rvc_runtime(&direct)?;
-        let index = direct["rvc_index"].as_str().unwrap_or_default();
         // Without an index file the rate has nothing to blend and is 0, as in the RVC audition.
-        let index_rate = if index.is_empty() { json!(0) } else { direct["rvc_index_rate"].clone() };
-        let mut options = json!({
-            "engine": "rvc", "runtime": runtime, "model": model, "index": index, "pitch": direct["rvc_pitch"].clone(), "index_rate": index_rate,
+        let index_rate = if direct.rvc_index.is_empty() { json!(0) } else { Value::Number(direct.rvc_index_rate.clone()) };
+        let options = json!({
+            "engine": "rvc", "runtime": runtime, "model": direct.rvc_model, "index": direct.rvc_index, "pitch": Value::Number(direct.rvc_pitch.clone()),
+            "index_rate": index_rate, "device": direct.rvc_device, "threads": direct.rvc_threads, "highpass": direct.rvc_highpass,
         });
-        for (key, saved) in [("device", "rvc_device"), ("threads", "rvc_threads"), ("highpass", "rvc_highpass")] {
-            if let Some(value) = direct.get(saved).filter(|value| !value.is_null()) {
-                options[key] = value.clone();
-            }
-        }
         self.prepare_rvc_worker(core, &options)
     }
 
@@ -2032,16 +2027,19 @@ impl Core {
         if !voice.direct_idle() {
             return Err("model_target_busy");
         }
-        let mut settings = self.config().read_json(DIRECT_KEY);
-        if ["model", "index"].iter().any(|k| settings[format!("rvc_{k}")] != expected[*k]) {
+        let mut settings = self.config().read(DIRECT_KEY);
+        if expected["model"] != settings.rvc_model || expected["index"] != settings.rvc_index {
             return Err("settings_changed");
         }
-        settings["rvc_model"] = json!(model);
-        settings["rvc_index"] = json!(index);
-        let Some(settings) = crate::voice_settings::normalize_direct(&settings) else { return Err("download_apply_failed") };
+        settings.rvc_model = model.to_owned();
+        settings.rvc_index = index.to_owned();
+        // Paths the check refuses fail before the queued starts are given up.
+        if crate::voice_settings::normalize_direct(&settings.to_stored()).is_none() {
+            return Err("download_apply_failed");
+        }
         // Invalidate queued starts, as the settings setter does.
         voice.direct.stop();
-        self.config().write_json(DIRECT_KEY, settings).map(|_| ()).map_err(|_| "download_apply_failed")
+        self.config().write(DIRECT_KEY, settings).map(|_| ()).map_err(|_| "download_apply_failed")
     }
 
     /// Whether nothing runs on a model download's target, as far as speech and conversion go:
