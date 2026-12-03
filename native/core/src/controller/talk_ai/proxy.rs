@@ -197,22 +197,76 @@ pub(crate) fn options(value: &Value, current: &Value, loading: bool) -> Option<V
     Some(Value::Object(options))
 }
 
+/// `TALK_AI_PROXY_OPTIONS` as its check ([`options`]) keeps it (#1477): the fields of
+/// [`INT_OPTIONS`], then those of [`BOOL_OPTIONS`]. A number that is missing reads as its default,
+/// and a switch is on only for a `true`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProxyOptions {
+    /// How long after the user's last step-in the proxy listens again, in seconds.
+    pub resume_seconds: i64,
+    /// The budget: the answers in a minute, and in ten minutes.
+    pub per_minute: i64,
+    pub per_ten_minutes: i64,
+    /// How long a session stays open with no step-in, in minutes; 0 keeps it open.
+    pub auto_stop_minutes: i64,
+    /// The proxy answers a greeting from a lone speaker in a quiet room, without the user's name.
+    pub quiet_greeting: bool,
+    /// The answers also go to VRChat's chatbox, after `[AI Proxy]`.
+    pub chatbox: bool,
+}
+
+impl ProxyOptions {
+    /// How long after the user's last step-in the proxy listens again, in milliseconds.
+    pub fn resume_after_ms(&self) -> u64 {
+        self.resume_seconds as u64 * 1000
+    }
+
+    /// How long a session stays open with no step-in, in milliseconds; `None` keeps it open.
+    pub fn unattended_ms(&self) -> Option<u64> {
+        (self.auto_stop_minutes > 0).then(|| self.auto_stop_minutes as u64 * 60_000)
+    }
+}
+
+impl crate::config::SettingValue for ProxyOptions {
+    fn from_stored(value: &Value) -> Self {
+        let int = |name: &str| value[name].as_i64().unwrap_or_else(|| INT_OPTIONS.iter().find(|(n, ..)| *n == name).map_or(0, |o| o.1));
+        Self {
+            resume_seconds: int("resume_seconds"),
+            per_minute: int("per_minute"),
+            per_ten_minutes: int("per_ten_minutes"),
+            auto_stop_minutes: int("auto_stop_minutes"),
+            quiet_greeting: value["quiet_greeting"] == true,
+            chatbox: value["chatbox"] == true,
+        }
+    }
+    fn to_stored(&self) -> Value {
+        json!({
+            "resume_seconds": self.resume_seconds,
+            "per_minute": self.per_minute,
+            "per_ten_minutes": self.per_ten_minutes,
+            "auto_stop_minutes": self.auto_stop_minutes,
+            "quiet_greeting": self.quiet_greeting,
+            "chatbox": self.chatbox,
+        })
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
+}
+
 /// The machine's settings from the saved ones, as the session starts.
 fn settings(core: &Core) -> Settings {
     let config = core.config();
-    let options = config.read_json(keys::TALK_AI_PROXY_OPTIONS);
-    let int = |name: &str| options[name].as_i64().unwrap_or_else(|| INT_OPTIONS.iter().find(|(n, ..)| *n == name).map_or(0, |o| o.1));
-    let strings = |value: &Value| -> Vec<String> { value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect() };
+    let options = config.read(keys::TALK_AI_PROXY_OPTIONS);
     let vocabulary = config.read_json(keys::REALTIME_ASR_SETTINGS)["vocabulary"].clone();
-    let minutes = int("auto_stop_minutes");
     Settings {
-        names: strings(&config.read_json(keys::TALK_AI_PROXY_NAMES)),
-        quiet_greeting: options["quiet_greeting"] == true,
-        resume_after_ms: int("resume_seconds") as u64 * 1000,
-        per_minute: int("per_minute") as u32,
-        per_ten_minutes: int("per_ten_minutes") as u32,
-        unattended_ms: (minutes > 0).then(|| minutes as u64 * 60_000),
-        blocked_words: strings(&config.read_json(keys::MIC_WORD_FILTER)),
+        names: config.read(keys::TALK_AI_PROXY_NAMES),
+        quiet_greeting: options.quiet_greeting,
+        resume_after_ms: options.resume_after_ms(),
+        per_minute: options.per_minute as u32,
+        per_ten_minutes: options.per_ten_minutes as u32,
+        unattended_ms: options.unattended_ms(),
+        blocked_words: config.read(keys::MIC_WORD_FILTER),
         hint: speechcpp::prompt_text(&speechcpp::merged_terms(&vocabulary)),
     }
 }
@@ -400,7 +454,7 @@ impl Core {
     fn proxy_missing(&self) -> Vec<&'static str> {
         let config = self.config();
         let mut missing = Vec::new();
-        if config.read_json(keys::TALK_AI_PROXY_NAMES).as_array().is_none_or(Vec::is_empty) {
+        if config.read(keys::TALK_AI_PROXY_NAMES).is_empty() {
             missing.push("talk_proxy_names_required");
         }
         if config.read(keys::TALK_AI_PROXY_MODEL).is_empty() {
@@ -503,7 +557,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         note: core.config().read(keys::TALK_AI_PROXY_INSTRUCTIONS),
         transport: Arc::clone(&core.services().translation.transport),
     };
-    let chatbox = core.config().read_json(keys::TALK_AI_PROXY_OPTIONS)["chatbox"] == true;
+    let chatbox = core.config().read(keys::TALK_AI_PROXY_OPTIONS).chatbox;
     let (sender, inputs) = mpsc::channel();
     let started_wall_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let runtime = Arc::new(Runtime {
@@ -566,8 +620,8 @@ fn store<T>(core: &Core, key: crate::config::Setting<T>, data: &Value) -> Reply 
 pub(super) fn add(b: &mut super::super::routes::Builder<'_>) {
     use super::super::routes::OPEN;
     for (name, key) in [
-        ("names", keys::TALK_AI_PROXY_NAMES),
-        ("options", keys::TALK_AI_PROXY_OPTIONS),
+        ("names", keys::TALK_AI_PROXY_NAMES.as_json()),
+        ("options", keys::TALK_AI_PROXY_OPTIONS.as_json()),
     ] {
         b.get(&format!("/get/data/talk_ai_proxy_{name}"), OPEN, key);
         b.with(&format!("/set/data/talk_ai_proxy_{name}"), OPEN, move |core, data| store(core, key, data));
@@ -1020,5 +1074,35 @@ mod tests {
         let loaded = options(&json!({ "per_minute": 99, "unknown": 1, "chatbox": true }), &current, true).unwrap();
         assert_eq!((loaded["per_minute"].clone(), loaded["chatbox"].clone()), (json!(6), json!(true)));
         assert!(loaded.get("unknown").is_none());
+    }
+
+    #[test]
+    fn the_options_read_as_their_type_and_write_the_form_their_check_keeps() {
+        use crate::config::SettingValue;
+        let default = options_default();
+        let options = ProxyOptions::from_stored(&default);
+        assert_eq!(options, ProxyOptions { resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false });
+        // The fields in the order of the check's form.
+        assert_eq!(options.to_stored().to_string(), default.to_string());
+        assert!(ProxyOptions::holds(&default));
+        let changed = super::options(&json!({ "auto_stop_minutes": 0, "chatbox": true }), &default, false).unwrap();
+        let read = ProxyOptions::from_stored(&changed);
+        assert_eq!((read.auto_stop_minutes, read.chatbox, read.quiet_greeting), (0, true, false));
+        assert_eq!(super::options(&read.to_stored(), &default, false), Some(read.to_stored()), "the check keeps the type's form");
+        // A number that is missing reads as its default, and a switch is on only for a true.
+        let part = ProxyOptions::from_stored(&json!({ "per_minute": 3, "chatbox": "true" }));
+        assert_eq!((part.per_minute, part.per_ten_minutes, part.chatbox), (3, 30, false));
+        assert!(!ProxyOptions::holds(&json!({ "per_minute": 3 })), "a part of the options");
+        assert!(!ProxyOptions::holds(&json!([])));
+    }
+
+    #[test]
+    fn the_session_gets_the_options_times_in_milliseconds() {
+        use crate::config::SettingValue;
+        let options = ProxyOptions::from_stored(&options_default());
+        assert_eq!((options.resume_after_ms(), options.unattended_ms()), (20_000, Some(3_600_000)));
+        let changed = ProxyOptions { resume_seconds: 45, auto_stop_minutes: 1, ..options };
+        assert_eq!((changed.resume_after_ms(), changed.unattended_ms()), (45_000, Some(60_000)));
+        assert_eq!(ProxyOptions { auto_stop_minutes: 0, ..options }.unattended_ms(), None, "0 keeps the session open");
     }
 }
