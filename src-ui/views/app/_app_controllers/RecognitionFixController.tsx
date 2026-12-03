@@ -105,7 +105,7 @@ export const RecognitionFixController = () => {
         const source = waiting.again ? waiting.source : waiting.fix.source === "speaker" ? "speaker" : undefined;
         apply(waiting, ready, () => sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
             ...(source && { source }) }));
-    }, [ready, busy, waiting?.applying]);
+    }, [ready, busy, waiting]);
     // The model is there once this job's apply has gone through: a path saved does not say whose
     // apply saved it, and a model downloaded again keeps its path (#517). A model that tells the
     // language is the switch's once the field its server loads holds the job's file as well: an
