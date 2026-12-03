@@ -13,11 +13,13 @@ const isFocusable = (element: Element): element is Element & HTMLOrSVGElement =>
 // how its download went: a download of the model that failed or was stopped before, or one started
 // elsewhere, neither ends the wait nor counts as here. answering: the dialog started its download
 // and waits for the start's answer. unanswered: that answer never came, so the wait ends, and the
-// dialog says how to go on.
+// dialog says how to go on. refused: the start made no job; the wait can no longer arrive, and
+// waits on only for the answers of the other starts still to come.
 export interface OcrWait extends JobBinding {
     readonly id: string;
     readonly answering?: boolean;
     readonly unanswered?: boolean;
+    readonly refused?: boolean;
 }
 
 export interface OcrSetup {
@@ -62,6 +64,9 @@ export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, state: Waited
     if (!waiting) return null;
     if (waiting.some(wait => wait.unanswered)) return "unanswered";
     if (waiting.some(wait => ["failed", "cancelled", "gone"].includes(String(ownPhase(wait, state))))) return "abandoned";
+    // A start the core did not take: nothing arrives, and the wait goes once no other start's answer
+    // is still to come, so that one that never comes still says how to go on.
+    if (waiting.some(wait => wait.refused)) return waiting.some(wait => wait.answering) ? null : "abandoned";
     if (waiting.every(wait => !wait.answering && isHere(wait, state, missing))) return "arrived";
     return null;
 };
@@ -96,7 +101,8 @@ export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait
 const setup = createDomainStore<Pick<OcrSetup, "open" | "waiting">>("ocrSetup", { open: false, waiting: null });
 // A download the dialog started: the wait for every model missing now begins at once, and the
 // started model's follows the job the core accepted once the start's answer names it. A start that
-// made no job ends the wait, so a later download of the model, from elsewhere, is not taken for it.
+// made no job ends the wait, so a later download of the model, from elsewhere, is not taken for it;
+// while another start's answer is still to come, the wait stays for that answer alone (refused).
 // So does one whose answer never came, as its job cannot be told from another's: it is marked so,
 // and the dialog says how to go on (as the recognition fix does, decision 1 of PR #1806).
 const follow = (missing: readonly string[], id: string, started: Promise<Sent>): void => {
@@ -108,7 +114,8 @@ const follow = (missing: readonly string[], id: string, started: Promise<Sent>):
         const now = setup.get("waiting");
         if (!now?.includes(mine)) return;
         const job = acceptedJob(reply, id);
-        if (job === "none") setup.set("waiting", null);
+        if (job === "none") setup.set("waiting", now.some(wait => wait !== mine && wait.answering)
+            ? now.map(wait => wait === mine ? { id: wait.id, job: null, refused: true } : wait) : null);
         else setup.set("waiting", now.map(wait => wait !== mine ? wait
             : job === "unknown" ? { id: wait.id, job: null, unanswered: true } : bindJob({ id: wait.id, job: null }, job)));
     });

@@ -335,6 +335,11 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     // with nothing missing.
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, unanswered: true }], state({}), []), "unanswered");
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, answering: true }], state({}), []), null);
+    // A start the core did not take: the wait goes once no other start's answer is to come.
+    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, refused: true }, { id: "korean", job: null, answering: true }], state({}), []), null);
+    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, refused: true }, { id: "korean", job: "k", observed: "10" }],
+        state({ korean: { job_id: "k", phase: "ready" } }), []), "abandoned");
+    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, refused: true }, { id: "korean", job: null, unanswered: true }], state({}), []), "unanswered");
     assert.equal(setup.ocrWaitOnItsWay([{ id: "base", job: null, answering: true }], state({}), ["base"]), false, "its start's answer is to come: no download yet");
     // A later download or check of the model took the place of the dialog's: how that went is not known.
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), "abandoned");
@@ -558,4 +563,39 @@ test("a download the dialog started that failed ends the wait though the readine
     s.state.jobs = { base: { job_id: "1", phase: "failed" }, korean: { job_id: "2", phase: "ready" } };
     s.render(); s.render();
     assert.equal(s.events.some(event => event[0] === "chat reading"), false);
+});
+
+test("a start the core refused while another start's answer is still to come keeps the wait for that answer alone", async context => {
+    const refused: IpcReply = { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } };
+    // The first start's answer never comes: its notice says how to go on.
+    const unanswered = await fixture(context);
+    unanswered.show();
+    let answer!: (reply: IpcReply) => void;
+    unanswered.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    await unanswered.start("korean", Promise.resolve(refused));
+    assert.deepEqual(unanswered.waiting(), [{ id: "base", job: null, answering: true }, { id: "korean", job: null, refused: true }]);
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    unanswered.render(); unanswered.render();
+    assert.equal(unanswered.waiting(), null);
+    assert.deepEqual(unanswered.events.filter(event => event[0] === "warning" || event[0] === "chat reading"),
+        [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+    // With no other start's answer to come, a refused start ends the wait at once.
+    const alone = await fixture(context);
+    alone.show();
+    alone.models()?.onStart("base", Promise.resolve(refused));
+    await settled();
+    assert.equal(alone.waiting(), null);
+    // The first start's answer names its job: the wait ends without a word, and nothing turns on.
+    const answered = await fixture(context);
+    answered.show();
+    let accept!: (reply: IpcReply) => void;
+    answered.models()?.onStart("base", new Promise<IpcReply>(resolve => { accept = resolve; }));
+    await answered.start("korean", Promise.resolve(refused));
+    accept({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "10", jobs: { base: { job_id: "1", phase: "queued" } } } });
+    await settled();
+    answered.state.jobs = { base: { job_id: "1", phase: "ready" } };
+    answered.render(); answered.render();
+    assert.equal(answered.waiting(), null);
+    assert.equal(answered.events.some(event => event[0] === "warning" || event[0] === "chat reading"), false);
 });
