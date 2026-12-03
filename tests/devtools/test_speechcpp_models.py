@@ -2,9 +2,12 @@
 unchanged (#556): speech.cpp 0.11.4 moved six recognizers to revisions that change only their
 model cards, and the app publishes a download in <root>/<id>/<revision>/."""
 import copy
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -54,6 +57,19 @@ class KeepRevisions(unittest.TestCase):
         self.assertEqual(self.kept(model("new", NEW), model("m", OLD)), NEW)
         result = speechcpp_models.keep_revisions(snapshot(model("m", NEW)), None)
         self.assertEqual(result["models"][0]["revision"], NEW)
+
+    def test_a_snapshot_that_is_not_well_formed_is_not_overwritten(self):
+        data = json.dumps(snapshot(model("m", NEW)))
+        for broken in ("{}", '{"version": "0.11.2", "models": []}', "[]"):
+            with tempfile.TemporaryDirectory() as folder:
+                out, given = Path(folder) / "speechcpp_models.json", Path(folder) / "speech.json"
+                out.write_text(broken, encoding="utf-8")
+                given.write_text(data, encoding="utf-8")
+                with mock.patch.object(speechcpp_models, "OUTPUT", out), \
+                        mock.patch.object(speechcpp_models, "bundled_version", return_value="0.11.4"):
+                    with self.assertRaises(ValueError):
+                        speechcpp_models.main(["--json", str(given)])
+                self.assertEqual(out.read_text(encoding="utf-8"), broken)
 
     def test_the_written_snapshot_is_what_the_check_accepts(self):
         current = speechcpp_models.current()

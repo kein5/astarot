@@ -127,7 +127,11 @@ def main(argv=None):
             return 1
         return 0
     data = from_speech(args.speech) if args.speech else json.loads(args.json.read_text(encoding='utf-8'))
+    # The snapshot already written holds the reviewed revisions; one that is not well formed is
+    # refused rather than taken as having none.
     previous = current() if OUTPUT.exists() else None
+    if previous is not None:
+        previous = normalize(previous, previous.get('version') if isinstance(previous, dict) else None)
     OUTPUT.write_text(render(keep_revisions(normalize(data, version), previous)), encoding='utf-8', newline='\n')
     return 0
 
