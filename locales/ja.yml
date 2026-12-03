@@ -3205,6 +3205,8 @@ studio:
     startup_step: "手順 {{step}}/{{total}}"
     setup_translation_ready: "翻訳モデルを取得しました。翻訳をオンにします。"
     setup_translation_resume: "ダウンロードが終わると翻訳をオンにします。モデルの選択やマイクのオン／オフは変わりません。"
+    # #1820 (as decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
+    setup_translation_unanswered: "ダウンロードの応答がなかったので、翻訳は自動ではオンになりません。モデルのダウンロードが終わったら、設定 → 翻訳のカードで適用してから、翻訳をオンにしてください。"
     setup_other_translator: "ほかの翻訳エンジンを選ぶ"
     message_input: "メッセージ"
     message_placeholder: "メッセージを入力…"
@@ -3305,6 +3307,8 @@ ocr_setup:
     review: "チャット読み取りの設定を開く"
     # Said once every model started from the dialog is on the PC (#1241).
     models_ready: "チャット読み取りのモデルがそろいました。「チャット読み取り（OCR）」をオンにします。"
+    # #1820 (as decision 1 of PR #1806): a download's start got no answer, so chat reading does not turn on by itself.
+    start_unanswered: "ダウンロードの応答がなかったので、「チャット読み取り（OCR）」は自動ではオンになりません。モデルがお使いのPCにそろったら、「チャット読み取り（OCR）」をオンにしてください。"
 network_privacy:
     http_warning: "この接続は暗号化されません。文章・音声・APIキーをネットワーク上の第三者に読み取られる可能性があります。"
     save_notice: "URLは保存時に確認します。APIキーを入力して保存するとこのURLに送信して認証します。"

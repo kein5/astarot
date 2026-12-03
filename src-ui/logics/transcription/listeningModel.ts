@@ -10,6 +10,9 @@
 import type { ModelCatalogRow, ModelDownloadCatalog, ModelDownloadJob } from "../voice/useModelDownloads";
 import type { SpeechServerProfileSettings } from "../voice/useSpeechServers";
 import type { CaptionSource } from "./realtimeCaptionState";
+import { acceptedJob, bindJob, followedJob } from "../voice/acceptedJob.ts";
+import type { JobBinding } from "../voice/acceptedJob.ts";
+import type { Sent } from "../voice/useModelDownloads";
 
 // The choice of Mic input's model for Listening too.
 export const SAME = "";
@@ -54,17 +57,20 @@ export const catalogLanguages = (row: ModelCatalogRow | null): string[] | null =
     return [...(speech.detects ? ["auto"] : []), ...speech.languages];
 };
 
-// A check this page asked for: the model and the job the state showed when it asked.
-export interface ListeningAsk {
+// A check this page asked for: the model, and the job the core accepted for that check, which the
+// wait follows and no other (#1820, voice/acceptedJob.ts); null until the check's answer names it. A
+// check or a download of the same model, asked for elsewhere, is not applied for this one.
+export interface ListeningAsk extends JobBinding {
     id: string;
-    before: string | null;
 }
 
-// The apply of a checked model for Listening, once its check is ready; null until then.
-export const listeningApply = (asked: ListeningAsk | null, jobs: Readonly<Record<string, ModelDownloadJob | undefined>>, path: string) => {
-    if (!asked) return null;
-    const job = jobs[asked.id];
-    if (!job?.job_id || job.job_id === asked.before || job.phase !== "ready") return null;
+// The downloads' state as the checks read it (useModelDownloads).
+type Downloads = { readonly observation_id?: string | null; readonly jobs: Readonly<Record<string, ModelDownloadJob | undefined>> };
+
+// The apply of a checked model for Listening, once its own check is ready; null until then.
+export const listeningApply = (asked: ListeningAsk | null, state: Downloads, path: string) => {
+    const job = followedJob(asked?.id, asked, state);
+    if (!asked || !job || job === "gone" || job.phase !== "ready") return null;
     return { id: asked.id, job_id: job.job_id, expected: { model: path }, source: "speaker" as const };
 };
 
@@ -77,9 +83,9 @@ export interface SourceAsk extends ListeningAsk {
 // The apply of a checked model for the input it was chosen for, once its check is ready; null until
 // then. Mic input's is checked against its saved model and changes it alone; Listening's against its
 // own (`"source": "speaker"`), as above.
-export const sourceApply = (asked: SourceAsk | null, jobs: Readonly<Record<string, ModelDownloadJob | undefined>>,
+export const sourceApply = (asked: SourceAsk | null, state: Downloads,
     paths: { readonly mic: string; readonly speaker: string }) => {
-    const apply = listeningApply(asked, jobs, asked?.source === "mic" ? paths.mic : paths.speaker);
+    const apply = listeningApply(asked, state, asked?.source === "mic" ? paths.mic : paths.speaker);
     if (!apply || asked?.source !== "mic") return apply;
     return { id: apply.id, job_id: apply.job_id, expected: apply.expected };
 };
@@ -88,15 +94,27 @@ export const sourceApply = (asked: SourceAsk | null, jobs: Readonly<Record<strin
 const ACTIVE: readonly string[] = ["queued", "downloading", "verifying", "cancelling"];
 
 // What a check asked for one input has come to: the apply once it is ready (sourceApply), "ended"
-// once it ended another way (its files changed, it was stopped), null while it runs or before it
-// starts. Mic input's and Listening's fields and the recognition models' cards end their wait
-// with it, so a failed check leaves neither waiting for good.
-export const sourceOutcome = (asked: SourceAsk | null, jobs: Readonly<Record<string, ModelDownloadJob | undefined>>,
+// once it ended another way (its files changed, it was stopped, a later check or download of the
+// model took its place), null while it runs or before its answer names it. Mic input's and
+// Listening's fields and the recognition models' cards end their wait with it, so a failed check
+// leaves neither waiting for good.
+export const sourceOutcome = (asked: SourceAsk | null, state: Downloads,
     paths: { readonly mic: string; readonly speaker: string }) => {
     if (!asked) return null;
-    const job = jobs[asked.id];
-    if (!job?.job_id || job.job_id === asked.before || ACTIVE.includes(job.phase)) return null;
-    return sourceApply(asked, jobs, paths) ?? "ended";
+    const job = followedJob(asked.id, asked, state);
+    if (job === "gone") return "ended";
+    if (!job || ACTIVE.includes(job.phase)) return null;
+    return sourceApply(asked, state, paths) ?? "ended";
+};
+
+// What a check asked for one input becomes once its answer comes (#1820), as an update of the ask a
+// field or a card keeps: while that ask is still the one waiting, it is bound to the job the core
+// accepted, or ends (null) when the check made none or its answer never came, as its job cannot be
+// told from another's then. Nothing is applied then: the field or the card shows the saved model again.
+export const answerAsk = (asked: SourceAsk, reply: Sent) => (current: SourceAsk | null): SourceAsk | null => {
+    if (current !== asked) return current;
+    const job = acceptedJob(reply, asked.id);
+    return typeof job === "object" ? bindJob(asked, job) : null;
 };
 
 // The states of a recognition server that keeps its model: one that prepares, runs or stops.

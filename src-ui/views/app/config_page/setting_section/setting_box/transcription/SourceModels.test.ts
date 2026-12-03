@@ -3,6 +3,7 @@ import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { find, findIn, hooks, loadModule, nodesIn } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
+import type { IpcReply } from "../../../../../../logics/common/inFlightRequests.ts";
 
 // #1308 ★1 (decided on 2026-11-28): Mic input's and Listening's speech recognition models side by
 // side in the speech.cpp part, each chosen among the models on the PC and applied for its input
@@ -11,6 +12,8 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 const row = (id: string, languages: string[] = ["ja"]) => ({ id, target: "asr", name: `${id} name`, speech: { name: id, label: id, type: "q8_0", default: true, languages, detects: false } });
 const catalog = { catalog_version: "v7", models: [row("reazon"), row("qwen"), { id: "vad", target: "vad", name: "vad" }] };
 const downloaded = { reazon: { model: "/m/reazon.gguf" }, qwen: { model: "/m/qwen.gguf" }, vad: { model: "/m/vad.gguf" } };
+// The answers the requests waited for have come: what was queued after them runs.
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 async function fixture(context: TestContext, models: { catalog: unknown; language?: string; presets?: string[] } = { catalog }) {
     const runtime = hooks(), sent: unknown[][] = [], engines: unknown[] = [];
@@ -21,6 +24,12 @@ async function fixture(context: TestContext, models: { catalog: unknown; languag
         asr: { model: "/m/reazon.gguf", listening_model: "", vad_model: "/m/vad.gguf" } as Record<string, string>,
         servers: {} as Record<string, { state: string }>,
         jobs: {} as Record<string, { job_id: string; phase: string }>,
+        // The downloads' state's observation, which counts up as the core answers.
+        observation: "1",
+        // The jobs the core accepts for the checks, in turn (#1820): its answer names the job, and
+        // the field follows it. A check with none left gets the answer given in `checkReply`.
+        accepts: [] as string[],
+        checkReply: null as IpcReply | null,
         engine: { state: "ok", data: null as string | null },
         catalog: models.catalog as typeof catalog | null,
         downloaded: downloaded as Record<string, { model: string }>,
@@ -34,8 +43,15 @@ async function fixture(context: TestContext, models: { catalog: unknown; languag
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ settings: { server: state.server } }) },
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings: state.loaded ? { version: 1, profiles: { asr: state.asr } } : null,
             state: state.servers, send: (...args: unknown[]) => sent.push(["speech", ...args]) }) },
-        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog, state: { jobs: state.jobs, downloaded: state.downloaded },
-            send: (...args: unknown[]) => sent.push(args) }) },
+        "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: state.catalog,
+            state: { observation_id: state.observation, jobs: state.jobs, downloaded: state.downloaded },
+            send: (endpoint: string, data?: { id?: string }) => {
+                sent.push(data === undefined ? [endpoint] : [endpoint, data]);
+                const job = endpoint === "/run/check_model_download" ? state.accepts.shift() : undefined;
+                const reply: IpcReply | null = job ? { ok: true, endpoint, status: 200, result: { observation_id: "10", jobs: { [String(data?.id)]: { job_id: job, phase: "verifying" } } } }
+                    : endpoint === "/run/check_model_download" ? state.checkReply : { ok: true, endpoint, status: 200, result: null };
+                return Promise.resolve(reply);
+            } }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/modelCatalog": { familyLabel: (entry: { speech?: { label?: string } }) => entry.speech?.label },
         "../advanced_settings/VoiceSettings.css.ts": { container: "container" },
@@ -133,13 +149,17 @@ test("while the catalog or the models on the PC are read, a model set is not cal
 
 test("a choice is checked, then applied for its input alone", async context => {
     const s = await fixture(context);
+    s.state.accepts = ["q1", "q2"];
     s.select(s.draw(), MIC).props.onChange({ target: { value: "qwen" } });
     assert.deepEqual(s.sent.at(-1), ["/run/check_model_download", { id: "qwen", catalog_version: "v7" }]);
     assert.equal(s.select(s.draw(), MIC).props.disabled, true, "waits for its check");
+    await settled();
     s.state.jobs = { qwen: { job_id: "q1", phase: "ready" } };
+    s.state.observation = "11";
     s.draw(); s.draw();
     assert.deepEqual(s.sent.at(-1), ["/run/apply_model_download", { id: "qwen", job_id: "q1", expected: { model: "/m/reazon.gguf" } }], "Mic input's: no source");
     s.select(s.draw(), LISTENING).props.onChange({ target: { value: "qwen" } });
+    await settled();
     s.state.jobs = { qwen: { job_id: "q2", phase: "ready" } };
     s.draw(); s.draw();
     assert.deepEqual(s.sent.at(-1), ["/run/apply_model_download", { id: "qwen", job_id: "q2", expected: { model: "" }, source: "speaker" }]);
@@ -188,13 +208,52 @@ test("a model that comes to be set selects speech.cpp when no engine is selected
 // fails applies nothing and leaves the fields free again, where they waited for good before.
 test("a check that fails applies nothing, and the fields can be chosen again", async context => {
     const s = await fixture(context);
+    s.state.accepts = ["q1"];
     s.select(s.draw(), MIC).props.onChange({ target: { value: "qwen" } });
     assert.equal(s.select(s.draw(), MIC).props.disabled, true, "waits for its check");
+    await settled();
     s.state.jobs = { qwen: { job_id: "q1", phase: "failed" } };
     s.draw(); s.draw();
     assert.deepEqual(s.sent.map(([endpoint]) => endpoint).filter(endpoint => String(endpoint).startsWith("/run/")),
         ["/run/check_model_download"], "nothing applied");
     assert.equal(s.select(s.draw(), MIC).props.disabled, false);
+});
+
+// #1820: the field follows the job the core accepted for its check, as the recognition fix's wait
+// does (#517, PR #1806), and no other.
+test("a check of the model asked for elsewhere is not applied for the field's", async context => {
+    const s = await fixture(context);
+    s.state.accepts = ["mine"];
+    // A check of the same model from the catalog's card, before this one: ready, and not applied by the field.
+    s.state.jobs = { qwen: { job_id: "elsewhere", phase: "ready" } };
+    s.state.observation = "9";
+    s.select(s.draw(), MIC).props.onChange({ target: { value: "qwen" } });
+    s.draw(); s.draw();
+    await settled();
+    s.draw(); s.draw();
+    assert.deepEqual(s.sent.filter(([endpoint]) => endpoint === "/run/apply_model_download"), [], "not before its answer, nor after it");
+    assert.equal(s.select(s.draw(), MIC).props.disabled, true, "still waits for its own check");
+    s.state.jobs = { qwen: { job_id: "mine", phase: "ready" } };
+    s.state.observation = "11";
+    s.draw(); s.draw();
+    assert.deepEqual(s.sent.at(-1), ["/run/apply_model_download", { id: "qwen", job_id: "mine", expected: { model: "/m/reazon.gguf" } }]);
+});
+
+test("a check that made no job, or whose answer never came, applies nothing and frees the fields", async context => {
+    const refused: IpcReply = { ok: false, reason: "refused", endpoint: "/run/check_model_download", status: 409, result: { error_code: "download_busy" } };
+    for (const reply of [refused, null, { ok: false, reason: "unconfirmed" } as const]) {
+        const s = await fixture(context);
+        s.state.checkReply = reply;
+        // Another check of the model runs, asked for elsewhere.
+        s.state.jobs = { qwen: { job_id: "elsewhere", phase: "verifying" } };
+        s.select(s.draw(), MIC).props.onChange({ target: { value: "qwen" } });
+        await settled();
+        s.draw();
+        assert.equal(s.select(s.draw(), MIC).props.disabled, false, JSON.stringify(reply));
+        s.state.jobs = { qwen: { job_id: "elsewhere", phase: "ready" } };
+        s.draw(); s.draw();
+        assert.deepEqual(s.sent.filter(([endpoint]) => endpoint === "/run/apply_model_download"), [], JSON.stringify(reply));
+    }
 });
 
 // #1514: the model the setup recommends for each input is marked in its list, and the row says under

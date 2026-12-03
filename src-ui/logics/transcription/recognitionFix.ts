@@ -25,8 +25,8 @@
 //
 // A download the dialog starts, for a model that tells the language or for a damaged file, is
 // followed by the job the core accepted for it (#517, decision 5 of PR #1781, decided (a)): the
-// answer to its start names that job (acceptedJob), and the wait follows it and no other
-// (followedJob). Another download of the same model, started elsewhere, is never taken for it.
+// answer to its start names that job, and the wait follows it and no other (voice/acceptedJob.ts).
+// Another download of the same model, started elsewhere, is never taken for it.
 //
 // Nothing here downloads: a download starts only from a review that shows its size, after consent.
 
@@ -35,7 +35,6 @@ import type { TranscriptionEndpoint } from "./useTranscriptionConsent";
 import { detectingRecognizer } from "../setup/firstRunSetup.ts";
 import type { DetectingEntry, SetupCatalog } from "../setup/firstRunSetup.ts";
 import type { ModelCatalogRow } from "../voice/useModelDownloads";
-import type { IpcReply } from "../common/ipcClient.ts";
 
 export type RecognitionFixKind = "models" | "language" | "share" | "server" | "bundle";
 
@@ -166,45 +165,4 @@ export const damagedModels = (fix: RecognitionFix, catalog: { readonly models: r
         if (!entry || !field || saved === "" || samePlace(saved) !== filePath(entry)) return [];
         return [{ entry, field, expected: saved, ...(entry.target === "asr" && own && { source: "speaker" as const }) }];
     });
-};
-
-// The job the core accepted for a download or a check the fix started (#517). The core answers a
-// start or a check with the downloads' state, made under the lock that made the job, so the job
-// that answer shows for the model is the one it accepted; its observation says which states are as
-// new as that answer. "none": nothing started (null: the sender did not send it while another
-// request waited; or it did not leave, the core refused it, or the session ended first). "unknown":
-// it may have reached the core, but no answer came, and its job cannot be told from another's.
-export interface AcceptedJob {
-    readonly job_id: string;
-    readonly observation_id: string;
-}
-export const acceptedJob = (reply: IpcReply | null | undefined, model: string): AcceptedJob | "none" | "unknown" => {
-    if (!reply) return "none";
-    if (!reply.ok) return reply.reason === "unconfirmed" || reply.reason === "relayed" ? "unknown" : "none";
-    const state = isRecord(reply.result) ? reply.result : {};
-    const job = isRecord(state.jobs) && isRecord(state.jobs[model]) ? state.jobs[model].job_id : undefined;
-    return typeof job === "string" && job !== "" && typeof state.observation_id === "string"
-        ? { job_id: job, observation_id: state.observation_id } : "unknown";
-};
-
-// The downloads' observations count up as decimals that outgrow a number (polledState.ts).
-const counter = (value: unknown): bigint | null => typeof value === "string" && /^\d+$/.test(value) ? BigInt(value) : null;
-
-// The job a wait follows, as the downloads' state shows it: the one the core accepted for its start,
-// and no other. Null until the start's answer names it, and while a state older than that answer
-// shows a job from before. "gone" once a state as new as the answer shows another job of the
-// model, or none: a later download or check of it took this one's place, which the core starts only
-// once this one is done.
-export interface FollowedWait {
-    readonly model: string;
-    readonly job: string | null;
-    readonly observed?: string;
-}
-export const followedJob = <J extends { readonly job_id: string }>(wait: FollowedWait | null | undefined,
-    state: { readonly observation_id?: string | null; readonly jobs: Readonly<Record<string, J | undefined>> }): J | "gone" | null => {
-    if (!wait?.job) return null;
-    const job = state.jobs[wait.model];
-    if (job?.job_id === wait.job) return job;
-    const seen = counter(state.observation_id), answered = counter(wait.observed);
-    return seen !== null && answered !== null && seen >= answered ? "gone" : null;
 };

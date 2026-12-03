@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useI18n } from "@useI18n";
 import { useTranslation } from "@logics_configs";
 import { useModelDownloads } from "../../../../../../../logics/voice/useModelDownloads";
+import type { Sent } from "../../../../../../../logics/voice/useModelDownloads";
 import * as styles from "../../advanced_settings/VoiceSettings.css.ts";
 import * as dialogStyles from "../app_dialog/AppDialog.css.ts";
 import { useConsentDialog } from "../../../../../../../logics/common/useConsentDialog";
@@ -39,8 +40,9 @@ export interface TranslationModelReviewDialogProps {
     // The saved device of the local translation (SELECTED_TRANSLATION_COMPUTE_DEVICE); the
     // models' memory is compared with it, the CPU's by default.
     computeDevice?: TranslationDevice;
-    // A translation model of the catalog the user started to download here (#1015).
-    onCatalogStart?: (id: string) => void;
+    // A translation model of the catalog the user started to download here (#1015), with the answer
+    // of that start, which names the job the core accepted (#1820).
+    onCatalogStart?: (id: string, started: Promise<Sent>) => void;
 }
 
 export const TranslationModelReviewDialog = ({ weightType, onCancel, extraAction = null, note = null, computeDevice, onCatalogStart }: TranslationModelReviewDialogProps) => {

@@ -7,8 +7,9 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, followedJob, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
+import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
     from "../../../logics/transcription/recognitionFix";
+import { followedJob } from "../../../logics/voice/acceptedJob.ts";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
 import { useRealtimeASR } from "../../../logics/transcription/useRealtimeASR";
 import { useSpeechServers } from "../../../logics/voice/useSpeechServers";
@@ -94,7 +95,7 @@ export const RecognitionFixController = () => {
     // The path the dialog's offer expects is its own input's: the wait of an earlier fix keeps its
     // own (waiting.expected), and may still be on while another fix is shown.
     const saved = savedFor(request?.source);
-    const followed = followedJob(waiting, downloads);
+    const followed = followedJob(waiting?.model, waiting, downloads);
     const ours = followed === "gone" ? undefined : followed ?? undefined;
     const ready = ours?.phase === "ready" ? ours.job_id : null;
     // Sent once no other request of the downloads waits for its answer: the sender sends none then.
