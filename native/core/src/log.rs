@@ -30,8 +30,10 @@ use std::time::{Duration, Instant};
 
 const LIMIT: u64 = 10 * 1024 * 1024;
 
-/// How many bytes of lines may wait for a file's writer thread. Far more than a run writes in the
-/// seconds a disk may stall, and little memory beside the models.
+/// How many bytes of lines may wait for a file's writer thread. A line is taken while fewer wait,
+/// so a queue holds at most this and one line more, and a single long line is not dropped for its
+/// length alone. The value is an estimate, not a measure: room for a long stall, and little memory
+/// beside the models.
 pub const QUEUE_LIMIT: usize = 4 * 1024 * 1024;
 
 /// How long the end of a run waits for the writer threads to write the lines they were handed.
@@ -466,11 +468,22 @@ impl Shared {
         self.wrote.notify_all();
     }
 
-    fn flush(&self, limit: Duration) -> bool {
+    /// How many lines the queue has taken so far.
+    fn accepted(&self) -> u64 {
+        lock(&self.queue).accepted
+    }
+
+    /// Waits up to `limit` until the first `target` lines taken have been written.
+    fn wait_for(&self, target: u64, limit: Duration) -> bool {
         let queue = lock(&self.queue);
-        let target = queue.accepted;
         let (queue, _) = self.wrote.wait_timeout_while(queue, limit, |queue| queue.written < target).unwrap_or_else(PoisonError::into_inner);
         queue.written >= target
+    }
+
+    /// Waits up to `limit` for every line this file has taken so far (tests).
+    #[cfg(test)]
+    fn flush(&self, limit: Duration) -> bool {
+        self.wait_for(self.accepted(), limit)
     }
 }
 
@@ -607,11 +620,22 @@ impl Log {
     /// Waits up to `limit` until every line handed to the log before this call has been written;
     /// false when the limit passed first. A line the file refused counts as written.
     pub fn flush(&self, limit: Duration) -> bool {
+        self.flush_marked(self.mark(), limit)
+    }
+
+    /// How many lines each file has taken so far: what [`Log::flush`] waits for.
+    fn mark(&self) -> [u64; 2] {
+        self.files.as_ref().map_or([0, 0], |files| [files.error.shared.accepted(), files.process.shared.accepted()])
+    }
+
+    /// Waits up to `limit` for the lines of `mark`, taken from both files before either wait: a
+    /// line handed to one file while the other is waited for is not waited for.
+    fn flush_marked(&self, mark: [u64; 2], limit: Duration) -> bool {
         let Some(files) = &self.files else {
             return true;
         };
         let deadline = Instant::now() + limit;
-        [&files.error, &files.process].into_iter().all(|writer| writer.shared.flush(deadline.saturating_duration_since(Instant::now())))
+        [&files.error, &files.process].into_iter().zip(mark).all(|(writer, target)| writer.shared.wait_for(target, deadline.saturating_duration_since(Instant::now())))
     }
 
     /// `printLog(label, data)`: a step, or a request as it arrived. Secret-looking keys inside
@@ -878,6 +902,24 @@ mod tests {
             assert!(flushed.join().unwrap(), "the flush ended once the line was written");
         });
         assert!(read(dir.path(), "error.log").contains("The cause of the last failure"));
+    }
+
+    #[test]
+    fn a_flush_waits_only_for_the_lines_handed_over_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let [process, error] = log.writers();
+        let error_held = lock(&error.shared.file);
+        log.error("Handed over before the flush");
+        let mark = log.mark();
+        // While error.log is waited for, process.log takes a line it cannot write.
+        let process_held = lock(&process.shared.file);
+        log.step("Handed over after the flush began", None);
+        drop(error_held);
+        assert!(log.flush_marked(mark, TIMEOUT), "the line handed over before is written");
+        assert!(!log.flush(Duration::from_millis(50)), "the later line still waits");
+        drop(process_held);
+        assert!(log.flush(TIMEOUT));
     }
 
     #[test]
