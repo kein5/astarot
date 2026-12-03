@@ -364,12 +364,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod refusal_tests {
-    use crate::errors::{Family, UiErrorCode, refusal_status};
+    use crate::errors::{Family, StatusClass, UiErrorCode, refusal_status};
     use astarot_ops::downloads::{transcription_catalog as asr_catalog, translation_catalog as mt_catalog};
     use std::collections::HashSet;
 
     #[test]
     fn the_refusals_answered_with_409_are_those_the_endpoints_listed() {
+        // The 409 refusals the core answers elsewhere, with their own statuses (#1796).
+        const OTHER_ENDPOINTS: [UiErrorCode; 1] = [UiErrorCode::SpeechServerStartFailed];
         // The lists `CONFLICTS` of downloads.rs, translation_catalog.rs and transcription_catalog.rs,
         // and the one of the RVC runtime's setup (`runtime_status` of controller/voice), held until
         // #1350.
@@ -395,7 +397,12 @@ mod refusal_tests {
         for code in listed {
             assert_eq!(refusal_status(code), 409, "{code}");
         }
-        let table: HashSet<&str> = UiErrorCode::ALL.iter().filter(|code| code.metadata().family == Family::Refusal).map(|code| code.as_str()).collect();
+        let table: HashSet<&str> = UiErrorCode::ALL
+            .iter()
+            .filter(|code| code.metadata().family == Family::Refusal && code.metadata().status_class == StatusClass::Conflict)
+            .filter(|code| !OTHER_ENDPOINTS.contains(code))
+            .map(|code| code.as_str())
+            .collect();
         assert_eq!(table, HashSet::from(listed));
         // The others are answered with 400, the codes of the full body and the failures too.
         for code in ["download_request_invalid", mt_catalog::codes::UNREADABLE, "TRANSLATION_MODEL_MISSING", "speech_server_exited", "consent_required", "vc_runtime_changed", "vc_runtime_request_invalid", "", "free text"] {

@@ -296,4 +296,18 @@ codes! {
     /// Another setup of a runtime runs; `stale_job` above is the setup's too.
     VcRuntimeBusy = "vc_runtime_busy" => refusal(Conflict),
     VcRuntimeClosed = "vc_runtime_closed" => refusal(Conflict),
+    // The core's own refusals, written as strings until #1796, answered with the status of their
+    // rows: refusal(status).
+    // The speech.cpp servers' start and stop (`controller/speech.rs`). Text to speech and realtime
+    // recognition answer a start of their server that failed with `speech_server_start_failed`
+    // too.
+    SpeechServerRequestInvalid = "speech_server_request_invalid" => refusal(BadRequest),
+    SpeechServerStartFailed = "speech_server_start_failed" => refusal(Conflict),
+    // The folder of the conversation log (`controller/messages.rs`). The folder's answer also
+    // keeps the code of the last folder it gave up, after it went back to the default.
+    LogDirectoryInvalid = "log_directory_invalid" => refusal(BadRequest),
+    LogDirectoryNotAbsolute = "log_directory_not_absolute" => refusal(BadRequest),
+    LogDirectoryNotDirectory = "log_directory_not_directory" => refusal(BadRequest),
+    LogDirectoryMissing = "log_directory_missing" => refusal(BadRequest),
+    LogDirectoryUnwritable = "log_directory_unwritable" => refusal(BadRequest),
 }

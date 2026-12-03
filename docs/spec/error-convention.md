@@ -90,16 +90,22 @@ The log is written to a file in place, so a slow write holds up whoever writes i
 - `native/error-codes/tests/codes.rs`: every row comes back from its wire string, no two rows share one, the wire strings are upper case for `Reply` and lower case for the other families, `Reply` is answered with 400 and `Refusal` with 409 or 400, and only the expected states are kept out of the usage events.
 - `native/error-codes/tests/cause.rs`: a name that is not a name is held as `unnamed`, and a cause's text holds only names and numbers.
 - `native/error-codes/tests/sink.rs`: a cause goes to the sink the host set last.
-- `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each of them as a `UiErrorCode` variant, not as a string; and each code the core reports under a voice area (the speech server's, the voice changer's, text to speech's and realtime recognition's) is in the table of a crate that raises it.
+- `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each code of the table as a `UiErrorCode` variant, not as a string, except in the files of `STILL_STRINGS`, which lists exactly the files that still write a code other than the full error body's as a string; and each code the core reports under a voice area (the speech server's, the voice changer's, text to speech's and realtime recognition's) is in the table of a crate that raises it.
 - Each crate's table has a test that every row comes back from its wire string. The examples of `code_table!` (`cargo test --doc` of `native/error-codes`) check that two rows with the same wire string do not build.
 
-What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. This is the case for the parts listed in the next section.
+What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. This is the case for the parts listed in the next section. Nor do the checks find a code of the core's own that is written as a string and is not a row of the table.
 
 ## Parts that do not follow it yet
 
 As of 2026-12-03, these parts still hold codes as strings (#1796):
 
-- The core's own codes in realtime recognition's start (`native/core/src/controller/realtime_asr.rs`) and in the voice controller (the audition's `voice_audition_*`, `direct_voice_stop_required`). Direct voice's `speak` carries its caller's codes as strings (`SpeakFailure::Caller` in `native/voice-conversion/src/process.rs`).
+- The core's own codes in these groups of files under `native/core/src/`. Each group moves into the core's table in a pull request of its own, which takes its line out of this list:
+  - Realtime recognition: `controller/realtime_asr.rs`, the reasons `voice_settings.rs` refuses saved settings for, and the vocabulary's export in `controller/files.rs`.
+  - The voice controller: `controller/voice/` (the audition's `voice_audition_*`, `direct_voice_stop_required`, the recording of a saved phrase and VOICEVOX) and `controller/saved_phrases.rs`. Direct voice's `speak` carries its caller's codes as strings (`SpeakFailure::Caller` in `native/voice-conversion/src/process.rs`).
+  - Talk AI: `controller/talk_ai.rs`, `controller/talk_ai/` and `controller/microphone.rs`.
+  - The model downloads and the catalogs: `controller/downloads.rs`, `controller/translation_catalog.rs`, `controller/transcription_catalog.rs` and local translation's `controller/translation*.rs`.
+  - The GPU check and the GPU's memory: `controller/gpu_check.rs` and `gpu_memory/`.
+  - The rest: the virtual microphone in `controller/audio_devices.rs`, `controller/speakers.rs`, `controller/telemetry.rs`, the VR UI in `dispatch.rs`, and `net_policy.rs`.
 - The `Result<_, String>` at the boundaries of `src-tauri` and `astarot-transcription` (the capture's open and its endpoints, the server VAD).
 - `vc_capture_invalid` is a row of the core's table that no code raises since the Python worker. Whether to remove the row is not decided.
 
@@ -195,15 +201,21 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 - `native/error-codes/tests/codes.rs`：どの行も通信の文字列から引き当てられること、2行が同じ文字列を持たないこと、通信の文字列が`Reply`では大文字でほかの種類では小文字であること、`Reply`は400、`Refusal`は409か400で答えること、利用状況の通知から外すのは想定した状態だけであること。
 - `native/error-codes/tests/cause.rs`：名前にならない名前は`unnamed`として持つこと、原因の文には名前と数しか入らないこと。
 - `native/error-codes/tests/sink.rs`：原因は、ホストが最後に向けた報告先に行くこと。
-- `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードがそれらを文字列ではなく`UiErrorCode`の列挙子で書いていること、中核が音声の領域（音声サーバー、ボイスチェンジャー、読み上げ、リアルタイム認識）で報告するコードが、それを出すクレートの表にあること。
+- `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードが表のコードを文字列ではなく`UiErrorCode`の列挙子で書いていること（例外は`STILL_STRINGS`のファイルで、エラーの本体のコード以外をまだ文字列で書くファイルをちょうど挙げる）、中核が音声の領域（音声サーバー、ボイスチェンジャー、読み上げ、リアルタイム認識）で報告するコードが、それを出すクレートの表にあること。
 - 各クレートの表には、どの行も通信の文字列から引き当てられることを確かめる試験がある。`code_table!`の例（`native/error-codes`の`cargo test --doc`）は、同じ通信の文字列の2行がビルドできないことを確かめる。
 
-検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。次の節に挙げる部分がこれに当たる。
+検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。次の節に挙げる部分がこれに当たる。中核自身のコードで、文字列で書かれ表の行でないものも、検査は見つけない。
 
 ## まだ規約に沿っていない部分
 
 2026-12-03の時点で、次の部分はまだコードを文字列で持つ（#1796）。
 
-- リアルタイム認識の開始（`native/core/src/controller/realtime_asr.rs`）と音声の制御（試聴の`voice_audition_*`、`direct_voice_stop_required`）にある中核自身のコード。直接音声の`speak`は、呼び手のコードを文字列で運ぶ（`native/voice-conversion/src/process.rs`の`SpeakFailure::Caller`）。
+- `native/core/src/`の次のファイルの群にある中核自身のコード。群ごとに別のPRで中核の表に移し、そのPRでこの一覧から群の行を消す。
+  - リアルタイム認識：`controller/realtime_asr.rs`、`voice_settings.rs`が保存された設定を断る理由、`controller/files.rs`の語彙の書き出し。
+  - 音声の制御：`controller/voice/`（試聴の`voice_audition_*`、`direct_voice_stop_required`、定型文の録音、VOICEVOX）と`controller/saved_phrases.rs`。直接音声の`speak`は、呼び手のコードを文字列で運ぶ（`native/voice-conversion/src/process.rs`の`SpeakFailure::Caller`）。
+  - おしゃべりAI：`controller/talk_ai.rs`、`controller/talk_ai/`、`controller/microphone.rs`。
+  - モデルの取得とカタログ：`controller/downloads.rs`、`controller/translation_catalog.rs`、`controller/transcription_catalog.rs`、ローカル翻訳の`controller/translation*.rs`。
+  - GPUの確認とGPUのメモリ：`controller/gpu_check.rs`と`gpu_memory/`。
+  - そのほか：`controller/audio_devices.rs`の仮想マイク、`controller/speakers.rs`、`controller/telemetry.rs`、`dispatch.rs`のVR UI、`net_policy.rs`。
 - `src-tauri`と`astarot-transcription`の境界の`Result<_, String>`（録音を開くところと録音の端点、サーバーのVAD）。
 - `vc_capture_invalid`は中核の表の行だが、Pythonのワーカーのあと、どのコードも出していない。行を消すかは決まっていない。

@@ -173,9 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_of_the_table_is_answered_with_409_and_any_other_code_with_400() {
+    fn a_refusal_of_the_table_is_answered_with_its_row_s_status_and_any_other_code_with_400() {
         assert_eq!(refusal_status("download_busy"), 409);
         assert_eq!(refusal_status("translation_catalog_in_use"), 409);
+        assert_eq!(refusal_status(UiErrorCode::SpeechServerStartFailed.as_str()), 409);
+        assert_eq!(refusal_status(UiErrorCode::SpeechServerRequestInvalid.as_str()), 400);
         for code in ["download_request_invalid", "TRANSLATION_MODEL_MISSING", "speech_server_exited", ""] {
             assert_eq!(refusal_status(code), 400, "{code}");
         }
