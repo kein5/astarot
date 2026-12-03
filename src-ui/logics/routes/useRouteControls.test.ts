@@ -108,12 +108,12 @@ test("a press that waits for its route switch goes no further after stop all", a
     view.runVrRouteAction({ stop_all: true });
     await view.settled();
     assert.deepEqual(view.calls.slice(before), [["stop"]], "stop all goes at once");
-    answer({ ok: true });
-    await view.settled();
-    await view.settled();
-    assert.deepEqual(view.calls.slice(before), [["stop"]], "nothing of the preset goes on after it");
-    // A press after stop all goes as usual.
+    // A press after stop all goes at once, without waiting for the answer the ended press waits for.
     view.runVrRouteAction({ route: "chat_tts", part: "on", value: true });
     await view.settled();
     assert.deepEqual(view.calls.slice(before + 1), [["toggleTts"], ["voice", "/set/data/voice_settings", { mode: "original" }]]);
+    answer({ ok: true });
+    await view.settled();
+    await view.settled();
+    assert.equal(view.calls.length, before + 3, "nothing of the preset goes on after stop all");
 });

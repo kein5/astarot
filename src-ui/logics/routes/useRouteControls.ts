@@ -109,8 +109,11 @@ export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
     const store = getDefaultStore();
     const changesNow = () => actionChanges(sourcesOf(target => store.get(target)), action);
     if ("stop_all" in action) {
-        // At once, and ahead of every press still waiting: none of them goes on after it.
+        // At once, and ahead of every press still waiting: none of them goes on after it, and a
+        // press after it does not wait for them. A route switch one of them already sent may still
+        // be answered; the core takes the requests of one setting in the order they came.
         stops += 1;
+        presses = Promise.resolve();
         for (const change of changesNow()) void run(change).catch(console.error);
     } else {
         // One press after another, each with the state of its own moment, and its changes in order:

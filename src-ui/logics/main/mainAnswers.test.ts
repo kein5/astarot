@@ -54,6 +54,8 @@ test("an off while a start waits is sent at once, and again when the start answe
     runtime.store.set(mic.atomInstance, { state: "pending", data: false });
     subject.setMainSwitch("transcription_send", false);
     assert.deepEqual(sent, ["/set/disable/transcription_send"]);
+    // The core gave that off up (423): an error, which never reaches the switch's receiver, so no
+    // "off" answers it. The start then answers "on".
     receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
     assert.deepEqual(sent, ["/set/disable/transcription_send", "/set/disable/transcription_send"], "the start that answered on is turned off");
     receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
