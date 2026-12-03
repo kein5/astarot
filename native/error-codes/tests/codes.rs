@@ -57,8 +57,11 @@ fn the_full_error_body_is_answered_with_400_and_a_failure_is_no_answer() {
                 assert_eq!(code.area(), Some(area));
             }
             Family::Refusal => {
-                assert_eq!(metadata.status_class, StatusClass::Conflict, "{code}: the table lists the refusals answered with 409");
-                assert_eq!(metadata.status_class.http_status(), Some(409));
+                // 409 when the request may pass once the state changes, 400 when it cannot be done
+                // as asked (#1796).
+                let status = metadata.status_class.http_status();
+                assert!(matches!(metadata.status_class, StatusClass::Conflict | StatusClass::BadRequest), "{code}: a refusal is an answer");
+                assert!(matches!(status, Some(409 | 400)), "{code}");
                 assert!(!metadata.reported_to_telemetry, "{code}");
                 assert_eq!((code.body(), code.area()), (None, None));
             }

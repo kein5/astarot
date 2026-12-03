@@ -64,7 +64,7 @@ import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } f
 import { answerCodecs, decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
-import { receiveReply, sendCommand } from "./common/ipcClient.ts";
+import { receiveReply, sendCommand, stopRequests } from "./common/ipcClient.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
 import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
@@ -300,11 +300,11 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         if (misshapen) console.error("An answer of another shape was not applied", received.endpoint, answer.error);
         const parsed_data: BackendResponse = misshapen ? { ...received, status: 500, result: null } : received;
         const { endpoint, status, result } = parsed_data;
-        // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
-        // request first; the routes below still handle the line as any other. Its error policy says
-        // who says a refusal of any status, a warning as well as an error: the notice, or the
-        // request's caller. The features' requests say their own (errors/featureRefusal.ts). A line
-        // that answers no waiting request has none, and its refusal is a notice
+        // The answer to a request in flight (ipcClient.ts) settles that request first; the routes
+        // below still handle the line as any other. Its error policy says who says a refusal of any
+        // status, a warning as well as an error: the notice, or the request's caller. The features'
+        // requests say their own (errors/featureRefusal.ts). A line that answers no caller's request
+        // (a command, even one a control waits on) has none, and its refusal is a notice
         // (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
         const noticed = sayerOf(errorPolicy) === "notice" && !(misshapen && errorPolicy === null);
@@ -480,7 +480,10 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         }
     };
 
+    // The session stopped: every request in flight ends (ipcClient.ts), and what waits for the core
+    // lets go.
     const backendStopped = () => {
+        stopRequests();
         pendingRequestRecovery.stop();
         failSentMessageLog();
         resetLanguageMutations();

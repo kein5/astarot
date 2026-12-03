@@ -97,25 +97,29 @@ fn errors_of_different_codes_are_different_failures_and_read_as_their_codes() {
     assert_eq!(Error::reported_speech("request_timeout").to_string(), "request_timeout");
 }
 
-/// What a reporter is told, as its lines.
+/// What the sink for causes is told, as its lines.
 #[derive(Default)]
 struct Lines(std::sync::Mutex<Vec<String>>);
 
-impl astarot_audio_routing::report::Reporter for Lines {
-    fn log(&self, message: &str) {
-        self.0.lock().unwrap().push(format!("log {message}"));
-    }
-    fn error(&self, code: &str) {
-        self.0.lock().unwrap().push(format!("error {code}"));
+impl astarot_error_codes::CauseSink for Lines {
+    fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
+        self.0.lock().unwrap().push(format!("{code}: {cause}"));
     }
 }
 
 #[test]
-fn a_failure_shown_as_another_code_tells_the_process_wide_reporter_why() {
-    // The only test of this binary that uses the process-wide reporter.
+fn a_failure_shown_as_another_code_tells_the_process_wide_sink_why() {
+    // The only test of this binary that uses the process-wide sink (#1796).
+    use astarot_audio_routing::report::{Reporter, StderrReporter};
     let lines = std::sync::Arc::new(Lines::default());
-    astarot_audio_routing::report::set_reporter(lines.clone());
-    let error = Error::caused(Code::WasapiUnavailable, DiagnosticCause::new("audio_routing.wasapi", "com_call_failed").with(Detail::OsError(5)));
+    astarot_error_codes::set_cause_sink(lines.clone());
+    let cause = DiagnosticCause::new("audio_routing.wasapi", "com_call_failed").with(Detail::OsError(5));
+    let error = Error::caused(Code::WasapiUnavailable, cause);
     astarot_audio_routing::report::shown_as("voice_conversion.output", "vc_worker_failed", &error);
-    assert_eq!(*lines.0.lock().unwrap(), ["error vc_worker_failed: voice_conversion.output: wasapi_unavailable (os error 5)"]);
+    // A reporter that does not send causes elsewhere writes them through the same sink.
+    StderrReporter.diagnostic("wasapi_unavailable", &cause);
+    assert_eq!(*lines.0.lock().unwrap(), [
+        "vc_worker_failed: voice_conversion.output: wasapi_unavailable (os error 5)",
+        "wasapi_unavailable: audio_routing.wasapi: com_call_failed (os error 5)",
+    ]);
 }

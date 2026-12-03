@@ -4,6 +4,8 @@ import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, isRecord, stubGlobals, componentName } from "../../../../../../logics/test/hookHarness.ts";
 import * as realtimeSource from "../../../../../../logics/transcription/realtimeSourceInUse.ts";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
+import { requestClock } from "../../../../../../logics/test/featureAnswers.ts";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import * as vocabularyTerms from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { RealtimeAsrSettings } from "../../../../../../logics/transcription/useRealtimeASR.ts";
 import * as recognitionFix from "../../../../../../logics/transcription/recognitionFix.ts";
@@ -22,7 +24,7 @@ interface Asr {
     models: Record<string, unknown>;
     error: string | null;
     builtinVocabulary: readonly string[] | null;
-    send: (endpoint: string, data?: unknown) => unknown;
+    send: (endpoint: string, data?: unknown, write?: WriteOptions) => unknown;
     updateError: (error: string | null) => void;
 }
 interface Listener {
@@ -62,10 +64,13 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
             speaker: { endpoint: null, follow_default: true, language: "ja" },
             vocabulary: { builtin: true, terms: [] } },
         state: {}, endpoints: {}, models: {}, error: null, builtinVocabulary: null,
-        send: (endpoint, data) => {
+        // A save's request keeps the clock the tracker would (requestClock): its wait runs out unless
+        // the test answers first.
+        send: (endpoint, data, write) => {
             calls.push([endpoint, data]);
-            if (endpoint.startsWith("/set/")) return new Promise(resolve => responses.push(resolve));
-            return true;
+            if (!endpoint.startsWith("/set/")) return true;
+            const clock = requestClock(write);
+            return new Promise(resolve => responses.push(answer => { clock.end(); resolve(answer); }));
         },
         updateError: error => { asr.error = error; },
     };

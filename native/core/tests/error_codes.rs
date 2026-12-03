@@ -105,23 +105,23 @@ fn voice_failures_are_reported_only_by_listed_codes() {
 }
 
 #[test]
-fn the_voice_changers_the_speechs_and_realtime_recognitions_reported_failures_are_codes_their_crates_raise() {
-    // Each code the core reports under these areas is in the table of the crate that raises it
-    // (#1350): the voice changer's, text to speech's or realtime recognition's, or the audio
-    // route's for an output, the source bridge or a capture. A typo in either table leaves a
-    // failure reported as another.
+fn every_voice_areas_reported_failures_are_codes_their_crates_raise() {
+    // Each code the core reports under a voice area is in the table of the crate that raises it
+    // (#1350, #1796): the speech server's, the voice changer's, text to speech's or realtime
+    // recognition's, or the audio route's for an output, the source bridge or a capture. A typo in
+    // either table leaves a failure reported as another.
     let raised = |area: Area, wire: &str| {
         let route = astarot_audio_routing::Code::from_wire(wire).is_some();
         match area {
+            Area::SpeechServer => astarot_speech_server::Code::from_wire(wire).is_some(),
             Area::VoiceConversion => route || astarot_voice_conversion::Code::from_wire(wire).is_some(),
             Area::Tts => route || astarot_tts::Code::from_wire(wire).is_some(),
             Area::Realtime => astarot_transcription::realtime::Code::from_wire(wire).is_some(),
-            Area::SpeechServer => unreachable!("not checked here: the speech server's codes are not a table yet"),
         }
     };
     // Reported as the voice changer's, but raised by no code since its Python worker.
     const UNRAISED: [&str; 1] = ["vc_capture_invalid"];
-    for area in [Area::VoiceConversion, Area::Tts, Area::Realtime] {
+    for area in Area::ALL {
         let own: Vec<UiErrorCode> = UiErrorCode::ALL.iter().copied().filter(|code| code.area() == Some(area) && Some(*code) != area.other()).collect();
         assert!(!own.is_empty(), "{area:?}");
         for code in own {
@@ -188,13 +188,16 @@ fn the_table_reports_every_failure_as_the_lists_did() {
 /// Codes the Python backend answered with outside its `ErrorCode` table; the core keeps them.
 const OUTSIDE_THE_TABLE: &[&str] = &["VOICE_SETTINGS_INVALID"];
 
-fn sources(dir: &std::path::Path, files: &mut Vec<(String, String)>) {
+/// Each `.rs` file under `dir`, by its path under `root` with `/` between the parts.
+fn sources(root: &std::path::Path, dir: &std::path::Path, files: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            sources(&path, files);
+            sources(root, &path, files);
         } else if path.extension().is_some_and(|e| e == "rs") {
-            files.push((path.display().to_string(), std::fs::read_to_string(&path).unwrap()));
+            let relative = path.strip_prefix(root).unwrap().components();
+            let parts: Vec<String> = relative.map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
+            files.push((parts.join("/"), std::fs::read_to_string(&path).unwrap()));
         }
     }
 }
@@ -211,18 +214,27 @@ fn without_tests(text: &str) -> &str {
     text
 }
 
+/// The files of `src/` that still write a code of the core's table, other than the full error
+/// body's, as a string: files whose own codes are not all rows yet (#1796). A pull request that
+/// moves a file's codes into the table takes the file out.
+const STILL_STRINGS: &[&str] = &["controller/realtime_asr.rs", "controller/voice/audition.rs", "controller/voice/mod.rs"];
+
 #[test]
 fn the_core_names_every_code_of_the_table_by_its_variant() {
     // Written as a `UiErrorCode`, a code is checked against the table when the core builds; written
     // as a string it is not, and an answer could name a code that the UI and the specification do
-    // not know. The one code the core answers with outside the table stays a string.
+    // not know. The one code the core answers with outside the table stays a string. The codes of
+    // the full error body are checked in every file, the other codes outside `STILL_STRINGS`.
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    sources(&src, &src, &mut files);
     let mut strings = Vec::new();
+    let mut still = std::collections::BTreeSet::new();
     let mut outside = 0;
     let mut variants = 0;
     for (path, text) in &files {
         let code = without_tests(text);
+        let pending = STILL_STRINGS.contains(&path.as_str());
         variants += code.matches("UiErrorCode::").count();
         for (at, _) in code.match_indices('"') {
             let rest = &code[at + 1..];
@@ -230,12 +242,18 @@ fn the_core_names_every_code_of_the_table_by_its_variant() {
             let literal = &rest[..end];
             if OUTSIDE_THE_TABLE.contains(&literal) {
                 outside += 1;
-            } else if UiErrorCode::from_wire(literal).is_some_and(|code| code.body().is_some()) {
-                strings.push(format!("{literal} ({path})"));
+            } else if let Some(known) = UiErrorCode::from_wire(literal) {
+                if known.body().is_none() && pending {
+                    still.insert(path.as_str());
+                } else {
+                    strings.push(format!("{literal} ({path})"));
+                }
             }
         }
     }
     assert!(variants > 150, "the scan finds the codes ({variants})");
     assert!(outside > 0, "the scan finds the code outside the table");
     assert!(strings.is_empty(), "codes of the table written as strings: {strings:?}");
+    let listed: std::collections::BTreeSet<&str> = STILL_STRINGS.iter().copied().collect();
+    assert_eq!(still, listed, "STILL_STRINGS lists the files that still write a code of the table as a string");
 }

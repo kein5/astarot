@@ -27,8 +27,9 @@ interface LanguageAtom {
 }
 
 export { isLanguageMutation };
-// As long as any request waits for its answer (inFlightRequests.ts); the write is then said to be
-// unconfirmed, but keeps its ownership until the answer.
+// A language write waits for its answer as long as any request (inFlightRequests.ts, which keeps its
+// wait): then it is said to be unconfirmed (languageMutationUnanswered), but keeps its ownership
+// until the answer. The VR panel's language window waits as long for the main window's word.
 export const LANGUAGE_RESPONSE_WAIT_MS = REQUEST_REPLY_WAIT_MS;
 const jotai = getDefaultStore();
 const languageAtom = <T>(target: PrimitiveAtom<AtomState<T>>): LanguageAtom => ({
@@ -63,9 +64,6 @@ const coordinator = createLanguageMutationCoordinator(publish, request => {
         message: i18next.t("vr_panel.language.pc_retry"), options: {},
     } });
 });
-let timer: ReturnType<typeof setTimeout> | undefined;
-const clearTimer = () => { clearTimeout(timer); timer = undefined; };
-
 export const createLanguageRequestId = () => crypto.randomUUID();
 export const getLanguageSnapshot = (): LanguageSnapshot => ({
     tab: jotai.get(Atom_SelectedPresetTabNumber).data,
@@ -110,25 +108,25 @@ export function beginLanguageMutation(request: LanguageMutationWrite) {
     }
     if (!coordinator.begin(request, getLanguageSnapshot())) return false;
     setState(affectedAtoms(request.endpoint), "pending");
-    clearTimer();
-    timer = setTimeout(() => {
-        coordinator.markUnconfirmed(request.requestId, "timeout");
-    }, LANGUAGE_RESPONSE_WAIT_MS);
     return true;
 }
 
 export function failLanguageMutationBeforeSend(requestId: string) {
     const request = coordinator.failBeforeSend(requestId, "backend-unavailable");
     if (!request) return;
-    clearTimer();
     setState(affectedAtoms(request.endpoint), "error");
 }
 
+// The write may have reached the core, and how it went is not known: its transport failed after it
+// started (languageMutationWriteUnconfirmed), or no answer came within its wait
+// (languageMutationUnanswered, from inFlightRequests.ts through ipcClient.ts). A GET while the
+// write is still running can return its previous value, so the write keeps its ownership and waits
+// for its final answer before the settings are read.
 export function languageMutationWriteUnconfirmed(requestId: string) {
-    if (!coordinator.markUnconfirmed(requestId, "write-unconfirmed")) return;
-    clearTimer();
-    // A GET while the write is still running can return its previous value.
-    // Keep ownership and wait for the final response before fetching state.
+    coordinator.markUnconfirmed(requestId, "write-unconfirmed");
+}
+export function languageMutationUnanswered(requestId: string) {
+    coordinator.markUnconfirmed(requestId, "timeout");
 }
 
 export function receiveLanguageMutation(response: LanguageMutationResponse, send: LanguageSend) {
@@ -139,12 +137,8 @@ export function receiveLanguageMutation(response: LanguageMutationResponse, send
     if (active && answersLanguageWrite(active, response) && [400, 404, 423, 500].includes(response.status)) resyncLanguageSettings(send);
     const request = coordinator.complete(response);
     const read = getAtoms[response.endpoint];
-    if (request) {
-        clearTimer();
-    } else if (response.status !== 200 && read) {
-        setState([read], "error");
-    }
+    if (!request && response.status !== 200 && read) setState([read], "error");
     if (read) finishResync(response.endpoint);
 }
 
-export function resetLanguageMutations() { clearTimer(); resyncPending.clear(); coordinator.reset(); }
+export function resetLanguageMutations() { resyncPending.clear(); coordinator.reset(); }

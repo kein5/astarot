@@ -57,6 +57,7 @@ async function setup() {
             getLanguageSnapshot: () => ({ current: true }),
             failLanguageMutationBeforeSend: (id: string) => events.push(["before-send", id]),
             languageMutationWriteUnconfirmed: (id: string) => events.push(["unconfirmed", id]),
+            languageMutationUnanswered: (id: string) => events.push(["unanswered", id]),
             failLanguageRead: (endpoint: string) => events.push(["read-failed", endpoint]),
         },
     });
@@ -119,12 +120,22 @@ test("a refused relayed write restores its pending value", async () => {
     assert.equal(subject.value.state, "ok");
 });
 
-test("backend recovery releases pending settings response owners", async () => {
-    const subject = await setup();
-    subject.store.backend_subprocess = { write: async () => true };
-    const saving = subject.ask("/set/data/voice_settings", {});
-    pendingRequestRecovery.stop();
-    assert.equal(await saving, false);
+// The session's stop ends every request in flight, the caller's and the commands something waits
+// on alike, and none of them is then said to have gone unanswered (#1327).
+test("the session's stop ends every request in flight", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const subject = await setup();
+        subject.store.backend_subprocess = { write: async () => true };
+        const saving = subject.ask("/set/data/voice_settings", {});
+        await subject.send("/set/data/osc_port", 9001);
+        await subject.send("/set/data/selected_target_languages", {});
+        assert.equal(vi.getTimerCount(), 3);
+        subject.client.stopRequests();
+        assert.equal(await saving, false);
+        assert.equal(vi.getTimerCount(), 0);
+        assert.deepEqual(subject.events, [["begin", "language-request"]]);
+    } finally { vi.useRealTimers(); }
 });
 
 // Before #1327 an uncertain write blocked the next one, whose answer could not be told from its
@@ -342,16 +353,91 @@ for (const replaced of ["session", "backend process"]) {
     });
 }
 
-test("sendCommand says whether the line was sent and adds no request_id", async () => {
+test("sendCommand says whether the line was sent, and names it only when something waits on it", async () => {
     const subject = await setup(), writes: string[] = [];
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
-    assert.equal(await subject.client.sendCommand("/set/enable/translation"), true);
+    assert.equal(await subject.client.sendCommand("/run/open_filepath_logs"), true);
+    // The read of a control held pending (setup registers osc_port's): its answer releases the control.
     assert.equal(await subject.client.sendCommand("/get/data/osc_port", undefined, { origin: "vr_panel" }), true);
-    assert.deepEqual(writes.map(line => JSON.parse(line)), [
-        { endpoint: "/set/enable/translation" }, { endpoint: "/get/data/osc_port", origin: "vr_panel" }]);
+    const [command, read] = writes.map(line => JSON.parse(line) as Record<string, unknown>);
+    assert.deepEqual(command, { endpoint: "/run/open_filepath_logs" });
+    assert.equal(typeof read.request_id, "string");
+    assert.deepEqual(read, { endpoint: "/get/data/osc_port", origin: "vr_panel", request_id: read.request_id });
+    // No caller reads its answer: the receive routes handle it as one that answers no caller.
+    assert.equal(subject.client.receiveReply({ endpoint: "/get/data/osc_port", status: 500, result: null, request_id: read.request_id }), null);
     subject.store.backend_subprocess = null;
     vi.spyOn(console, "error").mockImplementation(() => {});
-    assert.equal(await subject.client.sendCommand("/set/enable/translation"), false);
+    assert.equal(await subject.client.sendCommand("/run/open_filepath_logs"), false);
+});
+
+// #1327: the tracker of the requests in flight is the only clock of their waits. A write whose
+// control has a read has the control read again when no answer came in time; nothing is put back
+// on a guess, and nothing is resent.
+test("a control's write that gets no answer in time has its control read again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const subject = await setup(), writes: string[] = [];
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        assert.equal(await subject.send("/set/data/osc_port", 9001), true);
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS - 1);
+        assert.equal(writes.length, 1);
+        vi.advanceTimersByTime(1);
+        await vi.advanceTimersByTimeAsync(0);
+        assert.deepEqual(writes.map(line => (JSON.parse(line) as { endpoint: string }).endpoint), ["/set/data/osc_port", "/get/data/osc_port"]);
+        assert.equal(subject.value.state, "pending", "the read's answer releases the control, not the clock");
+        // The read that got no answer is not read again.
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        assert.equal(writes.length, 2);
+        assert.deepEqual(subject.notices, []);
+        // The read's answer releases the control; it is accepted as the latest write's (acceptResponse).
+        assert.equal(pendingRequestRecovery.acceptResponse("/get/data/osc_port"), true);
+    } finally { vi.useRealTimers(); }
+});
+
+test("a control's write answered in time, or followed by a newer write, is not read again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const subject = await setup(), writes: string[] = [];
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        await subject.send("/set/data/osc_port", 9001);
+        assert.equal(subject.client.receiveReply(subject.answer(writes[0], 200, 9001)), null);
+        await subject.send("/set/data/osc_port", 9002);
+        await subject.send("/set/data/osc_port", 9003);
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        // Only the newest write's control is read again, once.
+        assert.deepEqual(writes.map(line => (JSON.parse(line) as { endpoint: string }).endpoint),
+            ["/set/data/osc_port", "/set/data/osc_port", "/set/data/osc_port", "/get/data/osc_port"]);
+    } finally { vi.useRealTimers(); }
+});
+
+test("a language write that gets no answer in time is said to be unconfirmed, once, and an answered one is not", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const subject = await setup(), writes: string[] = [];
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        await subject.send("/set/data/selected_target_languages", {}, { language: { requestId: "answered" } });
+        await subject.send("/set/data/selected_target_languages", {});
+        assert.equal(subject.client.receiveReply(subject.answer(writes[0], 200, {})), null);
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        assert.deepEqual(subject.events, [["begin", "answered"], ["begin", "language-request"], ["unanswered", "language-request"]]);
+        assert.equal(writes.length, 2, "a language write is never resent");
+    } finally { vi.useRealTimers(); }
+});
+
+test("a request whose send failed is not said to have gone unanswered", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const subject = await setup(), writes: string[] = [];
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); throw Error("unknown delivery"); } };
+        assert.equal(await subject.send("/set/data/selected_target_languages", {}), false);
+        assert.equal(await subject.send("/set/data/osc_port", 9001), false);
+        assert.equal(vi.getTimerCount(), 0);
+        assert.deepEqual(subject.events, [["begin", "language-request"], ["unconfirmed", "language-request"], ["read-failed", "/set/data/osc_port"]]);
+        assert.equal(writes.length, 2);
+    } finally { vi.useRealTimers(); }
 });
 
 test("requestCommand settles with the answer that repeats its request_id, whatever the endpoint's list", async () => {
@@ -374,10 +460,59 @@ test("requestCommand says how a request that got no answer ended", async () => {
     subject.store.backend_subprocess = { write: async () => true };
     const stopped = subject.client.requestCommand("/set/data/osc_port", 9001);
     await new Promise(resolve => setTimeout(resolve, 0));
-    pendingRequestRecovery.stop();
+    subject.client.stopRequests();
     assert.deepEqual(await stopped, { ok: false, reason: "stopped" });
     subject.store.is_vr_panel = true;
     assert.deepEqual(await subject.client.requestCommand("/set/data/osc_port", 9001), { ok: false, reason: "relayed" });
+});
+
+// #1327: a page's shorter wait goes with its request, and the tracker's clock says when it ends: the
+// page hears that the answer is late only while the request still waits for it.
+test("a request's late notice is heard only while the request still waits", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+        const subject = await setup(), writes: string[] = [], late: string[] = [];
+        const options = (id: string) => ({ errorPolicy: "inline" as const, late: { afterMs: 5000, run: () => { late.push(id); } } });
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        const waits = subject.client.requestCommand("/run/start_voice_audition", { kind: "tts" }, options("waits"));
+        const answered = subject.client.requestCommand("/run/start_voice_audition", { kind: "rvc" }, options("answered"));
+        await vi.advanceTimersByTimeAsync(0);
+        subject.client.receiveReply(subject.answer(writes[1], 200, { state: "playing" }));
+        subject.store.backend_subprocess = { write: async () => { throw Error("unknown delivery"); } };
+        const failed = subject.client.requestCommand("/run/start_voice_audition", {}, options("failed"));
+        subject.store.backend_subprocess = null;
+        const unsent = subject.client.requestCommand("/run/start_voice_audition", {}, options("unsent"));
+        subject.store.is_vr_panel = true;
+        const relayed = subject.client.requestCommand("/run/start_voice_audition", {}, options("relayed"));
+        assert.deepEqual((await Promise.all([answered, failed, unsent, relayed])).map(reply => reply.ok || reply.reason), [true, "unconfirmed", "not_sent", "relayed"]);
+        await vi.advanceTimersByTimeAsync(4999);
+        assert.deepEqual(late, []);
+        await vi.advanceTimersByTimeAsync(1);
+        assert.deepEqual(late, ["waits"]);
+        subject.client.receiveReply(subject.answer(writes[0], 200, { state: "playing" }));
+        assert.equal((await waits).ok, true, "the late request still takes its answer");
+        assert.deepEqual(late, ["waits"]);
+    } finally { vi.useRealTimers(); }
+});
+
+// An answer can come before the write that sent its line returns. It ends the request and its
+// clock, so the caller has it at once rather than waiting for the write without a clock (#1327).
+test("a request's answer reaches its caller before the write that sent it returns", async () => {
+    const subject = await setup(), writes: string[] = [];
+    let written: (done: boolean) => void = () => {};
+    subject.store.backend_subprocess = { write: (line: string) => { writes.push(line); return new Promise<boolean>(done => { written = done; }); } };
+    const asking = subject.client.requestCommand("/run/start_voice_audition", { kind: "tts" }, { late: { afterMs: 5000, run: () => assert.fail("the answer came") } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    subject.client.receiveReply(subject.answer(writes[0], 200, { state: "playing" }));
+    const waiting = new Promise(resolve => setTimeout(() => resolve("still waiting"), 50));
+    assert.deepEqual(await Promise.race([asking, waiting]), { ok: true, endpoint: "/run/start_voice_audition", status: 200, result: { state: "playing" } });
+    written(true);
+    // A write that fails before any answer still ends its request as it says.
+    const failing = subject.client.requestCommand("/run/start_voice_audition", { kind: "rvc" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    written(false);
+    assert.deepEqual(await failing, { ok: false, reason: "unconfirmed" });
 });
 
 test("a language write names itself on the wire with its requestId", async () => {

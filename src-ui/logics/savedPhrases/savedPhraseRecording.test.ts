@@ -4,9 +4,10 @@ import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
-import { replyOf } from "../test/featureAnswers.ts";
+import { replyOf, trackedRequests } from "../test/featureAnswers.ts";
 import type { FeatureAnswer } from "../test/featureAnswers.ts";
 import { QUIET_REFUSAL, SAYS_REFUSAL } from "../errors/featureRefusal.ts";
+import type { RequestOptions } from "../common/ipcClient.ts";
 import * as shapes from "./savedPhraseRecording.ts";
 import type { RecordingState, RecordingView } from "./savedPhraseRecording.ts";
 import { SAVED_PHRASE_AUDIO_ERRORS } from "./savedPhrases.ts";
@@ -80,13 +81,18 @@ test("each code a recording ends with has its words in both languages, and other
 });
 
 // answer: how the core answers a request; sent: each request, and each read sent without waiting.
-async function hook(context: TestContext, sent: [string, unknown][] = [], answer: FeatureAnswer = true, options: unknown[] = []) {
+// options: what each request said of itself, but for the time after which its page says the answer
+// is late, which `late` keeps.
+async function hook(context: TestContext, sent: [string, unknown][] = [], answer: FeatureAnswer = true, options: unknown[] = [],
+    late: (number | null)[] = []) {
     const runtime = hooks();
     const { useSavedPhraseRecording } = await loadModule<typeof import("./useSavedPhraseRecording.ts")>(new URL("./useSavedPhraseRecording.ts", import.meta.url), runtime, {
         "../common/ipcClient.ts": {
-            requestCommand: async (endpoint: string, data: unknown, given: unknown) => {
+            requestCommand: async (endpoint: string, data: unknown, given: RequestOptions = {}) => {
+                const { late: notice, ...rest } = given;
                 sent.push([endpoint, data]);
-                options.push(given);
+                options.push(rest);
+                late.push(notice?.afterMs ?? null);
                 return replyOf(endpoint, answer);
             },
             sendCommand: async (endpoint: string, data: unknown) => { sent.push([endpoint, data]); return true; },
@@ -98,8 +104,8 @@ async function hook(context: TestContext, sent: [string, unknown][] = [], answer
 }
 
 test("a press names its slot, waits for its answer, and the phrases are read again once audio is kept", async context => {
-    const sent: [string, unknown][] = [], options: unknown[] = [];
-    const use = await hook(context, sent, true, options);
+    const sent: [string, unknown][] = [], options: unknown[] = [], late: (number | null)[] = [];
+    const use = await hook(context, sent, true, options, late);
     await use().record("saved_phrase_2");
     assert.deepEqual(sent, [["/run/record_saved_phrases_audio", { slot: "saved_phrase_2" }]]);
     assert.deepEqual([use().recording.phase, use().recording.slot], ["pending", "saved_phrase_2"]);
@@ -116,24 +122,40 @@ test("a press names its slot, waits for its answer, and the phrases are read aga
     use().updateState(ended(2, 2, "completed"));
     assert.deepEqual(sent.at(-1), ["/get/data/saved_phrases", undefined], "the kept audio is read");
     assert.deepEqual(options.slice(0, 2), [SAYS_REFUSAL, QUIET_REFUSAL], "a press says its refusal, a stop does not");
+    assert.deepEqual(late.slice(0, 2), [5000, null], "only a press says its answer is late");
 });
 
 test("a refused press says why on its slot, and one not answered in time says so", async context => {
     const use = await hook(context, [], { status: 409, result: { error_code: "saved_phrase_recording_speech_off" } });
     assert.equal(await use().record("saved_phrase_1"), true);
     assert.deepEqual([use().recording.phase, use().recording.slot, use().recording.error], ["idle", "saved_phrase_1", "saved_phrase_recording_speech_off"]);
+    // The press's request waits in the tracker, whose clock says when its answer is late (#1327).
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     context.onTestFinished(() => { vi.useRealTimers(); });
-    const runtime = hooks(), replies: ((reply: unknown) => void)[] = [];
+    const runtime = hooks(), core = trackedRequests();
     const { useSavedPhraseRecording } = await loadModule<typeof import("./useSavedPhraseRecording.ts")>(new URL("./useSavedPhraseRecording.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { requestCommand: () => new Promise(resolve => { replies.push(resolve); }), sendCommand: async () => true },
+        "../common/ipcClient.ts": { requestCommand: core.requestCommand, sendCommand: async () => true },
         "./savedPhraseRecording.ts": shapes,
     });
     context.onTestFinished(() => runtime.unmount());
     const waiting = () => runtime.render(useSavedPhraseRecording);
-    void waiting().record("saved_phrase_4");
-    vi.advanceTimersByTime(5000);
+    const press = waiting().record("saved_phrase_4");
+    vi.advanceTimersByTime(4999);
+    assert.equal(waiting().recording.phase, "pending");
+    vi.advanceTimersByTime(1);
     assert.deepEqual([waiting().recording.phase, waiting().recording.error], ["idle", "saved_phrase_recording_unconfirmed"]);
+    assert.deepEqual(core.waiting(), ["/run/record_saved_phrases_audio"], "the request still waits for its answer");
+    // Its late answer is still read: a refusal after the wait ran out changes nothing on the slot.
+    core.answer("/run/record_saved_phrases_audio", { status: 409, result: { error_code: "saved_phrase_recording_busy" } });
+    assert.equal(await press, true);
+    assert.deepEqual([waiting().recording.phase, waiting().recording.error], ["idle", "saved_phrase_recording_unconfirmed"]);
+    // A press answered in time is not said to be unanswered later.
+    const answered = waiting().record("saved_phrase_4");
+    core.answer("/run/record_saved_phrases_audio");
+    assert.equal(await answered, true);
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual([waiting().recording.phase, waiting().recording.error], ["pending", null]);
+    assert.equal(vi.getTimerCount(), 0);
 });
 
 test("a press that cannot be sent ends at once", async context => {

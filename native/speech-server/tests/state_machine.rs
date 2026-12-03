@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
 use astarot_speech_server::settings::{start_options, Profile, StartOptions};
-use astarot_speech_server::{codes, SpeechServers};
+use astarot_speech_server::{Code, SpeechServers};
 use serde_json::json;
 
 const DEFINITION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/state_machines/bundled-server.toml");
@@ -199,13 +199,13 @@ fn start(_: &str) -> (String, String) {
     let hub = SpeechServers::new(launch(), None);
     let generation = hub.profile_state(PROFILE).generation;
     // A start decided on another generation is refused and changes nothing.
-    assert_eq!(hub.start(PROFILE, folder.options("wait"), generation + 1).err(), Some(codes::STALE_START));
+    assert_eq!(hub.start(PROFILE, folder.options("wait"), generation + 1).err(), Some(Code::SpeechServerStaleStart));
     let before = name(hub.profile_state(PROFILE).health.state);
     hub.start(PROFILE, folder.options("wait"), generation).unwrap();
     let after = name(hub.profile_state(PROFILE).health.state);
     // One start at a time: a second one is refused while the first prepares.
     let current = hub.profile_state(PROFILE).generation;
-    assert_eq!(hub.start(PROFILE, folder.options("wait"), current).err(), Some(codes::BUSY));
+    assert_eq!(hub.start(PROFILE, folder.options("wait"), current).err(), Some(Code::SpeechServerBusy));
     assert!(hub.close(LONG));
     seen(before, after)
 }
@@ -227,7 +227,7 @@ fn start_failed(_: &str) -> (String, String) {
     server.start().unwrap();
     let before = state(&server);
     let after = settled(&server);
-    assert_eq!(server.health().error_code, Some(codes::EXITED));
+    assert_eq!(server.health().error_code, Some(Code::SpeechServerExited));
     assert!(server.close(LONG));
     seen(before, after)
 }
@@ -251,7 +251,7 @@ fn exited(_: &str) -> (String, String) {
     kill(server.pid().unwrap());
     wait_for(|| server.health().state != State::Ready);
     let after = state(&server);
-    assert_eq!((server.health().error_code, server.health().base_url), (Some(codes::EXITED), None));
+    assert_eq!((server.health().error_code, server.health().base_url), (Some(Code::SpeechServerExited), None));
     assert!(server.close(LONG));
     seen(before, after)
 }
@@ -273,7 +273,7 @@ fn stop_unconfirmed(_: &str) -> (String, String) {
     let before = state(&server);
     hold.release();
     server.close(LONG);
-    assert_eq!(server.health().error_code, Some(codes::NOTIFICATION_FAILED));
+    assert_eq!(server.health().error_code, Some(Code::SpeechServerNotificationFailed));
     seen(before, state(&server))
 }
 
@@ -287,7 +287,7 @@ fn done(from: &str) -> (String, String) {
     server.close(LONG);
     let before = state(&server);
     // Once it has run, nothing starts it again.
-    assert_eq!(server.start().err(), Some(codes::SINGLE_USE));
+    assert_eq!(server.start().err(), Some(Code::SpeechServerSingleUse));
     assert_eq!(state(&server), before);
     seen(before, ENDPOINT)
 }

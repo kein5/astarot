@@ -99,14 +99,14 @@ impl Error {
 /// Tells the diagnostic log that `error` is shown as `shown`, a code of the caller's own, and why
 /// (#1350): before, the error's own code was lost.
 pub fn shown_as(origin: &'static str, shown: Code, error: &Error) {
-    astarot_audio_routing::report::reporter().diagnostic(shown.as_str(), &error.cause_as(origin));
+    astarot_error_codes::report_cause(shown.as_str(), &error.cause_as(origin));
 }
 
 /// Leaves why `error` happened in the diagnostic log, under its own code, when its cause says
 /// more than the code.
 pub fn log_cause(error: &Error) {
     if let Some(cause) = error.cause() {
-        astarot_audio_routing::report::reporter().diagnostic(error.code(), cause);
+        astarot_error_codes::report_cause(error.code(), cause);
     }
 }
 
@@ -157,14 +157,12 @@ impl std::error::Error for Error {}
 pub(crate) mod recorded {
     use std::sync::{Arc, Mutex, OnceLock};
 
-    use astarot_audio_routing::report::Reporter;
-    use astarot_error_codes::DiagnosticCause;
+    use astarot_error_codes::{CauseSink, DiagnosticCause};
 
     #[derive(Default)]
     struct Lines(Mutex<Vec<String>>);
 
-    impl Reporter for Lines {
-        fn log(&self, _: &str) {}
+    impl CauseSink for Lines {
         fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
             self.0.lock().unwrap().push(format!("{code}: {cause}"));
         }
@@ -174,7 +172,7 @@ pub(crate) mod recorded {
         static LINES: OnceLock<Arc<Lines>> = OnceLock::new();
         LINES.get_or_init(|| {
             let lines = Arc::new(Lines::default());
-            astarot_audio_routing::report::set_reporter(lines.clone());
+            astarot_error_codes::set_cause_sink(lines.clone());
             lines
         })
     }

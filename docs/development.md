@@ -305,7 +305,7 @@ npm run test:coverage    # coverage (HTML and json-summary in build/coverage/ui)
 - Fake clocks use `vi.useFakeTimers({ toFake: [...] })` and `vi.advanceTimersByTime(ms)`. Real time comes back when the test ends. `vi.spyOn` is undone before the next test (`restoreMocks`).
 - Vite also transforms the source that `loadModule` in `hookHarness.ts` loads (`src-ui/logics/test/harnessModules.ts`). For a module loaded with `?harness`, after the TypeScript and JSX transforms, its imports and exports are wrapped in a function that takes `require` and `exports`. `loadModule` calls that function with the stand-ins the test passed. As before, the top level of the source runs again on every load. Source loaded this way also counts toward coverage and is a target of mutation testing. The code that the transform writes itself (Babel's interop helpers, the assignments to `exports`, and the loop that copies another module's exports for `export *`) maps to no place in the source, so coverage counts only what the source has. One gap remains: when a test run loads the same source both ways, through `loadModule` and by a plain import, the two builds can end a node at different columns, and coverage counts it twice. The copy from the build that ran less can show as not covered (for example `watch = []` in `src-ui/logics/state/createDomainStore.ts`).
 - `loadModule` does not load an import that the test did not pass (it stops with `Unexpected dependency`). To make the module use the same singleton as the test (such as `inFlightRequests.ts`), pass the module that the test file imported, as it is (`ipcClient.test.ts`).
-- The client that sends to the core (`ipcClient.ts`) is the exception. A module whose test passes none gets a stand-in in which `sendCommand` gives `true` and `requestCommand` ends as `unconfirmed`, since no core answers. A stand-in that gives only some of the functions gets the rest from that one, and `lineOf` is the real one. The test may name the module from any path (`hookHarness.ts`).
+- The client that sends to the core (`ipcClient.ts`) is the exception. A module whose test passes none gets a stand-in in which `sendCommand` gives `true` and `requestCommand` ends as `unconfirmed`, since no core answers. No request is in flight in it, so its `receiveReply` settles nothing and its `stopRequests` ends nothing. A stand-in that gives only some of the functions gets the rest from that one, and `lineOf` is the real one. The test may name the module from any path (`hookHarness.ts`).
 - `import.meta.hot` (Vite's hot module replacement) is one of the stand-ins too. If the test passes it under the name `HOT_DEPENDENCY` (`harnessModules.ts`), the module uses it. If not, it is `undefined`, as in a build. A test that carries state across a replacement passes the same stand-in and loads the module again (`useHotkeys.test.ts`).
 - When you move an existing `.js` file to `.ts`, rewrite every reference in the same commit: the imports in views, the loading in tests, and the paths that Python tests or tools point to.
 - `src-ui/views/app/_index_css/variables.css` is the source of truth for the values of the design tokens. From vanilla-extract, `vars` in `src-ui/views/theme/vars.css.ts` refers to the same variables. It joins two lists of names: Segal's contract (`packages/segal/src/theme.css.ts`), which names exactly the tokens Segal's sources use, and the app's own tokens. When you add a token, write it in `variables.css` and in one of the two lists: Segal's if one of its components uses it, otherwise the app's (`vars.test.ts` detects any mismatch, and Segal's `kit.test.ts` a token in the wrong list).
@@ -640,7 +640,48 @@ The `core-integration` job in CI runs the tests of `native/core` with cargo-next
 
 ### Weekly count of CI failures
 
-"Report: weekly CI failures" (`.github/workflows/ci-failures.yml`) counts the CI failures of the last 7 days every Monday and shows them as a table in the job summary. It covers the runs for pushes to develop and for pull requests, and for each workflow and job it gives the number of failed attempts and the number that passed when the same run was rerun. Those that passed on a rerun are flaky tests or temporary outages. It does not read logs, so check each job's log to see what failed. Locally, `python3 -m tools.ci_failures --days 7` prints the same table (you need to be logged in to `gh`).
+"Report: weekly CI failures" (`.github/workflows/ci-failures.yml`) runs every Monday. It counts the CI failures of the 7 days up to the day before (UTC), so the weekly counts meet without a gap, and shows them in the job summary. It covers the runs for pushes to develop and for pull requests. The first table gives, for each workflow and job, the number of failed attempts and the number that passed when the same run was rerun. Those that passed on a rerun are flaky tests or temporary outages. Then the run reads the logs of the failed jobs and lists the flaky tests by name ([Flaky tests](#flaky-tests)). Locally, `python3 -m tools.ci_failures --days 7` prints the same (you need to be logged in to `gh`); `--no-logs` gives the first table only.
+
+### Flaky tests
+
+A test is flaky when it failed and the same job then passed when the run was rerun: the same commit gave both results. CI does not retry failed tests (#1028). So each flaky test is found, given an owner and a deadline, and then fixed or quarantined (#1073).
+
+#### How the weekly run finds them
+
+The weekly run reads the logs of the failed jobs of the workflows that run tests and takes the names of the failed tests from the output of cargo test, cargo-nextest, Vitest, Playwright, pytest and unittest (`tools/flaky_tests.py`). A test counts as passed on a rerun only when the log of the try that passed does not name it as failed again: a step that may fail (`continue-on-error`) can fail inside a job that passes. It names a test by its file and its name in that file, for example `native/adapters/tests/obs.rs::the_page_refuses_invalid_tokens` or `tests/integration/startup.spec.ts::<title>`. It reads at most 300 logs a week in all, the failed jobs' and the passed tries', each once and those of the jobs that passed on a rerun first, because each log is one API request and `GITHUB_TOKEN` allows 1,000 an hour. A log it cannot read does not stop the rest; the summary counts the failed jobs' logs and the passed tries' logs it could not read, and a test whose passed try's log it could not read does not count as passed on a rerun. Each weekly run keeps its records as the artifact `flaky-tests` for 90 days, and the next runs read them back, so the list covers the last 28 days. A run that a weekly run read as failed can be rerun and pass after that weekly run. So each weekly run also reads again the runs created in the 3 days before its week, and keeps the failures it now finds passed on a rerun, and the failed jobs of later tries that the earlier run did not see.
+
+#### The list, its owners and deadlines
+
+The job summary lists the tests that passed on a rerun in the last 28 days, as far as the weekly runs' records reach (see the limits below). Each has an owner and a deadline:
+
+- The owner is the side the test's file is on: `rust` for `native/` and `src-tauri/`, `ts` for `src-ui/`, `packages/` and `tests/integration/`, and `python` for the rest (the Python tools and their tests).
+- The deadline is 14 days after the first failure that passed on a rerun. A test is past its deadline from the next day, counted on the day the weekly run runs (UTC).
+- A test keeps that first day while it stays in the list, also once the failure is older than 28 days: each weekly run keeps the first day it gave each test, and the next runs read it back. A test that has not failed and passed on a rerun for 28 days leaves the list.
+
+A second table lists the tests that failed on more than one branch in the week but never passed on a rerun. Most of them are a regression that reached several branches, so they get no deadline by themselves. A regression usually fails on one day or two, so the table puts first the tests that failed on more days. Look at them; add one that is flaky to the list by hand (`state = "open"`, below).
+
+The list is not complete when records are missing. A weekly run that did not run, or did not keep its artifact, leaves out its week, and so do the logs a run did not read (the summary says how many). A test seen only there is not listed, and the deadline step can pass without it. The summary says how many earlier weekly runs' records it read; when that is fewer than the weeks in the 28 days, look for the missing weekly run in the Actions list. To see the tests of a missed week, run `python3 -m tools.ci_failures --days <days>` locally with enough days to reach back to the start of that week; the days end with yesterday, and `--days 28` covers every week the list reads.
+
+#### By the deadline
+
+The owner fixes the test or quarantines it, and records which in `tools/flaky_tests.toml` in the same pull request:
+
+| Decision | What to do | Entry in `tools/flaky_tests.toml` |
+|---|---|---|
+| Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time (the [testing skill](../skills/testing/SKILL.md), "Write tests that do not flake"). Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached develop) and `pull_request` |
+| Quarantine | Skip the test with the reason, and open an issue that tracks its fix. The test's file names that issue: Rust `#[ignore = "flaky: <reason> (#<issue>)"]`, or `#[cfg_attr(windows, ignore = "...")]` for one OS; Playwright `test.fixme(<condition>, "<reason> (#<issue>)")`; Vitest `it.skip` with a comment that names the issue; pytest `@pytest.mark.skip(reason="<reason> (#<issue>)")` | `state = "quarantined"`, with `issue` and `reason` |
+
+- `#[ignore]` does not skip a test that a CI step runs with `--ignored` (the tests of the real OS key stores and of the private PipeWire graph). Quarantine such a test in the step that runs it.
+- `state = "open"` with `deadline` and `reason` puts a test in the list that the logs did not show as flaky, or gives a test a later deadline. `owner` is needed only when the owner is not the side the file is on.
+- The list leaves out what a fixed test failed up to its `fixed` day. If it fails and passes on a rerun after that day, it is listed again with a new deadline.
+
+While a listed test is past its deadline and has no decision, the step "Fail while a flaky test is past its deadline" fails the weekly run with an error for each such test. The step also fails when the earlier weekly runs' records could not be read, or a request for a job log failed, because a test seen only there could be past its deadline; run the workflow again. Logs left unread by the limit only give a warning. `python3 tools/flaky_tests.py --check`, which the developer CLI tests run, checks the form of `tools/flaky_tests.toml` and that the file of a quarantined test holds the test and names its issue. It does not compare deadlines with the date, so it cannot turn a pull request red by itself.
+
+#### Reporting the counts
+
+Before a stable release, with the results of mutation testing, comment the week-by-week counts on the record issue (for now #550, as the [testing skill](../skills/testing/SKILL.md) says). `python3 tools/flaky_tests.py --trend` prints them from the weekly runs' artifacts of the last 90 days. To see what a job log you downloaded names as failed, run `python3 tools/flaky_tests.py --log <file>`.
+
+A failure for which the log names no test (a build error, a step that timed out, a package that did not install) appears only in the first table.
 
 ### OpenSSF Scorecard
 
@@ -955,7 +996,7 @@ npm run test:coverage    # カバレッジ（build/coverage/ui に HTML と json
 - 時計の偽装は `vi.useFakeTimers({ toFake: [...] })` と `vi.advanceTimersByTime(ms)` です。テストが終わると実時間に戻ります。`vi.spyOn` は次のテストの前に元に戻ります（`restoreMocks`）。
 - `hookHarness.ts` の `loadModule` で読むソースも、Vite が変換します（`src-ui/logics/test/harnessModules.ts`）。`?harness` を付けて読み込むと、TypeScript と JSX の変換のあと、import と export を `require` と `exports` を受け取る関数に包みます。`loadModule` はその関数を、試験が渡した差し替え品で呼びます。読み込むたびにソースの最上位が実行し直されるのは、前と同じです。この読み込み方のソースも、カバレッジに数えられ、ミューテーションテストの対象になります。変換が自分で書き足すコード（Babelの相互運用の補助関数、`exports`への代入、`export *`で別のモジュールのexportを写すループ）は、ソースのどこにも対応させません。そのため、カバレッジが数えるのはソースにあるものだけです。ただし、1回の試験の実行で同じソースを両方の読み込み方（`loadModule` と普通の import）で読むと、2つの変換で同じ構文の要素の終わりの列がずれ、カバレッジがその要素を2回数えることがあります。実行の少ない方の写しが未計測に見えます（たとえば `src-ui/logics/state/createDomainStore.ts` の `watch = []`）。
 - `loadModule` は、試験が渡さなかった import を読みません（`Unexpected dependency` で止まります）。試験と同じシングルトン（`inFlightRequests.ts` など）を使わせるときは、試験ファイルが import したモジュールをそのまま渡します（`ipcClient.test.ts`）。
-- 中核へ送る部品（`ipcClient.ts`）だけは例外です。試験が渡さなかったモジュールには代役が入ります。代役の `sendCommand` は `true` を返し、`requestCommand` は答える中核がないので `unconfirmed` で終わります。関数の一部だけを渡した代役は、残りをこの代役から補います。`lineOf` は本物です。試験はどのパスで渡してもかまいません（`hookHarness.ts`）。
+- 中核へ送る部品（`ipcClient.ts`）だけは例外です。試験が渡さなかったモジュールには代役が入ります。代役の `sendCommand` は `true` を返し、`requestCommand` は答える中核がないので `unconfirmed` で終わります。代役には処理中の要求がないので、`receiveReply` は何も確定せず、`stopRequests` は何も終わらせません。関数の一部だけを渡した代役は、残りをこの代役から補います。`lineOf` は本物です。試験はどのパスで渡してもかまいません（`hookHarness.ts`）。
 - `import.meta.hot`（Viteのモジュールの差し替え）も、差し替え品の1つです。試験が `HOT_DEPENDENCY`（`harnessModules.ts`）の名前で渡せば、モジュールはそれを使います。渡さなければ `undefined` で、ビルドしたときと同じです。差し替えをまたいで状態を引き継ぐ試験は、同じ品を渡してモジュールを読み直します（`useHotkeys.test.ts`）。
 - 既存の `.js` を `.ts` に移すときは、同じコミットで参照をすべて書き換えます。ビューのimport、試験の読み込み、Pythonの試験やツールが指すパスが対象です。
 - デザイントークンの値は `src-ui/views/app/_index_css/variables.css` が正本です。vanilla-extractからは `src-ui/views/theme/vars.css.ts` の `vars` で同じ変数を参照します。`vars` は名前の一覧2つを合わせたものです。1つはSegalの契約（`packages/segal/src/theme.css.ts`）で、Segalのソースが使うトークンをちょうどそのとおりに並べます。もう1つはアプリだけが使うトークンです。トークンを足したら、`variables.css` と、2つの一覧のどちらかに書きます。Segalの部品が使うならSegalの一覧、そうでなければアプリの一覧です（`vars.test.ts` が食い違いを、Segalの `kit.test.ts` が一覧の取り違えを検出します）。
@@ -1290,7 +1331,48 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 ### CIの失敗の週ごとの集計
 
-「Report: weekly CI failures」（`.github/workflows/ci-failures.yml`）が、毎週月曜に直近7日のCIの失敗を数え、ジョブの要約に表で出します。対象はdevelopへのpushとPRの実行で、ワークフローとジョブごとに、落ちた試行の数と、同じ実行の再実行で通った数を出します。再実行で通ったものは、揺らぐ試験か一時的な障害です。ログは読まないので、何が落ちたかは各ジョブのログで確かめます。手元では `python3 -m tools.ci_failures --days 7` で同じ表が出ます（`gh` のログインが要ります）。
+「Report: weekly CI failures」（`.github/workflows/ci-failures.yml`）は毎週月曜に動きます。前の日まで（UTC）の7日間のCIの失敗を数えるので、週ごとの集計は隙間なくつながります。結果はジョブの要約に出します。対象はdevelopへのpushとPRの実行です。最初の表は、ワークフローとジョブごとに、落ちた試行の数と、同じ実行の再実行で通った数を出します。再実行で通ったものは、揺らぐ試験か一時的な障害です。続けて、落ちたジョブのログを読み、揺らぐ試験を名前で一覧にします（[揺らぐ試験](#揺らぐ試験)）。手元では `python3 -m tools.ci_failures --days 7` で同じものが出ます（`gh` のログインが要ります）。`--no-logs` を付けると最初の表だけを出します。
+
+### 揺らぐ試験
+
+落ちたあと、実行の再実行で同じジョブが通った試験を、揺らぐ試験と呼びます。同じコミットで両方の結果が出たということです。CIは落ちた試験を再試行しません（#1028）。そこで、揺らぐ試験を見つけ、担当と期限を付け、直すか隔離します（#1073）。
+
+#### 週ごとの実行が見つける方法
+
+週ごとの実行は、試験を流すワークフローの落ちたジョブのログを読み、cargo test、cargo-nextest、Vitest、Playwright、pytest、unittestの出力から、落ちた試験の名前を取り出します（`tools/flaky_tests.py`）。再実行で通ったと数えるのは、通った試行のログがその試験をまた「落ちた」と出していないときだけです。失敗してもよい手順（`continue-on-error`）は、通ったジョブの中でも落ちることがあるためです。試験は、ファイルとファイルの中の名前で呼びます。たとえば `native/adapters/tests/obs.rs::the_page_refuses_invalid_tokens` や `tests/integration/startup.spec.ts::<題>` です。ログは、落ちたジョブのものと通った試行のものを合わせて1週に300件まで、それぞれ1回だけ、再実行で通ったジョブのものから読みます。ログ1件がAPIの要求1回で、`GITHUB_TOKEN` は1時間に1,000回までだからです。読めないログがあっても残りは読み続けます。読めなかった落ちたジョブのログと通った試行のログの数は要約に出し、通った試行のログを読めなかった試験は、再実行で通ったと数えません。各回の記録は成果物 `flaky-tests` として90日残り、次からの回がそれを読み戻すので、一覧は直近28日を見ます。週ごとの実行が落ちたと読んだ実行が、そのあとで再実行されて通ることもあります。そこで各回は、その週の前の3日に作られた実行も読み直し、再実行で通ったと分かった失敗と、前の回が見なかった後の試行で落ちたジョブを記録に残します。
+
+#### 一覧と担当と期限
+
+ジョブの要約に、直近28日に再実行で通った試験を、週ごとの実行の記録が届く範囲で並べます（下の限りを見ます）。どの試験にも担当と期限が付きます。
+
+- 担当は、試験のファイルがある側です。`native/` と `src-tauri/` は `rust`、`src-ui/`、`packages/`、`tests/integration/` は `ts`、それ以外（Pythonの道具とその試験）は `python` です。
+- 期限は、再実行で通った最初の失敗から14日後です。期限の翌日から、期限を過ぎたものとして扱います。日付は週ごとの実行が動いた日（UTC）で数えます。
+- 一覧に残っている間は、その失敗が28日より古くなっても、試験は最初の日を保ちます。各回が試験ごとの最初の日を残し、次からの回がそれを読み戻すためです。28日の間、落ちて再実行で通ることがなかった試験は、一覧から外れます。
+
+2つ目の表には、その週に2つ以上のブランチで落ち、一度も再実行で通らなかった試験を並べます。多くは、いくつかのブランチに広がった退行なので、それだけでは期限を付けません。退行はたいてい1日か2日の間だけ落ちるので、表は落ちた日の多い試験を先に並べます。目を通し、揺らぐものは手で一覧に足します（下の `state = "open"`）。
+
+記録が欠けると、一覧はすべてを覆いません。週ごとの実行が動かなかったり成果物を残せなかったりすると、その週が抜けます。実行が読めなかったログ（要約に数が出ます）も同じです。そこにだけ出た試験は一覧に入らず、期限の手順もその試験なしで通ることがあります。要約には、読んだ前の回の数が出ます。28日の中の週の数より少ないときは、Actionsの一覧で抜けた週ごとの実行を探します。抜けた週の試験を見るには、手元で `python3 -m tools.ci_failures --days <日数>` を、その週の始まりまで届く日数で流します。日数は前の日までを数え、`--days 28` なら一覧が読むすべての週を覆います。
+
+#### 期限までにすること
+
+担当は試験を直すか隔離し、どちらにしたかを同じPRで `tools/flaky_tests.toml` に書きます。
+
+| 決めたこと | すること | `tools/flaky_tests.toml` の項目 |
+|---|---|---|
+| 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます（[testingスキル](../skills/testing/SKILL.md)の「揺らがない試験を書く」）。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがdevelopに入った日）と `pull_request` |
+| 隔離する | 理由を付けて試験を飛ばし、直すまでを追うIssueを作ります。試験のファイルにはそのIssueを書きます。Rustは `#[ignore = "flaky: <理由> (#<Issue>)"]`、1つのOSだけなら `#[cfg_attr(windows, ignore = "...")]`。Playwrightは `test.fixme(<条件>, "<理由> (#<Issue>)")`。Vitestは `it.skip` と、Issueを書いたコメント。pytestは `@pytest.mark.skip(reason="<理由> (#<Issue>)")` | `state = "quarantined"`。`issue` と `reason` |
+
+- CIの手順が `--ignored` で流す試験（OSの本物の鍵の保管場所や、専用のPipeWireのグラフの試験）は、`#[ignore]` では飛ばせません。その試験は、流している手順の中で隔離します。
+- `state = "open"` に `deadline` と `reason` を付けると、ログからは揺らぐと分からなかった試験を一覧に入れたり、試験の期限を延ばしたりできます。`owner` は、担当がファイルのある側と違うときだけ書きます。
+- 直した試験については、`fixed` の日までの失敗を一覧に入れません。その日のあとで落ちて再実行で通ったら、新しい期限で一覧に戻ります。
+
+一覧の試験が期限を過ぎ、決めたことが書かれていない間は、「Fail while a flaky test is past its deadline」の手順が週ごとの実行を失敗にし、その試験ごとにエラーを出します。前の回の記録が読めなかったときと、ジョブのログの要求が失敗したときも、この手順は失敗します。そこにだけある試験が期限を過ぎているかもしれないためです。ワークフローを流し直します。上限で読まなかったログは、警告を出すだけです。開発CLIの試験が流す `python3 tools/flaky_tests.py --check` は、`tools/flaky_tests.toml` の形と、隔離した試験のファイルにその試験とIssueの番号があることを確かめます。期限と日付は比べないので、この検査が時間の経過だけでPRを赤くすることはありません。
+
+#### 数の報告
+
+正式版の前に、ミューテーションテストの結果と一緒に、週ごとの数を記録のIssue（いまは#550。[testingスキル](../skills/testing/SKILL.md)のとおり）にコメントします。`python3 tools/flaky_tests.py --trend` が、直近90日の週ごとの実行の成果物から数を出します。手元に落としたジョブのログで落ちた試験の名前を見るには、`python3 tools/flaky_tests.py --log <ファイル>` を使います。
+
+ログが試験の名前を出さない失敗（ビルドの誤り、時間切れになった手順、入らなかったパッケージ）は、最初の表にだけ出ます。
 
 ### OpenSSF Scorecardによる計測
 

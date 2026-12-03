@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@useI18n";
 import { lineOf, requestCommand } from "../../../../../../../logics/common/ipcClient.ts";
+import type { WriteOptions } from "../../../../../../../logics/common/ipcClient.ts";
 import { ifDrafted, useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
 import { AuthKeyContainer, EntryWithSaveButtonContainer } from "../../_templates/Templates";
@@ -45,7 +46,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
     const canSave = (value: Credential) => ready && !requiresKey(value);
     // Sent only for a pair that can be saved: the form's commit and the fields' save check canSave
     // first, on the same draft.
-    const write = async (value: Credential) => {
+    const write = async (value: Credential, given: WriteOptions) => {
         const submittedKey = enteredKey.current;
         const urlChanged = value.url.trim() !== saved.url.trim(), keyChanged = value.auth_key !== saved.auth_key;
         const pairChanged = urlChanged && (keyChanged || !!value.auth_key);
@@ -61,7 +62,7 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
             data = value.auth_key || undefined;
         }
         // The refusal of this save is said under the pair, not as a notice too (#1328).
-        const response = lineOf(await requestCommand(endpoint, data, INLINE));
+        const response = lineOf(await requestCommand(endpoint, data, { ...given, ...INLINE }));
         const reply = typeof response === "object" ? response : null;
         // A refusal is the form's failed save (saveMachine.ts), said under the pair below.
         if (reply?.status !== 200) return response;

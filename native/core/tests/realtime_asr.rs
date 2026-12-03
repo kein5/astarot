@@ -155,6 +155,7 @@ impl Run {
     }
 
     fn process_log(&self) -> String {
+        self.ui.flush_log();
         std::fs::read_to_string(self.ui.dir.join("logs").join("process.log")).unwrap_or_default()
     }
 }
@@ -618,6 +619,152 @@ fn the_chosen_speech_detection_threshold_is_sent_and_none_otherwise() {
     let mut settings = run.ui.ok("/get/data/realtime_asr_settings", None);
     settings["vad_threshold"] = json!(1.5);
     assert_eq!(error_code(&run.ui.request("/set/data/realtime_asr_settings", Some(settings))), "realtime_settings_invalid");
+    run.ui.stop();
+}
+
+/// The objects realtime recognition's requests take (#1476): its settings, the source a request
+/// names and the main switches' requests. What each is answered, refused with and saved as; the
+/// answers and the saved value are compared as text, so the order of the fields counts too.
+#[test]
+fn the_realtime_requests_are_answered_and_saved_field_by_field() {
+    // Linux, where the main switches run realtime recognition.
+    let run = start(Platform::Linux, json!({}), true);
+    let send = |endpoint: &str, data: Option<Value>| {
+        let answer = run.ui.request(endpoint, data);
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"].to_string())
+    };
+    let taken = |result: &str| (200, result.to_string());
+    let base = run.asr.base();
+
+    // The settings: a missing field takes its default, not the saved value, and the fields take
+    // the settings' order. `start_server`, which the versions before #1396 saved, is read for its
+    // shape and left out; a null silence, threshold or vocabulary is none. An unknown or misplaced
+    // field, or one of the wrong type or out of its range, refuses the object.
+    let settings_endpoint = "/set/data/realtime_asr_settings";
+    let every = json!({
+        "speaker": {
+            "follow_devices": true, "endpoint": { "serial": "101", "name": "alsa.out", "media_class": "Audio/Sink", "cookie": "7" },
+            "language": "en", "follow_default": false,
+        },
+        "vad_threshold": 0.3, "silence_duration_ms": 600,
+        "vocabulary": { "terms": ["猫=ねこ", "猫=ねこ"], "builtin": false },
+        "mic": { "language": "ja-JP" },
+        "model": "haas-ja", "base_url": base, "start_server": false, "server": "external", "version": 1,
+    });
+    let changed = format!(
+        r#"{{"version":1,"server":"external","base_url":"{base}","model":"haas-ja","vocabulary":{{"builtin":false,"terms":["猫=ねこ"]}},"silence_duration_ms":600,"vad_threshold":0.3,"mic":{{"language":"ja-JP","endpoint":null,"follow_default":true}},"speaker":{{"language":"en","endpoint":{{"cookie":"7","serial":"101","name":"alsa.out","media_class":"Audio/Sink"}},"follow_default":false,"follow_devices":true}}}}"#
+    );
+    assert_eq!(send(settings_endpoint, Some(every)), taken(&changed));
+    let defaults = format!(
+        r#"{{"version":1,"server":"external","base_url":"{base}","model":"","vocabulary":{{"builtin":true,"terms":[]}},"mic":{{"language":"ja","endpoint":null,"follow_default":true}},"speaker":{{"language":"auto","endpoint":null,"follow_default":true}}}}"#
+    );
+    let nulls = json!({ "base_url": base, "silence_duration_ms": null, "vad_threshold": null, "vocabulary": null });
+    assert_eq!(send(settings_endpoint, Some(nulls)), taken(&defaults));
+    let settings_refused = (400, r#"{"error_code":"realtime_settings_invalid"}"#.to_string());
+    let with = |name: &str, value: Value| json!({ "base_url": base, name: value });
+    for bad in [
+        None,
+        Some(json!("external")),
+        Some(json!([])),
+        Some(json!({ "running": true })),
+        Some(json!({ "version": 2 })),
+        Some(json!({ "version": 1.0 })),
+        Some(json!({ "version": "1" })),
+        Some(json!({ "server": "cloud" })),
+        Some(json!({ "server": null })),
+        Some(json!({ "start_server": "yes" })),
+        Some(json!({ "base_url": 8080 })),
+        Some(json!({ "base_url": "http://192.168.0.2:8080" })),
+        Some(with("model", json!(5))),
+        Some(with("model", json!("a\nb"))),
+        Some(with("vocabulary", json!([]))),
+        Some(with("vocabulary", json!({ "builtin": "yes" }))),
+        Some(with("silence_duration_ms", json!(99))),
+        Some(with("silence_duration_ms", json!(600.0))),
+        Some(with("vad_threshold", json!(1.5))),
+        Some(with("vad_threshold", json!("0.3"))),
+        Some(with("listening", json!({}))),
+        Some(with("mic", json!(null))),
+        Some(with("mic", json!({ "device": "USB Mic" }))),
+        Some(with("mic", json!({ "follow_default": "yes" }))),
+        Some(with("mic", json!({ "follow_devices": 1 }))),
+        Some(with("mic", json!({ "language": "Japanese" }))),
+        Some(with("mic", json!({ "endpoint": { "cookie": "7" } }))),
+        Some(with("speaker", json!({ "endpoint": { "cookie": "7", "serial": "101", "name": "alsa.out", "media_class": "Audio/Source" } }))),
+    ] {
+        assert_eq!(send(settings_endpoint, bad.clone()), settings_refused, "{bad:?}");
+    }
+    assert_eq!(send("/get/data/realtime_asr_settings", None), taken(&defaults), "a refused object changes nothing");
+    let saved = format!(
+        r#"{{"version":1,"server":"external","base_url":"{base}","model":"haas-ja","vocabulary":{{"builtin":true,"terms":["猫=ねこ"]}},"mic":{{"language":"ja","endpoint":null,"follow_default":true}},"speaker":{{"language":"ja","endpoint":null,"follow_default":true}}}}"#
+    );
+    assert_eq!(send(settings_endpoint, Some(settings(&run.asr))), taken(&saved));
+
+    // The source a request names: `{"source": "mic"}` or `{"source": "speaker"}`, whose other
+    // fields are not read. Anything else is refused, except by the models' list, which answers
+    // with Mic input's server for a request that names no source.
+    let source_refused = (400, r#"{"error_code":"realtime_source_invalid"}"#.to_string());
+    let start_refused = (400, r#"{"error_code":"realtime_start_invalid"}"#.to_string());
+    let mic = json!({ "source": "mic" });
+    let speaker = json!({ "source": "speaker", "other": 1 });
+    let mic_endpoints = r#"{"source":"mic","endpoints":[{"endpoint":{"cookie":"7","serial":"100","name":"alsa.mic","media_class":"Audio/Source"},"label":"USB Mic"}],"error_code":null}"#;
+    let speaker_endpoints = r#"{"source":"speaker","endpoints":[{"endpoint":{"cookie":"7","serial":"101","name":"alsa.out","media_class":"Audio/Sink"},"label":"Speakers"}],"error_code":null}"#;
+    assert_eq!(send("/get/data/realtime_asr_endpoints", Some(mic.clone())), taken(mic_endpoints));
+    assert_eq!(send("/get/data/realtime_asr_endpoints", Some(speaker.clone())), taken(speaker_endpoints));
+    let models = format!(
+        r#"{{"server":"external","configured_url":"{base}","base_url":"{base}","server_generation":null,"models":[{{"id":"haas-ja","languages":["ja"],"accepts_language":true,"detects_language":false,"options":["keywords","language"]}}],"error_code":null}}"#
+    );
+    let unnamed = [None, Some(json!("speaker")), Some(json!([])), Some(json!({})), Some(json!({ "source": null }))];
+    for asked in [Some(mic.clone()), Some(speaker.clone())].iter().chain(&unnamed) {
+        assert_eq!(send("/get/data/realtime_asr_models", asked.clone()), taken(&models), "{asked:?}");
+    }
+    let misnamed = [
+        Some(json!({ "source": "Mic" })),
+        Some(json!({ "source": "both" })),
+        Some(json!({ "source": "" })),
+        Some(json!({ "source": 1 })),
+        Some(json!({ "source": ["mic"] })),
+    ];
+    for bad in unnamed.iter().chain(&misnamed) {
+        assert_eq!(send("/get/data/realtime_asr_endpoints", bad.clone()), source_refused, "{bad:?}");
+        assert_eq!(send("/run/stop_realtime_asr", bad.clone()), source_refused, "{bad:?}");
+        assert_eq!(send("/run/start_realtime_asr", bad.clone()), start_refused, "{bad:?}");
+    }
+    for bad in &misnamed {
+        assert_eq!(send("/get/data/realtime_asr_models", bad.clone()), source_refused, "{bad:?}");
+    }
+    // A start's generation is the one the queue stamps (`_realtime_generation`), whatever the
+    // request held.
+    let requested = |endpoint: &str, data: Value, source: &str| {
+        let answer = run.ui.request(endpoint, Some(data));
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"][source]["requested"].clone())
+    };
+    assert_eq!(requested("/run/start_realtime_asr", json!({ "source": "mic", "_realtime_generation": "x" }), "mic"), (200, json!(true)));
+    assert_eq!(requested("/run/stop_realtime_asr", json!({ "source": "mic", "other": 1 }), "mic"), (200, json!(false)));
+    assert_eq!(requested("/run/start_realtime_asr", json!({ "source": "speaker", "_realtime_generation": 999 }), "speaker"), (200, json!(true)));
+    assert_eq!(requested("/run/stop_realtime_asr", json!({ "source": "speaker" }), "speaker"), (200, json!(false)));
+
+    // The main switches: whatever else a request holds, an ON starts its source and an OFF stops
+    // it, and an ON's generation is the queue's. What Settings' pause and resume do is in
+    // `realtime_servers.rs`.
+    for data in [
+        None,
+        Some(json!("settings_resume")),
+        Some(json!([])),
+        Some(json!({ "reason": "settings_resume" })),
+        Some(json!({ "reason": 1 })),
+        Some(json!({ "_realtime_generation": "x" })),
+        Some(json!({ "_realtime_generation": 999, "other": 1 })),
+    ] {
+        assert_eq!(send("/set/enable/transcription_send", data.clone()), taken("true"), "{data:?}");
+        assert_eq!(send("/set/disable/transcription_send", data.clone()), taken("false"), "{data:?}");
+    }
+    assert_eq!(send("/set/disable/transcription_receive", Some(json!({ "reason": "settings_pause" }))), taken("false"));
+    assert_eq!(send("/set/enable/transcription_receive", Some(json!({ "reason": "settings_resume" }))), taken("true"));
+    assert_eq!(send("/set/disable/transcription_receive", None), taken("false"));
+
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["REALTIME_ASR_SETTINGS"].to_string(), saved);
     run.ui.stop();
 }
 

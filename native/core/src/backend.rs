@@ -18,7 +18,7 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The exit code of a run whose start-up stopped on an internal error (a panic, or no thread to
 /// run it on). It is the code a Rust program that panics ends with, so the UI can name it.
@@ -122,7 +122,10 @@ struct Inner {
     feed: Arc<Feed>,
     grace: Duration,
     ending: AtomicBool,
+    /// Set when the end begins, so that it happens once.
     exit_code: Mutex<Option<i32>>,
+    /// Set when the end is over: the log written and the sink told. [`Backend::wait`] waits for it.
+    ended: Mutex<Option<i32>>,
     exited: Condvar,
     /// The start-up ended and the endpoints opened. Set and read under its lock together with
     /// `ending`, so a start-up that ends at its deadline either opens or is stopped, not both.
@@ -165,6 +168,7 @@ impl Backend {
             grace: options.grace,
             ending: AtomicBool::new(false),
             exit_code: Mutex::new(None),
+            ended: Mutex::new(None),
             exited: Condvar::new(),
             started: Mutex::new(false),
             started_changed: Condvar::new(),
@@ -278,20 +282,25 @@ impl Backend {
         self.finish(-1, true);
     }
 
-    /// [`Backend::kill`], then waits up to `limit` until the core has stopped what it ran and
-    /// saved the settings. A new run on the same settings folder starts only after that, so it
-    /// finds the ports free and its settings are not overwritten by the old run's last save.
-    /// False when the stop took longer.
+    /// [`Backend::kill`], then waits up to `limit` until the core has stopped what it ran, saved
+    /// the settings and written its log. A new run on the same settings folder starts only after
+    /// that, so it finds the ports free, its settings are not overwritten by the old run's last
+    /// save, and the old run's lines come before its own. False when the stop or the log took
+    /// longer: the old run's last lines may then come after the new run's.
     pub fn kill_and_wait(&self, limit: Duration) -> bool {
         self.kill();
+        let deadline = Instant::now() + limit;
         let core = Arc::clone(&self.inner.core);
         let (done, stopped) = std::sync::mpsc::channel();
         // A second shutdown returns once the first one, already running, has finished.
         let spawned = std::thread::Builder::new().name("backend_stop_wait".into()).spawn(move || {
             core.shutdown();
-            let _ = done.send(());
+            // The old run's last lines go before the new run's in a log it continues (#1797), in
+            // what is left of the same limit.
+            let written = core.log().flush(deadline.saturating_duration_since(Instant::now()));
+            let _ = done.send(written);
         });
-        spawned.is_ok() && stopped.recv_timeout(limit).is_ok()
+        spawned.is_ok() && stopped.recv_timeout(limit).unwrap_or(false)
     }
 
     /// The graceful stop with a hard deadline (`escalateShutdown`), once.
@@ -339,17 +348,23 @@ impl Backend {
         if closed.is_err() {
             self.inner.core.log().error("The run could not be closed cleanly");
         }
+        // The log writes on threads of its own (#1797): what it was handed reaches the files before
+        // anyone hears the end, as the process may exit then. A disk that stalls holds the end up
+        // for the limit at most.
+        self.inner.core.log().flush(crate::log::FLUSH_LIMIT);
         // Before the end: a window that hears the end knows the core is no longer ready.
         self.inner.feed.set_ready(false);
         (self.inner.sink.exit)(code);
+        *self.inner.ended.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(code);
         self.inner.exited.notify_all();
     }
 
-    /// The exit code once the run has ended.
+    /// The exit code once the run has ended: its log written, as far as [`crate::log::FLUSH_LIMIT`]
+    /// allowed, and the sink told. A caller may end the process then.
     pub fn wait(&self, timeout: Duration) -> Option<i32> {
-        let exit = self.inner.exit_code.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (exit, _) = self.inner.exited.wait_timeout_while(exit, timeout, |code| code.is_none())
+        let ended = self.inner.ended.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (ended, _) = self.inner.exited.wait_timeout_while(ended, timeout, |code| code.is_none())
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *exit
+        *ended
     }
 }

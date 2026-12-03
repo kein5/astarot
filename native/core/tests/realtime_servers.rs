@@ -319,6 +319,50 @@ fn a_refused_start_leaves_no_stage_behind() {
     run.ui.stop();
 }
 
+// #1476: what the main switches read of Settings' requests. Settings turns a switch off while it is
+// open (`{"reason": "settings_pause"}`) and on again when it closes (`{"reason": "settings_resume"}`).
+// A switch it paused, whose bundled server Settings then stopped, is not turned on again: the
+// resume answers false and starts nothing, once. Any other OFF is a plain OFF, and any other ON a
+// plain ON that starts the server again. The other fields of a request are not read.
+#[test]
+fn a_switch_settings_paused_stays_off_once_settings_stopped_its_server() {
+    let pause = json!({ "reason": "settings_pause" });
+    let resume = json!({ "reason": "settings_resume" });
+    for (off, on, resumed) in [
+        (pause.clone(), resume.clone(), false),
+        (json!({ "reason": "settings_pause", "other": 1 }), json!({ "reason": "settings_resume", "other": 1 }), false),
+        (json!({ "reason": "Settings_pause" }), resume.clone(), true),
+        (json!({ "reason": 1 }), resume.clone(), true),
+        (json!("settings_pause"), resume.clone(), true),
+        (Value::Null, resume.clone(), true),
+        (pause.clone(), json!({ "reason": "settings_resume " }), true),
+        (pause.clone(), json!("settings_resume"), true),
+        (pause.clone(), Value::Null, true),
+    ] {
+        let run = Run::start("asr_mic", "");
+        // Started from Settings, the server stays when the switch's start fails (the stand-in
+        // lists no models), and it is Settings' to stop.
+        run.ui.ok("/run/start_speech_server", Some(json!({ "profile": "asr", "generation": 0 })));
+        common::net::eventually("Mic input's server is ready", || run.state()["asr"]["state"] == "ready");
+        run.turn_on(MIC);
+        let answer = run.ui.request("/set/disable/transcription_send", Some(off.clone()));
+        assert_eq!((answer["status"].clone(), answer["result"].clone()), (json!(200), json!(false)), "{off}");
+        run.ui.ok("/run/stop_speech_server", Some(json!({ "profile": "asr" })));
+        common::net::eventually("the server stopped", || run.state()["asr"]["state"] == "stopped");
+        std::fs::remove_file(run.models.path().join("asr_mic.gguf.started")).unwrap();
+        let answer = run.ui.request(MIC, Some(on.clone()));
+        if resumed {
+            assert!(run.ran("asr_mic"), "{off} then {on} starts the server again: {answer}");
+        } else {
+            assert_eq!((answer["status"].clone(), answer["result"].clone()), (json!(200), json!(false)), "{off} then {on}");
+            assert!(!run.ran("asr_mic"), "{off} then {on} starts nothing");
+            run.ui.request(MIC, Some(on.clone()));
+            assert!(run.ran("asr_mic"), "the next {on} is a plain ON");
+        }
+        run.ui.stop();
+    }
+}
+
 /// Points Mic input's model at `path` and saves the settings, as the Settings page does.
 fn use_mic_model(run: &Run, path: &str) {
     let mut settings = run.ui.ok("/get/data/speech_server_settings", None);

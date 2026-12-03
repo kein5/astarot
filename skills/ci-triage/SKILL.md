@@ -47,14 +47,16 @@ Conversely, when a `latency-p50` alert recurs on a pull request that changed the
 
 ## 4. Known flaky tests and how to connect them to Issue #1073
 
-There is a group of tests that fail now and then on heavily loaded runners because of fixed-time waits or timing races (the timing tests of `core-integration` on the Rust side, and `layoutStability.spec.ts`, `messagePipeline.spec.ts`, `buttonFeedback.test.ts` and others on the TS side). The weekly summary (`.github/workflows/ci-failures.yml`, `tools/ci_failures.py`) also tracks the number of "failed, then passed on rerun" cases.
+There is a group of tests that fail now and then on heavily loaded runners because of fixed-time waits or timing races (the timing tests of `core-integration` on the Rust side, and `layoutStability.spec.ts`, `messagePipeline.spec.ts`, `buttonFeedback.test.ts` and others on the TS side). The weekly count of CI failures (`.github/workflows/ci-failures.yml`, `tools/ci_failures.py`) reads the logs of the failed jobs and lists each test that failed and then passed on a rerun, with an owner and a deadline ("Flaky tests" in [docs/development.md](../../docs/development.md#flaky-tests)).
 
+- **Look at the list first**: the job summary of the latest weekly run names the known flaky tests with their owners and deadlines, and `tools/flaky_tests.toml` holds what was decided about each (fixed in which pull request, or quarantined with which issue). A test listed there as fixed that fails again is a new failure: record it as below.
 - **Do not stop at whether a rerun passes**: if you let a failure go with "it passed on a rerun, so it was congestion", you miss real regressions and flaky tests left unattended.
 - **Record it in Issue #1073 when it repeats**: when the same test fails now and then across several pull requests or before and after a rerun, leave the following in Issue #1073 (the flow for detecting and handling flaky tests). Then lead it to a root fix by its owner (the Rust side or the TS side), or to quarantine with the reason written down.
   - The name of the failed test and of its job
   - The job URL of the failed run, and the job URL of the rerun if it passed
   - The date and the pull request (or the `develop` commit)
   - The key points of the error message (the timeout value or the difference from the expected value)
+- **When the weekly run fails on a deadline**: the step "Fail while a flaky test is past its deadline" names each test that is past its deadline with no decision. Its owner fixes or quarantines it and records which in `tools/flaky_tests.toml`. If the fix needs more time, the entry `state = "open"` with a later `deadline` and the `reason` records that.
 
 ## 5. Units of rerun and when to use each
 
@@ -149,14 +151,16 @@ PR #1079 はREADMEのシールド・CIワークフロー・テスト概要文書
 
 ## 4. 既知のフレーキーなテストと Issue #1073 へのつなぎ方
 
-負荷の高いランナーで固定時間の待機やタイミング競合により断続的に失敗するテスト群（Rust側の `core-integration` のタイミング系、TS側の `layoutStability.spec.ts`、`messagePipeline.spec.ts`、`buttonFeedback.test.ts` など）が存在します。週次集計（`.github/workflows/ci-failures.yml`、`tools/ci_failures.py`）でも「失敗→再実行で成功」の件数を追っています。
+負荷の高いランナーで固定時間の待機やタイミング競合により断続的に失敗するテスト群（Rust側の `core-integration` のタイミング系、TS側の `layoutStability.spec.ts`、`messagePipeline.spec.ts`、`buttonFeedback.test.ts` など）が存在します。CIの失敗の週次集計（`.github/workflows/ci-failures.yml`、`tools/ci_failures.py`）は、落ちたジョブのログを読み、落ちたあと再実行で通ったテストを、担当と期限を付けて一覧にします（[docs/development.md](../../docs/development.md#揺らぐ試験)の「揺らぐ試験」）。
 
+- **まず一覧を見る**：最新の週次集計のジョブの要約に、既知のフレーキーなテストとその担当と期限が出ます。それぞれについて決めたこと（どのPRで直したか、どのIssueで追って隔離したか）は `tools/flaky_tests.toml` にあります。そこで直したとされたテストがまた落ちたら、新しい失敗として下のとおり記録します。
 - **再実行で通るかだけで終わらせない**：「再実行したら通ったから混雑のせい」で流すと、本物の退行や放置されたフレーキーを見逃します。
 - **繰り返す場合は Issue #1073 へ記録する**：同じテストが複数PRや再実行前後で断続的に落ちたときは、Issue #1073（フレーキーなテストの検出と処理の流れ）へ次の情報を残し、担当（Rust側 / TS側）による根本修正または理由明記の隔離へつなぎます。
   - 失敗したテスト名とジョブ名
   - 失敗した実行のジョブURLと、再実行で成功した場合はそのジョブURL
   - 発生日と対象PR（または `develop` のコミット）
   - エラーメッセージの要点（タイムアウト値や期待値との差）
+- **週次集計が期限で落ちたとき**：「Fail while a flaky test is past its deadline」の手順が、期限を過ぎて決めたことのないテストを挙げます。その担当がテストを直すか隔離し、どちらにしたかを `tools/flaky_tests.toml` に書きます。直すのにまだ時間が要るときは、`state = "open"` の項目に新しい `deadline` と `reason` を書いて記録します。
 
 ## 5. 再実行の単位と使い分け
 

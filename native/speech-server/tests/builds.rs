@@ -11,7 +11,7 @@ use astarot_speech_server::builds::{survey, Builds};
 use astarot_speech_server::bundle::{checked_bundle, file_sha256, Build, EXECUTABLE};
 use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
 use astarot_speech_server::settings::{start_options, Profile};
-use astarot_speech_server::{codes, Code};
+use astarot_speech_server::Code;
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech");
 
@@ -143,11 +143,11 @@ fn linux_auto_falls_back_to_the_cpu_build_with_a_notice_when_vulkan_does_not_sta
     let root = Folder::new();
     assert_eq!(
         outcome(&root.0, linux(&root.0, Pc::NoLoader), "auto"),
-        (State::Ready, Some(Build::Cpu), "cpu".to_owned(), Some(codes::CPU_FALLBACK), None)
+        (State::Ready, Some(Build::Cpu), "cpu".to_owned(), Some(Code::SpeechServerCpuFallback), None)
     );
     // A GPU the user chose is not moved to the CPU: the start fails and names the loader.
     let failed = outcome(&root.0, linux(&root.0, Pc::NoLoader), "gpu");
-    assert_eq!(failed, (State::Failed, Some(Build::Vulkan), "gpu".to_owned(), None, Some(codes::VULKAN_MISSING)));
+    assert_eq!(failed, (State::Failed, Some(Build::Vulkan), "gpu".to_owned(), None, Some(Code::SpeechServerVulkanMissing)));
     // The CPU choice never needs the loader.
     assert_eq!(outcome(&root.0, linux(&root.0, Pc::NoLoader), "cpu").0, State::Ready);
 }
@@ -173,7 +173,7 @@ fn a_bundle_of_another_hash_is_passed_over_and_none_is_named() {
     assert_eq!(launch.builds().cpu, None);
     assert_eq!(outcome(&root.0, launch.clone(), "cpu").1, Some(Build::Vulkan));
     launch.pins = Vec::new().into();
-    assert_eq!(outcome(&root.0, launch, "cpu").4, Some(codes::BUNDLE));
+    assert_eq!(outcome(&root.0, launch, "cpu").4, Some(Code::SpeechBundleMissingOrInvalid));
 }
 
 #[test]

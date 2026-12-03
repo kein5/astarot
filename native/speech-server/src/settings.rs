@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::profiles::{self, Capability, SpeechProfileSpec, PROFILES};
-use crate::{codes, Code};
+use crate::Code;
 
 /// A server of the app, declared in [`PROFILES`]. `AsrListening` is Listening's recognition
 /// server, started only when Listening has a model of its own (#1242): it has no settings of its
@@ -46,7 +46,7 @@ impl Profile {
     }
 
     pub fn from_name(name: &str) -> Result<Profile, Code> {
-        Profile::ALL.into_iter().find(|profile| profile.name() == name).ok_or(codes::PROFILE_INVALID)
+        Profile::ALL.into_iter().find(|profile| profile.name() == name).ok_or(Code::SpeechServerProfileInvalid)
     }
 
     pub(crate) fn index(self) -> usize {
@@ -166,12 +166,12 @@ fn text(row: &Map<String, Value>, key: &str, default: &str) -> Result<String, Co
         Some(Value::String(value)) if value.chars().count() <= 4096 && !value.chars().any(|c| (c as u32) < 32) => {
             Ok(value.clone())
         }
-        Some(_) => Err(codes::SETTINGS_INVALID),
+        Some(_) => Err(Code::SpeechServerSettingsInvalid),
     }
 }
 
 pub fn normalize_settings(value: &Value) -> Result<Settings, Code> {
-    let invalid = codes::SETTINGS_INVALID;
+    let invalid = Code::SpeechServerSettingsInvalid;
     let root = value.as_object().ok_or(invalid)?;
     if root.keys().any(|key| key != "version" && key != "profiles") {
         return Err(invalid);
@@ -256,12 +256,12 @@ fn gguf(value: &str) -> Result<String, Code> {
         }
         path.into_os_string().into_string().ok()
     };
-    checked().ok_or(codes::MODEL_INVALID)
+    checked().ok_or(Code::SpeechServerModelInvalid)
 }
 
 /// Whether `value` names a file a start can use: an existing regular `.gguf` file that begins with
-/// the GGUF magic. A start refused with [`codes::MODEL_INVALID`] has at least one field that does
-/// not; the owner finds which with this, to lead to the file's download again (#517).
+/// the GGUF magic. A start refused with [`Code::SpeechServerModelInvalid`] has at least one field
+/// that does not; the owner finds which with this, to lead to the file's download again (#517).
 pub fn usable_gguf(value: &str) -> bool {
     gguf(value).is_ok()
 }
@@ -286,7 +286,7 @@ impl Settings {
             let apart = row.listening_apart();
             if profile == Profile::AsrListening {
                 if !apart {
-                    return Err(codes::MODEL_INVALID);
+                    return Err(Code::SpeechServerModelInvalid);
                 }
                 row.model = std::mem::take(&mut row.listening_model);
             } else {

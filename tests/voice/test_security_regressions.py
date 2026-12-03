@@ -120,16 +120,20 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert all(step.get("with", {}).get("persist-credentials") == "false"
                    for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
     elif workflow.name == "ci-failures.yml":
-        # The weekly count of CI failures (the CI audit of 2026-11-22, item 7): it reads the runs
-        # and their jobs, writes only its job summary, and runs no input of anyone's.
+        # The weekly count of CI failures (the CI audit of 2026-11-22, item 7) and the list of
+        # flaky tests (#1073): it reads the runs, their jobs and logs and the earlier weekly runs'
+        # artifacts, writes its job summary and an artifact of its own, and runs no input of anyone's.
         assert set(document["on"]) == {"schedule", "workflow_dispatch"}
         assert document["permissions"] == {"contents": "read"}
         assert set(document["jobs"]) == {"count"}
         job = document["jobs"]["count"]
         assert job["permissions"] == {"contents": "read", "actions": "read"}
         assert "github.repository == 'kein5/astarot'" in job["if"]
-        commands = "\n".join(step.get("run", "") for step in job["steps"])
-        assert commands.strip() == "python3 -m tools.ci_failures --days 7"
+        commands = [step["run"].strip() for step in job["steps"] if "run" in step]
+        assert commands == ["python3 -m tools.ci_failures --days 7 --json build/flaky-tests/flaky-tests.json",
+                            "python3 tools/flaky_tests.py --overdue build/flaky-tests/flaky-tests.json"]
+        uploads = [step for step in job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@")]
+        assert [step["with"]["path"] for step in uploads] == ["build/flaky-tests/flaky-tests.json"]
         assert all(step.get("with", {}).get("persist-credentials") == "false"
                    for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
     elif workflow.name == "pipeline-latency.yml":

@@ -234,7 +234,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
         // The reads the routes ask again: recorded, unless the test gave what they give (values.ipcClient).
-        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: recorder("ipcClient").sendCommand },
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: recorder("ipcClient").sendCommand, stopRequests: requests.stop },
         "./main/languageMutations": {
             receiveLanguageMutation: record("languageMutations.receiveLanguageMutation"),
             resetLanguageMutations: record("languageMutations.resetLanguageMutations"),

@@ -676,3 +676,117 @@ fn objects_of_the_store_endpoints_only_a_newer_version_reads_stay_as_they_were_a
     assert_eq!(entry(dir.path(), "TALK_AI_PROXY_NAMES"), PROXY_NAMES_DEFAULT);
     assert_eq!(entry(dir.path(), "TALK_AI_PROXY_OPTIONS"), PROXY_OPTIONS_DEFAULT);
 }
+
+// The direct voice settings: the voice changer's mode, its RVC model and the RVC worker's choices.
+
+/// The direct voice settings of a new install. The RVC worker's choices 0.5 added are left out
+/// while they hold their defaults, so that 0.4 can still read the file (`voice_settings::file_direct`).
+const DIRECT_DEFAULT: &str = r#"    "DIRECT_VOICE_SETTINGS": {
+        "mode": "passthrough",
+        "runtime": "",
+        "reference": "",
+        "engine": "rvc",
+        "rvc_runtime": "",
+        "rvc_model": "",
+        "rvc_index": "",
+        "rvc_pitch": 0,
+        "rvc_index_rate": 0.0
+    },"#;
+
+#[test]
+fn a_new_install_saves_the_default_direct_voice_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), None, |_| {});
+    assert_eq!(entry(dir.path(), "DIRECT_VOICE_SETTINGS"), DIRECT_DEFAULT);
+}
+
+#[test]
+fn saved_direct_voice_settings_keep_their_numbers_as_written_and_a_change_and_a_model_switch_keep_that_form() {
+    let dir = tempfile::tempdir().unwrap();
+    // Saved by 0.4, in another order: a Seed-VC conversion, which moves to RVC with its other
+    // fields kept, and numbers as a person might write them. The check keeps a number as it was
+    // written: the index rate's trailing zero stays.
+    let saved = r#"{"DIRECT_VOICE_SETTINGS": {"rvc_index_rate": 0.50, "engine": "seed-vc", "mode": "converted", "runtime": "/seed", "reference": "/voice.wav", "rvc_pitch": -3, "rvc_threads": 4, "rvc_highpass": true}}"#;
+    run(dir.path(), Some(saved), |_| {});
+    assert_eq!(
+        entry(dir.path(), "DIRECT_VOICE_SETTINGS"),
+        r#"    "DIRECT_VOICE_SETTINGS": {
+        "mode": "converted",
+        "runtime": "/seed",
+        "reference": "/voice.wav",
+        "engine": "rvc",
+        "rvc_runtime": "",
+        "rvc_model": "",
+        "rvc_index": "",
+        "rvc_pitch": -3,
+        "rvc_index_rate": 0.50,
+        "rvc_threads": 4
+    },"#
+    );
+
+    // The voice changer page sends the fields it sets, over the defaults: a whole index rate stays
+    // whole, and the worker's choices that differ from their defaults are saved.
+    run(dir.path(), None, |ui| {
+        let sent = json!({
+            "rvc_index_rate": 1, "rvc_model": "/models/voice.pth", "rvc_index": "/models/voice.index", "rvc_pitch": 12,
+            "rvc_device": "cpu", "rvc_highpass": false,
+        });
+        let answer = ui.ok("/set/data/direct_voice_settings", Some(sent));
+        assert_eq!(answer["settings"]["runtime"], "", "a field not sent is the default");
+    });
+    let changed = |model: &str, index: &str| {
+        format!(
+            r#"    "DIRECT_VOICE_SETTINGS": {{
+        "mode": "passthrough",
+        "runtime": "",
+        "reference": "",
+        "engine": "rvc",
+        "rvc_runtime": "",
+        "rvc_model": {model},
+        "rvc_index": {index},
+        "rvc_pitch": 12,
+        "rvc_index_rate": 1,
+        "rvc_device": "cpu",
+        "rvc_highpass": false
+    }},"#
+        )
+    };
+    assert_eq!(entry(dir.path(), "DIRECT_VOICE_SETTINGS"), changed(r#""/models/voice.pth""#, r#""/models/voice.index""#));
+
+    // A model of the user's own replaces the model and the index, and leaves the rest as it was.
+    let file = dir.path().join("my models").join("voice.pth");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"pth").unwrap();
+    let file = file.to_string_lossy().into_owned();
+    run(dir.path(), None, |ui| {
+        let registered = ui.ok("/run/register_user_model", Some(json!({ "target": "rvc", "name": "Voice", "paths": { "model": file } })));
+        let id = registered["models"][0]["id"].clone();
+        let expected = json!({ "model": "/models/voice.pth", "index": "/models/voice.index" });
+        assert_eq!(ui.request("/run/apply_user_model", Some(json!({ "id": id, "expected": expected })))["status"], 200);
+    });
+    assert_eq!(entry(dir.path(), "DIRECT_VOICE_SETTINGS"), changed(&serde_json::to_string(&file).unwrap(), r#""""#));
+}
+
+#[test]
+fn direct_voice_settings_only_a_newer_version_reads_stay_as_they_were_and_an_older_ones_are_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = astarot_core::config::NEWEST_SAVING_VERSION;
+    // An engine and a field this version does not know, as a newer version might save them (#560).
+    let newer = format!(r#"{{"{mark}": "99.0.0", "DIRECT_VOICE_SETTINGS": {{"engine": "beatrice", "mode": "converted", "beatrice_model": "/b.bin", "rvc_index_rate": 0.50}}}}"#);
+    run(dir.path(), Some(&newer), |ui| {
+        assert_eq!(ui.backend.core().config().get("DIRECT_VOICE_SETTINGS")["engine"], "rvc", "this version uses its default");
+    });
+    assert_eq!(
+        entry(dir.path(), "DIRECT_VOICE_SETTINGS"),
+        r#"    "DIRECT_VOICE_SETTINGS": {
+        "engine": "beatrice",
+        "mode": "converted",
+        "beatrice_model": "/b.bin",
+        "rvc_index_rate": 0.50
+    },"#
+    );
+
+    let older = r#"{"DIRECT_VOICE_SETTINGS": {"engine": "beatrice", "mode": "converted", "beatrice_model": "/b.bin", "rvc_index_rate": 0.50}}"#;
+    run(dir.path(), Some(older), |_| {});
+    assert_eq!(entry(dir.path(), "DIRECT_VOICE_SETTINGS"), DIRECT_DEFAULT);
+}

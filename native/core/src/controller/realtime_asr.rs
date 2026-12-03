@@ -16,6 +16,9 @@ use super::transcription::{direction, flags, index};
 use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::{
+    FromRequest, ModelsSource, RealtimeGeneration, RealtimeSettings, RealtimeSource, RealtimeStart, TranscriptionOn,
+};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,7 +27,7 @@ use astarot_audio_routing::graph::{Endpoint, SourceId};
 use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
 use astarot_transcription::capture::CapturePlatform;
-use astarot_speech_server::Profile;
+use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session, Update};
 use astarot_transcription::server_vad::{self, ServerVad};
 use astarot_transcription::speechcpp;
@@ -39,8 +42,9 @@ const QUIET_SOUND_MS: u32 = 300;
 const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
-const ASR_START_FAILURES: [&str; 6] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
-    "speech_server_device_failed", astarot_speech_server::codes::BUNDLE, astarot_speech_server::codes::MODEL_UNREADABLE];
+const ASR_START_FAILURES: [SpeechCode; 6] = [SpeechCode::SpeechServerOutOfMemory, SpeechCode::SpeechServerStartTimeout,
+    SpeechCode::SpeechServerVulkanMissing, SpeechCode::SpeechServerDeviceFailed, SpeechCode::SpeechBundleMissingOrInvalid,
+    SpeechCode::SpeechServerModelUnreadable];
 
 /// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
@@ -221,14 +225,6 @@ fn advance(state: &mut State, i: usize) -> u64 {
     state.generation[i] += 1;
     std::mem::take(&mut state.cancels[i]).cancel();
     state.generation[i]
-}
-
-fn source_of(data: &Value) -> Result<Source, ()> {
-    match data.get("source").and_then(Value::as_str) {
-        Some("mic") if data.is_object() => Ok(Source::Mic),
-        Some("speaker") if data.is_object() => Ok(Source::Speaker),
-        _ => Err(()),
-    }
 }
 
 fn refused(status: u16, code: &str) -> Reply {
@@ -569,7 +565,8 @@ impl Core {
                 if !data.is_object() {
                     return;
                 }
-                let generation = source_of(data).ok().map(|s| self.realtime().state().generation[index(s)]);
+                let source = Option::<RealtimeSource>::from_request(data);
+                let generation = source.map(|RealtimeSource(s)| self.realtime().state().generation[index(s)]);
                 data["_realtime_generation"] = json!(generation);
                 return;
             }
@@ -587,8 +584,8 @@ impl Core {
     }
 
     /// `setRealtimeASRSettings`.
-    fn set_realtime_settings(self: &Arc<Self>, data: &Value) -> Reply {
-        let Ok(settings) = crate::voice_settings::normalize_realtime(data) else {
+    fn set_realtime_settings(self: &Arc<Self>, settings: Option<RealtimeSettings>) -> Reply {
+        let Some(RealtimeSettings(settings)) = settings else {
             return refused(400, "realtime_settings_invalid");
         };
         let vad = self.vad_available();
@@ -619,8 +616,8 @@ impl Core {
     }
 
     /// `getRealtimeASREndpoints`.
-    fn realtime_endpoints(&self, data: &Value) -> Reply {
-        let Ok(source) = source_of(data) else { return refused(400, "realtime_source_invalid") };
+    fn realtime_endpoints(&self, source: Option<RealtimeSource>) -> Reply {
+        let Some(RealtimeSource(source)) = source else { return refused(400, "realtime_source_invalid") };
         let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.endpoints(source) {
             Ok(rows) => {
@@ -640,14 +637,8 @@ impl Core {
     /// `getRealtimeASRModels`: the models of the server a source uses (`{"source": "speaker"}`,
     /// Mic input's without one), which is Listening's own bundled server while Listening has a
     /// model of its own (#1242).
-    fn realtime_models(&self, data: &Value) -> Reply {
-        let source = match data.get("source") {
-            None | Some(Value::Null) => Source::Mic,
-            Some(_) => match source_of(data) {
-                Ok(source) => source,
-                Err(_) => return refused(400, "realtime_source_invalid"),
-            },
-        };
+    fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
+        let Some(ModelsSource(source)) = source else { return refused(400, "realtime_source_invalid") };
         let profile = self.recognition_profile(source);
         let settings = self.realtime().state().settings.clone();
         let mut result = json!({
@@ -680,8 +671,8 @@ impl Core {
     }
 
     /// `stopRealtimeASR`.
-    fn stop_realtime(self: &Arc<Self>, data: &Value) -> Reply {
-        let Ok(source) = source_of(data) else { return refused(400, "realtime_source_invalid") };
+    fn stop_realtime(self: &Arc<Self>, source: Option<RealtimeSource>) -> Reply {
+        let Some(RealtimeSource(source)) = source else { return refused(400, "realtime_source_invalid") };
         self.invalidate_locked(&mut self.realtime().state(), source);
         self.publish_realtime_toggle(source, None);
         ok(self.realtime_state())
@@ -726,8 +717,7 @@ impl Core {
     }
 
     /// `_noteRealtimePause`.
-    pub(crate) fn note_realtime_pause(&self, source: Source, data: &Value) {
-        let paused = data.get("reason").and_then(Value::as_str) == Some("settings_pause");
+    pub(crate) fn note_realtime_pause(&self, source: Source, paused: bool) {
         let mut state = self.realtime().state();
         state.paused[index(source)] = paused;
         state.refused[index(source)] = false;
@@ -877,17 +867,17 @@ impl Core {
             }
             let row = self.speech_servers().state()[name].clone();
             if row["state"] == "failed" {
-                let code = row["error_code"].as_str().unwrap_or("");
+                let code = row["error_code"].as_str().and_then(SpeechCode::from_wire);
                 let beside = self.speech_servers().state()[Profile::Asr.name()]["state"] == "ready";
-                if profile == Profile::AsrListening && code == astarot_speech_server::codes::OUT_OF_MEMORY && beside {
+                if profile == Profile::AsrListening && code == Some(SpeechCode::SpeechServerOutOfMemory) && beside {
                     return Some("realtime_asr_models_do_not_fit".into());
                 }
                 // A model file speech.cpp could not read (#517): its download is marked before the
                 // refusal, so the fix that follows finds it to download again.
-                if code == astarot_speech_server::codes::MODEL_UNREADABLE {
+                if code == Some(SpeechCode::SpeechServerModelUnreadable) {
                     self.unreadable_download(profile, run);
                 }
-                return Some(if ASR_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" }.into());
+                return Some(code.filter(|code| ASR_START_FAILURES.contains(code)).map_or("speech_server_start_failed", SpeechCode::as_str).into());
             }
             if row["generation"].as_u64() != Some(run) || matches!(row["state"].as_str(), Some("stopped" | "stopping")) {
                 return Some("speech_server_not_ready".into());
@@ -943,8 +933,7 @@ impl Core {
             // A missing or broken bundle keeps its own code (#1314, M-3): its fix is to install
             // the app again, not the model or the device the general failure points to.
             return Err(match code {
-                astarot_speech_server::codes::BUSY => "speech_server_busy",
-                astarot_speech_server::codes::BUNDLE => astarot_speech_server::codes::BUNDLE,
+                SpeechCode::SpeechServerBusy | SpeechCode::SpeechBundleMissingOrInvalid => code.as_str(),
                 _ => "speech_server_start_failed",
             }.into());
         }
@@ -1093,12 +1082,11 @@ impl Core {
     }
 
     /// `_enableRealtimeToggle`.
-    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, data: &Value, microphone: &Ticket<'_>) -> Reply {
+    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let refused_resume = {
             let mut state = self.realtime().state();
-            let resume = data.get("reason").and_then(Value::as_str) == Some("settings_resume");
-            let refused = resume && state.refused[i];
+            let refused = on.settings_resume && state.refused[i];
             state.paused[i] = false;
             state.refused[i] = false;
             refused
@@ -1109,12 +1097,10 @@ impl Core {
         }
         let (expected, active) = {
             let state = self.realtime().state();
-            let expected = match data.get("_realtime_generation") {
-                None => state.generation[i],
-                Some(value) => match value.as_u64() {
-                    Some(generation) => generation,
-                    None => return Reply::error(not_ready(source, "realtime_start_invalid")),
-                },
+            let expected = match on.generation {
+                RealtimeGeneration::Unstamped => state.generation[i],
+                RealtimeGeneration::At(generation) => generation,
+                RealtimeGeneration::Unreadable => return Reply::error(not_ready(source, "realtime_start_invalid")),
             };
             if state.closed || expected != state.generation[i] {
                 return Reply::error(not_ready(source, "realtime_stale_start"));
@@ -1247,13 +1233,13 @@ impl Core {
     /// `startRealtimeASR`. The model list is asked for before the session is placed (decision
     /// 81): a server that does not answer it, or does not list the saved model or its language,
     /// is answered here (409), where Python's session started and then failed with it.
-    fn start_realtime(self: &Arc<Self>, data: &Value) -> Reply {
-        let Ok(source) = source_of(data) else { return refused(400, "realtime_start_invalid") };
+    fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
+        let Some(RealtimeStart { source, generation }) = start else { return refused(400, "realtime_start_invalid") };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let Ok(microphone) = self.microphone.recognition(source) else {
             return Reply::conflict(super::microphone::IN_USE);
         };
-        let Some(expected) = data.get("_realtime_generation").and_then(Value::as_u64) else {
+        let RealtimeGeneration::At(expected) = generation else {
             return refused(400, "realtime_start_invalid");
         };
         let started = self
@@ -1702,17 +1688,17 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         }
     }));
     b.with("/get/data/realtime_asr_settings", OPEN, |core, _| core.get_realtime_settings());
-    b.with("/set/data/realtime_asr_settings", OPEN, |core, data| core.set_realtime_settings(data));
-    b.with("/get/data/realtime_asr_endpoints", OPEN, |core, data| core.realtime_endpoints(data));
-    b.with("/get/data/realtime_asr_models", OPEN, |core, data| core.realtime_models(data));
+    b.command("/set/data/realtime_asr_settings", OPEN, |core, settings| core.set_realtime_settings(settings));
+    b.command("/get/data/realtime_asr_endpoints", OPEN, |core, source| core.realtime_endpoints(source));
+    b.command("/get/data/realtime_asr_models", OPEN, |core, source| core.realtime_models(source));
     // The built-in VRChat terms as the app ships them (#792): the settings page lists them to be
     // changed or taken out. They are no secret, but the name holds "vocabulary" and is masked in
     // the log like the rest of the dictionary.
     b.with("/get/data/builtin_vocabulary", OPEN, |_, _| ok(json!({ "terms": speechcpp::vrchat_terms() })));
     b.with("/get/data/realtime_asr_state", OPEN, |core, _| ok(core.realtime_state()));
-    b.with("/run/start_realtime_asr", OPEN, |core, data| core.start_realtime(data));
+    b.command("/run/start_realtime_asr", OPEN, |core, start| core.start_realtime(start));
     // Answered as it arrives (`IMMEDIATE_ENDPOINTS`).
-    b.with("/run/stop_realtime_asr", OPEN, |core, data| core.stop_realtime(data));
+    b.command("/run/stop_realtime_asr", OPEN, |core, source| core.stop_realtime(source));
 }
 
 /// The VR large log's view of a caption (`publishRealtimeCaptionOverlay`): the original's

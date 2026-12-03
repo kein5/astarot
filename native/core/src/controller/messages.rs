@@ -348,7 +348,7 @@ pub struct MessageHooks {
 #[derive(Default)]
 struct ConversationLog {
     file: Option<(PathBuf, Option<File>)>,
-    destination_error: Option<&'static str>,
+    destination_error: Option<UiErrorCode>,
 }
 
 const LOG_LIMIT: u64 = 10 * 1024 * 1024;
@@ -1368,14 +1368,14 @@ impl Core {
         PathBuf::from(config.read(keys::PATH_LOGS))
     }
 
-    fn reset_log_directory(&self, log: &mut ConversationLog, code: &'static str) {
+    fn reset_log_directory(&self, log: &mut ConversationLog, code: UiErrorCode) {
         let _ = self.config().write_json(keys::CONVERSATION_LOG_DIRECTORY, Value::Null);
         log.destination_error = Some(code);
         let default = self.config().read(keys::PATH_LOGS);
         if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(Path::new(&default))) {
             log.start(Path::new(&default));
         }
-        self.step(code);
+        self.step(code.as_str());
     }
 
     pub(super) fn conversation_log_directory(&self) -> PathBuf {
@@ -1390,7 +1390,7 @@ impl Core {
                 let selected = match value {
                     Value::Null => Ok(None),
                     Value::String(path) => check_log_directory(Path::new(path)).map(|()| Some(path)),
-                    _ => Err("log_directory_invalid"),
+                    _ => Err(UiErrorCode::LogDirectoryInvalid),
                 };
                 let path = match selected {
                     Ok(path) => {
@@ -1400,7 +1400,7 @@ impl Core {
                     }
                     Err(code) => {
                         self.reset_log_directory(&mut log, code);
-                        return Reply::status(400, json!({ "path": self.config().read_json(keys::PATH_LOGS), "error_code": code }));
+                        return Reply::status(400, json!({ "path": self.config().read_json(keys::PATH_LOGS), "error_code": code.as_str() }));
                     }
                 };
                 if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(&path)) {
@@ -1409,14 +1409,14 @@ impl Core {
                 path
             }
         };
-        ok(json!({ "path": path, "error_code": log.destination_error }))
+        ok(json!({ "path": path, "error_code": log.destination_error.map(UiErrorCode::as_str) }))
     }
 
     fn write_conversation_log(&self, line: &str) -> std::io::Result<bool> {
         let mut log = self.messages().log.lock().unwrap();
         let custom = !self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null();
         if custom && log.file.as_ref().and_then(|(file, _)| file.parent()).is_some_and(|parent| !parent.is_dir()) {
-            self.reset_log_directory(&mut log, "log_directory_missing");
+            self.reset_log_directory(&mut log, UiErrorCode::LogDirectoryMissing);
         }
         if self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null() && log.file.as_ref().is_some_and(|(_, file)| file.is_none()) {
             std::fs::create_dir_all(self.config().read(keys::PATH_LOGS))?;
@@ -1425,7 +1425,7 @@ impl Core {
         if result.is_err() && !self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null() {
             // A failed write might have appended part of the line. Resume at the default on
             // the next message so the line cannot be duplicated.
-            self.reset_log_directory(&mut log, "log_directory_unwritable");
+            self.reset_log_directory(&mut log, UiErrorCode::LogDirectoryUnwritable);
         }
         result
     }
@@ -1460,15 +1460,16 @@ impl Core {
 
 }
 
-fn check_log_directory(path: &Path) -> Result<(), &'static str> {
+fn check_log_directory(path: &Path) -> Result<(), UiErrorCode> {
+    const UNWRITABLE: UiErrorCode = UiErrorCode::LogDirectoryUnwritable;
     if !path.is_absolute() {
-        return Err("log_directory_not_absolute");
+        return Err(UiErrorCode::LogDirectoryNotAbsolute);
     }
     match path.metadata() {
         Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Err("log_directory_not_directory"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err("log_directory_missing"),
-        Err(_) => return Err("log_directory_unwritable"),
+        Ok(_) => return Err(UiErrorCode::LogDirectoryNotDirectory),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(UiErrorCode::LogDirectoryMissing),
+        Err(_) => return Err(UNWRITABLE),
     }
 
     static PROBE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1478,13 +1479,13 @@ fn check_log_directory(path: &Path) -> Result<(), &'static str> {
         match OpenOptions::new().write(true).create_new(true).open(&probe) {
             Ok(file) => {
                 drop(file);
-                return std::fs::remove_file(probe).map_err(|_| "log_directory_unwritable");
+                return std::fs::remove_file(probe).map_err(|_| UNWRITABLE);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err("log_directory_unwritable"),
+            Err(_) => return Err(UNWRITABLE),
         }
     }
-    Err("log_directory_unwritable")
+    Err(UNWRITABLE)
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {

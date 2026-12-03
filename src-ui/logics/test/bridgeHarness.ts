@@ -11,7 +11,7 @@ import * as recovery from "../common/pendingRequestRecovery.ts";
 import * as initialization from "../common/initializationFields.ts";
 import * as exitExpectation from "../common/sidecarExitExpectation.ts";
 import { createInFlightRequests } from "../common/inFlightRequests.ts";
-import type { ErrorPolicy } from "../common/inFlightRequests.ts";
+import type { ErrorPolicy, LateNotice } from "../common/inFlightRequests.ts";
 import * as meterValue from "../common/meterValue.ts";
 import * as utils from "../utils.ts";
 import * as virtualMicShapes from "../voice/virtualMic.ts";
@@ -154,12 +154,13 @@ export const loadBridgeRoutes = async (
     const requests = createInFlightRequests();
     const waiting: { endpoint: string; requestId: string }[] = [], requested: [string, unknown][] = [];
     let requestCount = 0;
-    const request = async (endpoint: string, data?: unknown, options: { errorPolicy?: ErrorPolicy; timeoutMs?: number } = {}) => {
+    const request = async (endpoint: string, data?: unknown, options: { errorPolicy?: ErrorPolicy; timeoutMs?: number; late?: LateNotice } = {}) => {
         reads.push(endpoint);
         requested.push([endpoint, data]);
         const requestId = `bridge-${++requestCount}`;
         waiting.push({ endpoint, requestId });
-        const { reply } = requests.begin(requestId, endpoint, options.timeoutMs, options.errorPolicy);
+        // The page's shorter wait (RequestOptions.late) is the request's clock here too.
+        const { reply } = requests.begin(requestId, endpoint, options.timeoutMs, options.errorPolicy, { late: options.late });
         // A request that ended without its answer (its wait ran out, or the session stopped) waits
         // no more: a later answer of its endpoint goes to the next one.
         void reply.then(() => {
@@ -257,7 +258,7 @@ export const loadBridgeRoutes = async (
     // The voice audition (#415): the real hook, which sends what the cards press.
     const sent: [string, unknown][] = [];
     const voiceAudition = await loadModule<typeof import("../voice/useVoiceAudition.ts")>(new URL("../voice/useVoiceAudition.ts", import.meta.url), localRuntime, {
-        "../common/ipcClient.ts": { sendCommand: send, requestCommand: async (endpoint: string, data?: unknown, options?: { errorPolicy?: ErrorPolicy; timeoutMs?: number }) => {
+        "../common/ipcClient.ts": { sendCommand: send, requestCommand: async (endpoint: string, data?: unknown, options?: { errorPolicy?: ErrorPolicy; timeoutMs?: number; late?: LateNotice }) => {
             sent.push([endpoint, data]);
             return request(endpoint, data, options);
         } },
@@ -333,7 +334,7 @@ export const loadBridgeRoutes = async (
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send },
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send, stopRequests: requests.stop },
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
     // The route table the routes run with: the table's own routes, and the receivers the settings and

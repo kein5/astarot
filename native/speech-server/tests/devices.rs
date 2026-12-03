@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 use astarot_speech_server::bundle::bundled_binary;
-use astarot_speech_server::codes;
+use astarot_speech_server::Code;
 use astarot_speech_server::devices::{device_rows, list_gpus, parse_devices, resolve_device};
 use astarot_speech_server::settings::device_allowed;
 
@@ -99,7 +99,7 @@ fn a_listing_that_cannot_run_lists_nothing() {
 fn a_bundle_is_admitted_only_with_its_pinned_executable() {
     let folder = std::env::temp_dir().join(format!("vrct-speech-bundle-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
-    assert_eq!(bundled_binary(&folder).err(), Some(codes::BUNDLE));
+    assert_eq!(bundled_binary(&folder).err(), Some(Code::SpeechBundleMissingOrInvalid));
     std::fs::create_dir_all(&folder).unwrap();
     let binary = folder.join(astarot_speech_server::bundle::EXECUTABLE);
     std::fs::write(&binary, b"not the pinned executable").unwrap();
@@ -116,7 +116,7 @@ fn a_bundle_is_admitted_only_with_its_pinned_executable() {
         json!([]),
     ] {
         std::fs::write(folder.join("bundle.json"), meta.to_string()).unwrap();
-        assert_eq!(bundled_binary(&folder).err(), Some(codes::BUNDLE), "{meta}");
+        assert_eq!(bundled_binary(&folder).err(), Some(Code::SpeechBundleMissingOrInvalid), "{meta}");
     }
     let _ = std::fs::remove_dir_all(&folder);
 }

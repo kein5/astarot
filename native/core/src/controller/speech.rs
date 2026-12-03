@@ -18,7 +18,7 @@
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::Environment;
-use crate::errors;
+use crate::errors::{self, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
 use astarot_speech_server::settings::Settings;
-use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, codes, devices};
+use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, devices};
 use crate::config::{Setting, keys};
 
 const SETTINGS_KEY: Setting<Settings> = keys::SPEECH_SERVER_SETTINGS;
@@ -38,8 +38,6 @@ pub(crate) const START_AT_LAUNCH: Setting<bool> = keys::START_SPEECH_SERVERS_AT_
 /// How long the launch waits for one server before it starts the next. A started server
 /// enforces its own start timeout; this only bounds the wait.
 const LAUNCH_WAIT: Duration = Duration::from_secs(120 + 5);
-const REQUEST_INVALID: &str = "speech_server_request_invalid";
-const START_FAILED: &str = "speech_server_start_failed";
 /// How long the shutdown waits for every owned server to end (`speech_servers.close(timeout=3)`).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -137,7 +135,7 @@ impl SpeechServers {
                 let heard = Arc::clone(&on_listener);
                 Hooks {
                     // A failure is reported as one fixed code; nothing the server printed.
-                    on_failure: Some(Box::new(|code| errors::report_failure(errors::Area::SpeechServer, code))),
+                    on_failure: Some(Box::new(|code| errors::report_failure(errors::Area::SpeechServer, code.as_str()))),
                     on_listener: Some(Box::new(move |listener| {
                         let hooks = heard.lock().unwrap().listeners.clone();
                         for hook in hooks {
@@ -183,7 +181,7 @@ impl SpeechServers {
     pub fn start_options(&self, core: &Core, profile: Profile) -> Result<StartOptions, Code> {
         let settings = core.config().read(SETTINGS_KEY);
         let options = settings.start_options(profile);
-        if options.as_ref().is_err_and(|code| *code == codes::MODEL_INVALID) {
+        if options.as_ref().is_err_and(|code| *code == Code::SpeechServerModelInvalid) {
             core.mark_unusable_downloads(profile, &settings);
         }
         options
@@ -203,14 +201,14 @@ impl SpeechServers {
     ) -> Result<(), &'static str> {
         let _settings = self.settings_lock.lock().unwrap();
         if self.is_running(profile) {
-            return Err("model_target_busy");
+            return Err(UiErrorCode::ModelTargetBusy.as_str());
         }
         let mut settings = core.config().read(SETTINGS_KEY);
         let Some(slot) = settings.file_mut(profile, field).filter(|slot| slot.as_str() == expected) else {
-            return Err("settings_changed");
+            return Err(UiErrorCode::SettingsChanged.as_str());
         };
         *slot = path.to_owned();
-        core.config().write(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
+        core.config().write(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| Code::SpeechServerSettingsInvalid.as_str())
     }
 
     /// What a main switch that waits for the bundled servers of `profiles` says of its wait
@@ -230,17 +228,17 @@ impl SpeechServers {
             let mut row = Map::new();
             row.insert("state".into(), json!(health.state.name()));
             row.insert("base_url".into(), json!(health.base_url));
-            row.insert("error_code".into(), json!(health.error_code));
+            row.insert("error_code".into(), json!(health.error_code.map(Code::as_str)));
             if let Some(standby) = &health.low_latency {
                 row.insert(
                     "low_latency".into(),
-                    json!({ "state": standby.state, "completed": standby.completed, "error_code": standby.error_code }),
+                    json!({ "state": standby.state, "completed": standby.completed, "error_code": standby.error_code.map(Code::as_str) }),
                 );
             }
             // Only when a start runs other than asked (the CPU build after the Vulkan build
             // did not start).
             if let Some(notice) = health.notice {
-                row.insert("notice".into(), json!(notice));
+                row.insert("notice".into(), json!(notice.as_str()));
             }
             row.insert("generation".into(), json!(state.generation));
             result.insert(profile.name().into(), Value::Object(row));
@@ -303,7 +301,8 @@ fn refused(status: u16, code: &str) -> Reply {
 }
 
 /// `{"profile": ...}`, with `"generation"` for a start (`_speechRequest`).
-fn request(data: &Value, start: bool) -> Result<Profile, &'static str> {
+fn request(data: &Value, start: bool) -> Result<Profile, UiErrorCode> {
+    const REQUEST_INVALID: UiErrorCode = UiErrorCode::SpeechServerRequestInvalid;
     let object = data.as_object().ok_or(REQUEST_INVALID)?;
     let keys: &[&str] = if start { &["profile", "generation"] } else { &["profile"] };
     if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
@@ -377,10 +376,11 @@ impl Core {
     /// Records the catalog download whose file the server of `profile` could not read (#517), so
     /// that the downloads answer it in `unreadable` and its card offers to download it again,
     /// which asks for the consent. It reads the server's last failure: only
-    /// [`codes::MODEL_UNREADABLE`] with the field speech.cpp named counts, and only a file the
-    /// manager published for an entry (a model of one's own marks nothing). Called whenever a
-    /// server ends by itself ([`add`]) and by the switches that wait for one, which may see the
-    /// failure first; recording twice is harmless. Only the entry's id is logged, never the path.
+    /// [`Code::SpeechServerModelUnreadable`] with the field speech.cpp named counts, and only a
+    /// file the manager published for an entry (a model of one's own marks nothing). Called
+    /// whenever a server ends by itself ([`add`]) and by the switches that wait for one, which may
+    /// see the failure first; recording twice is harmless. Only the entry's id is logged, never
+    /// the path.
     /// Returns the id when this call recorded it.
     /// The file is the one run `run` was started with, not the one the settings name now: they may
     /// have changed since the run failed.
@@ -442,13 +442,13 @@ fn get_settings(core: &Core) -> Reply {
 /// they were refused.
 fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
     let Some(settings) = settings else {
-        return refused(400, codes::SETTINGS_INVALID);
+        return refused(400, Code::SpeechServerSettingsInvalid.as_str());
     };
     let vad = core.vad_available();
     {
         let _settings = core.speech.settings_lock.lock().unwrap();
         if core.config().write(SETTINGS_KEY, settings).is_err() {
-            return refused(400, codes::SETTINGS_INVALID);
+            return refused(400, Code::SpeechServerSettingsInvalid.as_str());
         }
     }
     core.vad_available_since(vad);
@@ -458,17 +458,17 @@ fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
 fn start(core: &Core, data: &Value) -> Reply {
     let profile = match request(data, true) {
         Ok(profile) => profile,
-        Err(code) => return refused(400, code),
+        Err(code) => return refused(400, code.as_str()),
     };
     // The files are checked before the hub is asked; the hub checks the generation after it,
     // so a Stop that came meanwhile is not undone.
     let options = match core.speech.start_options(core, profile) {
         Ok(options) => options,
-        Err(code) => return refused(400, code),
+        Err(code) => return refused(400, code.as_str()),
     };
     let generation = data["generation"].as_u64().expect("checked above");
     if let Err(code) = core.speech.hub.start(profile, options, generation) {
-        let code = if [codes::CLOSED, codes::STALE_START, codes::BUSY].contains(&code) { code } else { START_FAILED };
+        let code = if [Code::SpeechServerClosed, Code::SpeechServerStaleStart, Code::SpeechServerBusy].contains(&code) { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() };
         return refused(409, code);
     }
     ok(core.speech.state())
@@ -476,7 +476,7 @@ fn start(core: &Core, data: &Value) -> Reply {
 
 fn stop(core: &Core, data: &Value) -> Reply {
     let Ok(profile) = request(data, false) else {
-        return refused(400, REQUEST_INVALID);
+        return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());
     };
     core.speech.stop(profile);
     ok(core.speech.state())

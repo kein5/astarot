@@ -17,7 +17,8 @@
 //!
 //! Each start has its own API key (`LLAMA_API_KEY`, never on the command line): the server
 //! answers others on the PC only at `/health`. Nothing here logs or returns what the server
-//! prints, the model's path, the key or any text; a failure is one of the fixed [`codes`].
+//! prints, the model's path, the key or any text; a failure is one of the fixed codes of [`Code`]
+//! (`code.rs`).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -38,24 +39,9 @@ use astarot_server_runner::{command, Environment};
 /// The states of a server, the ones the speech.cpp servers go through.
 pub use astarot_server_runner::State;
 
-/// A fixed error code ([`codes`]). The app maps it to a message; it never carries detail.
-pub type Code = &'static str;
+pub mod code;
 
-/// The fixed codes of a llama.cpp server.
-pub mod codes {
-    pub const LAUNCH_FAILED: &str = "llama_server_launch_failed";
-    pub const START_TIMEOUT: &str = "llama_server_start_timeout";
-    pub const READINESS: &str = "llama_server_readiness";
-    pub const PROTOCOL: &str = "llama_server_protocol";
-    pub const EXITED: &str = "llama_server_exited";
-    /// The model file could not be read as a model.
-    pub const MODEL_INVALID: &str = "llama_server_model_invalid";
-    pub const OUT_OF_MEMORY: &str = "llama_server_out_of_memory";
-    /// The device asked for is not one the server lists.
-    pub const DEVICE_MISSING: &str = "llama_server_device_missing";
-    pub const CLEANUP_UNCONFIRMED: &str = "llama_server_cleanup_unconfirmed";
-    pub const SINGLE_USE: &str = "llama_server_single_use";
-}
+pub use code::Code;
 
 /// How long a server may take from its start to its first answer: it reads the whole model
 /// (about 3 GB for TranslateGemma 4B in 4 bits) before it listens.
@@ -105,7 +91,8 @@ pub fn list_devices(binary: &Path, environment: &Environment) -> Option<Vec<List
 ///
 /// - `cpu`: the CPU.
 /// - `Vulkan<N>`: that device of speech.cpp's list, found in llama.cpp's by name and description
-///   (by description alone when the two number it apart). Missing: [`codes::DEVICE_MISSING`].
+///   (by description alone when the two number it apart). Missing:
+///   [`Code::LlamaServerDeviceMissing`].
 /// - `auto` and `gpu`: the GPU speech.cpp would choose ([`preferred_gpu`]: a separate GPU, the
 ///   one with the most memory), found the same way. Without one, `auto` is the CPU and `gpu`
 ///   fails. Without speech.cpp's list (`speech` None), the first GPU llama.cpp lists that can
@@ -138,11 +125,11 @@ pub fn choose_device(asked: &str, speech: Option<&[Value]>, listed: &[Listed]) -
             match chosen {
                 Some(device) => Ok(device),
                 None if asked == "auto" => Ok(Device::Cpu),
-                None => Err(codes::DEVICE_MISSING),
+                None => Err(Code::LlamaServerDeviceMissing),
             }
         }
-        name if is_named_gpu(name) => found(name).ok_or(codes::DEVICE_MISSING),
-        _ => Err(codes::DEVICE_MISSING),
+        name if is_named_gpu(name) => found(name).ok_or(Code::LlamaServerDeviceMissing),
+        _ => Err(Code::LlamaServerDeviceMissing),
     }
 }
 
@@ -215,7 +202,7 @@ impl LlamaServer {
     pub fn start(&self) -> Result<(), Code> {
         let mut shared = self.inner.shared.lock().unwrap();
         if shared.started || self.inner.stop.load(Ordering::SeqCst) {
-            return Err(codes::SINGLE_USE);
+            return Err(Code::LlamaServerSingleUse);
         }
         shared.started = true;
         shared.health.state = State::Preparing;
@@ -223,7 +210,7 @@ impl LlamaServer {
         match std::thread::Builder::new().name("astarot-llama-server".into()).spawn(move || inner.run()) {
             Ok(thread) => shared.thread = Some((thread.thread().id(), thread)),
             Err(_) => {
-                shared.health = Health { state: State::Failed, base_url: None, error_code: Some(codes::LAUNCH_FAILED) };
+                shared.health = Health { state: State::Failed, base_url: None, error_code: Some(Code::LlamaServerLaunchFailed) };
                 self.inner.changed.notify_all();
             }
         }
@@ -240,8 +227,8 @@ impl LlamaServer {
             .unwrap();
         match (&shared.health.state, &shared.health.base_url) {
             (State::Ready, Some(url)) => Ok(url.clone()),
-            (State::Preparing, _) => Err(codes::START_TIMEOUT),
-            _ => Err(shared.health.error_code.unwrap_or(codes::EXITED)),
+            (State::Preparing, _) => Err(Code::LlamaServerStartTimeout),
+            _ => Err(shared.health.error_code.unwrap_or(Code::LlamaServerExited)),
         }
     }
 
@@ -320,17 +307,17 @@ fn ready_port(line: &[u8]) -> Option<Result<u16, Code>> {
         return None;
     }
     let port: u32 = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
-    Some(u16::try_from(port).ok().filter(|port| *port != 0).ok_or(codes::PROTOCOL))
+    Some(u16::try_from(port).ok().filter(|port| *port != 0).ok_or(Code::LlamaServerProtocol))
 }
 
 /// What a failing server's line says, as one of the fixed codes. The line goes nowhere else.
 fn failure(line: &[u8]) -> Option<Code> {
     let text = String::from_utf8_lossy(line).to_ascii_lowercase();
     if ["out of memory", "outofdevicememory", "failed to allocate", "unable to allocate"].iter().any(|mark| text.contains(mark)) {
-        return Some(codes::OUT_OF_MEMORY);
+        return Some(Code::LlamaServerOutOfMemory);
     }
     if ["error loading model", "failed to load model"].iter().any(|mark| text.contains(mark)) {
-        return Some(codes::MODEL_INVALID);
+        return Some(Code::LlamaServerModelInvalid);
     }
     None
 }
@@ -361,13 +348,13 @@ impl Inner {
             if self.stopping() {
                 return Ok(());
             }
-            let left = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()).ok_or(codes::START_TIMEOUT)?;
-            let answer = request(port, "GET", "/health", None, Body::Keep(65536), Instant::now() + left.min(Duration::from_secs(2)), None).map_err(|_| codes::READINESS)?;
+            let left = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()).ok_or(Code::LlamaServerStartTimeout)?;
+            let answer = request(port, "GET", "/health", None, Body::Keep(65536), Instant::now() + left.min(Duration::from_secs(2)), None).map_err(|_| Code::LlamaServerReadiness)?;
             match answer.status {
                 200 if serde_json::from_slice::<Value>(&answer.body).ok() == Some(serde_json::json!({"status": "ok"})) => return Ok(()),
                 // "Loading model".
                 503 => std::thread::sleep(Duration::from_millis(200)),
-                _ => return Err(codes::READINESS),
+                _ => return Err(Code::LlamaServerReadiness),
             }
         }
     }
@@ -377,7 +364,7 @@ impl Inner {
         let mut command = command(&self.options.binary, &self.options.environment);
         command.args(self.arguments()).env("LLAMA_API_KEY", &self.options.api_key).stdout(Stdio::null()).stderr(Stdio::piped());
         // Owned by this thread, which watches it until it ends (`run` ends it).
-        let child = Arc::new(OwnedChild::spawn(command).map_err(|_| codes::LAUNCH_FAILED)?);
+        let child = Arc::new(OwnedChild::spawn(command).map_err(|_| Code::LlamaServerLaunchFailed)?);
         let stderr = child.take_stderr();
         self.shared.lock().unwrap().child = Some(child.clone());
 
@@ -394,16 +381,16 @@ impl Inner {
                     }
                 }
             })
-            .map_err(|_| codes::LAUNCH_FAILED)?;
+            .map_err(|_| Code::LlamaServerLaunchFailed)?;
 
-        let mut exit_error = codes::EXITED;
+        let mut exit_error = Code::LlamaServerExited;
         let mut pending: Vec<u8> = Vec::new();
         let mut open = true;
         while !self.stopping() {
-            let exited = child.try_wait().map_err(|_| codes::LAUNCH_FAILED)?.is_some();
+            let exited = child.try_wait().map_err(|_| Code::LlamaServerLaunchFailed)?.is_some();
             let ready = self.shared.lock().unwrap().health.state == State::Ready;
             if !exited && !ready && Instant::now() >= deadline {
-                return Err(codes::START_TIMEOUT);
+                return Err(Code::LlamaServerStartTimeout);
             }
             if exited {
                 // What it wrote before it ended: a bounded amount, with its last partial line.
@@ -431,14 +418,14 @@ impl Inner {
                 let mut line: Vec<u8> = pending.drain(..=end).collect();
                 line.pop();
                 if line.len() > LINE_LIMIT {
-                    return Err(codes::PROTOCOL);
+                    return Err(Code::LlamaServerProtocol);
                 }
                 let mut line = strip_ansi(&line);
                 while line.last() == Some(&b'\r') {
                     line.pop();
                 }
                 if let Some(code) = failure(&line) {
-                    if exit_error != codes::OUT_OF_MEMORY {
+                    if exit_error != Code::LlamaServerOutOfMemory {
                         exit_error = code;
                     }
                 }
@@ -457,7 +444,7 @@ impl Inner {
                 }
             }
             if pending.len() > LINE_LIMIT {
-                return Err(codes::PROTOCOL);
+                return Err(Code::LlamaServerProtocol);
             }
             if exited {
                 return Err(exit_error);
@@ -470,7 +457,7 @@ impl Inner {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.watch()));
         let mut failure = match outcome {
             Ok(result) => result.err(),
-            Err(_) => Some(codes::LAUNCH_FAILED),
+            Err(_) => Some(Code::LlamaServerLaunchFailed),
         };
         let child = self.shared.lock().unwrap().child.clone();
         let mut cleanup_ok = true;
@@ -481,7 +468,7 @@ impl Inner {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = cleanup_ok;
             if !cleanup_ok {
-                failure = Some(codes::CLEANUP_UNCONFIRMED);
+                failure = Some(Code::LlamaServerCleanupUnconfirmed);
             } else if self.stopping() {
                 failure = None;
             }
@@ -503,8 +490,8 @@ mod tests {
     fn the_listening_line_gives_its_port_and_nothing_else_does() {
         assert_eq!(ready_port(b"0.00.096.112 I srv  server_on_li: listening on http://127.0.0.1:56576"), Some(Ok(56576)));
         assert_eq!(ready_port(b"main: listening on http://127.0.0.1:8080  "), Some(Ok(8080)));
-        assert_eq!(ready_port(b"listening on http://127.0.0.1:0"), Some(Err(codes::PROTOCOL)));
-        assert_eq!(ready_port(b"listening on http://127.0.0.1:70000"), Some(Err(codes::PROTOCOL)));
+        assert_eq!(ready_port(b"listening on http://127.0.0.1:0"), Some(Err(Code::LlamaServerProtocol)));
+        assert_eq!(ready_port(b"listening on http://127.0.0.1:70000"), Some(Err(Code::LlamaServerProtocol)));
         assert_eq!(ready_port(b"listening on http://127.0.0.1:8080/v1"), None);
         assert_eq!(ready_port(b"listening on http://0.0.0.0:8080"), None);
         assert_eq!(ready_port(b"loading model 'listening on http://127.0.0.1:1x'"), None);
@@ -512,8 +499,8 @@ mod tests {
 
     #[test]
     fn only_the_fixed_failures_are_named() {
-        assert_eq!(failure(b"E llama_model_load: error loading model: llama_model_loader: failed to load model from /private/x.gguf"), Some(codes::MODEL_INVALID));
-        assert_eq!(failure(b"E ggml_vulkan: Device memory allocation of size 1 failed: ErrorOutOfDeviceMemory"), Some(codes::OUT_OF_MEMORY));
+        assert_eq!(failure(b"E llama_model_load: error loading model: llama_model_loader: failed to load model from /private/x.gguf"), Some(Code::LlamaServerModelInvalid));
+        assert_eq!(failure(b"E ggml_vulkan: Device memory allocation of size 1 failed: ErrorOutOfDeviceMemory"), Some(Code::LlamaServerOutOfMemory));
         assert_eq!(failure(b"W srv  server_setup: security: no API key is set"), None);
         assert_eq!(strip_ansi(b"\x1b[31mE error loading model\x1b[0m"), b"E error loading model");
     }
@@ -555,20 +542,20 @@ mod tests {
         let only = listed(&[("Vulkan0", "NVIDIA GeForce RTX 3060 Ti")]);
         assert_eq!(choose_device("auto", Some(&rows), &only), Ok(Device::Gpu("Vulkan0".into())));
         assert_eq!(choose_device("Vulkan1", Some(&rows), &only), Ok(Device::Gpu("Vulkan0".into())));
-        assert_eq!(choose_device("Vulkan0", Some(&rows), &only), Err(codes::DEVICE_MISSING));
+        assert_eq!(choose_device("Vulkan0", Some(&rows), &only), Err(Code::LlamaServerDeviceMissing));
         // No separate GPU: auto runs on the CPU, gpu fails as it does for speech.cpp.
         let integrated = vec![rows[0].clone()];
         assert_eq!(choose_device("auto", Some(&integrated), &both), Ok(Device::Cpu));
-        assert_eq!(choose_device("gpu", Some(&integrated), &both), Err(codes::DEVICE_MISSING));
+        assert_eq!(choose_device("gpu", Some(&integrated), &both), Err(Code::LlamaServerDeviceMissing));
         // llama.cpp without Vulkan (the CPU build): auto is the CPU.
         assert_eq!(choose_device("auto", Some(&rows), &[]), Ok(Device::Cpu));
-        assert_eq!(choose_device("Vulkan1", Some(&rows), &[]), Err(codes::DEVICE_MISSING));
+        assert_eq!(choose_device("Vulkan1", Some(&rows), &[]), Err(Code::LlamaServerDeviceMissing));
         // Without speech.cpp's list: llama.cpp's first GPU that computes, or a named one.
         let software = listed(&[("Vulkan0", "llvmpipe (LLVM 17.0.6, 256 bits)"), ("Vulkan1", "AMD Radeon RX 7600")]);
         assert_eq!(choose_device("auto", None, &software), Ok(Device::Gpu("Vulkan1".into())));
         assert_eq!(choose_device("Vulkan0", None, &software), Ok(Device::Gpu("Vulkan0".into())));
         assert_eq!(choose_device("auto", None, &[]), Ok(Device::Cpu));
-        assert_eq!(choose_device("Vulkan", None, &software), Err(codes::DEVICE_MISSING));
-        assert_eq!(choose_device("cuda", None, &software), Err(codes::DEVICE_MISSING));
+        assert_eq!(choose_device("Vulkan", None, &software), Err(Code::LlamaServerDeviceMissing));
+        assert_eq!(choose_device("cuda", None, &software), Err(Code::LlamaServerDeviceMissing));
     }
 }

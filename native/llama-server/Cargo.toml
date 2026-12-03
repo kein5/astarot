@@ -10,6 +10,8 @@ publish = false
 name = "astarot_llama_server"
 
 [dependencies]
+# The table of its codes is made by the convention's macro (#1350, #1796).
+astarot-error-codes = { path = "../error-codes" }
 # The server and the listing it runs, owned so that none outlives its owner (#1348).
 astarot-ops = { path = "../ops" }
 # The loopback client, the start environment, the server states and the device rules it shares

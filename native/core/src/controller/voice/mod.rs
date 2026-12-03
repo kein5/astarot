@@ -37,7 +37,7 @@ use astarot_audio_routing::monitor::{MonitorOptions, MonitorSpec, MonitorTee};
 use astarot_audio_routing::mute_state::MuteState;
 use astarot_audio_routing::router::{Output, PlaybackToken};
 use astarot_audio_routing::voice_route::{MuteBus, RouteOptions, VoiceRoute};
-use astarot_speech_server::Profile;
+use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
 use astarot_tts::in_app_voicevox::InAppVoicevox;
@@ -50,24 +50,31 @@ use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBu
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions};
 use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, MicrophoneTap, SpeakFailure, VcProcess, VcRoute};
-use crate::config::{Setting, keys};
+use crate::config::{Setting, SettingValue, keys};
+use crate::voice_settings::DirectSettings;
 
 const SETTINGS_KEY: Setting<VoiceSettings> = keys::VOICE_SETTINGS;
-const DIRECT_KEY: Setting<Value> = keys::DIRECT_VOICE_SETTINGS;
+const DIRECT_KEY: Setting<DirectSettings> = keys::DIRECT_VOICE_SETTINGS;
 /// The notice that the Linux virtual microphone has a new name (ADR-014, 2.8).
 const RENAME_NOTICE_KEY: Setting<bool> = keys::MANAGED_ROUTE_RENAME_NOTICE_PENDING;
 /// A started server enforces its own start timeout; this only bounds the toggle's wait.
 const TTS_SERVER_WAIT: Duration = Duration::from_secs(astarot_speech_server::server::START_TIMEOUT.as_secs() + 5);
 /// Server failures with their own next step; the rest share a generic code.
-const TTS_START_FAILURES: [&str; 6] = [
-    "speech_server_out_of_memory",
+const TTS_START_FAILURES: [SpeechCode; 6] = [
+    SpeechCode::SpeechServerOutOfMemory,
     // #517: a model file speech.cpp could not read; the end of the server marks its download.
-    "speech_server_model_unreadable",
-    "speech_server_start_timeout",
-    "speech_server_low_latency_requires_gpu_irodori",
-    "speech_server_vulkan_missing",
-    "speech_server_device_failed",
+    SpeechCode::SpeechServerModelUnreadable,
+    SpeechCode::SpeechServerStartTimeout,
+    SpeechCode::SpeechServerLowLatencyRequiresGpuIrodori,
+    SpeechCode::SpeechServerVulkanMissing,
+    SpeechCode::SpeechServerDeviceFailed,
 ];
+
+/// The code a failed server start is told by: the server's own when it has its own next step
+/// ([`TTS_START_FAILURES`]), else the generic one.
+fn tts_start_failure(code: Option<SpeechCode>) -> &'static str {
+    code.filter(|code| TTS_START_FAILURES.contains(code)).map_or("speech_server_start_failed", SpeechCode::as_str)
+}
 const ENGINE_URL_FIELDS: [&str; 4] = ["voicevox", "coeiroink", "aivis", "sharevox"];
 const ENGINE_VOICE_LIMIT: usize = 500;
 const ROLES: [&str; 2] = ["japanese", "multilingual"];
@@ -105,8 +112,7 @@ impl AuditionServer {
             let row = hub.profile_state(profile(self.role));
             match row.health.state {
                 astarot_speech_server::State::Failed => {
-                    let code = row.health.error_code.unwrap_or("speech_server_start_failed");
-                    return Err((if TTS_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" }).into());
+                    return Err(tts_start_failure(row.health.error_code).into());
                 }
                 astarot_speech_server::State::Ready => {
                     return hub.binding(profile(self.role)).map_err(|_| "voice_audition_server_not_ready".into());
@@ -840,7 +846,7 @@ impl Voice {
                 astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
                 _ => {}
             }
-            let options = core.speech_servers().start_options(core, profile(role)).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" })?;
+            let options = core.speech_servers().start_options(core, profile(role)).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" })?;
             let mut owner = self.owner.lock().unwrap();
             // OFF takes this lock too: it either cancels first or sees ownership.
             if attempt.load(Ordering::SeqCst) {
@@ -856,7 +862,7 @@ impl Voice {
                 astarot_speech_server::State::Stopping => return Err("speech_server_busy"),
                 _ => {}
             }
-            hub.start(profile(role), options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+            hub.start(profile(role), options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
             // A start succeeds only from this generation and takes the next one.
             started.insert(role, current.generation + 1);
             owner.owned.insert(role, current.generation + 1);
@@ -869,8 +875,7 @@ impl Voice {
                 let rows: Vec<(&str, astarot_speech_server::servers::ProfileState)> = roles.iter().map(|role| (*role, state.iter().find(|(p, _)| *p == profile(role)).map(|(_, s)| s.clone()).expect("every profile"))).collect();
                 // Report a failure before the TTS epoch change that it causes.
                 if let Some((_, failed)) = rows.iter().find(|(_, row)| row.health.state == astarot_speech_server::State::Failed) {
-                    let code = failed.health.error_code.unwrap_or("speech_server_start_failed");
-                    return Err(if TTS_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" });
+                    return Err(tts_start_failure(failed.health.error_code));
                 }
                 if rows.iter().any(|(role, row)| matches!(row.health.state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Stopping) || started.get(role).is_some_and(|run| *run != row.generation)) {
                     // Stopped from Settings meanwhile.
@@ -932,14 +937,14 @@ impl Voice {
             return Ok(None);
         }
         let role = server.name();
-        let options = core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" })?;
+        let options = core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" })?;
         let hub = core.speech_servers().hub();
         let mut owner = self.owner.lock().unwrap();
         let current = hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
         if !matches!(current.health.state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed) {
             return Ok(None);
         }
-        hub.start(server, options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+        hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
         owner.held.insert(role, current.generation + 1);
         Ok(Some(current.generation + 1))
     }
@@ -1382,7 +1387,7 @@ impl Voice {
             return Err("voice_audition_conversion_running".into());
         }
         let (model, index) = core.rvc_model_files(&request.entry).ok_or("voice_audition_model_missing")?;
-        let direct = core.config().read_json(DIRECT_KEY);
+        let direct = core.config().read(DIRECT_KEY);
         let runtime = self.rvc_runtime(&direct)?;
         self.prepare_rvc_worker(core, &audition::rvc_start_options(request, &runtime, &model, &index, &direct))
     }
@@ -1395,9 +1400,9 @@ impl Voice {
     }
 
     /// The runtime the live conversion uses, or else the one the app set up.
-    fn rvc_runtime(&self, direct: &Value) -> Result<String, String> {
+    fn rvc_runtime(&self, direct: &DirectSettings) -> Result<String, String> {
         let installed = self.runtimes.state()["installed"]["rvc"].as_str().unwrap_or_default().to_owned();
-        [direct["rvc_runtime"].as_str().unwrap_or_default().to_owned(), installed]
+        [direct.rvc_runtime.clone(), installed]
             .into_iter()
             .find(|path| !path.trim().is_empty() && astarot_voice_conversion::worker::runtime_complete(Path::new(path)))
             .ok_or_else(|| VcCode::VcRuntimeMissing.as_str().to_owned())
@@ -1420,23 +1425,17 @@ impl Voice {
         if self.converting() {
             return Err("saved_phrase_recording_conversion_running".into());
         }
-        let direct = core.config().read_json(DIRECT_KEY);
-        let model = direct["rvc_model"].as_str().unwrap_or_default();
-        if model.trim().is_empty() {
+        let direct = core.config().read(DIRECT_KEY);
+        if direct.rvc_model.trim().is_empty() {
             return Err("saved_phrase_recording_model_missing".into());
         }
         let runtime = self.rvc_runtime(&direct)?;
-        let index = direct["rvc_index"].as_str().unwrap_or_default();
         // Without an index file the rate has nothing to blend and is 0, as in the RVC audition.
-        let index_rate = if index.is_empty() { json!(0) } else { direct["rvc_index_rate"].clone() };
-        let mut options = json!({
-            "engine": "rvc", "runtime": runtime, "model": model, "index": index, "pitch": direct["rvc_pitch"].clone(), "index_rate": index_rate,
+        let index_rate = if direct.rvc_index.is_empty() { json!(0) } else { Value::Number(direct.rvc_index_rate.clone()) };
+        let options = json!({
+            "engine": "rvc", "runtime": runtime, "model": direct.rvc_model, "index": direct.rvc_index, "pitch": Value::Number(direct.rvc_pitch.clone()),
+            "index_rate": index_rate, "device": direct.rvc_device, "threads": direct.rvc_threads, "highpass": direct.rvc_highpass,
         });
-        for (key, saved) in [("device", "rvc_device"), ("threads", "rvc_threads"), ("highpass", "rvc_highpass")] {
-            if let Some(value) = direct.get(saved).filter(|value| !value.is_null()) {
-                options[key] = value.clone();
-            }
-        }
         self.prepare_rvc_worker(core, &options)
     }
 
@@ -1503,7 +1502,7 @@ impl Voice {
         let hub = core.speech_servers().hub();
         let row = || hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
         let startable = |state: astarot_speech_server::State| matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed);
-        let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == "speech_server_model_invalid" { code } else { "speech_server_start_failed" });
+        let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { "speech_server_start_failed" });
         let mut options = if startable(row().health.state) { Some(start_options()?) } else { None };
         // The switch's ON and the launch start servers under this lock too: read the server again.
         let mut owner = self.owner.lock().unwrap();
@@ -1520,7 +1519,7 @@ impl Voice {
                     Some(options) => options,
                     None => start_options()?,
                 };
-                hub.start(server, options, current.generation).map_err(|code| if code == "speech_server_busy" { code } else { "speech_server_start_failed" })?;
+                hub.start(server, options, current.generation).map_err(|code| if code == SpeechCode::SpeechServerBusy { code.as_str() } else { "speech_server_start_failed" })?;
                 // A start succeeds only from this generation and takes the next one.
                 (current.generation + 1, false, true)
             }
@@ -2032,16 +2031,19 @@ impl Core {
         if !voice.direct_idle() {
             return Err("model_target_busy");
         }
-        let mut settings = self.config().read_json(DIRECT_KEY);
-        if ["model", "index"].iter().any(|k| settings[format!("rvc_{k}")] != expected[*k]) {
+        let mut settings = self.config().read(DIRECT_KEY);
+        if expected["model"] != settings.rvc_model || expected["index"] != settings.rvc_index {
             return Err("settings_changed");
         }
-        settings["rvc_model"] = json!(model);
-        settings["rvc_index"] = json!(index);
-        let Some(settings) = crate::voice_settings::normalize_direct(&settings) else { return Err("download_apply_failed") };
+        settings.rvc_model = model.to_owned();
+        settings.rvc_index = index.to_owned();
+        // Paths the check refuses fail before the queued starts are given up.
+        if crate::voice_settings::normalize_direct(&settings.to_stored()).is_none() {
+            return Err("download_apply_failed");
+        }
         // Invalidate queued starts, as the settings setter does.
         voice.direct.stop();
-        self.config().write_json(DIRECT_KEY, settings).map(|_| ()).map_err(|_| "download_apply_failed")
+        self.config().write(DIRECT_KEY, settings).map(|_| ()).map_err(|_| "download_apply_failed")
     }
 
     /// Whether nothing runs on a model download's target, as far as speech and conversion go:

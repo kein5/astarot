@@ -148,7 +148,8 @@ impl Reporter for LogReporter {
     fn log(&self, message: &str) {
         self.0.step(message, None);
     }
-    /// Why a failure was shown by another code goes to `error.log` (#1350).
+    /// Why a failure the device manager saw happened goes to this core's `error.log` (#1350), not
+    /// to whichever log the process-wide sink points at (#1796).
     fn diagnostic(&self, code: &str, cause: &crate::errors::DiagnosticCause) {
         self.0.diagnostic(code, cause);
     }
@@ -181,8 +182,8 @@ impl AudioDevices {
         // `VoiceRoute` read the saved intent; an unreadable file counts as muted.
         let store = MuteState::new(config.path().with_file_name("voice_mute_state.json"));
         let muted: MutedProbe = Arc::new(move || store.read().unwrap_or(true));
-        // The routes, the voice changer and realtime recognition, which have no reporter of their
-        // own, tell the process-wide one why a failure happened; it writes to this log (#1350).
+        // A part of the routes made without a reporter of its own (the Windows source bridge of the
+        // voice changer) reports its failures through the process-wide one.
         astarot_audio_routing::report::set_reporter(Arc::new(LogReporter(Arc::clone(&log))));
         Arc::new(Self {
             config,

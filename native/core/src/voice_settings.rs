@@ -7,7 +7,8 @@
 //! [`asr_vocabulary.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/asr_vocabulary.py
 //! [`models/voice_conversion/settings.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/settings.py
 
-use serde_json::{Map, Value, json};
+use crate::config::SettingValue;
+use serde_json::{Map, Number, Value, json};
 
 pub const MAX_USER_TERMS: usize = 100;
 pub const MAX_TERMS: usize = 150;
@@ -426,6 +427,104 @@ pub fn normalize_direct(value: &Value) -> Option<Value> {
     let threads_ok = threads.is_u64() && threads.as_u64().is_some_and(|n| n <= u64::from(MAX_THREADS));
     let highpass_ok = result["rvc_highpass"].is_boolean();
     (mode_ok && engine_ok && texts_ok && pitch_ok && rate_ok && device_ok && threads_ok && highpass_ok).then_some(Value::Object(result))
+}
+
+/// How the direct voice goes out: as the microphone hears it, or converted by RVC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DirectMode {
+    #[default]
+    Passthrough,
+    Converted,
+}
+
+impl DirectMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            DirectMode::Passthrough => "passthrough",
+            DirectMode::Converted => "converted",
+        }
+    }
+}
+
+/// `DIRECT_VOICE_SETTINGS` as its check ([`load_direct`]) keeps it (#1477): every field of
+/// [`default_direct`], in its order. The check keeps the rules. This type reads the value the check
+/// left, field by field: a field that is missing or of another type, which no checked value has,
+/// reads as its default. It writes the form the check keeps, so the check passes it as it is.
+///
+/// The check keeps the pitch and the index rate as they were written (`1` stays `1`, and `0.50`
+/// stays `0.50`), and the RVC worker is handed them so. This type keeps them as those numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectSettings {
+    pub mode: DirectMode,
+    /// Seed-VC's runtime and reference voice, as an earlier version saved them: kept for 0.4,
+    /// which reads them.
+    pub runtime: String,
+    pub reference: String,
+    /// `rvc`, the only engine left (#391).
+    pub engine: String,
+    /// The RVC runtime the user chose; empty for the one the app set up.
+    pub rvc_runtime: String,
+    pub rvc_model: String,
+    /// Empty for none.
+    pub rvc_index: String,
+    /// In semitones, from -24 to 24.
+    pub rvc_pitch: Number,
+    /// From 0 to 1.
+    pub rvc_index_rate: Number,
+    /// The RVC worker's `--device`: one of `astarot_voice_conversion::worker::DEVICES`.
+    pub rvc_device: String,
+    /// The RVC worker's `--threads`; 0 lets the worker choose.
+    pub rvc_threads: u32,
+    /// The RVC worker's `--highpass`.
+    pub rvc_highpass: bool,
+}
+
+impl Default for DirectSettings {
+    fn default() -> Self {
+        Self::from_stored(&default_direct())
+    }
+}
+
+impl SettingValue for DirectSettings {
+    fn from_stored(value: &Value) -> Self {
+        let defaults = default_direct();
+        let field = |key: &str, of_type: fn(&Value) -> bool| value.get(key).filter(|item| of_type(item)).unwrap_or(&defaults[key]);
+        let text = |key: &str| field(key, Value::is_string).as_str().unwrap_or_default().to_owned();
+        let number = |key: &str| field(key, Value::is_number).as_number().cloned().unwrap_or_else(|| Number::from(0));
+        Self {
+            mode: if value["mode"] == "converted" { DirectMode::Converted } else { DirectMode::Passthrough },
+            runtime: text("runtime"),
+            reference: text("reference"),
+            engine: text("engine"),
+            rvc_runtime: text("rvc_runtime"),
+            rvc_model: text("rvc_model"),
+            rvc_index: text("rvc_index"),
+            rvc_pitch: number("rvc_pitch"),
+            rvc_index_rate: number("rvc_index_rate"),
+            rvc_device: text("rvc_device"),
+            rvc_threads: field("rvc_threads", Value::is_u64).as_u64().and_then(|threads| u32::try_from(threads).ok()).unwrap_or_default(),
+            rvc_highpass: field("rvc_highpass", Value::is_boolean).as_bool().unwrap_or_default(),
+        }
+    }
+    fn to_stored(&self) -> Value {
+        json!({
+            "mode": self.mode.as_str(),
+            "runtime": self.runtime,
+            "reference": self.reference,
+            "engine": self.engine,
+            "rvc_runtime": self.rvc_runtime,
+            "rvc_model": self.rvc_model,
+            "rvc_index": self.rvc_index,
+            "rvc_pitch": Value::Number(self.rvc_pitch.clone()),
+            "rvc_index_rate": Value::Number(self.rvc_index_rate.clone()),
+            "rvc_device": self.rvc_device,
+            "rvc_threads": self.rvc_threads,
+            "rvc_highpass": self.rvc_highpass,
+        })
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
 }
 
 #[cfg(test)]

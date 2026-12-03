@@ -44,15 +44,16 @@ flowchart LR
 | `endpoint` | String | The endpoint requested |
 | `data` | String (optional) | The value passed through `JSON.stringify`, then encoded as Base64. Omitted in requests that have no value |
 | `origin` | String (optional) | Who the request is for: `vr_panel` for a request the main window relays for the VR panel (the core allows only its list), `settings` for the settings window's (set by the shell). Omitted for the main window's own |
-| `request_id` | String (optional) | A name for this one request, which its answer repeats (#1327). The UI sets it on the requests whose answer the caller reads (`requestCommand` in `src-ui/logics/common/ipcClient.ts`) and on language writes. The core repeats a non-empty string of up to 128 bytes and leaves any other value out of the answer |
+| `request_id` | String (optional) | A name for this one request, which its answer repeats (#1327). The UI sets it on every request something in the UI waits on (see "Requests in flight" below): the requests whose answer the caller reads (`requestCommand` in `src-ui/logics/common/ipcClient.ts`), language writes, and the reads and writes of a control held pending. A command nothing waits on has none. The core repeats a non-empty string of up to 128 bytes and leaves any other value out of the answer |
 
 - Each line holds one JSON object and ends with a newline (`src-ui/logics/common/ipcClient.ts`).
 - The core decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol/wire.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
 - An endpoint then reads the value as the Python handler did: `str(data)`, `int(data)` or `float(data)`, or its own shape. The rules for reading one value are in `native/core/src/protocol/` only (`coerce.rs` and the typed inputs of `input.rs`); a handler receives the value as its type.
 - The typed inputs of `input.rs` also read, field by field, the objects that the overlays' settings and the VR UI's window and layout messages take. A missing or unknown field refuses the object. What a field of the wrong type does is the endpoint's rule: the subtitle logs and the desktop captions keep that field's saved value, a VR UI window closes, and the other objects are refused.
-- The typed inputs also read the settings of the speech servers, the speech and the direct voice. Each of these objects is read by its own normalization, which also reads it from `config.json`. An unknown field, or a field of the wrong type, refuses the object. A missing field takes its default in the speech servers' and the direct voice's settings, and keeps its saved value in the speech settings. The `profile_order` that the Settings page sends back with the speech servers' settings is left out. In the direct voice's settings, the retired engine Seed-VC is refused before any other field is read. The other endpoints that take an object still read its fields in their handlers and in the settings' checks (#1476).
+- The typed inputs also read the settings of the speech servers, the speech, the direct voice and realtime recognition. Each of these objects is read by its own normalization, which also reads it from `config.json`. An unknown field, or a field of the wrong type, refuses the object. A missing field takes its default in the speech servers', the direct voice's and realtime recognition's settings, and keeps its saved value in the speech settings. The `profile_order` that the Settings page sends back with the speech servers' settings is left out. In the direct voice's settings, the retired engine Seed-VC is refused before any other field is read. In realtime recognition's settings, the type of `start_server`, which the versions before #1396 saved, is checked, and the field is left out.
+- The typed inputs also read the fields that realtime recognition's other requests and the main transcription switches use. These requests do not read their other fields. A request that names a source (`/get/data/realtime_asr_endpoints`, `/run/start_realtime_asr`, `/run/stop_realtime_asr`) is refused unless it is an object whose `source` is `mic` or `speaker`. `/get/data/realtime_asr_models` answers with the models of Mic input's server when the request names no source. The generation of `/run/start_realtime_asr` is the `_realtime_generation` that the receiver stamps on it. The main switches read the `reason` that Settings gives (`settings_pause` to turn one off, `settings_resume` to turn it on again) and the stamped generation. Any other request to a main switch is a plain ON or OFF. The other endpoints that take an object still read its fields in their handlers and in the settings' checks (#1476).
 - A request with a `request_id` is matched with the answer that repeats it, and only with that answer: a read of the same setting, a later write or the other window's write does not settle it. The UI waits up to 30 seconds for that answer (`REQUEST_REPLY_WAIT_MS` in `src-ui/logics/common/inFlightRequests.ts`), and a feature's own request up to 10 minutes (`FEATURE_REPLY_WAIT_MS` in `src-ui/logics/errors/featureRefusal.ts`, #1328). The wait also ends when the session stops. A late answer settles nothing; the receive routes handle it as any other line. A write whose transport failed after it started is reported as not confirmed, and a later write to the same setting is sent, because its answer names its own request. Writes are never resent.
-- Commands and reads that carry no `request_id` are matched by `endpoint`, and only the receive routes handle their answers. Language changes are managed through the owner described below.
+- Commands that carry no `request_id`, and answers that settle no request in flight in this window (another window's, or one that came after its wait), are matched by `endpoint`, and only the receive routes handle them. Language changes are managed through the owner described below.
 
 ### Responses and notifications (core → UI, stdout)
 
@@ -110,11 +111,28 @@ A request that sets only the URL for OpenAI-compatible or Custom Whisper (`/set/
 - Ordinary settings and the main features keep the last confirmed value in the atom's `data` while a request is pending. On 404, 423 and 500 they keep that value and set `state` back to `ok`. The success handler is not called, and no save-success notice is shown. When only the VR side is waiting, `main` sends the same value again.
 - On 500 the write may have been partly applied. `/set/data/…`, `/delete/data/…`, `/set/enable/…` and `/set/disable/…` are mapped to an existing `/get/data/…`, which is read again. The connection checks `/run/lmstudio_connection` and `/run/ollama_connection` use `/get/data/connected_lmstudio` and `/get/data/connected_ollama`.
 - The main switches for translation, sending and receiving transcription and OCR, and the volume tests, have no matching read endpoint. On failure they only go back to the last confirmed display and do not guess an unconfirmed result. The core added a read endpoint for `ollama_url` (`/get/data/ollama_url`).
-- A failed re-read is not repeated. If a new write is sent while a re-read is pending, the old read response does not overwrite that write's wait or value. Writes are never resent automatically. Elapsed time alone does not release a wait either.
+- A failed re-read is not repeated. If a new write is sent while a re-read is pending, the old read response does not overwrite that write's wait or value. Writes are never resent automatically. Elapsed time alone does not put a value back either: a write that gets no answer within its wait has its control read again, and the read's answer releases the wait (see "Requests in flight" below).
 - When sending returns `false` or throws an exception, ordinary controls also go back to the last confirmed value. A send-failure notice is shown, but not on top of a notice that the core stopped. A failed re-read alone does not add a send-failure notice on top of the original 500 notice either.
 - Language changes use the dedicated matching described below. The TTS/RVC generation numbers, the model download observation numbers and the separate error handling for 400 and 409 also stay. For TTS/RVC, a refusal of any status releases the wait only when the on/off direction of the response matches the current request: a refused ON releases an ON's wait and a refused OFF an OFF's, and a newer request in the other direction keeps waiting. After a refusal, TTS reads its state again whatever the status, and RVC on 404, 423 and 500. A send failure releases only the waits that this send still holds.
 - In the old CTranslate2 download, different weights can be requested at the same time through the same endpoint. On 404, 423 and 500, `result.data.weight_type` returns only the failed weight, and the wait and progress of that item are released. On 500 the re-read target is `/get/data/selectable_<name>_type_dict`. `is_downloaded` is not rewritten on the guess that the download succeeded. Values from other requests and secrets are not copied into the error.
 - Sends from the input box (`/run/send_message_box`) can also have several requests waiting for the same lock. On 404, 423 and 500, `result` becomes `{"message": original result, "data": {"id": row ID}}`, and only the failed row is shown as failed. The message text is not put in the error. An error without an ID (a request with no string ID) makes every input row in progress an unconfirmed failure.
+
+### Requests in flight
+
+A line that something in the UI waits on is a request in flight (#1327). That is a request whose caller reads its answer (`requestCommand`), a language write, and a read or write of a control held pending (`src-ui/logics/common/pendingRequestRecovery.ts`). Whichever way it is sent, the client names it with a `request_id` (`src-ui/logics/common/ipcClient.ts`), and one tracker keeps it until it ends (`src-ui/logics/common/inFlightRequests.ts`). It ends once, at the first of the ends below, and that end decides what becomes of what the UI holds for it.
+
+| End | What the UI does |
+|---|---|
+| Answer | The receive routes handle the line: a 200 is applied, and a refusal puts the control back as described above |
+| Send failed | The control goes back to the last confirmed value, and the user is told that the request was not sent. A language write that was not sent fails; one whose write started is not confirmed and keeps its ownership |
+| Wait ran out (30 seconds; 10 minutes for a feature's own request) | The caller learns that the request is not confirmed. A language write is shown as not confirmed and keeps its ownership. A write whose control has a read has that control read again, and the read's answer releases it. The core runs a read and a write of a setting under different locks, so while the write still runs, the read can give the value from before it; the write's late answer then applies its own value. A read, and a control without a read (the main switches and the volume tests), stay held until an answer comes or the session stops |
+| Session stopped | Every request ends, and the UI lets go of everything it holds |
+
+The tracker is the only clock of these waits. A late answer settles nothing and goes to the receive routes as any other line. Writes are never resent.
+
+A page that says sooner that an answer is late gives that shorter time with its request (`late` in `RequestOptions`), and the tracker's clock says when it has passed. It says so once, and only while the request still waits: not after its answer, a failed send or the session's stop. The request goes on waiting, and an answer that comes after that time is still taken. These pages say it this way: the audition and a saved phrase's recording (5 seconds), the stop (4 seconds), a model download command (10 seconds from that command's own send) and a form's save (5 seconds). A request that the VR UI hands to the main window is not waited on in the VR UI, so the VR UI never hears it.
+
+Timers that do not wait for the answer of one request stay where they are. The switches of the speech and of direct voice wait 5 seconds for the voice's state to show what was asked, and longer while a bundled speech server starts. Their answer can come before that: the stop of direct voice is answered at once and ends later. The VR UI's language screen waits 30 seconds for the main window it relays to, and Quick Chat waits 5 seconds for a Tauri command, which is not a request to the core.
 
 ### Error body
 
@@ -211,7 +229,7 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 
 ### Matching language changes
 
-Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds, it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the core is started again. The ID goes to the core as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
+Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds (the wait of a request in flight, `inFlightRequests.ts`), it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the core is started again. The ID goes to the core as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
 
 ## Watchdog and shutdown
 
@@ -358,15 +376,16 @@ flowchart LR
 | `endpoint` | 文字列 | 要求するエンドポイント |
 | `data` | 文字列（省略可） | 値を`JSON.stringify`したものをBase64にした文字列。値がない要求では省略する |
 | `origin` | 文字列（省略可） | 要求の出どころ。メインウィンドウがVR UIの代わりに送る要求は`vr_panel`（中核はその一覧のものだけを受け付ける）、設定ウィンドウの要求は`settings`（シェルが付ける）。メインウィンドウ自身の要求では省略する |
-| `request_id` | 文字列（省略可） | この1つの要求の名前。応答がそのまま返す（#1327）。UIは、呼び出し元が応答を読む要求（`src-ui/logics/common/ipcClient.ts`の`requestCommand`）と言語の書き込みに付ける。中核は128バイト以下の空でない文字列だけを返し、それ以外の値は応答に入れない |
+| `request_id` | 文字列（省略可） | この1つの要求の名前。応答がそのまま返す（#1327）。UIは、UIのどこかが応答を待つ要求に付ける（後述の「処理中の要求」）。呼び出し元が応答を読む要求（`src-ui/logics/common/ipcClient.ts`の`requestCommand`）、言語の書き込み、待機中の制御の読み取りと書き込みが当たる。何も待たない命令には付けない。中核は128バイト以下の空でない文字列だけを返し、それ以外の値は応答に入れない |
 
 - 1行に1つのJSONを書き、改行で終える（`src-ui/logics/common/ipcClient.ts`）。
 - 中核は`data`をBase64から戻してJSONとして読む（`native/core/src/protocol/wire.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
 - そのあと、エンドポイントはPythonのハンドラーと同じように値を読む（`str(data)`、`int(data)`、`float(data)`、またはエンドポイント自身の形）。1つの値を読む決まりは`native/core/src/protocol/`の中だけにある（`coerce.rs`と`input.rs`の型付きの入力）。ハンドラーは値をその型で受け取る。
 - オーバーレイの設定と、VR UIのウィンドウとレイアウトの知らせが受け取るオブジェクトも、`input.rs`の型付きの入力が項目ごとに読む。足りない項目か知らない項目があれば、そのオブジェクトを断る。型の違う項目をどう扱うかはエンドポイントの決まりで、字幕のログとデスクトップの字幕はその項目の保存した値を残し、VR UIのウィンドウは閉じ、ほかのオブジェクトは断る。
-- 音声サーバー、読み上げ、直接音声の設定も、型付きの入力が読む。これらのオブジェクトは、それぞれ自身の正規化で読む。`config.json`から読むときも同じ正規化を使う。知らない項目か型の違う項目があれば、そのオブジェクトを断る。足りない項目は、音声サーバーと直接音声の設定では既定の値になり、読み上げの設定では保存した値を残す。音声サーバーの設定と一緒に設定画面が送り返す`profile_order`は除く。直接音声の設定では、ほかの項目を読む前に、廃止したエンジンのSeed-VCを断る。オブジェクトを受け取るほかのエンドポイントは、今もハンドラーと設定の検査の中で項目を読む（#1476）。
+- 音声サーバー、読み上げ、直接音声、リアルタイム認識の設定も、型付きの入力が読む。これらのオブジェクトは、それぞれ自身の正規化で読む。`config.json`から読むときも同じ正規化を使う。知らない項目か型の違う項目があれば、そのオブジェクトを断る。足りない項目は、音声サーバー、直接音声、リアルタイム認識の設定では既定の値になり、読み上げの設定では保存した値を残す。音声サーバーの設定と一緒に設定画面が送り返す`profile_order`は除く。直接音声の設定では、ほかの項目を読む前に、廃止したエンジンのSeed-VCを断る。リアルタイム認識の設定では、#1396より前の版が保存した`start_server`の型を確かめ、その項目は除く。
+- リアルタイム認識のほかの要求と、文字起こしのメインスイッチが使う項目も、型付きの入力が読む。これらの要求は、ほかの項目を読まない。音源を指定する要求（`/get/data/realtime_asr_endpoints`、`/run/start_realtime_asr`、`/run/stop_realtime_asr`）は、`source`が`mic`か`speaker`のオブジェクトでなければ断る。`/get/data/realtime_asr_models`は、音源の指定がない要求には、マイク入力のサーバーのモデルを返す。`/run/start_realtime_asr`の世代は、受信側が付ける`_realtime_generation`である。メインスイッチは、設定画面が渡す`reason`（オフにする`settings_pause`と、オンに戻す`settings_resume`）と、付けられた世代を読む。それ以外のメインスイッチへの要求は、ふつうのオンかオフとして扱う。オブジェクトを受け取るほかのエンドポイントは、今もハンドラーと設定の検査の中で項目を読む（#1476）。
 - `request_id`のある要求は、それを返す応答とだけ対応づける。同じ設定の読み取り、後の書き込み、もう一方のウィンドウの書き込みへの応答では確定しない。UIはその応答を最大30秒待ち（`src-ui/logics/common/inFlightRequests.ts`の`REQUEST_REPLY_WAIT_MS`）、機能自身の要求は最大10分待つ（`src-ui/logics/errors/featureRefusal.ts`の`FEATURE_REPLY_WAIT_MS`、#1328）。セッションが止まったときも待つのをやめる。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みの途中で輸送が失敗した要求は「確定していない」として返し、同じ設定への次の書き込みは送る。次の書き込みの応答は、その要求の名前を返すからである。書き込みは再送しない。
-- `request_id`のない命令と読み取りは`endpoint`で対応づけ、応答は受信の振り分けだけが扱う。言語の変更は後述の所有者で管理する。
+- `request_id`のない命令と、このウィンドウの処理中の要求を確定しない応答（もう一方のウィンドウへの応答と、待ち時間のあとに届いた応答）は`endpoint`で対応づけ、受信の振り分けだけが扱う。言語の変更は後述の所有者で管理する。
 
 ### 応答と通知（中核 → UI、stdout）
 
@@ -424,11 +443,28 @@ OpenAI互換とCustom WhisperのURL単独の設定要求（`/set/data/openai_com
 - 通常の設定とメイン機能は、要求中もatomの`data`に最後に確認した値を保つ。404・423・500ではその値を保ったまま`state`を`ok`へ戻す。成功時のハンドラーは呼ばず、保存成功の通知も出さない。VRだけが待機中の場合も、mainから同じ値を再通知する。
 - 500では書き込みが途中まで適用されている可能性がある。`/set/data/…`、`/delete/data/…`、`/set/enable/…`、`/set/disable/…`には、実在する`/get/data/…`を対応づけて再取得する。接続確認の`/run/lmstudio_connection`と`/run/ollama_connection`には`/get/data/connected_lmstudio`と`/get/data/connected_ollama`を使う。
 - 翻訳・送受信の文字起こし・OCRのメインスイッチと音量テストには、対応する読み取り先がない。失敗時は最後に確認した表示へ戻すだけで、未確認の結果を推測しない。`ollama_url`の読み取り先は中核で足した（`/get/data/ollama_url`）。
-- 再取得の失敗で読み取りを繰り返さない。再取得を待つ間に新しい書き込みを送った場合、古い読み取り応答でその書き込みの待機や値を上書きしない。書き込みを自動で再送することはない。時間の経過だけでも待機を解除しない。
+- 再取得の失敗で読み取りを繰り返さない。再取得を待つ間に新しい書き込みを送った場合、古い読み取り応答でその書き込みの待機や値を上書きしない。書き込みを自動で再送することはない。時間の経過だけで値を戻すこともない。待ち時間のうちに応答のない書き込みは、その制御を読み直し、読み取りの応答で待機を解除する（後述の「処理中の要求」）。
 - 送信が`false`を返す、または例外になった場合も、通常の制御は最後に確認した値へ戻す。送信失敗の通知を出すが、中核停止の通知が出ている場合は重ねない。読み取りだけの再取得失敗でも、元の500通知に送信失敗通知を重ねない。
 - 言語変更は後述の専用の対応づけを使う。TTS/RVCの世代番号、モデル取得の観測番号、400/409の個別エラー処理も維持する。TTS/RVCの断りは、どの状態コードでも、応答のオン・オフ方向が現在の要求と一致するときだけ待機を解除する。断られたONはONの待機を、断られたOFFはOFFの待機を解除し、あとから送った逆向きの要求の待機は残す。断りのあと、TTSはどの状態コードでも状態を再取得し、RVCは404・423・500のときに再取得する。送信失敗はその送信がまだ持っている待機だけを解除する。
 - 旧CTranslate2ダウンロードでは、同じエンドポイントで別の重みを同時に要求できる。404・423・500の`result.data.weight_type`に失敗した重みだけを返し、その項目の待機・進捗を解除する。500の再取得先は`/get/data/selectable_<名前>_type_dict`である。`is_downloaded`を成功と推測して書き換えない。他の要求の値や秘密情報はエラーへ転記しない。
 - 入力欄からの送信（`/run/send_message_box`）も、複数が同じロックを待つことがある。404・423・500では`result`を`{"message": 元の結果, "data": {"id": 行のID}}`にして、失敗した行だけを失敗と表示する。本文はエラーに入れない。IDのないエラー（文字列のIDを持たない要求）は、処理中の入力の行をすべて未確認の失敗として扱う。
+
+### 処理中の要求
+
+UIのどこかが応答を待つ行を、処理中の要求と呼ぶ（#1327）。呼び出し元が応答を読む要求（`requestCommand`）、言語の書き込み、待機中の制御の読み取りと書き込み（`src-ui/logics/common/pendingRequestRecovery.ts`）が当たる。どの形で送っても、送る部品が`request_id`を付け（`src-ui/logics/common/ipcClient.ts`）、1つの追跡が終わるまで覚えておく（`src-ui/logics/common/inFlightRequests.ts`）。要求は下の終わり方のうち最初に起きたもので1回だけ終わり、その終わり方で、UIがその要求のために持っているものの扱いが決まる。
+
+| 終わり方 | UIがすること |
+|---|---|
+| 応答 | 受信の振り分けが行を扱う。200は反映し、断りでは上に書いたとおり制御を戻す |
+| 送信の失敗 | 制御を最後に確認した値へ戻し、送れなかったことを知らせる。送れなかった言語の書き込みは失敗とし、書き込みが始まったものは未確認として持ち主のままにする |
+| 待ち時間の終わり（30秒。機能自身の要求は10分） | 呼び出し元には未確認と伝える。言語の書き込みは未確認と示し、持ち主のままにする。読み取り先のある制御への書き込みは、その制御を読み直し、読み取りの応答で待機を解除する。中核は設定の読み取りと書き込みを別のロックで動かすので、書き込みがまだ動いている間は、読み取りが書き込みの前の値を返すことがある。そのときは、遅れて届いた書き込みの応答がその値を反映する。読み取りと、読み取り先のない制御（メインスイッチと音量テスト）は、応答が届くかセッションが止まるまで待機のままにする |
+| セッションの停止 | すべての要求が終わり、UIは持っているものをすべて手放す |
+
+待ち時間を数えるのはこの追跡だけである。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みは再送しない。
+
+応答が遅れていると早めに伝える画面は、その短い時間を要求と一緒に渡し（`RequestOptions`の`late`）、時間が過ぎたことは追跡の時計が知らせる。知らせは1回だけで、要求がまだ待っている間に限る。応答、送信の失敗、セッションの停止のあとには知らせない。要求はそのあとも待ち、その時間のあとに届いた応答も受け取る。この形で遅れを伝えるのは、試聴と定型文の録音（5秒）、停止（4秒）、モデルの取得の命令（その命令を送ってから10秒）、フォームの保存（5秒）である。VR UIがメインウィンドウへ渡す要求はVR UIでは待たないので、VR UIにこの知らせは来ない。
+
+1つの要求の応答を待つのではない時計は、もとの場所に残す。読み上げとダイレクトボイスのスイッチは、声の状態が求めた向きを示すまで5秒待ち、同梱の音声サーバーが起動している間はさらに待つ。応答はそれより先に来ることがある。ダイレクトボイスの停止はすぐに答え、あとで止まり終わる。VR UIの言語の画面は、中継先のメインウィンドウを30秒待つ。Quick Chatの5秒はTauriのコマンドを待つもので、中核への要求ではない。
 
 ### エラーの本体
 
@@ -525,7 +561,7 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 
 ### 言語の変更の対応づけ
 
-`selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、中核を起動し直すまで言語を変えられない。IDは要求の`request_id`として中核に送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
+`selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内（処理中の要求の待ち時間、`inFlightRequests.ts`）に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、中核を起動し直すまで言語を変えられない。IDは要求の`request_id`として中核に送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
 
 ## 監視と終了
 

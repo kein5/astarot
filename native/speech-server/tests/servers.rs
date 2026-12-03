@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use astarot_speech_server::server::{Hooks, Launch, SpeechServer, Stage, State};
 use astarot_speech_server::settings::{normalize_settings, start_options, Profile, StartOptions};
-use astarot_speech_server::{codes, SpeechServers};
+use astarot_speech_server::{Code, SpeechServers};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech");
 
@@ -182,7 +182,7 @@ fn invalid_settings_are_rejected() {
         json!({"profiles": {"asr_listening": {}}}),
     ];
     for case in cases {
-        assert_eq!(normalize_settings(&case).err(), Some(codes::SETTINGS_INVALID), "{case}");
+        assert_eq!(normalize_settings(&case).err(), Some(Code::SpeechServerSettingsInvalid), "{case}");
     }
 }
 
@@ -205,13 +205,13 @@ fn listenings_server_runs_the_asr_settings_with_its_own_model() {
     assert_eq!(Path::new(&listening.diarization_model), folder.0.join("who.gguf"));
     assert_eq!((listening.vad_model.as_str(), listening.device.as_str(), listening.listening_model.as_str()), (mic.vad_model.as_str(), "Vulkan1", ""));
     for shared in [row(""), row(&folder.gguf("ja"))] {
-        assert_eq!(start_options(&shared, Profile::AsrListening).err(), Some(codes::MODEL_INVALID), "{shared}");
+        assert_eq!(start_options(&shared, Profile::AsrListening).err(), Some(Code::SpeechServerModelInvalid), "{shared}");
         let one = start_options(&shared, Profile::Asr).unwrap();
         assert_eq!(Path::new(&one.diarization_model), folder.0.join("who.gguf"), "one server for both keeps the diarization model");
     }
     // Listening's own file is checked as Mic input's is.
     let absent = row(folder.0.join("absent.gguf").to_str().unwrap());
-    assert_eq!(start_options(&absent, Profile::AsrListening).err(), Some(codes::MODEL_INVALID));
+    assert_eq!(start_options(&absent, Profile::AsrListening).err(), Some(Code::SpeechServerModelInvalid));
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn a_start_requires_local_gguf_files() {
     ];
     for (profile, row) in cases {
         let settings = json!({"profiles": {profile.name(): row}});
-        assert_eq!(start_options(&settings, profile).err(), Some(codes::MODEL_INVALID), "{settings}");
+        assert_eq!(start_options(&settings, profile).err(), Some(Code::SpeechServerModelInvalid), "{settings}");
     }
     assert_eq!(options(&folder, "asr", Profile::Asr, None).diarization_model, "");
     let named = options(&folder, "asr", Profile::Asr, Some("diarization"));
@@ -244,7 +244,7 @@ fn an_asr_server_loads_the_diarization_model_it_is_given() {
     let folder = Folder::new();
     for (profile, name, state, code) in [
         (Profile::Asr, "diarization", State::Ready, None),
-        (Profile::Asr, "another", State::Failed, Some(codes::MODEL_TASKS)),
+        (Profile::Asr, "another", State::Failed, Some(Code::SpeechServerModelTasks)),
         (Profile::AsrListening, "diarization", State::Ready, None),
     ] {
         let server = server(profile, options(&folder, "asr", profile, Some(name)));
@@ -286,7 +286,7 @@ fn a_server_becomes_ready_then_stops_and_reaps_its_child() {
         let port: u16 = url.rsplit(':').next().unwrap().parse().unwrap();
         let expected = if profile.recognizes() { vec![] } else { vec![Some((port, pid)), None] };
         assert_eq!(*listeners.lock().unwrap(), expected);
-        assert_eq!(server.start().err(), Some(codes::SINGLE_USE));
+        assert_eq!(server.start().err(), Some(Code::SpeechServerSingleUse));
     }
 }
 
@@ -324,7 +324,7 @@ fn a_stop_during_load_cannot_later_become_ready() {
     assert!(began.elapsed() < SECOND);
     assert!(gone(pid));
     assert_eq!(server.health().state, State::Stopped);
-    assert_eq!(server.start().err(), Some(codes::SINGLE_USE));
+    assert_eq!(server.start().err(), Some(Code::SpeechServerSingleUse));
 }
 
 #[test]
@@ -405,7 +405,7 @@ fn the_opt_in_standby_rejects_an_unsupported_or_cpu_model() {
         let server = server(Profile::Japanese, opts);
         server.start().unwrap();
         assert_eq!(settled(&server), State::Failed);
-        assert_eq!(server.health().error_code, Some(codes::LOW_LATENCY_REQUIRES_GPU_IRODORI));
+        assert_eq!(server.health().error_code, Some(Code::SpeechServerLowLatencyRequiresGpuIrodori));
         assert_eq!(server.health().low_latency, None);
         assert!(server.close(SECOND));
     }
@@ -415,11 +415,11 @@ fn the_opt_in_standby_rejects_an_unsupported_or_cpu_model() {
 fn a_failed_start_is_bounded_and_does_not_publish_an_endpoint() {
     let folder = Folder::new();
     let cases = [
-        ("wrong", codes::MODEL_TASKS),
-        ("overflow", codes::PROTOCOL),
-        ("crash", codes::EXITED),
-        ("badhealth", codes::READINESS),
-        ("wait", codes::START_TIMEOUT),
+        ("wrong", Code::SpeechServerModelTasks),
+        ("overflow", Code::SpeechServerProtocol),
+        ("crash", Code::SpeechServerExited),
+        ("badhealth", Code::SpeechServerReadiness),
+        ("wait", Code::SpeechServerStartTimeout),
     ];
     for (mode, code) in cases {
         let failures = Arc::new(Mutex::new(Vec::new()));
@@ -451,12 +451,12 @@ fn a_missing_executable_is_a_launch_failure_and_a_missing_bundle_is_named() {
         SpeechServer::new(Profile::Japanese, opts.clone(), Launch::fixed(folder.0.join("absent")), Hooks::default());
     absent.start().unwrap();
     assert_eq!(settled(&absent), State::Failed);
-    assert_eq!(absent.health().error_code, Some(codes::LAUNCH_FAILED));
+    assert_eq!(absent.health().error_code, Some(Code::SpeechServerLaunchFailed));
     let unbundled =
         SpeechServer::new(Profile::Japanese, opts, Launch::bundled(folder.0.join("speechcpp")), Hooks::default());
     unbundled.start().unwrap();
     assert_eq!(settled(&unbundled), State::Failed);
-    assert_eq!(unbundled.health().error_code, Some(codes::BUNDLE));
+    assert_eq!(unbundled.health().error_code, Some(Code::SpeechBundleMissingOrInvalid));
 }
 
 #[cfg(unix)]
@@ -473,7 +473,7 @@ fn the_death_of_a_ready_server_invalidates_its_endpoint() {
     let killed = std::process::Command::new("kill").args(["-9", &server.pid().unwrap().to_string()]).status().unwrap();
     assert!(killed.success());
     wait_for(|| server.health().state == State::Failed);
-    assert_eq!(server.health().error_code, Some(codes::EXITED));
+    assert_eq!(server.health().error_code, Some(Code::SpeechServerExited));
     assert_eq!(server.health().base_url, None);
     wait_for(|| *ended.lock().unwrap() == [Profile::Japanese]);
     assert!(server.close(SECOND));
@@ -483,11 +483,11 @@ fn the_death_of_a_ready_server_invalidates_its_endpoint() {
 fn an_engine_failure_is_named_without_what_the_engine_printed() {
     let folder = Folder::new();
     let cases = [
-        ("device", codes::DEVICE_FAILED),
-        ("device_option", codes::DEVICE_FAILED),
-        ("oom", codes::OUT_OF_MEMORY),
-        ("oom_ansi", codes::OUT_OF_MEMORY),
-        ("oom_unterminated", codes::OUT_OF_MEMORY),
+        ("device", Code::SpeechServerDeviceFailed),
+        ("device_option", Code::SpeechServerDeviceFailed),
+        ("oom", Code::SpeechServerOutOfMemory),
+        ("oom_ansi", Code::SpeechServerOutOfMemory),
+        ("oom_unterminated", Code::SpeechServerOutOfMemory),
     ];
     for (mode, code) in cases {
         let server = server(Profile::Asr, options(&folder, mode, Profile::Asr, None));
@@ -516,15 +516,15 @@ fn a_model_file_the_engine_cannot_read_is_named_by_its_field() {
         assert!(server.close(SECOND));
         (health.error_code, health.unreadable)
     };
-    assert_eq!(failed(Profile::Asr, options(&folder, "unreadable", Profile::Asr, None)), (Some(codes::MODEL_UNREADABLE), Some("model")));
+    assert_eq!(failed(Profile::Asr, options(&folder, "unreadable", Profile::Asr, None)), (Some(Code::SpeechServerModelUnreadable), Some("model")));
     let mut cut = options(&folder, "asr", Profile::Asr, None);
     cut.vad_model = folder.gguf("vad_cut");
-    assert_eq!(failed(Profile::Asr, cut), (Some(codes::MODEL_UNREADABLE), Some("vad_model")));
+    assert_eq!(failed(Profile::Asr, cut), (Some(Code::SpeechServerModelUnreadable), Some("vad_model")));
     // Listening's own model is the `model` of its server's options.
     let listening = options(&folder, "unreadable", Profile::AsrListening, None);
-    assert_eq!(failed(Profile::AsrListening, listening), (Some(codes::MODEL_UNREADABLE), Some("model")));
+    assert_eq!(failed(Profile::AsrListening, listening), (Some(Code::SpeechServerModelUnreadable), Some("model")));
     // Another exit names no file.
-    assert_eq!(failed(Profile::Asr, options(&folder, "crash", Profile::Asr, None)), (Some(codes::EXITED), None));
+    assert_eq!(failed(Profile::Asr, options(&folder, "crash", Profile::Asr, None)), (Some(Code::SpeechServerExited), None));
 }
 
 // #517: the hub hands the owner the file of the failed run's own options, and of that run only.
@@ -565,13 +565,13 @@ fn the_hub_rejects_a_stale_start_and_never_reuses_a_stopped_endpoint() {
 
     let before = generation(&hub);
     assert!(hub.stop(Profile::Japanese, None, None));
-    assert_eq!(hub.start(Profile::Japanese, opts.clone(), before).err(), Some(codes::STALE_START));
-    assert_eq!(hub.binding(Profile::Japanese).err(), Some(codes::NOT_READY));
+    assert_eq!(hub.start(Profile::Japanese, opts.clone(), before).err(), Some(Code::SpeechServerStaleStart));
+    assert_eq!(hub.binding(Profile::Japanese).err(), Some(Code::SpeechServerNotReady));
     hub.start(Profile::Japanese, opts.clone(), generation(&hub)).unwrap();
     wait_for(|| state(&hub) == State::Ready);
     let first = hub.binding(Profile::Japanese).unwrap();
     assert!(first.starts_with("http://127.0.0.1:"));
-    assert_eq!(hub.start(Profile::Japanese, opts.clone(), generation(&hub)).err(), Some(codes::BUSY));
+    assert_eq!(hub.start(Profile::Japanese, opts.clone(), generation(&hub)).err(), Some(Code::SpeechServerBusy));
 
     // A Stop that names an older generation is refused; the current one stops the run it names.
     let running = generation(&hub);
@@ -584,7 +584,7 @@ fn the_hub_rejects_a_stale_start_and_never_reuses_a_stopped_endpoint() {
         Some(&|profile, run| *stopped.lock().unwrap() = Some((profile, run)))
     ));
     assert_eq!(*stopped.lock().unwrap(), Some((Profile::Japanese, run)));
-    assert_eq!(hub.binding(Profile::Japanese).err(), Some(codes::NOT_READY));
+    assert_eq!(hub.binding(Profile::Japanese).err(), Some(Code::SpeechServerNotReady));
     wait_for(|| state(&hub) == State::Stopped);
 
     // A restart is a new server on a new run.
@@ -592,8 +592,8 @@ fn the_hub_rejects_a_stale_start_and_never_reuses_a_stopped_endpoint() {
     wait_for(|| state(&hub) == State::Ready);
     assert_ne!(hub.current_run(Profile::Japanese), run);
     assert!(hub.close(SECOND));
-    assert_eq!(hub.start(Profile::Japanese, opts, generation(&hub)).err(), Some(codes::CLOSED));
-    assert_eq!(hub.binding(Profile::Japanese).err(), Some(codes::NOT_READY));
+    assert_eq!(hub.start(Profile::Japanese, opts, generation(&hub)).err(), Some(Code::SpeechServerClosed));
+    assert_eq!(hub.binding(Profile::Japanese).err(), Some(Code::SpeechServerNotReady));
     // A server the user stopped tells its end once; a closed hub's server ends without a second notice.
     assert_eq!(ends.lock().unwrap().iter().filter(|(_, ended)| Some(*ended) == run).count(), 1);
 }

@@ -20,7 +20,7 @@ use crate::devices::{device_rows, Environment};
 use crate::settings::{Profile, StartOptions};
 use crate::standby::{self, LowLatencyStandby};
 use crate::warmup::warm_up;
-use crate::{codes, Code};
+use crate::Code;
 
 /// How long a server may take from its start to its first answer.
 pub const START_TIMEOUT: Duration = Duration::from_secs(120);
@@ -68,11 +68,11 @@ pub struct Health {
     pub base_url: Option<String>,
     pub error_code: Option<Code>,
     pub low_latency: Option<standby::Health>,
-    /// Why this start runs other than asked, for the user ([`codes::CPU_FALLBACK`]).
+    /// Why this start runs other than asked, for the user ([`Code::SpeechServerCpuFallback`]).
     pub notice: Option<Code>,
-    /// With [`codes::MODEL_UNREADABLE`], the file speech.cpp could not read, as the name of its
-    /// field in the start options ([`UNREADABLE_FIELDS`]), never its path. None when the failure
-    /// named none of them.
+    /// With [`Code::SpeechServerModelUnreadable`], the file speech.cpp could not read, as the name
+    /// of its field in the start options ([`UNREADABLE_FIELDS`]), never its path. None when the
+    /// failure named none of them.
     pub unreadable: Option<&'static str>,
 }
 
@@ -227,10 +227,10 @@ impl SpeechServer {
 
     /// The path of the file [`Health::unreadable`] names, from this server's own start options:
     /// the file its owner gave it, never what the server printed. None unless it failed with
-    /// [`codes::MODEL_UNREADABLE`] and named one of its fields.
+    /// [`Code::SpeechServerModelUnreadable`] and named one of its fields.
     pub(crate) fn unreadable_file(&self) -> Option<String> {
         let shared = self.inner.shared.lock().unwrap();
-        if shared.health.error_code != Some(codes::MODEL_UNREADABLE) {
+        if shared.health.error_code != Some(Code::SpeechServerModelUnreadable) {
             return None;
         }
         let options = &shared.options;
@@ -266,7 +266,7 @@ impl SpeechServer {
     pub fn start(&self) -> Result<(), Code> {
         let mut shared = self.inner.shared.lock().unwrap();
         if shared.started || self.inner.stop.load(Ordering::SeqCst) {
-            return Err(codes::SINGLE_USE);
+            return Err(Code::SpeechServerSingleUse);
         }
         shared.started = true;
         shared.health.state = State::Preparing;
@@ -276,7 +276,7 @@ impl SpeechServer {
             Ok(thread) => shared.thread = Some((thread.thread().id(), thread)),
             Err(_) => {
                 shared.health.state = State::Failed;
-                shared.health.error_code = Some(codes::LAUNCH_FAILED);
+                shared.health.error_code = Some(Code::SpeechServerLaunchFailed);
                 self.inner.done.finish();
             }
         }
@@ -345,9 +345,9 @@ fn strip_ansi(line: &[u8]) -> Vec<u8> {
 /// the file is shorter than its header says"), which a download again fixes (#517).
 fn engine_failure(line: &[u8]) -> Option<Code> {
     [
-        (&b"speech: out_of_memory"[..], codes::OUT_OF_MEMORY),
-        (&b"speech: device"[..], codes::DEVICE_FAILED),
-        (&b"speech: model_file"[..], codes::MODEL_UNREADABLE),
+        (&b"speech: out_of_memory"[..], Code::SpeechServerOutOfMemory),
+        (&b"speech: device"[..], Code::SpeechServerDeviceFailed),
+        (&b"speech: model_file"[..], Code::SpeechServerModelUnreadable),
     ]
         .into_iter()
         .find_map(|(prefix, code)| {
@@ -374,7 +374,7 @@ fn unreadable_field(line: &[u8], options: &StartOptions) -> Option<&'static str>
 /// file: ...". The same next step as a missing vulkan-1.dll on Windows.
 fn vulkan_loader_missing(line: &[u8]) -> Option<Code> {
     const MARK: &[u8] = b"error while loading shared libraries: libvulkan.so";
-    line.windows(MARK.len()).any(|window| window == MARK).then_some(codes::VULKAN_MISSING)
+    line.windows(MARK.len()).any(|window| window == MARK).then_some(Code::SpeechServerVulkanMissing)
 }
 
 /// The port in "API at http://127.0.0.1:<port>/v1", which ends the line or precedes a ";".
@@ -388,7 +388,7 @@ fn ready_port(line: &[u8]) -> Option<Result<u16, Code>> {
             return None;
         }
         let port: u32 = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
-        Some(u16::try_from(port).ok().filter(|port| *port != 0).ok_or(codes::PROTOCOL))
+        Some(u16::try_from(port).ok().filter(|port| *port != 0).ok_or(Code::SpeechServerProtocol))
     })
 }
 
@@ -397,14 +397,14 @@ fn get_json(port: u16, path: &str, deadline: Instant) -> Result<Value, Code> {
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .filter(|left| !left.is_zero())
-        .ok_or(codes::START_TIMEOUT)?
+        .ok_or(Code::SpeechServerStartTimeout)?
         .min(Duration::from_millis(500));
     let response = request(port, "GET", path, None, Body::Keep(65536), Instant::now() + remaining, None)
-        .map_err(|_| codes::READINESS)?;
+        .map_err(|_| Code::SpeechServerReadiness)?;
     if response.status != 200 {
-        return Err(codes::READINESS);
+        return Err(Code::SpeechServerReadiness);
     }
-    serde_json::from_slice(&response.body).map_err(|_| codes::READINESS)
+    serde_json::from_slice(&response.body).map_err(|_| Code::SpeechServerReadiness)
 }
 
 impl Inner {
@@ -433,18 +433,18 @@ impl Inner {
         warm: &mut Option<(JoinHandle<()>, Arc<Done>)>,
     ) -> Result<(), Code> {
         if get_json(port, "/health", deadline)? != serde_json::json!({"status": "ok"}) {
-            return Err(codes::READINESS);
+            return Err(Code::SpeechServerReadiness);
         }
         if self.stopping() {
             return Ok(());
         }
         let models = get_json(port, "/v1/models", deadline)?;
-        let rows = models.get("data").and_then(Value::as_array).ok_or(codes::MODEL_TASKS)?;
+        let rows = models.get("data").and_then(Value::as_array).ok_or(Code::SpeechServerModelTasks)?;
         let mut tasks = rows
             .iter()
             .map(|row| row.get("speech")?.get("task")?.as_str())
             .collect::<Option<Vec<_>>>()
-            .ok_or(codes::MODEL_TASKS)?;
+            .ok_or(Code::SpeechServerModelTasks)?;
         let (low_latency, diarization) = {
             let shared = self.shared.lock().unwrap();
             (shared.options.low_latency, !shared.options.diarization_model.is_empty())
@@ -457,7 +457,7 @@ impl Inner {
         tasks.sort_unstable();
         expected.sort_unstable();
         if tasks != expected {
-            return Err(codes::MODEL_TASKS);
+            return Err(Code::SpeechServerModelTasks);
         }
         if !self.profile.recognizes() {
             if let (Some(hook), Some(pid)) = (&self.hooks.on_listener, self.shared.lock().unwrap().pid) {
@@ -470,7 +470,7 @@ impl Inner {
             // Only a profile that may have a standby, with the model it was made for, on a GPU.
             let architecture = speech.get("architecture").and_then(Value::as_str);
             if self.profile.spec().low_latency.is_none_or(|needed| architecture != Some(needed)) || device.eq_ignore_ascii_case("cpu") {
-                return Err(codes::LOW_LATENCY_REQUIRES_GPU_IRODORI);
+                return Err(Code::SpeechServerLowLatencyRequiresGpuIrodori);
             }
             self.shared.lock().unwrap().standby = Some(Arc::new(LowLatencyStandby::new(port)));
         }
@@ -483,7 +483,7 @@ impl Inner {
             inner.finish_start(port, &rows, deadline);
             finished.finish();
         });
-        *warm = Some((thread.map_err(|_| codes::LAUNCH_FAILED)?, done));
+        *warm = Some((thread.map_err(|_| Code::SpeechServerLaunchFailed)?, done));
         Ok(())
     }
 
@@ -523,7 +523,7 @@ impl Inner {
             Binary::Bundled(_) => {
                 let builds = self.launch.builds();
                 if builds.is_empty() {
-                    return Err(codes::BUNDLE);
+                    return Err(Code::SpeechBundleMissingOrInvalid);
                 }
                 if self.stopping() {
                     return Ok(());
@@ -553,7 +553,7 @@ impl Inner {
         let mut launch = command(&binary, &self.launch.environment);
         launch.args(self.arguments(&options)).stdout(Stdio::null()).stderr(Stdio::piped());
         // Owned by this thread, which watches it until it ends (`run` ends it).
-        let child = Arc::new(OwnedChild::spawn(launch).map_err(|_| codes::LAUNCH_FAILED)?);
+        let child = Arc::new(OwnedChild::spawn(launch).map_err(|_| Code::SpeechServerLaunchFailed)?);
         let stderr = child.take_stderr();
         {
             let mut shared = self.shared.lock().unwrap();
@@ -573,23 +573,23 @@ impl Inner {
             }
         });
         if reader.is_err() {
-            return Err(codes::LAUNCH_FAILED);
+            return Err(Code::SpeechServerLaunchFailed);
         }
         let receiver = lines.insert(receiver);
 
-        let mut exit_error = codes::EXITED;
+        let mut exit_error = Code::SpeechServerExited;
         let mut pending: Vec<u8> = Vec::new();
         let mut open = true;
         while !self.stopping() {
-            let status = child.try_wait().map_err(|_| codes::LAUNCH_FAILED)?;
+            let status = child.try_wait().map_err(|_| Code::SpeechServerLaunchFailed)?;
             let exited = status.is_some();
             let is_ready = self.shared.lock().unwrap().health.state == State::Ready;
             if !exited && !is_ready && Instant::now() >= deadline {
-                return Err(codes::START_TIMEOUT);
+                return Err(Code::SpeechServerStartTimeout);
             }
             #[cfg(windows)]
             if status.is_some_and(|status| status.code() == Some(DLL_NOT_FOUND as i32)) {
-                exit_error = codes::VULKAN_MISSING;
+                exit_error = Code::SpeechServerVulkanMissing;
             }
             if exited {
                 // A fast failure can exit before the first read. Take a bounded amount
@@ -619,7 +619,7 @@ impl Inner {
                 let mut line: Vec<u8> = pending.drain(..=end).collect();
                 line.pop();
                 if line.len() > LINE_LIMIT {
-                    return Err(codes::PROTOCOL);
+                    return Err(Code::SpeechServerProtocol);
                 }
                 let mut line = strip_ansi(&line);
                 while line.last() == Some(&b'\r') {
@@ -628,10 +628,10 @@ impl Inner {
                 // Only the fixed engine's error category is mapped. The line itself, which
                 // can contain local model paths or input, goes nowhere.
                 if let Some(code) = engine_failure(&line).or_else(|| vulkan_loader_missing(&line)) {
-                    if exit_error != codes::OUT_OF_MEMORY {
+                    if exit_error != Code::SpeechServerOutOfMemory {
                         exit_error = code;
                     }
-                    if code == codes::MODEL_UNREADABLE {
+                    if code == Code::SpeechServerModelUnreadable {
                         let mut shared = self.shared.lock().unwrap();
                         let field = unreadable_field(&line, &shared.options);
                         shared.health.unreadable = shared.health.unreadable.or(field);
@@ -645,7 +645,7 @@ impl Inner {
                 }
             }
             if pending.len() > LINE_LIMIT {
-                return Err(codes::PROTOCOL);
+                return Err(Code::SpeechServerProtocol);
             }
             if exited {
                 return Err(exit_error);
@@ -660,7 +660,7 @@ impl Inner {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.watch(&mut warm, &mut lines)));
         let mut failure = match outcome {
             Ok(result) => result.err(),
-            Err(_) => Some(codes::LAUNCH_FAILED),
+            Err(_) => Some(Code::SpeechServerLaunchFailed),
         };
 
         // End the warm-up first: it holds a request to the child that is about to go.
@@ -691,7 +691,7 @@ impl Inner {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = cleanup_ok;
             if !cleanup_ok {
-                failure = Some(codes::CLEANUP_UNCONFIRMED);
+                failure = Some(Code::SpeechServerCleanupUnconfirmed);
             } else if self.stopping() {
                 failure = None;
             }
@@ -706,7 +706,7 @@ impl Inner {
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(self.profile))).is_err() {
                 let mut shared = self.shared.lock().unwrap();
                 shared.health.state = State::Failed;
-                shared.health.error_code = Some(codes::NOTIFICATION_FAILED);
+                shared.health.error_code = Some(Code::SpeechServerNotificationFailed);
             }
         }
         self.done.finish();
@@ -768,8 +768,8 @@ mod tests {
     fn the_ready_line_gives_its_port_and_nothing_else_does() {
         assert_eq!(ready_port(b"    API at http://127.0.0.1:8080/v1; Ctrl-C stops the server"), Some(Ok(8080)));
         assert_eq!(ready_port(b"API at http://127.0.0.1:65535/v1"), Some(Ok(65535)));
-        assert_eq!(ready_port(b"API at http://127.0.0.1:0/v1"), Some(Err(codes::PROTOCOL)));
-        assert_eq!(ready_port(b"API at http://127.0.0.1:70000/v1"), Some(Err(codes::PROTOCOL)));
+        assert_eq!(ready_port(b"API at http://127.0.0.1:0/v1"), Some(Err(Code::SpeechServerProtocol)));
+        assert_eq!(ready_port(b"API at http://127.0.0.1:70000/v1"), Some(Err(Code::SpeechServerProtocol)));
         assert_eq!(ready_port(b"API at http://127.0.0.1:8080/v1/models"), None);
         assert_eq!(ready_port(b"API at http://127.0.0.1:808080/v1"), None);
         assert_eq!(ready_port(b"API at http://192.168.0.2:8080/v1"), None);
@@ -778,20 +778,20 @@ mod tests {
 
     #[test]
     fn only_the_three_engine_categories_are_mapped() {
-        assert_eq!(engine_failure(b"speech: out_of_memory: cannot allocate"), Some(codes::OUT_OF_MEMORY));
-        assert_eq!(engine_failure(b"speech: device (--device): no device"), Some(codes::DEVICE_FAILED));
-        assert_eq!(engine_failure(b"speech: device: failed"), Some(codes::DEVICE_FAILED));
+        assert_eq!(engine_failure(b"speech: out_of_memory: cannot allocate"), Some(Code::SpeechServerOutOfMemory));
+        assert_eq!(engine_failure(b"speech: device (--device): no device"), Some(Code::SpeechServerDeviceFailed));
+        assert_eq!(engine_failure(b"speech: device: failed"), Some(Code::SpeechServerDeviceFailed));
         assert_eq!(engine_failure(b"speech: devices: x"), None);
         assert_eq!(engine_failure(b"note speech: device: x"), None);
         assert_eq!(engine_failure(b"speech: model: x"), None);
         // The lines speech.cpp 0.11.2 and 0.11.4 print for a file that is not GGUF and for one cut short.
         assert_eq!(
             engine_failure(b"speech: model_file: cannot read /m/asr.gguf as a GGUF file; check that it is a model file and that the download is complete"),
-            Some(codes::MODEL_UNREADABLE)
+            Some(Code::SpeechServerModelUnreadable)
         );
         assert_eq!(
             engine_failure(b"speech: model_file: cannot read the tensor encoder.2.weight of /m/vad.gguf; the file is shorter than its header says"),
-            Some(codes::MODEL_UNREADABLE)
+            Some(Code::SpeechServerModelUnreadable)
         );
         assert_eq!(engine_failure(b"speech: model_files: x"), None);
         // A file that cannot be opened at all is another category, which the settings' check finds first.
@@ -822,7 +822,7 @@ mod tests {
     fn a_missing_vulkan_loader_on_linux_is_named() {
         let line = b"/opt/vrct-vox/_internal/build/speechcpp/speech: error while loading shared libraries: \
                      libvulkan.so.1: cannot open shared object file: No such file or directory";
-        assert_eq!(vulkan_loader_missing(line), Some(codes::VULKAN_MISSING));
+        assert_eq!(vulkan_loader_missing(line), Some(Code::SpeechServerVulkanMissing));
         assert_eq!(vulkan_loader_missing(b"speech: error while loading shared libraries: libstdc++.so.6"), None);
         assert_eq!(vulkan_loader_missing(b""), None);
     }

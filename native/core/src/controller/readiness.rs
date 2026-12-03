@@ -14,6 +14,7 @@
 
 use super::Core;
 use crate::config::keys;
+use crate::voice_settings::{DirectMode, DirectSettings};
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::{ProfileSettings, Settings as SpeechServerSettings};
 use astarot_tts::settings::VoiceSettings;
@@ -294,11 +295,6 @@ pub(crate) fn translation_catalog_ids(weight: &str) -> Vec<String> {
     TRANSLATION_VARIANTS.iter().map(|variant| format!("{model}-onnx-{variant}")).collect()
 }
 
-/// A text of a settings object that is set: a string with more than white space.
-fn set(value: &Value) -> bool {
-    value.as_str().is_some_and(filled)
-}
-
 /// A text with more than white space.
 fn filled(text: &str) -> bool {
     !text.trim().is_empty()
@@ -321,7 +317,7 @@ impl Core {
             chat_reading: Some(self.chat_reading_readiness()),
             speech: Some(speech_readiness(&voice, Some(&speech_servers))),
             voice_changer: Some(voice_changer_readiness(
-                &config.read_json(keys::DIRECT_VOICE_SETTINGS),
+                &config.read(keys::DIRECT_VOICE_SETTINGS),
                 Some(&voice),
                 self.voice().is_some_and(|voice| voice.output_route_is_device()),
             )),
@@ -388,9 +384,8 @@ fn speech_readiness(voice: &VoiceSettings, servers: Option<&SpeechServerSettings
 }
 
 /// What the voice changer misses, from its saved settings and the speech settings' route.
-fn voice_changer_readiness(direct: &Value, voice: Option<&VoiceSettings>, uses_output_device: bool) -> VoiceChanger {
-    let text = |key: &str| direct.get(key).and_then(Value::as_str);
-    let model_set = text("mode") == Some("converted") && text("engine") == Some("rvc") && set(&direct["rvc_runtime"]) && set(&direct["rvc_model"]);
+fn voice_changer_readiness(direct: &DirectSettings, voice: Option<&VoiceSettings>, uses_output_device: bool) -> VoiceChanger {
+    let model_set = direct.mode == DirectMode::Converted && direct.engine == "rvc" && filled(&direct.rvc_runtime) && filled(&direct.rvc_model);
     let route_ready = voice.map(|voice| {
         if uses_output_device {
             // Windows has no managed virtual microphone: the voice goes to the chosen device.
@@ -639,16 +634,18 @@ mod tests {
 
     #[test]
     fn the_voice_changer_reads_its_saved_settings_and_the_route() {
-        let direct = json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "/r/python", "rvc_model": "/m/voice.pth" });
+        use crate::config::SettingValue;
+        let saved = json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "/r/python", "rvc_model": "/m/voice.pth" });
+        let direct = DirectSettings::from_stored(&saved);
         let speech = |values: Value| VoiceSettings::read_fields(&values).unwrap();
         let managed = speech(json!({ "routing": "managed", "output_device": "" }));
         assert_eq!(voice_changer_readiness(&direct, Some(&managed), false), VoiceChanger { model_set: true, route_ready: Some(true), uses_output_device: false });
-        for (key, value) in [("mode", "original"), ("engine", "seed_vc"), ("rvc_runtime", ""), ("rvc_model", "")] {
-            let mut changed = direct.clone();
+        for (key, value) in [("mode", "original"), ("engine", "seed_vc"), ("rvc_runtime", ""), ("rvc_runtime", "  "), ("rvc_model", "")] {
+            let mut changed = saved.clone();
             changed[key] = json!(value);
-            assert!(!voice_changer_readiness(&changed, Some(&managed), false).model_set, "{key}");
+            assert!(!voice_changer_readiness(&DirectSettings::from_stored(&changed), Some(&managed), false).model_set, "{key}: {value:?}");
         }
-        assert!(!voice_changer_readiness(&json!(null), None, false).model_set);
+        assert!(!voice_changer_readiness(&DirectSettings::from_stored(&json!(null)), None, false).model_set);
         let device = speech(json!({ "routing": "external", "output_device": "Cable" }));
         assert_eq!(voice_changer_readiness(&direct, Some(&device), false).route_ready, Some(false));
         assert_eq!(voice_changer_readiness(&direct, Some(&device), true).route_ready, Some(true));

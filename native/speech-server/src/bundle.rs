@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::{codes, Code};
+use crate::Code;
 
 /// The release the bundle has to be.
 pub const VERSION: &str = "0.11.4";
@@ -122,5 +122,5 @@ pub fn checked_bundle(bundle: &Path, pins: &[(String, String)]) -> Result<(PathB
         }
         Some((std::fs::canonicalize(&binary).ok()?, build))
     };
-    checked().ok_or(codes::BUNDLE)
+    checked().ok_or(Code::SpeechBundleMissingOrInvalid)
 }
