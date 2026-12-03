@@ -9,6 +9,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_ops::process::OwnedChild;
 use astarot_server_runner::command;
 use astarot_server_runner::http::{request, Body, Cancel};
@@ -16,6 +17,7 @@ use serde_json::Value;
 
 use crate::builds::{choose, Builds};
 use crate::bundle::{pinned, Build, Pins};
+use crate::cause::{EngineCode, Failure, BUNDLE, CLEANUP, HOOKS, LAUNCH, OUTPUT, READY};
 use crate::devices::{device_rows, Environment};
 use crate::settings::{Profile, StartOptions};
 use crate::standby::{self, LowLatencyStandby};
@@ -215,7 +217,10 @@ struct Inner {
     hooks: Hooks,
     stop: AtomicBool,
     shared: Mutex<Shared>,
+    /// The run has ended and told it: its state, its child, its hooks.
     done: Arc<Done>,
+    /// After `done`: the run has also written its causes, and its thread is about to return.
+    written: Arc<Done>,
 }
 
 /// A server that is started at most once. A restart is a new `SpeechServer`.
@@ -245,6 +250,7 @@ impl SpeechServer {
                 stop: AtomicBool::new(false),
                 shared: Mutex::new(shared),
                 done: Done::new(),
+                written: Done::new(),
             }),
         }
     }
@@ -302,10 +308,13 @@ impl SpeechServer {
         let name = format!("astarot-speech-{}", self.inner.profile.name());
         match std::thread::Builder::new().name(name).spawn(move || inner.run()) {
             Ok(thread) => shared.thread = Some((thread.thread().id(), thread)),
-            Err(_) => {
+            Err(error) => {
                 shared.health.state = State::Failed;
                 shared.health.error_code = Some(Code::SpeechServerLaunchFailed);
                 self.inner.done.finish();
+                drop(shared);
+                Failure::io(Code::SpeechServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error).report();
+                self.inner.written.finish();
             }
         }
         Ok(())
@@ -327,11 +336,14 @@ impl SpeechServer {
         }
     }
 
-    /// Stop and wait. True when the server's child is known to be gone. It waits for the stop's
-    /// waits, not for a child they leave to be looked for later (#1786): that one is false until
-    /// the child is found gone.
+    /// Stop and wait. True when the run ended within `timeout`, its hooks included, and the
+    /// server's child is known to be gone. It waits for the stop's waits, not for a child they
+    /// leave to be looked for later (#1786): that one is false until the child is found gone. The
+    /// causes the run writes after its end do not change the answer either: its thread is joined
+    /// once they are written within the time left, and is left to end by itself otherwise.
     pub fn close(&self, timeout: Duration) -> bool {
         self.stop();
+        let deadline = Instant::now() + timeout;
         let (started, own_thread) = {
             let shared = self.inner.shared.lock().unwrap();
             let own = shared.thread.as_ref().is_some_and(|(id, _)| *id == std::thread::current().id());
@@ -340,7 +352,8 @@ impl SpeechServer {
         let finished = !started || (!own_thread && self.inner.done.wait(timeout));
         if finished {
             let thread = self.inner.shared.lock().unwrap().thread.take();
-            if let Some((_, thread)) = thread {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let Some((_, thread)) = thread.filter(|_| self.inner.written.wait(left)) {
                 let _ = thread.join();
             }
         }
@@ -370,21 +383,16 @@ fn strip_ansi(line: &[u8]) -> Vec<u8> {
 }
 
 /// speech.cpp prints a failure as "speech: <category>: ..." or "speech: <category> (<option>): ...".
-/// These three categories have a next step of their own for the user: `model_file` is a model file
-/// it cannot read ("cannot read <path> as a GGUF file", "cannot read the tensor <name> of <path>;
-/// the file is shorter than its header says"), which a download again fixes (#517).
+/// Three categories have a next step of their own for the user ([`EngineCode::code`]): `model_file`
+/// is a model file it cannot read ("cannot read <path> as a GGUF file", "cannot read the tensor
+/// <name> of <path>; the file is shorter than its header says"), which a download again fixes
+/// (#517).
 fn engine_failure(line: &[u8]) -> Option<Code> {
-    [
-        (&b"speech: out_of_memory"[..], Code::SpeechServerOutOfMemory),
-        (&b"speech: device"[..], Code::SpeechServerDeviceFailed),
-        (&b"speech: model_file"[..], Code::SpeechServerModelUnreadable),
-    ]
-        .into_iter()
-        .find_map(|(prefix, code)| {
-            let rest = line.strip_prefix(prefix)?;
-            (rest.starts_with(b":") || rest.starts_with(b" (")).then_some(code)
-        })
+    EngineCode::of_line(line).and_then(EngineCode::code)
 }
+
+/// The reason of a server that ended after the Linux loader said `libvulkan.so` is missing.
+const LOADER_MISSING: &str = "vulkan_loader_missing";
 
 /// Which model file of `options` a `model_file` failure names (#517): the field whose path the
 /// line holds, the longest when one path holds another. speech.cpp writes the path as it was
@@ -423,18 +431,19 @@ fn ready_port(line: &[u8]) -> Option<Result<u16, Code>> {
 }
 
 /// Numeric loopback only, with a total request deadline even for slow headers.
-fn get_json(port: u16, path: &str, deadline: Instant) -> Result<Value, Code> {
+fn get_json(port: u16, path: &str, deadline: Instant) -> Result<Value, Failure> {
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .filter(|left| !left.is_zero())
-        .ok_or(Code::SpeechServerStartTimeout)?
+        .ok_or(Failure::new(Code::SpeechServerStartTimeout, READY, "deadline_passed"))?
         .min(Duration::from_millis(500));
     let response = request(port, "GET", path, None, Body::Keep(65536), Instant::now() + remaining, None)
-        .map_err(|_| Code::SpeechServerReadiness)?;
+        .map_err(|error| Failure::io(Code::SpeechServerReadiness, READY, "request_failed", &error))?;
     if response.status != 200 {
-        return Err(Code::SpeechServerReadiness);
+        let cause = DiagnosticCause::new(READY, "status").with(Detail::HttpStatus(response.status));
+        return Err(Failure { code: Code::SpeechServerReadiness, cause });
     }
-    serde_json::from_slice(&response.body).map_err(|_| Code::SpeechServerReadiness)
+    serde_json::from_slice(&response.body).map_err(|_| Failure::new(Code::SpeechServerReadiness, READY, "not_json"))
 }
 
 impl Inner {
@@ -461,20 +470,21 @@ impl Inner {
         port: u16,
         deadline: Instant,
         warm: &mut Option<(JoinHandle<()>, Arc<Done>)>,
-    ) -> Result<(), Code> {
+    ) -> Result<(), Failure> {
         if get_json(port, "/health", deadline)? != serde_json::json!({"status": "ok"}) {
-            return Err(Code::SpeechServerReadiness);
+            return Err(Failure::new(Code::SpeechServerReadiness, READY, "health_not_ok"));
         }
         if self.stopping() {
             return Ok(());
         }
+        let unlisted = Failure::new(Code::SpeechServerModelTasks, READY, "tasks_unlisted");
         let models = get_json(port, "/v1/models", deadline)?;
-        let rows = models.get("data").and_then(Value::as_array).ok_or(Code::SpeechServerModelTasks)?;
+        let rows = models.get("data").and_then(Value::as_array).ok_or(unlisted)?;
         let mut tasks = rows
             .iter()
             .map(|row| row.get("speech")?.get("task")?.as_str())
             .collect::<Option<Vec<_>>>()
-            .ok_or(Code::SpeechServerModelTasks)?;
+            .ok_or(unlisted)?;
         let (low_latency, diarization) = {
             let shared = self.shared.lock().unwrap();
             (shared.options.low_latency, !shared.options.diarization_model.is_empty())
@@ -487,7 +497,7 @@ impl Inner {
         tasks.sort_unstable();
         expected.sort_unstable();
         if tasks != expected {
-            return Err(Code::SpeechServerModelTasks);
+            return Err(Failure::new(Code::SpeechServerModelTasks, READY, "tasks_mismatch"));
         }
         if !self.profile.recognizes() {
             if let (Some(hook), Some(pid)) = (&self.hooks.on_listener, self.shared.lock().unwrap().pid) {
@@ -499,8 +509,10 @@ impl Inner {
             let device = speech.get("device").and_then(Value::as_str).unwrap_or("CPU");
             // Only a profile that may have a standby, with the model it was made for, on a GPU.
             let architecture = speech.get("architecture").and_then(Value::as_str);
-            if self.profile.spec().low_latency.is_none_or(|needed| architecture != Some(needed)) || device.eq_ignore_ascii_case("cpu") {
-                return Err(Code::SpeechServerLowLatencyRequiresGpuIrodori);
+            let unsupported = self.profile.spec().low_latency.is_none_or(|needed| architecture != Some(needed));
+            if unsupported || device.eq_ignore_ascii_case("cpu") {
+                let reason = if unsupported { "model_unsupported" } else { "on_cpu" };
+                return Err(Failure::new(Code::SpeechServerLowLatencyRequiresGpuIrodori, READY, reason));
             }
             self.shared.lock().unwrap().standby = Some(Arc::new(LowLatencyStandby::new(port)));
         }
@@ -513,7 +525,8 @@ impl Inner {
             inner.finish_start(port, &rows, deadline);
             finished.finish();
         });
-        *warm = Some((thread.map_err(|_| Code::SpeechServerLaunchFailed)?, done));
+        let thread = thread.map_err(|error| Failure::io(Code::SpeechServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error))?;
+        *warm = Some((thread, done));
         Ok(())
     }
 
@@ -529,16 +542,22 @@ impl Inner {
         let limit = deadline.checked_duration_since(Instant::now()).and_then(|left| left.checked_sub(WARM_UP_MARGIN));
         // Only the first real request pays for a warm-up that failed.
         warm_up(self.profile, port, models, &token, limit);
-        let standby = self.shared.lock().unwrap().standby.clone();
-        if let Some(standby) = standby.filter(|_| !self.stopping()) {
+        let standby = self.shared.lock().unwrap().standby.clone().filter(|_| !self.stopping());
+        if let Some(standby) = &standby {
             let _ = standby.start();
         }
-        let mut shared = self.shared.lock().unwrap();
-        shared.warm_token = None;
-        let alive = shared.child.as_ref().is_some_and(|child| child.running());
-        if !self.stopping() && alive {
-            shared.health.state = State::Ready;
-            shared.health.base_url = Some(format!("http://127.0.0.1:{port}"));
+        {
+            let mut shared = self.shared.lock().unwrap();
+            shared.warm_token = None;
+            let alive = shared.child.as_ref().is_some_and(|child| child.running());
+            if !self.stopping() && alive {
+                shared.health.state = State::Ready;
+                shared.health.base_url = Some(format!("http://127.0.0.1:{port}"));
+            }
+        }
+        // Once the start is told: a slow write holds it up no more.
+        if let Some(standby) = standby {
+            standby.report_start_failure();
         }
     }
 
@@ -546,14 +565,15 @@ impl Inner {
         self: &Arc<Self>,
         warm: &mut Option<(JoinHandle<()>, Arc<Done>)>,
         lines: &mut Option<Receiver<Vec<u8>>>,
-    ) -> Result<(), Code> {
+    ) -> Result<(), Failure> {
         let deadline = Instant::now() + self.launch.start_timeout;
         let binary = match &self.launch.binary {
             Binary::Fixed(binary) => binary.clone(),
             Binary::Bundled(_) => {
+                let unchecked = Failure::new(Code::SpeechBundleMissingOrInvalid, BUNDLE, "no_checked_build");
                 let builds = self.launch.builds();
                 if builds.is_empty() {
-                    return Err(Code::SpeechBundleMissingOrInvalid);
+                    return Err(unchecked);
                 }
                 if self.stopping() {
                     return Ok(());
@@ -561,7 +581,7 @@ impl Inner {
                 // Asked here, at each start: an external GPU may have been plugged in or out,
                 // and a Vulkan loader or driver installed or removed.
                 let asked = self.shared.lock().unwrap().options.device.clone();
-                let choice = choose(&builds, &asked, |binary| device_rows(binary, &self.launch.environment))?;
+                let choice = choose(&builds, &asked, |binary| device_rows(binary, &self.launch.environment)).map_err(|_| unchecked)?;
                 {
                     let mut shared = self.shared.lock().unwrap();
                     shared.build = Some(choice.build);
@@ -583,7 +603,8 @@ impl Inner {
         let mut launch = command(&binary, &self.launch.environment);
         launch.args(self.arguments(&options)).stdout(Stdio::null()).stderr(Stdio::piped());
         // Owned by this thread, which watches it until it ends (`run` ends it).
-        let child = Arc::new(OwnedChild::spawn(launch).map_err(|_| Code::SpeechServerLaunchFailed)?);
+        let launched = OwnedChild::spawn(launch).map_err(|error| Failure::io(Code::SpeechServerLaunchFailed, LAUNCH, "spawn_failed", &error));
+        let child = Arc::new(launched?);
         let stderr = child.take_stderr();
         {
             let mut shared = self.shared.lock().unwrap();
@@ -602,20 +623,25 @@ impl Inner {
                 }
             }
         });
-        if reader.is_err() {
-            return Err(Code::SpeechServerLaunchFailed);
+        if let Err(error) = &reader {
+            return Err(Failure::io(Code::SpeechServerLaunchFailed, LAUNCH, "thread_spawn_failed", error));
         }
         let receiver = lines.insert(receiver);
 
         let mut exit_error = Code::SpeechServerExited;
+        // Why it ended, for the log: speech.cpp's own code for the failure it printed, or the
+        // Linux loader's, the same line that chose `exit_error`.
+        let mut ended = "exited";
         let mut pending: Vec<u8> = Vec::new();
         let mut open = true;
         while !self.stopping() {
-            let status = child.try_wait().map_err(|_| Code::SpeechServerLaunchFailed)?;
+            let status = child.try_wait().map_err(|error| Failure::io(Code::SpeechServerLaunchFailed, LAUNCH, "wait_failed", &error))?;
             let exited = status.is_some();
             let is_ready = self.shared.lock().unwrap().health.state == State::Ready;
             if !exited && !is_ready && Instant::now() >= deadline {
-                return Err(Code::SpeechServerStartTimeout);
+                // Before or after the server said where it listens.
+                let reason = if warm.is_some() { "warming_up" } else { "not_listening" };
+                return Err(Failure::new(Code::SpeechServerStartTimeout, READY, reason));
             }
             #[cfg(windows)]
             if status.is_some_and(|status| status.code() == Some(DLL_NOT_FOUND as i32)) {
@@ -649,7 +675,7 @@ impl Inner {
                 let mut line: Vec<u8> = pending.drain(..=end).collect();
                 line.pop();
                 if line.len() > LINE_LIMIT {
-                    return Err(Code::SpeechServerProtocol);
+                    return Err(Failure::new(Code::SpeechServerProtocol, OUTPUT, "line_too_long"));
                 }
                 let mut line = strip_ansi(&line);
                 while line.last() == Some(&b'\r') {
@@ -657,28 +683,35 @@ impl Inner {
                 }
                 // Only the fixed engine's error category is mapped. The line itself, which
                 // can contain local model paths or input, goes nowhere.
+                let engine = EngineCode::of_line(&line);
                 if let Some(code) = engine_failure(&line).or_else(|| vulkan_loader_missing(&line)) {
                     if exit_error != Code::SpeechServerOutOfMemory {
                         exit_error = code;
+                        ended = engine.map_or(LOADER_MISSING, EngineCode::as_str);
                     }
                     if code == Code::SpeechServerModelUnreadable {
                         let mut shared = self.shared.lock().unwrap();
                         let field = unreadable_field(&line, &shared.options);
                         shared.health.unreadable = shared.health.unreadable.or(field);
                     }
+                } else if let Some(engine) = engine.filter(|_| exit_error == Code::SpeechServerExited) {
+                    // A failure with no code of its own: the server ends as `speech_server_exited`,
+                    // and the log says which it was.
+                    ended = engine.as_str();
                 }
                 if exited || self.shared.lock().unwrap().health.state == State::Ready || warm.is_some() {
                     continue;
                 }
                 if let Some(port) = ready_port(&line) {
-                    self.ready(port?, deadline, warm)?;
+                    let port = port.map_err(|code| Failure::new(code, OUTPUT, "port_invalid"))?;
+                    self.ready(port, deadline, warm)?;
                 }
             }
             if pending.len() > LINE_LIMIT {
-                return Err(Code::SpeechServerProtocol);
+                return Err(Failure::new(Code::SpeechServerProtocol, OUTPUT, "line_too_long"));
             }
-            if exited {
-                return Err(exit_error);
+            if let Some(status) = status {
+                return Err(Failure { code: exit_error, cause: DiagnosticCause::exit(LAUNCH, ended, status) });
             }
         }
         Ok(())
@@ -688,9 +721,9 @@ impl Inner {
         let mut warm = None;
         let mut lines = None;
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.watch(&mut warm, &mut lines)));
-        let mut failure = match outcome {
+        let watched = match outcome {
             Ok(result) => result.err(),
-            Err(_) => Some(Code::SpeechServerLaunchFailed),
+            Err(_) => Some(Failure::new(Code::SpeechServerLaunchFailed, LAUNCH, "panicked")),
         };
         // The limit of a later check of the child counts from here.
         let cleanup = Instant::now();
@@ -714,21 +747,35 @@ impl Inner {
                 hook(None);
             }
         }
-        let standby_closed = standby.is_none_or(|standby| standby.close(Duration::from_secs(1)));
+        let standby_closed = standby.is_none_or(|standby| standby.end(Duration::from_secs(1)));
         let ending = child.map(|child| Ending { child, held: self.launch.slow_end.clone() });
         let ended = ending.as_ref().is_none_or(|ending| ending.end(Duration::from_secs(1)));
         drop(lines);
         // Only the child is left: it is looked for after the stop's waits instead of making them
         // longer, and the end is settled then (#1786).
         let later = ending.filter(|_| standby_closed && !ended);
-        {
+        // What the diagnostic log is told, in order, once the end has been told.
+        let mut causes = Vec::new();
+        let failure = {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = standby_closed && ended;
-            if !shared.cleanup_ok && later.is_none() {
-                failure = Some(Code::SpeechServerCleanupUnconfirmed);
-            } else if self.stopping() {
-                failure = None;
+            let stopped = self.stopping();
+            // What a run that was stopped saw is the stop's doing, not a failure.
+            causes.extend(watched.filter(|_| !stopped));
+            // A child looked for later says why only if it is not found gone (`settle_end`).
+            if !ended && later.is_none() {
+                causes.push(Failure::new(Code::SpeechServerCleanupUnconfirmed, CLEANUP, "child_not_ended"));
             }
+            if !standby_closed {
+                causes.push(Failure::new(Code::SpeechServerCleanupUnconfirmed, CLEANUP, "standby_not_closed"));
+            }
+            let failure = if !shared.cleanup_ok && later.is_none() {
+                Some(Code::SpeechServerCleanupUnconfirmed)
+            } else if stopped {
+                None
+            } else {
+                watched.map(|failure| failure.code)
+            };
             // A stop is still stopping while its child is looked for; a failure says itself at once.
             shared.health.state = match failure {
                 Some(_) => State::Failed,
@@ -737,7 +784,8 @@ impl Inner {
             };
             shared.health.base_url = None;
             shared.health.error_code = failure;
-        }
+            failure
+        };
         if let (Some(code), Some(hook)) = (failure, &self.hooks.on_failure) {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(code)));
         }
@@ -746,29 +794,53 @@ impl Inner {
                 let mut shared = self.shared.lock().unwrap();
                 shared.health.state = State::Failed;
                 shared.health.error_code = Some(Code::SpeechServerNotificationFailed);
+                causes.push(Failure::new(Code::SpeechServerNotificationFailed, HOOKS, "on_end_panicked"));
             }
         }
         if let Some(ending) = later {
-            self.check_end_later(ending, cleanup + self.launch.end_check_limit);
+            causes.extend(self.check_end_later(ending, cleanup + self.launch.end_check_limit));
         }
         self.done.finish();
+        // The child goes before the causes are written, so that a thread a `close` leaves to end
+        // by itself does not keep it. Its drop kills one that could not be ended, after the lock is
+        // let go: a `close` waits for that lock.
+        let child = self.shared.lock().unwrap().child.take();
+        drop(child);
+        // The thread's last step, once the end was told to all (the state, the hooks, a `close`).
+        // A slow write changes no answer: a `close` joins this thread only once it has written,
+        // within its time limit (`docs/spec/error-convention.md`, "Causes").
+        for failure in causes {
+            failure.report();
+        }
+        self.written.finish();
     }
 
     /// Looks for the child on a thread of its own until it is gone or `limit` has passed, and
-    /// settles the end then (#1786). Without that thread the end is not confirmed.
-    fn check_end_later(self: &Arc<Self>, ending: Ending, limit: Instant) {
+    /// settles the end then (#1786). Without that thread the end is not confirmed, and why is
+    /// returned for the run to write with its own causes.
+    fn check_end_later(self: &Arc<Self>, ending: Ending, limit: Instant) -> Option<Failure> {
         let inner = self.clone();
         let name = format!("astarot-speech-end-{}", self.profile.name());
-        let checking = std::thread::Builder::new().name(name).spawn(move || inner.settle_end(ending.gone_by(limit)));
-        if checking.is_err() {
-            self.settle_end(false);
+        let checking = std::thread::Builder::new().name(name).spawn(move || {
+            let unconfirmed = inner.settle_end(ending.gone_by(limit));
+            // The child goes before the cause is written, as at the end of a run; the thread's
+            // last step is the write, once the end was told.
+            drop(ending);
+            if let Some(failure) = unconfirmed {
+                failure.report();
+            }
+        });
+        match checking {
+            Ok(_) => None,
+            Err(_) => self.settle_end(false),
         }
     }
 
     /// The end of a child looked for after the stop's waits: a stop that found it `gone` has
     /// stopped, and a failure stays as it said. A child still there at the limit fails the server
-    /// as an end that cannot be confirmed, until the app restarts.
-    fn settle_end(&self, gone: bool) {
+    /// as an end that cannot be confirmed, until the app restarts; why is returned for the
+    /// diagnostic log.
+    fn settle_end(&self, gone: bool) -> Option<Failure> {
         {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = gone;
@@ -783,6 +855,7 @@ impl Inner {
             let unconfirmed = Code::SpeechServerCleanupUnconfirmed;
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(unconfirmed)));
         }
+        (!gone).then_some(Failure::new(Code::SpeechServerCleanupUnconfirmed, CLEANUP, "child_not_gone_by_limit"))
     }
 }
 

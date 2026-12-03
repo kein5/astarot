@@ -18,7 +18,8 @@
 //! Each start has its own API key (`LLAMA_API_KEY`, never on the command line): the server
 //! answers others on the PC only at `/health`. Nothing here logs or returns what the server
 //! prints, the model's path, the key or any text; a failure is one of the fixed codes of [`Code`]
-//! (`code.rs`).
+//! (`code.rs`), and why it happened goes to the diagnostic log as fixed names and numbers only
+//! (`cause.rs`, #1796).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
+use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_ops::process::{run, Keep, OwnedChild};
 use serde_json::Value;
 
@@ -39,8 +41,10 @@ use astarot_server_runner::{command, Environment};
 /// The states of a server, the ones the speech.cpp servers go through.
 pub use astarot_server_runner::State;
 
+mod cause;
 pub mod code;
 
+use cause::{Failure, CLEANUP, LAUNCH, OUTPUT, READY};
 pub use code::Code;
 
 /// How long a server may take from its start to its first answer: it reads the whole model
@@ -159,6 +163,11 @@ pub struct Health {
 struct Shared {
     health: Health,
     started: bool,
+    /// The run has ended and told it: its state, its child, its hook. A `close` waits for this,
+    /// within its time limit.
+    finished: bool,
+    /// After `finished`: the run has also written its causes, and its thread is about to return.
+    written: bool,
     thread: Option<(ThreadId, JoinHandle<()>)>,
     child: Option<Arc<OwnedChild>>,
     cleanup_ok: bool,
@@ -185,7 +194,7 @@ impl LlamaServer {
                 options,
                 on_end,
                 stop: AtomicBool::new(false),
-                shared: Mutex::new(Shared { health, started: false, thread: None, child: None, cleanup_ok: true }),
+                shared: Mutex::new(Shared { health, started: false, finished: false, written: false, thread: None, child: None, cleanup_ok: true }),
                 changed: Condvar::new(),
             }),
         }
@@ -209,9 +218,13 @@ impl LlamaServer {
         let inner = self.inner.clone();
         match std::thread::Builder::new().name("astarot-llama-server".into()).spawn(move || inner.run()) {
             Ok(thread) => shared.thread = Some((thread.thread().id(), thread)),
-            Err(_) => {
+            Err(error) => {
                 shared.health = Health { state: State::Failed, base_url: None, error_code: Some(Code::LlamaServerLaunchFailed) };
+                shared.finished = true;
+                shared.written = true;
                 self.inner.changed.notify_all();
+                drop(shared);
+                Failure::io(Code::LlamaServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error).report();
             }
         }
         Ok(())
@@ -243,24 +256,27 @@ impl LlamaServer {
         self.inner.changed.notify_all();
     }
 
-    /// Stops and waits. True when the server's child is known to be gone.
+    /// Stops and waits. True when the run ended within `timeout`, its hook included, and the
+    /// server's child is known to be gone. The causes the run writes after its end do not change
+    /// the answer: its thread is joined once they are written within the time left, and is left
+    /// to end by itself otherwise.
     pub fn close(&self, timeout: Duration) -> bool {
         self.stop();
+        let deadline = Instant::now() + timeout;
         let thread = {
             let shared = self.inner.shared.lock().unwrap();
             match &shared.thread {
                 Some((id, _)) if *id == std::thread::current().id() => return false,
                 _ => {}
             }
-            let (mut shared, _) = self
-                .inner
-                .changed
-                .wait_timeout_while(shared, timeout, |shared| shared.started && matches!(shared.health.state, State::Preparing | State::Ready | State::Stopping))
-                .unwrap();
-            if matches!(shared.health.state, State::Stopping) && shared.started {
+            let (shared, _) = self.inner.changed.wait_timeout_while(shared, timeout, |shared| shared.started && !shared.finished).unwrap();
+            if shared.started && !shared.finished {
                 return false;
             }
-            shared.thread.take()
+            let left = deadline.saturating_duration_since(Instant::now());
+            let (mut shared, _) = self.inner.changed.wait_timeout_while(shared, left, |shared| shared.thread.is_some() && !shared.written).unwrap();
+            let written = shared.written;
+            shared.thread.take().filter(|_| written)
         };
         if let Some((_, thread)) = thread {
             let _ = thread.join();
@@ -343,28 +359,37 @@ impl Inner {
     }
 
     /// `/health` until it says ok: the server may listen before the model is in place.
-    fn ready(&self, port: u16, deadline: Instant) -> Result<(), Code> {
+    fn ready(&self, port: u16, deadline: Instant) -> Result<(), Failure> {
         loop {
             if self.stopping() {
                 return Ok(());
             }
-            let left = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()).ok_or(Code::LlamaServerStartTimeout)?;
-            let answer = request(port, "GET", "/health", None, Body::Keep(65536), Instant::now() + left.min(Duration::from_secs(2)), None).map_err(|_| Code::LlamaServerReadiness)?;
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or(Failure::new(Code::LlamaServerStartTimeout, READY, "deadline_passed"))?;
+            let answer = request(port, "GET", "/health", None, Body::Keep(65536), Instant::now() + left.min(Duration::from_secs(2)), None)
+                .map_err(|error| Failure::io(Code::LlamaServerReadiness, READY, "request_failed", &error))?;
             match answer.status {
                 200 if serde_json::from_slice::<Value>(&answer.body).ok() == Some(serde_json::json!({"status": "ok"})) => return Ok(()),
+                200 => return Err(Failure::new(Code::LlamaServerReadiness, READY, "health_not_ok")),
                 // "Loading model".
                 503 => std::thread::sleep(Duration::from_millis(200)),
-                _ => return Err(Code::LlamaServerReadiness),
+                status => {
+                    let cause = DiagnosticCause::new(READY, "status").with(Detail::HttpStatus(status));
+                    return Err(Failure { code: Code::LlamaServerReadiness, cause });
+                }
             }
         }
     }
 
-    fn watch(self: &Arc<Self>) -> Result<(), Code> {
+    fn watch(self: &Arc<Self>) -> Result<(), Failure> {
         let deadline = Instant::now() + self.options.start_timeout;
         let mut command = command(&self.options.binary, &self.options.environment);
         command.args(self.arguments()).env("LLAMA_API_KEY", &self.options.api_key).stdout(Stdio::null()).stderr(Stdio::piped());
         // Owned by this thread, which watches it until it ends (`run` ends it).
-        let child = Arc::new(OwnedChild::spawn(command).map_err(|_| Code::LlamaServerLaunchFailed)?);
+        let launched = OwnedChild::spawn(command).map_err(|error| Failure::io(Code::LlamaServerLaunchFailed, LAUNCH, "spawn_failed", &error));
+        let child = Arc::new(launched?);
         let stderr = child.take_stderr();
         self.shared.lock().unwrap().child = Some(child.clone());
 
@@ -381,16 +406,17 @@ impl Inner {
                     }
                 }
             })
-            .map_err(|_| Code::LlamaServerLaunchFailed)?;
+            .map_err(|error| Failure::io(Code::LlamaServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error))?;
 
         let mut exit_error = Code::LlamaServerExited;
         let mut pending: Vec<u8> = Vec::new();
         let mut open = true;
         while !self.stopping() {
-            let exited = child.try_wait().map_err(|_| Code::LlamaServerLaunchFailed)?.is_some();
+            let status = child.try_wait().map_err(|error| Failure::io(Code::LlamaServerLaunchFailed, LAUNCH, "wait_failed", &error))?;
+            let exited = status.is_some();
             let ready = self.shared.lock().unwrap().health.state == State::Ready;
             if !exited && !ready && Instant::now() >= deadline {
-                return Err(Code::LlamaServerStartTimeout);
+                return Err(Failure::new(Code::LlamaServerStartTimeout, READY, "not_listening"));
             }
             if exited {
                 // What it wrote before it ended: a bounded amount, with its last partial line.
@@ -418,7 +444,7 @@ impl Inner {
                 let mut line: Vec<u8> = pending.drain(..=end).collect();
                 line.pop();
                 if line.len() > LINE_LIMIT {
-                    return Err(Code::LlamaServerProtocol);
+                    return Err(Failure::new(Code::LlamaServerProtocol, OUTPUT, "line_too_long"));
                 }
                 let mut line = strip_ansi(&line);
                 while line.last() == Some(&b'\r') {
@@ -433,7 +459,7 @@ impl Inner {
                     continue;
                 }
                 if let Some(port) = ready_port(&line) {
-                    let port = port?;
+                    let port = port.map_err(|code| Failure::new(code, OUTPUT, "port_invalid"))?;
                     self.ready(port, deadline)?;
                     let mut shared = self.shared.lock().unwrap();
                     if !self.stopping() {
@@ -444,10 +470,10 @@ impl Inner {
                 }
             }
             if pending.len() > LINE_LIMIT {
-                return Err(Code::LlamaServerProtocol);
+                return Err(Failure::new(Code::LlamaServerProtocol, OUTPUT, "line_too_long"));
             }
-            if exited {
-                return Err(exit_error);
+            if let Some(status) = status {
+                return Err(Failure { code: exit_error, cause: DiagnosticCause::exit(LAUNCH, "exited", status) });
             }
         }
         Ok(())
@@ -455,29 +481,52 @@ impl Inner {
 
     fn run(self: Arc<Self>) {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.watch()));
-        let mut failure = match outcome {
+        let watched = match outcome {
             Ok(result) => result.err(),
-            Err(_) => Some(Code::LlamaServerLaunchFailed),
+            Err(_) => Some(Failure::new(Code::LlamaServerLaunchFailed, LAUNCH, "panicked")),
         };
         let child = self.shared.lock().unwrap().child.clone();
-        let mut cleanup_ok = true;
-        if let Some(child) = child {
-            cleanup_ok = child.end(Duration::from_secs(1));
-        }
-        {
+        let cleanup_ok = child.is_none_or(|child| child.end(Duration::from_secs(1)));
+        // What the diagnostic log is told, in order, once the end has been told.
+        let mut causes = Vec::new();
+        let failure = {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = cleanup_ok;
-            if !cleanup_ok {
-                failure = Some(Code::LlamaServerCleanupUnconfirmed);
-            } else if self.stopping() {
-                failure = None;
-            }
+            let stopped = self.stopping();
+            // What a run that was stopped saw is the stop's doing, not a failure.
+            causes.extend(watched.filter(|_| !stopped));
+            let failure = if !cleanup_ok {
+                causes.push(Failure::new(Code::LlamaServerCleanupUnconfirmed, CLEANUP, "child_not_ended"));
+                Some(Code::LlamaServerCleanupUnconfirmed)
+            } else if stopped {
+                None
+            } else {
+                watched.map(|failure| failure.code)
+            };
             shared.health = Health { state: if failure.is_some() { State::Failed } else { State::Stopped }, base_url: None, error_code: failure };
             self.changed.notify_all();
-        }
+            failure
+        };
         if let Some(hook) = &self.on_end {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(failure)));
         }
+        let child = {
+            let mut shared = self.shared.lock().unwrap();
+            shared.finished = true;
+            shared.child.take()
+        };
+        self.changed.notify_all();
+        // The child goes before the causes are written, so that a thread a `close` leaves to end
+        // by itself does not keep it. Its drop kills one that could not be ended.
+        drop(child);
+        // The thread's last step, once the end was told to all (the state, the hook, a `close`).
+        // A slow write changes no answer: a `close` joins this thread only once it has written,
+        // within its time limit (`docs/spec/error-convention.md`, "Causes").
+        for failure in causes {
+            failure.report();
+        }
+        self.shared.lock().unwrap().written = true;
+        self.changed.notify_all();
     }
 }
 

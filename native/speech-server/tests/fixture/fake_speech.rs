@@ -196,6 +196,8 @@ fn main() {
         "oom_unterminated" => fail("speech: out_of_memory: cannot allocate /private/model.gguf on Vulkan0", false),
         "device" => fail("speech: device: the device Vulkan0 failed to compute a graph: /private/model.gguf", true),
         "device_option" => fail("speech: device (--device): no device is named /private/Vulkan9", true),
+        // A failure with no code of its own in the app: a file speech.cpp cannot open.
+        "io" => fail("speech: io: cannot open /private/model.gguf; check the path and that the file can be read", true),
         // The words of speech.cpp 0.11.2 and 0.11.4 for a model file that is not GGUF (#517).
         "unreadable" => fail(&format!("speech: model_file: cannot read {} as a GGUF file; check that it is a model file and that the download is complete", args[2]), true),
         "wait" => {

@@ -5,9 +5,11 @@
 //! - `ok`: listens on 127.0.0.1 port 0, says so as llama.cpp does, answers `/health` and, with
 //!   the key of `LLAMA_API_KEY`, `/completion` (the prompt's last line in upper case, so a
 //!   test sees what was sent without a model). `/props` answers the arguments it was given.
-//! - `loading`: `/health` answers 503 twice before it is ready.
+//! - `loading`: `/health` answers 503 twice before it is ready. `bad_health`: `/health` answers
+//!   500.
 //! - `bad_model`, `oom`: llama.cpp's failure lines, then exit 1. `crash`: exit 1 at once.
-//! - `wait`: never listens. `die`: ends after its first `/completion`.
+//! - `wait`: never listens. `die`: ends after its first `/completion`. `overflow`: a line longer
+//!   than the app reads, with no end, then waits.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -77,6 +79,11 @@ fn main() {
             std::thread::sleep(Duration::from_secs(60));
             return;
         }
+        "overflow" => {
+            eprint!("{}", "x".repeat(70000));
+            std::thread::sleep(Duration::from_secs(60));
+            return;
+        }
         _ => {}
     }
     let key = std::env::var("LLAMA_API_KEY").unwrap_or_default();
@@ -91,6 +98,9 @@ fn main() {
             let mut stream = stream;
             let Some((line, head, body)) = read_request(&mut stream) else { return };
             if line.starts_with("GET /health ") {
+                if mode == "bad_health" {
+                    return respond(&mut stream, "500 Internal Server Error", r#"{"error":{"code":500,"message":"/private/model.gguf"}}"#);
+                }
                 if loading.load(Ordering::SeqCst) > 0 {
                     loading.fetch_sub(1, Ordering::SeqCst);
                     return respond(&mut stream, "503 Service Unavailable", r#"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#);
