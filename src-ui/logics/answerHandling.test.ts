@@ -390,18 +390,21 @@ test("the language mutations see a failure before it is handled and an answer af
     assert.deepEqual(r.calls[0].args[0], { endpoint: "/set/data/selected_tab_no", status: 404, result: {} });
 });
 
-// #1334: an answer of another shape is not applied, so what waits for it takes it as a failed one:
-// a value held pending lets go of the request and is read again, and so does a language write.
+// #1334: an answer of another shape is not applied, so what waits for it takes it as a failed one,
+// without what it carried: a value held pending lets go of the request and is read again, and so
+// does a language write. A line that answers no waiting request is no notice: a poll's would be one
+// at every poll.
 test("an answer of another shape is a failed one to what waits for it", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const r = await loadRecordedRoutes();
     const restored: unknown[] = [];
     r.recovery.register({ endpoints: ["/get/data/selected_tab_no", "/set/data/selected_tab_no"], read: "/get/data/selected_tab_no",
         restore: (...args) => { restored.push(args); return true; } });
-    r.receive("/set/data/selected_tab_no", 200, "4");
+    r.receive("/set/data/selected_tab_no", 200, { data: "3" });
     assert.deepEqual(r.names(), ["ipcClient.sendCommand", "languageMutations.receiveLanguageMutation"]);
     assert.deepEqual(r.calls.map(({ args }) => args[0]), ["/get/data/selected_tab_no",
-        { endpoint: "/set/data/selected_tab_no", status: 500, result: "4" }]);
+        { endpoint: "/set/data/selected_tab_no", status: 500, result: null }]);
+    // Not the data of the answer it refused.
     assert.deepEqual(restored, [[undefined, false, true]]);
     assert.deepEqual(errors.mock.calls, [["An answer of another shape was not applied", "/set/data/selected_tab_no", "answer is not a preset"]]);
     // The read refused as well lets go, and asks nothing again.
@@ -409,6 +412,44 @@ test("an answer of another shape is a failed one to what waits for it", async ()
     r.receive("/get/data/selected_tab_no", 200, "4");
     assert.deepEqual(r.names(), ["languageMutations.receiveLanguageMutation"]);
     assert.equal(restored.length, 2);
+});
+
+// The caller of a request that waits for its answer takes one of another shape as the core's failed
+// answer (500), as the features say their own refusals: the model downloads let go of a command
+// and read the downloads again, the catalogs let go of a change. Its policy says who says it: the
+// notice of a failed answer, or the caller alone.
+test("a request that waits for an answer of another shape gets a failed answer, and its notice when it leaves it to one", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes();
+    const own = r.requests.begin("tab-inline", "/set/data/selected_tab_no", undefined, "inline");
+    r.receiveRoutes({ endpoint: "/set/data/selected_tab_no", status: 200, result: "4", request_id: "tab-inline" });
+    assert.deepEqual(await own.reply, { ok: false, reason: "refused", endpoint: "/set/data/selected_tab_no", status: 500, result: null });
+    assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), []);
+    const left = r.requests.begin("tab-notify", "/set/data/selected_tab_no");
+    r.receiveRoutes({ endpoint: "/set/data/selected_tab_no", status: 200, result: 4, request_id: "tab-notify" });
+    assert.deepEqual(await left.reply, { ok: false, reason: "refused", endpoint: "/set/data/selected_tab_no", status: 500, result: null });
+    assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"),
+        [["common_error.unexpected_error {\"code\":\"/set/data/selected_tab_no\"}", { hide_duration: null }]]);
+    // Nothing took the value either time.
+    assert.deepEqual(r.argsOf("useLanguageSettings.updateSelectedPresetTabNumber"), []);
+});
+
+test("an answer of the shape goes to its route and to the request that waits for it as it came", async () => {
+    const r = await loadRecordedRoutes();
+    const request = r.requests.begin("tab-1", "/set/data/selected_tab_no", undefined, "inline");
+    r.receiveRoutes({ endpoint: "/set/data/selected_tab_no", status: 200, result: "2", request_id: "tab-1" });
+    assert.deepEqual(await request.reply, { ok: true, endpoint: "/set/data/selected_tab_no", status: 200, result: "2" });
+    assert.deepEqual(r.argsOf("useLanguageSettings.updateSelectedPresetTabNumber").map(([value]) => value), ["2"]);
+});
+
+// A typed message whose answer has another shape is not known to have gone: its row is marked as
+// failed, as for a failed answer that names no message (useMessage.ts).
+test("a typed message answered in another shape is marked as failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await loadRecordedRoutes();
+    r.receive("/run/send_message_box", 200, { id: "m-1", messages: { original: { message: "a" } } });
+    assert.deepEqual(r.argsOf("useMessage.failSentMessageLog"), [[null]]);
+    assert.deepEqual(r.argsOf("useNotificationStatus.showNotification_Error"), []);
 });
 
 test("the stop's answer is told to the stop button after the voice status it carries", async () => {

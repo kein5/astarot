@@ -93,7 +93,7 @@ Responses and notifications have the same shape. A notification is not a respons
 
 | `status` | Meaning | UI handling (`useReceiveRoutes.ts`) |
 |---|---|---|
-| 200 | Success | Passes `result` to the receiver registered for the endpoint. If there is no receiver, logs `Invalid endpoint` to the console. For the answers the UI checks (`src-ui/logics/ipc/codecs/`), an answer of another shape is not passed on: the UI keeps what it had, and the console says only where the shape differs. What waits for that answer takes it as a failed one (500): a value held pending and a language write let go of the request and read again |
+| 200 | Success | Passes `result` to the receiver registered for the endpoint. If there is no receiver, logs `Invalid endpoint` to the console. For the answers the UI checks (`src-ui/logics/ipc/codecs/`), an answer of another shape is not passed on: the UI keeps what it had, and the console says only where the shape differs. What waits for that answer takes it as a failed one (500), without what the answer carried: the caller of a request that waits for its answer (`requestCommand`) says it as it says the core's failed answer, a value held pending and a language write let go of the request and read again, and a typed message is marked as failed. Such an answer is a notice only when it answers a request that leaves its refusal to the notice; one that answers no waiting request, such as a poll's, is not |
 | 400 | Expected error | Dispatched by `result.error_code` ([Cross-cutting behavior](cross-cutting.md#エラーの扱い)) |
 | 404 | Endpoint does not exist | Releases the wait, goes back to the last confirmed value and reports that the operation could not be done |
 | 409 | Cannot run because the state does not fit (voice features) | The page of the feature that asked shows `result.error_code` (see below) |
@@ -379,7 +379,7 @@ flowchart LR
 
 | `status` | 意味 | UIの扱い（`useReceiveRoutes.ts`） |
 |---|---|---|
-| 200 | 成功 | エンドポイントに登録された受信先へ`result`を渡す。受信先がなければ`Invalid endpoint`としてコンソールに出す。UIが形を確かめる答え（`src-ui/logics/ipc/codecs/`）では、形の違う答えを渡さない。UIはそれまでの値を保ち、コンソールには形の違う場所だけを出す。その答えを待つものは、失敗した答え（500）として扱う。保留中の値と言語の書き込みは、要求を手放して読み直す |
+| 200 | 成功 | エンドポイントに登録された受信先へ`result`を渡す。受信先がなければ`Invalid endpoint`としてコンソールに出す。UIが形を確かめる答え（`src-ui/logics/ipc/codecs/`）では、形の違う答えを渡さない。UIはそれまでの値を保ち、コンソールには形の違う場所だけを出す。その答えを待つものは、答えの中身を除いた失敗した答え（500）として扱う。答えを待つ要求（`requestCommand`）を送った側は、中核の失敗した答えと同じように失敗を伝える。保留中の値と言語の書き込みは、要求を手放して読み直す。打ち込んだメッセージは失敗とする。こうした答えを通知で伝えるのは、断りを通知に任せる要求への答えのときだけで、待つ要求のない答え（ポーリングの答えなど）は通知しない |
 | 400 | 想定されたエラー | `result.error_code`で振り分ける（[横断的な振る舞い](cross-cutting.md#エラーの扱い)） |
 | 404 | 存在しないエンドポイント | 待機を解除して最後に確認した値へ戻し、操作できなかったことを通知する |
 | 409 | 状態が合わず実行できない（音声系） | 要求した機能の画面が`result.error_code`を表示する（後述） |

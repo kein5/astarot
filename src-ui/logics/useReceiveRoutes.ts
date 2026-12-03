@@ -279,7 +279,18 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     };
 
     const receiveLine = (message: unknown) => {
-        const parsed_data = readBackendResponse(message);
+        const received = readBackendResponse(message);
+        // An answer the UI checks (logics/ipc/codecs, #1334) is checked before anything takes it.
+        // One of another shape is not applied: the UI keeps what it had, and the console says only
+        // where it differs. It goes on as a failed answer (500) without what it carried, so that
+        // what waits for it lets go: the request's caller (requestCommand) says its failure as it
+        // says the core's, a value held pending and a language write read again, and a typed
+        // message is marked as failed. It is a notice only to a request that leaves its failure to
+        // the notice: a line that answers no waiting request, such as a poll's, is not.
+        const answer = received.status === 200 ? decodeAnswer(received.endpoint, received.result) : null;
+        const misshapen = answer?.ok === false;
+        if (misshapen) console.error("An answer of another shape was not applied", received.endpoint, answer.error);
+        const parsed_data: BackendResponse = misshapen ? { ...received, status: 500, result: null } : received;
         const { endpoint, status, result } = parsed_data;
         // The answer to a request that waits for it (requestCommand, ipcClient.ts) settles that
         // request first; the routes below still handle the line as any other. Its error policy says
@@ -288,7 +299,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // that answers no waiting request has none, and its refusal is a notice
         // (errors/backendErrorRoutes.ts, #1328).
         const errorPolicy = receiveReply(parsed_data);
-        const noticed = sayerOf(errorPolicy) === "notice";
+        const noticed = sayerOf(errorPolicy) === "notice" && !(misshapen && errorPolicy === null);
         if (endpoint === "/get/data/voice_status" && status === 200) noticeExpiredSpeech(fieldOf(result, "expired"));
         if (status !== 200 && (isBackendUpdate(endpoint) || endpoint === "/run/shutdown")) {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
@@ -395,19 +406,8 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         switch (status) {
             case 200:
                 if (endpoint in routes) {
-                    // An answer the UI checks (logics/ipc/codecs) is applied only in its shape:
-                    // one of another shape leaves what the UI had, and says only where it differs.
-                    const answer = decodeAnswer(endpoint, result);
-                    if (!answer.ok) {
-                        console.error("An answer of another shape was not applied", endpoint, answer.error);
-                        // What waits for this answer takes it as a failed one: a value held
-                        // pending, and a language write, let go of the request and read again.
-                        const failed = { ...parsed_data, status: 500 };
-                        pendingRequestRecovery.receive(failed, readAgain);
-                        receiveLanguageMutation(failed, readAgain);
-                        break;
-                    }
-                    routes[endpoint](answer.value);
+                    // Checked above: an answer the UI checks is here only in its shape.
+                    routes[endpoint](result);
                     // The top bar's stop (#937): its answer, the voice status above, also says the
                     // core has stopped, which the button shows.
                     if (endpoint === "/run/stop_voice") stopVoiceAnswered();
@@ -455,7 +455,8 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
                 break;
 
             case 500:
-                console.error("Unexpected sidecar error", parsed_data);
+                // An answer of another shape has said where above.
+                if (!misshapen) console.error("Unexpected sidecar error", parsed_data);
                 if (noticed) showNotification_Error(t("common_error.unexpected_error", { code: parsed_data.endpoint }), { hide_duration: null });
                 break;
 
