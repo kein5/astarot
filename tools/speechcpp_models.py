@@ -76,13 +76,18 @@ def normalize(data, version):
     return {'version': version, 'models': models}
 
 
+def _files(model):
+    """A name's files as a comparison sees them: in any order."""
+    return sorted((row['type'], row['file'], row['size'], row['sha256']) for row in model['files'])
+
+
 def keep_revisions(snapshot, previous):
     """`snapshot` with the revision `previous` pins for each name whose repository and files are
-    unchanged (see the module's description)."""
+    unchanged, in whatever order they come (see the module's description)."""
     pinned = {model['name']: model for model in (previous or {}).get('models') or ()}
     for model in snapshot['models']:
         old = pinned.get(model['name'])
-        if old and old['repository'] == model['repository'] and old['files'] == model['files']:
+        if old and old['repository'] == model['repository'] and _files(old) == _files(model):
             model['revision'] = old['revision']
     return snapshot
 

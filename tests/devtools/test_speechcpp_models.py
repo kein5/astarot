@@ -35,6 +35,13 @@ class KeepRevisions(unittest.TestCase):
         self.assertEqual(self.kept(model("m", NEW, sha256="d" * 64), model("m", OLD)), NEW)
         self.assertEqual(self.kept(model("m", NEW, size=11), model("m", OLD)), NEW)
 
+    def test_the_same_files_in_another_order_keep_the_pinned_revision(self):
+        old, new = model("m", OLD), model("m", NEW)
+        f16 = {"type": "f16", "file": "model-f16.gguf", "size": 20, "sha256": "e" * 64}
+        old["files"].append(dict(f16))
+        new["files"].insert(0, dict(f16))
+        self.assertEqual(self.kept(new, old), OLD)
+
     def test_another_file_type_takes_the_new_revision(self):
         new = model("m", NEW)
         new["files"].append({"type": "f16", "file": "model-f16.gguf", "size": 20, "sha256": "e" * 64})
