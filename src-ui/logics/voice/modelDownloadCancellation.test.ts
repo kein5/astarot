@@ -178,6 +178,28 @@ test("a command unanswered for ten seconds of its own is given up", async t => {
     core.answer("/get/data/model_download_state");
     await Promise.all([applying, cancelling]);
     assert.equal(vi.getTimerCount(), 0, "no clock is left once the requests ended");
+    // A command the receive routes let go of before its own reply (an answer on its endpoint that
+    // names no request of this window): its wait running out leaves a later command alone.
+    void render().send("/run/start_model_download", { id: "model" });
+    receiverOf(runtime.store, "/run/start_model_download")?.receive({ observation_id: "9", jobs: {} }, "/run/start_model_download");
+    assert.deepEqual([render().pending, render().error], [null, null]);
+    vi.advanceTimersByTime(5000);
+    void render().send(apply, request);
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual([render().pending?.map(command => command.endpoint), render().error], [[apply], null], "the first command's wait ran out");
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual([render().pending, render().error], [null, "request_unconfirmed"], "the Apply's own wait ran out");
+});
+
+// Only a look at the hardware that the user asks for probes it: a read of it, or another command,
+// leaves its phase as it is.
+test("only the hardware check's own command marks the hardware probing", async t => {
+    const s = await setup(t);
+    await s.render().send("/get/data/model_download_hardware");
+    await s.render().send("/run/start_model_download", { id: "model" });
+    assert.equal(s.render().hardware.phase, "unknown");
+    await s.render().send("/run/refresh_model_download_hardware", {});
+    assert.equal(s.render().hardware.phase, "probing");
 });
 
 test("a refused look at the hardware fails the probe with the core's code", async t => {

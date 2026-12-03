@@ -204,6 +204,23 @@ test("a press not answered in time says so, and only while it still waits", asyn
     assert.equal(vi.getTimerCount(), 0, "no clock is left once the requests ended");
 });
 
+// The state can move on before the press's own answer comes (a poll), and the user presses again:
+// the first press's wait running out is not the second's.
+test("a press's wait running out leaves a later press alone", async context => {
+    const { use, core } = await trackedHook(context);
+    void use().start("japanese");
+    use().updateState(playing(1));
+    use().updateState(ended(1, 1, "completed"));
+    vi.advanceTimersByTime(2000);
+    void use().start("multilingual");
+    assert.deepEqual([use().audition.phase, use().audition.profile], ["pending", "multilingual"]);
+    vi.advanceTimersByTime(3000);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["pending", null], "the first press's wait ran out");
+    vi.advanceTimersByTime(2000);
+    assert.deepEqual([use().audition.phase, use().audition.error], ["idle", "voice_audition_unconfirmed"], "the second's own wait ran out");
+    assert.deepEqual(core.waiting(), ["/run/start_voice_audition", "/run/start_voice_audition"]);
+});
+
 // A press whose wait ran out is idle; the user presses again. The first press's late refusal is not
 // the second's.
 test("a late refusal ends only its own press, not one made after its wait ran out", async context => {

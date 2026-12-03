@@ -54,9 +54,14 @@ test("a press while it says stopped waits for its own answer; the earlier moment
     void s.stop().press();
     s.stop().answered();
     assert.equal(s.stop().stop.phase, "stopped");
+    vi.advanceTimersByTime(1000);
     void s.stop().press();
     assert.deepEqual([s.stop().stop, s.sent], [{ phase: "stopping", press: 2 }, ["/run/stop_voice", "/run/stop_voice"]]);
     vi.advanceTimersByTime(shapes.STOPPED_MS);
+    assert.deepEqual(s.stop().stop, { phase: "stopping", press: 2 });
+    // The first press's request has not been answered either: its wait running out is not the
+    // second press's (#1327).
+    vi.advanceTimersByTime(shapes.STOP_ANSWER_MS - 1000 - shapes.STOPPED_MS);
     assert.deepEqual(s.stop().stop, { phase: "stopping", press: 2 });
     s.stop().answered();
     assert.deepEqual(s.stop().stop, { phase: "stopped", press: 2 });
