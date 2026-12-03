@@ -548,6 +548,115 @@ fn the_overlay_and_speech_hooks_get_each_message_and_a_failure_is_reported() {
     run.ui.stop();
 }
 
+/// #1077: the VR panel's route switches of the chatbox. Each of the voice and typed chat has its
+/// own: off, its chatbox is not sent (said as sending to VRChat off); without its translation, the
+/// original goes alone. The other route is not touched, and the switches are saved.
+#[test]
+fn each_chatbox_route_has_its_own_switch_and_translation() {
+    let run = start(json!({}), None);
+    let core = run.ui.backend.core().clone();
+    run.translate_with_deepl();
+    let defaults = run.ui.ok("/get/data/route_switches", None);
+    for id in ["mic_chatbox", "chat_chatbox", "speaker_caption", "ocr_caption"] {
+        assert_eq!(defaults[id], json!({ "on": true, "translate": true }), "{id} starts as before it had a switch");
+    }
+
+    // Typed chat without its translation: the original alone, while the voice keeps its own.
+    let answer = run.ui.ok("/set/data/route_switches", Some(json!({ "chat_chatbox": { "translate": false } })));
+    assert_eq!(answer["chat_chatbox"], json!({ "on": true, "translate": false }));
+    assert_eq!(answer["mic_chatbox"], json!({ "on": true, "translate": true }), "a route left out keeps its value");
+    let result = run.chat("m-1", "こんにちは");
+    assert_eq!(result["translations"][0]["message"], "deepl-free:EN-US:こんにちは", "the log still has the translation");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"));
+    // "Only the translation" has nothing to send then, so it sends the original.
+    run.ui.ok("/set/enable/send_only_translated_messages", None);
+    run.chat("m-2", "さようなら");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("さようなら"));
+    run.ui.ok("/set/disable/send_only_translated_messages", None);
+
+    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
+    let heard = |text: &str| Recognized { text: text.into(), language: Some("Japanese".into()), ..Recognized::default() };
+    core.deliver_transcription(Source::Mic, heard("おはよう"), None);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("おはよう\ndeepl-free:EN-US:おはよう"));
+
+    // Typed chat off: nothing reaches the chatbox, and the row says it was not sent by a setting.
+    run.ui.ok("/set/data/route_switches", Some(json!({ "chat_chatbox": { "on": false } })));
+    let result = run.chat("m-3", "またね");
+    assert_eq!(result["delivery_reason"], "vrchat_off");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+    // The voice still goes.
+    core.deliver_transcription(Source::Mic, heard("こんばんは"), None);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんばんは\ndeepl-free:EN-US:こんばんは"));
+    // And the voice off too.
+    run.ui.ok("/set/data/route_switches", Some(json!({ "mic_chatbox": { "on": false } })));
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Mic, heard("おやすみ"), None);
+    run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+
+    // The flow view says the same of the chatbox.
+    let flow = run.ui.ok("/get/data/io_flow", None);
+    let chatbox = |side: &str| flow[side]["outputs"].as_array().unwrap().iter().find(|o| o["id"] == "chatbox").cloned().unwrap();
+    if !flow.is_null() {
+        assert_eq!((chatbox("voice")["on"].clone(), chatbox("chat")["on"].clone()), (json!(false), json!(false)));
+    }
+
+    // A value of another shape is refused and changes nothing.
+    for bad in [json!({ "chat_chatbox": { "on": "yes" } }), json!({ "chat_chatbox": true }), json!([]), json!(null)] {
+        let answer = run.ui.request("/set/data/route_switches", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+    }
+    // A route this version does not know is left out.
+    let answer = run.ui.ok("/set/data/route_switches", Some(json!({ "a_later_route": { "on": false } })));
+    assert!(answer.get("a_later_route").is_none());
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["ROUTE_SWITCHES"]["chat_chatbox"], json!({ "on": false, "translate": false }));
+    run.ui.stop();
+}
+
+/// #1077: the other party's subtitles on the VR logs follow their route's switches: their voice
+/// (both logs) and their chatbox read by OCR (the large log).
+#[test]
+fn the_subtitles_of_the_other_party_follow_their_routes() {
+    let run = start(json!({ "OVERLAY_SMALL_LOG": true, "OVERLAY_LARGE_LOG": true }), None);
+    let core = run.ui.backend.core().clone();
+    let overlays: Arc<Mutex<Vec<OverlayMessage>>> = Arc::default();
+    let o = Arc::clone(&overlays);
+    core.set_message_hooks(Some(Arc::new(move |event: &OverlayMessage| {
+        o.lock().unwrap().push(event.clone());
+        Ok(())
+    })), None);
+    run.translate_with_deepl();
+    core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
+    core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
+    let heard = |text: &str| Recognized { text: text.into(), language: Some("English".into()), ..Recognized::default() };
+    let shown = |source: Source, text: &str| {
+        overlays.lock().unwrap().clear();
+        let endpoint = if source == Source::Ocr { "/run/transcription_ocr_message" } else { "/run/transcription_receive_speaker_message" };
+        let mark = run.ui.lines().len();
+        core.deliver_transcription(source, heard(text), None);
+        run.ui.wait_endpoint(mark, endpoint);
+        overlays.lock().unwrap().iter().map(|o| (o.log, o.message.clone(), o.translations.len())).collect::<Vec<_>>()
+    };
+
+    assert_eq!(shown(Source::Speaker, "hello"), [(OverlayLog::Small, Some("hello".into()), 1), (OverlayLog::Large, Some("hello".into()), 1)]);
+    assert_eq!(shown(Source::Ocr, "hi"), [(OverlayLog::Large, Some("hi".into()), 1)]);
+
+    // Their voice without its translation: the original alone, on both logs, also with "only the
+    // translations" on; their chatbox keeps its translation.
+    run.ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "translate": false } })));
+    run.ui.ok("/set/enable/overlay_show_only_translated_messages", None);
+    assert_eq!(shown(Source::Speaker, "good morning"), [(OverlayLog::Small, Some("good morning".into()), 0), (OverlayLog::Large, Some("good morning".into()), 0)]);
+    assert_eq!(shown(Source::Ocr, "bye"), [(OverlayLog::Large, None, 1)]);
+    run.ui.ok("/set/disable/overlay_show_only_translated_messages", None);
+
+    // Off: neither log shows them; the main window's log still does (the push above waited for it).
+    run.ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "on": false }, "ocr_caption": { "on": false } })));
+    assert_eq!(shown(Source::Speaker, "good night"), []);
+    assert_eq!(shown(Source::Ocr, "see you"), []);
+    run.ui.stop();
+}
+
 #[test]
 fn the_chat_providers_get_the_recent_conversation() {
     let run = start(json!({}), None);

@@ -44,6 +44,12 @@ const MIRRORED_DATA: Readonly<Record<string, Check>> = {
     VrVoiceControls: object({ tts: object({ on: boolean, pending: boolean }), stop: object({ offered: boolean, phase: string }) }),
     // The names of the user's own translation models, by weight.
     VrCustomTranslationModelNames: mapOf(string),
+    // The route switches as the main window works them out (routes/routeSwitches.ts, #1077).
+    VrRoutes: object({
+        routes: mapOf(object({ on: boolean, translate: boolean, pending: boolean, block: nullable(string) })),
+        preset: nullable(string),
+        running: boolean,
+    }),
 };
 
 // The names whose data is checked, for the tests.

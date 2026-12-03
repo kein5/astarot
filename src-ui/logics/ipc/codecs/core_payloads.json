@@ -8616,6 +8616,42 @@
       "quiet_greeting": false,
       "chatbox": false
     },
+    "/get/data/route_switches": {
+      "mic_chatbox": {
+        "on": true,
+        "translate": true
+      },
+      "chat_chatbox": {
+        "on": true,
+        "translate": true
+      },
+      "speaker_caption": {
+        "on": true,
+        "translate": true
+      },
+      "ocr_caption": {
+        "on": true,
+        "translate": true
+      }
+    },
+    "/set/data/route_switches": {
+      "mic_chatbox": {
+        "on": true,
+        "translate": true
+      },
+      "chat_chatbox": {
+        "on": true,
+        "translate": true
+      },
+      "speaker_caption": {
+        "on": true,
+        "translate": true
+      },
+      "ocr_caption": {
+        "on": true,
+        "translate": true
+      }
+    },
     "/get/data/realtime_asr_endpoints": {
       "source": "mic",
       "endpoints": [

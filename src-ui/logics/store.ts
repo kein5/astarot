@@ -24,6 +24,8 @@ import type { IoFlow, Trace } from "./flow/ioFlow.ts";
 import type { LanguageMutationState } from "./main/languageMutationCoordinator.ts";
 import type { SwitchBlocks } from "./main/switchBlocks.ts";
 import type { VrVoiceControls } from "./voice/useVoiceControls.ts";
+import { INITIAL_VR_ROUTES } from "./routes/routeSwitches.ts";
+import type { VrRoutes } from "./routes/routeSwitches.ts";
 import type { MessageLogRow } from "./transcription/realtimeCaptionState.ts";
 import type { SpeakerNames } from "./common/speakerNames.ts";
 import { TOGGLED_SWITCHES } from "./catalog/index.ts";
@@ -257,6 +259,10 @@ export const { atomInstance: Atom_MicCaptureWaiting, useHook: useStore_MicCaptur
 // run the main window's own switch and stop.
 export const { atomInstance: Atom_VrVoiceControls, useHook: useStore_VrVoiceControls } = createAtomWithHook(
     initial<VrVoiceControls>({ tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } }), "VrVoiceControls", { is_state_ok: true });
+// The VR panel's route switches (#1077), as the main window works them out (routes/useRouteControls.ts)
+// and VrRoutesController puts them here; the panel's presses come back as vr-panel-route.
+export const { atomInstance: Atom_VrRoutes, useHook: useStore_VrRoutes } = createAtomWithHook(
+    initial<VrRoutes>(INITIAL_VR_ROUTES), "VrRoutes", { is_state_ok: true });
 export const { atomInstance: Atom_MainFunctionsStateMemory, useHook: useStore_MainFunctionsStateMemory } = createAtomWithHook(initial<MainFunctionsStateMemory>({}), "MainFunctionsStateMemory");
 // The quick setting open over the main window: none, or the update page (ModalController.tsx).
 export type OpenedQuickSetting = "" | "update_software";

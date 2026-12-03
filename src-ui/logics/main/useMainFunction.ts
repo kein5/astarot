@@ -112,6 +112,16 @@ const mainSwitch = (feature: ToggledFeature, current: AtomState<boolean>, send: 
     return { current, toggle, set, update, pending };
 };
 
+// Turns a main switch the core turns on or off from outside React (the VR panel's route switches,
+// #1077), with its state of the moment: nothing while a change is on its way or when it already is so.
+export const setMainSwitch = (id: ToggledSwitchId, on: boolean): void => {
+    const feature = TOGGLED_SWITCHES.find(candidate => candidate.id === id);
+    if (!feature) return;
+    const current = getDefaultStore().get(Atom_SwitchStates)[id];
+    if (current.state === "pending" || current.data === on) return;
+    mainSwitch(feature, current, sendCommand).set(on);
+};
+
 export const useMainFunction = () => {
     const appWindow = windowContext.appWindow;
 

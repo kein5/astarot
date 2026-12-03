@@ -302,6 +302,11 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         core.stop_talk_proxy_unless_enabled();
         reply
     });
+    // The route switches the VR panel turns (#1077): which outputs take their input, and whether
+    // with the translation. A request may give some routes and some fields; the rest keep theirs.
+    b.get("/get/data/route_switches", OPEN, keys::ROUTE_SWITCHES);
+    let route_switches = store(core, keys::ROUTE_SWITCHES, UiErrorCode::ValidationConfigValueInvalid);
+    b.add("/set/data/route_switches", OPEN, route_switches);
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
     let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);

@@ -22,7 +22,9 @@ pub use persistence::{
     Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, RETIRED_KEYS, SaveFailed, SaveRecovered, SecretFailed, SecretStored,
     to_python_json, version_newer,
 };
-pub use objects::{AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, TranslationAffixes};
+pub use objects::{
+    AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+};
 pub(crate) use persistence::{random_suffix, remove_leftover_temporaries, write_config};
 pub use typed::{
     AdapterConfig, AppConfig, AppearanceConfig, AudioConfig, ExperimentalConfig, FixedValues, GROUPS, HotkeyConfig, Kind, LiveSwitches,

@@ -1552,7 +1552,8 @@ impl Core {
         if !valid() {
             return false;
         }
-        if self.config().read(keys::OVERLAY_LARGE_LOG) {
+        // The other party's subtitles follow their route's switch (#1077).
+        if self.config().read(keys::OVERLAY_LARGE_LOG) && snapshot.route_on(spec(source).caption_route()) {
             let namespace = payload["namespace"].as_str().unwrap_or("").to_string();
             let state = payload["state"].as_str().unwrap_or("").to_string();
             let item = payload["item_id"].as_str().unwrap_or("").to_string();
@@ -1703,7 +1704,10 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 /// the caption's update arrived with, not from the settings when it is drawn (decision 80).
 /// The destinations are the targets for the microphone and the own languages for the speaker.
 fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot) -> super::overlay::OverlayMessage {
-    let rows = payload["translations"].as_array().cloned().unwrap_or_default();
+    // The other party's subtitles without their route's translation show the original alone (#1077).
+    let route = spec(source).caption_route();
+    let translated = route.is_none() || snapshot.route_translates(route);
+    let rows = if translated { payload["translations"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
     let original = payload.get("original").cloned().unwrap_or_else(|| json!({ "message": payload["text"], "transliteration": [] }));
     super::overlay::OverlayMessage {
         received: source == Source::Speaker,
@@ -1720,7 +1724,7 @@ fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot) -> supe
             .map(|labels| labels.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default(),
         session: payload["namespace"].as_str().map(str::to_string),
-        only_translated: snapshot.overlay_only_translated,
+        only_translated: snapshot.overlay_only_translated && translated,
     }
 }
 
@@ -1834,6 +1838,7 @@ mod tests {
             format_parts: crate::config::SettingValue::from_stored(&Value::Null),
             multi_target,
             history_generation: 0,
+            routes: crate::config::RouteSwitches::default(),
         }
     }
 

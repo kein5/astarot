@@ -1,0 +1,91 @@
+import { atom, getDefaultStore } from "jotai";
+import type { Getter } from "jotai";
+import { selectAtom } from "jotai/utils";
+import { Atom_SwitchBlocks, Atom_SwitchStates } from "@store";
+import { sendCommand } from "../common/ipcClient.ts";
+import { settingAtomOf } from "../configs/config_page_setter/ui_config_setter.ts";
+import { setMainSwitch } from "../main/useMainFunction.ts";
+import { send as sendVoice, voice } from "../voice/useVoice.ts";
+import { rvcSwitchAtom, ttsSwitchAtom, voiceControls } from "../voice/useVoiceControls.ts";
+import { actionChanges, DEFAULT_CORE_ROUTES, parseVrRouteAction, vrRoutesOf } from "./routeSwitches.ts";
+import type { CoreRouteSwitches, InputSwitchId, RouteChange, RouteSources, VrRoutes } from "./routeSwitches.ts";
+
+// The VR panel's route switches as the main window holds them (#1077): what the panel shows
+// (vrRoutesAtom, mirrored as VrRoutes) and what its presses do (runVrRouteAction). The presses go
+// through the main window's own switches, as the launcher's do, so each keeps its checks: a switch
+// whose setup is missing does not start, and a refusal is said as a notice on the desktop.
+
+const isCoreRoutes = (value: unknown): value is CoreRouteSwitches =>
+    typeof value === "object" && value !== null && Object.keys(DEFAULT_CORE_ROUTES).every(id => id in value);
+
+// Everything the routes are drawn from, read from the main window's atoms.
+const sourcesOf = (get: Getter): RouteSources => {
+    const states = get(Atom_SwitchStates);
+    const toggled = (id: "transcription_send" | "transcription_receive" | "ocr") =>
+        ({ on: states[id].data === true, pending: states[id].state === "pending" });
+    const tts = get(ttsSwitchAtom), rvc = get(rvcSwitchAtom);
+    const blocks = get(Atom_SwitchBlocks).data;
+    const reasons: Partial<Record<InputSwitchId | "translation", string>> = {};
+    for (const id of ["translation", "transcription_send", "transcription_receive", "ocr", "tts", "rvc"] as const) {
+        const block = blocks[id];
+        if (block) reasons[id] = block.reason;
+    }
+    const routes = get(settingAtomOf("RouteSwitches")).data;
+    // Not known before the core's first answer: no speech mode then.
+    const settings = get(voice.atoms.settings) ?? {};
+    return {
+        translation: states.translation.data === true,
+        switches: {
+            transcription_send: toggled("transcription_send"), transcription_receive: toggled("transcription_receive"), ocr: toggled("ocr"),
+            tts: { on: tts.on, pending: tts.pending }, rvc: { on: rvc.on, pending: rvc.pending },
+        },
+        sendToVrc: get(settingAtomOf("EnableSendMessageToVrc")).data === true,
+        smallLog: get(settingAtomOf("IsEnabledOverlaySmallLog")).data === true,
+        largeLog: get(settingAtomOf("IsEnabledOverlayLargeLog")).data === true,
+        voice: { mode: settings.mode, mic_mode: settings.mic_mode, conversion: settings.conversion, direct_policy: settings.direct_policy },
+        routes: isCoreRoutes(routes) ? routes : DEFAULT_CORE_ROUTES,
+        blocks: reasons,
+    };
+};
+
+const sourcesAtom = atom(sourcesOf);
+
+// What the panel draws; the same object while it reads the same (the voice status is polled every
+// second).
+export const vrRoutesAtom = selectAtom(atom(get => vrRoutesOf(get(sourcesAtom))), value => value,
+    (a, b) => JSON.stringify(a) === JSON.stringify(b));
+
+// One change, made with the main window's own press of it.
+const run = (change: RouteChange): void => {
+    switch (change.kind) {
+        case "switch":
+            if (change.id === "tts") { if (getDefaultStore().get(ttsSwitchAtom).on !== change.on) voiceControls.toggleTts(); return; }
+            if (change.id === "rvc") { if (getDefaultStore().get(rvcSwitchAtom).on !== change.on) voiceControls.toggleRvc(); return; }
+            setMainSwitch(change.id, change.on);
+            return;
+        case "toggle":
+            void sendCommand(`/set/${change.on ? "enable" : "disable"}/${change.endpoint}`);
+            return;
+        case "voice_settings":
+            void sendVoice("/set/data/voice_settings", change.value);
+            return;
+        case "route_switches":
+            void sendCommand("/set/data/route_switches", change.value);
+            return;
+        case "stop_voice":
+            voiceControls.pressStop();
+            return;
+    }
+};
+
+// A press of the panel's routes (vr-panel-route), with the state of the moment. One of another shape
+// does nothing. `paused`: the settings pause the main features, so only "stop all" is taken.
+export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
+    const action = parseVrRouteAction(payload);
+    if (!action || (paused && !("stop_all" in action))) return false;
+    const store = getDefaultStore();
+    for (const change of actionChanges(sourcesOf(target => store.get(target)), action)) run(change);
+    return true;
+};
+
+export type { VrRoutes };

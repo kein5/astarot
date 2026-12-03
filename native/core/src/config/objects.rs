@@ -1,5 +1,5 @@
 //! The settings whose value is an object of the core's own, as Rust types (#1477): the
-//! experimental features, the avatar link's parameters and the message formats.
+//! experimental features, the route switches, the avatar link's parameters and the message formats.
 //!
 //! Each setting's check in [`schema`](super::schema) keeps the rules: which fields a request may
 //! change and what the value keeps of a saved file. A type here reads the value the check left,
@@ -33,6 +33,64 @@ impl SettingValue for ExperimentalFeatures {
     }
     fn to_stored(&self) -> Value {
         Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(self.is_on(id)))).collect())
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
+}
+
+/// The routes of [`RouteSwitches`] (#1077), in the order the setting keeps them: the user's own voice
+/// and typed chat to VRChat's chatbox, and the other party's voice and chatbox to the VR subtitles.
+pub const ROUTE_IDS: &[&str] = &["mic_chatbox", "chat_chatbox", "speaker_caption", "ocr_caption"];
+
+/// One route of [`RouteSwitches`]: whether its output takes the input, and whether it takes the
+/// translation as well as the original.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteSwitch {
+    pub on: bool,
+    pub translate: bool,
+}
+
+impl Default for RouteSwitch {
+    /// On and translated: what every route did before it had a switch.
+    fn default() -> Self {
+        Self { on: true, translate: true }
+    }
+}
+
+/// `ROUTE_SWITCHES` (#1077): the switches of the routes whose output had none of its own, as the
+/// VR panel's route switches turn them. The main switches still turn the inputs (mic input,
+/// listening, chat reading) and translation as a whole; a route here only chooses whether its output
+/// takes what the input gives, and whether with the translation. A route that is missing, or a field
+/// of another type, reads as on and translated.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RouteSwitches {
+    routes: [RouteSwitch; ROUTE_IDS.len()],
+}
+
+impl RouteSwitches {
+    /// The switch of route `id`; a route this version does not know reads as on and translated.
+    pub fn get(&self, id: &str) -> RouteSwitch {
+        ROUTE_IDS.iter().position(|known| *known == id).map(|index| self.routes[index]).unwrap_or_default()
+    }
+}
+
+impl SettingValue for RouteSwitches {
+    fn from_stored(value: &Value) -> Self {
+        let routes = std::array::from_fn(|index| {
+            let route = &value[ROUTE_IDS[index]];
+            let field = |name: &str| route.get(name).and_then(Value::as_bool).unwrap_or(true);
+            RouteSwitch { on: field("on"), translate: field("translate") }
+        });
+        Self { routes }
+    }
+    fn to_stored(&self) -> Value {
+        let routes: Map<String, Value> = ROUTE_IDS
+            .iter()
+            .zip(&self.routes)
+            .map(|(id, route)| (id.to_string(), json!({ "on": route.on, "translate": route.translate })))
+            .collect();
+        Value::Object(routes)
     }
     fn holds(value: &Value) -> bool {
         Self::from_stored(value).to_stored() == *value

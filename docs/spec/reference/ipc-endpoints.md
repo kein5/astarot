@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (581: get 256, set 146, delete 13, enable 52, disable 55, run 59)
+## Requests (583: get 257, set 147, delete 13, enable 52, disable 55, run 59)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -125,6 +125,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/saved_phrases` | set | accepted | useSavedPhrases.setSuccessSavedPhrases | masked in the log |
 | `/get/data/experimental_features` | get | accepted | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
 | `/set/data/experimental_features` | set | accepted | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
+| `/get/data/route_switches` | get | accepted | useRoutes.updateFromBackendRouteSwitches |  |
+| `/set/data/route_switches` | set | accepted | useRoutes.setSuccessRouteSwitches |  |
 | `/get/data/usage_presets` | get | accepted | useUsagePresets.updateFromBackendUsagePresets |  |
 | `/set/data/usage_presets` | set | accepted | useUsagePresets.setSuccessUsagePresets |  |
 | `/get/data/usage_environment` | get | accepted | useUsageEnvironment.updateFromBackendUsageEnvironment |  |
@@ -802,7 +804,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（581件: 取得 256、設定 146、削除 13、有効化 52、無効化 55、実行 59）
+## 要求（583件: 取得 257、設定 147、削除 13、有効化 52、無効化 55、実行 59）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -915,6 +917,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/saved_phrases` | 設定 | 可 | useSavedPhrases.setSuccessSavedPhrases | ログで伏せる |
 | `/get/data/experimental_features` | 取得 | 可 | useExperimentalFeatures.updateFromBackendExperimentalFeatures |  |
 | `/set/data/experimental_features` | 設定 | 可 | useExperimentalFeatures.setSuccessExperimentalFeatures |  |
+| `/get/data/route_switches` | 取得 | 可 | useRoutes.updateFromBackendRouteSwitches |  |
+| `/set/data/route_switches` | 設定 | 可 | useRoutes.setSuccessRouteSwitches |  |
 | `/get/data/usage_presets` | 取得 | 可 | useUsagePresets.updateFromBackendUsagePresets |  |
 | `/set/data/usage_presets` | 設定 | 可 | useUsagePresets.setSuccessUsagePresets |  |
 | `/get/data/usage_environment` | 取得 | 可 | useUsageEnvironment.updateFromBackendUsageEnvironment |  |

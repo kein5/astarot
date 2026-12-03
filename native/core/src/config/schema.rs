@@ -795,6 +795,40 @@ fn experimental_features() -> Check {
     })
 }
 
+/// `ROUTE_SWITCHES` (#1077): `{route: {on, translate}}` for the routes of
+/// [`ROUTE_IDS`](super::ROUTE_IDS). A request may give some routes and some fields of each; what it
+/// leaves out keeps its value. A field that is not `true` or `false`, or a route that is not an
+/// object, refuses the value. A route this version does not know is left out (a later version may
+/// have one more), so a file saved by it still loads.
+pub(crate) fn normalize_route_switches(value: &Value, current: &Value) -> Option<Value> {
+    let given = value.as_object()?;
+    let mut new = Map::new();
+    for id in super::ROUTE_IDS {
+        let mut route = Map::new();
+        for field in ["on", "translate"] {
+            let saved = current.get(*id).and_then(|route| route.get(field)).and_then(Value::as_bool).unwrap_or(true);
+            let enabled = match given.get(*id) {
+                Some(route) => match route.as_object()?.get(field) {
+                    Some(flag) => flag.as_bool()?,
+                    None => saved,
+                },
+                None => saved,
+            };
+            route.insert(field.to_string(), Value::Bool(enabled));
+        }
+        new.insert(id.to_string(), Value::Object(route));
+    }
+    Some(Value::Object(new))
+}
+
+fn route_switches() -> Check {
+    validated(|value, ctx| normalize_route_switches(value, &ctx.get("ROUTE_SWITCHES")))
+}
+
+fn route_switches_default() -> Value {
+    normalize_route_switches(&json!({}), &Value::Null).expect("an empty change is taken")
+}
+
 /// The usage presets the user can pick at the top of the settings menu (#554): what the app is used
 /// for, the second of the two axes the presets have had since #1569 (the design
 /// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, decisions ★2 and ★3).
@@ -1070,6 +1104,9 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
         key("SEND_MESSAGE_TO_VRC", b()),
+        // The VR panel's route switches (#1077): which outputs take their input, and whether with
+        // the translation. Every route starts on and translated, as before it had a switch.
+        key("ROUTE_SWITCHES", route_switches()),
         key("SEND_RECEIVED_MESSAGE_TO_VRC", b()),
         key("LOGGER_FEATURE", b()),
         key("VRC_MIC_MUTE_SYNC", b()),
@@ -1367,6 +1404,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(true)),
+        ("ROUTE_SWITCHES", route_switches_default()),
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(false)),
         ("LOGGER_FEATURE", json!(false)),
         ("VRC_MIC_MUTE_SYNC", json!(false)),
@@ -1473,6 +1511,25 @@ mod tests {
     fn a_value_that_is_not_a_bool_refuses_the_request() {
         for bad in [json!({ "first_trial": 1 }), json!({ "first_trial": "true" }), json!({ "first_trial": null }), json!("x"), json!([])] {
             assert_eq!(normalize_experimental_features(IDS, &bad, &json!({})), None, "{bad}");
+        }
+    }
+
+    /// #1077: a route or a field left out keeps its value; a new one is on and translated, and a
+    /// route this version does not know is left out.
+    #[test]
+    fn a_route_switch_left_out_keeps_its_value() {
+        use super::normalize_route_switches;
+        let both = json!({ "on": true, "translate": true });
+        let fresh = normalize_route_switches(&json!({}), &serde_json::Value::Null).unwrap();
+        assert_eq!(fresh, json!({ "mic_chatbox": both, "chat_chatbox": both, "speaker_caption": both, "ocr_caption": both }));
+        let changed = normalize_route_switches(&json!({ "ocr_caption": { "on": false }, "later": { "on": false } }), &fresh).unwrap();
+        assert_eq!(changed["ocr_caption"], json!({ "on": false, "translate": true }));
+        assert_eq!(changed["mic_chatbox"], both);
+        assert!(changed.get("later").is_none());
+        let again = normalize_route_switches(&json!({ "ocr_caption": { "translate": false } }), &changed).unwrap();
+        assert_eq!(again["ocr_caption"], json!({ "on": false, "translate": false }));
+        for bad in [json!({ "ocr_caption": { "on": 0 } }), json!({ "ocr_caption": null }), json!({ "ocr_caption": [] }), json!([]), json!("x")] {
+            assert_eq!(normalize_route_switches(&bad, &fresh), None, "{bad}");
         }
     }
 }

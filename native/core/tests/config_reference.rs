@@ -128,8 +128,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // edge and came out unturned. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
 // parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
-// it recognized.
-const CORE_ONLY_KEYS: [&str; 41] = [
+// it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches.
+const CORE_ONLY_KEYS: [&str; 42] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -171,6 +171,7 @@ const CORE_ONLY_KEYS: [&str; 41] = [
     "TRAY_COMPANION_ROTATION",
     "VRCHAT_PRESENCE_CHECK",
     "MIC_CONFIRM_BEFORE_SEND",
+    "ROUTE_SWITCHES",
 ];
 const CORE_ONLY_AUTH_KEYS: [&str; 2] = ["Google_Cloud_API", "Papago_API"];
 /// The engines the core adds after DeepL (the official APIs, #277).
