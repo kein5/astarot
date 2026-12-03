@@ -554,7 +554,11 @@ impl Writer {
         if self.threaded {
             shared.arrived.notify_one();
         } else {
-            shared.write_waiting();
+            // Without the thread, the caller that writes also writes what came meanwhile, the note
+            // of a line dropped while it wrote included: a dropped line's caller does not write.
+            while lock(&shared.queue).pending() {
+                shared.write_waiting();
+            }
         }
     }
 }
@@ -1094,6 +1098,34 @@ mod tests {
         log.error("Written before the call returns");
         assert!(read(dir.path(), "error.log").contains("Written before the call returns"));
         assert!(log.flush(Duration::ZERO));
+    }
+
+    #[test]
+    fn without_its_thread_a_line_dropped_while_another_is_written_is_told_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::writing(dir.path(), false);
+        let process = log.writers()[0];
+        lock(&process.shared.queue).limit = 1;
+        let (entered, writing) = mpsc::channel::<()>();
+        let (release, released) = mpsc::channel::<()>();
+        let (entered, released) = (Mutex::new(entered), Mutex::new(released));
+        *lock(&process.shared.before_line) = Some(Box::new(move |line: &str| {
+            if line.contains("The line being written") {
+                let _ = lock(&entered).send(());
+                let _ = lock(&released).recv();
+            }
+        }));
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| log.step("The line being written", None));
+            writing.recv_timeout(TIMEOUT).expect("the caller writes its line");
+            log.step("A dropped line", None);
+            release.send(()).unwrap();
+            writer.join().unwrap();
+        });
+        log.step("A line after the note", None);
+        let written = read(dir.path(), "process.log");
+        assert!(written.contains(" - process - WARNING - 1 line was dropped"), "{written}");
+        assert!(written.contains("A line after the note") && !written.contains("A dropped line"), "{written}");
     }
 
     #[test]
