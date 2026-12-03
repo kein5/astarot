@@ -73,7 +73,7 @@ A cause goes to `error.log`. Who writes it depends on where the failure is seen:
 - Where a crate below the core sees the failure on a thread of its own, it writes the same line through the process-wide reporter of the audio route (`astarot_audio_routing::report`). The core points the reporter at its log when it starts (`AudioDevices::new` in `native/core/src/controller/audio_devices.rs`). The audio route, the voice changer and realtime recognition write their causes this way.
 - Chat reading keeps the cause in its `Failure` and writes it through the log the core hands it: the first failure of a streak in full, then at most one summary a minute (`FailureLog` in `native/ocr-runtime/src/failure.rs`).
 
-The log is written to a file in place, so a slow write holds up whoever writes it. Write a cause after the failure has been told and after anything others wait for: realtime recognition keeps the cause with its failed state and writes it as the session thread's last step, after the session has said that it ended, and a failed capture only keeps its cause. A cause written that late can be lost when the app exits right after the failure. Every writer shares the one log and its lock, so a write that stalls still holds up the others (#1350).
+The log is written to a file in place, so a slow write holds up whoever writes it. Write a cause after the failure has been told and after anything others wait for: realtime recognition keeps the cause with its failed state and writes it as the session thread's last step, after the session has said that it ended, and a failed capture only keeps its cause. A cause written that late can be lost when the app exits right after the failure. Every writer shares the one log and its lock, so a write that stalls still holds up the others (#1797).
 
 ## Adding a failure
 
@@ -94,7 +94,7 @@ What the checks do not catch: where the core reads a code it got from another cr
 
 ## Parts that do not follow it yet
 
-As of 2026-12-03, these parts still hold codes as strings (#1350):
+As of 2026-12-03, these parts still hold codes as strings (#1796):
 
 - The speech server's codes (`codes` in `native/speech-server/src/lib.rs`) and the llama.cpp server's (`codes` in `native/llama-server/src/lib.rs`): `&'static str` constants.
 - The core's own codes in realtime recognition's start (`native/core/src/controller/realtime_asr.rs`) and in the voice controller (the audition's `voice_audition_*`, `direct_voice_stop_required`). Direct voice's `speak` carries its caller's codes as strings (`SpeakFailure::Caller` in `native/voice-conversion/src/process.rs`).
@@ -176,7 +176,7 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 - 中核より下のクレートが自分のスレッドで失敗を見るところでは、音声経路のプロセス全体の報告先（`astarot_audio_routing::report`）を通して同じ形の行を書く。中核は起動するときにこの報告先を自分のログに向ける（`native/core/src/controller/audio_devices.rs`の`AudioDevices::new`）。音声経路、ボイスチェンジャー、リアルタイム認識は、この方法で原因を書く。
 - チャット読み取りは、原因を`Failure`に持ち、中核が渡すログを通して書く。続く失敗の最初の1件はそのまま書き、そのあとは1分に1回までまとめを書く（`native/ocr-runtime/src/failure.rs`の`FailureLog`）。
 
-ログはファイルへその場で書くので、書き込みが遅いと書く側が待たされる。原因は、失敗を伝えたあと、ほかが待つことを済ませたあとで書く。リアルタイム認識は、原因を失敗の状態と一緒に持ち、セッションが終わったと知らせたあとのスレッドの最後の手順で書く。失敗した録音は原因を残すだけで書かない。これほど遅く書く原因は、失敗の直後にアプリが終わると失われることがある。書き手はみな1つのログとそのロックを共有するので、詰まった書き込みはほかの書き手も待たせる（#1350）。
+ログはファイルへその場で書くので、書き込みが遅いと書く側が待たされる。原因は、失敗を伝えたあと、ほかが待つことを済ませたあとで書く。リアルタイム認識は、原因を失敗の状態と一緒に持ち、セッションが終わったと知らせたあとのスレッドの最後の手順で書く。失敗した録音は原因を残すだけで書かない。これほど遅く書く原因は、失敗の直後にアプリが終わると失われることがある。書き手はみな1つのログとそのロックを共有するので、詰まった書き込みはほかの書き手も待たせる（#1797）。
 
 ## 失敗を足すとき
 
@@ -197,7 +197,7 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 
 ## まだ規約に沿っていない部分
 
-2026-12-03の時点で、次の部分はまだコードを文字列で持つ（#1350）。
+2026-12-03の時点で、次の部分はまだコードを文字列で持つ（#1796）。
 
 - 音声サーバーのコード（`native/speech-server/src/lib.rs`の`codes`）とllama.cppのサーバーのコード（`native/llama-server/src/lib.rs`の`codes`）。`&'static str`の定数である。
 - リアルタイム認識の開始（`native/core/src/controller/realtime_asr.rs`）と音声の制御（試聴の`voice_audition_*`、`direct_voice_stop_required`）にある中核自身のコード。直接音声の`speak`は、呼び手のコードを文字列で運ぶ（`native/voice-conversion/src/process.rs`の`SpeakFailure::Caller`）。
