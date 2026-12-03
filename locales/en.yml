@@ -2250,7 +2250,6 @@ voice_ui:
     route_current: "In use: {{route}}"
     route_hint_device: "TTS and direct voice both play on the output device chosen on the Text to speech (TTS) page. Stop direct input before changing it."
     route_hint: "This route is shared by TTS and direct voice. Stop direct input before changing it. Switching to an external cable removes the managed input connection."
-    save_route: "Save audio route"
     discard: "Discard changes"
     save_changes: "Save changes"
     select_rvc: "Use RVC for direct voice"
