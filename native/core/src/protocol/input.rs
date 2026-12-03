@@ -772,8 +772,10 @@ impl FromRequest for Option<EngineVoicesQuery> {
         }
         let object = exactly(data, &["engine", "url", "request_id"])?;
         let engine = INSTALLED_ENGINES.into_iter().find(|engine| object["engine"].as_str() == Some(engine))?;
+        let request_id = request_id(&object["request_id"])?;
+        // The URL, which may be long, is copied last, once the other fields have passed.
         let url = object["url"].as_str()?.to_owned();
-        Some(EngineVoicesQuery::Installed { engine, url, request_id: request_id(&object["request_id"])? })
+        Some(EngineVoicesQuery::Installed { engine, url, request_id })
     }
 }
 
