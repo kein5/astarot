@@ -34,7 +34,7 @@ use zbus::export::futures_core::Stream;
 use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
-use crate::code::Code;
+use crate::code::{Code, failed};
 use crate::portal_shortcuts::worker::wait_until;
 use astarot_error_codes::UiErrorCode;
 use crate::portal_shortcuts::{backends_with, ensure_desktop_file, failure, next, portal_owner_lost, APP_ID, BACKENDS, DESKTOP,
@@ -43,6 +43,8 @@ use crate::portal_shortcuts::{backends_with, ensure_desktop_file, failure, next,
 const INTERFACE: &str = "org.freedesktop.portal.ScreenCast";
 const IMPL_INTERFACE: &str = "org.freedesktop.impl.portal.ScreenCast";
 const HELPER: &str = "astarot-screen-capture";
+/// Where window sharing fails, in the app's log.
+const ORIGIN: &str = "app.screencast";
 /// The folder, private to this process and the helper it starts, where the helper writes the
 /// newest frame and chat reading reads it (`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`). It held the
 /// VR panel's frames too until #1491 handed those over in the process; the names stay.
@@ -300,7 +302,7 @@ impl Helper {
         // Inside the AppImage the app runs with its bundled libraries first; the helper loads the
         // host's PipeWire, with the rest of the host's environment (#924, item 22).
         astarot_app_identity::appimage::restore_host_environment(&mut command);
-        let mut child = command.spawn().map_err(|_| Code::ScreencastHelperFailed)?;
+        let mut child = command.spawn().map_err(failed(Code::ScreencastHelperFailed, ORIGIN, "start_helper"))?;
         let lifeline = child.stdout.take();
         let (sender, lines) = mpsc::channel();
         if let Some(stderr) = child.stderr.take() {
@@ -315,10 +317,10 @@ impl Helper {
                     }
                 }
             });
-            if reader.is_err() {
+            if let Err(error) = reader {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(Code::ScreencastHelperFailed);
+                return Err(failed(Code::ScreencastHelperFailed, ORIGIN, "helper_log_thread")(error));
             }
         }
         Ok(Self { child, lifeline, lines, frame: frame.to_owned() })
@@ -418,7 +420,7 @@ impl Portal {
         check()?;
         ensure_desktop_file()?;
         let deadline = Instant::now() + SETUP_TIMEOUT;
-        let connection = wait_until(deadline, check, Connection::session())?.map_err(failure(Code::PortalUnavailable))?;
+        let connection = wait_until(deadline, check, Connection::session())?.map_err(failure(Code::PortalUnavailable, ORIGIN, "session_bus"))?;
         // Without the registration (an older portal) the request still works; the desktop then
         // shows no app name in its dialog and remembers the choice for an unnamed app.
         let registered = wait_until(deadline, check, connection.call_method(
@@ -429,22 +431,22 @@ impl Portal {
             crate::startup_log("Window sharing: the portal did not accept the app id");
         }
         // Watch owner changes before resolving the owner, so a replacement is not missed.
-        let owners = owner_changes().add_arg(DESTINATION).build().map_err(failure(Code::PortalUnavailable))?;
+        let owners = owner_changes().add_arg(DESTINATION).build().map_err(failure(Code::PortalUnavailable, ORIGIN, "owner_rule"))?;
         let owners = wait_until(deadline, check, MessageStream::for_match_rule(owners, &connection, NonZeroUsize::new(8)))?
-            .map_err(failure(Code::PortalUnavailable))?;
-        let backends = owner_changes().arg0ns(BACKENDS).build().map_err(failure(Code::PortalUnavailable))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "owner_stream"))?;
+        let backends = owner_changes().arg0ns(BACKENDS).build().map_err(failure(Code::PortalUnavailable, ORIGIN, "backend_rule"))?;
         let backends = wait_until(deadline, check, MessageStream::for_match_rule(backends, &connection, NonZeroUsize::new(8)))?
-            .map_err(failure(Code::PortalUnavailable))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "backend_stream"))?;
         let reply = wait_until(deadline, check, connection.call_method(
             Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetNameOwner", &(DESTINATION,),
-        ))?.map_err(failure(Code::PortalUnavailable))?;
-        let destination: String = reply.body().deserialize().map_err(failure(Code::PortalUnavailable))?;
+        ))?.map_err(failure(Code::PortalUnavailable, ORIGIN, "name_owner"))?;
+        let destination: String = reply.body().deserialize().map_err(failure(Code::PortalUnavailable, ORIGIN, "name_owner_answer"))?;
         let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal)
             .sender(destination.as_str())
             .interface("org.freedesktop.portal.Session")
-            .member("Closed").build().map_err(failure(Code::PortalUnavailable))?.to_owned();
+            .member("Closed").build().map_err(failure(Code::PortalUnavailable, ORIGIN, "closed_rule"))?.to_owned();
         let signals = wait_until(deadline, check, MessageStream::for_match_rule(rule, &connection, NonZeroUsize::new(8)))?
-            .map_err(failure(Code::PortalUnavailable))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "closed_stream"))?;
         let sender = connection.unique_name().ok_or(Code::PortalUnavailable)?.trim_start_matches(':').replace('.', "_");
         Ok(Self { connection, destination, sender, counter: 0, request_path: None, session: None, signals, owners, backends,
             holders: Vec::new() })
@@ -473,15 +475,15 @@ impl Portal {
         self.request_path = Some(path.clone());
         let results: Result<HashMap<String, OwnedVariant>, Code> = wait_until(deadline, check, async {
             let request = Proxy::new(&self.connection, self.destination.as_str(), path.as_str(), "org.freedesktop.portal.Request")
-                .await.map_err(failure(Code::PortalUnavailable))?;
-            let mut responses = request.receive_signal("Response").await.map_err(failure(Code::PortalUnavailable))?;
+                .await.map_err(failure(Code::PortalUnavailable, ORIGIN, "request_proxy"))?;
+            let mut responses = request.receive_signal("Response").await.map_err(failure(Code::PortalUnavailable, ORIGIN, "response_signal"))?;
             let portal = Proxy::new(&self.connection, self.destination.as_str(), DESKTOP, INTERFACE)
-                .await.map_err(failure(Code::PortalUnavailable))?;
+                .await.map_err(failure(Code::PortalUnavailable, ORIGIN, "portal_proxy"))?;
             check()?;
-            let _: OwnedObjectPath = portal.call(method, body).await.map_err(failure(Code::PortalRequestFailed))?;
+            let _: OwnedObjectPath = portal.call(method, body).await.map_err(failure(Code::PortalRequestFailed, ORIGIN, "request_call"))?;
             let message = next(&mut responses).await.ok_or(Code::PortalRequestFailed)?;
             let (code, results): (u32, HashMap<String, OwnedVariant>) =
-                message.body().deserialize().map_err(failure(Code::PortalRequestFailed))?;
+                message.body().deserialize().map_err(failure(Code::PortalRequestFailed, ORIGIN, "response_body"))?;
             match code {
                 0 => Ok(results),
                 1 => Err(Code::PortalCancelled),
@@ -528,8 +530,8 @@ impl Portal {
         let reply = wait_until(Instant::now() + SETUP_TIMEOUT, check, self.connection.call_method(
             Some(self.destination.as_str()), DESKTOP, Some(INTERFACE), "OpenPipeWireRemote",
             &(&session, HashMap::<&str, Variant>::new()),
-        ))?.map_err(failure(Code::PortalRequestFailed))?;
-        let remote: zbus::OwnedFd = reply.body().deserialize().map_err(failure(Code::PortalRequestFailed))?;
+        ))?.map_err(failure(Code::PortalRequestFailed, ORIGIN, "pipewire_remote"))?;
+        let remote: zbus::OwnedFd = reply.body().deserialize().map_err(failure(Code::PortalRequestFailed, ORIGIN, "pipewire_remote_answer"))?;
         // The backend that shares the window is running now; a slow answer leaves every backend counting.
         self.holders = wait_until(Instant::now() + HOLDERS_TIMEOUT, || Ok(()), backends_with(&self.connection, IMPL_INTERFACE))
             .unwrap_or_default();
@@ -717,7 +719,7 @@ pub async fn screencast_start(window: WebviewWindow, app: AppHandle, state: Stat
         let stop = stop.clone();
         std::thread::Builder::new().name("astarot-portal-screencast".into())
             .spawn(move || run(app, program, frame, restore_token, stop, reply))
-            .map_err(|_| Code::ScreencastUnavailable)?
+            .map_err(failed(Code::ScreencastUnavailable, ORIGIN, "share_thread"))?
     };
     *state.0.lock().map_err(|_| Code::ScreencastUnavailable)? = Some(Running { stop: stop.clone(), thread });
     // Kept in the command future: when the caller goes away before the answer, the request and
@@ -732,7 +734,9 @@ pub async fn screencast_start(window: WebviewWindow, app: AppHandle, state: Stat
     }
     let mut guard = StopOnDrop(stop, false);
     let limit = SETUP_TIMEOUT * 4 + DIALOG_TIMEOUT + STREAM_TIMEOUT;
-    let answer = tauri::async_runtime::spawn_blocking(move || result.recv_timeout(limit)).await.map_err(|_| Code::PortalUnavailable)?;
+    let answer = tauri::async_runtime::spawn_blocking(move || result.recv_timeout(limit))
+        .await
+        .map_err(failed(Code::PortalUnavailable, ORIGIN, "wait_share"))?;
     let started = answer.map_err(|_| Code::PortalTimeout)??;
     guard.1 = true;
     Ok(started)

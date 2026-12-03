@@ -9,6 +9,12 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 use crate::code::Code;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::code::failed;
+
+/// Where a picker fails, in the app's log.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+const ORIGIN: &str = "app.path_picker";
 
 /// One kind of file a field takes: the name the dialog shows for it, and its extensions
 /// without the dot (`gguf`).
@@ -193,11 +199,11 @@ async fn pick_linux(
         });
         dialog.show();
     })
-    .map_err(|_| unavailable)?;
+    .map_err(failed(unavailable, ORIGIN, "run_on_main_thread"))?;
 
     tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
         .await
-        .map_err(|_| unavailable)
+        .map_err(failed(unavailable, ORIGIN, "wait_dialog"))
 }
 
 #[cfg(target_os = "windows")]
@@ -243,7 +249,7 @@ async fn pick_windows(
     let unavailable = pick.unavailable();
     tauri::async_runtime::spawn_blocking(move || open_dialog_windows(hwnd_raw, start_dir.as_deref(), title.as_deref(), &pick))
         .await
-        .map_err(|_| unavailable)?
+        .map_err(failed(unavailable, ORIGIN, "wait_dialog"))?
 }
 
 #[cfg(target_os = "windows")]
@@ -274,19 +280,21 @@ fn open_dialog_windows(
         }
     }
 
-    let unavailable = || pick.unavailable();
+    // Each step that fails is answered with the picker's code; the log keeps the step and the
+    // HRESULT (#1796).
+    let unavailable = |reason| failed::<::windows::core::Error>(pick.unavailable(), ORIGIN, reason);
     unsafe {
         let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let _guard = ComGuard(init == S_OK || init == S_FALSE);
 
         let dialog: IFileOpenDialog =
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|_| unavailable())?;
-        let options = dialog.GetOptions().map_err(|_| unavailable())?;
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(unavailable("create_dialog"))?;
+        let options = dialog.GetOptions().map_err(unavailable("get_options"))?;
         let kind = match pick {
             Pick::Folder => FOS_PICKFOLDERS,
             Pick::File(_) => FOS_FILEMUSTEXIST,
         };
-        dialog.SetOptions(options | kind | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).map_err(|_| unavailable())?;
+        dialog.SetOptions(options | kind | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).map_err(unavailable("set_options"))?;
         if let Pick::File(filters) = pick {
             if !filters.is_empty() {
                 // The strings stay alive until the dialog has copied them.
@@ -301,7 +309,7 @@ fn open_dialog_windows(
                         pszSpec: PCWSTR(spec.as_ptr()),
                     })
                     .collect();
-                dialog.SetFileTypes(&types).map_err(|_| unavailable())?;
+                dialog.SetFileTypes(&types).map_err(unavailable("set_file_types"))?;
             }
         }
         if let Some(text) = title {
@@ -317,11 +325,13 @@ fn open_dialog_windows(
             if err.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
                 return Ok(None);
             }
-            return Err(unavailable());
+            return Err(unavailable("show")(err));
         }
-        let item = dialog.GetResult().map_err(|_| unavailable())?;
-        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).map_err(|_| unavailable())?;
-        let selected = raw.to_string().map_err(|_| unavailable());
+        let item = dialog.GetResult().map_err(unavailable("get_result"))?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).map_err(unavailable("display_name"))?;
+        let selected = raw.to_string().map_err(|_| {
+            crate::code::report(pick.unavailable(), &astarot_error_codes::DiagnosticCause::new(ORIGIN, "path_not_utf16"))
+        });
         CoTaskMemFree(Some(raw.0 as *const std::ffi::c_void));
         selected.map(Some)
     }

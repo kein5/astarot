@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use serde_json::Value;
 use tauri::ipc::Channel;
 
-use crate::code::Code;
+use crate::code::{Code, failed};
 
 pub const MAIN: &str = "main";
 pub const VR_PANEL: &str = "vr_panel";
@@ -82,7 +82,7 @@ pub fn check_panel_event(sender: &str, event: &str, payload: &Value) -> Result<(
 pub fn vr_panel_send(window: tauri::WebviewWindow, event: String, payload: Value) -> Result<(), Code> {
     use tauri::{Emitter, Manager};
     check_panel_event(window.label(), &event, &payload)?;
-    window.app_handle().emit_to(MAIN, &event, payload).map_err(|_| Code::VrPanelStateUnavailable)
+    window.app_handle().emit_to(MAIN, &event, payload).map_err(failed(Code::VrPanelStateUnavailable, "app.vr_panel", "send_event"))
 }
 
 #[tauri::command]
