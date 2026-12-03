@@ -82,18 +82,18 @@ impl Clip {
     }
 
     /// Reads a WAV file at `path`: a regular file (a link to one too), never a device, a pipe or a
-    /// folder, which could make the read wait or never end. The size is checked before anything is
-    /// read.
+    /// folder, which could make the read wait or never end. The file is opened once, without
+    /// waiting for a pipe's writer, and the opened file itself is checked, so a path changed after a
+    /// look at it cannot hand over something else. The size is checked before anything is read.
     pub fn open(path: &Path) -> Result<Self, ClipError> {
-        let metadata = std::fs::metadata(path).map_err(|_| ClipError::Unreadable)?;
+        let file = open_without_waiting(path).map_err(|_| ClipError::Unreadable)?;
+        let metadata = file.metadata().map_err(|_| ClipError::Unreadable)?;
         if !metadata.is_file() {
             return Err(ClipError::Unreadable);
         }
-        let size = metadata.len();
-        if size > MAX_FILE_BYTES {
+        if metadata.len() > MAX_FILE_BYTES {
             return Err(ClipError::TooLarge);
         }
-        let file = File::open(path).map_err(|_| ClipError::Unreadable)?;
         Self::read_wav(BufReader::new(file.take(MAX_FILE_BYTES)))
     }
 
@@ -193,6 +193,19 @@ impl Clip {
         let frame = AudioFrame::new(self.pcm.clone(), self.sample_rate, self.channels).expect("checked when the clip was made");
         Box::new(std::iter::once(Ok(frame)))
     }
+}
+
+/// Opens `path` for reading. On Unix a pipe opens at once instead of waiting for a writer
+/// (`O_NONBLOCK`); a regular file reads as usual with the flag.
+fn open_without_waiting(path: &Path) -> std::io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
 }
 
 /// A floating-point sample as 16 bits: -1.0 to 1.0 scaled, louder ones held at the limits.
@@ -298,7 +311,14 @@ mod tests {
         assert_eq!(Clip::open(&dir.path().join("none.wav")), Err(ClipError::Unreadable));
         assert_eq!(Clip::open(dir.path()), Err(ClipError::Unreadable), "a folder is not read");
         #[cfg(unix)]
-        assert_eq!(Clip::open(Path::new("/dev/zero")), Err(ClipError::Unreadable), "a device is not read");
+        {
+            assert_eq!(Clip::open(Path::new("/dev/zero")), Err(ClipError::Unreadable), "a device is not read");
+            // A pipe without a writer: opened without waiting, and refused.
+            let pipe = dir.path().join("pipe.wav");
+            let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            assert_eq!(Clip::open(&pipe), Err(ClipError::Unreadable), "a pipe is not read");
+        }
         let large = dir.path().join("large.wav");
         File::create(&large).unwrap().set_len(MAX_FILE_BYTES + 1).unwrap();
         assert_eq!(Clip::open(&large), Err(ClipError::TooLarge));

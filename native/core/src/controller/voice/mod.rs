@@ -1711,12 +1711,18 @@ impl Voice {
         if status.muted || self.route.status().requested_muted {
             return Err("saved_phrase_audio_muted");
         }
-        let id = format!("saved-phrase-{}", super::saved_phrases::random_hex());
-        let event = astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, "");
-        if status.closed || !status.tts_enabled || status.mode == "off" || !self.bus.publish_clip(event, Arc::new(clip), Some(generation)) {
+        if status.closed || !status.tts_enabled || status.mode == "off" {
             return Err("saved_phrase_audio_speech_off");
         }
-        Ok(())
+        let id = format!("saved-phrase-{}", super::saved_phrases::random_hex());
+        let event = astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, "");
+        if self.bus.publish_clip(event, Arc::new(clip), Some(generation)) {
+            return Ok(());
+        }
+        // Refused after the checks above: a Stop speech came between (the generation moved on), or
+        // speech was turned off or muted meanwhile.
+        let now = self.bus.status();
+        Err(if now.tts_generation != generation && now.tts_enabled && !now.muted { "saved_phrase_audio_stopped" } else if now.muted { "saved_phrase_audio_muted" } else { "saved_phrase_audio_speech_off" })
     }
 
     /// The audio of the saved phrase `slot` for a message about to be read aloud: queued in place

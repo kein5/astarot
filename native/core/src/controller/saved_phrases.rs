@@ -240,10 +240,13 @@ impl Core {
             Some(Err(error)) => return refused(409, error.code()),
             None => return refused(409, MISSING),
         };
-        // The user speaks: proxy conversation yields, as it does to typed text (#1563).
-        self.proxy_user_typed();
         match voice.play_saved_phrase(clip, generation) {
-            Ok(()) => ok(json!({ "slot": slot })),
+            Ok(()) => {
+                // The user speaks: proxy conversation yields, as it does to typed text (#1563). Only
+                // once the audio is queued: a press that plays nothing says nothing for the user.
+                self.proxy_user_typed();
+                ok(json!({ "slot": slot }))
+            }
             Err(code) => refused(409, code),
         }
     }
