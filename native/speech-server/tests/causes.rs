@@ -284,10 +284,11 @@ fn a_standby_whose_write_stalls_still_ends_with_its_server() {
     let server = server(folder.options("irodori_standby_hold", true), launch(FAKE, SECOND), Hooks::default());
     wait_for(|| server.health().low_latency.is_some_and(|standby| standby.state == "failed"));
     let_go_in(Duration::from_secs(5));
-    // The standby's requests are over, so its end is confirmed though its write is held.
+    // The standby's requests are over, so its end is confirmed though its write is held, and the
+    // server's end does not wait for that write either.
     let began = Instant::now();
-    assert!(server.close(SECOND));
-    assert!(began.elapsed() < Duration::from_secs(3), "the close took {:?}", began.elapsed());
+    assert!(server.close(Duration::from_millis(200)));
+    assert!(began.elapsed() < Duration::from_secs(1), "the close took {:?}", began.elapsed());
     assert_eq!((server.health().state, server.health().error_code), (State::Stopped, None));
     lines().hold(false);
     assert_eq!(written_soon(1), ["speech_server_low_latency_failed: speech_server.standby: request_failed (io TimedOut)"]);

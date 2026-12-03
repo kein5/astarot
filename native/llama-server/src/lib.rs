@@ -510,8 +510,15 @@ impl Inner {
         if let Some(hook) = &self.on_end {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(failure)));
         }
-        self.shared.lock().unwrap().finished = true;
+        let child = {
+            let mut shared = self.shared.lock().unwrap();
+            shared.finished = true;
+            shared.child.take()
+        };
         self.changed.notify_all();
+        // The child goes before the causes are written, so that a thread a `close` leaves to end
+        // by itself does not keep it. Its drop kills one that could not be ended.
+        drop(child);
         // The thread's last step, once the end was told to all (the state, the hook, a `close`).
         // A slow write changes no answer: a `close` joins this thread only once it has written,
         // within its time limit (`docs/spec/error-convention.md`, "Causes").

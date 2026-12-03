@@ -33,6 +33,9 @@ struct Shared {
     finished: bool,
     /// After `finished`: the cause of a failure is written too, and the thread is about to return.
     written: bool,
+    /// Why the thread could not be started, kept for its server to write once it is ready
+    /// ([`LowLatencyStandby::report_start_failure`]).
+    unreported: Option<DiagnosticCause>,
 }
 
 struct Inner {
@@ -54,7 +57,7 @@ impl LowLatencyStandby {
 
     pub fn with_interval(port: u16, interval: Duration) -> LowLatencyStandby {
         let health = Health { state: "warming", completed: 0, error_code: None };
-        let shared = Shared { health, token: None, thread: None, started: false, finished: false, written: false };
+        let shared = Shared { health, token: None, thread: None, started: false, finished: false, written: false, unreported: None };
         LowLatencyStandby {
             inner: Arc::new(Inner {
                 port,
@@ -84,17 +87,36 @@ impl LowLatencyStandby {
                 shared.finished = true;
                 shared.written = true;
                 shared.health = Health { state: "failed", completed: 0, error_code: Some(Code::SpeechServerLowLatencyFailed) };
-                drop(shared);
-                Failure::io(Code::SpeechServerLowLatencyFailed, STANDBY, "thread_spawn_failed", &error).report();
+                // Not written here: the caller is the start of a server, which a slow write would
+                // hold up. It writes the cause once it is ready.
+                shared.unreported = Some(DiagnosticCause::io(STANDBY, "thread_spawn_failed", &error));
             }
         }
         Ok(())
+    }
+
+    /// Writes why the standby's thread could not be started, if it could not.
+    pub(crate) fn report_start_failure(&self) {
+        let unreported = self.inner.shared.lock().unwrap().unreported.take();
+        if let Some(cause) = unreported {
+            Failure { code: Code::SpeechServerLowLatencyFailed, cause }.report();
+        }
     }
 
     /// Stop the requests. False when they did not end within `timeout`. The cause a failed standby
     /// writes after them does not change the answer: the thread is joined once it is written within
     /// the time left, and is left to end by itself otherwise.
     pub fn close(&self, timeout: Duration) -> bool {
+        self.stop_within(timeout, true)
+    }
+
+    /// Stop the requests, for the end of the standby's server: as [`LowLatencyStandby::close`], but
+    /// without waiting for the cause, so that a slow write does not hold up the server's end.
+    pub(crate) fn end(&self, timeout: Duration) -> bool {
+        self.stop_within(timeout, false)
+    }
+
+    fn stop_within(&self, timeout: Duration, for_the_cause: bool) -> bool {
         self.inner.stop.store(true, Ordering::SeqCst);
         let mut shared = self.inner.shared.lock().unwrap();
         if let Some(token) = shared.token.clone() {
@@ -109,7 +131,7 @@ impl LowLatencyStandby {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { return false };
             shared = self.inner.changed.wait_timeout(shared, remaining).unwrap().0;
         }
-        while !shared.written {
+        while for_the_cause && !shared.written {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
             shared = self.inner.changed.wait_timeout(shared, remaining).unwrap().0;
         }
@@ -191,5 +213,70 @@ impl Inner {
         }
         shared.written = true;
         self.changed.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// The process's sink: the causes of a standby, while `held` holds each write.
+    #[derive(Default)]
+    struct Lines(Mutex<Vec<String>>, Mutex<bool>, Condvar);
+
+    impl astarot_error_codes::CauseSink for Lines {
+        fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
+            drop(self.2.wait_while(self.1.lock().unwrap(), |held| *held).unwrap());
+            self.0.lock().unwrap().push(format!("{code}: {cause}"));
+        }
+    }
+
+    impl Lines {
+        fn hold(&self, held: bool) {
+            *self.1.lock().unwrap() = held;
+            self.2.notify_all();
+        }
+    }
+
+    #[test]
+    fn a_close_waits_for_the_requests_and_for_the_cause_within_its_time() {
+        // Nothing listens on the port: the first request fails.
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let lines = Arc::new(Lines::default());
+        lines.hold(true);
+        astarot_error_codes::set_cause_sink(lines.clone());
+        let standby = LowLatencyStandby::with_interval(port, Duration::from_millis(10));
+        standby.start().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while standby.health().state != "failed" {
+            assert!(Instant::now() < deadline, "the standby did not fail");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let held = lines.clone();
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            held.hold(false);
+        });
+        // The write ends within the close's time: the close waits for it.
+        assert!(standby.close(Duration::from_secs(2)));
+        let written = lines.0.lock().unwrap().clone();
+        let_go.join().unwrap();
+        astarot_error_codes::set_cause_sink(Arc::new(astarot_error_codes::StderrSink));
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert!(written[0].starts_with("speech_server_low_latency_failed: speech_server.standby: request_failed ("), "{written:?}");
+    }
+
+    #[test]
+    fn a_close_with_no_time_left_does_not_wait_for_a_request_in_flight() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let standby = LowLatencyStandby::with_interval(listener.local_addr().unwrap().port(), Duration::from_millis(10));
+        standby.start().unwrap();
+        // The request is taken and never answered.
+        let (_taken, _) = listener.accept().unwrap();
+        assert!(!standby.close(Duration::ZERO));
+        // A close ends the request at once; a stopped standby has no cause to write.
+        assert!(standby.close(Duration::from_secs(1)));
+        assert_eq!(standby.health().state, "stopped");
     }
 }

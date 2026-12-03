@@ -513,16 +513,22 @@ impl Inner {
         let limit = deadline.checked_duration_since(Instant::now()).and_then(|left| left.checked_sub(WARM_UP_MARGIN));
         // Only the first real request pays for a warm-up that failed.
         warm_up(self.profile, port, models, &token, limit);
-        let standby = self.shared.lock().unwrap().standby.clone();
-        if let Some(standby) = standby.filter(|_| !self.stopping()) {
+        let standby = self.shared.lock().unwrap().standby.clone().filter(|_| !self.stopping());
+        if let Some(standby) = &standby {
             let _ = standby.start();
         }
-        let mut shared = self.shared.lock().unwrap();
-        shared.warm_token = None;
-        let alive = shared.child.as_ref().is_some_and(|child| child.running());
-        if !self.stopping() && alive {
-            shared.health.state = State::Ready;
-            shared.health.base_url = Some(format!("http://127.0.0.1:{port}"));
+        {
+            let mut shared = self.shared.lock().unwrap();
+            shared.warm_token = None;
+            let alive = shared.child.as_ref().is_some_and(|child| child.running());
+            if !self.stopping() && alive {
+                shared.health.state = State::Ready;
+                shared.health.base_url = Some(format!("http://127.0.0.1:{port}"));
+            }
+        }
+        // Once the start is told: a slow write holds it up no more.
+        if let Some(standby) = standby {
+            standby.report_start_failure();
         }
     }
 
@@ -710,7 +716,7 @@ impl Inner {
                 hook(None);
             }
         }
-        let standby_closed = standby.is_none_or(|standby| standby.close(Duration::from_secs(1)));
+        let standby_closed = standby.is_none_or(|standby| standby.end(Duration::from_secs(1)));
         let child_ended = child.is_none_or(|child| child.end(Duration::from_secs(1)));
         let cleanup_ok = standby_closed && child_ended;
         drop(lines);
@@ -752,6 +758,9 @@ impl Inner {
             }
         }
         self.done.finish();
+        // The child goes before the causes are written, so that a thread a `close` leaves to end
+        // by itself does not keep it. Its drop kills one that could not be ended.
+        drop(self.shared.lock().unwrap().child.take());
         // The thread's last step, once the end was told to all (the state, the hooks, a `close`).
         // A slow write changes no answer: a `close` joins this thread only once it has written,
         // within its time limit (`docs/spec/error-convention.md`, "Causes").
