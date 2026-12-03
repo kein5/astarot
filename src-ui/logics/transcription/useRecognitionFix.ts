@@ -1,6 +1,6 @@
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { refusalOf } from "../errors/featureRefusal.ts";
-import { acceptedJob } from "./recognitionFix";
+import { acceptedJob, bindJob } from "../voice/acceptedJob.ts";
 import type { AsrFileField, RecognitionFix } from "./recognitionFix";
 import type { Sent } from "../voice/useModelDownloads";
 
@@ -8,7 +8,7 @@ import type { Sent } from "../voice/useModelDownloads";
 // recognition model path saved when it started, which the apply expects.
 // job: the job the core accepted for the start, which the wait follows and no other (#517, decision 5
 // of PR #1781, decided (a)); null until the start's answer names it. observed: that answer's
-// observation, which says which states are as new as it (followedJob in recognitionFix.ts).
+// observation, which says which states are as new as it (followedJob in voice/acceptedJob.ts).
 // again: a model downloaded again in the same place (#517). source: "speaker" when it is Listening's
 // own model, for the apply. field: the asr row's field the file fills, which has to hold it still
 // for the switch to turn on.
@@ -52,7 +52,7 @@ const follow = (wait: RecognitionFixWait, started: Promise<Sent>) => {
     fixes.set("waiting", wait);
     void started.then(answers(wait, reply => {
         const job = acceptedJob(reply, wait.model);
-        if (typeof job === "object") return { ...wait, job: job.job_id, observed: job.observation_id };
+        if (typeof job === "object") return bindJob(wait, job);
         return job === "unknown" ? { ...wait, unanswered: true } : null;
     }));
 };
