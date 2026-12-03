@@ -83,12 +83,16 @@ The table's second row has the time of the whole stop, not of the process's end,
 
 What it means for users on such a PC: rarely, a stop with low latency on shows "Stopping the previous server could not be confirmed. Restart ASTAROT.", and the Start button of that server stays disabled until ASTAROT restarts. When the process ends after that is not known.
 
+> **Addendum** (2026-12-03, #1786): The measurement that followed is on [#1786](https://github.com/kein5/astarot/issues/1786#issuecomment-7379546264). On this PC, with all cores kept busy, 19 of 450 stops ended this way, and each process went 1.9 to 15.4 s after its stop began; with no load, none of 450 did. The stop now keeps its waits. A stop whose process is still there after them stays "Stopping" while the app looks for the process every 0.25 s, for up to 30 s from the start of the cleanup, and turning the feature on meanwhile says that the server is still stopping. Once the process is gone, the server is "Stopped" and starts again as usual. The message above shows only when the process is still there after 30 s. The current behavior is in [the state machine of the bundled server](../spec/reference/state-machines.md#bundled-server-lifecycle).
+
 ## Decisions (2026-12-03)
 
 The decision items below were decided as follows.
 
 1. #1342 closes (a). The slow end of the process goes to a new issue.
 2. The slow end is measured first (c). The timing values are not changed.
+
+> **Addendum** (2026-12-03, #1786): After the measurement, the slow end was decided as (b) of decision item 2: the waits do not get longer, and the end of a process still there after them is checked later. The measurement is not made finer.
 
 ## Decision items
 
@@ -189,12 +193,16 @@ Windows の `OwnedChild::end`（`native/ops/src/process.rs`）は、すぐに `T
 
 このような PC の利用者には、次のように見えます。低遅延をオンにして止めると、まれに「前回のサーバーの停止を確認できません。ASTAROTを再起動してください。」が出ます。ASTAROT を起動し直すまで、そのサーバーの開始のボタンは押せません。プロセスがそのあといつ終わるかは分かっていません。
 
+> **追記**（2026-12-03、#1786）：続けて行った計測の結果は [#1786](https://github.com/kein5/astarot/issues/1786#issuecomment-7379546264) にあります。この PC で全コアに負荷をかけると、450 回の停止のうち 19 回がこの形で終わり、プロセスは停止の開始から 1.9〜15.4 秒で消えました。負荷がないときは 450 回中 0 回でした。いまは停止の待ちはそのままです。待ちのあとにもプロセスが残っている停止は「停止処理中」のままになり、アプリが後始末を始めてから 30 秒まで、0.25 秒ごとにプロセスを探します。その間に機能をオンにすると、サーバーがまだ停止処理中だと伝えます。プロセスが消えればサーバーは「停止中」になり、いつもどおり開始できます。上のメッセージが出るのは、30 秒たってもプロセスが残っているときだけです。いまの扱いは[同梱サーバーの状態機械](../spec/reference/state-machines.md#同梱サーバーのライフサイクル)にあります。
+
 ## 決まったこと（2026-12-03）
 
 下の判断が要ることは、次のとおり決まりました。
 
 1. #1342 は (a) 閉じる。プロセスの終わりが遅い件は新しい Issue に分ける。
 2. 終わりが遅いプロセスは (c) 先に測る。時間の値は変えない。
+
+> **追記**（2026-12-03、#1786）：計測のあと、終わりが遅い件は判断 2 の (b) に決まりました。待ちは長くせず、待ちのあとにも残っているプロセスは、あとで消えたかを確かめます。計測は細かくしません。
 
 ## 判断が要ること
 

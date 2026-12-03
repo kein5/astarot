@@ -30,10 +30,9 @@ const exampleFiles: Readonly<Record<PathField, string>> = { model: "model.gguf",
 
 // Readout tone for a server state; the state text itself always says it.
 // The start, as work that ends in success: it runs while the server prepares and is done once ready.
-// A stop asked of a ready server is not a start, so it does not spin.
-const serverProgress = (owner: SpeechServerRow | undefined, pending: unknown) => owner?.state === "ready" ? "done" :
-    owner?.state === "preparing" || (pending && owner?.state !== "stopping" && owner?.state !== "failed") ? "working" : undefined;
-const serverTone = (owner: SpeechServerRow | undefined, pending: unknown) => pending || owner?.state === "preparing" || owner?.state === "stopping" ? "warning" :
+const serverProgress = (owner: SpeechServerRow | undefined) => owner?.state === "ready" ? "done" :
+    owner?.state === "preparing" ? "working" : undefined;
+const serverTone = (owner: SpeechServerRow | undefined) => owner?.state === "preparing" || owner?.state === "stopping" ? "warning" :
     owner?.error_code || owner?.state === "failed" ? "failed" : owner?.state === "ready" ? "active" : "neutral";
 // A server that runs, or is on its way to or from running, keeps the settings it started with.
 const RUNNING: readonly string[] = ["preparing", "ready", "stopping"];
@@ -55,7 +54,7 @@ export interface SpeechServersProps {
 
 export const SpeechServers = ({ profiles: requestedProfiles, needed = false, embedded = false }: SpeechServersProps) => {
     const { t } = useI18n();
-    const { settings, state, devices, builds, pending, error, send, updateError } = useSpeechServers();
+    const { settings, state, devices, builds, error, send, updateError } = useSpeechServers();
     const profiles = requestedProfiles ?? settings?.profile_order ?? [];
     // Whether the launch starts the servers the switches would start (#1154); off by default.
     const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
@@ -63,7 +62,6 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
     const form = useSettingsDraft(settings, error, updateError, {
         write: (value, write) => send("/set/data/speech_server_settings", value, write) });
     const { draft, setDraft, saving, dirty } = form;
-    const pendingKey = JSON.stringify(pending);
     // TTS engines on one page share one GPU/memory reading and headroom choice.
     const [reserve, setReserve] = useState('vr');
     // A profile of a voice's name runs that voice (the core's kinds, #1579).
@@ -74,21 +72,15 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
         void send("/get/data/speech_server_state");
         void send("/get/data/speech_server_devices");
     }, [send]);
-    useEffect(() => {
-        if (!Object.keys(pending).length) return;
-        const timer = setTimeout(() => { updateError("speech_server_request_unconfirmed"); }, 5000);
-        return () => clearTimeout(timer);
-    }, [saving, pendingKey, updateError]);
     const field = (name: SpeechProfile, key: keyof SpeechServerProfileSettings, value: string | boolean) => setDraft(ifDrafted(previous => ({ ...previous,
         profiles: { ...previous.profiles, [name]: { ...previous.profiles[name], [key]: value } } })));
-    const stateText = (name: SpeechServerName) => t(`speech_servers.state_${pending[name] ? "pending" : state[name]?.state ?? "unknown"}`);
+    const stateText = (name: SpeechServerName) => t(`speech_servers.state_${state[name]?.state ?? "unknown"}`);
     // The servers a settings row runs (#1396, decided on 2026-11-28). The asr row runs Mic input's
     // server, and Listening's own while Listening has a model of its own in the saved settings
-    // (#1242). Listening's server that still runs or is asked for is shown after its model was
-    // taken away.
+    // (#1242). Listening's server that still runs is shown after its model was taken away.
     const wanted = (name: SpeechProfile): SpeechServerName[] =>
         name === "asr" && listeningApart(settings?.profiles?.asr) ? ["asr", "asr_listening"] : [name];
-    const active = (server: SpeechServerName) => !!pending[server] || RUNNING.includes(state[server]?.state ?? "");
+    const active = (server: SpeechServerName) => RUNNING.includes(state[server]?.state ?? "");
     const shown = (name: SpeechProfile): SpeechServerName[] => {
         const servers = wanted(name);
         return name === "asr" && !servers.includes("asr_listening") && active("asr_listening") ? [...servers, "asr_listening"] : servers;
@@ -208,7 +200,7 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
                         {servers.map(server => {
                             const run = state[server];
                             return <Fragment key={server}>
-                                <EnvReadout tone={serverTone(run, pending[server])} progress={serverProgress(run, pending[server])}>
+                                <EnvReadout tone={serverTone(run)} progress={serverProgress(run)}>
                                     <p>{serverState(name, server)}</p>
                                     {run?.low_latency && <p>{t(`speech_servers.low_latency_${run.low_latency.state}`)}</p>}
                                     {/* Runs other than asked: "auto" on the CPU build after the Vulkan build did not start. */}

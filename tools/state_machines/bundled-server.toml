@@ -27,8 +27,8 @@ description_ja = "プロセスがループバックのアドレスで応答し�
 
 [[state]]
 id = "Stopping"
-description = "A stop was asked for: the address is withdrawn and the process is being ended and reaped."
-description_ja = "停止を求められたところです。アドレスを取り下げ、プロセスを終わらせて回収しています。"
+description = "A stop was asked for: the address is withdrawn and the process is being ended and reaped. When the cleanup's waits cannot confirm the process gone, the server stays here while the process is looked for, up to 30 s from the start of the cleanup (#1786)."
+description_ja = "停止を求められたところです。アドレスを取り下げ、プロセスを終わらせて回収しています。後始末の待ちでプロセスがなくなったことを確かめられないときは、後始末を始めてから30秒まで、プロセスを探しながらこの状態にとどまります（#1786）。"
 
 [[state]]
 id = "Failed"
@@ -48,8 +48,8 @@ from = "Stopped"
 to = "Preparing"
 event = "start()"
 event_ja = "`start()`"
-guard = "The server was never started. At the hub, the generation the caller names is the current one, and the profile has no server that is preparing or ready."
-guard_ja = "まだ一度も起動していないとき。`SpeechServers`では、呼び出し側が渡した世代番号がいまの番号で、そのプロファイルに準備中か準備完了のサーバーがないとき。"
+guard = "The server was never started. At the hub, the generation the caller names is the current one, and the profile has no server that is preparing or ready, nor one whose process is not confirmed gone."
+guard_ja = "まだ一度も起動していないとき。`SpeechServers`では、呼び出し側が渡した世代番号がいまの番号で、そのプロファイルに準備中か準備完了のサーバーも、プロセスがなくなったことを確かめられていないサーバーもないとき。"
 effect = "Launches the process on a thread of its own."
 effect_ja = "専用のスレッドでプロセスを起動します。"
 
@@ -72,8 +72,8 @@ event = "start failed"
 event_ja = "起動に失敗した"
 guard = "No executable or bundle, the process exits, a wrong or missing answer, or the start timeout."
 guard_ja = "実行ファイルか同梱物がない、プロセスが終わった、応答が違うかない、起動が時間切れになった、のどれかのとき。"
-effect = "Ends the process and reports the error code."
-effect_ja = "プロセスを終わらせ、エラーコードを伝えます。"
+effect = "Ends the process and reports the error code at once. A process the cleanup's waits cannot confirm gone is looked for later, as in Stopping, and fails the server as unconfirmed when it is still there after 30 s."
+effect_ja = "プロセスを終わらせ、エラーコードをすぐに伝えます。後始末の待ちでなくなったことを確かめられないプロセスは、停止中と同じようにあとで探し、30秒たっても残っていれば、確かめられない終わりとしてサーバーを失敗にします。"
 
 [[transition]]
 id = "stop"
@@ -101,8 +101,8 @@ from = "Stopping"
 to = "Stopped"
 event = "process ended"
 event_ja = "プロセスが終わった"
-guard = "The process and its standby are known to be gone."
-guard_ja = "プロセスと待機の処理がなくなったことを確かめられたとき。"
+guard = "The process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786)."
+guard_ja = "プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときです。探すのは、後始末を始めてから30秒までです（#1786）。"
 
 [[transition]]
 id = "stop_unconfirmed"
@@ -110,8 +110,8 @@ from = "Stopping"
 to = "Failed"
 event = "end not confirmed"
 event_ja = "終わりを確かめられない"
-guard = "The process cannot be confirmed gone, or the owner's notice of the end fails. The test takes the second path: a process that cannot be ended is not made in a test."
-guard_ja = "プロセスがなくなったことを確かめられないか、持ち主への終了の通知が失敗したとき。試験は2つ目の経路を通ります。終わらせられないプロセスは試験では作りません。"
+guard = "The standby does not end within the cleanup's waits, the last look, 30 s after the start of the cleanup, still finds the process there, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit."
+guard_ja = "後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒たった最後の確認でもプロセスが残っているとき、持ち主への終了の通知が失敗したときです。試験はあとの2つの経路を通ります。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにします。"
 
 [[transition]]
 id = "done"

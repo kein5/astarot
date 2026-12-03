@@ -887,6 +887,23 @@ struct Shared {
     entries: OnceLock<Vec<Runtime>>,
 }
 
+/// A request to set up a runtime of the catalog: the runtime's `id` and `version` as the catalog
+/// listed them, and whether the user consented to its download and its licenses. An id or a
+/// version that the request did not give as text is `None`, which no runtime of the catalog has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetupRequest {
+    pub id: Option<String>,
+    pub consent: bool,
+    pub version: Option<String>,
+}
+
+impl SetupRequest {
+    /// The request for `runtime` as the catalog lists it, with the user's consent.
+    pub fn consented(runtime: &Runtime) -> Self {
+        Self { id: Some(runtime.id.to_owned()), consent: true, version: Some(version_of(runtime)) }
+    }
+}
+
 /// The runtime setups of this app and their state.
 pub struct RuntimeSetup {
     shared: Arc<Shared>,
@@ -935,15 +952,15 @@ impl RuntimeSetup {
         self.shared.state()
     }
 
-    /// `{"id", "consent": true, "version"}`: start (or continue) a setup.
-    pub fn start(&self, request: &Value) -> Result<Value, Code> {
+    /// Starts (or continues) a setup. Nothing without the user's consent (`consent_required`),
+    /// and only of a runtime the catalog lists now, at the version it lists (`vc_runtime_changed`).
+    pub fn start(&self, request: &SetupRequest) -> Result<Value, Code> {
         let shared = &self.shared;
-        let object = request.as_object().filter(|o| o.len() == 3 && ["id", "consent", "version"].iter().all(|k| o.contains_key(*k))).ok_or(Code::VcRuntimeRequestInvalid)?;
-        if object["consent"] != Value::Bool(true) {
+        if !request.consent {
             return Err(Code::ConsentRequired);
         }
-        let runtime = object["id"].as_str().and_then(|id| shared.entries().iter().find(|r| r.id == id)).cloned().ok_or(Code::VcRuntimeChanged)?;
-        if object["version"].as_str() != Some(version_of(&runtime).as_str()) {
+        let runtime = request.id.as_deref().and_then(|id| shared.entries().iter().find(|r| r.id == id)).cloned().ok_or(Code::VcRuntimeChanged)?;
+        if request.version.as_deref() != Some(version_of(&runtime).as_str()) {
             return Err(Code::VcRuntimeChanged);
         }
         let mut inner = locked(&shared.inner);
@@ -1920,8 +1937,7 @@ mod tests {
             loaded: Arc::new(Vec::new),
         });
         for runtime in [llamacpp_runtime(target)] {
-            let version = version_of(&runtime);
-            setup.start(&json!({ "id": runtime.id, "consent": true, "version": version })).unwrap();
+            setup.start(&SetupRequest::consented(&runtime)).unwrap();
             let deadline = std::time::Instant::now() + Duration::from_secs(600);
             let job = loop {
                 let job = setup.state()["jobs"][runtime.id].clone();
@@ -2134,7 +2150,7 @@ mod tests {
         };
         let runtime = voicevox_runtime(target);
         let setup = RuntimeSetup::new(SetupOptions { transport, voicevox_worker: Some(worker), entries: Some(vec![runtime.clone()]), ..options_in(dir.path(), target, false) });
-        setup.start(&json!({ "id": runtime.id, "consent": true, "version": version_of(&runtime) })).unwrap();
+        setup.start(&SetupRequest::consented(&runtime)).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(600);
         let job = loop {
             let job = setup.state()["jobs"][runtime.id].clone();

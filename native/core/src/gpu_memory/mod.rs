@@ -68,12 +68,20 @@ pub struct Gpu {
     pub app_shared: Option<u64>,
 }
 
-/// Reads every GPU once. `Err` carries a fixed code: `gpu_memory_unsupported` where nothing
-/// can be read on this OS, `gpu_memory_failed` when the reading failed.
-pub type Reader = std::sync::Arc<dyn Fn() -> Result<Vec<Gpu>, &'static str> + Send + Sync>;
+/// Reads every GPU once. `Err` says why it could not: [`UNSUPPORTED`] where nothing can be read
+/// on this OS, [`FAILED`] when the reading failed.
+pub type Reader = std::sync::Arc<dyn Fn() -> Result<Vec<Gpu>, Unread> + Send + Sync>;
 
-pub const UNSUPPORTED: &str = "gpu_memory_unsupported";
-pub const FAILED: &str = "gpu_memory_failed";
+/// Why the GPUs could not be read. Neither reaches the UI as a code: the answer's `state` says
+/// `unsupported` or `failed` (#1796).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unread {
+    Unsupported,
+    Failed,
+}
+
+pub const UNSUPPORTED: Unread = Unread::Unsupported;
+pub const FAILED: Unread = Unread::Failed;
 
 /// The reader for this OS.
 pub fn native_reader() -> Reader {
@@ -82,17 +90,17 @@ pub fn native_reader() -> Reader {
 
 /// Reads the GPUs, counting `root` and the processes below it as the app.
 #[cfg(windows)]
-fn read_from(root: u32) -> Result<Vec<Gpu>, &'static str> {
+fn read_from(root: u32) -> Result<Vec<Gpu>, Unread> {
     windows::read(root)
 }
 
 #[cfg(target_os = "linux")]
-fn read_from(root: u32) -> Result<Vec<Gpu>, &'static str> {
+fn read_from(root: u32) -> Result<Vec<Gpu>, Unread> {
     linux::read(root)
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn read_from(_root: u32) -> Result<Vec<Gpu>, &'static str> {
+fn read_from(_root: u32) -> Result<Vec<Gpu>, Unread> {
     Err(UNSUPPORTED)
 }
 

@@ -50,6 +50,7 @@
 use super::super::messages::Voices;
 use super::proxy_engine::ChatEngine;
 use super::{Core, invalid, ok};
+use crate::errors::UiErrorCode;
 use crate::config::keys;
 use crate::protocol::Reply;
 use astarot_talk_ai::proxy::address::{MAX_NAMES, valid_name};
@@ -466,31 +467,31 @@ impl Core {
         let config = self.config();
         let mut missing = Vec::new();
         if config.read(keys::TALK_AI_PROXY_NAMES).is_empty() {
-            missing.push("talk_proxy_names_required");
+            missing.push(UiErrorCode::TalkProxyNamesRequired.as_str());
         }
         if config.read(keys::TALK_AI_PROXY_MODEL).is_empty() {
-            missing.push("talk_proxy_model_required");
+            missing.push(UiErrorCode::TalkProxyModelRequired.as_str());
         }
         if Backend::of(self) == Backend::OpenAi {
             match config.secret(OPENAI_SECRET) {
                 Ok(Some(_)) => {}
-                Ok(None) => missing.push("talk_key_required"),
-                Err(_) => missing.push("talk_credential_unavailable"),
+                Ok(None) => missing.push(UiErrorCode::TalkKeyRequired.as_str()),
+                Err(_) => missing.push(UiErrorCode::TalkCredentialUnavailable.as_str()),
             }
         }
         match self.voice() {
             Some(voice) if voice.speech_on() => {
                 if !voice.speaks_into_virtual_mic() {
-                    missing.push("talk_proxy_virtual_mic_required");
+                    missing.push(UiErrorCode::TalkProxyVirtualMicRequired.as_str());
                 }
             }
-            _ => missing.push("talk_proxy_speech_required"),
+            _ => missing.push(UiErrorCode::TalkProxySpeechRequired.as_str()),
         }
         if !self.proxy_listening() {
-            missing.push("talk_proxy_listening_required");
+            missing.push(UiErrorCode::TalkProxyListeningRequired.as_str());
         }
         if self.proxy_feedback() {
-            missing.push("talk_proxy_feedback");
+            missing.push(UiErrorCode::TalkProxyFeedback.as_str());
         }
         missing
     }
@@ -515,20 +516,20 @@ fn refused(code: &str) -> Reply {
 }
 
 fn disabled() -> Reply {
-    refused("talk_proxy_disabled")
+    refused(UiErrorCode::TalkProxyDisabled.as_str())
 }
 
 /// `/set/enable/talk_ai_proxy`: a new session, with the user's consent given now.
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
     if core.shutdown_requested() {
-        return refused("talk_disabled");
+        return refused(UiErrorCode::TalkDisabled.as_str());
     }
     if !core.proxy_enabled() {
         return disabled();
     }
     if session.direct_open() || core.talk_proxy_open() {
-        return refused("talk_already_running");
+        return refused(UiErrorCode::TalkAlreadyRunning.as_str());
     }
     let backend = Backend::of(core);
     let destination = backend.destination(core);
@@ -539,14 +540,14 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         || data["consent"]["proxy"] != true
         || data["virtual_mic_ack"] != true
     {
-        return invalid("talk_proxy_consent_required");
+        return invalid(UiErrorCode::TalkProxyConsentRequired.as_str());
     }
     // Nothing leaves the PC before the sending band shows (ADR-018).
     if data["indicator_visible"] != true {
-        return invalid("talk_indicator_required");
+        return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
     }
     if core.config().read(keys::TALK_AI_PROXY_NOTICE_ACK) < NOTICE_VERSION {
-        return refused("talk_proxy_notice_required");
+        return refused(UiErrorCode::TalkProxyNoticeRequired.as_str());
     }
     if let Some(code) = core.proxy_missing().first() {
         return refused(code);
@@ -554,8 +555,8 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let key = match backend {
         Backend::OpenAi => match core.config().secret(OPENAI_SECRET) {
             Ok(Some(key)) => Some(key),
-            Ok(None) => return refused("talk_key_required"),
-            Err(_) => return refused("talk_credential_unavailable"),
+            Ok(None) => return refused(UiErrorCode::TalkKeyRequired.as_str()),
+            Err(_) => return refused(UiErrorCode::TalkCredentialUnavailable.as_str()),
         },
         Backend::Local => None,
     };
@@ -595,7 +596,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     };
     let spawned = std::thread::Builder::new().name("talk-ai-proxy".into()).spawn(move || worker.run(machine, inputs));
     if spawned.is_err() {
-        return refused("talk_proxy_worker");
+        return refused(UiErrorCode::TalkProxyWorker.as_str());
     }
     *core.talk_proxy.0.lock().unwrap() = Some(Arc::clone(&runtime));
     session.set_proxy_last(true);
@@ -608,9 +609,9 @@ fn control(core: &Core, data: &Value, input: Input) -> Reply {
     if !core.proxy_enabled() {
         return disabled();
     }
-    let Some(runtime) = core.talk_proxy.open() else { return refused("talk_not_ready") };
+    let Some(runtime) = core.talk_proxy.open() else { return refused(UiErrorCode::TalkNotReady.as_str()) };
     if data["session_id"].as_u64() != Some(runtime.id) {
-        return refused("talk_not_ready");
+        return refused(UiErrorCode::TalkNotReady.as_str());
     }
     runtime.send(input);
     ok(true)
@@ -624,7 +625,7 @@ fn store<T>(core: &Core, key: crate::config::Setting<T>, data: &Value) -> Reply 
             core.stop_talk_proxy();
             ok(value)
         }
-        Err(_) => invalid("talk_settings_invalid"),
+        Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
     }
 }
 
@@ -650,11 +651,11 @@ pub(super) fn add(b: &mut super::super::routes::Builder<'_>) {
     b.with("/set/data/talk_ai_proxy_notice_ack", OPEN, |core, data| {
         // Only the notice this version shows can be acknowledged.
         if data.as_i64() != Some(NOTICE_VERSION) {
-            return invalid("talk_settings_invalid");
+            return invalid(UiErrorCode::TalkSettingsInvalid.as_str());
         }
         match core.config().write_json(keys::TALK_AI_PROXY_NOTICE_ACK, data.clone()) {
             Ok(value) => ok(value),
-            Err(_) => invalid("talk_settings_invalid"),
+            Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
         }
     });
     b.with("/get/data/talk_ai_proxy_readiness", OPEN, |core, _| {

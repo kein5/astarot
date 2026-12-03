@@ -24,6 +24,7 @@ use super::routes::{Builder, OPEN, WAIT};
 use super::translation_registry as registry;
 use super::{Core, ok};
 use crate::config::Kept;
+use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
 use crate::protocol::input::{Text, WeightChoice};
@@ -36,25 +37,9 @@ use crate::config::keys;
 
 /// The engine the API entries switch.
 const COMPATIBLE_ENGINE: &str = "OpenAI_Compatible";
-/// An OpenAI-compatible entry needs a key, as the engine it switches does.
-pub const KEY_REQUIRED: &str = "translation_catalog_key_required";
-/// The entry's key is neither in memory nor in the secret store.
-pub const KEY_MISSING: &str = "translation_catalog_key_missing";
-/// The secret store could not be read now (locked, not running, a file it cannot read): the
-/// key may well be there, so nothing is changed.
-pub const KEY_UNREADABLE: &str = "translation_catalog_key_unreadable";
-/// The entry cannot be used now: its folder is gone or its runtime or protocol is unknown.
-pub const UNUSABLE: &str = "translation_catalog_unusable";
-/// The engine entry is the selected local model: choose another before removing it.
-pub const IN_USE: &str = "translation_catalog_in_use";
-/// The address did not answer, or did not accept the key.
-pub const CONNECT_FAILED: &str = "translation_catalog_connect_failed";
-/// Switching the local model failed.
-pub const USE_FAILED: &str = "translation_catalog_use_failed";
-/// The API entry's model is not in the endpoint's list; another model was chosen.
-pub const MODEL_NOT_LISTED: &str = "translation_catalog_model_not_listed";
-/// 409 for a state that may pass (`IN_USE`, `UNUSABLE`, `KEY_UNREADABLE` and `codes::EXISTS`,
-/// in the table of [`crate::errors::refusal_status`]), 400 otherwise.
+/// A refusal with its status ([`crate::errors::refusal_status`]): 409 for a state that may pass
+/// (`translation_catalog_in_use`, `translation_catalog_unusable`,
+/// `translation_catalog_key_unreadable` and `codes::EXISTS`), 400 otherwise.
 fn failure(code: &str) -> Reply {
     Reply::status(crate::errors::refusal_status(code), json!({ "error_code": code }))
 }
@@ -231,7 +216,7 @@ impl Core {
                 return failure(codes::URL_INVALID);
             }
             if key.is_none() {
-                return failure(KEY_REQUIRED);
+                return failure(UiErrorCode::TranslationCatalogKeyRequired.as_str());
             }
         } else if let Err(code) = inspect_engine(&row) {
             return failure(code);
@@ -263,7 +248,7 @@ impl Core {
             return failure(codes::INVALID);
         };
         if self.config().read(keys::CTRANSLATE2_WEIGHT_TYPE) == entry_weight(id) {
-            return failure(IN_USE);
+            return failure(UiErrorCode::TranslationCatalogInUse.as_str());
         }
         let removed = match self.translation_catalog().remove(data) {
             Ok((removed, _)) => removed,
@@ -290,29 +275,29 @@ impl Core {
             Err(error) => return failure(code_of(error)),
         };
         if catalog::view(&entry)["status"] != "ok" {
-            return failure(UNUSABLE);
+            return failure(UiErrorCode::TranslationCatalogUnusable.as_str());
         }
         if entry["group"] == "engine" {
             let weight = entry_weight(id);
             self.refresh_translation_weights();
             if self.config().read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT)[&weight] != true {
-                return failure(UNUSABLE);
+                return failure(UiErrorCode::TranslationCatalogUnusable.as_str());
             }
             if self.set_weight_type(WeightChoice { weight: weight.to_string(), accepted: false }).status != 200 {
-                return failure(USE_FAILED);
+                return failure(UiErrorCode::TranslationCatalogUseFailed.as_str());
             }
             return ok(self.translation_catalog_view());
         }
         // The key held in memory when the store did not take it, else the store's.
         let key = match self.config().secret(&key_entry(id)) {
             Ok(Some(key)) => key,
-            Ok(None) => return failure(KEY_MISSING),
+            Ok(None) => return failure(UiErrorCode::TranslationCatalogKeyMissing.as_str()),
             // Locked or not answering: a temporary failure, not a missing key (ADR-013).
-            Err(_) => return failure(KEY_UNREADABLE),
+            Err(_) => return failure(UiErrorCode::TranslationCatalogKeyUnreadable.as_str()),
         };
         let url = entry["url"].clone();
         if self.set_compatible_key_and_url(&json!({ "url": url, "auth_key": key })).status != 200 {
-            return failure(CONNECT_FAILED);
+            return failure(UiErrorCode::TranslationCatalogConnectFailed.as_str());
         }
         // The connection chose a model already (the saved one if listed, else the first); the
         // entry's model replaces it when the endpoint lists it.
@@ -320,7 +305,7 @@ impl Core {
         let listed = model.is_empty() || self.set_model(Provider::OpenAiCompatible, Text(model.to_string())).status == 200;
         let mut view = self.translation_catalog_view();
         if !listed {
-            view["warning"] = json!(MODEL_NOT_LISTED);
+            view["warning"] = json!(UiErrorCode::TranslationCatalogModelNotListed.as_str());
         }
         ok(view)
     }

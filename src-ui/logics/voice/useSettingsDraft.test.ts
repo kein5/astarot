@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, stubGlobals, eventTarget, fieldOf, unchecked } from "../test/hookHarness.ts";
+import { requestClock } from "../test/featureAnswers.ts";
 import { rebaseDraft } from "./draftRebase.ts";
 import type { DraftPatchWrite, DraftWrite, SettingsDraft } from "./useSettingsDraft.tsx";
 import type { Answer } from "../common/ipcClient.ts";
@@ -26,6 +27,27 @@ const draftOf = (form: SettingsDraft<Vocabulary>) => {
 };
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+// The options a write was given, without the save's wait for its answer (`late`), and that wait's time.
+const withoutLate = (options: unknown) => {
+    const { late: _late, ...rest } = unchecked<Record<string, unknown>>(options);
+    return rest;
+};
+const lateOf = (options: unknown) => unchecked<{ late?: { afterMs: number } }>(options).late?.afterMs;
+// The body of the arrow function that starts at `start` in a source: its block, or its expression up
+// to the end of the statement.
+const arrowBody = (text: string, start: number) => {
+    let depth = 0;
+    for (let index = start; index < text.length; index++) {
+        const character = text[index];
+        if ("([{".includes(character)) depth++;
+        else if (")]}".includes(character)) {
+            if (depth === 0) return text.slice(start, index);
+            depth--;
+            if (depth === 0 && character === "}" && text[start] === "{") return text.slice(start, index + 1);
+        } else if (depth === 0 && (character === ";" || (character === "," && text[start] !== "{"))) return text.slice(start, index);
+    }
+    return text.slice(start);
+};
 async function setup(context: TestContext, savedFromResponse?: (result: unknown) => Vocabulary) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), requests: Request[] = [];
@@ -35,12 +57,14 @@ async function setup(context: TestContext, savedFromResponse?: (result: unknown)
     const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
         "./draftRebase": { rebaseDraft }, 
     });
-    // Without patch the form writes its whole draft.
-    const write: DraftWrite<Vocabulary> = value => {
+    // Without patch the form writes its whole draft. Its request keeps the clock the tracker would
+    // (requestClock): the save's wait runs out unless the test answers first.
+    const write: DraftWrite<Vocabulary> = (value, options) => {
         assert.ok(isVocabulary(value), "the form writes its whole draft");
+        const clock = requestClock(options);
         // Test data: the tests answer with only what the draft reads of an answer (status and
         // result), or with false.
-        return new Promise<Answer>(resolve => requests.push({ value, resolve: response => resolve(unchecked<Answer>(response)) }));
+        return new Promise<Answer>(resolve => requests.push({ value, resolve: response => { clock.end(); resolve(unchecked<Answer>(response)); } }));
     };
     const updateError = (value: string | null) => { state.error = value; };
     const render = () => {
@@ -331,9 +355,10 @@ test("a group's element saves a choice at once, a slider when let go and a line 
     }
 });
 
-// #1327: a form reads the answer to its save, so its write says it waits for the answer, and each
-// form's own write function passes that on to the request. TypeScript accepts a write that drops
-// it (a function with fewer parameters fits the type), so the forms' sources are read here.
+// #1327: a form reads the answer to its save, so its write says it waits for the answer, and how long
+// before the save is said to be unconfirmed (`late`, which the request's clock counts). Each form's
+// own write function passes both on to the request. TypeScript accepts a write that drops them (a
+// function with fewer parameters fits the type), so the forms' sources are read here.
 test("a form's write waits for its answer, and every form passes that on", async context => {
     const runtime = hooks(), given: unknown[][] = [];
     context.onTestFinished(() => runtime.unmount());
@@ -348,7 +373,8 @@ test("a form's write waits for its answer, and every form passes that on", async
     render();
     render().setDraft({ a: 2 });
     await render().submit(write);
-    assert.deepEqual(given, [[{ a: 2 }, awaitAnswer]]);
+    assert.deepEqual(given.map(([value, options]) => [value, withoutLate(options)]), [[{ a: 2 }, awaitAnswer]]);
+    assert.equal(lateOf(given[0][1]), 5000, "the save's wait goes with its request");
 
     const { readdirSync, readFileSync } = await import("node:fs");
     const sources = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
@@ -359,14 +385,15 @@ test("a form's write waits for its answer, and every form passes that on", async
     assert.ok(forms.length >= 10, String(forms.length));
     for (const { file, text } of forms) {
         // An arrow given as the form's write (or its patch), or a write function of the form's own.
-        const writes = [...text.matchAll(/\b(?:write|patch): (?:\(([^)]*)\)|(\w+)) => ([^\n]*)/g), ...text.matchAll(/\bconst write = (?:async )?(?:\(([^)]*)\)|(\w+)) =>([^\n]*)/g)]
-            .map(([, listed, single, body]) => [listed ?? single, body]);
+        const writes = [...text.matchAll(/\b(?:write|patch): (?:\(([^)]*)\)|(\w+)) =>\s*/g), ...text.matchAll(/\bconst write = (?:async )?(?:\(([^)]*)\)|(\w+)) =>\s*/g)]
+            .map(match => [match[1] ?? match[2], arrowBody(text, (match.index ?? 0) + match[0].length)]);
+        assert.ok(writes.length > 0, file);
         for (const [params, body] of writes) {
-            // A form that says its own refusal sends with INLINE (saveInline or the setter given it),
-            // which waits for the answer as well.
-            const inline = /saveInline\(|INLINE/.test(body) || /saveInline\(/.test(text) || /, INLINE\)/.test(text);
-            assert.ok(inline || (params.includes(",") && /, (write|answer)\)/.test(body)),
-                `the write in ${file} passes on that it waits for its answer: ${body}`);
+            // The options are the write's second parameter, passed on whole: to the setter, to
+            // saveInline (which makes them inline) or spread under INLINE.
+            const options = params.split(",")[1]?.split(":")[0].trim();
+            assert.ok(options && new RegExp(`(, ${options}\\)|\\.\\.\\.${options}\\b)`).test(body),
+                `the write in ${file} passes on what its save waits for: ${body}`);
         }
     }
 });
@@ -463,7 +490,8 @@ test("a form's patch is given only the changed fields", async context => {
     render();
     render().setDraft({ ...saved, model: "new" });
     render().commit();
-    assert.deepEqual(given, [[{ model: "new" }, awaitAnswer]]);
+    assert.deepEqual(given.map(([value, options]) => [value, withoutLate(options)]), [[{ model: "new" }, awaitAnswer]]);
+    assert.equal(lateOf(given[0][1]), 5000);
 });
 
 test("one save at a time, and a new save clears the page's error", async context => {
@@ -474,9 +502,10 @@ test("one save at a time, and a new save clears the page's error", async context
     void form.submit(s.write); void form.submit(s.write);
     assert.equal(s.requests.length, 1, "a second submit while one waits sends nothing");
     assert.equal(s.state.error, null);
-    // A save neither answered nor failed (an answer of no shape) still waits.
+    // An answer of no shape ends the request, so nothing is left to wait for: the save is not
+    // confirmed (#1327).
     s.requests[0].resolve(true); await flush();
-    assert.equal(s.render().saveState, "saving");
+    assert.deepEqual([s.render().saveState, s.render().failure, s.state.error], ["save_failed", { reason: "unsent" }, "save_unconfirmed"]);
 });
 
 test("after a save put back or one not answered in time, the form saves again", async context => {

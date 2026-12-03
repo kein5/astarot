@@ -591,7 +591,6 @@ const POLLS: { poll: string; call: Call; every: number; busy: FeatureState[]; id
     { poll: "the speech servers", call: call("ipcClient.requestCommand", "/get/data/speech_server_state", undefined, SAYS_REFUSAL), every: 500,
         busy: [
             ...["preparing", "ready", "stopping"].map(state => (r: RecordedRoutes) => speech(r).set("state", { tts: { state: "stopped" }, asr: { state } })),
-            r => speech(r).set("pending", { asr: { generation: 1 } }),
             r => voice(r).set("status", { tts_server_starting: true }),
         ],
         idle: [
@@ -692,32 +691,6 @@ test("the voice status is asked once the voice settings came, before the first s
     r.runtime.remount();
     r.render();
     assert.equal(asked().length, 3);
-});
-
-test("a model download request unanswered for ten seconds is given up", async () => {
-    fakeTimers();
-    const r = await loadRecordedRoutes();
-    downloads(r).set("pending", [{ endpoint: "/run/start_model_download" }]);
-    vi.advanceTimersByTime(9999);
-    assert.equal(downloads(r).get("error"), null);
-    vi.advanceTimersByTime(1);
-    assert.deepEqual([downloads(r).get("error"), downloads(r).get("pending")], ["request_unconfirmed", null]);
-    // An answer that came in time takes the wait away.
-    const answered = await loadRecordedRoutes();
-    downloads(answered).set("pending", [{ endpoint: "/run/start_model_download" }]);
-    vi.advanceTimersByTime(5000);
-    downloads(answered).set("pending", null);
-    vi.advanceTimersByTime(10000);
-    assert.equal(downloads(answered).get("error"), null);
-    // Another request while one waits starts the wait again.
-    const again = await loadRecordedRoutes();
-    downloads(again).set("pending", [{ endpoint: "/run/start_model_download" }]);
-    vi.advanceTimersByTime(9000);
-    downloads(again).set("pending", [{ endpoint: "/run/start_model_download" }, { endpoint: "/run/cancel_model_download" }]);
-    vi.advanceTimersByTime(9000);
-    assert.equal(downloads(again).get("error"), null);
-    vi.advanceTimersByTime(1000);
-    assert.equal(downloads(again).get("error"), "request_unconfirmed");
 });
 
 test("only the voice status's own answer moves the count of skipped speech, and only to a whole number", async () => {

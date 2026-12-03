@@ -94,12 +94,12 @@ test("an answer gives the error policy of the request it settled", () => {
 test("only a wait that runs out says the request went unanswered", async () => {
     const { timers, fire } = manualTimers(), requests = createInFlightRequests(timers), unanswered: string[] = [];
     const heard = (id: string) => () => { unanswered.push(id); };
-    requests.begin("answered", "/x", undefined, "notify", heard("answered"));
-    requests.begin("unsent", "/x", undefined, "notify", heard("unsent")).end("not_sent");
-    requests.begin("stopped", "/x", undefined, "notify", heard("stopped"));
+    requests.begin("answered", "/x", undefined, "notify", { unanswered: heard("answered") });
+    requests.begin("unsent", "/x", undefined, "notify", { unanswered: heard("unsent") }).end("not_sent");
+    requests.begin("stopped", "/x", undefined, "notify", { unanswered: heard("stopped") });
     requests.receive({ endpoint: "/x", status: 200, request_id: "answered" });
     requests.stop();
-    const late = requests.begin("late", "/x", 10, "notify", heard("late"));
+    const late = requests.begin("late", "/x", 10, "notify", { unanswered: heard("late") });
     fire();
     assert.deepEqual(await late.reply, { ok: false, reason: "unconfirmed" });
     assert.deepEqual(unanswered, ["late"]);
@@ -115,4 +115,52 @@ test("a request no caller reads is settled by its answer and gives no error poli
     assert.deepEqual(await command.reply, { ok: false, reason: "refused", endpoint: "/set/data/osc_port", status: 400, result: { error_code: "X" } });
     assert.deepEqual(waits(), []);
     assert.equal(requests.waiting(), 0);
+});
+
+// #1327: a page's shorter wait is the request's own clock in the tracker. The page hears that the
+// answer is late once that time has passed with the request still waiting, and the request goes on
+// waiting for its answer; an answer, a failed send or the session's stop before then say nothing.
+test("a page hears that the answer is late only while the request still waits", async () => {
+    vi.useFakeTimers();
+    try {
+        const requests = createInFlightRequests(), late: string[] = [], unanswered: string[] = [];
+        const notices = (id: string) => ({ late: { afterMs: 5000, run: () => { late.push(id); } }, unanswered: () => { unanswered.push(id); } });
+        const waits = requests.begin("waits", "/run/start_voice_audition", 30000, "inline", notices("waits"));
+        requests.begin("answered", "/x", 30000, "notify", notices("answered"));
+        requests.begin("unsent", "/x", 30000, "notify", notices("unsent")).end("not_sent");
+        requests.begin("failed", "/x", 30000, "notify", notices("failed")).end("unconfirmed");
+        requests.receive({ endpoint: "/x", status: 200, request_id: "answered" });
+        vi.advanceTimersByTime(4999);
+        assert.deepEqual(late, []);
+        vi.advanceTimersByTime(1);
+        assert.deepEqual(late, ["waits"]);
+        assert.equal(requests.waiting(), 1, "the late request still waits for its answer");
+        assert.equal(requests.receive({ endpoint: "/run/start_voice_audition", status: 409, result: { error_code: "voice_audition_closed" }, request_id: "waits" }), "inline");
+        assert.deepEqual(await waits.reply, { ok: false, reason: "refused", endpoint: "/run/start_voice_audition", status: 409, result: { error_code: "voice_audition_closed" } });
+        requests.begin("stopped", "/x", 30000, "notify", notices("stopped"));
+        requests.stop();
+        vi.advanceTimersByTime(60000);
+        assert.deepEqual([late, unanswered], [["waits"], []]);
+        assert.equal(vi.getTimerCount(), 0, "an ended request leaves no clock");
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+test("a late notice is heard once, before the wait runs out, and never when it is not shorter than the wait", async () => {
+    vi.useFakeTimers();
+    try {
+        const requests = createInFlightRequests(), heard: string[] = [];
+        const notices = (id: string, afterMs: number) => ({ late: { afterMs, run: () => { heard.push(`${id} late`); } },
+            unanswered: () => { heard.push(`${id} unanswered`); } });
+        const short = requests.begin("short", "/x", 10000, "notify", notices("short", 4000));
+        requests.begin("same", "/x", 10000, "notify", notices("same", 10000));
+        requests.begin("longer", "/x", 10000, "notify", notices("longer", 20000));
+        vi.advanceTimersByTime(10000);
+        assert.deepEqual(heard, ["short late", "short unanswered", "same unanswered", "longer unanswered"]);
+        assert.deepEqual(await short.reply, { ok: false, reason: "unconfirmed" });
+        assert.equal(vi.getTimerCount(), 0);
+    } finally {
+        vi.useRealTimers();
+    }
 });

@@ -1,4 +1,5 @@
 use super::{Core, State, invalid, ok};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use crate::protocol::input::TranscriptionOff;
 use astarot_audio_routing::router::{CancelToken, Output, PlaybackToken};
@@ -95,19 +96,19 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let (state, lease, destination) = {
         let session = core.talk_ai.lock().unwrap();
         let (Some(state), Some(_)) = (&session.state, &session.talk) else {
-            return Reply::conflict("talk_not_ready");
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         };
         {
             let state = state.lock().unwrap();
             if state.phase != "ready" || data["session_id"].as_u64() != Some(state.id) {
-                return Reply::conflict("talk_not_ready");
+                return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
             }
             if state.audio.is_some() {
-                return Reply::conflict("talk_audio_already_running");
+                return Reply::conflict(UiErrorCode::TalkAudioAlreadyRunning.as_str());
             }
         }
         if data["indicator_visible"] != true {
-            return invalid("talk_indicator_required");
+            return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
         }
         let destination = match &data["output"] {
             Value::Null => Destination::Headphones(String::new()),
@@ -116,14 +117,14 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
                     || astarot_audio_routing::naming::is_virtual_cable(device)
                 {
                     if data["share_output"] != true {
-                        return invalid("talk_output_consent_required");
+                        return invalid(UiErrorCode::TalkOutputConsentRequired.as_str());
                     }
                     Destination::Virtual(device.clone())
                 } else {
                     Destination::Headphones(device.clone())
                 }
             }
-            _ => return invalid("talk_output_invalid"),
+            _ => return invalid(UiErrorCode::TalkOutputInvalid.as_str()),
         };
         // The microphone is checked against where the answer goes before anything is taken or
         // stopped (#1402).
@@ -131,11 +132,11 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             .as_ref()
             .is_some_and(|microphone| hears_the_answer(microphone, &destination))
         {
-            return invalid("talk_microphone_feedback");
+            return invalid(UiErrorCode::TalkMicrophoneFeedback.as_str());
         }
         // Another start of this conversation's audio holds it already.
         let Ok(lease) = core.microphone.claim_for_talk() else {
-            return Reply::conflict("talk_audio_already_running");
+            return Reply::conflict(UiErrorCode::TalkAudioAlreadyRunning.as_str());
         };
         (Arc::clone(state), lease, destination)
     };
@@ -146,17 +147,17 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     core.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: false });
     core.stop_realtime_for_recorder(Source::Mic);
     if !core.drain_realtime(Source::Mic) {
-        return Reply::conflict(super::super::microphone::IN_USE);
+        return Reply::conflict(super::super::microphone::IN_USE.as_str());
     }
     core.run(200, "/set/disable/transcription_send", json!(false));
 
     let session = core.talk_ai.lock().unwrap();
     // The conversation may have ended, or another taken its place, while the recognition stopped.
     let (Some(current), Some(talk)) = (&session.state, &session.talk) else {
-        return Reply::conflict("talk_not_ready");
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     if core.shutdown_requested() || !Arc::ptr_eq(current, &state) {
-        return Reply::conflict("talk_not_ready");
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     let (output, chunks) = mpsc::sync_channel(64);
     let audio = Arc::new(Audio {
@@ -170,7 +171,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     {
         let mut state = state.lock().unwrap();
         if state.phase != "ready" {
-            return Reply::conflict("talk_not_ready");
+            return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
         }
         state.audio = Some(Arc::clone(&audio));
         state.microphone = Some(lease);
@@ -197,7 +198,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
             }
         });
     if worker.is_err() {
-        fail(&state, "talk_audio_worker");
+        fail(&state, UiErrorCode::TalkAudioWorker.as_str());
         talk.cancel();
     }
     ok(session.status())
@@ -213,18 +214,18 @@ fn fail(state: &Mutex<State>, code: &'static str) {
 pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
     let session = core.talk_ai.lock().unwrap();
     let (Some(state), Some(talk)) = (&session.state, &session.talk) else {
-        return Reply::conflict("talk_not_ready");
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     let state = state.lock().unwrap();
     let Some(audio) = state.audio.as_ref().filter(|audio| audio.sending()) else {
-        return Reply::conflict("talk_not_ready");
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     if data["session_id"].as_u64() != Some(state.id) {
-        return Reply::conflict("talk_not_ready");
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     if end_turn {
         if !state.local {
-            return invalid("talk_automatic_turns");
+            return invalid(UiErrorCode::TalkAutomaticTurns.as_str());
         }
         talk.end_turn();
     } else {
@@ -242,7 +243,7 @@ fn open_output(core: &Core, destination: &Destination) -> Result<Box<dyn Output>
                 core.services()
                     .audio
                     .outputs(&[])
-                    .map_err(|_| "talk_output_failed")?
+                    .map_err(|_| UiErrorCode::TalkOutputFailed.as_str())?
                     .into_iter()
                     .map(|output| output.id)
                     .filter(|id| astarot_audio_routing::naming::is_virtual_cable(id))
@@ -254,7 +255,7 @@ fn open_output(core: &Core, destination: &Destination) -> Result<Box<dyn Output>
         }
         Destination::Virtual(device) => voice.speech_output(device, RATE, 1),
     };
-    opened.map_err(|_| "talk_output_failed")
+    opened.map_err(|_| UiErrorCode::TalkOutputFailed.as_str())
 }
 
 /// The microphone the conversation records: the one of the Device page (the chosen one, or the
@@ -303,7 +304,7 @@ fn run(
     let Some(app) = core.upgrade() else {
         return Ok(());
     };
-    let target = microphone.ok_or("talk_microphone_missing")?;
+    let target = microphone.ok_or(UiErrorCode::TalkMicrophoneMissing.as_str())?;
     let mut output = Some(open_output(&app, &destination)?);
     drop(app);
     if audio.stopped.load(Ordering::Acquire) {
@@ -359,7 +360,7 @@ fn run(
             }),
             Box::new(move |_| fault.store(true, Ordering::Release)),
         )
-        .map_err(|_| "talk_microphone_failed")?;
+        .map_err(|_| UiErrorCode::TalkMicrophoneFailed.as_str())?;
 
     let result = play(
         core,
@@ -393,7 +394,7 @@ fn play(
     let mut current_generation = 0;
     while !audio.stopped.load(Ordering::Acquire) {
         if mic_fault.load(Ordering::Acquire) {
-            return Err("talk_microphone_failed");
+            return Err(UiErrorCode::TalkMicrophoneFailed.as_str());
         }
         let (token, generation) = {
             let playback = audio.playback.lock().unwrap();
@@ -441,7 +442,7 @@ fn play(
             if token.is_set() || audio.stopped.load(Ordering::Acquire) {
                 continue;
             }
-            return Err("talk_output_failed");
+            return Err(UiErrorCode::TalkOutputFailed.as_str());
         }
         bytes += chunk.bytes.len() as u64;
         if let Some(talk) = talk.upgrade() {
@@ -449,7 +450,7 @@ fn play(
         }
     }
     if audio.overrun.load(Ordering::Acquire) {
-        Err("talk_playback_overrun")
+        Err(UiErrorCode::TalkPlaybackOverrun.as_str())
     } else {
         Ok(())
     }

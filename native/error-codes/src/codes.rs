@@ -58,6 +58,9 @@ macro_rules! codes {
     (@row $wire:literal, refusal($status:ident)) => {
         Metadata { wire: $wire, status_class: StatusClass::$status, reported_to_telemetry: false, family: Family::Refusal }
     };
+    (@row $wire:literal, state()) => {
+        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: false, family: Family::State }
+    };
 }
 
 impl UiErrorCode {
@@ -75,7 +78,7 @@ impl UiErrorCode {
     pub fn body(self) -> Option<&'static Body> {
         match &self.metadata().family {
             Family::Reply(body) => Some(body),
-            Family::Failure(_) | Family::Refusal => None,
+            Family::Failure(_) | Family::Refusal | Family::State => None,
         }
     }
 
@@ -83,7 +86,7 @@ impl UiErrorCode {
     pub fn area(self) -> Option<Area> {
         match self.metadata().family {
             Family::Failure(area) => Some(area),
-            Family::Reply(_) | Family::Refusal => None,
+            Family::Reply(_) | Family::Refusal | Family::State => None,
         }
     }
 }
@@ -285,15 +288,282 @@ codes! {
     ModelTargetBusy = "model_target_busy" => refusal(Conflict),
     /// A check of a model that is not on the PC: it may pass once the model is downloaded (#1263).
     ModelNotDownloaded = "model_not_downloaded" => refusal(Conflict),
+    /// The engine entry is the selected local model: choose another before removing it.
     TranslationCatalogInUse = "translation_catalog_in_use" => refusal(Conflict),
+    /// The entry cannot be used now: its folder is gone or its runtime or protocol is unknown.
     TranslationCatalogUnusable = "translation_catalog_unusable" => refusal(Conflict),
+    /// The secret store could not be read now (locked, not running, a file it cannot read): the
+    /// key may well be there, so nothing is changed.
     TranslationCatalogKeyUnreadable = "translation_catalog_key_unreadable" => refusal(Conflict),
     TranslationCatalogExists = "translation_catalog_exists" => refusal(Conflict),
+    /// The entry names a protocol this version cannot use.
     TranscriptionCatalogUnusable = "transcription_catalog_unusable" => refusal(Conflict),
+    /// As `translation_catalog_key_unreadable`, for the transcription catalog.
     TranscriptionCatalogKeyUnreadable = "transcription_catalog_key_unreadable" => refusal(Conflict),
     TranscriptionCatalogExists = "transcription_catalog_exists" => refusal(Conflict),
     TranscriptionCatalogUnreadable = "transcription_catalog_unreadable" => refusal(Conflict),
     /// Another setup of a runtime runs; `stale_job` above is the setup's too.
     VcRuntimeBusy = "vc_runtime_busy" => refusal(Conflict),
     VcRuntimeClosed = "vc_runtime_closed" => refusal(Conflict),
+    // The core's own refusals, written as strings until #1796, answered with the status of their
+    // rows: refusal(status).
+    // The speech.cpp servers' start and stop (`controller/speech.rs`). Text to speech and realtime
+    // recognition answer a start of their server that failed with `speech_server_start_failed`
+    // too.
+    SpeechServerRequestInvalid = "speech_server_request_invalid" => refusal(BadRequest),
+    SpeechServerStartFailed = "speech_server_start_failed" => refusal(Conflict),
+    // The folder of the conversation log (`controller/messages.rs`). The folder's answer also
+    // keeps the code of the last folder it gave up, after it went back to the default.
+    LogDirectoryInvalid = "log_directory_invalid" => refusal(BadRequest),
+    LogDirectoryNotAbsolute = "log_directory_not_absolute" => refusal(BadRequest),
+    LogDirectoryNotDirectory = "log_directory_not_directory" => refusal(BadRequest),
+    LogDirectoryMissing = "log_directory_missing" => refusal(BadRequest),
+    LogDirectoryUnwritable = "log_directory_unwritable" => refusal(BadRequest),
+    // The model downloads and the user's models (`controller/downloads.rs`), and the user's
+    // catalogs (`controller/translation_catalog.rs`, `controller/transcription_catalog.rs`) with
+    // local translation's checks of an entry (`controller/translation_llama.rs`,
+    // `controller/translation_onnx.rs`). Each is answered with 400 (`errors::refusal_status`).
+    /// A request to the downloads that is not of the expected shape.
+    DownloadRequestInvalid = "download_request_invalid" => refusal(BadRequest),
+    /// A download's start, check or cancel failed without a code of its own.
+    DownloadFailed = "download_failed" => refusal(BadRequest),
+    /// Putting a downloaded or registered model into the settings failed without a code of its
+    /// own.
+    DownloadApplyFailed = "download_apply_failed" => refusal(BadRequest),
+    /// A model of the user's could not be registered or removed, without a code of its own.
+    UserModelsWriteFailed = "user_models_write_failed" => refusal(BadRequest),
+    /// A request to use a model of the user's that is not of the expected shape.
+    UserModelInvalid = "user_model_invalid" => refusal(BadRequest),
+    /// An OpenAI-compatible entry needs a key, as the engine it switches does.
+    TranslationCatalogKeyRequired = "translation_catalog_key_required" => refusal(BadRequest),
+    /// The entry's key is neither in memory nor in the secret store.
+    TranslationCatalogKeyMissing = "translation_catalog_key_missing" => refusal(BadRequest),
+    /// The address did not answer, or did not accept the key.
+    TranslationCatalogConnectFailed = "translation_catalog_connect_failed" => refusal(BadRequest),
+    /// Switching the local model failed.
+    TranslationCatalogUseFailed = "translation_catalog_use_failed" => refusal(BadRequest),
+    /// The file is not a GGUF file of Gemma 3's architecture (TranslateGemma's).
+    TranslationCatalogGgufInvalid = "translation_catalog_gguf_invalid" => refusal(BadRequest),
+    /// A model whose languages the app cannot name: none of the codes the entry or the model
+    /// names is one its runtime knows.
+    TranslationLanguagesUnknown = "translation_languages_unknown" => refusal(BadRequest),
+    /// An entry needs a key, as the custom Whisper server engine does.
+    TranscriptionCatalogKeyRequired = "transcription_catalog_key_required" => refusal(BadRequest),
+    /// As `translation_catalog_key_missing`, for the transcription catalog.
+    TranscriptionCatalogKeyMissing = "transcription_catalog_key_missing" => refusal(BadRequest),
+    /// As `translation_catalog_connect_failed`, for the transcription catalog.
+    TranscriptionCatalogConnectFailed = "transcription_catalog_connect_failed" => refusal(BadRequest),
+    // Realtime recognition (`controller/realtime_asr.rs`) and the export of its dictionary
+    // (`controller/files.rs`). A start that cannot be done as the settings ask is answered with
+    // 400 by the settings page's start, as Python's `ValueError` was; any other with 409. A switch
+    // that stays off says the code as its reason (`details.reason` of
+    // `TRANSCRIPTION_SEND_NOT_READY` and `TRANSCRIPTION_RECEIVE_NOT_READY`).
+    /// The realtime settings to save are not of the saved shape.
+    RealtimeSettingsInvalid = "realtime_settings_invalid" => refusal(BadRequest),
+    /// The dictionary to write out is not of the saved shape.
+    RealtimeVocabularyInvalid = "realtime_vocabulary_invalid" => refusal(BadRequest),
+    /// A request names no source realtime recognition has.
+    RealtimeSourceInvalid = "realtime_source_invalid" => refusal(BadRequest),
+    /// A start names no source or no generation the core can read.
+    RealtimeStartInvalid = "realtime_start_invalid" => refusal(BadRequest),
+    /// The source follows no default and names no input.
+    RealtimeEndpointRequired = "realtime_endpoint_required" => refusal(BadRequest),
+    RealtimeEndpointInvalid = "realtime_endpoint_invalid" => refusal(BadRequest),
+    /// The input carries the app's own voice.
+    RealtimeEndpointFeedback = "realtime_endpoint_feedback" => refusal(BadRequest),
+    /// The settings page's start has no model to ask for.
+    RealtimeModelInvalid = "realtime_model_invalid" => refusal(BadRequest),
+    /// The chosen language has no name the translation knows.
+    RealtimeTranslationLanguageUnsupported = "realtime_translation_language_unsupported" => refusal(BadRequest),
+    /// The address of the server is not one on this computer. Also the reason the recorder's VAD
+    /// cannot use the server.
+    RealtimeBaseUrlInvalid = "realtime_base_url_invalid" => refusal(BadRequest),
+    /// A stop, a settings change or another start came first.
+    RealtimeStaleStart = "realtime_stale_start" => refusal(Conflict),
+    RealtimeAlreadyStarted = "realtime_already_started" => refusal(Conflict),
+    /// The device the source follows on the Device page is not among the inputs (#1510).
+    RealtimeDeviceMissing = "realtime_device_missing" => refusal(Conflict),
+    /// The server did not list its models. Also in the answer of the model list, and the reason
+    /// the recorder's VAD cannot reach an external server.
+    RealtimeModelsUnavailable = "realtime_models_unavailable" => refusal(Conflict),
+    /// No model is saved, and the server loads more than one.
+    RealtimeModelRequired = "realtime_model_required" => refusal(Conflict),
+    /// The server does not list the saved model.
+    RealtimeModelUnavailable = "realtime_model_unavailable" => refusal(Conflict),
+    /// The source's previous session did not end in time.
+    RealtimePreviousOwnerBusy = "realtime_previous_owner_busy" => refusal(Conflict),
+    /// The recorder that held the source did not stop.
+    RealtimeLegacyStopFailed = "realtime_legacy_stop_failed" => refusal(Conflict),
+    // Said only as a switch's reason, or as the reason the recorder's VAD cannot use the bundled
+    // server (`details.reason` of `VAD_UNAVAILABLE`): 409, as the start answers a code it has no
+    // other status for.
+    /// The bundled server has no recognition model set.
+    RealtimeAsrModelMissing = "realtime_asr_model_missing" => refusal(Conflict),
+    /// The bundled server has no Silero VAD model set.
+    RealtimeVadModelMissing = "realtime_vad_model_missing" => refusal(Conflict),
+    /// Listening's own server ran out of memory beside Mic input's (decided on 2026-11-27).
+    RealtimeAsrModelsDoNotFit = "realtime_asr_models_do_not_fit" => refusal(Conflict),
+    // Text to speech (`controller/voice/mod.rs`): the requests of its settings page, answered with
+    // 400, and what refuses its switch's ON, answered with 409.
+    /// The switch's request has no generation the core can read.
+    InvalidTtsToggle = "invalid_tts_toggle" => refusal(BadRequest),
+    /// A request of a server's options names no role the core has.
+    TtsRoleInvalid = "tts_role_invalid" => refusal(BadRequest),
+    /// A request of an engine's voices is not of the expected shape.
+    TtsEngineRequestInvalid = "tts_engine_request_invalid" => refusal(BadRequest),
+    /// A stop, OFF or a change of the settings came while the ON waited.
+    TtsStateChanged = "tts_state_changed" => refusal(Conflict),
+    /// OFF came while the ON waited: the user's choice, not a failure.
+    TtsEnableCancelled = "tts_enable_cancelled" => refusal(Conflict),
+    VoiceRouteMuted = "voice_route_muted" => refusal(Conflict),
+    /// Neither typed text nor the microphone is read aloud.
+    TtsSourceNotSelected = "tts_source_not_selected" => refusal(Conflict),
+    /// A language to read is not chosen yet, or an address or engine of the settings cannot be used.
+    SpeechServerOrSettingsNotReady = "speech_server_or_settings_not_ready" => refusal(Conflict),
+    /// Translated speech is chosen while translation is off.
+    TtsTranslationNotReady = "tts_translation_not_ready" => refusal(Conflict),
+    /// A language to read has no language tag speech knows.
+    TtsLanguageUnsupported = "tts_language_unsupported" => refusal(Conflict),
+    /// No output to play the speech on.
+    TtsOutputMissing = "tts_output_missing" => refusal(Conflict),
+    // In-app VOICEVOX (`controller/voice/voicevox.rs`, ADR-019): what is missing to read with it.
+    // Refused by the switch's ON, and said in the answer of its voices.
+    VoicevoxWorkerMissing = "voicevox_worker_missing" => refusal(Conflict),
+    VoicevoxRuntimeMissing = "voicevox_runtime_missing" => refusal(Conflict),
+    VoicevoxModelMissing = "voicevox_model_missing" => refusal(Conflict),
+    /// The voice's settings would move the output while direct voice plays on it.
+    DirectVoiceStopRequired = "direct_voice_stop_required" => refusal(Conflict),
+    /// The output devices could not be listed: said beside the answers of the voice's outputs and
+    /// of the virtual cables, and refused by the virtual microphone's check
+    /// (`controller/audio_devices.rs`).
+    AudioDevicesUnavailable = "audio_devices_unavailable" => refusal(Conflict),
+    // The voice audition (#415, `controller/voice/audition.rs`): refused, and said as the outcome
+    // of the last audition.
+    VoiceAuditionRequestInvalid = "voice_audition_request_invalid" => refusal(BadRequest),
+    VoiceAuditionClosed = "voice_audition_closed" => refusal(Conflict),
+    VoiceAuditionMuted = "voice_audition_muted" => refusal(Conflict),
+    /// The monitor is off: the user chose no local output to play on.
+    VoiceAuditionMonitorOff = "voice_audition_monitor_off" => refusal(Conflict),
+    /// The monitor chosen is an output the voice goes to, such as a virtual cable.
+    VoiceAuditionMonitorBlocked = "voice_audition_monitor_blocked" => refusal(Conflict),
+    /// The virtual cables could not be listed, so no monitor can be told apart from them.
+    VoiceAuditionDevicesUnavailable = "voice_audition_devices_unavailable" => refusal(Conflict),
+    VoiceAuditionConversionRunning = "voice_audition_conversion_running" => refusal(Conflict),
+    VoiceAuditionModelMissing = "voice_audition_model_missing" => refusal(Conflict),
+    VoiceAuditionInputUnavailable = "voice_audition_input_unavailable" => refusal(Conflict),
+    VoiceAuditionFailed = "voice_audition_failed" => refusal(Conflict),
+    // The saved phrases' audio (#1746, `controller/saved_phrases.rs`) and its recording
+    // (`controller/voice/recording.rs`): refused, and a recording's said as the outcome of the
+    // last one.
+    SavedPhraseAudioRequestInvalid = "saved_phrase_audio_request_invalid" => refusal(BadRequest),
+    /// The experimental feature is off (#445).
+    SavedPhrasesOff = "saved_phrases_off" => refusal(Conflict),
+    /// The slot has no audio to play.
+    SavedPhraseAudioMissing = "saved_phrase_audio_missing" => refusal(Conflict),
+    SavedPhraseAudioMuted = "saved_phrase_audio_muted" => refusal(Conflict),
+    /// Speech is off, or does not read typed text.
+    SavedPhraseAudioSpeechOff = "saved_phrase_audio_speech_off" => refusal(Conflict),
+    /// Speech was stopped while the request waited.
+    SavedPhraseAudioStopped = "saved_phrase_audio_stopped" => refusal(Conflict),
+    SavedPhraseRecordingNoText = "saved_phrase_recording_no_text" => refusal(Conflict),
+    SavedPhraseRecordingSpeechOff = "saved_phrase_recording_speech_off" => refusal(Conflict),
+    SavedPhraseRecordingBusy = "saved_phrase_recording_busy" => refusal(Conflict),
+    SavedPhraseRecordingClosed = "saved_phrase_recording_closed" => refusal(Conflict),
+    SavedPhraseRecordingConversionRunning = "saved_phrase_recording_conversion_running" => refusal(Conflict),
+    SavedPhraseRecordingModelMissing = "saved_phrase_recording_model_missing" => refusal(Conflict),
+    SavedPhraseRecordingFailed = "saved_phrase_recording_failed" => refusal(Conflict),
+    // Talk AI (`controller/talk_ai.rs`, `controller/talk_ai/`): a request it cannot take as asked,
+    // answered with 400, and a state that refuses it, answered with 409. The conversation's own
+    // failures are the codes of `astarot-talk-ai`.
+    /// The request does not give the consent the start needs, for its destination.
+    TalkConsentRequired = "talk_consent_required" => refusal(BadRequest),
+    /// The sending band is not shown: nothing leaves the PC before it is (ADR-018).
+    TalkIndicatorRequired = "talk_indicator_required" => refusal(BadRequest),
+    TalkSettingsInvalid = "talk_settings_invalid" => refusal(BadRequest),
+    /// The key to save is not one the service takes.
+    TalkKeyInvalid = "talk_key_invalid" => refusal(BadRequest),
+    /// Playing the answers aloud on an output needs its own consent.
+    TalkOutputConsentRequired = "talk_output_consent_required" => refusal(BadRequest),
+    TalkOutputInvalid = "talk_output_invalid" => refusal(BadRequest),
+    /// The microphone would hear the answers played aloud.
+    TalkMicrophoneFeedback = "talk_microphone_feedback" => refusal(BadRequest),
+    /// The conversation takes turns by itself: a turn cannot be ended by hand.
+    TalkAutomaticTurns = "talk_automatic_turns" => refusal(BadRequest),
+    TalkScreenSourceInvalid = "talk_screen_source_invalid" => refusal(BadRequest),
+    /// The proxy conversation's consent, for its destination and the virtual microphone.
+    TalkProxyConsentRequired = "talk_proxy_consent_required" => refusal(BadRequest),
+    /// The experimental feature is off, or the run ends.
+    TalkDisabled = "talk_disabled" => refusal(Conflict),
+    TalkAlreadyRunning = "talk_already_running" => refusal(Conflict),
+    TalkNotReady = "talk_not_ready" => refusal(Conflict),
+    TalkModelRequired = "talk_model_required" => refusal(Conflict),
+    TalkKeyRequired = "talk_key_required" => refusal(Conflict),
+    /// The secret store could not be read now: the key may well be there.
+    TalkCredentialUnavailable = "talk_credential_unavailable" => refusal(Conflict),
+    TalkAudioAlreadyRunning = "talk_audio_already_running" => refusal(Conflict),
+    TalkScreenAlreadyRunning = "talk_screen_already_running" => refusal(Conflict),
+    /// The model of the conversation does not take images.
+    TalkVisionUnavailable = "talk_vision_unavailable" => refusal(Conflict),
+    /// Talk AI holds the microphone (`controller/microphone.rs`): the recognition of the
+    /// microphone does not start meanwhile.
+    TalkMicrophoneInUse = "talk_microphone_in_use" => refusal(Conflict),
+    // The proxy conversation (`controller/talk_ai/proxy.rs`): what refuses its start. The codes of
+    // what it still needs are also listed in the answer of its readiness, in the order the
+    // settings page shows them.
+    TalkProxyDisabled = "talk_proxy_disabled" => refusal(Conflict),
+    TalkProxyNoticeRequired = "talk_proxy_notice_required" => refusal(Conflict),
+    TalkProxyNamesRequired = "talk_proxy_names_required" => refusal(Conflict),
+    TalkProxyModelRequired = "talk_proxy_model_required" => refusal(Conflict),
+    TalkProxySpeechRequired = "talk_proxy_speech_required" => refusal(Conflict),
+    TalkProxyVirtualMicRequired = "talk_proxy_virtual_mic_required" => refusal(Conflict),
+    TalkProxyListeningRequired = "talk_proxy_listening_required" => refusal(Conflict),
+    /// What the user listens to carries the app's voice. `astarot-talk-ai` also ends a
+    /// conversation with it.
+    TalkProxyFeedback = "talk_proxy_feedback" => refusal(Conflict),
+    /// The conversation's thread could not start.
+    TalkProxyWorker = "talk_proxy_worker" => refusal(Conflict),
+
+    // What a feature's state says, or a warning beside a successful answer: state().
+    // Realtime recognition's list of inputs (`/get/data/realtime_asr_endpoints`) when it has none
+    // to give.
+    /// The audio graph could not be read.
+    RealtimeGraphUnavailable = "realtime_graph_unavailable" => state(),
+    /// This system has no input realtime recognition can record (raised by `astarot-transcription`).
+    RealtimePlatformUnsupported = "realtime_platform_unsupported" => state(),
+    /// An engine's address is not a server on this computer: said in the answer of its voices.
+    TtsEngineUrlInvalid = "tts_engine_url_invalid" => state(),
+    /// Direct voice's inputs could not be listed on Windows: said beside the answer of its list.
+    SourceBridgeDevicesUnavailable = "source_bridge_devices_unavailable" => state(),
+    // The outcome of the last voice audition, or of the last saved phrase recording.
+    /// The bundled server the audition reads with stopped, or did not give its address.
+    VoiceAuditionServerNotReady = "voice_audition_server_not_ready" => state(),
+    VoiceAuditionTimeout = "voice_audition_timeout" => state(),
+    /// The recording heard nothing: the microphone is off, muted or another one.
+    VoiceAuditionRecordingSilent = "voice_audition_recording_silent" => state(),
+    SavedPhraseRecordingTimeout = "saved_phrase_recording_timeout" => state(),
+    // Talk AI's voice and screen (`controller/talk_ai/audio.rs`, `controller/talk_ai/screen.rs`):
+    // why they stopped, in the conversation's state.
+    /// The voice's thread could not start.
+    TalkAudioWorker = "talk_audio_worker" => state(),
+    TalkMicrophoneMissing = "talk_microphone_missing" => state(),
+    TalkMicrophoneFailed = "talk_microphone_failed" => state(),
+    TalkOutputFailed = "talk_output_failed" => state(),
+    /// The answers came faster than they could be played.
+    TalkPlaybackOverrun = "talk_playback_overrun" => state(),
+    /// The screen's thread could not start.
+    TalkScreenWorker = "talk_screen_worker" => state(),
+    TalkMonitorUnavailable = "talk_monitor_unavailable" => state(),
+    TalkWindowUnavailable = "talk_window_unavailable" => state(),
+    TalkVrUnavailable = "talk_vr_unavailable" => state(),
+    TalkScreenEncodeFailed = "talk_screen_encode_failed" => state(),
+    // The user's catalogs (`controller/translation_catalog.rs`, `controller/transcription_catalog.rs`):
+    // the warning beside a successful answer (`warning`) that the entry's model is not in the
+    // endpoint's list, so another model was chosen.
+    TranslationCatalogModelNotListed = "translation_catalog_model_not_listed" => state(),
+    TranscriptionCatalogModelNotListed = "transcription_catalog_model_not_listed" => state(),
+    // The GPU check (`controller/gpu_check.rs`): why a check failed as a whole, in its state.
+    /// No speech.cpp build to list the devices with.
+    GpuCheckNoSpeechBuild = "gpu_check_no_speech_build" => state(),
+    GpuCheckDevicesUnreadable = "gpu_check_devices_unreadable" => state(),
+    GpuCheckFailed = "gpu_check_failed" => state(),
 }

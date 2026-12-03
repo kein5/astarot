@@ -223,6 +223,76 @@ fn an_invalid_start_is_refused_and_never_launches() {
     ui.stop();
 }
 
+/// The objects a server's start and stop take (#1476): what each is answered
+/// and refused with, compared as text. A start takes exactly a profile's name and a whole
+/// generation of zero or more, and a stop exactly the name. Without a model, a start the request
+/// passes is refused for the model, so nothing is launched.
+#[test]
+fn the_start_and_stop_requests_are_answered_field_by_field() {
+    let ui = Ui::with(Setup { services: fake_services(), ..Setup::default() });
+    ui.ready();
+    let send = |endpoint: &str, data: Option<Value>| {
+        let answer = ui.request(endpoint, data);
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"].to_string())
+    };
+    let refused = |code: &str| (400, format!(r#"{{"error_code":"{code}"}}"#));
+    let start = "/run/start_speech_server";
+    for passed in [
+        json!({ "profile": "japanese", "generation": 0 }),
+        json!({ "profile": "multilingual", "generation": 7 }),
+        json!({ "profile": "asr", "generation": 0 }),
+        json!({ "profile": "asr_listening", "generation": u64::MAX }),
+    ] {
+        assert_eq!(send(start, Some(passed.clone())), refused("speech_server_model_invalid"), "{passed}");
+    }
+    for bad in [
+        None,
+        Some(json!(null)),
+        Some(json!("asr")),
+        Some(json!([])),
+        Some(json!({})),
+        Some(json!({ "profile": "asr" })),
+        Some(json!({ "generation": 0 })),
+        Some(json!({ "profile": "Japanese", "generation": 0 })),
+        Some(json!({ "profile": "", "generation": 0 })),
+        Some(json!({ "profile": 1, "generation": 0 })),
+        Some(json!({ "profile": null, "generation": 0 })),
+        Some(json!({ "profile": "asr", "generation": null })),
+        Some(json!({ "profile": "asr", "generation": "0" })),
+        Some(json!({ "profile": "asr", "generation": 1.0 })),
+        Some(json!({ "profile": "asr", "generation": -1 })),
+        Some(json!({ "profile": "asr", "generation": true })),
+        Some(json!({ "profile": "asr", "generation": 0, "command": "x" })),
+    ] {
+        assert_eq!(send(start, bad.clone()), refused("speech_server_request_invalid"), "{bad:?}");
+    }
+
+    // A stop moves the generation of the server it names, which runs or not.
+    let stop = "/run/stop_speech_server";
+    let stopped = |generations: [u64; 4]| {
+        let row = |generation: u64| format!(r#"{{"state":"stopped","base_url":null,"error_code":null,"generation":{generation}}}"#);
+        let [japanese, multilingual, asr, listening] = generations.map(row);
+        (200, format!(r#"{{"japanese":{japanese},"multilingual":{multilingual},"asr":{asr},"asr_listening":{listening}}}"#))
+    };
+    assert_eq!(send(stop, Some(json!({ "profile": "asr" }))), stopped([0, 0, 1, 0]));
+    assert_eq!(send(stop, Some(json!({ "profile": "japanese" }))), stopped([1, 0, 1, 0]));
+    assert_eq!(send(stop, Some(json!({ "profile": "multilingual" }))), stopped([1, 1, 1, 0]));
+    assert_eq!(send(stop, Some(json!({ "profile": "asr_listening" }))), stopped([1, 1, 1, 1]));
+    for bad in [
+        None,
+        Some(json!({})),
+        Some(json!("asr")),
+        Some(json!({ "profile": "bad" })),
+        Some(json!({ "profile": 0 })),
+        Some(json!({ "profile": "asr", "generation": 0 })),
+        Some(json!({ "profile": "asr", "pid": 1 })),
+    ] {
+        assert_eq!(send(stop, bad.clone()), refused("speech_server_request_invalid"), "{bad:?}");
+    }
+    assert_eq!(state(&ui).to_string(), stopped([1, 1, 1, 1]).1, "a refused stop moves nothing");
+    ui.stop();
+}
+
 #[test]
 fn a_start_prepares_then_becomes_ready_and_a_stop_invalidates_its_generation() {
     let models = Models::new();

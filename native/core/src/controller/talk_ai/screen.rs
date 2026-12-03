@@ -3,6 +3,7 @@
 
 use super::{BgrImage, Core, State, invalid, ok};
 use super::{Builder, OPEN};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use astarot_ocr_runtime::capture::{Platform, VrCapture, WindowCapture};
 use astarot_ocr_runtime::cv::Interpolation;
@@ -37,7 +38,7 @@ fn open_native_monitor() -> Result<Box<dyn Reader>, &'static str> {
         astarot_ocr_runtime::capture::x11::MonitorCapture::open()?,
     )));
     #[cfg(not(any(windows, target_os = "linux")))]
-    Err("talk_monitor_unavailable")
+    Err(UiErrorCode::TalkMonitorUnavailable.as_str())
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -63,7 +64,7 @@ enum GameCapture {
 impl Reader for GameCapture {
     fn frame(&mut self) -> Result<Option<BgrImage>, &'static str> {
         match self {
-            Self::Window(window) => window.capture().map_err(|_| "talk_window_unavailable"),
+            Self::Window(window) => window.capture().map_err(|_| UiErrorCode::TalkWindowUnavailable.as_str()),
             Self::Vr(vr) => Ok(vr.capture()),
         }
     }
@@ -139,30 +140,30 @@ impl Screen {
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let session = core.talk_ai.lock().unwrap();
     let (Some(state), Some(talk)) = (&session.state, &session.talk) else {
-        return Reply::conflict("talk_not_ready");
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     let mut current = state.lock().unwrap();
     if current.phase != "ready" || data["session_id"].as_u64() != Some(current.id) {
-        return Reply::conflict("talk_not_ready");
+        return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     if !current.vision {
-        return Reply::conflict("talk_vision_unavailable");
+        return Reply::conflict(UiErrorCode::TalkVisionUnavailable.as_str());
     }
     if current.screen.is_some() {
-        return Reply::conflict("talk_screen_already_running");
+        return Reply::conflict(UiErrorCode::TalkScreenAlreadyRunning.as_str());
     }
     // The consent names the address the conversation went to (OpenAI Realtime or Gemini Live, #1504).
     if data["consent"]["screen"] != true || data["destination"] != current.destination.as_str() {
-        return invalid("talk_consent_required");
+        return invalid(UiErrorCode::TalkConsentRequired.as_str());
     }
     if data["indicator_visible"] != true {
-        return invalid("talk_indicator_required");
+        return invalid(UiErrorCode::TalkIndicatorRequired.as_str());
     }
     let source = match data["source"].as_str() {
         Some(WINDOW) => WINDOW,
         Some(VR) => VR,
         Some(MONITOR) => MONITOR,
-        _ => return invalid("talk_screen_source_invalid"),
+        _ => return invalid(UiErrorCode::TalkScreenSourceInvalid.as_str()),
     };
     let screen = Arc::new(Screen {
         source,
@@ -185,7 +186,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
             }
         });
     if worker.is_err() {
-        fail(state, &Arc::downgrade(talk), "talk_screen_worker");
+        fail(state, &Arc::downgrade(talk), UiErrorCode::TalkScreenWorker.as_str());
     }
     ok(session.status())
 }
@@ -210,13 +211,13 @@ pub fn open_native_screen(source: &str, _: &AtomicBool) -> Result<Box<dyn Reader
     if source == VR {
         let vr = (platform.vr)();
         if !vr.is_available() {
-            return Err("talk_vr_unavailable");
+            return Err(UiErrorCode::TalkVrUnavailable.as_str());
         }
         return Ok(Box::new(GameCapture::Vr(vr)));
     }
     let mut window = platform.window;
     if !window.find().unwrap_or(false) {
-        return Err("talk_window_unavailable");
+        return Err(UiErrorCode::TalkWindowUnavailable.as_str());
     }
     Ok(Box::new(GameCapture::Window(window)))
 }
@@ -276,7 +277,7 @@ fn jpeg(frame: BgrImage, max_edge: usize) -> Result<Vec<u8>, &'static str> {
             frame.height as u32,
             ExtendedColorType::Rgb8,
         )
-        .map_err(|_| "talk_screen_encode_failed")?;
+        .map_err(|_| UiErrorCode::TalkScreenEncodeFailed.as_str())?;
     Ok(bytes)
 }
 

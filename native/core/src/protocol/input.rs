@@ -20,12 +20,24 @@
 //! requests and the main switches read only some fields of an object and leave the rest: the
 //! source a request names, the generation the queue stamps on a start or a switch's ON, and the
 //! reason Settings gives for a pause or a resume.
+//!
+//! The requests of the speech servers, TTS and the voice conversion are read field by field too: a
+//! bundled server's start and stop, TTS's switch, a model's options, a speech engine's check, the
+//! direct voice's start, a voice audition, and a runtime's setup and its cancel. A missing or an
+//! unknown field, or one of the wrong type or out of its range, refuses the request, with two
+//! exceptions that keep what the handlers did: the direct voice's start reads only its own fields
+//! and the generation the queue stamps on it, and in-app VOICEVOX's check does not read its URL.
+//! A runtime's setup keeps its consent and its runtime for the setup to refuse with their own
+//! codes.
 
 use super::coerce::{python_float, python_int, python_str, truthy};
-use crate::voice_settings::{RETIRED_ENGINE, normalize_direct, normalize_realtime};
+use crate::voice_settings::{DirectMode, RETIRED_ENGINE, normalize_direct, normalize_realtime};
+use astarot_audio_routing::graph::{Endpoint, parse_source};
 use astarot_audio_routing::selection::Source;
+use astarot_speech_server::Profile;
 use astarot_speech_server::settings::{Settings as SpeechServerSettings, normalize_settings};
-use astarot_tts::settings::VoiceSettings;
+use astarot_tts::settings::{VOICEVOX_CORE, VoiceSettings};
+use astarot_voice_conversion::runtime::SetupRequest;
 use serde_json::{Map, Number, Value, json};
 
 /// How an endpoint reads the value its request carries.
@@ -624,6 +636,290 @@ impl FromRequest for TranscriptionOff {
     }
 }
 
+/// A bundled speech server a request names: a string that is one of [`Profile::from_name`]'s.
+fn profile_named(value: &Value) -> Option<Profile> {
+    Profile::from_name(value.as_str()?).ok()
+}
+
+/// A start of a bundled speech server (`/run/start_speech_server`, which the UI does not send now):
+/// an object with exactly `profile`, the server's name, and `generation`, the server's generation
+/// the sender last saw, a whole number of zero or more. Anything else is `None`, which the endpoint
+/// refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeechServerStart {
+    pub profile: Profile,
+    pub generation: u64,
+}
+
+impl FromRequest for Option<SpeechServerStart> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &["profile", "generation"])?;
+        Some(SpeechServerStart { profile: profile_named(&object["profile"])?, generation: object["generation"].as_u64()? })
+    }
+}
+
+/// A stop of a bundled speech server (`/run/stop_speech_server`, which the UI does not send now):
+/// an object with exactly `profile`, the server's name. Anything else is `None`, which the endpoint
+/// refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeechServerStop(pub Profile);
+
+impl FromRequest for Option<SpeechServerStop> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &["profile"])?;
+        profile_named(&object["profile"]).map(SpeechServerStop)
+    }
+}
+
+/// A TTS server a request names by its role: the one that reads Japanese, or the multilingual one.
+/// The role's name is its bundled server's profile's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TtsRole {
+    Japanese,
+    Multilingual,
+}
+
+impl TtsRole {
+    fn parse(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "japanese" => Some(Self::Japanese),
+            "multilingual" => Some(Self::Multilingual),
+            _ => None,
+        }
+    }
+
+    /// The role's name, which is its profile's.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Japanese => "japanese",
+            Self::Multilingual => "multilingual",
+        }
+    }
+
+    /// The id of the sentence a voice audition of the role reads: the one in the language its
+    /// server speaks, `ja` for the Japanese one and `en` for the multilingual one.
+    pub fn audition_sentence(self) -> &'static str {
+        match self {
+            Self::Japanese => "ja",
+            Self::Multilingual => "en",
+        }
+    }
+}
+
+/// TTS's switch turned on (`/run/enable_tts`): an object with exactly `generation`, the speech's
+/// generation the page saw (`tts_generation`), a whole number of zero or more. Anything else is
+/// `None`, which the endpoint refuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TtsOn {
+    pub generation: u64,
+}
+
+impl FromRequest for Option<TtsOn> {
+    fn from_request(data: &Value) -> Self {
+        Some(TtsOn { generation: exactly(data, &["generation"])?["generation"].as_u64()? })
+    }
+}
+
+/// The id a page gives its request for the answer to repeat: 1 to 64 ASCII letters, digits,
+/// hyphens and underscores.
+fn request_id(value: &Value) -> Option<String> {
+    let id = value.as_str()?;
+    ((1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| id.to_owned())
+}
+
+/// A request for the options of a TTS server's model (`/get/data/tts_model_options`): an object
+/// with `role` and, when the page names its request, `request_id` ([`request_id`]), which the
+/// answer repeats. Another field, or a field of the wrong type, is `None`, which the endpoint
+/// refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TtsModelQuery {
+    pub role: TtsRole,
+    pub request_id: Option<String>,
+}
+
+impl FromRequest for Option<TtsModelQuery> {
+    fn from_request(data: &Value) -> Self {
+        let object = data.as_object()?;
+        let request_id = match object.len() {
+            1 => None,
+            2 => Some(request_id(object.get("request_id")?)?),
+            _ => return None,
+        };
+        Some(TtsModelQuery { role: TtsRole::parse(object.get("role")?)?, request_id })
+    }
+}
+
+/// The speech engines the user installs (ADR-008) that the app reaches at a URL on this PC.
+pub const INSTALLED_ENGINES: [&str; 4] = ["voicevox", "coeiroink", "aivis", "sharevox"];
+
+/// A check of a speech engine and its voices (`/get/data/tts_engine_voices`), whose answer repeats
+/// the request's id ([`request_id`]). Anything else is `None`, which the endpoint refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineVoicesQuery {
+    /// In-app VOICEVOX (`engine` `voicevox_core`, ADR-019): an object with `engine` and
+    /// `request_id`, and perhaps `url`, which is not read. Its voices are the downloaded voice
+    /// models'.
+    InApp { request_id: String },
+    /// An engine the user installed, one of [`INSTALLED_ENGINES`]: an object with exactly
+    /// `engine`, `url`, a string whose place the handler checks, and `request_id`.
+    Installed { engine: &'static str, url: String, request_id: String },
+}
+
+impl FromRequest for Option<EngineVoicesQuery> {
+    fn from_request(data: &Value) -> Self {
+        if data.get("engine").and_then(Value::as_str) == Some(VOICEVOX_CORE) {
+            let object = data.as_object().filter(|o| o.len() <= 3 && o.keys().all(|k| ["engine", "url", "request_id"].contains(&k.as_str())))?;
+            return Some(EngineVoicesQuery::InApp { request_id: request_id(object.get("request_id")?)? });
+        }
+        let object = exactly(data, &["engine", "url", "request_id"])?;
+        let engine = INSTALLED_ENGINES.into_iter().find(|engine| object["engine"].as_str() == Some(engine))?;
+        let request_id = request_id(&object["request_id"])?;
+        // The URL, which may be long, is copied last, once the other fields have passed.
+        let url = object["url"].as_str()?.to_owned();
+        Some(EngineVoicesQuery::Installed { engine, url, request_id })
+    }
+}
+
+/// A start of the direct voice (`/run/start_direct_voice`): the microphone
+/// `source` ([`parse_source`]), the `mode` (`passthrough` when it is missing, or `converted`) and the
+/// conversion's `options`, with the generation the receiver stamped on the request as it arrived
+/// (`_direct_generation`, `Core::stamp_voice`) over any it held: a stop that comes later makes the
+/// start stale. A passthrough takes no options (none, null or an empty object). A conversion takes
+/// RVC's ([`rvc_options`](astarot_voice_conversion::process::rvc_options)), or Seed-VC's `runtime`
+/// and `reference`, which are accepted and fail to start. The other fields are not read. Anything
+/// else, and a request without a whole generation of zero or more, is `None`, which the endpoint
+/// refuses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectStart {
+    pub source: Endpoint,
+    pub generation: u64,
+    pub mode: DirectMode,
+    /// The conversion's options as the request gave them: an empty object for a passthrough.
+    pub options: Value,
+}
+
+impl DirectStart {
+    /// The options of a start in `mode`, or `None` when they do not fit it.
+    fn options(mode: DirectMode, options: &Value) -> Option<Value> {
+        if mode == DirectMode::Passthrough {
+            return (options.is_null() || options.as_object().is_some_and(Map::is_empty)).then(|| json!({}));
+        }
+        if options.get("engine").and_then(Value::as_str) == Some("rvc") {
+            astarot_voice_conversion::process::rvc_options(options).ok()?;
+            return Some(options.clone());
+        }
+        let object = exactly(options, &["runtime", "reference"])?;
+        let text = |key: &str| object[key].as_str().filter(|s| s.chars().count() <= 4096 && !s.chars().any(|c| (c as u32) < 32) && !s.trim().is_empty());
+        Some(json!({ "runtime": text("runtime")?, "reference": text("reference")? }))
+    }
+}
+
+impl FromRequest for Option<DirectStart> {
+    fn from_request(data: &Value) -> Self {
+        let object = data.as_object()?;
+        let generation = object.get("_direct_generation")?.as_u64()?;
+        let source = parse_source(object.get("source").unwrap_or(&Value::Null)).ok()?;
+        let mode = match object.get("mode") {
+            None => DirectMode::Passthrough,
+            Some(Value::String(mode)) if mode == "passthrough" => DirectMode::Passthrough,
+            Some(Value::String(mode)) if mode == "converted" => DirectMode::Converted,
+            Some(_) => return None,
+        };
+        let options = DirectStart::options(mode, object.get("options").unwrap_or(&Value::Null))?;
+        Some(DirectStart { source, generation, mode, options })
+    }
+}
+
+/// What an RVC audition converts: the user's voice, recorded on the press.
+const RVC_AUDITION_SOURCES: [&str; 1] = ["recording"];
+/// How long an RVC audition's recording may be, in whole seconds.
+const RVC_AUDITION_SECONDS: std::ops::RangeInclusive<u64> = 1..=10;
+
+/// A voice audition (`/run/start_voice_audition`, #415): an object whose `kind` is `tts` or `rvc`,
+/// with exactly the fields of its kind. Anything else is `None`, which the endpoint refuses.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VoiceAudition {
+    /// `{"kind": "tts", "profile", "sentence"}`: the fixed sentence of a TTS server's profile, by
+    /// its id ([`TtsRole::audition_sentence`]). The request never carries the text.
+    Tts(TtsRole),
+    Rvc(RvcAudition),
+}
+
+/// `{"kind": "rvc", "entry", "source", "input", "seconds", "pitch", "index_rate"}`: a voice model by
+/// its id, never a path, and the user's voice recorded on the press to convert with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RvcAudition {
+    /// The model's catalog id, or the id of a model the user registered: 1 to 128 ASCII letters,
+    /// digits, `.`, `_`, `:` and `-`.
+    pub entry: String,
+    /// The microphone to record from: the input chosen on the RVC page ([`parse_source`]), under
+    /// `input`. The `source` field says what is converted, and is `recording`.
+    pub input: Endpoint,
+    /// How long to record, in whole seconds from 1 to 10.
+    pub seconds: u64,
+    /// A whole number of semitones from -24 to 24.
+    pub pitch: i64,
+    /// A number from 0 to 1, as sent: an integer stays one for the worker.
+    pub index_rate: Value,
+}
+
+impl FromRequest for Option<VoiceAudition> {
+    fn from_request(data: &Value) -> Self {
+        let object = data.as_object()?;
+        match object.get("kind")?.as_str()? {
+            "tts" => {
+                let object = exactly(data, &["kind", "profile", "sentence"])?;
+                let role = TtsRole::parse(&object["profile"])?;
+                (object["sentence"].as_str()? == role.audition_sentence()).then_some(VoiceAudition::Tts(role))
+            }
+            "rvc" => {
+                let object = exactly(data, &["kind", "entry", "source", "input", "seconds", "pitch", "index_rate"])?;
+                let entry = object["entry"].as_str().filter(|id| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)))?;
+                if !RVC_AUDITION_SOURCES.contains(&object["source"].as_str()?) {
+                    return None;
+                }
+                let input = parse_source(&object["input"]).ok()?;
+                let seconds = object["seconds"].as_u64().filter(|seconds| RVC_AUDITION_SECONDS.contains(seconds))?;
+                let pitch = object["pitch"].as_i64().filter(|pitch| (-24..=24).contains(pitch))?;
+                let index_rate = Some(&object["index_rate"]).filter(|rate| rate.as_f64().is_some_and(|rate| rate.is_finite() && (0.0..=1.0).contains(&rate)))?;
+                Some(VoiceAudition::Rvc(RvcAudition { entry: entry.to_owned(), input, seconds, pitch, index_rate: index_rate.clone() }))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A setup of a runtime of the catalog (`/run/start_vc_runtime_setup`): an object with exactly
+/// `id`, `consent` and `version`. Only `true` is the user's consent, and an `id` or a `version`
+/// that is not text is `None` in the request, which no runtime of the catalog has. Any other value
+/// is `None`, which the endpoint refuses.
+impl FromRequest for Option<SetupRequest> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &["id", "consent", "version"])?;
+        let text = |name: &str| object[name].as_str().map(str::to_owned);
+        Some(SetupRequest { id: text("id"), consent: object["consent"] == Value::Bool(true), version: text("version") })
+    }
+}
+
+/// A cancel of a runtime's setup (`/run/cancel_vc_runtime_setup`): an object with exactly `id`, the
+/// runtime's, and `job_id`, the setup's, both text that is not empty. Anything else is `None`,
+/// which the endpoint refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VcRuntimeCancel {
+    pub id: String,
+    pub job_id: String,
+}
+
+impl FromRequest for Option<VcRuntimeCancel> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &["id", "job_id"])?;
+        let text = |name: &str| object[name].as_str().filter(|s| !s.is_empty());
+        // Both are read before either is copied.
+        let (id, job_id) = (text("id")?, text("job_id")?);
+        Some(VcRuntimeCancel { id: id.to_owned(), job_id: job_id.to_owned() })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1026,6 +1322,168 @@ mod tests {
         }
         for plain in [json!(null), json!("settings_pause"), json!({ "reason": "settings_resume" }), json!({ "reason": "settings_pause " })] {
             assert_eq!(off(plain.clone()), TranscriptionOff::default(), "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_speech_server_is_started_by_name_and_generation_and_stopped_by_name() {
+        let start = |data: Value| Option::<SpeechServerStart>::from_request(&data);
+        let stop = |data: Value| Option::<SpeechServerStop>::from_request(&data);
+        assert_eq!(start(json!({ "profile": "asr_listening", "generation": u64::MAX })), Some(SpeechServerStart { profile: Profile::AsrListening, generation: u64::MAX }));
+        assert_eq!(stop(json!({ "profile": "japanese" })), Some(SpeechServerStop(Profile::Japanese)));
+        for bad in [json!(null), json!({}), json!({ "profile": "Japanese", "generation": 0 }), json!({ "profile": "asr", "generation": -1 }), json!({ "profile": "asr", "generation": 1.0 }), json!({ "profile": "asr", "generation": 0, "pid": 1 })] {
+            assert_eq!(start(bad.clone()), None, "{bad}");
+        }
+        for bad in [json!(null), json!("asr"), json!({ "profile": 0 }), json!({ "profile": "asr", "generation": 0 })] {
+            assert_eq!(stop(bad.clone()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn tts_reads_its_generation_and_its_queries_name_a_role_or_an_engine() {
+        let on = |data: Value| Option::<TtsOn>::from_request(&data);
+        assert_eq!(on(json!({ "generation": 3 })), Some(TtsOn { generation: 3 }));
+        for bad in [json!(3), json!({}), json!({ "generation": "3" }), json!({ "generation": true }), json!({ "generation": 3, "reason": "x" })] {
+            assert_eq!(on(bad.clone()), None, "{bad}");
+        }
+
+        let options = |data: Value| Option::<TtsModelQuery>::from_request(&data);
+        assert_eq!(options(json!({ "role": "japanese" })), Some(TtsModelQuery { role: TtsRole::Japanese, request_id: None }));
+        let longest = "a-_Z9".repeat(12) + "abcd";
+        assert_eq!(options(json!({ "request_id": longest, "role": "multilingual" })), Some(TtsModelQuery { role: TtsRole::Multilingual, request_id: Some(longest.clone()) }));
+        let too_long = longest.clone() + "e";
+        for bad in [json!({ "role": "asr" }), json!({ "request_id": "r" }), json!({ "role": "japanese", "request_id": too_long }), json!({ "role": "japanese", "request_id": "r.1" }), json!({ "role": "japanese", "other": 1 })] {
+            assert_eq!(options(bad.clone()), None, "{bad}");
+        }
+
+        let voices = |data: Value| Option::<EngineVoicesQuery>::from_request(&data);
+        assert_eq!(voices(json!({ "engine": "voicevox_core", "url": [], "request_id": "v" })), Some(EngineVoicesQuery::InApp { request_id: "v".into() }), "in-app VOICEVOX does not read a URL");
+        assert_eq!(
+            voices(json!({ "engine": "aivis", "url": "http://127.0.0.1:10101", "request_id": "e" })),
+            Some(EngineVoicesQuery::Installed { engine: "aivis", url: "http://127.0.0.1:10101".into(), request_id: "e".into() })
+        );
+        for bad in [
+            json!({ "engine": "voicevox_core" }),
+            json!({ "engine": "voicevox_core", "request_id": "v", "other": 1 }),
+            json!({ "engine": "speechcpp", "url": "http://127.0.0.1:8080", "request_id": "e" }),
+            json!({ "engine": "voicevox", "url": null, "request_id": "e" }),
+            json!({ "engine": "voicevox", "request_id": "e" }),
+        ] {
+            assert_eq!(voices(bad.clone()), None, "{bad}");
+        }
+    }
+
+    fn microphone() -> Value {
+        json!({ "cookie": "1", "serial": "42", "name": "alsa_input.usb-mic", "media_class": "Audio/Source" })
+    }
+
+    #[test]
+    fn a_direct_voice_start_reads_its_fields_and_the_stamped_generation() {
+        let start = |data: Value| Option::<DirectStart>::from_request(&data);
+        let input = parse_source(&microphone()).unwrap();
+        let passthrough = DirectStart { source: input.clone(), generation: 2, mode: DirectMode::Passthrough, options: json!({}) };
+        assert_eq!(start(json!({ "source": microphone(), "_direct_generation": 2, "other": 1 })), Some(passthrough.clone()), "other fields are not read");
+        assert_eq!(start(json!({ "source": microphone(), "_direct_generation": 2, "mode": "passthrough", "options": null })), Some(passthrough));
+        let seed = json!({ "runtime": "/seed", "reference": "/voice.wav" });
+        assert_eq!(
+            start(json!({ "source": microphone(), "_direct_generation": 0, "mode": "converted", "options": seed })),
+            Some(DirectStart { source: input, generation: 0, mode: DirectMode::Converted, options: seed.clone() }),
+            "Seed-VC's options are accepted, and fail to start"
+        );
+        let spaced = json!({ "runtime": "/my seed", "reference": "/my voice.wav" });
+        assert_eq!(start(json!({ "source": microphone(), "_direct_generation": 0, "mode": "converted", "options": spaced })).map(|start| start.options), Some(spaced), "a space is no control character");
+        for bad in [
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "Converted", "options": seed }),
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "other", "options": seed }),
+            json!({ "source": microphone() }),
+            json!({ "source": microphone(), "_direct_generation": "2" }),
+            json!({ "source": microphone(), "_direct_generation": -1 }),
+            json!({ "source": { "name": "x" }, "_direct_generation": 2 }),
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": null }),
+            json!({ "source": microphone(), "_direct_generation": 2, "options": { "a": 1 } }),
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "converted" }),
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "converted", "options": { "engine": "rvc" } }),
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "converted", "options": { "runtime": " ", "reference": "/voice.wav" } }),
+            json!({ "source": microphone(), "_direct_generation": 2, "mode": "converted", "options": { "runtime": "/seed", "reference": "a\nb" } }),
+        ] {
+            assert_eq!(start(bad.clone()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_audition_names_a_sentence_or_a_models_id_and_never_text_or_a_path() {
+        let audition = |data: Value| Option::<VoiceAudition>::from_request(&data);
+        assert_eq!(audition(json!({ "kind": "tts", "profile": "japanese", "sentence": "ja" })), Some(VoiceAudition::Tts(TtsRole::Japanese)));
+        assert_eq!(audition(json!({ "kind": "tts", "profile": "multilingual", "sentence": "en" })), Some(VoiceAudition::Tts(TtsRole::Multilingual)));
+        for bad in [
+            json!(null),
+            json!({ "kind": "tts", "profile": "multilingual", "sentence": "ja" }),
+            json!({ "kind": "tts", "profile": "japanese", "sentence": "en" }),
+            json!({ "kind": "tts", "profile": "asr", "sentence": "ja" }),
+            json!({ "kind": "rvc", "profile": "japanese", "sentence": "ja" }),
+            json!({ "kind": "tts", "profile": "japanese", "sentence": "こんにちは" }),
+            json!({ "kind": "tts", "profile": "japanese", "sentence": "ja", "text": "x" }),
+            json!({ "kind": "tts", "profile": "japanese" }),
+        ] {
+            assert_eq!(audition(bad.clone()), None, "{bad}");
+        }
+
+        let rvc = json!({ "kind": "rvc", "entry": "rvc-saisho", "source": "recording", "input": microphone(), "seconds": 5, "pitch": -3, "index_rate": 0.5 });
+        let Some(VoiceAudition::Rvc(request)) = audition(rvc.clone()) else { panic!("refused") };
+        assert_eq!((request.entry.as_str(), request.seconds, request.pitch, request.index_rate.clone()), ("rvc-saisho", 5, -3, json!(0.5)));
+        assert_eq!(request.input.name, "alsa_input.usb-mic");
+        let with = |key: &str, value: Value| {
+            let mut changed = rvc.clone();
+            changed[key] = value;
+            changed
+        };
+        let Some(VoiceAudition::Rvc(own)) = audition(with("index_rate", json!(1))) else { panic!("refused") };
+        assert_eq!(own.index_rate, json!(1), "an integer rate stays one");
+        let without = |key: &str| {
+            let mut changed = rvc.clone();
+            changed.as_object_mut().unwrap().remove(key);
+            changed
+        };
+        for bad in [
+            with("entry", json!("C:\\voices\\model.pth")),
+            with("entry", json!("/voices/model.pth")),
+            with("entry", json!("")),
+            with("entry", json!("x".repeat(129))),
+            with("source", json!("tts")),
+            with("source", json!("file")),
+            with("input", json!("Mic (Realtek)")),
+            with("input", json!({ "name": "alsa_input.usb-mic" })),
+            with("seconds", json!(0)),
+            with("seconds", json!(11)),
+            with("seconds", json!(2.5)),
+            with("pitch", json!(25)),
+            with("pitch", json!(1.5)),
+            with("pitch", json!("3")),
+            with("index_rate", json!(1.5)),
+            with("index_rate", json!(-0.1)),
+            with("index_rate", json!("0.5")),
+            with("model", json!("/voices/model.pth")),
+            without("input"),
+            without("seconds"),
+        ] {
+            assert_eq!(audition(bad.clone()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_runtime_setup_keeps_its_consent_and_runtime_and_a_cancel_names_its_job() {
+        let setup = |data: Value| Option::<SetupRequest>::from_request(&data);
+        let asked = |id: Option<&str>, consent: bool, version: Option<&str>| Some(SetupRequest { id: id.map(str::to_owned), consent, version: version.map(str::to_owned) });
+        assert_eq!(setup(json!({ "id": "rvc", "consent": true, "version": "1" })), asked(Some("rvc"), true, Some("1")));
+        assert_eq!(setup(json!({ "id": 5, "consent": "yes", "version": null })), asked(None, false, None), "the setup refuses these with its own codes");
+        for bad in [json!(null), json!(["rvc", true, "1"]), json!({ "id": "rvc", "consent": true }), json!({ "id": "rvc", "consent": true, "version": "1", "more": 1 })] {
+            assert_eq!(setup(bad.clone()), None, "{bad}");
+        }
+
+        let cancel = |data: Value| Option::<VcRuntimeCancel>::from_request(&data);
+        assert_eq!(cancel(json!({ "job_id": "job", "id": "rvc" })), Some(VcRuntimeCancel { id: "rvc".into(), job_id: "job".into() }));
+        for bad in [json!(null), json!({ "id": "rvc" }), json!({ "id": "", "job_id": "job" }), json!({ "id": "rvc", "job_id": 5 }), json!({ "id": "rvc", "job_id": "job", "more": 1 })] {
+            assert_eq!(cancel(bad.clone()), None, "{bad}");
         }
     }
 }

@@ -7,6 +7,7 @@
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok, ok_true};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -43,7 +44,7 @@ impl Core {
     fn export_vocabulary(&self, data: &Value) -> Reply {
         let Ok(vocabulary) = crate::voice_settings::normalize_vocabulary(Some(data)) else {
             // As a refused setting is answered (`realtime_asr.rs`): the code the settings page reads.
-            return Reply::status(400, json!({ "error_code": "realtime_vocabulary_invalid" }));
+            return Reply::status(400, json!({ "error_code": UiErrorCode::RealtimeVocabularyInvalid.as_str() }));
         };
         let dir = exports_dir(self);
         let name = crate::local_time::vocabulary_export_name(&crate::local_time::now());

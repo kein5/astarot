@@ -1,5 +1,6 @@
 import { errorCodeOf, resolveErrorText } from "../errors/errorText.ts";
 import type { TranslateKeys } from "../errors/errorText.ts";
+import type { WriteOptions } from "../common/ipcClient.ts";
 
 // The save of a form that saves by itself (#1111, #1332): one state machine for a single field
 // (useSaveButtonLogic) and for a form of several fields (useSettingsDraft), so the edges behave
@@ -97,31 +98,33 @@ export const saveFailureText = (t: TranslateKeys, failure: SaveFailure | null, f
 // How long a save waits for its answer before it says it could not be confirmed.
 export const SAVE_ANSWER_MS = 5000;
 
-// A form's save as it runs: the machine, the wait for each save's answer, and a way to tell the
-// form after every step (a React hook sets its state there and draws again). The machine is read
-// with `get` between renders too: a second leave before the next render reads the save the first
-// one sent.
+// A form's save as it runs: the machine, what each save's request is sent with (writeOf), and a way
+// to tell the form after every step (a React hook sets its state there and draws again). The
+// machine is read with `get` between renders too: a second leave before the next render reads the
+// save the first one sent.
 export interface SaveTracker<V> {
     get(): SaveMachine<V>;
     edited(): void;
     unchanged(): void;
     // Sends nothing itself: it gives the number of the save, which its answer names.
     sent(value: V): number;
+    // What save `id`'s request is sent with: `given`, and the save's wait for its answer. The
+    // request's clock in the tracker counts that wait (ipcClient.ts, RequestOptions.late, #1327),
+    // and says when it ran out with the request still waiting; the answer that still comes is taken
+    // as the machine says (`late`).
+    writeOf(id: number, given: WriteOptions): WriteOptions;
     answered(id: number, taken: boolean, result?: unknown): void;
     unsent(id: number): void;
     reset(): void;
-    // No wait is left running (the form is gone).
+    // Nothing more is taken (the form is gone): a wait that runs out later changes nothing.
     dispose(): void;
 }
 
 export const createSaveTracker = <V>(onStep: (machine: SaveMachine<V>, event: SaveEvent<V>) => void,
     timeoutMs: number = SAVE_ANSWER_MS): SaveTracker<V> => {
     let machine: SaveMachine<V> = IDLE_SAVE;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const stopWaiting = () => { if (timer !== null) clearTimeout(timer); timer = null; };
     const step = (event: SaveEvent<V>) => {
         const next = saveStep(machine, event);
-        if (!next.request) stopWaiting();
         if (next === machine) return;
         machine = next;
         onStep(machine, event);
@@ -131,15 +134,15 @@ export const createSaveTracker = <V>(onStep: (machine: SaveMachine<V>, event: Sa
         edited: () => step({ type: "edited" }),
         unchanged: () => step({ type: "unchanged" }),
         sent: value => {
-            stopWaiting();
             step({ type: "sent", value });
-            const id = machine.sequence;
-            timer = setTimeout(() => { timer = null; step({ type: "timedOut", id }); }, timeoutMs);
-            return id;
+            return machine.sequence;
         },
+        // A save that is no longer the one waiting (answered, put back, or followed by another)
+        // does not time out: saveStep leaves the machine as it is.
+        writeOf: (id, given) => ({ ...given, late: { afterMs: timeoutMs, run: () => { step({ type: "timedOut", id }); } } }),
         answered: (id, taken, result) => step({ type: "answered", id, taken, result }),
         unsent: id => step({ type: "unsent", id }),
         reset: () => step({ type: "reset" }),
-        dispose: () => { stopWaiting(); machine = { ...IDLE_SAVE, sequence: machine.sequence }; },
+        dispose: () => { machine = { ...IDLE_SAVE, sequence: machine.sequence }; },
     };
 };

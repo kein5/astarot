@@ -35,6 +35,7 @@ use astarot_speech_server::{Profile, bundle};
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::keys;
+use crate::errors::UiErrorCode;
 
 /// The report's format, raised when a field changes meaning.
 pub const SCHEMA: u64 = 1;
@@ -49,9 +50,9 @@ const TTS_GPU_TIMEOUT: Duration = Duration::from_secs(120);
 const ASR_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The failure codes of the check as a whole (`error_code` in the state).
-pub const NO_SPEECH_BUILD: &str = "gpu_check_no_speech_build";
-pub const NO_DEVICES: &str = "gpu_check_devices_unreadable";
-pub const FAILED: &str = "gpu_check_failed";
+pub const NO_SPEECH_BUILD: UiErrorCode = UiErrorCode::GpuCheckNoSpeechBuild;
+pub const NO_DEVICES: UiErrorCode = UiErrorCode::GpuCheckDevicesUnreadable;
+pub const FAILED: UiErrorCode = UiErrorCode::GpuCheckFailed;
 
 #[derive(Default)]
 struct State {
@@ -307,8 +308,8 @@ impl Drop for Scratch {
 /// The check itself. Returns the report, or the failure code of the check as a whole.
 fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
     let cancel = Arc::clone(&check.cancel);
-    let listing = inputs.builds.for_listing(|binary| devices::device_rows(binary, &inputs.environment).is_some()).ok_or(NO_SPEECH_BUILD)?;
-    let rows = devices::device_rows(&listing, &inputs.environment).ok_or(NO_DEVICES)?;
+    let listing = inputs.builds.for_listing(|binary| devices::device_rows(binary, &inputs.environment).is_some()).ok_or(NO_SPEECH_BUILD.as_str())?;
+    let rows = devices::device_rows(&listing, &inputs.environment).ok_or(NO_DEVICES.as_str())?;
     let hardware = hardware::collect(Some(&listing), Duration::from_secs(15));
     let (os, os_version) = astarot_ops::telemetry::client::os_and_version();
     let targets = targets(&rows);
@@ -345,7 +346,7 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
         return Err("cancelled");
     }
 
-    let scratch = Scratch::new().map_err(|_| FAILED)?;
+    let scratch = Scratch::new().map_err(|_| FAILED.as_str())?;
     // A profile's model, when it names a file on this PC.
     let model_file = |profile: Profile| {
         let path = &inputs.speech_settings.profile(profile).model;
@@ -491,13 +492,13 @@ impl Core {
                 Ok(Ok(report)) => ("done", None, Some(report)),
                 Ok(Err("cancelled")) => ("cancelled", None, None),
                 Ok(Err(code)) => ("failed", Some(code), None),
-                Err(_) => ("failed", Some(FAILED), None),
+                Err(_) => ("failed", Some(FAILED.as_str()), None),
             };
             core.log().step("GPU check: ended", Some(&json!({ "outcome": end, "error_code": code })));
             core.gpu_check.finish(end, code, report);
         });
         if started.is_err() {
-            self.gpu_check.finish("failed", Some(FAILED), None);
+            self.gpu_check.finish("failed", Some(FAILED.as_str()), None);
         }
         self.gpu_check.status()
     }

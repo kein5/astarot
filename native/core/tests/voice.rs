@@ -86,6 +86,7 @@ impl Run {
     }
 
     fn process_log(&self) -> String {
+        self.ui.flush_log();
         std::fs::read_to_string(self.ui.dir.join("logs").join("process.log")).unwrap_or_default()
     }
 }
@@ -934,6 +935,120 @@ fn model_options_and_installed_engines_are_asked_without_speaking() {
     run.ui.stop();
 }
 
+/// An answer as its status and the text of its result, so that the order of the fields counts too.
+fn answered(run: &Run, endpoint: &str, data: Option<Value>) -> (u64, String) {
+    let answer = run.ui.request(endpoint, data);
+    (answer["status"].as_u64().unwrap_or_default(), answer["result"].to_string())
+}
+
+fn refused_with(status: u64, code: &str) -> (u64, String) {
+    (status, format!(r#"{{"error_code":"{code}"}}"#))
+}
+
+/// The objects TTS's switch, the voice settings' model options and the installed engines' check
+/// take (#1476): what each is answered and refused with, compared as text. Nothing is spoken and
+/// nothing outside this PC is asked: the bundled servers do not run, and the engines' URL is not
+/// on this PC.
+#[test]
+fn the_speech_requests_are_answered_field_by_field() {
+    let run = start(json!({}), Platform::Windows);
+    let send = |endpoint: &str, data: Option<Value>| answered(&run, endpoint, data);
+
+    // TTS's switch takes exactly the speech's generation the page saw, a whole number of zero or
+    // more. One it passes is refused for what TTS lacks, or for a generation that moved on.
+    assert_eq!(run.generation(), json!(0));
+    assert_eq!(send("/run/enable_tts", Some(json!({ "generation": 0 }))), refused_with(409, "tts_source_not_selected"));
+    assert_eq!(send("/run/enable_tts", Some(json!({ "generation": 99 }))), refused_with(409, "tts_state_changed"));
+    for bad in [
+        None,
+        Some(json!(0)),
+        Some(json!([0])),
+        Some(json!({})),
+        Some(json!({ "generation": -1 })),
+        Some(json!({ "generation": 1.5 })),
+        Some(json!({ "generation": "0" })),
+        Some(json!({ "generation": true })),
+        Some(json!({ "generation": null })),
+        Some(json!({ "generation": 0, "reason": "x" })),
+    ] {
+        assert_eq!(send("/run/enable_tts", bad.clone()), refused_with(400, "invalid_tts_toggle"), "{bad:?}");
+    }
+    assert_eq!(run.status()["tts_enabled"], false);
+
+    // The model options take a role and, when the page names its request, the request's id: 1 to
+    // 64 letters, digits, hyphens and underscores, which the answer repeats.
+    let options = "/get/data/tts_model_options";
+    let not_ready = |role: &str, url: &str, id: Option<&str>| {
+        let id = id.map_or(String::new(), |id| format!(r#","request_id":"{id}""#));
+        (200, format!(r#"{{"role":"{role}","server":"bundled","configured_url":"{url}","server_generation":0,"base_url":null,"options":null,"error_code":"speech_server_not_ready"{id}}}"#))
+    };
+    let longest = "a".repeat(64);
+    assert_eq!(send(options, Some(json!({ "role": "japanese" }))), not_ready("japanese", "http://127.0.0.1:8080", None));
+    assert_eq!(send(options, Some(json!({ "role": "multilingual" }))), not_ready("multilingual", "", None));
+    assert_eq!(send(options, Some(json!({ "role": "japanese", "request_id": "r-1_A" }))), not_ready("japanese", "http://127.0.0.1:8080", Some("r-1_A")));
+    assert_eq!(send(options, Some(json!({ "role": "multilingual", "request_id": longest }))), not_ready("multilingual", "", Some(&longest)));
+    for bad in [
+        None,
+        Some(json!("japanese")),
+        Some(json!({})),
+        Some(json!({ "role": "asr" })),
+        Some(json!({ "role": 1 })),
+        Some(json!({ "role": null })),
+        Some(json!({ "request_id": "r" })),
+        Some(json!({ "role": "japanese", "request_id": "" })),
+        Some(json!({ "role": "japanese", "request_id": "a".repeat(65) })),
+        Some(json!({ "role": "japanese", "request_id": "a b" })),
+        Some(json!({ "role": "japanese", "request_id": 5 })),
+        Some(json!({ "role": "japanese", "request_id": null })),
+        Some(json!({ "role": "japanese", "other": 1 })),
+        Some(json!({ "role": "japanese", "request_id": "r", "other": 1 })),
+    ] {
+        assert_eq!(send(options, bad.clone()), refused_with(400, "tts_role_invalid"), "{bad:?}");
+    }
+
+    // An installed engine's check takes exactly the engine, its URL and the request's id. In-app
+    // VOICEVOX takes the engine and the id, and a URL it does not read.
+    let voices = "/get/data/tts_engine_voices";
+    let in_app = |id: &str| {
+        let status = r#"{"state":"stopped","gpu":null,"synthesis":null,"speed":null,"error_code":null}"#;
+        (200, format!(r#"{{"request_id":"{id}","engine":"voicevox_core","url":null,"connected":false,"version":null,"voices":[],"error_code":"voicevox_runtime_missing","voicevox":{status},"runtime_ready":false,"models":[],"gpu_route":true}}"#))
+    };
+    assert_eq!(send(voices, Some(json!({ "engine": "voicevox_core", "request_id": "v-1" }))), in_app("v-1"));
+    assert_eq!(send(voices, Some(json!({ "engine": "voicevox_core", "url": 5, "request_id": "v-2" }))), in_app("v-2"));
+    assert_eq!(send(voices, Some(json!({ "engine": "voicevox_core", "url": "", "request_id": "v-3" }))), in_app("v-3"));
+    let elsewhere = "http://192.0.2.1:50021";
+    let not_here = |engine: &str, id: &str| {
+        (200, format!(r#"{{"request_id":"{id}","engine":"{engine}","url":null,"connected":false,"version":null,"voices":[],"error_code":"tts_engine_url_invalid"}}"#))
+    };
+    for (engine, id) in [("voicevox", "e-1"), ("coeiroink", "e-2"), ("aivis", "e-3"), ("sharevox", "e-4")] {
+        assert_eq!(send(voices, Some(json!({ "engine": engine, "url": elsewhere, "request_id": id }))), not_here(engine, id));
+    }
+    assert_eq!(send(voices, Some(json!({ "engine": "voicevox", "url": "not a url", "request_id": "e-5" }))), not_here("voicevox", "e-5"));
+    for bad in [
+        None,
+        Some(json!("voicevox_core")),
+        Some(json!({})),
+        Some(json!({ "engine": "voicevox_core" })),
+        Some(json!({ "engine": "voicevox_core", "url": "" })),
+        Some(json!({ "engine": "voicevox_core", "request_id": "" })),
+        Some(json!({ "engine": "voicevox_core", "request_id": "v", "other": 1 })),
+        Some(json!({ "engine": "voicevox_core", "url": "", "request_id": "v", "other": 1 })),
+        Some(json!({ "engine": "speechcpp", "url": elsewhere, "request_id": "e" })),
+        Some(json!({ "engine": "VOICEVOX", "url": elsewhere, "request_id": "e" })),
+        Some(json!({ "engine": 1, "url": elsewhere, "request_id": "e" })),
+        Some(json!({ "engine": "voicevox", "url": 5, "request_id": "e" })),
+        Some(json!({ "engine": "voicevox", "url": null, "request_id": "e" })),
+        Some(json!({ "engine": "voicevox", "url": elsewhere })),
+        Some(json!({ "engine": "voicevox", "request_id": "e" })),
+        Some(json!({ "engine": "voicevox", "url": elsewhere, "request_id": "" })),
+        Some(json!({ "engine": "voicevox", "url": elsewhere, "request_id": "e", "other": 1 })),
+        Some(json!({ "url": elsewhere, "request_id": "e", "other": 1 })),
+    ] {
+        assert_eq!(send(voices, bad.clone()), refused_with(400, "tts_engine_request_invalid"), "{bad:?}");
+    }
+    run.ui.stop();
+}
+
 /// A set-up VOICEVOX runtime for the fake platform (Windows) and the downloaded `0.vvm`, under the
 /// core's state folder; the runtime folder, where the fake worker keeps its notes.
 fn place_voicevox(state: &Path, model: bool) -> std::path::PathBuf {
@@ -1109,6 +1224,140 @@ fn direct_voice_passes_the_microphone_through_on_its_own_switch() {
     // A start decided before that stop is refused.
     let stale = run.ui.backend.dispatcher().call(Some("/run/start_direct_voice"), &json!({ "source": mic, "_direct_generation": 0 }));
     assert_eq!(stale.result["error_code"], "source_bridge_stale_start");
+    run.ui.stop();
+}
+
+/// The objects the direct voice's start and a voice audition take (#1476): what each is answered
+/// and refused with, compared as text. On Windows without an output device and without a monitor,
+/// a start the request passes is refused for those, so nothing opens or plays.
+#[test]
+fn the_direct_voice_and_audition_starts_are_answered_field_by_field() {
+    let voice = FakeVoice::new();
+    voice.set_sources(Some(&["Mic (Realtek)"]));
+    let run = start_with(json!({}), Platform::Windows, voice, FakeAudio::new(), false);
+    let send = |endpoint: &str, data: Option<Value>| answered(&run, endpoint, data);
+    let mic = source("Mic (Realtek)").id.to_json();
+
+    // A direct voice start: the microphone, the mode (passthrough without one) and the options of
+    // a conversion, with the generation the receiver stamps over any the request held. Its other
+    // fields are not read. A passthrough takes no options; a conversion takes RVC's, or Seed-VC's
+    // runtime and reference, which fail to start later.
+    let direct = "/run/start_direct_voice";
+    let (_files, rvc) = rvc_files("convert");
+    for passed in [
+        json!({ "source": mic }),
+        json!({ "source": mic, "mode": "passthrough" }),
+        json!({ "source": mic, "mode": "passthrough", "options": {} }),
+        json!({ "source": mic, "mode": "passthrough", "options": null }),
+        json!({ "source": mic, "options": null }),
+        json!({ "source": mic, "other": 1 }),
+        json!({ "source": mic, "_direct_generation": 99 }),
+        json!({ "source": mic, "mode": "converted", "options": rvc }),
+        json!({ "source": mic, "mode": "converted", "options": { "runtime": "/seed", "reference": "/voice.wav" } }),
+    ] {
+        assert_eq!(send(direct, Some(passed.clone())), refused_with(409, "source_bridge_output_required"), "{passed}");
+    }
+    for bad in [
+        None,
+        Some(json!("mic")),
+        Some(json!({})),
+        Some(json!({ "source": { "name": "x" } })),
+        Some(json!({ "source": null })),
+        Some(json!({ "mode": "passthrough" })),
+        Some(json!({ "source": mic, "mode": "other" })),
+        Some(json!({ "source": mic, "mode": null })),
+        Some(json!({ "source": mic, "mode": 1 })),
+        Some(json!({ "source": mic, "options": { "a": 1 } })),
+        Some(json!({ "source": mic, "mode": "passthrough", "options": { "a": 1 } })),
+        Some(json!({ "source": mic, "mode": "passthrough", "options": [] })),
+        Some(json!({ "source": mic, "mode": "converted" })),
+        Some(json!({ "source": mic, "mode": "converted", "options": {} })),
+        Some(json!({ "source": mic, "mode": "converted", "options": { "engine": "rvc" } })),
+        Some(json!({ "source": mic, "mode": "converted", "options": { "runtime": "/seed" } })),
+        Some(json!({ "source": mic, "mode": "converted", "options": { "runtime": "", "reference": "/voice.wav" } })),
+        Some(json!({ "source": mic, "mode": "converted", "options": { "runtime": "/seed", "reference": "/v", "x": 1 } })),
+        Some(json!({ "source": mic, "mode": "converted", "options": { "runtime": "/seed", "reference": 5 } })),
+    ] {
+        assert_eq!(send(direct, bad.clone()), refused_with(400, "source_bridge_source_invalid"), "{bad:?}");
+    }
+    // Past the receiver, which stamps every request it queues, a start without a whole generation
+    // of zero or more is refused.
+    let call = |data: Value| {
+        let answer = run.ui.backend.dispatcher().call(Some(direct), &data);
+        (u64::from(answer.status), answer.result.to_string())
+    };
+    assert_eq!(call(json!({ "source": mic, "_direct_generation": 0 })), refused_with(409, "source_bridge_output_required"));
+    for generation in [None, Some(json!("0")), Some(json!(-1)), Some(json!(null))] {
+        let mut data = json!({ "source": mic });
+        if let Some(generation) = generation.clone() {
+            data["_direct_generation"] = generation;
+        }
+        assert_eq!(call(data), refused_with(400, "source_bridge_source_invalid"), "{generation:?}");
+    }
+
+    // A voice audition: a TTS profile's sentence by its id, in the profile's language, or a voice
+    // model's id with a recording of the microphone, its length and the pitch and index rate to
+    // hear.
+    let audition = "/run/start_voice_audition";
+    let rvc = json!({ "kind": "rvc", "entry": "rvc-saisho", "source": "recording", "input": mic, "seconds": 5, "pitch": -3, "index_rate": 0.5 });
+    let with = |key: &str, value: Value| {
+        let mut changed = rvc.clone();
+        changed[key] = value;
+        changed
+    };
+    let mut without_input = rvc.clone();
+    without_input.as_object_mut().unwrap().remove("input");
+    for passed in [
+        json!({ "kind": "tts", "profile": "japanese", "sentence": "ja" }),
+        json!({ "kind": "tts", "profile": "multilingual", "sentence": "en" }),
+        rvc.clone(),
+        with("entry", json!("user-0123456789ab")),
+        with("entry", json!("a".repeat(128))),
+        with("entry", json!("a.b:c_d-e")),
+        with("index_rate", json!(1)),
+        with("index_rate", json!(0)),
+        with("pitch", json!(-24)),
+        with("pitch", json!(24)),
+        with("seconds", json!(1)),
+        with("seconds", json!(10)),
+    ] {
+        assert_eq!(send(audition, Some(passed.clone())), refused_with(409, "voice_audition_monitor_off"), "{passed}");
+    }
+    for bad in [
+        None,
+        Some(json!("tts")),
+        Some(json!({})),
+        Some(json!({ "kind": "tts", "profile": "japanese", "sentence": "en" })),
+        Some(json!({ "kind": "tts", "profile": "multilingual", "sentence": "ja" })),
+        Some(json!({ "kind": "tts", "profile": "asr", "sentence": "ja" })),
+        Some(json!({ "kind": "tts", "profile": "japanese", "sentence": "こんにちは" })),
+        Some(json!({ "kind": "tts", "profile": "japanese", "sentence": "ja", "text": "x" })),
+        Some(json!({ "kind": "tts", "profile": "japanese" })),
+        Some(json!({ "kind": "TTS", "profile": "japanese", "sentence": "ja" })),
+        Some(json!({ "kind": 1, "profile": "japanese", "sentence": "ja" })),
+        Some(json!({ "profile": "japanese", "sentence": "ja" })),
+        Some(with("kind", json!("tts"))),
+        Some(with("entry", json!(""))),
+        Some(with("entry", json!("a".repeat(129)))),
+        Some(with("entry", json!("/voices/model.pth"))),
+        Some(with("entry", json!(5))),
+        Some(with("source", json!("file"))),
+        Some(with("input", json!("Mic (Realtek)"))),
+        Some(with("seconds", json!(0))),
+        Some(with("seconds", json!(11))),
+        Some(with("seconds", json!(2.5))),
+        Some(with("pitch", json!(25))),
+        Some(with("pitch", json!(1.5))),
+        Some(with("pitch", json!("3"))),
+        Some(with("index_rate", json!(1.5))),
+        Some(with("index_rate", json!(-0.1))),
+        Some(with("index_rate", json!("0.5"))),
+        Some(with("model", json!("/voices/model.pth"))),
+        Some(without_input),
+    ] {
+        assert_eq!(send(audition, bad.clone()), refused_with(400, "voice_audition_request_invalid"), "{bad:?}");
+    }
+    assert_eq!(run.voice.captures(), 0, "no microphone was opened");
     run.ui.stop();
 }
 
@@ -1692,6 +1941,68 @@ fn the_rvc_runtime_is_set_up_only_after_consent_and_checked_by_the_worker() {
     assert!(!Path::new(&destination).join("downloads").exists());
     assert_eq!(refusal(run.ui.request("/run/cancel_vc_runtime_setup", Some(json!({ "id": "rvc", "job_id": "other" })))), (409, "stale_job".into()));
     assert_eq!(refusal(run.ui.request("/run/cancel_vc_runtime_setup", Some(json!({ "id": "rvc" })))), (400, "download_request_invalid".into()));
+    run.ui.stop();
+}
+
+/// The objects a runtime's setup and its cancel take (#1476): what each is answered and refused
+/// with, compared as text. A setup takes exactly the runtime's id, the consent and the version; the
+/// consent is read first, and an id or a version that is not the catalog's, or not text, is a
+/// changed runtime. A cancel takes exactly the runtime's id and the setup's job, both text that is
+/// not empty.
+#[test]
+fn the_runtime_setup_requests_are_answered_field_by_field() {
+    let voice = FakeVoice::new();
+    let runtime = small_runtime(&voice, b"the asset");
+    voice.set_runtime(runtime.clone());
+    let run = start_with(json!({}), Platform::Windows, voice, FakeAudio::new(), false);
+    let send = |endpoint: &str, data: Option<Value>| answered(&run, endpoint, data);
+    let version = astarot_voice_conversion::runtime::version_of(&runtime);
+
+    let setup = "/run/start_vc_runtime_setup";
+    for (request, code) in [
+        (None, "vc_runtime_request_invalid"),
+        (Some(json!({})), "vc_runtime_request_invalid"),
+        (Some(json!(["rvc", true, version])), "vc_runtime_request_invalid"),
+        (Some(json!({ "id": "rvc", "consent": true })), "vc_runtime_request_invalid"),
+        (Some(json!({ "id": "rvc", "consent": true, "version": version, "more": 1 })), "vc_runtime_request_invalid"),
+        (Some(json!({ "id": "rvc", "consent": false, "version": version })), "consent_required"),
+        (Some(json!({ "id": "rvc", "consent": "yes", "version": version })), "consent_required"),
+        (Some(json!({ "id": "rvc", "consent": null, "version": version })), "consent_required"),
+        (Some(json!({ "id": 5, "consent": false, "version": 5 })), "consent_required"),
+        (Some(json!({ "id": "rvc", "consent": true, "version": "0" })), "vc_runtime_changed"),
+        (Some(json!({ "id": "rvc", "consent": true, "version": null })), "vc_runtime_changed"),
+        (Some(json!({ "id": "seed-vc", "consent": true, "version": version })), "vc_runtime_changed"),
+        (Some(json!({ "id": 5, "consent": true, "version": version })), "vc_runtime_changed"),
+    ] {
+        assert_eq!(send(setup, request.clone()), refused_with(400, code), "{request:?}");
+    }
+    assert!(run.voice.fetched().is_empty(), "something was fetched without consent");
+
+    let cancel = "/run/cancel_vc_runtime_setup";
+    assert_eq!(send(cancel, Some(json!({ "id": "rvc", "job_id": "job" }))), refused_with(409, "stale_job"));
+    assert_eq!(send(cancel, Some(json!({ "id": "seed-vc", "job_id": "job" }))), refused_with(409, "stale_job"));
+    for bad in [
+        None,
+        Some(json!({})),
+        Some(json!(["rvc", "job"])),
+        Some(json!({ "id": "rvc" })),
+        Some(json!({ "job_id": "job" })),
+        Some(json!({ "id": "", "job_id": "job" })),
+        Some(json!({ "id": "rvc", "job_id": "" })),
+        Some(json!({ "id": 5, "job_id": "job" })),
+        Some(json!({ "id": "rvc", "job_id": null })),
+        Some(json!({ "id": "rvc", "job_id": "job", "more": 1 })),
+    ] {
+        assert_eq!(send(cancel, bad.clone()), refused_with(400, "download_request_invalid"), "{bad:?}");
+    }
+
+    // The request the settings page sends sets the runtime up.
+    let (status, _) = send(setup, Some(json!({ "id": "rvc", "consent": true, "version": version })));
+    assert_eq!(status, 200);
+    let state = wait_phase(&run, "ready");
+    let job = state["jobs"]["rvc"]["job_id"].as_str().expect("a job").to_owned();
+    assert_eq!(send(cancel, Some(json!({ "id": "rvc", "job_id": job }))).0, 200, "a cancel of an ended setup changes nothing");
+    assert_eq!(run.ui.ok("/get/data/vc_runtime_state", None)["jobs"]["rvc"]["phase"], "ready");
     run.ui.stop();
 }
 

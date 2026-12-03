@@ -9,7 +9,9 @@ import type { SavedPhraseId } from "./savedPhrases.ts";
 // a time in the core; the page shows the press waiting for its answer at once, asks the core's
 // state while it runs, and reads the phrases again once one kept its audio.
 export const savedPhraseRecording = createDomainStore<{ recording: RecordingView }>("savedPhraseRecording", { recording: IDLE_RECORDING });
-// How long a press waits for the core's answer before it says it got none.
+// How long a press waits for the core's answer before it says it got none. The request's clock in
+// the tracker counts it (ipcClient.ts, RequestOptions.late, #1327); the request still takes the
+// answer after it.
 const ANSWER_TIMEOUT_MS = 5000;
 
 export const updateState = (value: unknown) => {
@@ -26,12 +28,12 @@ const record = async (slot: SavedPhraseId) => {
     if (now.phase !== "idle") return false;
     const pending: RecordingView = { ...now, phase: "pending", slot, stage: null, error: null };
     savedPhraseRecording.set("recording", pending);
-    setTimeout(() => {
+    const late = { afterMs: ANSWER_TIMEOUT_MS, run: () => {
         if (savedPhraseRecording.get("recording") === pending) {
             savedPhraseRecording.set("recording", view => recordingAfterFailure(view, slot, "saved_phrase_recording_unconfirmed"));
         }
-    }, ANSWER_TIMEOUT_MS);
-    const reply = await requestCommand("/run/record_saved_phrases_audio", { slot }, SAYS_REFUSAL);
+    } };
+    const reply = await requestCommand("/run/record_saved_phrases_audio", { slot }, { ...SAYS_REFUSAL, late });
     const refusal = refusalOf(reply), sent = wasSent(reply);
     if (savedPhraseRecording.get("recording") !== pending) return sent;
     if (refusal) savedPhraseRecording.set("recording", view => recordingAfterFailure(view, slot, refusal.code ?? "failed"));

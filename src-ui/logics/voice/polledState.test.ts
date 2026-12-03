@@ -279,27 +279,21 @@ test("downloads and hardware skip equal observations, reject overtaken responses
     assert.equal(render().state, before);
 });
 
-test("speech servers preserve rows and pending objects while retaining generation/phase guards", async () => {
+test("speech servers preserve rows while retaining generation/phase guards", async () => {
     const { runtime, render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers);
     const first = { japanese: { generation: 2, state: "ready", base_url: "local" }, asr: { generation: 1, state: "stopped" } };
     render().updateState(first);
-    const state = render().state, pending = render().pending, subscription = observe(runtime, state);
+    const state = render().state, subscription = observe(runtime, state);
     render().updateState(clone(first));
     assert.equal(render().state, state);
-    assert.equal(render().pending, pending);
     assert.equal(subscription.changes, 0);
     render().updateState({ japanese: { ...first.japanese, base_url: "changed" } });
     assert.notEqual(render().state, state);
     assert.equal(render().state.asr, state.asr);
-    await render().send("/run/stop_speech_server", { profile: "japanese" });
-    const request = render().pending, target = observe(runtime, request).target;
     const stopped = { japanese: { generation: 3, state: "stopped", base_url: null } };
     render().updateState(stopped);
-    assert.deepEqual(render().pending, {});
     const confirmed = render().state;
-    runtime.store.set(target, request);
     render().updateState(clone(stopped));
-    assert.deepEqual(render().pending, {});
     assert.equal(render().state, confirmed);
     render().updateState(first);
     assert.equal(render().state, confirmed);
@@ -311,56 +305,39 @@ test("speech servers preserve rows and pending objects while retaining generatio
 });
 
 // #1396: Listening's own recognition server is a row of the state as the others are. The settings
-// page shows it, a start or stop of it waits for its answer, and the backend's end fails it too.
-test("speech servers keep Listening's own server, its requests and its end", async () => {
+// page shows it, an older run's answer does not overwrite a newer one, and the backend's end fails
+// it too.
+test("speech servers keep Listening's own server and its end", async () => {
     const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers);
     render().updateState({ asr: { generation: 1, state: "ready" }, asr_listening: { generation: 4, state: "stopped" } });
     assert.deepEqual(render().state.asr_listening, { generation: 4, state: "stopped" });
-    await render().send("/run/start_speech_server", { profile: "asr_listening", generation: 4 });
-    assert.deepEqual(render().pending, { asr_listening: { generation: 4 } }, "the request waits on the row's generation");
     render().updateState({ asr_listening: { generation: 5, state: "ready" } });
-    assert.deepEqual([render().pending, render().state.asr_listening?.state], [{}, "ready"]);
+    assert.equal(render().state.asr_listening?.state, "ready");
     // An older run's answer does not overwrite the newer one.
     render().updateState({ asr_listening: { generation: 4, state: "stopped" } });
     assert.equal(render().state.asr_listening?.state, "ready");
-    // A stop waits for its answer too; a read of the state does not.
-    await render().send("/get/data/speech_server_state");
-    assert.deepEqual(render().pending, {});
-    await render().send("/run/stop_speech_server", { profile: "asr_listening" });
-    assert.deepEqual(render().pending, { asr_listening: { generation: 5 } });
     render().backendStopped();
     assert.deepEqual([render().state.asr?.state, render().state.asr_listening?.state], ["failed", "failed"]);
 });
 
-test("a start before the state knows its server waits on no generation yet, and one answer can end two waits", async () => {
+test("the settings are kept as the core answers them, and their answer leaves the error", async () => {
     const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers);
-    await render().send("/run/start_speech_server", { profile: "japanese" });
-    await render().send("/run/start_speech_server", { profile: "asr" });
-    assert.deepEqual(render().pending, { japanese: { generation: -1 }, asr: { generation: -1 } });
-    render().updateState({ japanese: { generation: 0, state: "preparing" }, asr: { generation: 0, state: "preparing" } });
-    assert.deepEqual(render().pending, {});
-    assert.deepEqual([render().state.japanese?.state, render().state.asr?.state], ["preparing", "preparing"]);
-});
-
-test("the settings are kept as the core answers them; an error ends every wait, and neither its clearing nor the settings' answer does", async () => {
-    const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers);
-    await render().send("/run/start_speech_server", { profile: "japanese" });
-    render().updateError(null);
-    assert.deepEqual([render().pending, render().error], [{ japanese: { generation: -1 } }, null]);
     render().updateError("speech_server_failed");
-    assert.deepEqual([render().pending, render().error], [{}, "speech_server_failed"]);
+    assert.equal(render().error, "speech_server_failed");
     // Test data: settings with one profile's fields; the hook keeps the answer as it is.
     const settings = unchecked<NonNullable<ReturnType<typeof render>["settings"]>>({ profiles: { japanese: { model: "/m/irodori.gguf" } } });
     render().updateSettings(settings);
     // The answer leaves the error: the read after a save the core failed (500) keeps that save's
     // refusal on the page (#1328), and a request of the user's clears it when it is sent.
     assert.deepEqual([render().settings, render().error], [settings, "speech_server_failed"]);
+    render().updateError(null);
+    assert.equal(render().error, null);
 });
 
-test("a start that cannot be sent says the core is not there and waits for nothing", async () => {
+test("a request that cannot be sent says the core is not there", async () => {
     const { render } = await setup("./useSpeechServers.ts", (module: ServersModule) => module.useSpeechServers, async () => false);
-    assert.equal(await render().send("/run/start_speech_server", { profile: "japanese" }), false);
-    assert.deepEqual([render().pending, render().error], [{}, "backend_unavailable"]);
+    assert.equal(await render().send("/get/data/speech_server_settings"), false);
+    assert.equal(render().error, "backend_unavailable");
 });
 
 test("speech server devices keep what the CPU and GPU choices run on, and nothing unknown", async () => {

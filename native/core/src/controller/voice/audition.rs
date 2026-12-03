@@ -27,22 +27,24 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, Value, json};
-use astarot_audio_routing::graph::{Endpoint, parse_source};
+use serde_json::{Value, json};
+use astarot_audio_routing::graph::Endpoint;
 use astarot_audio_routing::monitor::{MonitorFactory, check_monitor_target, scale_pcm};
 use astarot_audio_routing::router::Output;
 use astarot_audio_routing::windows_route::{Capture, CaptureCallbacks};
 use astarot_tts::playback::Frames;
 use astarot_tts::sync::Event;
-use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, SynthesisOptions};
+use astarot_tts::{CancelToken, Code as TtsCode, SpeechCppTts, SpeechError, SynthesisOptions};
 use astarot_voice_conversion::PreparedRvc;
 use astarot_voice_conversion::protocol::RATE;
 
 use super::Token;
+use crate::errors::UiErrorCode;
+use crate::protocol::input::{RvcAudition, TtsRole};
 use crate::voice_settings::DirectSettings;
 
-/// The sentences by id: `(id, language tag, text)`. Short, so that a change of a setting can be
-/// heard again at once.
+/// The sentences by id ([`TtsRole::audition_sentence`]): `(id, language tag, text)`. Short, so
+/// that a change of a setting can be heard again at once.
 const SENTENCES: [(&str, &str, &str); 2] = [
     ("ja", "ja", "こんにちは。この声で読み上げます。"),
     ("en", "en", "Hello. This is how I will sound."),
@@ -57,10 +59,6 @@ const RVC_TIMEOUT: Duration = Duration::from_secs(120);
 /// The reason a token carries when a newer audition took its place.
 const REPLACED: &str = "voice_audition_replaced";
 
-/// What an RVC audition converts. `recording`: the user's voice, recorded on the press.
-pub(super) const RVC_SOURCES: [&str; 1] = ["recording"];
-/// How long a recording may be, in whole seconds.
-pub(super) const RECORD_SECONDS: std::ops::RangeInclusive<u64> = 1..=10;
 /// A recording whose loudest sample stays under this (about -50 dBFS) heard nothing: the
 /// microphone is off, muted or another one.
 const SILENT_PEAK: u16 = 100;
@@ -71,82 +69,10 @@ const FIRST_AUDIO_WAIT: Duration = Duration::from_secs(5);
 /// managed route's on Linux.
 pub(super) type CaptureOpener = Arc<dyn Fn(&Endpoint, CaptureCallbacks) -> Box<dyn Capture> + Send + Sync>;
 
-/// What a start asks for, checked.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum Request {
-    Tts(TtsRequest),
-    Rvc(RvcRequest),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct TtsRequest {
-    pub profile: &'static str,
-    pub language: &'static str,
-    pub text: &'static str,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct RvcRequest {
-    /// The model's catalog id, or the id of a model the user registered.
-    pub entry: String,
-    pub source: &'static str,
-    /// The microphone to record from: the input chosen on the RVC page.
-    pub input: Endpoint,
-    /// How long to record.
-    pub seconds: u64,
-    pub pitch: i64,
-    /// As sent: an integer stays one for the worker (`rate_text`).
-    pub index_rate: Value,
-}
-
-/// `{"kind": "tts", "profile": "japanese"|"multilingual", "sentence": "ja"|"en"}` or
-/// `{"kind": "rvc", "entry", "source": "recording", "input": {cookie, serial, name, media_class},
-/// "seconds": 1..=10, "pitch": -24..=24, "index_rate": 0..=1}`.
-pub(super) fn parse(data: &Value) -> Option<Request> {
-    let object = data.as_object()?;
-    match object.get("kind")?.as_str()? {
-        "tts" => parse_tts(object).map(Request::Tts),
-        "rvc" => parse_rvc(object).map(Request::Rvc),
-        _ => None,
-    }
-}
-
-/// Each profile reads the language it speaks in use: TTS sends Japanese to the Japanese server
-/// and every other language to the multilingual one.
-fn parse_tts(object: &Map<String, Value>) -> Option<TtsRequest> {
-    if object.len() != 3 {
-        return None;
-    }
-    let profile = match object.get("profile")?.as_str()? {
-        "japanese" => "japanese",
-        "multilingual" => "multilingual",
-        _ => return None,
-    };
-    let sentence = object.get("sentence")?.as_str()?;
-    let (_, language, text) = SENTENCES.iter().find(|(id, _, _)| *id == sentence)?;
-    if (profile == "japanese") != (*language == "ja") {
-        return None;
-    }
-    Some(TtsRequest { profile, language, text })
-}
-
-fn parse_rvc(object: &Map<String, Value>) -> Option<RvcRequest> {
-    if object.len() != 7 {
-        return None;
-    }
-    let entry = object.get("entry")?.as_str().filter(|id| (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)))?;
-    let source = object.get("source")?.as_str()?;
-    let source = *RVC_SOURCES.iter().find(|known| **known == source)?;
-    let input = parse_source(object.get("input")?).ok()?;
-    let seconds = object.get("seconds").filter(|value| value.is_u64())?.as_u64().filter(|seconds| RECORD_SECONDS.contains(seconds))?;
-    let pitch = object.get("pitch").filter(|value| value.is_i64() || value.is_u64())?.as_i64().filter(|pitch| (-24..=24).contains(pitch))?;
-    let index_rate = object.get("index_rate").filter(|value| value.as_f64().is_some_and(|rate| rate.is_finite() && (0.0..=1.0).contains(&rate)))?;
-    Some(RvcRequest { entry: entry.to_owned(), source, input, seconds, pitch, index_rate: index_rate.clone() })
-}
-
-/// The sentence a TTS profile reads: `(language tag, text)`.
-pub(super) fn sentence_of(profile: &str) -> (&'static str, &'static str) {
-    let id = if profile == "japanese" { "ja" } else { "en" };
+/// The sentence a TTS profile reads: `(language tag, text)`. The press names it by its id
+/// ([`TtsRole::audition_sentence`]), and the text stays here.
+pub(super) fn sentence_of(role: TtsRole) -> (&'static str, &'static str) {
+    let id = role.audition_sentence();
     SENTENCES.iter().find(|(key, _, _)| *key == id).map(|(_, language, text)| (*language, *text)).expect("both sentences are listed")
 }
 
@@ -322,7 +248,7 @@ impl Audition {
         let run = {
             let mut state = self.state.lock().unwrap();
             if state.closed {
-                return Err("voice_audition_closed");
+                return Err(UiErrorCode::VoiceAuditionClosed.as_str());
             }
             if let Some(previous) = state.current.take() {
                 // Its thread records its end under its own run, which is no longer current.
@@ -339,15 +265,15 @@ impl Audition {
             let token = token.clone();
             move || {
                 let timer = Timer::start(token.clone(), timeout);
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token, &stage))).unwrap_or(Err("voice_audition_failed".into()));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&token, &stage))).unwrap_or(Err(UiErrorCode::VoiceAuditionFailed.as_str().into()));
                 timer.cancel();
                 this.ended(run, &token, result);
                 finished.set();
             }
         });
         if spawned.is_err() {
-            self.ended(run, &token, Err("voice_audition_failed".into()));
-            return Err("voice_audition_failed");
+            self.ended(run, &token, Err(UiErrorCode::VoiceAuditionFailed.as_str().into()));
+            return Err(UiErrorCode::VoiceAuditionFailed.as_str());
         }
         Ok(answer)
     }
@@ -377,7 +303,7 @@ impl Timer {
         let flag = stopped.clone();
         let _ = thread::Builder::new().name("astarot-audition-timeout".into()).spawn(move || {
             if !flag.wait(Some(timeout)) {
-                token.cancel_reported("voice_audition_timeout");
+                token.cancel_reported(UiErrorCode::VoiceAuditionTimeout.as_str());
             }
         });
         Self(stopped)
@@ -389,7 +315,7 @@ impl Timer {
 }
 
 fn speech_code(error: &SpeechError) -> String {
-    if error.code().is_empty() { "voice_audition_failed".into() } else { error.code().to_owned() }
+    if error.code().is_empty() { UiErrorCode::VoiceAuditionFailed.as_str().into() } else { error.code().to_owned() }
 }
 
 /// The sentence as the server reads it, from the voice on: speech.cpp's models put near-silence
@@ -421,7 +347,7 @@ impl<'a> Monitor<'a> {
         }
         let (device, opened) = self.output.as_mut().expect("opened above");
         if *opened != format {
-            return Err("format_changed".into());
+            return Err(TtsCode::FormatChanged.as_str().into());
         }
         let block = (format.0 as usize / 100).max(1) * format.1 as usize * 2;
         for pcm in pcm.chunks(block) {
@@ -521,7 +447,7 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
                 }
                 // The device opened but gives nothing (Windows still asking for permission).
                 if taken.pcm.is_empty() && started.elapsed() > FIRST_AUDIO_WAIT {
-                    return Err("asr_capture_start_timeout".into());
+                    return Err(UiErrorCode::AsrCaptureStartTimeout.as_str().into());
                 }
             }
             thread::sleep(Duration::from_millis(20));
@@ -534,7 +460,7 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
     pcm.truncate(pcm.len() & !1);
     let peak = pcm.chunks_exact(2).map(|sample| i16::from_le_bytes([sample[0], sample[1]]).unsigned_abs()).max().unwrap_or(0);
     if peak < SILENT_PEAK {
-        return Err("voice_audition_recording_silent".into());
+        return Err(UiErrorCode::VoiceAuditionRecordingSilent.as_str().into());
     }
     Ok(pcm)
 }
@@ -543,8 +469,8 @@ fn record(recording: &Recording, token: &CancelToken, stage: &Stage) -> Result<V
 /// cables could not be listed on a PC that has them (Windows).
 pub(super) fn monitor_target(settings: &astarot_tts::VoiceSettings, cables: Option<Vec<String>>, factory: MonitorFactory) -> Result<Target, &'static str> {
     // The monitor is off: the user chose no local output, and no other output is taken in its place.
-    let (device, volume) = settings.monitor_choice().ok_or("voice_audition_monitor_off")?;
-    let cables = cables.ok_or("voice_audition_devices_unavailable")?;
+    let (device, volume) = settings.monitor_choice().ok_or(UiErrorCode::VoiceAuditionMonitorOff.as_str())?;
+    let cables = cables.ok_or(UiErrorCode::VoiceAuditionDevicesUnavailable.as_str())?;
     let mut exclude: Vec<String> = Vec::new();
     for device in [settings.playback_device(), settings.output_device.as_str()].into_iter().map(str::to_owned).chain(cables) {
         if !device.is_empty() && !exclude.contains(&device) {
@@ -553,7 +479,7 @@ pub(super) fn monitor_target(settings: &astarot_tts::VoiceSettings, cables: Opti
     }
     // `""` is the OS default: the factory resolves it and checks it against the same list.
     if !device.is_empty() && check_monitor_target(device, &exclude).is_err() {
-        return Err("voice_audition_monitor_blocked");
+        return Err(UiErrorCode::VoiceAuditionMonitorBlocked.as_str());
     }
     Ok(Target { device: device.to_owned(), volume, exclude, factory })
 }
@@ -573,7 +499,7 @@ pub(super) fn speech_options(settings: &astarot_tts::VoiceSettings, profile: &st
 /// The options of an RVC start for the audition of a model: its files, the request's pitch and
 /// index rate, and the worker's choices saved for the live conversion (`direct`: the saved
 /// direct voice settings). Without an index file the rate has nothing to blend and is 0.
-pub(super) fn rvc_start_options(request: &RvcRequest, runtime: &str, model: &str, index: &str, direct: &DirectSettings) -> Value {
+pub(super) fn rvc_start_options(request: &RvcAudition, runtime: &str, model: &str, index: &str, direct: &DirectSettings) -> Value {
     let index_rate = if index.is_empty() { json!(0) } else { request.index_rate.clone() };
     json!({
         "engine": "rvc", "runtime": runtime, "model": model, "index": index, "pitch": request.pitch, "index_rate": index_rate,
@@ -584,29 +510,12 @@ pub(super) fn rvc_start_options(request: &RvcRequest, runtime: &str, model: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use astarot_audio_routing::graph::parse_source;
 
     #[test]
-    fn a_start_names_a_sentence_and_never_carries_text() {
-        let tts = |value: Value| match parse(&value) {
-            Some(Request::Tts(request)) => Some(request),
-            _ => None,
-        };
-        assert_eq!(tts(json!({ "kind": "tts", "profile": "japanese", "sentence": "ja" })).unwrap().language, "ja");
-        assert_eq!(tts(json!({ "kind": "tts", "profile": "multilingual", "sentence": "en" })).unwrap().language, "en");
-        for bad in [
-            json!(null),
-            json!({ "kind": "tts", "profile": "multilingual", "sentence": "ja" }),
-            json!({ "kind": "tts", "profile": "japanese", "sentence": "en" }),
-            json!({ "kind": "tts", "profile": "asr", "sentence": "ja" }),
-            json!({ "kind": "rvc", "profile": "japanese", "sentence": "ja" }),
-            json!({ "kind": "tts", "profile": "japanese", "sentence": "こんにちは" }),
-            json!({ "kind": "tts", "profile": "japanese", "sentence": "ja", "text": "x" }),
-            json!({ "kind": "tts", "profile": "japanese" }),
-        ] {
-            assert!(parse(&bad).is_none(), "{bad}");
-        }
-        assert_eq!(sentence_of("japanese").0, "ja");
-        assert_eq!(sentence_of("multilingual").0, "en");
+    fn each_profile_reads_its_own_sentence() {
+        assert_eq!(sentence_of(TtsRole::Japanese).0, "ja");
+        assert_eq!(sentence_of(TtsRole::Multilingual).0, "en");
     }
 
     fn microphone() -> Value {
@@ -614,57 +523,10 @@ mod tests {
     }
 
     #[test]
-    fn an_rvc_start_names_a_model_by_its_id_and_never_a_path() {
-        let rvc = json!({ "kind": "rvc", "entry": "rvc-saisho", "source": "recording", "input": microphone(), "seconds": 5, "pitch": -3, "index_rate": 0.5 });
-        let Some(Request::Rvc(request)) = parse(&rvc) else { panic!("refused") };
-        assert_eq!((request.entry.as_str(), request.source, request.seconds, request.pitch, request.index_rate.clone()), ("rvc-saisho", "recording", 5, -3, json!(0.5)));
-        assert_eq!(request.input.name, "alsa_input.usb-mic");
-        let mut own = rvc.clone();
-        own["entry"] = json!("user-0123456789ab");
-        own["index_rate"] = json!(1);
-        let Some(Request::Rvc(own)) = parse(&own) else { panic!("refused") };
-        assert_eq!(own.index_rate, json!(1), "an integer rate stays one");
-        let with = |key: &str, value: Value| {
-            let mut changed = rvc.clone();
-            changed[key] = value;
-            changed
-        };
-        let without = |key: &str| {
-            let mut changed = rvc.clone();
-            changed.as_object_mut().unwrap().remove(key);
-            changed
-        };
-        for bad in [
-            with("entry", json!("C:\\voices\\model.pth")),
-            with("entry", json!("/voices/model.pth")),
-            with("entry", json!("")),
-            with("entry", json!("x".repeat(129))),
-            with("source", json!("tts")),
-            with("source", json!("file")),
-            with("input", json!("Mic (Realtek)")),
-            with("input", json!({ "name": "alsa_input.usb-mic" })),
-            with("seconds", json!(0)),
-            with("seconds", json!(11)),
-            with("seconds", json!(2.5)),
-            with("pitch", json!(25)),
-            with("pitch", json!(1.5)),
-            with("pitch", json!("3")),
-            with("index_rate", json!(1.5)),
-            with("index_rate", json!(-0.1)),
-            with("index_rate", json!("0.5")),
-            with("model", json!("/voices/model.pth")),
-            without("input"),
-            without("seconds"),
-        ] {
-            assert!(parse(&bad).is_none(), "{bad}");
-        }
-    }
-
-    #[test]
     fn the_audition_uses_the_requests_values_and_the_saved_worker_choices() {
         use crate::config::SettingValue;
         let input = parse_source(&microphone()).unwrap();
-        let request = RvcRequest { entry: "rvc-saisho".into(), source: "recording", input, seconds: 5, pitch: 5, index_rate: json!(0.75) };
+        let request = RvcAudition { entry: "rvc-saisho".into(), input, seconds: 5, pitch: 5, index_rate: json!(0.75) };
         let direct = DirectSettings::from_stored(&json!({ "rvc_pitch": 0, "rvc_index_rate": 0.0, "rvc_device": "cpu", "rvc_threads": 4, "rvc_highpass": false }));
         let options = rvc_start_options(&request, "/r", "/v.pth", "/v.index", &direct);
         assert_eq!(options, json!({ "engine": "rvc", "runtime": "/r", "model": "/v.pth", "index": "/v.index", "pitch": 5, "index_rate": 0.75, "device": "cpu", "threads": 4, "highpass": false }));
