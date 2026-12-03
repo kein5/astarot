@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { companionReport } from "../companion/status.ts";
 import {
-    IDLE_STATUS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith, companionTalkAi, errorKeys, isActive,
-    isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, unencryptedOverLan,
-    virtualMicDevice,
+    IDLE_STATUS, INSTRUCTIONS_MAX_CHARS, INSTRUCTIONS_REFUSALS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith,
+    companionTalkAi, errorKeys, instructionsProblem, isActive, isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest,
+    seconds, sessionRequest, startRequest, unencryptedOverLan, virtualMicDevice,
 } from "./talkAi.ts";
+import { saveFailureText } from "../configs/saveMachine.ts";
 import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, partnerIsLocal, refused, withStatus } from "./talkView.ts";
 import type { TalkView } from "./talkView.ts";
 import { FEATURE_TABS, SETTINGS_MENU_TABS, isTabAvailable } from "../configs/settingsMenu.ts";
@@ -180,6 +181,34 @@ test("every code the core and the connection send has words in both languages", 
     for (const language of ["en", "ja"]) {
         const texts = load(readFileSync(new URL(`../../../locales/${language}.yml`, import.meta.url), "utf8")) as { talk_ai: { errors: Record<string, string> } };
         for (const code of codes) assert.ok(code in texts.talk_ai.errors, `${language}: ${code}`);
+    }
+});
+
+// #1504: the instructions' field checks the core's rule (talk_ai.rs valid_instructions) before it
+// sends, and says the core's refusal in the field's own words, not in backend_errors' sentence about
+// the server's ws:// address. The proxy's note keeps the same rule (prompt.rs valid_note).
+test("the instructions take 1,000 characters on lines and no other control character, and are refused in their own words", async () => {
+    for (const [path, name] of [["native/core/src/controller/talk_ai.rs", "INSTRUCTIONS_MAX_CHARS"], ["native/talk-ai/src/proxy/prompt.rs", "NOTE_MAX_CHARS"]] as const)
+        assert.match(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"), new RegExp(`const ${name}: usize = ${INSTRUCTIONS_MAX_CHARS};`), path);
+    assert.equal(instructionsProblem(""), null);
+    assert.equal(instructionsProblem(`${"あ".repeat(INSTRUCTIONS_MAX_CHARS - 1)}\n`), null);
+    assert.equal(instructionsProblem("😀".repeat(INSTRUCTIONS_MAX_CHARS)), null, "characters, not UTF-16 units");
+    assert.equal(instructionsProblem("あ".repeat(INSTRUCTIONS_MAX_CHARS + 1)), "talk_ai.instructions.errors.too_long");
+    for (const text of ["Answer\tbriefly", "bell\u0007", "one\r\ntwo", "next\u0085line"])
+        assert.equal(instructionsProblem(text), "talk_ai.instructions.errors.talk_settings_invalid", JSON.stringify(text));
+    // Too long and with a tab: the length is said, as its words give the count.
+    assert.equal(instructionsProblem(`\t${"あ".repeat(INSTRUCTIONS_MAX_CHARS)}`), "talk_ai.instructions.errors.too_long");
+    // A refusal by the core is said in the field's words, before backend_errors'.
+    const t = (keys: string | string[]) => [keys].flat().join("|");
+    assert.equal(saveFailureText(t, { reason: "refused", result: { error_code: "talk_settings_invalid" } }, INSTRUCTIONS_REFUSALS),
+        "talk_ai.instructions.errors.talk_settings_invalid|backend_errors.talk_settings_invalid|config_page.auto_save.save_failed");
+    const { load } = await import("js-yaml");
+    for (const language of ["en", "ja"]) {
+        const texts = load(readFileSync(new URL(`../../../locales/${language}.yml`, import.meta.url), "utf8")) as
+            { talk_ai: { instructions: { errors: Record<string, string> } } };
+        const words = texts.talk_ai.instructions.errors;
+        assert.match(words.too_long, /\{\{count\}\}/, language);
+        assert.ok(words.talk_settings_invalid && !words.talk_settings_invalid.includes("ws://"), language);
     }
 });
 
