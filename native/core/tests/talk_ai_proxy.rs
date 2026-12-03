@@ -5,15 +5,15 @@
 //!
 //! The listening recognition is the speech.cpp stand-in (`common::fake_asr`) on fake devices
 //! (`common::fake_capture`); the engine is an OpenAI-compatible stand-in on a loopback port; the
-//! speech is `common::fake_tts` into `common::fake_voice`. No model, device or network beyond
-//! this PC.
+//! speech is `common::fake_tts` into `common::fake_voice`, and the voice conversion is its RVC
+//! worker stand-in. No model, device or network beyond this PC.
 
 mod common;
 
 use common::fake_asr::FakeAsr;
 use common::fake_capture::{FakeCapture, Sound, speech};
 use common::fake_tts::FakeTts;
-use common::fake_voice::FakeVoice;
+use common::fake_voice::{FakeVoice, rvc_files, source};
 use common::net::eventually;
 use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
@@ -261,6 +261,99 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     // Nothing that was heard or said reaches the log.
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("席を外して") && !log.contains("みお、いる"), "the conversation reached the log");
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    ui.stop();
+}
+
+/// #1563, the design's 4.5: while the voice conversion runs on the microphone, the session hears
+/// the user through the conversion's capture and opens no capture of its own. Once the conversion
+/// stops, it opens its own again.
+#[test]
+fn the_user_steps_in_through_the_voice_conversion_without_a_second_capture() {
+    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    // The conversion's microphone is the fake's tone, about 1,400 loud.
+    let voice = FakeVoice::new();
+    voice.set_sources(Some(&["Mic (Realtek)"]));
+    voice.set_outputs(&[OUTPUT]);
+    let tts = FakeTts::speechcpp(0.3);
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        // Louder than the tone: the tone is no voice yet.
+        "MIC_THRESHOLD": 2000,
+        "REALTIME_ASR_SETTINGS": {
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+        },
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.transcription.capture = capture.factory();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    // The voice conversion runs on the microphone, into the virtual cable.
+    let (_files, options) = rvc_files("convert");
+    let started = ui.request("/run/start_direct_voice", Some(json!({ "source": source("Mic (Realtek)").id.to_json(), "mode": "converted", "options": options })));
+    assert_eq!(started["status"], 200, "{started}");
+    eventually("the conversion runs", || ui.ok("/get/data/direct_voice_state", None)["active"] == true);
+    assert_eq!(voice.captures(), 1);
+    let consent = || json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+
+    // The session hears the microphone through the conversion: no capture of its own. The tone
+    // is quieter than the threshold, so the session goes on listening past its checks.
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(status()["proxy_state"], "listening", "the quiet tone was taken as the user's voice");
+    assert_eq!((capture.running(Source::Mic), voice.captures()), (0, 1), "a second capture of the microphone");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+
+    // As loud as the threshold, the conversion's microphone is the user speaking: the proxy yields.
+    ui.ok("/set/data/mic_threshold", Some(json!(300)));
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy yields to the user's voice in the conversion", || status()["proxy_state"] == "yielded");
+    assert_eq!((capture.running(Source::Mic), voice.captures()), (0, 1), "a second capture of the microphone");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+
+    // Also while the microphone is recognised, which says nothing here: the conversion is heard.
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "mic" })));
+    eventually("the microphone is recognised", || capture.running(Source::Mic) == 1);
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy yields to the conversion beside the recognition", || status()["proxy_state"] == "yielded");
+    assert_eq!((capture.running(Source::Mic), voice.captures()), (1, 1), "a capture beside the recognition's and the conversion's");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "mic" })));
+    eventually("the recognition lets the microphone go", || capture.running(Source::Mic) == 0);
+
+    // The conversion stopped, the session opens a capture of its own; it lets it go at the end.
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent()));
+    eventually("the proxy yields to the conversion", || status()["proxy_state"] == "yielded");
+    ui.ok("/run/stop_direct_voice", None);
+    eventually("the microphone is watched", || capture.running(Source::Mic) == 1);
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    eventually("the session ends", || status()["phase"] == "idle");
+    eventually("the microphone is let go", || capture.running(Source::Mic) == 0);
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
     ui.stop();
 }

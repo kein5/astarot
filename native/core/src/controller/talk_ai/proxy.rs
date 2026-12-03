@@ -21,8 +21,10 @@
 //!   phrase shorter than 0.3 s, and its messages come without a length.
 //! - **The user stepping in (★5 (a)).** A final or a partial of the microphone's recognition, any
 //!   typed text the user sends (`/run/send_message_box`: the input box, Quick Chat and the saved
-//!   phrases) and "Stop the answer" yield at once. While nothing recognises the microphone, the
-//!   session listens to it itself for a rise in its level, and sends nothing of it anywhere.
+//!   phrases) and "Stop the answer" yield at once. So does a rise in the microphone's level, which
+//!   the session hears through the capture of the voice conversion while one runs (#1563, the
+//!   design's 4.5), and otherwise, while nothing recognises the microphone, through a capture of
+//!   its own. It never claims the microphone from anything, and sends nothing of it anywhere.
 //! - **Answers.** An answer is spoken through the speech the user set up (`SpeechBus`), as typed
 //!   chat is, so that it goes into the virtual microphone in the user's voice, and through voice
 //!   conversion when that runs (ADR-007). "Stop speech" (CT-21) cuts it and keeps the session.
@@ -633,15 +635,55 @@ struct Speech {
     at: Instant,
 }
 
-/// The session's own watch of the microphone's level, while nothing recognises it.
-struct MicWatch {
-    capture: Box<dyn astarot_transcription::capture::Capture>,
+/// The user's voice in the microphone's level: as loud as the threshold for [`MIC_SPEECH_MS`],
+/// told at most once each [`MIC_REPEAT_MS`].
+struct Onset {
+    threshold: u32,
+    loud_ms: u64,
+    told: Option<Instant>,
+}
+
+impl Onset {
+    fn new(threshold: u32) -> Onset {
+        Onset { threshold, loud_ms: 0, told: None }
+    }
+
+    /// Whether the user speaks, as `mono` at `rate` heard at `now` says.
+    fn hear(&mut self, mono: &[i16], rate: u32, now: Instant) -> bool {
+        if rate == 0 || mono.is_empty() {
+            return false;
+        }
+        let ms = mono.len() as u64 * 1000 / u64::from(rate);
+        if pcm::rms(mono) >= self.threshold {
+            self.loud_ms += ms;
+        } else {
+            self.loud_ms = 0;
+        }
+        if self.loud_ms < MIC_SPEECH_MS || self.told.is_some_and(|at| now.duration_since(at) < Duration::from_millis(MIC_REPEAT_MS)) {
+            return false;
+        }
+        self.told = Some(now);
+        true
+    }
+}
+
+/// How the session hears the microphone's level.
+enum MicWatch {
+    /// A capture of the session's own, while nothing recognises the microphone.
+    Capture(Box<dyn astarot_transcription::capture::Capture>),
+    /// The capture of the voice conversion that runs on it (#1563): no second capture.
+    Conversion(super::super::voice::MicrophoneHold),
 }
 
 impl MicWatch {
-    fn stop(mut self) {
-        self.capture.request_stop();
-        let _ = self.capture.stop();
+    fn stop(self) {
+        match self {
+            MicWatch::Capture(mut capture) => {
+                capture.request_stop();
+                let _ = capture.stop();
+            }
+            MicWatch::Conversion(hold) => drop(hold),
+        }
     }
 }
 
@@ -726,16 +768,32 @@ impl Worker {
         inputs
     }
 
-    /// Opens the session's own watch of the microphone while nothing recognises it, and closes it
-    /// once something does.
+    /// Hears the microphone's level: through the voice conversion's capture while a conversion
+    /// runs on it, which costs no second capture, also while the microphone is recognised (the
+    /// classic recorder tells only its finals); otherwise through a capture of the session's own,
+    /// only while nothing recognises the microphone. A change is followed at the next check.
     fn watch_microphone(&mut self, core: &Arc<Core>) {
-        if core.mic_recognised() {
-            if let Some(mic) = self.mic.take() {
-                mic.stop();
-            }
+        let conversion = core.voice().filter(|voice| voice.conversion_hears_microphone()).cloned();
+        let own = conversion.is_none() && !core.mic_recognised();
+        match &self.mic {
+            Some(MicWatch::Conversion(_)) if conversion.is_some() => return,
+            Some(MicWatch::Capture(_)) if own => return,
+            _ => self.stop_watching(),
+        }
+        if conversion.is_none() && !own {
             return;
         }
-        if self.mic.is_some() {
+        let threshold = core.config().read(keys::MIC_THRESHOLD).max(1) as u32;
+        if let Some(voice) = conversion {
+            let onset = Mutex::new(Onset::new(threshold));
+            let sender = self.sender.clone();
+            let hold = voice.hear_microphone(Arc::new(move |bytes: &[u8]| {
+                let spoke = onset.lock().unwrap_or_else(std::sync::PoisonError::into_inner).hear(&pcm::samples(bytes), astarot_voice_conversion::protocol::RATE, Instant::now());
+                if spoke {
+                    let _ = sender.send(Input::UserSpoke);
+                }
+            }));
+            self.mic = Some(MicWatch::Conversion(hold));
             return;
         }
         let capture = (core.services().transcription.capture)(core.config().environment());
@@ -748,28 +806,27 @@ impl Worker {
         else {
             return;
         };
-        let threshold = core.config().read(keys::MIC_THRESHOLD).max(1) as u32;
         let sender = self.sender.clone();
-        let (mut loud_ms, mut last_report) = (0_u64, None::<Instant>);
+        let mut onset = Onset::new(threshold);
         let on_audio = Box::new(move |samples: &[i16], rate: u32, channels: u16, _: Option<Duration>| -> bool {
-            if rate == 0 || channels == 0 || samples.is_empty() {
+            if channels == 0 {
                 return true;
             }
             let mono = pcm::to_mono(samples, channels.into());
-            let ms = mono.len() as u64 * 1000 / u64::from(rate);
-            if pcm::rms(&mono) >= threshold {
-                loud_ms += ms;
-            } else {
-                loud_ms = 0;
-            }
-            if loud_ms >= MIC_SPEECH_MS && last_report.is_none_or(|at| at.elapsed().as_millis() as u64 >= MIC_REPEAT_MS) {
-                last_report = Some(Instant::now());
+            if onset.hear(&mono, rate, Instant::now()) {
                 return sender.send(Input::UserSpoke).is_ok();
             }
             true
         });
         if let Ok(capture) = capture.open(Source::Mic, &target, Duration::from_secs(5), on_audio, Box::new(|_| {})) {
-            self.mic = Some(MicWatch { capture });
+            self.mic = Some(MicWatch::Capture(capture));
+        }
+    }
+
+    /// Lets go of the microphone, however the session heard it.
+    fn stop_watching(&mut self) {
+        if let Some(mic) = self.mic.take() {
+            mic.stop();
         }
     }
 
@@ -871,9 +928,7 @@ impl Worker {
         {
             voice.cancel_chat_speech();
         }
-        if let Some(mic) = self.mic.take() {
-            mic.stop();
-        }
+        self.stop_watching();
     }
 }
 
@@ -901,6 +956,36 @@ mod tests {
         for url in ["http://8.8.8.8/v1", "https://api.openai.com/v1", "http://127.0.0.1:11434/v1?key=x", "ws://127.0.0.1/v1", "http://user@127.0.0.1/v1", ""] {
             assert!(!valid_local_url(url), "{url}");
         }
+    }
+
+    #[test]
+    fn the_user_speaks_after_200_ms_as_loud_as_the_threshold_told_at_most_twice_a_second() {
+        // 20 ms at 48 kHz, at a level.
+        let part = |level: i16| vec![level; 960];
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut onset = Onset::new(300);
+        // Nine parts as loud as the threshold are 180 ms: not yet; the tenth is 200 ms.
+        for n in 0..9 {
+            assert!(!onset.hear(&part(300), 48000, at(n * 20)), "part {n}");
+        }
+        assert!(onset.hear(&part(300), 48000, at(180)));
+        // Still speaking: told again only 500 ms after it was told.
+        assert!(!onset.hear(&part(300), 48000, at(200)));
+        assert!(!onset.hear(&part(300), 48000, at(679)));
+        assert!(onset.hear(&part(300), 48000, at(680)));
+        // A quieter part starts the count again.
+        assert!(!onset.hear(&part(299), 48000, at(1200)));
+        for n in 0..9 {
+            assert!(!onset.hear(&part(-1000), 48000, at(1220 + n * 20)), "part {n} after the pause");
+        }
+        assert!(onset.hear(&part(-1000), 48000, at(1400)));
+        // The rate tells the length: 200 ms at 16 kHz is one piece of 3,200 samples.
+        assert!(Onset::new(300).hear(&vec![400; 3200], 16000, start));
+        assert!(!Onset::new(300).hear(&vec![400; 3199], 16000, start));
+        // Nothing, or no rate, is never speech.
+        assert!(!Onset::new(1).hear(&[], 48000, start));
+        assert!(!Onset::new(1).hear(&part(1000), 0, start));
     }
 
     #[test]

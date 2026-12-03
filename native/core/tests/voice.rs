@@ -16,7 +16,7 @@ mod common;
 
 use common::fake_audio::FakeAudio;
 use common::fake_tts::FakeTts;
-use common::fake_voice::{source, wasapi, FakeVoice, MonitorFault, MANAGED_VC};
+use common::fake_voice::{rvc_files, source, wasapi, FakeVoice, MonitorFault, MANAGED_VC};
 use common::net::{eventually, eventually_or};
 use common::{error_code, Setup, Ui};
 use serde_json::{json, Value};
@@ -1067,23 +1067,6 @@ fn direct_voice_passes_the_microphone_through_on_its_own_switch() {
     let stale = run.ui.backend.dispatcher().call(Some("/run/start_direct_voice"), &json!({ "source": mic, "_direct_generation": 0 }));
     assert_eq!(stale.result["error_code"], "source_bridge_stale_start");
     run.ui.stop();
-}
-
-/// A runtime folder the fake worker accepts, a model, and the options of an RVC start.
-fn rvc_files(behaviour: &str) -> (tempfile::TempDir, Value) {
-    let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join("rvc");
-    std::fs::create_dir_all(runtime.join("lib")).unwrap();
-    std::fs::write(runtime.join("lib").join(astarot_voice_conversion::worker::ort_library()), b"x").unwrap();
-    for asset in astarot_voice_conversion::worker::ASSETS {
-        let path = runtime.join("assets").join(asset);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"x").unwrap();
-    }
-    let model = dir.path().join("voice.pth");
-    std::fs::write(&model, behaviour).unwrap();
-    let options = json!({ "engine": "rvc", "runtime": runtime.to_str().unwrap(), "model": model.to_str().unwrap(), "index": "", "pitch": 0, "index_rate": 0 });
-    (dir, options)
 }
 
 fn converting_run() -> Run {
