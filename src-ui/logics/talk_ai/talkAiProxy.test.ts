@@ -86,10 +86,11 @@ test("the model is the service's name for it, and the address an http or https o
     for (const model of ["", "gpt-4.1-mini", "qwen3:8b", "lmstudio-community/gemma-3", "a".repeat(MODEL_MAX_CHARS)]) assert.equal(modelProblem(model), null, model);
     for (const model of ["qwen3 8b", "qwen3:8b ", "モデル", "a".repeat(MODEL_MAX_CHARS + 1)])
         assert.equal(modelProblem(model), "talk_ai.proxy.model.errors.talk_settings_invalid", model);
-    for (const url of ["http://127.0.0.1:11434/v1", "https://studio.local:1234/v1", "HTTP://192.168.1.20:1234", "http://[::1]:11434/v1"])
+    for (const url of ["http://127.0.0.1:11434/v1", "https://studio.local:1234/v1", "HTTP://192.168.1.20:1234", "http://[::1]:11434/v1", "http://localhost:65535/v1"])
         assert.equal(localUrlProblem(url), null, url);
     for (const url of ["", "127.0.0.1:11434/v1", "ws://127.0.0.1:11434", "http://", "http:///v1", "http://127.0.0.1:11434/v1?key=1", "http://a@127.0.0.1/v1",
-        "http://127.0.0.1/v1#top", "http://127.0.0.1 /v1"])
+        "http://127.0.0.1/v1#top", "http://127.0.0.1 /v1", "http://127.0.0.1:abc/v1", "http://127.0.0.1:0/v1", "http://127.0.0.1:00/v1",
+        "http://127.0.0.1:65536/v1"])
         assert.equal(localUrlProblem(url), "talk_ai.proxy.local_url.errors.talk_settings_invalid", url);
     // Each field's words are also where a refusal by the core is said.
     assert.deepEqual(PROXY_REFUSALS, { names: ["talk_ai.proxy.names.errors"], instructions: ["talk_ai.proxy.instructions.errors"],

@@ -189,10 +189,19 @@ export const noteProblem = (value: string): string | null => {
 export const modelProblem = (value: string): string | null =>
     value.length <= MODEL_MAX_CHARS && /^[A-Za-z0-9._:/-]*$/.test(value) ? null : `talk_ai.proxy.model.errors.${REFUSED}`;
 
-// An http or https address with a host and no spaces, query, fragment or user part; whether the
-// host is on the PC or in the LAN is the core's to say.
-export const localUrlProblem = (value: string): string | null =>
-    /^https?:\/\/[^\s/?#@\\]+(?:\/[^\s?#@\\]*)?$/i.test(value) ? null : `talk_ai.proxy.local_url.errors.${REFUSED}`;
+// An http or https address with a host and no spaces, query, fragment or user part, that the
+// URL parser takes, with no port 0 (net_policy.rs validate_api_url); whether the host is on the PC
+// or in the LAN is the core's to say.
+export const localUrlProblem = (value: string): string | null => {
+    const refused = `talk_ai.proxy.local_url.errors.${REFUSED}`;
+    if (!/^https?:\/\/[^\s/?#@\\]+(?:\/[^\s?#@\\]*)?$/i.test(value)) return refused;
+    try {
+        const url = new URL(value);
+        return url.hostname !== "" && url.port !== "0" ? null : refused;
+    } catch {
+        return refused;
+    }
+};
 
 // TALK_AI_PROXY_OPTIONS, with the core's defaults for anything missing.
 export interface ProxyOptions {
