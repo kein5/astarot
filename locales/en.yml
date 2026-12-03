@@ -2096,7 +2096,6 @@ speech_servers:
     state_ready: "Ready"
     state_stopping: "Stopping"
     state_failed: "Failed"
-    state_pending: "Waiting for confirmation"
     state_unknown: "State not confirmed"
     # Each server's state when the ASR + VAD row runs two: Mic input's, and Listening's own (#1396).
     state_of_asr: "Mic input: {{state}}"
@@ -2131,7 +2130,6 @@ speech_servers:
         speech_server_stale_start: "The server changed meanwhile. Check its state, then try again."
         speech_server_request_invalid: "The request was not in the expected form. Try again."
         speech_server_request_failed: "The server could not finish this. Try again."
-        speech_server_request_unconfirmed: "The server did not answer the request. Wait a moment, then check its state."
         speech_server_not_ready: "The server is not answering. Try again."
         speech_server_profile_invalid: "The server type was not recognized. Try again."
         speech_server_single_use: "This server's start was already used. Try again."

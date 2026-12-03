@@ -2094,7 +2094,6 @@ speech_servers:
     state_ready: "準備完了"
     state_stopping: "停止処理中"
     state_failed: "失敗"
-    state_pending: "応答を確認中"
     state_unknown: "状態未確認"
     # Each server's state when the ASR + VAD row runs two: Mic input's, and Listening's own (#1396).
     state_of_asr: "マイク入力: {{state}}"
@@ -2129,7 +2128,6 @@ speech_servers:
         speech_server_stale_start: "サーバーの状態が途中で変わりました。状態を確かめてから、もう一度試してください。"
         speech_server_request_invalid: "要求の形が正しくありませんでした。もう一度操作してください。"
         speech_server_request_failed: "サーバーの操作を完了できませんでした。もう一度操作してください。"
-        speech_server_request_unconfirmed: "サーバーへの要求に応答がありませんでした。少し待ってから状態を確かめてください。"
         speech_server_not_ready: "サーバーが応答していません。もう一度試してください。"
         speech_server_profile_invalid: "サーバーの種類が正しくありませんでした。もう一度操作してください。"
         speech_server_single_use: "このサーバーの起動の準備は使い終わっています。もう一度試してください。"
