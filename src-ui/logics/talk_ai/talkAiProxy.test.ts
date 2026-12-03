@@ -4,7 +4,7 @@ import { IDLE_STATUS, readStatus } from "./talkAi.ts";
 import {
     DEFAULT_OPTIONS, EMPTY_TRANSCRIPT, MAX_NAMES, MAX_NAME_CHARS, MODEL_MAX_CHARS, NOTE_MAX_CHARS, PROXY_REFUSALS, canResume, canStopAnswer, choicesOf,
     localUrlProblem, modelProblem, namesFromText, namesProblem, namesText, noteProblem, proxyReadout, proxyStartRequest, readOptions, readReadiness,
-    readTranscript, transcriptText,
+    readTranscript, someoneSpeaking, transcriptText, typingBubbles,
 } from "./talkAiProxy.ts";
 
 // The proxy conversation's answers and requests (#1564), as the page reads and builds them.
@@ -102,4 +102,15 @@ test("the options keep the core's defaults for anything missing, and a saved val
         { ...DEFAULT_OPTIONS, per_minute: 4, chatbox: true });
     assert.deepEqual(choicesOf("auto_stop_minutes", 60), [0, 15, 30, 60, 120, 240]);
     assert.deepEqual(choicesOf("resume_seconds", 45), [10, 20, 30, 45, 60, 120]);
+});
+
+// The transcript's bubbles of three dots (decided on 2026-12-03): someone around speaking while a
+// session is open, and the proxy deciding its answer.
+test("the dots show what is under way: someone speaking during a session, and the proxy deciding", () => {
+    assert.deepEqual(typingBubbles("thinking", true), ["heard", "proxy"]);
+    assert.deepEqual(typingBubbles("thinking", false), ["proxy"]);
+    for (const state of ["listening", "answering", "yielded", "muted", "rate_limited"] as const) assert.deepEqual(typingBubbles(state, true), ["heard"], state);
+    for (const state of ["idle", "connecting", "failed"] as const) assert.deepEqual(typingBubbles(state, true), [], state);
+    assert.equal(someoneSpeaking([{ realtime: { source: "mic", state: "partial" } }, { realtime: { source: "speaker", state: "final" } }, {}]), false);
+    assert.equal(someoneSpeaking([{}, { realtime: { source: "speaker", state: "partial" } }]), true);
 });

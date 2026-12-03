@@ -15,7 +15,7 @@ import type { ProxyView } from "../../../../../../logics/talk_ai/talkAiProxy.ts"
 const t = (key: string | string[]) => Array.isArray(key) ? key[0] : key;
 const READY = { backend: "local" as const, providerName: "Local server", destination: "http://127.0.0.1:11434/v1", cloud: false, missing: [], noticeAcknowledged: true };
 
-async function section(context: TestContext, status: Record<string, unknown>, proxy: Partial<ProxyView> = {}) {
+async function section(context: TestContext, status: Record<string, unknown>, proxy: Partial<ProxyView> = {}, someoneSpeaking = false) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const asked: string[] = [];
@@ -44,6 +44,7 @@ async function section(context: TestContext, status: Record<string, unknown>, pr
             resume: async () => { asked.push("resume"); }, clearTranscript: async () => { asked.push("clear"); } }) },
         "../../../../../../logics/talk_ai/talkAi.ts": talkAi,
         "../../../../../../logics/talk_ai/talkAiProxy.ts": talkAiProxy,
+        "../../../../../../logics/talk_ai/useSomeoneSpeaking.ts": { useSomeoneSpeaking: () => someoneSpeaking },
         "../_components": { SectionLabelComponent: "section-label" },
         "../_components/lead/Lead": { Lead: "lead" },
         "../_components/form_row/FormRow": { FormRow: "row" },
@@ -129,15 +130,20 @@ test("each field checks its value before it is sent, and says a refusal by the c
     assert.equal(field("talk_ai.proxy.local_url.errors")?.validate?.("http://127.0.0.1:11434/v1"), null);
 });
 
-test("the transcript shows who said what and what became of an answer, with Copy and Clear", async context => {
+test("the transcript is a conversation of bubbles: who said what, and what became of an answer, with Copy and Clear", async context => {
     const transcript = talkAiProxy.readTranscript({ session_id: 7, silent: 2, entries: [
         { id: 1, at_ms: 0, role: "heard", speaker: "A", text: "みお、いる？", outcome: null },
         { id: 2, at_ms: 1000, role: "proxy", text: "席を外しています。", outcome: "yielded" },
     ] });
     const page = await section(context, {}, { readiness: READY, transcript });
     const lines = page.tree().filter(node => node.type === "li" && node.props["data-role"]);
+    // What was heard and what the proxy answered, each a bubble on its side (decided on 2026-12-03).
     assert.deepEqual(lines.map(line => line.props["data-role"]), ["heard", "proxy"]);
+    // The words in the bubble, and under the proxy's what became of its answer.
+    const said = (line: TreeNode) => nodesIn(line).filter(node => node.type === "p" && typeof node.props.children === "string").map(node => node.props.children);
+    assert.deepEqual(lines.map(said), [["みお、いる？"], ["席を外しています。", "talk_ai.proxy.transcript.outcome.yielded"]]);
     assert.ok(find(lines[0], node => node.props?.children === "talk_ai.proxy.transcript.heard_speaker"));
+    assert.equal(page.tree().some(node => node.props?.["data-typing"]), false, "nothing under way, no dots");
     // The proxy's answer carries its badge; what was heard does not.
     assert.deepEqual(lines.map(line => find(line, node => node.type === kitStandIns.Badge)?.props.children ?? null), [null, "talk_ai.proxy.transcript.proxy"]);
     assert.ok(page.tree().some(node => node.props?.children === "talk_ai.proxy.transcript.silent"));
@@ -145,6 +151,21 @@ test("the transcript shows who said what and what became of an answer, with Copy
     assert.ok(page.asked.includes("clear"));
     const empty = await section(context, {}, { readiness: READY });
     assert.ok(empty.buttons().find(button => button.words === "talk_ai.proxy.transcript.clear")?.disabled);
+});
+
+test("bubbles of three dots end the transcript while someone speaks and while the proxy decides, without the words", async context => {
+    const open = (proxy_state: string, speaking: boolean) =>
+        section(context, { session_id: 7, mode: "proxy", phase: "ready", proxy_state }, { readiness: READY }, speaking);
+    const typing = (page: Awaited<ReturnType<typeof section>>) =>
+        page.tree().filter(node => node.type === "li" && node.props["data-typing"]).map(node => node.props["data-role"]);
+    assert.deepEqual(typing(await open("thinking", true)), ["heard", "proxy"]);
+    assert.deepEqual(typing(await open("listening", true)), ["heard"]);
+    assert.deepEqual(typing(await open("answering", false)), []);
+    // Each is named for screen readers by what is under way.
+    const deciding = (await open("thinking", false)).tree().find(node => node.props?.role === "img");
+    assert.equal(deciding?.props["aria-label"], "talk_ai.proxy.transcript.typing.proxy");
+    // No session: nobody's speech is shown as under way.
+    assert.deepEqual(typing(await section(context, {}, { readiness: READY }, true)), []);
 });
 
 test("the limits are folded with the values in use, and a change sends only its field", async context => {

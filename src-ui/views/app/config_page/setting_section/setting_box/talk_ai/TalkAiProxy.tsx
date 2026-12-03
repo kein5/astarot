@@ -8,8 +8,9 @@ import { useTalkAiProxy } from "../../../../../../logics/talk_ai/useTalkAiProxy.
 import { errorKeys, isActive } from "../../../../../../logics/talk_ai/talkAi.ts";
 import {
     MISSING_PAGES, PROXY_REFUSALS, READOUT_TONES, canResume, canStopAnswer, choicesOf, clockTime, localUrlProblem, modelProblem, namesFromText,
-    namesProblem, namesText, noteProblem, proxyReadout, readOptions, transcriptText,
+    namesProblem, namesText, noteProblem, proxyReadout, readOptions, transcriptText, typingBubbles,
 } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
+import { useSomeoneSpeaking } from "../../../../../../logics/talk_ai/useSomeoneSpeaking.ts";
 import type { ProxyEntry, ProxyOptions, ProxyReadout } from "../../../../../../logics/talk_ai/talkAiProxy.ts";
 import { SectionLabelComponent } from "../_components";
 import { Lead } from "../_components/lead/Lead";
@@ -94,7 +95,7 @@ export const TalkAiProxy = () => {
             </div>
             <Engine locked={open} />
             <Limits locked={open} />
-            <Transcript />
+            <Transcript state={state} />
             {consenting && readiness && <TalkAiProxyDialog readiness={readiness} onClose={() => setConsenting(false)} />}
         </section>
     );
@@ -237,25 +238,38 @@ const whoSaid = (t: TFunction, entry: ProxyEntry): string => entry.role === "pro
     : entry.speaker ? t("talk_ai.proxy.transcript.heard_speaker", { speaker: entry.speaker }) : t("talk_ai.proxy.transcript.heard");
 
 // What the proxy heard and answered in this session (★7 (a)): in the core's memory only, folded at
-// the end, with Copy and Clear.
-const Transcript = () => {
+// the end, with Copy and Clear. A conversation of bubbles (decided on 2026-12-03): what was heard
+// on the left, the proxy's answers, spoken in the user's voice, on the right as the main log puts
+// what the user sends. Bubbles of three dots end it while someone around speaks and while the
+// proxy decides its answer; they say what is under way, never the words.
+const Transcript = ({ state }: { state: ProxyReadout }) => {
     const { t, i18n } = useI18n();
     const { view, clearTranscript } = useTalkAiProxy();
     const { entries, silent } = view.transcript;
+    const typing = typingBubbles(state, useSomeoneSpeaking());
     const copy = () => { void navigator.clipboard?.writeText(transcriptText(view.transcript, entry => whoSaid(t, entry), i18n?.language)).catch(() => {}); };
     return <div data-setting-id="talk_ai_proxy_transcript">
         <SetupSection title={t("talk_ai.proxy.transcript.title")} desc={t("talk_ai.proxy.transcript.desc")}
             status={t("talk_ai.proxy.transcript.status", { count: entries.length, silent })}>
-            {entries.length === 0
+            {entries.length === 0 && typing.length === 0
                 ? <p className={styles.note}>{t("talk_ai.proxy.transcript.empty")}</p>
                 : <ol className={styles.transcript}>
-                    {entries.map(entry => <li key={entry.id} className={styles.line} data-role={entry.role}>
-                        <span className={styles.time}>{clockTime(entry.atMs, i18n?.language)}</span>
-                        {/* The proxy's own answers carry its badge, so they are told from what was heard at a glance. */}
-                        {entry.role === "proxy"
-                            ? <Badge>{whoSaid(t, entry)}</Badge>
-                            : <span className={styles.who}>{whoSaid(t, entry)}</span>}
-                        <span>{entry.text}{entry.outcome && entry.outcome !== "spoken" && ` (${t(`talk_ai.proxy.transcript.outcome.${entry.outcome}`)})`}</span>
+                    {entries.map(entry => <li key={entry.id} className={styles.turn} data-role={entry.role}>
+                        <p className={styles.turnMeta}>
+                            {/* The proxy's own answers carry its badge, so they are told from what was heard at a glance. */}
+                            {entry.role === "proxy"
+                                ? <Badge>{whoSaid(t, entry)}</Badge>
+                                : <span className={styles.who}>{whoSaid(t, entry)}</span>}
+                            <span className={styles.time}>{clockTime(entry.atMs, i18n?.language)}</span>
+                        </p>
+                        <p className={styles.bubble}>{entry.text}</p>
+                        {entry.outcome && entry.outcome !== "spoken" &&
+                            <p className={styles.outcome}>{t(`talk_ai.proxy.transcript.outcome.${entry.outcome}`)}</p>}
+                    </li>)}
+                    {typing.map(side => <li key={`typing-${side}`} className={styles.turn} data-role={side} data-typing>
+                        <span className={`${styles.bubble} ${styles.typing}`} role="img" aria-label={t(`talk_ai.proxy.transcript.typing.${side}`)}>
+                            <span className={styles.dot} /><span className={styles.dot} /><span className={styles.dot} />
+                        </span>
                     </li>)}
                 </ol>}
             {silent > 0 && <p className={styles.note}>{t("talk_ai.proxy.transcript.silent", { count: silent })}</p>}

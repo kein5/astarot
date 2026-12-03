@@ -3895,6 +3895,10 @@ talk_ai:
                 muted: "muted"
                 blocked: "not spoken: it did not pass the checks"
             silent: "Stayed quiet {{count}} times. What was said then is not kept."
+            # The bubbles of three dots that end the transcript, said to screen readers (decided on 2026-12-03).
+            typing:
+                heard: "Someone is speaking"
+                proxy: "Deciding the answer"
             copy: "Copy"
             clear: "Clear"
         consent:

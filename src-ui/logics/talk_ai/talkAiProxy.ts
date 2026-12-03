@@ -11,6 +11,7 @@
 //   2. Every start: the user consents to the destination and to the answers going into the virtual
 //      microphone, and the sending band shows (/set/enable/talk_ai_proxy, proxyStartRequest).
 
+import { PROXY_STATES } from "./talkAi.ts";
 import type { ProxyState, TalkStatus } from "./talkAi.ts";
 
 // The first-run notice the page shows; the core asks for this version (proxy.rs NOTICE_VERSION).
@@ -235,6 +236,22 @@ export const choicesOf = (name: keyof typeof OPTION_CHOICES, current: number): n
     const choices = OPTION_CHOICES[name];
     return choices.includes(current) ? [...choices] : [...choices, current].sort((a, b) => a - b);
 };
+
+// The transcript is a conversation of bubbles (decided on 2026-12-03): what was heard on one side,
+// the proxy's answers, spoken in the user's voice, on the user's side. It ends with a bubble of
+// three dots for what is under way and has no line yet: someone around speaking while a session is
+// open, and the proxy deciding its answer. Neither bubble says what is said.
+export type TypingBubble = ProxyEntry["role"];
+
+export const typingBubbles = (state: ProxyReadout, someoneSpeaking: boolean): TypingBubble[] => {
+    const open = PROXY_STATES.some(each => each === state);
+    return [...(open && someoneSpeaking ? ["heard" as const] : []), ...(state === "thinking" ? ["proxy" as const] : [])];
+};
+
+// Whether someone around is speaking now: a caption of the listening recognition (the speaker
+// source) is still being written. The log's rows are read only for that, never for their words.
+export const someoneSpeaking = (rows: readonly { realtime?: { source?: string; state?: string } }[]): boolean =>
+    rows.some(row => row.realtime?.source === "speaker" && row.realtime.state === "partial");
 
 // A clock time of the user's own, for the transcript: "14:05".
 export const clockTime = (atMs: number, locale?: string): string =>
