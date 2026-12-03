@@ -2695,6 +2695,9 @@ recommended:
         language: "speech.cppが{{language}}に勧めているモデルです。"
         detects_one: "聞いた言語を判断できます（{{count}}言語）。前もって言語の分からない話し声に向きます。"
         detects_other: "{{count}}の言語から、聞いた言語を判断できます。前もって言語の分からない話し声に向きます。"
+        # #517: measured more accurate than the model speech.cpp suggests, on its model card.
+        accuracy: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なかったモデルです。"
+        accuracy_gpu: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なく、お使いのGPUのメモリに収まるモデルです。"
         built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
         setup: "初期設定が用意する組み合わせです。お使いのPCで動き、APIキーは要りません。"
     advice: "目安です。どれだけ快適に動くかは、お使いのPCによります。"

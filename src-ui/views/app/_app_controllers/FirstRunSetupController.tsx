@@ -141,9 +141,14 @@ export const FirstRunSetupController = () => {
     const sources = setupSources(currentUsagePresets.data);
     // What the uses chosen need (#1572): a feature they do not use starts at "do not install".
     const focus = setupFocus(currentUsagePresets.data);
-    const recommendedRecognition = recommendedRecognizer(downloads.catalog, language, sources);
+    // The servers' settings: the device speech recognition runs on, and the text to speech's models.
+    const { settings: speechServers } = useSpeechServers();
+    // The recognition recommended is the strongest this PC runs (#517): the probe, read once the
+    // dialog opens, and the device the engine is set to.
+    const pc = { hardware: downloads.hardware, deviceMode: speechServers?.profiles?.asr?.device };
+    const recommendedRecognition = recommendedRecognizer(downloads.catalog, language, sources, pc);
     // Why it is recommended, under the choice (#1514): the same model, from the same uses.
-    const recognitionReason = recognitionRecommendation(downloads.catalog, language, currentUsagePresets.data)?.reason;
+    const recognitionReason = recognitionRecommendation(downloads.catalog, language, currentUsagePresets.data, pc)?.reason;
     const recognitionChoices = modelChoices(downloads.catalog, ["asr"], recommendedRecognition?.id);
     const [recognitionChoice, setRecognitionChoice] = useState<string | null>(null);
     // null while the catalog is not known yet: nothing chosen, nothing skipped.
@@ -155,7 +160,7 @@ export const FirstRunSetupController = () => {
     const { run, setRun, translationRun, setTranslationRun, speechRun, setSpeechRun } = runs;
     const draftPlan = recognitionSkipped ? null
         : setupPlan({ catalog: downloads.catalog, language, engine, server, paths, asr: chosenEntry(recognitionChoices, recognitionValue),
-            sources, downloaded: downloads.state.downloaded });
+            sources, downloaded: downloads.state.downloaded, pc });
     const plan = run?.plan ?? draftPlan;
     const view: RunView = { engine, server, paths, jobs: downloads.state.jobs, started: run?.started ?? {}, applied: run?.applied ?? [] };
 
@@ -183,7 +188,6 @@ export const FirstRunSetupController = () => {
 
     // The text to speech (#955): a model for the Japanese or the other languages' voice, downloaded
     // and written into its speech server profile, as the recognition's model is into its own.
-    const { settings: speechServers } = useSpeechServers();
     // The voices the core sent with the catalog (#1579), each the speech server profile of its name.
     const voices = speechTargets(downloads.catalog);
     const speechReadyBefore = voices.some(target => {

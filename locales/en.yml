@@ -2701,6 +2701,9 @@ recommended:
         language: "speech.cpp recommends this model for {{language}}."
         detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
         detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
+        # #517: measured more accurate than the model speech.cpp suggests, on its model card.
+        accuracy: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here."
+        accuracy_gpu: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here, and your GPU has room for it."
         built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
         setup: "What First-run setup prepares: it runs on your PC and needs no API key."
     # After every reason.
