@@ -1,7 +1,7 @@
 //! Linux: NVIDIA through `nvidia-smi`, other GPUs through the DRM driver (sysfs and fdinfo).
 
 use super::parse;
-use super::{AppUsage, FAILED, Gpu, Part, ProcessRow, UNSUPPORTED, app_processes};
+use super::{AppUsage, FAILED, Gpu, Part, ProcessRow, UNSUPPORTED, Unread, app_processes};
 use astarot_ops::process::{Keep, run};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -112,7 +112,7 @@ fn drm(app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<Gpu> {
     found
 }
 
-pub(super) fn read(root: u32) -> Result<Vec<Gpu>, &'static str> {
+pub(super) fn read(root: u32) -> Result<Vec<Gpu>, Unread> {
     let rows = processes();
     if rows.is_empty() {
         return Err(FAILED);

@@ -1,7 +1,7 @@
 //! Windows: the adapters from DXGI, their usage from the performance counters (PDH).
 
 use super::parse::{self, Luid};
-use super::{AppUsage, FAILED, Gpu, ProcessRow, app_processes};
+use super::{AppUsage, FAILED, Gpu, ProcessRow, Unread, app_processes};
 use std::collections::HashMap;
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
@@ -20,7 +20,7 @@ struct Adapter {
 }
 
 /// The hardware adapters, without Microsoft's software renderer.
-fn adapters() -> Result<Vec<Adapter>, &'static str> {
+fn adapters() -> Result<Vec<Adapter>, Unread> {
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(|_| FAILED)?;
     let mut found = Vec::new();
     for index in 0.. {
@@ -95,13 +95,13 @@ fn values(counter: PDH_HCOUNTER) -> Vec<(String, u64)> {
         .collect()
 }
 
-fn counter(query: &Query, path: PCWSTR) -> Result<PDH_HCOUNTER, &'static str> {
+fn counter(query: &Query, path: PCWSTR) -> Result<PDH_HCOUNTER, Unread> {
     let mut counter = PDH_HCOUNTER::default();
     let status = unsafe { PdhAddEnglishCounterW(query.0, path, 0, &mut counter) };
     if status == ERROR_SUCCESS.0 { Ok(counter) } else { Err(FAILED) }
 }
 
-pub(super) fn read(root: u32) -> Result<Vec<Gpu>, &'static str> {
+pub(super) fn read(root: u32) -> Result<Vec<Gpu>, Unread> {
     let adapters = adapters()?;
     let mut handle = PDH_HQUERY::default();
     if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut handle) } != ERROR_SUCCESS.0 {

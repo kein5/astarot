@@ -102,7 +102,6 @@ What the checks do not catch: where the core reads a code it got from another cr
 As of 2026-12-03, these parts still hold codes as strings (#1796):
 
 - The core's own codes in these groups of files under `native/core/src/`. Each group moves into the core's table in a pull request of its own, which takes its line out of this list:
-  - The GPU check and the GPU's memory: `controller/gpu_check.rs` and `gpu_memory/`.
   - The rest: the virtual microphone in `controller/audio_devices.rs`, `controller/speakers.rs`, `controller/telemetry.rs`, the VR UI in `dispatch.rs`, and `net_policy.rs`.
 - The `Result<_, String>` at the boundaries of `src-tauri` and `astarot-transcription` (the capture's open and its endpoints, the server VAD).
 - `vc_capture_invalid` is a row of the core's table that no code raises since the Python worker. Whether to remove the row is not decided.
@@ -211,7 +210,6 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 2026-12-03の時点で、次の部分はまだコードを文字列で持つ（#1796）。
 
 - `native/core/src/`の次のファイルの群にある中核自身のコード。群ごとに別のPRで中核の表に移し、そのPRでこの一覧から群の行を消す。
-  - GPUの確認とGPUのメモリ：`controller/gpu_check.rs`と`gpu_memory/`。
   - そのほか：`controller/audio_devices.rs`の仮想マイク、`controller/speakers.rs`、`controller/telemetry.rs`、`dispatch.rs`のVR UI、`net_policy.rs`。
 - `src-tauri`と`astarot-transcription`の境界の`Result<_, String>`（録音を開くところと録音の端点、サーバーのVAD）。
 - `vc_capture_invalid`は中核の表の行だが、Pythonのワーカーのあと、どのコードも出していない。行を消すかは決まっていない。
