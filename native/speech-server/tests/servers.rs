@@ -541,8 +541,10 @@ fn the_hub_gives_the_failed_runs_file_and_no_other_runs() {
     assert_eq!(hub.unreadable_file(Profile::Asr, run + 1), None, "another run");
     assert_eq!(hub.unreadable_file(Profile::Japanese, run), None, "another profile");
     // A newer run with other files: the failed run's file is no longer the profile's.
-    hub.start(Profile::Asr, options(&folder, "crash", Profile::Asr, None), hub.profile_state(Profile::Asr).generation).unwrap();
-    wait_for(|| hub.profile_state(Profile::Asr).health.state == State::Failed);
+    // The failed run's end is told after its state shows it: start again once the hub takes it.
+    let crash = options(&folder, "crash", Profile::Asr, None);
+    wait_for(|| hub.start(Profile::Asr, crash.clone(), hub.profile_state(Profile::Asr).generation).is_ok());
+    wait_for(|| hub.current_run(Profile::Asr) != Some(run) && hub.profile_state(Profile::Asr).health.state == State::Failed);
     assert_eq!(hub.unreadable_file(Profile::Asr, run), None);
     assert_eq!(hub.unreadable_file(Profile::Asr, hub.current_run(Profile::Asr).unwrap()), None, "it did not fail so");
     assert!(hub.close(SECOND));
