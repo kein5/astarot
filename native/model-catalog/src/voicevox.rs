@@ -16,7 +16,8 @@
 //! ユーレイちゃん, 青山龍星, もち子さん, 後鬼, Voidoll and ぞん子); the packs that hold them carry those
 //! restrictions too, and a user acknowledges each kind before such a pack downloads (Issue #1747).
 //! The terms pages were read on 2026-11-29 (the four characters of `0.vvm`) and on 2026-12-03 (the
-//! others; the pages of WhiteCUL and 琴詠ニア could not be read that day); they may change without
+//! others; WhiteCUL's site shows another page now, so its terms were read in a copy of 2025-01-16
+//! on the Internet Archive, and the page of 琴詠ニア could not be read); they may change without
 //! notice, so the app links to them and does not copy them.
 
 use crate::{Artifact, Model};
