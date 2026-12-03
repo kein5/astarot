@@ -213,7 +213,42 @@ fn the_catalog_lists_each_entry_with_its_size_destination_and_sources() {
     assert_eq!(voices.iter().map(|v| v["credit"].as_str().unwrap()).collect::<Vec<_>>(), ["VOICEVOX:四国めたん", "VOICEVOX:ずんだもん", "VOICEVOX:春日部つむぎ", "VOICEVOX:雨晴はう"]);
     assert_eq!(voices[3]["restrictions"], json!(["no_voice_conversion"]));
     assert_eq!(voices[1]["styles"][0], json!({ "id": 3, "name": "ノーマル" }));
+    // A pack with characters whose terms restrict their use (Issue #1747): the row carries the kinds
+    // of its characters, and each voice its own.
+    let mixed = models.iter().find(|row| row["id"] == "voicevox-vvm-15").expect("the pack of 青山龍星 and もち子さん");
+    assert_eq!(mixed["restrictions"], json!(["company_use_needs_permission", "no_audio_works"]));
+    let kinds: Vec<(&str, &Value)> = mixed["voices"].as_array().unwrap().iter().map(|v| (v["name"].as_str().unwrap(), &v["restrictions"])).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("ずんだもん", &json!([])),
+            ("青山龍星", &json!(["company_use_needs_permission"])),
+            ("もち子さん", &json!(["company_use_needs_permission", "no_audio_works"])),
+            ("小夜/SAYO", &json!([])),
+        ]
+    );
+    assert_eq!(mixed["voices"][2]["credit"], "VOICEVOX:もち子(cv 明日葉よもぎ)");
     assert!(!root.exists(), "listing creates no folder");
+    ui.stop();
+}
+
+/// A VOICEVOX pack that holds a character whose terms restrict its use downloads only with each of
+/// its kinds acknowledged (Issue #1747). A refused start fetches and writes nothing.
+#[test]
+fn a_voice_pack_with_restricted_characters_asks_for_each_of_their_restrictions() {
+    let ui = Ui::start();
+    let acknowledging = |acknowledged: Value| json!({ "id": "voicevox-vvm-15", "consent": true, "catalog_version": CATALOG_VERSION, "acknowledged": acknowledged });
+    for (data, code) in [
+        (consent("voicevox-vvm-15"), "model_download_restriction_unacknowledged"),
+        (acknowledging(json!(["company_use_needs_permission"])), "model_download_restriction_unacknowledged"),
+        (acknowledging(json!(["no_audio_works"])), "model_download_restriction_unacknowledged"),
+        // A kind of another pack's characters is not this pack's.
+        (acknowledging(json!(["company_use_needs_permission", "no_audio_works", "personal_non_commercial"])), "download_request_invalid"),
+    ] {
+        assert_eq!(failure(&ui.request("/run/start_model_download", Some(data.clone()))), (400, code), "{data}");
+    }
+    assert_eq!(jobs(&ui), json!({}));
+    assert!(!root(&ui).exists(), "a refused start writes nothing");
     ui.stop();
 }
 

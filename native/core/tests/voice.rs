@@ -946,12 +946,55 @@ fn place_voicevox(state: &Path, model: bool) -> std::path::PathBuf {
     }
     std::fs::write(folder.join("receipt.json"), json!({ "version": version_of(&runtime), "id": runtime.id }).to_string()).unwrap();
     if model {
-        let pack = astarot_model_catalog::voicevox::find_pack("voicevox-vvm-0").unwrap();
-        let models = state.join("downloaded_models").join(pack.model.id).join(pack.model.revision);
-        std::fs::create_dir_all(&models).unwrap();
-        std::fs::write(models.join("0.vvm"), b"vvm").unwrap();
+        place_voice_pack(state, "voicevox-vvm-0");
     }
     folder
+}
+
+/// The downloaded voice pack `id` under the core's state folder; the fake worker reads no model.
+fn place_voice_pack(state: &Path, id: &str) {
+    let pack = astarot_model_catalog::voicevox::find_pack(id).unwrap();
+    let models = state.join("downloaded_models").join(pack.model.id).join(pack.model.revision);
+    std::fs::create_dir_all(&models).unwrap();
+    std::fs::write(models.join(pack.model.artifacts[0].filename), b"vvm").unwrap();
+}
+
+/// The lines of a note the fake worker keeps in its runtime folder.
+fn notes(runtime: &Path, name: &str) -> Vec<String> {
+    std::fs::read_to_string(runtime.join(name)).unwrap_or_default().lines().map(str::to_owned).collect()
+}
+
+/// A voice of a pack with restricted characters (Issue #1747) reads from that pack: the worker is
+/// measured and started with it, and a voice of another pack starts it again with that one.
+#[test]
+fn in_app_voicevox_reads_with_the_pack_of_the_chosen_voice() {
+    let run = start(json!({}), Platform::Windows);
+    let runtime = place_voicevox(&run.ui.dir, true);
+    place_voice_pack(&run.ui.dir, "voicevox-vvm-15");
+    let answer = run.ui.ok("/get/data/tts_engine_voices", Some(json!({ "engine": "voicevox_core", "url": "", "request_id": "v-1" })));
+    assert_eq!(answer["models"], json!(["voicevox-vvm-0", "voicevox-vvm-15"]));
+    let mochiko = answer["voices"].as_array().unwrap().iter().find(|voice| voice["id"] == "20").unwrap().clone();
+    assert_eq!((mochiko["speaker"].as_str(), mochiko["restrictions"].clone()), (Some("もち子さん"), json!(["company_use_needs_permission", "no_audio_works"])));
+
+    run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core", "engine_voice_id": "20", "engine_voice_speaker": "もち子さん", "engine_voice_style": "ノーマル" }));
+    assert_eq!(run.enable()["result"]["tts_enabled"], true);
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "こんにちは" })));
+    eventually("the bus counts it", || run.status()["completed"] == 1);
+    // Every worker so far, measured or reading, was started with 15.vvm. (ON prepares on the core's
+    // platform, Windows here, and the message asks on the host's, so on another host the worker is
+    // started again for the other device; that is why the starts are not counted.)
+    let first = notes(&runtime, "models");
+    assert!(first.contains(&"read 15.vvm".to_owned()) && first.iter().all(|line| line.ends_with(" 15.vvm")), "{first:?}");
+    assert_eq!(notes(&runtime, "asked"), ["parts 20"]);
+
+    // ずんだもん's normal style is in 0.vvm: the next message is read by a worker with that pack.
+    run.settings(json!({ "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-2", "message": "こんばんは" })));
+    eventually("the bus counts it", || run.status()["completed"] == 2);
+    assert_eq!(notes(&runtime, "models")[first.len()..], ["measure 0.vvm", "read 0.vvm"]);
+    assert_eq!(notes(&runtime, "asked"), ["parts 20", "parts 3"]);
+    run.ui.ok("/run/disable_tts", None);
+    run.ui.stop();
 }
 
 #[test]
