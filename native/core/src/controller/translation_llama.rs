@@ -288,7 +288,7 @@ impl LlamaTranslation {
             Ok(base) => base,
             Err(code) => {
                 server.close(CLOSE_TIMEOUT);
-                return Err(if code == llama::codes::OUT_OF_MEMORY { LocalError::OutOfMemory(OUT_OF_MEMORY.into()) } else { LocalError::LoadFailed });
+                return Err(if code == llama::Code::LlamaServerOutOfMemory { LocalError::OutOfMemory(OUT_OF_MEMORY.into()) } else { LocalError::LoadFailed });
             }
         };
         let placement = match &device {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use astarot_server_runner::http::{request, Body, Cancel};
 
 use crate::warmup::speech_request;
-use crate::{codes, Code};
+use crate::Code;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Health {
@@ -67,7 +67,7 @@ impl LowLatencyStandby {
     pub fn start(&self) -> Result<(), Code> {
         let mut shared = self.inner.shared.lock().unwrap();
         if shared.started || self.inner.stop.load(Ordering::SeqCst) {
-            return Err("low_latency_single_use");
+            return Err(Code::LowLatencySingleUse);
         }
         shared.started = true;
         let inner = self.inner.clone();
@@ -76,7 +76,7 @@ impl LowLatencyStandby {
             Ok(thread) => shared.thread = Some(thread),
             Err(_) => {
                 shared.finished = true;
-                shared.health = Health { state: "failed", completed: 0, error_code: Some(codes::LOW_LATENCY_FAILED) };
+                shared.health = Health { state: "failed", completed: 0, error_code: Some(Code::SpeechServerLowLatencyFailed) };
             }
         }
         Ok(())
@@ -150,7 +150,7 @@ impl Inner {
             shared.health.error_code = None;
         } else if failed {
             shared.health.state = "failed";
-            shared.health.error_code = Some(codes::LOW_LATENCY_FAILED);
+            shared.health.error_code = Some(Code::SpeechServerLowLatencyFailed);
         }
         shared.finished = true;
         self.changed.notify_all();

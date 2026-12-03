@@ -265,6 +265,7 @@ version = "0.0.0"
 name = "astarot-llama-server"
 version = "0.0.0"
 dependencies = [
+ "astarot-error-codes",
  "astarot-ops",
  "astarot-server-runner",
  "serde_json",
@@ -368,6 +369,7 @@ dependencies = [
 name = "astarot-speech-server"
 version = "0.0.0"
 dependencies = [
+ "astarot-error-codes",
  "astarot-ops",
  "astarot-server-runner",
  "serde_json",

@@ -53,7 +53,7 @@ pub(crate) fn default_speech_binary(env: &Environment) -> Result<PathBuf, String
     let builds = astarot_speech_server::builds::Builds::find(&super::speech::bundle_folders(env), &astarot_speech_server::bundle::pinned());
     builds
         .for_listing(|binary| astarot_speech_server::devices::device_rows(binary, &None).is_some())
-        .ok_or_else(|| astarot_speech_server::codes::BUNDLE.to_string())
+        .ok_or_else(|| astarot_speech_server::Code::SpeechBundleMissingOrInvalid.to_string())
 }
 
 /// What the download and usage-event endpoints keep for the run.

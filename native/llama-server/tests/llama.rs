@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
-use astarot_llama_server::{codes, list_devices, Device, LlamaServer, Listed, Options, State};
+use astarot_llama_server::{list_devices, Code, Device, LlamaServer, Listed, Options, State};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-llama");
 
@@ -55,7 +55,7 @@ fn options(model: PathBuf, device: Device) -> Options {
     Options { binary: FAKE.into(), model, device, api_key: "key-for-this-start".into(), environment: None, start_timeout: Duration::from_secs(10) }
 }
 
-type Ends = Arc<Mutex<Vec<Option<&'static str>>>>;
+type Ends = Arc<Mutex<Vec<Option<Code>>>>;
 
 fn server(options: Options) -> (LlamaServer, Ends) {
     let ends: Ends = Arc::new(Mutex::new(Vec::new()));
@@ -144,7 +144,7 @@ fn a_server_still_loading_its_model_is_waited_for() {
 #[test]
 fn a_failed_start_is_one_fixed_code_told_once() {
     let folder = Folder::new();
-    for (mode, code) in [("bad_model", codes::MODEL_INVALID), ("oom", codes::OUT_OF_MEMORY), ("crash", codes::EXITED)] {
+    for (mode, code) in [("bad_model", Code::LlamaServerModelInvalid), ("oom", Code::LlamaServerOutOfMemory), ("crash", Code::LlamaServerExited)] {
         let (failed, ends) = server(options(folder.gguf(mode), Device::Cpu));
         failed.start().unwrap();
         assert_eq!(failed.wait_ready(Duration::from_secs(10)), Err(code), "{mode}");
@@ -159,9 +159,9 @@ fn a_failed_start_is_one_fixed_code_told_once() {
     missing.binary = folder.0.join("no-llama-server");
     let (unlaunched, ends) = server(missing);
     unlaunched.start().unwrap();
-    assert_eq!(unlaunched.wait_ready(Duration::from_secs(5)), Err(codes::LAUNCH_FAILED));
+    assert_eq!(unlaunched.wait_ready(Duration::from_secs(5)), Err(Code::LlamaServerLaunchFailed));
     wait_until(|| ends.lock().unwrap().len() == 1);
-    assert_eq!(unlaunched.start(), Err(codes::SINGLE_USE));
+    assert_eq!(unlaunched.start(), Err(Code::LlamaServerSingleUse));
 }
 
 #[test]
@@ -171,16 +171,16 @@ fn a_server_that_never_listens_times_out_and_is_ended() {
     slow.start_timeout = Duration::from_millis(800);
     let (timed_out, ends) = server(slow);
     timed_out.start().unwrap();
-    assert_eq!(timed_out.wait_ready(Duration::from_secs(10)), Err(codes::START_TIMEOUT));
+    assert_eq!(timed_out.wait_ready(Duration::from_secs(10)), Err(Code::LlamaServerStartTimeout));
     wait_until(|| ends.lock().unwrap().len() == 1);
-    assert_eq!(*ends.lock().unwrap(), [Some(codes::START_TIMEOUT)]);
+    assert_eq!(*ends.lock().unwrap(), [Some(Code::LlamaServerStartTimeout)]);
     // Stopped while still loading: no failure.
     let (stopped, ends) = server(options(folder.gguf("wait"), Device::Cpu));
     stopped.start().unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert!(stopped.close(Duration::from_secs(5)));
     assert_eq!(*ends.lock().unwrap(), [None]);
-    assert_eq!(stopped.wait_ready(Duration::from_millis(10)), Err(codes::EXITED));
+    assert_eq!(stopped.wait_ready(Duration::from_millis(10)), Err(Code::LlamaServerExited));
 }
 
 #[test]
@@ -193,9 +193,9 @@ fn a_server_that_dies_after_it_was_ready_is_reported() {
     let (status, answer) = ask(&base, "POST", "/completion", Some("key-for-this-start"), Some(prompt));
     assert_eq!((status, answer["content"].as_str()), (200, Some("HELLO")));
     wait_until(|| ends.lock().unwrap().len() == 1);
-    assert_eq!(*ends.lock().unwrap(), [Some(codes::EXITED)]);
+    assert_eq!(*ends.lock().unwrap(), [Some(Code::LlamaServerExited)]);
     let health = server.health();
-    assert_eq!((health.state, health.base_url, health.error_code), (State::Failed, None, Some(codes::EXITED)));
+    assert_eq!((health.state, health.base_url, health.error_code), (State::Failed, None, Some(Code::LlamaServerExited)));
 }
 
 #[test]
