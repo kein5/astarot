@@ -58,6 +58,12 @@ tempfile = { workspace = true }
 # is read with it and checked against the code (src/companion/machine/conformance.rs).
 toml = { workspace = true }
 
+# Tauri's mock runtime (`tauri::test`), for the tests of the code that is generic over `Runtime`
+# (decision 4 of the plan to raise the Rust coverage, 2026-12-01). The `test` feature adds no crate.
+# Not on Windows, where a test binary that makes windows on it did not start (see `ui_state::mock`).
+[target.'cfg(not(windows))'.dev-dependencies]
+tauri = { version = "=2.12.5", features = ["test"] }
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "=2.4.1"
 tauri-plugin-single-instance = "=2.5.5"
