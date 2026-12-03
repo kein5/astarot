@@ -31,10 +31,12 @@ pub(crate) fn open_regular(path: &Path) -> std::io::Result<File> {
 /// Errors: `unsafe_destination` (not a regular file), `size_mismatch`, `hash_mismatch`, an
 /// I/O error (a missing file among them), or whatever `checkpoint` returns.
 pub fn verify_file<E: From<Error>>(path: &Path, size: u64, sha256: &str, mut checkpoint: impl FnMut() -> Result<(), E>) -> Result<(), E> {
-    verify_file_chunked(path, size, sha256, &mut checkpoint, CHUNK)
+    verify_file_chunked(path, size, sha256, &mut checkpoint, &mut |_| {}, CHUNK)
 }
 
-pub(crate) fn verify_file_chunked<E: From<Error>>(path: &Path, size: u64, sha256: &str, checkpoint: &mut impl FnMut() -> Result<(), E>, chunk: usize) -> Result<(), E> {
+/// [`verify_file`] in blocks of `chunk` bytes. `read` is told the bytes of each block once it is
+/// hashed, so a job can show how far a long hash has come.
+pub(crate) fn verify_file_chunked<E: From<Error>>(path: &Path, size: u64, sha256: &str, checkpoint: &mut impl FnMut() -> Result<(), E>, read: &mut impl FnMut(u64), chunk: usize) -> Result<(), E> {
     checkpoint()?;
     let meta = fs::symlink_metadata(path).map_err(Error::Io)?;
     if !meta.file_type().is_file() {
@@ -53,6 +55,7 @@ pub(crate) fn verify_file_chunked<E: From<Error>>(path: &Path, size: u64, sha256
         }
         checkpoint()?;
         digest.update(&block[..n]);
+        read(n as u64);
     }
     checkpoint()?;
     if hex(&digest.finalize()) != sha256 {
@@ -106,20 +109,23 @@ mod tests {
         let data = vec![7u8; 10];
         fs::write(&path, &data).unwrap();
         // Before, once per block of 4 bytes (three blocks) and after.
-        let mut calls = 0;
+        let (mut calls, mut blocks) = (0, Vec::new());
         verify_file_chunked(&path, 10, &sha(&data), &mut || {
             calls += 1;
             Ok::<(), Error>(())
-        }, 4)
+        }, &mut |n| blocks.push(n), 4)
         .unwrap();
         assert_eq!(calls, 5);
+        // Each block is told once it is hashed, the last one short.
+        assert_eq!(blocks, [4, 4, 2]);
         // A cancel in the middle ends it with the checkpoint's own error.
-        let mut calls = 0;
+        let (mut calls, mut blocks) = (0, Vec::new());
         let stopped = verify_file_chunked(&path, 10, &sha(&data), &mut || {
             calls += 1;
             if calls == 3 { Err(Error::Code("cancelled")) } else { Ok(()) }
-        }, 4);
+        }, &mut |n| blocks.push(n), 4);
         assert_eq!(code(stopped), "cancelled");
         assert_eq!(calls, 3);
+        assert_eq!(blocks, [4], "a block the cancel stopped is not told");
     }
 }

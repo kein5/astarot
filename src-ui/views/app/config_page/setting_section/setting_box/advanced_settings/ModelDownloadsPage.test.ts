@@ -47,10 +47,10 @@ const readyHardware = (devices: object[], measured: number = measuredAt) => ({ p
 // A speech model whose measured memory passed its check: the advice can suggest it.
 const checked = (bytes: number, extra: Record<string, unknown> = {}) => ({ tier: "medium", reference_memory_bytes: bytes, validation: { state: "passed", ...extra } });
 
-interface Job { job_id: string; phase: string; received_bytes?: number; total_bytes?: number; error_code?: string | null; paths?: Record<string, string> }
+interface Job { job_id: string; action?: string; phase: string; received_bytes?: number; total_bytes?: number; error_code?: string | null; paths?: Record<string, string> }
 interface Downloads {
     catalog: unknown;
-    state: { observation_id: string; jobs: Record<string, Job>; downloaded?: Record<string, Record<string, string>> };
+    state: { observation_id: string; jobs: Record<string, Job>; downloaded?: Record<string, Record<string, string>>; unreadable?: string[] };
     hardware: unknown;
     error: string | null;
     pending: { endpoint: string; id: unknown; job_id: unknown }[] | null;
@@ -1044,6 +1044,133 @@ test("a check that finds the files changed says so, applies nothing, and offers 
     const dialog = findIn(p.draw(), isDialog);
     assert.ok(texts(findIn(dialog, node => node.type === kitStandIns.DialogHeader), "p").includes("model_downloads.connection_notice"));
     assert.equal(ofPart(dialog, kitStandIns.Button).map(textOf)[1], "model_downloads.start");
+});
+
+// #517: the files of a model on the PC are verified on the user's press alone, for a file damaged
+// without its size changing. Nothing is downloaded or applied, and the card says how it went.
+const verification = (phase: string, extra: Partial<Job> = {}): Job =>
+    ({ job_id: "v1", action: "verify", phase, received_bytes: GiB / 2, total_bytes: GiB, ...extra });
+// The card's button that verifies its files, drawn: the kit's Button in the app's tooltip.
+const verifyButton = (card: TreeNode) => {
+    const [node] = named(card, "VerifyFiles");
+    if (!node) return null;
+    const tooltip = drawPart(card, "VerifyFiles", node.props);
+    return { props: node.props, tooltip, button: findIn(tooltip, part => part.type === kitStandIns.Button) };
+};
+const readoutOf = (card: TreeNode) => findIn(card, node => node.type === "readout");
+
+test("a model on the PC has its files verified on request: nothing is downloaded or applied, and the card says how it went", async context => {
+    const p = await catalogPage(context, onThePc(), { missing: ["model_downloads.verify.phase_verifying"] });
+    let card = cardNamed(p.draw({ targets: ["asr"], expected: { asr: { model: "/old.gguf" } } }), "Here");
+    const verify = verifyButton(card);
+    assert.ok(verify, "a model on the PC offers it");
+    // The kit's plain Button, named with the model, its tooltip what it does and its description too.
+    assert.equal(verify.tooltip.type, "tooltip");
+    assert.equal(verify.tooltip.props.title, "model_catalog.verify_tooltip");
+    assert.deepEqual([verify.button.props.tone, verify.button.props.disabled, verify.button.props["aria-label"], verify.button.props.className],
+        [undefined, false, 'model_catalog.verify_named {"name":"Here"}', undefined], "not the card's hit area");
+    const description = findIn(verify.button, node => node.props?.id === verify.button.props["aria-describedby"]);
+    assert.deepEqual([textOf(description), description.props.hidden], ["model_catalog.verify_tooltip", true]);
+    assert.equal([verify.button.props.children].flat()[0], "model_catalog.verify", "its words, then its description");
+    verify.button.props.onClick();
+    assert.deepEqual(runs(p.sent), [["/run/verify_model_download", { id: "here", catalog_version: "v7" }]]);
+    assert.deepEqual(p.workflow.followed, [], "nothing follows it: there is nothing to apply");
+    assert.equal(find(p.draw(), isDialog), null, "no review");
+
+    // While it runs: the bytes hashed, its Cancel, and no second press. A phase without words of its
+    // own is said as a download's.
+    p.downloads.state = { ...p.downloads.state, jobs: { here: verification("verifying") } };
+    card = cardNamed(p.draw(), "Here");
+    assert.equal(verifyButton(card), null);
+    assert.ok(textOf(readoutOf(card)).startsWith("model_downloads.phase_verifying · 0.50 GiB / 1.00 GiB"));
+    assert.ok(buttonNamed(card, "model_downloads.cancel"));
+    assert.equal(cardNamed(p.draw(), "Here").props["data-status"], "working");
+    // It passed: said beside the card, nothing to apply, and the card reads as before it.
+    p.downloads.state = { ...p.downloads.state, jobs: { here: verification("verified", { received_bytes: GiB }) } };
+    card = cardNamed(p.draw(), "Here");
+    const readout = readoutOf(card);
+    assert.deepEqual([textOf(readout), readout.props.tone, readout.props.progress], ["model_downloads.verify.phase_verified", "active", "done"]);
+    assert.equal(card.props["data-status"], "downloaded");
+    assert.equal(find(card, node => node.type === kitStandIns.Button && textOf(node) === "model_downloads.apply"), null);
+    assert.ok(buttonNamed(card, "model_catalog.use"), "it can still be used");
+    assert.ok(texts(card, "p").includes("model_catalog.use_hint"));
+    assert.ok(verifyButton(card), "and verified again");
+    assert.equal(runs(p.sent).length, 1, "the page itself sends nothing more");
+});
+
+test("the model in use is verified too, and files that do not match are said in the check's own words with the download's review", async context => {
+    const p = await catalogPage(context, onThePc());
+    let card = cardNamed(p.draw({ targets: ["asr"], expected: { asr: { model: "/here.gguf" } } }), "Here");
+    assert.equal(card.props["data-status"], "in_use");
+    assert.ok(verifyButton(card), "in use, its files can still be checked");
+    assert.equal(find(card, node => node.type === kitStandIns.Button && textOf(node) === "model_downloads.review"), null);
+    p.downloads.state = { ...p.downloads.state, jobs: { here: verification("failed", { error_code: "model_files_changed" }) } };
+    card = cardNamed(p.draw(), "Here");
+    assert.deepEqual([textOf(readoutOf(card)), readoutOf(card).props.tone], ["model_downloads.verify.phase_failed", "failed"]);
+    assert.ok(texts(card, "p").includes("model_downloads.verify.errors.model_files_changed"), "not the words of a model that was not applied");
+    assert.equal(texts(card, "p").includes("model_catalog.use_hint"), false, "its files are not to be used as they are");
+    // Getting the files again is a download, reviewed with the consent, even for the model in use.
+    const review = buttonNamed(card, "model_downloads.review");
+    assert.equal(review.props.className, "press");
+    review.props.onClick();
+    const dialog = findIn(p.draw(), isDialog);
+    assert.equal(ofPart(dialog, kitStandIns.Button).map(textOf)[1], "model_downloads.start");
+    assert.ok(verifyButton(cardNamed(p.draw(), "Here")), "the files can be checked again");
+    // A failure with no words of its own in the check's list is said in the download's.
+    p.downloads.state = { ...p.downloads.state, jobs: { here: verification("failed", { error_code: "unsafe_destination" }) } };
+    assert.ok(texts(cardNamed(p.draw(), "Here"), "p").includes("model_downloads.verify.errors.unsafe_destination"));
+    // Files gone since the press: the same review.
+    p.downloads.state = { ...p.downloads.state, jobs: { here: verification("failed", { error_code: "model_not_downloaded" }) } };
+    assert.ok(buttonNamed(cardNamed(p.draw(), "Here"), "model_downloads.review"));
+    const fallback = await catalogPage(context, { ...onThePc(), state: { ...onThePc().state,
+        jobs: { here: verification("failed", { error_code: "unsafe_destination" }) } } }, { missing: ["model_downloads.verify.errors.unsafe_destination"] });
+    assert.ok(texts(cardNamed(fallback.draw(), "Here"), "p").includes("model_downloads.errors.unsafe_destination"));
+});
+
+// A server could not read the file (#517): the card says so and offers the download, and its files
+// can be checked first, which tells whether a download would change anything.
+test("a model a server could not read says so, and its files can still be verified", async context => {
+    const p = await catalogPage(context, { catalog: catalogOf([model("bad", { name: "Bad" }), model("good", { name: "Good" })]),
+        state: { observation_id: "1", jobs: {}, unreadable: ["bad"], downloaded: { bad: { model: "/bad.gguf" }, good: { model: "/good.gguf" } } } });
+    const tree = p.draw({ targets: ["asr"], expected: { asr: { model: "/bad.gguf" } } });
+    const bad = cardNamed(tree, "Bad"), good = cardNamed(tree, "Good");
+    assert.equal(bad.props["data-status"], "unreadable");
+    assert.ok(texts(bad, "p").includes("model_catalog.unreadable"));
+    assert.ok(buttonNamed(bad, "model_downloads.review"));
+    assert.ok(verifyButton(bad));
+    assert.equal(texts(good, "p").includes("model_catalog.unreadable"), false);
+});
+
+// While the page holds the field an Apply writes, a model on the PC says why its "Use this model"
+// waits, as before a check: also after a verification that passed, which left nothing to apply, but
+// not once its files failed one, nor for the model in use or one that is not on the PC.
+test("why using a model waits is said after a verification that passed, and not after one that failed", async context => {
+    const p = await catalogPage(context, { catalog: catalogOf(["here", "used", "away", "passed", "failed"].map(id => model(id, { name: id }))),
+        state: { observation_id: "1", downloaded: Object.fromEntries(["here", "used", "passed", "failed"].map(id => [id, { model: `/${id}.gguf` }])),
+            jobs: { passed: verification("verified"), failed: verification("failed", { error_code: "model_files_changed" }) } } });
+    const tree = p.draw({ targets: ["asr"], expected: { asr: { model: "/used.gguf" } }, blocked: "edited" });
+    const waits = (id: string) => texts(cardNamed(tree, id), "p").includes("model_downloads.blocked_edited");
+    assert.deepEqual(["here", "used", "away", "passed", "failed"].map(waits), [true, false, false, true, false]);
+    // A caller that goes on by itself says nothing of it.
+    const fix = await catalogPage(context, onThePc());
+    assert.equal(texts(cardNamed(fix.draw({ targets: ["asr"], expected: { asr: { model: "" } }, blocked: "edited", onStart: () => {} }), "Here"), "p")
+        .includes("model_downloads.blocked_edited"), false);
+});
+
+test("files are verified only from the settings' catalogs, while nothing runs or waits to be applied", async context => {
+    // A caller that goes on once a model is there (the recognition fix, the translation review).
+    const fix = await catalogPage(context, onThePc());
+    assert.equal(verifyButton(cardNamed(fix.draw({ targets: ["asr"], onStart: () => {} }), "Here")), null);
+    // Not on the PC: nothing to verify.
+    const away = await catalogPage(context, { catalog: catalogOf([model("away", { name: "Away" })]) });
+    assert.equal(verifyButton(cardNamed(away.draw(), "Away")), null);
+    // A check ready to apply: its Apply is what the card offers.
+    const ready = await catalogPage(context, { ...onThePc(), state: { ...onThePc().state,
+        jobs: { here: { job_id: "c1", action: "check", phase: "ready", received_bytes: 1, total_bytes: 1, paths: { model: "/here.gguf" } } } } });
+    assert.equal(verifyButton(cardNamed(ready.draw({ targets: ["asr"], expected: { asr: { model: "" } } }), "Here")), null);
+    // A request of the downloads waits for its answer, or another model is downloaded: it waits.
+    const busy = await catalogPage(context, { ...onThePc(), pending: [{ endpoint: "/run/start_model_download", id: "other", job_id: undefined }] });
+    assert.equal(verifyButton(cardNamed(busy.draw(), "Here"))?.button.props.disabled, true);
 });
 
 test("a model on the PC waits to be used while its field is edited, and a caller that goes on applies it itself", async context => {

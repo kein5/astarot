@@ -2709,6 +2709,18 @@ model_downloads:
     phase_failed: "Download failed."
     phase_ready: "Downloaded and verified."
     phase_applied: "Model path applied."
+    # #517: the files of a model on your PC, checked on the user's press alone. It downloads
+    # nothing, so it says its phases and its failure in its own words; any other phase is said as a
+    # download's.
+    verify:
+        phase_queued: "Waiting to check the files."
+        phase_cancelling: "Stopping the file check…"
+        phase_cancelled: "File check stopped."
+        phase_failed: "The files did not pass the check."
+        phase_verified: "The files match the catalog."
+        errors:
+            model_files_changed: "This model's files on your PC do not match the catalog. They may be damaged. Review the download to get them again."
+            download_failed: "The files could not be read to the end. Press \"Verify files\" again."
     errors:
         download_failed: "The download could not finish. Settings were not changed. Check the connection and retry."
         hash_mismatch: "File verification failed. Settings were not changed."
@@ -2904,6 +2916,11 @@ model_catalog:
     use_named: "Use this model ({{name}})"
     review_named: "Review download ({{name}})"
     use_hint: "Already on your PC. Using it checks its files and applies it; nothing is downloaded."
+    # #517: the files of a model on your PC are checked on the user's press alone, for a file
+    # damaged without its size changing. Nothing is downloaded, changed or applied.
+    verify: "Verify files"
+    verify_named: "Verify files ({{name}})"
+    verify_tooltip: "Reads every file of this model on your PC and compares it with its checksum in the catalog, to find a file damaged without its size changing. A large model takes a while. Nothing is downloaded, changed or applied."
     engine:
         terms_notice: "The engines and their voices (voice libraries) are used under the terms on their official sites. Some voices need a credit. Read the terms before you use them."
         languages: "Japanese"
