@@ -553,10 +553,11 @@ impl Session {
         if let Err(Failure::Failed(code, cause)) = &result
             && !self.inner.stop.load(Ordering::SeqCst)
         {
+            // The state and the stop first: writing the cause must not hold up the failure.
+            self.fail(*code);
             if let Some(cause) = cause {
                 log_cause(*code, cause);
             }
-            self.fail(*code);
             crate::report_failure(Area::Realtime, code.as_str());
         }
         self.inner.stop.store(true, Ordering::SeqCst);
@@ -746,8 +747,8 @@ impl Session {
         let failing = self.clone();
         let on_error = Box::new(move |code: &str| {
             if !failing.stopped() {
-                log_cause(Code::RealtimeCaptureFailed, &capture_cause(code));
                 failing.fail(Code::RealtimeCaptureFailed);
+                log_cause(Code::RealtimeCaptureFailed, &capture_cause(code));
                 crate::report_failure(Area::Realtime, Code::RealtimeCaptureFailed.as_str());
             }
         });
@@ -1299,13 +1300,14 @@ mod tests {
         session.start().unwrap();
         assert_eq!(failed(&session), Some(Code::RealtimeSessionFailed));
         assert_eq!(session.health()["error_code"], "realtime_session_failed");
+        // The cause is written after the failed state: the session's thread has ended once it is.
+        assert!(session.close(Duration::from_secs(1)));
         let logged = lines.0.lock().unwrap().clone();
         assert!(
             logged.contains(&"realtime_session_failed: transcription.realtime: server_error".to_string()),
             "{logged:?}"
         );
         assert!(!logged.iter().any(|line| line.contains("hello")), "{logged:?}");
-        assert!(session.close(Duration::from_secs(1)));
     }
 
     #[test]
