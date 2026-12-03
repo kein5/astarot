@@ -318,7 +318,7 @@ The tests (`*.test.ts`) get the same rules as the app (decision of 2026-11-20): 
 
 ## Steps for moving a file
 
-This section is a record. No JavaScript is left in `src-ui` or `locales`, so there are no more files to move. Import extensions now follow the rule in the [development guide](development.md#uiのtypescriptとスタイル) (a relative import includes the extension, as in `./name.ts`). The "drop the extension" in step 3 below is the step from before that rule existed.
+This section is a record. No JavaScript is left in `src-ui` or `locales`, so there are no more files to move. Import extensions now follow the rule in the [development guide](development.md#typescript-and-styles-in-the-ui) (a relative import includes the extension, as in `./name.ts`). The "drop the extension" in step 3 below is the step from before that rule existed.
 
 1. Rename the file to `.ts` (`.tsx` if it contains JSX) with `git mv`.
 2. Add types. Do not give narrow types, without checking, to values that come from outside (backend responses, settings, the DOM).
