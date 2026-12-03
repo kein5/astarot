@@ -511,14 +511,22 @@ fn the_microphone_tap_hears_the_microphone_and_never_the_speech_in_its_place() {
     let during = heard.lock().unwrap()[before..].to_vec();
     assert!(during.len() >= 20 * tone().len(), "the tap stopped hearing while the speech played: {} bytes", during.len());
     assert!(during.chunks(tone().len()).all(|piece| piece == tone()), "the tap heard something other than the microphone");
-    // Taken away, it hears nothing more; given again, it hears again.
-    process.set_microphone_tap(None);
+    // Another tap in its place: the first hears nothing more. The capture calls a tap for one
+    // piece at a time, so once the second has heard, a call of the first has ended.
+    let other = Arc::new(AtomicUsize::new(0));
+    let counts = other.clone();
+    process.set_microphone_tap(Some(Arc::new(move |_: &[u8]| {
+        counts.fetch_add(1, Ordering::SeqCst);
+    })));
+    eventually("the other tap hears", || other.load(Ordering::SeqCst) > 0);
     let kept = heard.lock().unwrap().len();
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(heard.lock().unwrap().len(), kept, "a tap taken away still heard the microphone");
+    // No tap, then the first again: it hears again.
+    process.set_microphone_tap(None);
     process.set_microphone_tap(Some(tap));
     eventually("the tap hears again", || heard.lock().unwrap().len() > kept);
-    // The session ended, it hears nothing.
+    // The session ended, it hears nothing: the close returns once the capture has stopped.
     assert!(process.close(common::TIMEOUT));
     let kept = heard.lock().unwrap().len();
     std::thread::sleep(Duration::from_millis(100));
