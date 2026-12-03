@@ -60,7 +60,7 @@ class KeepRevisions(unittest.TestCase):
 
     def test_a_snapshot_that_is_not_well_formed_is_not_overwritten(self):
         data = json.dumps(snapshot(model("m", NEW)))
-        for broken in ("{}", '{"version": "0.11.2", "models": []}', "[]"):
+        for broken in ("{}", '{"version": "0.11.2", "models": []}', "[]", "null"):
             with tempfile.TemporaryDirectory() as folder:
                 out, given = Path(folder) / "speechcpp_models.json", Path(folder) / "speech.json"
                 out.write_text(broken, encoding="utf-8")
