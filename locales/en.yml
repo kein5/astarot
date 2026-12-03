@@ -3682,7 +3682,7 @@ talk_ai:
         default: "The service's voice"
     instructions:
         label: "Instructions"
-        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Leave it empty for none."
+        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Up to 1,000 characters. Leave it empty for none."
         given: "Instructions given"
         none: "No instructions"
         errors:
