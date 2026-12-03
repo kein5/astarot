@@ -88,3 +88,31 @@ test("an answer gives the error policy of the request it settled", () => {
     assert.equal(requests.receive({ endpoint: "/x", status: 400, request_id: "plain" }), "notify");
     assert.equal(requests.receive({ endpoint: "/x", status: 400, request_id: "field" }), null, "once");
 });
+
+// #1327: the tracker is the only clock of a request's wait. What the UI holds for the request hears
+// from it that the wait ran out, and only that: not an answer, a failed send or the session's stop.
+test("only a wait that runs out says the request went unanswered", async () => {
+    const { timers, fire } = manualTimers(), requests = createInFlightRequests(timers), unanswered: string[] = [];
+    const heard = (id: string) => () => { unanswered.push(id); };
+    requests.begin("answered", "/x", undefined, "notify", heard("answered"));
+    requests.begin("unsent", "/x", undefined, "notify", heard("unsent")).end("not_sent");
+    requests.begin("stopped", "/x", undefined, "notify", heard("stopped"));
+    requests.receive({ endpoint: "/x", status: 200, request_id: "answered" });
+    requests.stop();
+    const late = requests.begin("late", "/x", 10, "notify", heard("late"));
+    fire();
+    assert.deepEqual(await late.reply, { ok: false, reason: "unconfirmed" });
+    assert.deepEqual(unanswered, ["late"]);
+    assert.equal(requests.waiting(), 0, "the request is forgotten before its holder hears of it");
+});
+
+// A command that something waits on (a control held pending, a language write) is tracked with no
+// caller: its answer settles it, and the receive routes handle the line as one no caller reads.
+test("a request no caller reads is settled by its answer and gives no error policy", async () => {
+    const { timers, waits } = manualTimers(), requests = createInFlightRequests(timers);
+    const command = requests.begin("command", "/set/data/osc_port", undefined, null);
+    assert.equal(requests.receive({ endpoint: "/set/data/osc_port", status: 400, result: { error_code: "X" }, request_id: "command" }), null);
+    assert.deepEqual(await command.reply, { ok: false, reason: "refused", endpoint: "/set/data/osc_port", status: 400, result: { error_code: "X" } });
+    assert.deepEqual(waits(), []);
+    assert.equal(requests.waiting(), 0);
+});

@@ -333,7 +333,7 @@ export const loadBridgeRoutes = async (
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send },
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send, stopRequests: requests.stop },
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
     // The route table the routes run with: the table's own routes, and the receivers the settings and

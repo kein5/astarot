@@ -5,10 +5,10 @@ import { encode } from "js-base64";
 import { noticesQuiet } from "./noticeScope.ts";
 import { pendingRequestRecovery, sendWithRecovery } from "./pendingRequestRecovery.ts";
 import { expectBackendExit, undoExpectedExit, type ExpectedExitToken } from "./sidecarExitExpectation.ts";
-import { createInFlightRequests, type ErrorPolicy, type InFlightRequests, type IpcReply, type ReplyLine } from "./inFlightRequests.ts";
+import { createInFlightRequests, type ErrorPolicy, type InFlightRequest, type InFlightRequests, type IpcReply, type ReplyLine } from "./inFlightRequests.ts";
 import { sendToMain } from "./vrPanelSend.ts";
 import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
-    failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed } from "../main/languageMutations";
+    failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed, languageMutationUnanswered } from "../main/languageMutations";
 import type { LanguageMutationRequest, LanguageMutationWrite } from "../main/languageMutationCoordinator.ts";
 
 export type { ErrorPolicy, IpcReply } from "./inFlightRequests.ts";
@@ -21,6 +21,12 @@ export type { ErrorPolicy, IpcReply } from "./inFlightRequests.ts";
 // requestCommand sends a request whose answer the caller reads. The line names the request with a
 // request_id, which the core repeats in its answer, and the call settles with that answer
 // (inFlightRequests.ts). The receive routes still handle the answer as any other line.
+//
+// Whichever way it is sent, a line something in the UI waits on is a request in flight, tracked
+// under its request_id until it ends (inFlightRequests.ts): the caller's request and a language
+// write (languageMutationCoordinator.ts). Its end is the one rule for what it holds: an answer goes
+// to the receive routes, a failed send puts the control back here, a wait that runs out is handled
+// here (unanswered below), and the session's stop ends them all (stopRequests).
 
 // One line to the core: data is the value as base64 JSON.
 interface IpcLine {
@@ -51,8 +57,11 @@ export interface IpcClient {
     sendCommand(endpoint: string, payload?: unknown, options?: SendOptions): Promise<boolean>;
     requestCommand(endpoint: string, payload?: unknown, options?: RequestOptions): Promise<IpcReply>;
     // Every line from the core goes here first: the error policy of the waiting request it
-    // answered, or null when it answered none.
+    // answered, or null when it answered none, or a request no caller reads.
     receiveReply(line: ReplyLine): ErrorPolicy | null;
+    // The session stopped (useReceiveRoutes.ts backendStopped): every request in flight ends as
+    // "stopped".
+    stopRequests(): void;
 }
 
 export interface IpcClientDependencies {
@@ -74,8 +83,7 @@ const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequ
 
 export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcClientDependencies): IpcClient {
     const transmit = async (endpoint: string, value: unknown, origin: string | undefined,
-        language: LanguageMutationWrite | undefined, requestId: string | undefined): Promise<Transmitted> => {
-        const pendingVersion = pendingRequestRecovery.beginSend(endpoint);
+        language: LanguageMutationWrite | undefined, requestId: string | undefined, pendingVersion: number | undefined): Promise<Transmitted> => {
         let writeAttempted = false, languageRejected = false, relayed = false;
         const session = sessionRegistry.backend_session;
         const backend_subprocess = sessionRegistry.backend_subprocess;
@@ -117,23 +125,42 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
         return writeAttempted ? "unconfirmed" : "not_sent";
     };
 
-    const sendCommand = async (endpoint: string, payload?: unknown, { origin, language }: SendOptions = {}) => {
-        const request = languageRequestOf(endpoint, language);
-        const transmitted = await transmit(endpoint, payload, origin, request, request?.requestId);
+    // No answer came within the wait: a language write is said to be unconfirmed and keeps its
+    // ownership until its answer. Nothing is resent or put back on a guess.
+    const unanswered = (language: LanguageMutationWrite | undefined) => {
+        if (language) languageMutationUnanswered(language.requestId);
+    };
+
+    // `track` begins the wait of a line something waits on (or gives null for a line nothing waits
+    // on), given the line's language write and what to do when its wait runs out.
+    const send = async <W extends InFlightRequest | null>(endpoint: string, payload: unknown, { origin, language: known }: SendOptions,
+        track: (language: LanguageMutationWrite | undefined, unanswered: () => void) => W) => {
+        const language = languageRequestOf(endpoint, known);
+        const pendingVersion = pendingRequestRecovery.beginSend(endpoint);
+        // The wait starts before the line goes, so an answer that comes before the write returns
+        // still finds it.
+        const waiting = track(language, () => { unanswered(language); });
+        const transmitted = await transmit(endpoint, payload, origin, language, waiting?.requestId, pendingVersion);
+        if (transmitted !== "sent") waiting?.end(transmitted);
+        return { transmitted, waiting };
+    };
+    const requestIdOf = (language: LanguageMutationWrite | undefined) => language?.requestId ?? createRequestId();
+
+    // A command is tracked when a language write waits on it; no caller reads its answer (null), so
+    // the receive routes handle the answer as one that answers no caller.
+    const sendCommand = async (endpoint: string, payload?: unknown, options: SendOptions = {}) => {
+        const { transmitted } = await send(endpoint, payload, options, (language, unanswered) =>
+            language ? requests.begin(language.requestId, endpoint, undefined, null, unanswered) : null);
         return transmitted === "sent" || transmitted === "relayed";
     };
 
-    const requestCommand = async (endpoint: string, payload?: unknown, { origin, language, timeoutMs, errorPolicy }: RequestOptions = {}) => {
-        const request = languageRequestOf(endpoint, language);
-        // The wait starts before the line goes, so an answer that comes before the write returns
-        // still finds it.
-        const waiting = requests.begin(request?.requestId ?? createRequestId(), endpoint, timeoutMs, errorPolicy);
-        const transmitted = await transmit(endpoint, payload, origin, request, waiting.requestId);
-        if (transmitted !== "sent") waiting.end(transmitted);
+    const requestCommand = async (endpoint: string, payload?: unknown, { timeoutMs, errorPolicy, ...options }: RequestOptions = {}) => {
+        const { waiting } = await send(endpoint, payload, options, (language, unanswered) =>
+            requests.begin(requestIdOf(language), endpoint, timeoutMs, errorPolicy, unanswered));
         return waiting.reply;
     };
 
-    return { sendCommand, requestCommand, receiveReply: line => requests.receive(line) };
+    return { sendCommand, requestCommand, receiveReply: line => requests.receive(line), stopRequests: () => { requests.stop(); } };
 }
 
 const sayNotSent = () => {
@@ -145,12 +172,8 @@ const sayNotSent = () => {
     } });
 };
 
-const inFlightRequests = createInFlightRequests();
-// A stopped session ends every request still waiting (useReceiveRoutes.ts backendStopped).
-pendingRequestRecovery.register({ stop: inFlightRequests.stop });
-
-export const ipcClient = createIpcClient({ requests: inFlightRequests, createRequestId: () => crypto.randomUUID(), sayNotSent });
-export const { sendCommand, requestCommand, receiveReply } = ipcClient;
+export const ipcClient = createIpcClient({ requests: createInFlightRequests(), createRequestId: () => crypto.randomUUID(), sayNotSent });
+export const { sendCommand, requestCommand, receiveReply, stopRequests } = ipcClient;
 
 // What a request whose caller reads its answer says of itself: AWAIT_ANSWER, or its error policy
 // (#1328). A setter that both sends and requests (a setting's, or a domain's send) requests when

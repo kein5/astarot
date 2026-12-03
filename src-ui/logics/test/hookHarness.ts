@@ -345,11 +345,13 @@ const presetScopeStandIns = {
 
 // The client the UI sends through (ipcClient.ts, #1327), as a module has it whose test gives none
 // of it, or only some of its functions, wherever the test imported it from: a command is sent; a
-// request goes unanswered, since no core runs, and ends as one whose wait ran out. lineOf, which
-// reads the answer, is the real one.
+// request goes unanswered, since no core runs, and ends as one whose wait ran out; no request is in
+// flight for the session's stop to end. lineOf, which reads the answer, is the real one.
 const ipcClientStandIn = {
     sendCommand: async () => true,
     requestCommand: async () => ({ ok: false, reason: "unconfirmed" }),
+    receiveReply: () => null,
+    stopRequests: () => {},
     lineOf,
     AWAIT_ANSWER: {},
 };
