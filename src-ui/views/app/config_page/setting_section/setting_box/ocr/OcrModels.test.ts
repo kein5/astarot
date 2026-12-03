@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { componentName, drawWith, find, findIn, hooks, nodesIn, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import { loadCatalogPage } from "../../../../../../logics/test/catalogPages.ts";
@@ -13,7 +13,7 @@ const MODEL = { id: "ppocr", target: "ocr", name: "PP-OCR small", provider: "Pad
     notice: "ppocr", artifacts: [], total_bytes: 31_457_280, destination: "/models/ocr", source: "https://example.invalid/ppocr" };
 const t = (key: string, options?: object) => options ? `${key}:${JSON.stringify(options)}` : key;
 
-async function ocrModels(layout: "grid" | "list", jobs: Record<string, object> = {}, pending: object | null = null, model: object = MODEL) {
+async function ocrModels(layout: "grid" | "list", jobs: Record<string, object> = {}, pending: object | null = null, model: object = MODEL, fails = false) {
     const runtime = hooks();
     const sent: unknown[] = [];
     // With the cards and the review the catalogs share (catalogCard.tsx), on the same stand-ins.
@@ -23,7 +23,12 @@ async function ocrModels(layout: "grid" | "list", jobs: Record<string, object> =
         "@tauri-apps/plugin-opener": {},
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: { catalog_version: "1", models: [model] },
             // The hook's send answers with a promise, as the app's does (useModelDownloads.ts).
-            state: { jobs }, error: null, pending, send: async (...request: unknown[]) => { sent.push(request); } }) },
+            state: { jobs }, error: null, pending, send: async (...request: unknown[]) => {
+                sent.push(request);
+                // The start alone fails to be sent: the page's reads go on as usual.
+                if (fails && request[0] === "/run/start_model_download") throw new Error("no bridge");
+                return { ok: true, endpoint: request[0], status: 200, result: "answer" };
+            } }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/fold/Fold": { Fold: "fold" },
         "../advanced_settings/catalogLayout": { useCatalogLayout: () => layout, CatalogList: "ul", CatalogFacts: "catalog-facts",
@@ -33,7 +38,8 @@ async function ocrModels(layout: "grid" | "list", jobs: Record<string, object> =
         "../../../../../../logics/common/languageNames": languageNames,
         "../_components/hint/Hint": { Hint: "hint" },
     });
-    const draw = (props: { missing: string[]; checking?: boolean; ids?: string[]; required?: boolean; inFix?: boolean; onStart?: (id: string) => void }) => runtime.render(OcrModels,
+    const draw = (props: { missing: string[]; checking?: boolean; ids?: string[]; required?: boolean; inFix?: boolean;
+        onStart?: (id: string, started: Promise<unknown>) => void }) => runtime.render(OcrModels,
         { ids: ["ppocr"], onChanged: () => {}, title: "Recognition models", desc: "What they are", note: "Needed", ...props });
     return { draw, sent, runtime };
 }
@@ -190,8 +196,8 @@ test("the review is the kit's Dialog, with Back and the primary Start in its foo
 // reported to the dialog, which waits for it.
 test("in the fix the models are a plain list, and a download started there is told to the dialog", async () => {
     const s = await ocrModels("grid");
-    const started: string[] = [];
-    const draw = () => s.draw({ missing: ["ppocr"], inFix: true, onStart: id => started.push(id) });
+    const started: [string, Promise<unknown>][] = [];
+    const draw = () => s.draw({ missing: ["ppocr"], inFix: true, onStart: (id, answer) => started.push([id, answer]) });
     let tree = draw();
     assert.equal(part(tree).fold, false);
     assert.equal(find(tree, node => node.type === "catalog-layout-switch"), null);
@@ -204,7 +210,24 @@ test("in the fix the models are a plain list, and a download started there is to
     const start = findIn(draw(), node => node.type === kitStandIns.Button && node.props.children === "model_downloads.start");
     start.props.onClick();
     assert.deepEqual(s.sent.at(-1), ["/run/start_model_download", { id: "ppocr", consent: true, catalog_version: "1" }]);
-    assert.deepEqual(started, ["ppocr"]);
+    assert.deepEqual(started.map(([id]) => id), ["ppocr"]);
+    // With the start's answer, which names the job the core accepted (#1820).
+    assert.deepEqual(await started[0][1], { ok: true, endpoint: "/run/start_model_download", status: 200, result: "answer" });
+});
+
+// #1820: a start that could not be sent at all made no job, so the dialog is handed no answer, and
+// the error is logged as before.
+test("a start that throws is logged, and the dialog is told it made no job", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    context.onTestFinished(() => logged.mockRestore());
+    const s = await ocrModels("list", {}, null, MODEL, true);
+    const started: Promise<unknown>[] = [];
+    const draw = () => s.draw({ missing: ["ppocr"], inFix: true, onStart: (_id, answer) => started.push(answer) });
+    findIn(card(draw()), node => node.type === kitStandIns.Button && node.props.children === "model_downloads.review").props.onClick();
+    findIn(findIn(draw(), node => node.type === kitStandIns.Dialog), node => node.type === "input").props.onChange({ target: { checked: true } });
+    findIn(draw(), node => node.type === kitStandIns.Button && node.props.children === "model_downloads.start").props.onClick();
+    assert.equal(await started[0], null);
+    assert.deepEqual(logged.mock.calls.map(([error]) => String(error)), ["Error: no bridge"]);
 });
 
 // The downloads as the page reads them, changed by the test between drawings, and the links the

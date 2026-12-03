@@ -4,30 +4,40 @@ import type { TestContext } from "vitest";
 import { hooks, kitStandIns, loadModule, find, nodesIn, stubGlobals, unchecked } from "../../../logics/test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../logics/test/locales.ts";
 import type { FocusOcrModelsOptions } from "../../../logics/ocr/useOcrSetup.ts";
+import type { IpcReply } from "../../../logics/common/inFlightRequests.ts";
 
 type OcrSetupModule = typeof import("../../../logics/ocr/useOcrSetup.ts");
 
 // What the dialog reads: the models the reading language needs and those missing, and the
-// downloads' jobs.
+// downloads' jobs, with the state's observation, which counts up as the core answers.
 interface FixtureState {
     readiness: { required_models: string[]; missing_models: string[] } | null;
-    jobs: Record<string, { job_id?: string; phase: string }>;
+    jobs: Record<string, { job_id: string; phase: string }>;
+    observation: string;
 }
+
+// The core's answer to a start the dialog made (#1820): the downloads' state with the job it accepted
+// for the model, which the wait then follows, and no other.
+const accepted = (model: string, job_id: string, observation_id = "10"): Promise<IpcReply> => Promise.resolve({ ok: true,
+    endpoint: "/run/start_model_download", status: 200, result: { observation_id, jobs: { [model]: { job_id, phase: "queued" } } } });
+// The answers the requests waited for have come: what was queued after them runs.
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 async function fixture(context: TestContext, readiness: FixtureState["readiness"] = { required_models: ["base", "korean"], missing_models: ["base", "korean"] }) {
     const runtime = hooks(), events: unknown[][] = [];
-    const state: FixtureState = { readiness, jobs: {} };
+    const state: FixtureState = { readiness, jobs: {}, observation: "1" };
     const setup = await loadModule<OcrSetupModule>(new URL("../../../logics/ocr/useOcrSetup.ts", import.meta.url), runtime);
     const { OcrSetupController } = await loadModule<typeof import("./OcrSetupController.tsx")>(new URL("./OcrSetupController.tsx", import.meta.url), runtime, {
         "@store": {
             useStore_IsOpenedConfigPage: () => ({ updateIsOpenedConfigPage: (value: unknown) => events.push(["config_page", value]) }),
             useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (value: unknown) => events.push(["tab", value]) }),
         },
-        "@logics_common": { useNotificationStatus: () => ({ showNotification_Success: (message: unknown) => events.push(["success", message]) }) },
+        "@logics_common": { useNotificationStatus: () => ({ showNotification_Success: (message: unknown) => events.push(["success", message]),
+            showNotification_Warning: (message: unknown, options?: { category_id?: unknown }) => events.push(["warning", message, options?.category_id]) }) },
         "@logics_configs": { useOcr: () => ({ currentOcrModelReadiness: { data: state.readiness },
             getOcrModelReadiness: () => events.push(["readiness"]) }) },
         "@logics_main": { useMainFunction: () => ({ switches: { ocr: { set: (on: unknown) => events.push(["chat reading", on]) } } }) },
-        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { jobs: state.jobs } }) },
+        "../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ state: { observation_id: state.observation, jobs: state.jobs } }) },
         "../config_page/setting_section/setting_box/ocr/OcrModels": { OcrModels: "ocr-models" },
         "../../../logics/ocr/useOcrSetup": { ...setup, focusOcrModels: () => events.push(["focus_models"]) },
         "../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: () => events.push(["close"]) }) },
@@ -42,7 +52,16 @@ async function fixture(context: TestContext, readiness: FixtureState["readiness"
     const show = () => { runtime.render(setup.useOcrSetup).show(); return render(); };
     const models = () => find(render(), node => node.type === "ocr-models")?.props;
     const waiting = () => runtime.render(setup.useOcrSetup).waiting;
-    return { render, click, show, models, waiting, events, state };
+    // A download started from the dialog's card, and the answer of its start; then the answer has come.
+    const start = async (id: string, answer: Promise<IpcReply | null>) => {
+        const models = s.models();
+        assert.ok(models);
+        models.onStart(id, answer);
+        await settled();
+        render();
+    };
+    const s = { render, click, show, models, waiting, start, events, state };
+    return s;
 }
 
 test("the dialog is hidden until chat reading is turned on without its models", async context => {
@@ -79,7 +98,7 @@ test("before the core says which models are missing, the dialog lists none and w
     assert.deepEqual(s.events, [["readiness"]]);
     // The answer: nothing missing. A download started then is no wait, and chat reading stays as it is.
     s.state.readiness = { required_models: ["base"], missing_models: [] };
-    s.models()?.onStart("base");
+    await s.start("base", accepted("base", "1"));
     assert.equal(s.waiting(), null);
     s.render(); s.render();
     assert.deepEqual(s.events, [["readiness"]]);
@@ -105,9 +124,14 @@ test("once every missing model started from the dialog is here, chat reading tur
     const s = await fixture(context);
     s.show();
     s.events.length = 0;
-    s.models()?.onStart("base");
-    assert.deepEqual(s.waiting(), [{ id: "base", before: null }, { id: "korean", before: null }]);
-    s.state.jobs = { base: { job_id: "1", phase: "ready" }, korean: { job_id: "2", phase: "downloading" } };
+    await s.start("base", accepted("base", "1"));
+    assert.deepEqual(s.waiting(), [{ id: "base", job: "1", observed: "10" }, { id: "korean", job: null }]);
+    s.state.jobs = { base: { job_id: "1", phase: "ready" } };
+    s.render();
+    // One download at a time: the second model is started once the first is ready.
+    await s.start("korean", accepted("korean", "2", "11"));
+    assert.deepEqual(s.waiting(), [{ id: "base", job: "1", observed: "10" }, { id: "korean", job: "2", observed: "11" }]);
+    s.state.jobs.korean = { job_id: "2", phase: "downloading" };
     s.render();
     assert.deepEqual(s.events, [], "one of them is still on its way");
     s.state.jobs.korean = { job_id: "2", phase: "ready" };
@@ -122,7 +146,7 @@ test("a failed or cancelled download ends the wait and leaves chat reading off",
     for (const phase of ["failed", "cancelled"]) {
         const s = await fixture(context);
         s.show();
-        s.models()?.onStart("base");
+        await s.start("base", accepted("base", "1"));
         s.state.jobs = { base: { job_id: "1", phase } };
         s.render();
         s.render();
@@ -131,41 +155,52 @@ test("a failed or cancelled download ends the wait and leaves chat reading off",
     }
 });
 
-// #1332: a download of the model that failed or was stopped before the wait began, or a job it had
-// then, says nothing of the download started now.
+// #1332, #1820: a download of the model that failed or was stopped before the wait began, or a job it
+// had then, says nothing of the download started now: only the job the core accepted for it does.
 test("a download that ended before the wait began neither ends it nor counts as here", async context => {
     const s = await fixture(context);
     s.state.jobs = { base: { job_id: "old", phase: "failed" }, korean: { job_id: "older", phase: "cancelled" } };
     s.show();
-    s.models()?.onStart("base");
-    assert.deepEqual(s.waiting(), [{ id: "base", before: "old" }, { id: "korean", before: "older" }]);
+    await s.start("base", accepted("base", "new"));
+    assert.deepEqual(s.waiting(), [{ id: "base", job: "new", observed: "10" }, { id: "korean", job: null }]);
     s.render(); s.render();
     assert.notEqual(s.waiting(), null, "the earlier failures are not this download's");
-    // Starting the second keeps the first one's job from when the wait began.
-    s.state.jobs = { base: { job_id: "new", phase: "downloading" }, korean: { job_id: "older", phase: "cancelled" } };
-    s.models()?.onStart("korean");
-    assert.deepEqual(s.waiting(), [{ id: "base", before: "old" }, { id: "korean", before: "older" }]);
+    s.state.jobs = { base: { job_id: "new", phase: "ready" }, korean: { job_id: "older", phase: "cancelled" } };
+    s.render();
+    // Starting the second keeps the first one's job.
+    await s.start("korean", accepted("korean", "newer", "11"));
+    assert.deepEqual(s.waiting(), [{ id: "base", job: "new", observed: "10" }, { id: "korean", job: "newer", observed: "11" }]);
     s.state.jobs = { base: { job_id: "new", phase: "ready" }, korean: { job_id: "newer", phase: "ready" } };
     s.render(); s.render();
     assert.deepEqual(s.events.filter(event => event[0] === "chat reading"), [["chat reading", true]]);
     assert.equal(s.waiting(), null);
 });
 
-test("closing waits on only while every missing model is on its way", async context => {
+test("closing waits on only while every missing model is on its way from the dialog", async context => {
     // A model not started: closing ends the wait, so a download started later elsewhere does not turn chat reading on.
     const left = await fixture(context);
     left.show();
-    left.models()?.onStart("base");
+    await left.start("base", accepted("base", "1"));
     left.state.jobs = { base: { job_id: "1", phase: "downloading" } };
     left.click("close");
     assert.equal(left.waiting(), null);
-    // Both on their way: the wait outlives the dialog, and chat reading turns on when they are here.
+    // #1820: a download of the missing model started elsewhere is not the dialog's, so it keeps no wait.
+    const elsewhere = await fixture(context);
+    elsewhere.show();
+    await elsewhere.start("base", accepted("base", "1"));
+    elsewhere.state.jobs = { base: { job_id: "1", phase: "downloading" }, korean: { job_id: "2", phase: "queued" } };
+    elsewhere.click("close");
+    assert.equal(elsewhere.waiting(), null);
+    // Both on their way from the dialog: the wait outlives it, and chat reading turns on when they are here.
     const both = await fixture(context);
     both.show();
-    both.models()?.onStart("base");
-    both.state.jobs = { base: { job_id: "1", phase: "downloading" }, korean: { job_id: "2", phase: "queued" } };
+    await both.start("base", accepted("base", "1"));
+    both.state.jobs = { base: { job_id: "1", phase: "ready" } };
+    both.render();
+    await both.start("korean", accepted("korean", "2", "11"));
+    both.state.jobs = { base: { job_id: "1", phase: "ready" }, korean: { job_id: "2", phase: "queued" } };
     both.click("close");
-    assert.deepEqual(both.waiting(), [{ id: "base", before: null }, { id: "korean", before: null }]);
+    assert.deepEqual(both.waiting(), [{ id: "base", job: "1", observed: "10" }, { id: "korean", job: "2", observed: "11" }]);
     assert.equal(both.render(), null);
     both.state.jobs = { base: { job_id: "1", phase: "ready" }, korean: { job_id: "2", phase: "ready" } };
     both.render();
@@ -268,9 +303,87 @@ for (const language of ["en", "ja"]) test(`${language}: the dialog says chat rea
 
 test("nothing missing, nothing to wait for; a model not missing is here whatever its job", async () => {
     const setup = await loadModule<OcrSetupModule>(new URL("../../../logics/ocr/useOcrSetup.ts", import.meta.url), hooks());
-    assert.equal(setup.ocrWaitFor([], null, {}), null);
-    assert.equal(setup.ocrWaitOutcome(null, {}, []), null);
-    const waiting = [{ id: "base", before: "old" }];
-    assert.equal(setup.ocrWaitOutcome(waiting, { base: { job_id: "old", phase: "failed" } }, []), "arrived", "on the PC already");
-    assert.equal(setup.ocrWaitOutcome(waiting, { base: { job_id: "old", phase: "ready" } }, ["base"]), null, "the job from before is not it");
+    assert.equal(setup.ocrWaitFor([], null, "base"), null);
+    assert.equal(setup.ocrWaitOutcome(null, { jobs: {} }, []), null);
+    assert.equal(setup.ocrWaitOnItsWay(null, { jobs: {} }, []), false);
+    const waiting = [{ id: "base", job: "new", observed: "10" }];
+    const state = (jobs: Record<string, { job_id: string; phase: string }>, observation_id = "12") => ({ observation_id, jobs });
+    assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "failed" } }), []), "arrived", "on the PC already");
+    assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "ready" } }, "9"), ["base"]), null, "the job from before is not it");
+    assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "new", phase: "ready" } }), ["base"]), "arrived", "its own job is ready");
+    // A later download or check of the model took the place of the dialog's: how that went is not known.
+    assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), "abandoned");
+    assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), false);
+    for (const phase of ["queued", "downloading", "verifying"])
+        assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "new", phase } }), ["base"]), true, phase);
+    assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "new", phase: "failed" } }), ["base"]), false);
+    // A model started again from the dialog waits anew; another model keeps its wait.
+    const both = [{ id: "base", job: "new", observed: "10" }, { id: "korean", job: "k", observed: "11" }];
+    assert.deepEqual(setup.ocrWaitFor(["base", "korean"], both, "base"), [{ id: "base", job: null }, both[1]]);
+    assert.equal(setup.ocrWaitFor(["base", "korean"], both, "korean")?.[0], both[0]);
+});
+
+// #1820: the wait follows the job the core accepted for each start the dialog made, as the recognition
+// fix's does (#517, PR #1806), and no other.
+test("a start the core did not take ends the wait, so the model's download from elsewhere turns nothing on", async context => {
+    const refused: IpcReply = { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } };
+    for (const answer of [refused, null, { ok: false, reason: "not_sent" } as const]) {
+        const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+        s.show();
+        // Another download of the model runs, started elsewhere, so the core refuses this one.
+        s.state.jobs = { base: { job_id: "elsewhere", phase: "downloading" } };
+        await s.start("base", Promise.resolve(answer));
+        assert.equal(s.waiting(), null, JSON.stringify(answer));
+        s.state.jobs = { base: { job_id: "elsewhere", phase: "ready" } };
+        s.render(); s.render();
+        assert.equal(s.events.some(event => event[0] === "chat reading" || event[0] === "success"), false, JSON.stringify(answer));
+    }
+});
+
+test("a start whose answer never came ends the wait and says how to go on; chat reading stays off", async context => {
+    const s = await fixture(context);
+    s.show();
+    await s.start("base", accepted("base", "1"));
+    s.state.jobs = { base: { job_id: "1", phase: "ready" } };
+    s.render();
+    s.events.length = 0;
+    // The second model's start: its answer never came, while the first one is here.
+    await s.start("korean", Promise.resolve({ ok: false, reason: "unconfirmed" }));
+    s.render();
+    assert.equal(s.waiting(), null);
+    assert.deepEqual(s.events, [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+    s.state.jobs = { base: { job_id: "1", phase: "ready" }, korean: { job_id: "2", phase: "ready" } };
+    s.render(); s.render();
+    assert.equal(s.events.some(event => event[0] === "chat reading"), false);
+});
+
+test("a download of the model started elsewhere neither ends the wait nor counts as the dialog's", async context => {
+    const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    s.show();
+    await s.start("base", accepted("base", "mine", "10"));
+    // A state older than the start's answer shows a job of the model from elsewhere.
+    for (const phase of ["failed", "ready"]) {
+        s.state.jobs = { base: { job_id: "elsewhere", phase } };
+        s.state.observation = "9";
+        s.render(); s.render();
+        assert.notEqual(s.waiting(), null, phase);
+        assert.equal(s.events.some(event => event[0] === "chat reading"), false, phase);
+    }
+    s.state.jobs = { base: { job_id: "mine", phase: "ready" } };
+    s.state.observation = "11";
+    s.render(); s.render();
+    assert.deepEqual(s.events.filter(event => event[0] === "chat reading"), [["chat reading", true]]);
+});
+
+test("an answer that comes after the wait ended leaves it as it is", async context => {
+    const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    s.show();
+    let answer!: (reply: IpcReply) => void;
+    s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    assert.deepEqual(s.waiting(), [{ id: "base", job: null }]);
+    s.click("close");
+    assert.equal(s.waiting(), null, "nothing on its way from the dialog yet");
+    answer({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "10", jobs: { base: { job_id: "1", phase: "queued" } } } });
+    await settled();
+    assert.equal(s.waiting(), null);
 });

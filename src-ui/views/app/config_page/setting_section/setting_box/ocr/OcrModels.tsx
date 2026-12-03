@@ -5,7 +5,7 @@ import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
-import type { ModelCatalogRow } from "../../../../../../logics/voice/useModelDownloads";
+import type { ModelCatalogRow, Sent } from "../../../../../../logics/voice/useModelDownloads";
 import { startRequest } from "../../../../../../logics/voice/modelRestrictions";
 import * as voiceStyles from "../advanced_settings/VoiceSettings.css.ts";
 import * as styles from "./Ocr.css.ts";
@@ -40,8 +40,9 @@ type OcrModelsProps = {
     // heading, without the part's fold or the layout buttons, as the speech recognition fix draws
     // its model (ModelDownloads' only).
     inFix?: boolean;
-    // A download was started from a card, after its review: the model's id.
-    onStart?: (id: string) => void;
+    // A download was started from a card, after its review: the model's id, and the answer of that
+    // start, which names the job the core accepted (#1820).
+    onStart?: (id: string, started: Promise<Sent>) => void;
 };
 
 // Chat reading downloads (PP-OCR for the current language, or the optional chatbox
@@ -128,8 +129,10 @@ export const OcrModels = ({ ids, missing, onChanged, title, desc, note, settingI
         {/* The review, as the model downloads' (catalogCard.tsx). */}
         {selected && modelReview({ t, dialog, onClose: close, selected, consent, setConsent, acknowledged, acknowledge, restrictionId,
             linkError, openLink, busy, onStart: () => {
-                send("/run/start_model_download", startRequest(selected, acknowledged)).catch(console.error);
-                onStart?.(selected.id);
+                // A start that failed to be sent at all made no job.
+                const started = send("/run/start_model_download", startRequest(selected, acknowledged))
+                    .catch((error: unknown) => { console.error(error); return null; });
+                onStart?.(selected.id, started);
                 close();
             } })}
         {error && <p role="alert">{failure(error)}</p>}

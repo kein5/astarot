@@ -3298,6 +3298,8 @@ ocr_setup:
     review: "Open the chat reading settings"
     # Said once every model started from the dialog is on the PC (#1241).
     models_ready: "The chat reading models are ready. Turning Chat reading (OCR) on."
+    # #1820 (as decision 1 of PR #1806): a download's start got no answer, so chat reading does not turn on by itself.
+    start_unanswered: "A download did not answer, so Chat reading (OCR) does not turn on by itself. Once the models are on your PC, turn Chat reading (OCR) on."
 network_privacy:
     http_warning: "This connection is not encrypted. Text, audio and API keys may be visible to others on the network."
     save_notice: "The URL is checked when you save. If you enter an API key, it is sent to this address for verification."
