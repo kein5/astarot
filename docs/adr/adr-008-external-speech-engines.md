@@ -19,7 +19,9 @@ Status: Accepted (2026-11-15). Implemented in 0.3.0 (#272, #313).
 Date: 2026-11-15
 Related: [ADR-007](adr-007-translated-speech-through-voice-conversion.md)
 
-The user wrote a design memo on 2026-11-15 and asked to "put this into v0.3.0 too". Sections 1 to 10 are that memo. Sections 11 and 12 are the result of checking the memo against the code on the same day, and a proposal for the open items in section 9.
+> **Term note** (2026-12-03): Three sentences said "the user" for the maintainer: who wrote the design memo (below), who decides the open items, and whose consent is needed before installing the engines on the test PC (both in section 12). They now say "the maintainer". The rest of the body was not changed.
+
+The maintainer wrote a design memo on 2026-11-15 and asked to "put this into v0.3.0 too". Sections 1 to 10 are that memo. Sections 11 and 12 are the result of checking the memo against the code on the same day, and a proposal for the open items in section 9.
 
 ## 1. Purpose
 
@@ -175,14 +177,14 @@ The implementation does the following.
 
 ## 12. Proposal for the open items
 
-Unless the user decides otherwise, the implementation follows this proposal.
+Unless the maintainer decides otherwise, the implementation follows this proposal.
 
 1. Order and the display of engines that are not connected: AI voice (speech.cpp, the default), VOICEVOX, COEIROINK, AivisSpeech, SHAREVOX, in that order. When the chosen engine cannot be reached, its field shows "Not connected" and tells the user to start the engine and then press "Check again". The app does not query the engine again and again on its own.
 2. Saving the speaker: save the speaker name and the style name together with the style id (for COEIROINK, speakerUuid and styleId). When reading, if the id is not found or the name has changed, search again by name. If it is still not found, fail with a safe code and tell the user to choose the speaker again.
 3. AivisSpeech: include it in 0.3.0. Use the VOICEVOX-compatible client and pass the AudioQuery as it is, without rewriting it (5.2).
 4. Splitting finer than sentences: first split at sentence ends (`。`, `！`, `？`, `!`, `?`, line breaks). If measurements on real hardware show it is too slow, add splitting at Japanese commas (`、`).
 
-Checking on real hardware requires installing the engines on this PC. That means downloading the engines and voice libraries, so get the user's consent before installing them.
+Checking on real hardware requires installing the engines on this PC. That means downloading the engines and voice libraries, so get the maintainer's consent before installing them.
 
 ## 13. Measured values and decisions made in the implementation (2026-11-15)
 
@@ -210,7 +212,9 @@ Status: 採用（2026-11-15）。0.3.0で実装済み（#272、#313）。
 Date: 2026-11-15
 Related: [ADR-007](adr-007-translated-speech-through-voice-conversion.md)
 
-利用者が2026-11-15に設計メモを書き、「これもv0.3.0に入れて」と依頼した。1章から10章はそのメモである。11章と12章は、同じ日にコードと照らし合わせた結果と、9章の未決事項への提案である。
+> **呼び名の注記**（2026-12-03）：3つの文が保守担当者を「利用者」と書いていた。設計メモを書いた人（下の文）、未決事項を決める人、試験用のPCにエンジンを入れる前に同意する人（後の2つは12章）である。この3つの主語を「保守担当者」に直した。ほかの本文は変えていない。
+
+保守担当者が2026-11-15に設計メモを書き、「これもv0.3.0に入れて」と依頼した。1章から10章はそのメモである。11章と12章は、同じ日にコードと照らし合わせた結果と、9章の未決事項への提案である。
 
 ## 1. 目的
 
@@ -406,14 +410,14 @@ COEIROINK v1 は VOICEVOX 互換だったが、現行の v2 は互換ではな�
 
 ## 12. 未決事項への提案
 
-利用者が別に決めない限り、次で実装する。
+保守担当者が別に決めない限り、次で実装する。
 
 1. 並び順と未接続の表示: AIボイス（speech.cpp、既定）、VOICEVOX、COEIROINK、AivisSpeech、SHAREVOXの順にする。選んだエンジンに接続できないときは、その欄に「未接続」と、エンジンを起動してから「再確認」を押す案内を出す。自動で何度も問い合わせることはしない。
 2. 話者の保存: style id（COEIROINKはspeakerUuidとstyleId）と一緒に、話者名とスタイル名も保存する。読み上げのときにidが見つからないか、名前が変わっていれば、名前で探し直す。それでも見つからなければ、安全なコードで失敗し、話者を選び直すよう案内する。
 3. AivisSpeech: 0.3.0に入れる。VOICEVOX互換のクライアントを使い、AudioQueryは書き換えずにそのまま渡す（5.2）。
 4. 文より細かい分割: まず文（`。`、`！`、`？`、`!`、`?`、改行）で分ける。実機で測って遅すぎれば、読点での分割を足す。
 
-実機での確認にはこのPCにエンジンを入れる必要がある。エンジンと音声ライブラリのダウンロードになるので、入れる前に利用者の同意を得る。
+実機での確認にはこのPCにエンジンを入れる必要がある。エンジンと音声ライブラリのダウンロードになるので、入れる前に保守担当者の同意を得る。
 
 ## 13. 実機で測った値と、実装で決めたこと（2026-11-15）
 

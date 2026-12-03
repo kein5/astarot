@@ -132,14 +132,14 @@ The PipeWire pipe holds up to 4096 bytes.
 
 ## VRChat desktop manual test
 
-Record on real hardware. The user selected the dedicated virtual microphone
+Record on real hardware. The maintainer selected the dedicated virtual microphone
 as VRChat's input and confirmed hearing the voice in the built-in record and playback test.
 The next request was cancelled after about 8 seconds, and the discarding of 2 waiting entries, the input meter stopping and no resumption were also confirmed.
 For the successful speech, the backend first write was 93.598 ms, and cancel to worker idle was 5.152 ms.
 This is neither a latency measurement inside VRChat nor a confirmation of sending to other users.
 
 The first, short sentence only made the meter react, and the second, long sentence failed with the 2-second timeout before the first PCM.
-After the wait limit for the response headers plus the first PCM was split out and set to 10 seconds, the same long sentence was spoken and the user confirmed it.
+After the wait limit for the response headers plus the first PCM was split out and set to 10 seconds, the same long sentence was spoken and the maintainer confirmed it.
 Allowing a long first wait does not mean waiting that long every time; PCM that arrives is output at once.
 The existing percentiles from 30 short sentences are kept as observations from before the fix and are not mixed with this single measurement.
 
@@ -294,14 +294,14 @@ PipeWire pipeは4096 bytesまで。
 
 ## VRChatデスクトップ手動試験
 
-実機記録。ユーザーが専用仮想マイクを
+実機記録。保守担当者が専用仮想マイクを
 VRChatの入力に選び、内蔵の録音・再生テストで声が聞こえたと確認した。
 次の要求を約8秒で取消し、待機2件破棄・入力メーター停止・再開なしも確認。
 成功した発声のbackend first writeは93.598ms、取消からworker idleまでは5.152ms。
 これはVRChat内の遅延計測でも、他ユーザーへの送信確認でもない。
 
 初回短文はメーター反応のみ、2回目の長文は初回PCM前の2秒timeoutで失敗した。
-応答ヘッダ＋初回PCMの待ち上限を10秒へ分離した後、同じ長文で発声・ユーザー確認が成功。
+応答ヘッダ＋初回PCMの待ち上限を10秒へ分離した後、同じ長文で発声・保守担当者の確認が成功。
 長い初回待ちを許しても毎回その秒数を待つわけではなく、届いたPCMはすぐに出力する。
 短文30回の既存percentileは修正前の観測として保持し、今回の単発測定とは混合しない。
 

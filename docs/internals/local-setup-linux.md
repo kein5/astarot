@@ -4,7 +4,7 @@
 
 This page gives the steps for development and CLI tests in a source checkout. For the released Linux app, see the [AppImage guide](appimage.md) and the [Linux build steps](linux-build-pipeline.md).
 
-The verification notes describe the state at the time of each piece of work from 2026-10-27 on. For the CLI → virtual microphone → VRChat desktop route below, the user confirmed the voice by playing back VRChat's built-in microphone test. The meter stopping after a stop partway through was also confirmed. Not verified: the whole sequence of the real VRCT app sending to VRChat's audio and OSC at the same time, reception by other users and an HMD. A single PoC with the already downloaded Irodori-TTS MF / speech.cpp 0.8.11 and [30 measurements](../records/benchmarks.md) on a dedicated PipeWire graph with 0.9.0 were confirmed. No new models were downloaded.
+The verification notes describe the state at the time of each piece of work from 2026-10-27 on. For the CLI → virtual microphone → VRChat desktop route below, the maintainer confirmed the voice by playing back VRChat's built-in microphone test. The meter stopping after a stop partway through was also confirmed. Not verified: the whole sequence of the real VRCT app sending to VRChat's audio and OSC at the same time, reception by other users and an HMD. A single PoC with the already downloaded Irodori-TTS MF / speech.cpp 0.8.11 and [30 measurements](../records/benchmarks.md) on a dedicated PipeWire graph with 0.9.0 were confirmed. No new models were downloaded.
 
 ## Native startup status
 
@@ -130,7 +130,7 @@ For automated tests only, use the core example that plays through a dedicated Pi
 
 ## speech.cpp to the virtual microphone
 
-Start with local models that the user has already prepared after checking their licenses (the paths below are examples).
+Start with local models that you have prepared after checking their licenses (the paths below are examples).
 Without a reference voice, use `none`. With one, register a voice.gguf whose speaker has given consent.
 
 Up to 0.5, the Python backend's CLI (`tools/voice_cli.py`) played speech into the virtual microphone. It was removed with the backend in 0.6.0 (#285).
@@ -217,7 +217,7 @@ so VRChat's input fallback in that case still needs a check on real hardware.
 [AppImageガイド](appimage.md)と[Linuxビルド手順](linux-build-pipeline.md)を参照。
 
 検証の記載は、2026-10-27以降の各作業時点のもの。以下のCLI→仮想マイク→VRChat desktopの経路は、
-ユーザーが内蔵マイクテストの再生で声を確認済み。途中停止後のメーター停止も確認。
+保守担当者が内蔵マイクテストの再生で声を確認済み。途中停止後のメーター停止も確認。
 実VRCTアプリからVRChatの音声・OSCへ同時配信する一連の動作、他ユーザーでの受信、HMDは未検証。
 取得済みIrodori-TTS MF / speech.cpp 0.8.11の単発PoCと、0.9.0の専用PipeWireグラフでの
 [30回測定](../records/benchmarks.md)は確認済み。新規モデル取得は行っていない。
@@ -348,7 +348,7 @@ VRChatのマイクを **VRCT Virtual Microphone** に指定する。
 
 ## speech.cpp→仮想マイク
 
-ユーザーが許諾確認して用意済みのローカルモデルで起動（以下はパス例）。
+許諾を確かめて用意したローカルモデルで起動する（以下はパス例）。
 参照音声を使わない場合は `none`。使う場合は本人同意済みのvoice.ggufを登録。
 
 0.5まではPythonのバックエンドのCLI（`tools/voice_cli.py`）で読み上げを仮想マイクへ流した。0.6.0でバックエンドと一緒に消した（#285）。
