@@ -132,6 +132,7 @@ impl Run {
     }
 
     fn logs(&self) -> Vec<(String, String)> {
+        self.ui.flush_log();
         let mut found = Vec::new();
         for entry in std::fs::read_dir(self.ui.dir.join("logs")).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -898,6 +899,7 @@ fn a_diarized_caption_tells_the_websocket_who_spoke_and_the_names_only_when_chos
     assert!(!text.contains("ミカ"), "a name was sent after the setting was turned off");
     ui.ok("/set/disable/transcription_receive", None);
 
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("ミカ"), "a name reached process.log");
     ui.stop();

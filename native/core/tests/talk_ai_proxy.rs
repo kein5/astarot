@@ -107,6 +107,7 @@ fn the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start() {
     assert_eq!(saved["TALK_AI_PROXY_NAMES"], json!(["みお", "Mio"]));
     assert_eq!(saved["TALK_AI_PROXY_NOTICE_ACK"], 1);
     // The names and the note never reach the log.
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("みお") && !log.contains("席を外して"), "the proxy's settings reached the log");
     ui.stop();
@@ -261,6 +262,7 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     assert_eq!(transcript()["entries"], json!([]));
 
     // Nothing that was heard or said reaches the log.
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("席を外して") && !log.contains("みお、いる"), "the conversation reached the log");
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));

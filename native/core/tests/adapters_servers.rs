@@ -152,6 +152,7 @@ fn a_new_token_closes_old_connections_reaches_both_servers_and_stays_out_of_the_
     assert_ne!(again, token.as_str(), "each new token is different");
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["WEBSOCKET_AUTH_TOKEN"], again);
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
     assert!(log.contains("WebSocket token replaced"), "the change is logged");
     assert!(!log.contains(&token) && !log.contains(again.as_str().unwrap()), "the token is not");

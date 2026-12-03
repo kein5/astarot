@@ -48,6 +48,7 @@ fn start_in(dir: &Path, services: Services) -> Ui {
 }
 
 fn process_log(ui: &Ui) -> String {
+    ui.flush_log();
     std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default()
 }
 

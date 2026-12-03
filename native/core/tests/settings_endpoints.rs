@@ -46,6 +46,7 @@ fn saved_keys_and_choices_are_answered_and_in_the_start_up_snapshot() {
     assert_eq!(snapshot["/get/data/openai_compatible_url"], "https://api.example.com/v1");
     assert_eq!(snapshot["/get/data/lmstudio_url"], "http://127.0.0.1:1234/v1");
     ui.ok("/run/shutdown", None);
+    ui.flush_log();
     let logs = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
     assert!(logs.contains("/get/data/deepl_auth_key"), "the answers are logged, masked");
     for key in ["deepl-key", "plamo-key", "gemini-key", "compatible-key", "gw-key", "dg-key"] {
@@ -957,6 +958,7 @@ fn speaker_names_are_checked_answered_kept_out_of_the_log_and_not_saved() {
     let answer = ui.request("/set/data/speaker_names", Some(json!({ "namespace": "0a1b2c", "names": { "a": "x" } })));
     assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(400), "speaker_names_invalid"));
     ui.ok("/run/shutdown", None);
+    ui.flush_log();
     let logs = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
     assert!(logs.contains("/set/data/speaker_names"));
     assert!(!logs.contains("ミカ"), "a name reached the log");
@@ -1010,6 +1012,7 @@ fn saved_phrases_change_the_slots_named_are_checked_saved_and_kept_out_of_the_lo
     let saved = ui.saved();
     assert_eq!(saved["SAVED_PHRASES"]["saved_phrase_3"], json!({ "text": "マイクないです、文字で話します" }));
     assert_eq!(saved["HOTKEYS"]["saved_phrase_3"], json!(["Ctrl", "Alt", "3"]));
+    ui.flush_log();
     let logs = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
     assert!(logs.contains("/set/data/saved_phrases"));
     for text in ["こんにちは", "マイクないです"] {

@@ -612,6 +612,7 @@ fn a_diarized_caption_names_its_speakers_and_the_large_log_draws_their_names() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(fake.calls_on(large, "raw").len(), drawn);
 
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("ミカ") && !log.contains("別の人"), "a name reached process.log");
     ui.stop();

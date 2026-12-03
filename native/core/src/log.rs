@@ -11,15 +11,31 @@
 //! - URLs lose their user info and their query values.
 //! - A file over 10 MB is emptied and written again from the start.
 //!
+//! The files are written by a thread of the log's own (#1797). A writer makes its line, with the
+//! time it was handed over, and puts it in a queue; it never waits for the file, so a write that
+//! stalls holds up no one but that thread. Up to [`QUEUE_LIMIT`] of lines wait in the queue; a
+//! line that comes while more wait is dropped, and the file gets one line that says how many
+//! were. The end of a run waits up to [`FLUSH_LIMIT`] for the queue to be written
+//! ([`Log::flush`]), before anyone hears that the run ended.
+//!
 //! [`src-python/utils.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py
 
 use serde_json::{Map, Value};
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions, create_dir_all};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 const LIMIT: u64 = 10 * 1024 * 1024;
+
+/// How many bytes of lines may wait for the writer thread. Far more than a run writes in the
+/// seconds a disk may stall, and little memory beside the models.
+pub const QUEUE_LIMIT: usize = 4 * 1024 * 1024;
+
+/// How long the end of a run waits for the writer thread to write the lines it was handed.
+pub const FLUSH_LIMIT: Duration = Duration::from_secs(2);
 
 /// Python's markers, `client_id` for the Client ID that goes with Papago's secret (core only),
 /// `user_model`: the names and file paths of the models a user registers (#403),
@@ -344,7 +360,8 @@ struct LogFile {
 }
 
 impl LogFile {
-    fn write(&mut self, level: &str, name: &str, line: &str) {
+    /// Writes one line, which holds its time, name and level already.
+    fn write(&mut self, line: &str) {
         if self.file.is_none() {
             if let Some(parent) = self.path.parent() {
                 let _ = create_dir_all(parent);
@@ -358,8 +375,142 @@ impl LogFile {
             // Emptied in place rather than rotated: a numbered backup used to wake the dev file watcher.
             let _ = file.set_len(0);
         }
-        let _ = writeln!(file, "{} - {name} - {level} - {line}", timestamp());
+        let _ = file.write_all(format!("{line}\n").as_bytes());
     }
+}
+
+/// Which of the two files a line goes to; the index of its file.
+#[derive(Clone, Copy)]
+enum Which {
+    Process = 0,
+    Error = 1,
+}
+
+impl Which {
+    fn name(self) -> &'static str {
+        match self {
+            Which::Process => "process",
+            Which::Error => "error",
+        }
+    }
+}
+
+struct Line {
+    to: Which,
+    text: String,
+}
+
+/// The lines waiting for the writer thread.
+struct Queue {
+    lines: VecDeque<Line>,
+    /// The bytes of `lines`.
+    bytes: usize,
+    /// No line is taken while `bytes` is this or more.
+    limit: usize,
+    /// The lines dropped since the writer last took the queue, by file.
+    dropped: [u64; 2],
+    /// The lines taken since the log was made, and how many of them have been written.
+    accepted: u64,
+    written: u64,
+    /// The log was dropped: the writer writes what is left and ends.
+    closed: bool,
+}
+
+impl Queue {
+    fn pending(&self) -> bool {
+        !self.lines.is_empty() || self.dropped != [0, 0]
+    }
+}
+
+/// What the log and its writer thread share.
+struct Shared {
+    queue: Mutex<Queue>,
+    /// The writer hears that lines came or that the log was dropped.
+    arrived: Condvar,
+    /// [`Log::flush`] hears that lines were written.
+    wrote: Condvar,
+    /// The two files, held by whoever writes them: the writer thread, or the writer's own thread
+    /// when the writer thread could not start. The lines are taken from the queue under this lock,
+    /// so they reach the files in the order they came.
+    files: Mutex<[LogFile; 2]>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    fn new(directory: &Path) -> Self {
+        Self {
+            queue: Mutex::new(Queue {
+                lines: VecDeque::new(),
+                bytes: 0,
+                limit: QUEUE_LIMIT,
+                dropped: [0, 0],
+                accepted: 0,
+                written: 0,
+                closed: false,
+            }),
+            arrived: Condvar::new(),
+            wrote: Condvar::new(),
+            files: Mutex::new([
+                LogFile { path: directory.join("process.log"), file: None },
+                LogFile { path: directory.join("error.log"), file: None },
+            ]),
+        }
+    }
+
+    /// The writer thread: writes what comes until the log is dropped and the queue is empty.
+    fn run(&self) {
+        loop {
+            {
+                let queue = lock(&self.queue);
+                let queue = self.arrived.wait_while(queue, |queue| !queue.pending() && !queue.closed).unwrap_or_else(PoisonError::into_inner);
+                if !queue.pending() {
+                    return;
+                }
+            }
+            self.write_waiting();
+        }
+    }
+
+    /// Writes every line in the queue, then one line for each file that lost lines meanwhile:
+    /// they were dropped after every line taken, as the queue was full.
+    fn write_waiting(&self) {
+        let mut files = lock(&self.files);
+        let (lines, dropped) = {
+            let mut queue = lock(&self.queue);
+            queue.bytes = 0;
+            (std::mem::take(&mut queue.lines), std::mem::take(&mut queue.dropped))
+        };
+        let count = lines.len() as u64;
+        for line in lines {
+            files[line.to as usize].write(&line.text);
+        }
+        for to in [Which::Process, Which::Error] {
+            let lost = dropped[to as usize];
+            if lost > 0 {
+                let what = if lost == 1 { "1 line was".to_string() } else { format!("{lost} lines were") };
+                let note = format!("{} - {} - WARNING - {what} dropped: the log could not keep up", timestamp(), to.name());
+                files[to as usize].write(&note);
+            }
+        }
+        lock(&self.queue).written += count;
+        self.wrote.notify_all();
+    }
+
+    fn flush(&self, limit: Duration) -> bool {
+        let queue = lock(&self.queue);
+        let target = queue.accepted;
+        let (queue, _) = self.wrote.wait_timeout_while(queue, limit, |queue| queue.written < target).unwrap_or_else(PoisonError::into_inner);
+        queue.written >= target
+    }
+}
+
+/// Both files held, as a write that stalls holds them: lines wait in the queue until this is
+/// dropped ([`Log::hold_files`]).
+pub struct HeldFiles<'a> {
+    _files: MutexGuard<'a, [LogFile; 2]>,
 }
 
 fn timestamp() -> String {
@@ -384,8 +535,10 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 /// The two log files of one backend run.
 pub struct Log {
-    process: Mutex<LogFile>,
-    error: Mutex<LogFile>,
+    /// `None` when the log writes nowhere.
+    shared: Option<Arc<Shared>>,
+    /// The writer thread runs. When it could not start, each writer writes the queue itself.
+    threaded: bool,
     /// The home folder's forms, written `~` ([`redact_home`]).
     homes: Vec<String>,
 }
@@ -393,30 +546,29 @@ pub struct Log {
 impl Log {
     /// Logs in `directory` (`<settings folder>/logs`). `process.log` starts empty, as `removeLog` did.
     pub fn new(directory: &Path) -> Self {
-        let log = Self::continuing(directory);
+        let _ = create_dir_all(directory);
         let _ = File::create(directory.join("process.log"));
-        log
+        Self::writing(directory, true)
     }
 
     /// Logs in `directory` after what an earlier run of this process wrote there: a run started
     /// again after a failed one keeps the failed run's record (the 10 MB rule still applies).
     pub fn continuing(directory: &Path) -> Self {
-        let process = directory.join("process.log");
         let _ = create_dir_all(directory);
-        Self {
-            process: Mutex::new(LogFile { path: process, file: None }),
-            error: Mutex::new(LogFile { path: directory.join("error.log"), file: None }),
-            homes: home_prefixes(),
-        }
+        Self::writing(directory, true)
+    }
+
+    /// Logs in `directory`, through the writer thread when `thread` and it starts.
+    fn writing(directory: &Path, thread: bool) -> Self {
+        let shared = Arc::new(Shared::new(directory));
+        let writer = Arc::clone(&shared);
+        let threaded = thread && std::thread::Builder::new().name("core_log_writer".into()).spawn(move || writer.run()).is_ok();
+        Self { shared: Some(shared), threaded, homes: home_prefixes() }
     }
 
     /// A log that writes nowhere.
     pub fn disabled() -> Self {
-        Self {
-            process: Mutex::new(LogFile { path: PathBuf::new(), file: None }),
-            error: Mutex::new(LogFile { path: PathBuf::new(), file: None }),
-            homes: Vec::new(),
-        }
+        Self { shared: None, threaded: false, homes: Vec::new() }
     }
 
     /// Writes `home` as `~` instead of the user's home folder (tests).
@@ -425,13 +577,52 @@ impl Log {
         self
     }
 
-    fn enabled(file: &LogFile) -> bool {
-        !file.path.as_os_str().is_empty()
+    /// Holds both files until the guard is dropped, as a write that stalls would: lines wait in
+    /// the queue meanwhile (tests). `None` for a log that writes nowhere.
+    pub fn hold_files(&self) -> Option<HeldFiles<'_>> {
+        self.shared.as_ref().map(|shared| HeldFiles { _files: lock(&shared.files) })
+    }
+
+    /// Waits up to `limit` until every line handed to the log before this call has been written;
+    /// false when the limit passed first. A line the file refused counts as written.
+    pub fn flush(&self, limit: Duration) -> bool {
+        self.shared.as_ref().is_none_or(|shared| shared.flush(limit))
+    }
+
+    fn enabled(&self) -> bool {
+        self.shared.is_some()
+    }
+
+    /// Hands a line to the writer thread with the time now. It is dropped when the queue is full.
+    fn hand_over(&self, to: Which, level: &str, text: &str) {
+        let Some(shared) = &self.shared else {
+            return;
+        };
+        {
+            let mut queue = lock(&shared.queue);
+            if queue.bytes >= queue.limit {
+                queue.dropped[to as usize] += 1;
+                return;
+            }
+            // The time under the queue's lock, so the times in a file go in the order of its lines.
+            let line = format!("{} - {} - {level} - {text}", timestamp(), to.name());
+            queue.bytes += line.len();
+            queue.accepted += 1;
+            queue.lines.push_back(Line { to, text: line });
+        }
+        if self.threaded {
+            shared.arrived.notify_one();
+        } else {
+            shared.write_waiting();
+        }
     }
 
     /// `printLog(label, data)`: a step, or a request as it arrived. Secret-looking keys inside
     /// a request are masked as in an answer (the realtime settings' `vocabulary`, #446).
     pub fn step(&self, label: &str, data: Option<&Value>) {
+        if !self.enabled() {
+            return;
+        }
         let data = data.cloned().unwrap_or(Value::Null);
         let mut logged = if is_sensitive_endpoint(label) { mask_value(&data) } else { mask_sensitive(&data) };
         if CONVERSATION_ENDPOINTS.contains(&label) {
@@ -441,16 +632,13 @@ impl Log {
         record.insert("status".into(), 348.into());
         record.insert("log".into(), Value::String(redact_home_in(&redact_urls_in(label), &self.homes)));
         record.insert("data".into(), redact_home(&redact_urls(&logged), &self.homes));
-        let mut file = self.process.lock().unwrap();
-        if Self::enabled(&file) {
-            file.write("INFO", "process", &Value::Object(record).to_string());
-        }
+        self.hand_over(Which::Process, "INFO", &Value::Object(record).to_string());
     }
 
     /// `printResponse`: an answer or a notification, with the same masking.
     pub fn response(&self, status: u16, endpoint: Option<&str>, result: &Value) {
         let name = endpoint.unwrap_or("");
-        if UNLOGGED_ENDPOINTS.contains(&name) || is_quiet_poll(name, status) {
+        if !self.enabled() || UNLOGGED_ENDPOINTS.contains(&name) || is_quiet_poll(name, status) {
             return;
         }
         let mut logged = if is_sensitive_endpoint(name) { mask_value(result) } else { mask_sensitive(result) };
@@ -461,17 +649,13 @@ impl Log {
         record.insert("status".into(), status.into());
         record.insert("endpoint".into(), endpoint.map_or(Value::Null, |e| Value::String(e.into())));
         record.insert("result".into(), redact_home(&redact_urls(&logged), &self.homes));
-        let mut file = self.process.lock().unwrap();
-        if Self::enabled(&file) {
-            file.write("INFO", "process", &Value::Object(record).to_string());
-        }
+        self.hand_over(Which::Process, "INFO", &Value::Object(record).to_string());
     }
 
     /// A failure: a fixed description, never the text or the value that caused it.
     pub fn error(&self, what: &str) {
-        let mut file = self.error.lock().unwrap();
-        if Self::enabled(&file) {
-            file.write("ERROR", "error", &redact_home_in(&redact_urls_in(what), &self.homes));
+        if self.enabled() {
+            self.hand_over(Which::Error, "ERROR", &redact_home_in(&redact_urls_in(what), &self.homes));
         }
     }
 
@@ -482,10 +666,25 @@ impl Log {
     }
 }
 
+impl Drop for Log {
+    /// The writer thread writes what is left and ends. Nothing waits for it here: the end of a
+    /// run has waited already ([`Log::flush`]), and a disk that stalls must not hold up whoever
+    /// drops the last handle.
+    fn drop(&mut self) {
+        if let Some(shared) = &self.shared {
+            lock(&shared.queue).closed = true;
+            shared.arrived.notify_all();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::mpsc;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
 
     #[test]
     fn the_home_folder_is_written_as_a_tilde_in_paths_only() {
@@ -536,6 +735,7 @@ mod tests {
         let cause = DiagnosticCause::new("/home/taro/models", "said: hello").with(Detail::OsError(13));
         log.diagnostic(UiErrorCode::TranslationModelLoadFailed, &cause);
         log.diagnostic(UiErrorCode::SpeechServerExited, &DiagnosticCause::new("speech_server.launch", "exited").with(Detail::ExitStatus(1)));
+        assert!(log.flush(TIMEOUT));
         let text = std::fs::read_to_string(dir.join("error.log")).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(text.contains("TRANSLATION_MODEL_LOAD_FAILED: unnamed: unnamed (os error 13)"), "{text}");
@@ -552,6 +752,7 @@ mod tests {
         log.response(200, Some("/get/data/model_download_catalog"), &json!({ "translation_models_folder": "/home/taro/.local/share/vrct-vox/translation-models" }));
         log.response(200, Some("/run/config_file_unreadable"), &json!({ "backup": "/home/taro/.config/vrct-vox/config.json.unreadable" }));
         log.error("could not open /home/taro/cert.pem");
+        assert!(log.flush(TIMEOUT));
         let process = std::fs::read_to_string(dir.join("process.log")).unwrap();
         let errors = std::fs::read_to_string(dir.join("error.log")).unwrap();
         assert!(!process.contains("taro") && !errors.contains("taro"), "{process}\n{errors}");
@@ -567,10 +768,120 @@ mod tests {
         let settings = json!({ "model": "haas-ja", "vocabulary": { "builtin": true, "terms": ["猫丸=ねこまる"] } });
         log.step("/set/data/realtime_asr_settings", Some(&settings));
         log.response(200, Some("/run/initialization_complete"), &json!({ "realtime_asr_settings": settings }));
+        assert!(log.flush(TIMEOUT));
         let process = std::fs::read_to_string(dir.join("process.log")).unwrap();
         assert!(!process.contains("猫丸"), "{process}");
         assert_eq!(process.matches("***MASKED***").count(), 2, "{process}");
         assert!(process.contains("haas-ja"), "the rest of the settings is still logged");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn read(dir: &Path, name: &str) -> String {
+        std::fs::read_to_string(dir.join(name)).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_write_that_stalls_holds_up_no_writer() {
+        // #1797: a writer hands its line over and goes on; only the log's own thread waits for
+        // the files.
+        let dir = tempfile::tempdir().unwrap();
+        let log = Arc::new(Log::new(dir.path()));
+        let held = log.hold_files().expect("the log writes files");
+        let (done, finished) = mpsc::channel();
+        let writer = Arc::clone(&log);
+        std::thread::spawn(move || {
+            writer.error("The first failure");
+            writer.step("A step", None);
+            writer.error("The second failure");
+            let _ = done.send(());
+        });
+        finished.recv_timeout(TIMEOUT).expect("the writers went on while the files were held");
+        assert!(!log.flush(Duration::from_millis(50)), "nothing is written while the files are held");
+        drop(held);
+        assert!(log.flush(TIMEOUT));
+        let errors = read(dir.path(), "error.log");
+        let (first, second) = (errors.find("The first failure"), errors.find("The second failure"));
+        assert!(first.is_some() && first < second, "{errors}");
+        assert!(errors.contains(" - error - ERROR - The first failure"), "{errors}");
+        let process = read(dir.path(), "process.log");
+        assert!(process.contains(" - process - INFO - {") && process.contains("A step"), "{process}");
+    }
+
+    #[test]
+    fn a_full_queue_drops_new_lines_and_the_file_says_how_many() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        // The first line fills the queue.
+        lock(&log.shared.as_ref().unwrap().queue).limit = 1;
+        let held = log.hold_files().unwrap();
+        for n in 1..=4 {
+            log.error(&format!("Failure {n}"));
+        }
+        log.step("A step", None);
+        drop(held);
+        assert!(log.flush(TIMEOUT));
+        log.error("A failure once the queue had room");
+        assert!(log.flush(TIMEOUT));
+        let errors = read(dir.path(), "error.log");
+        assert!(errors.contains("Failure 1") && !errors.contains("Failure 2") && !errors.contains("Failure 4"), "{errors}");
+        let note = errors.find(" - error - WARNING - 3 lines were dropped: the log could not keep up").expect("the note");
+        assert!(errors.find("Failure 1") < Some(note) && Some(note) < errors.find("A failure once the queue had room"), "{errors}");
+        let process = read(dir.path(), "process.log");
+        assert!(!process.contains("A step") && process.contains(" - process - WARNING - 1 line was dropped: the log could not keep up"), "{process}");
+    }
+
+    #[test]
+    fn a_flush_waits_for_the_lines_left_in_the_queue() {
+        // The end of a run: the cause written last is in the file once the flush returns.
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let held = log.hold_files().unwrap();
+        log.error("The cause of the last failure");
+        std::thread::scope(|scope| {
+            let flushed = scope.spawn(|| log.flush(TIMEOUT));
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(read(dir.path(), "error.log").is_empty(), "the files are held");
+            drop(held);
+            assert!(flushed.join().unwrap(), "the flush ended once the line was written");
+        });
+        assert!(read(dir.path(), "error.log").contains("The cause of the last failure"));
+    }
+
+    #[test]
+    fn a_dropped_log_still_writes_what_it_was_handed_and_its_thread_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let shared = Arc::clone(log.shared.as_ref().unwrap());
+        let held = lock(&shared.files);
+        log.error("Handed over before the log was dropped");
+        drop(log);
+        drop(held);
+        assert!(shared.flush(TIMEOUT));
+        assert!(read(dir.path(), "error.log").contains("Handed over before the log was dropped"));
+        // The writer thread held the only other handle.
+        let deadline = std::time::Instant::now() + TIMEOUT;
+        while Arc::strong_count(&shared) > 1 {
+            assert!(std::time::Instant::now() < deadline, "the writer thread did not end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn without_its_thread_the_log_writes_in_place() {
+        // The writer thread could not start: each writer writes the queue itself, as before #1797.
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::writing(dir.path(), false);
+        log.error("Written before the call returns");
+        assert!(read(dir.path(), "error.log").contains("Written before the call returns"));
+        assert!(log.flush(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_log_that_writes_nowhere_has_nothing_to_hold_or_wait_for() {
+        let log = Log::disabled();
+        log.error("Nowhere");
+        log.step("Nowhere", None);
+        assert!(log.hold_files().is_none());
+        assert!(log.flush(Duration::ZERO));
     }
 }

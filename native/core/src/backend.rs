@@ -278,10 +278,10 @@ impl Backend {
         self.finish(-1, true);
     }
 
-    /// [`Backend::kill`], then waits up to `limit` until the core has stopped what it ran and
-    /// saved the settings. A new run on the same settings folder starts only after that, so it
-    /// finds the ports free and its settings are not overwritten by the old run's last save.
-    /// False when the stop took longer.
+    /// [`Backend::kill`], then waits up to `limit` until the core has stopped what it ran, saved
+    /// the settings and written its log. A new run on the same settings folder starts only after
+    /// that, so it finds the ports free, its settings are not overwritten by the old run's last
+    /// save, and the old run's lines come before its own. False when the stop took longer.
     pub fn kill_and_wait(&self, limit: Duration) -> bool {
         self.kill();
         let core = Arc::clone(&self.inner.core);
@@ -289,6 +289,8 @@ impl Backend {
         // A second shutdown returns once the first one, already running, has finished.
         let spawned = std::thread::Builder::new().name("backend_stop_wait".into()).spawn(move || {
             core.shutdown();
+            // The old run's last lines go before the new run's in a log it continues (#1797).
+            core.log().flush(crate::log::FLUSH_LIMIT);
             let _ = done.send(());
         });
         spawned.is_ok() && stopped.recv_timeout(limit).is_ok()
@@ -339,6 +341,10 @@ impl Backend {
         if closed.is_err() {
             self.inner.core.log().error("The run could not be closed cleanly");
         }
+        // The log writes on a thread of its own (#1797): what it was handed reaches the files before
+        // anyone hears the end, as the process may exit then. A disk that stalls holds the end up
+        // for the limit at most.
+        self.inner.core.log().flush(crate::log::FLUSH_LIMIT);
         // Before the end: a window that hears the end knows the core is no longer ready.
         self.inner.feed.set_ready(false);
         (self.inner.sink.exit)(code);
