@@ -4,8 +4,8 @@
 //! `report_error_code` telemetry. Here the host application supplies a [`Reporter`];
 //! the crate only ever passes it fixed messages and error codes, never device
 //! payloads, text or audio. Why a failure happened goes through the process-wide sink of
-//! `astarot-error-codes` instead ([`astarot_error_codes::report_cause`], #1796), as it does from
-//! every crate below the core.
+//! `astarot-error-codes` ([`astarot_error_codes::report_cause`], #1796), as it does from every
+//! crate below the core, unless the host's reporter sends it elsewhere ([`Reporter::diagnostic`]).
 
 use crate::error::Error;
 use astarot_error_codes::DiagnosticCause;
@@ -25,6 +25,12 @@ pub trait Reporter: Send + Sync {
     /// A user-visible feature failed (`report_failure`): feature and code only.
     fn report_failure(&self, feature: &str, code: &str) {
         let _ = (feature, code);
+    }
+    /// A failure shown by `code`, and why it happened (#1350): fixed names and numbers only. It
+    /// goes through the process-wide sink of `astarot-error-codes` (#1796) unless the host's
+    /// reporter sends it elsewhere.
+    fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
+        astarot_error_codes::report_cause(code, cause);
     }
 }
 

@@ -110,9 +110,16 @@ impl astarot_error_codes::CauseSink for Lines {
 #[test]
 fn a_failure_shown_as_another_code_tells_the_process_wide_sink_why() {
     // The only test of this binary that uses the process-wide sink (#1796).
+    use astarot_audio_routing::report::{Reporter, StderrReporter};
     let lines = std::sync::Arc::new(Lines::default());
     astarot_error_codes::set_cause_sink(lines.clone());
-    let error = Error::caused(Code::WasapiUnavailable, DiagnosticCause::new("audio_routing.wasapi", "com_call_failed").with(Detail::OsError(5)));
+    let cause = DiagnosticCause::new("audio_routing.wasapi", "com_call_failed").with(Detail::OsError(5));
+    let error = Error::caused(Code::WasapiUnavailable, cause);
     astarot_audio_routing::report::shown_as("voice_conversion.output", "vc_worker_failed", &error);
-    assert_eq!(*lines.0.lock().unwrap(), ["vc_worker_failed: voice_conversion.output: wasapi_unavailable (os error 5)"]);
+    // A reporter that does not send causes elsewhere writes them through the same sink.
+    StderrReporter.diagnostic("wasapi_unavailable", &cause);
+    assert_eq!(*lines.0.lock().unwrap(), [
+        "vc_worker_failed: voice_conversion.output: wasapi_unavailable (os error 5)",
+        "wasapi_unavailable: audio_routing.wasapi: com_call_failed (os error 5)",
+    ]);
 }
