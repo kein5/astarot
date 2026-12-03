@@ -85,8 +85,12 @@ export const startAvatar = (host: AvatarHost): AvatarRun => {
                 console.warn("The avatar could not read its cues", error);
                 return;
             }
-            // Cues were dropped: only the last one still says what the avatar shows.
-            const cues = snapshot.reset ? snapshot.cues.slice(-1) : snapshot.cues;
+            // Cues were dropped: only the last one still says what the avatar shows. If an answer
+            // stopped among the cues kept, that stop is heard first, so the stopped answer's audio
+            // does not go on moving the mouth; while the answer goes on, its audio is kept.
+            const last = snapshot.cues.at(-1);
+            const stop = snapshot.reset ? snapshot.cues.slice(0, -1).findLast(value => { const cue = readCue(value); return cue !== null && cue.state !== "speaking"; }) : undefined;
+            const cues = snapshot.reset ? [...(stop !== undefined ? [stop] : []), ...(last !== undefined ? [last] : [])] : snapshot.cues;
             for (const value of cues) {
                 const cue = readCue(value);
                 if (cue) motion.hear(cue, host.now());

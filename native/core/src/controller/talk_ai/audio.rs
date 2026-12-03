@@ -237,6 +237,9 @@ pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
     } else {
         audio.interrupt();
         talk.interrupt();
+        // The user stopped the answer: the avatar listens again, whether or not audio played.
+        state.cues.hear(super::avatar_cues::Happening::Quiet);
+        state.cues.hear(super::avatar_cues::Happening::AnswerDone);
     }
     ok(true)
 }

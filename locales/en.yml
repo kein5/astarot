@@ -209,6 +209,7 @@ common_error:
         caption_overlay_unsupported: "Desktop captions cannot be shown on this desktop."
         avatar_overlay_open_failed: "The AI's avatar window could not be opened. Turn the AI's avatar off and on again under Talk AI in Settings."
         avatar_overlay_update_failed: "The AI's avatar could not be updated. Its face may stop until the next update works."
+        avatar_overlay_close_failed: "The AI's avatar window could not be closed. Restart ASTAROT to remove it."
         avatar_overlay_no_monitor: "No monitor was found to show the AI's avatar on. Check that a display is connected."
         avatar_overlay_unsupported: "The AI's avatar cannot be shown on this desktop."
         vr_panel_open_failed: "The VR panel window could not be opened. Turn the VR panel off and on again in Settings."

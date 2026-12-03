@@ -129,8 +129,8 @@ export class AvatarMotion {
             if (this.cue.state === "speaking") this.spokeUntil = now;
             this.stateSince = now;
         }
-        // An answer that stopped stops moving the mouth, also where its audio was still to play.
-        if (cue.state !== "speaking") this.frames = this.frames.filter(frame => frame.at <= now);
+        // An answer that stopped stops moving the mouth at once, the frame playing now too.
+        if (cue.state !== "speaking") this.frames = [];
         if (cue.tone) {
             const end = this.frames.reduce((latest, frame) => Math.max(latest, frame.at + frame.ms), now);
             let at = Math.max(now, end);

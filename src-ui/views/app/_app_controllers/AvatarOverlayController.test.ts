@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule } from "../../../logics/test/hookHarness.ts";
 import { flush } from "../../../logics/test/bridgeHarness.ts";
@@ -22,13 +22,13 @@ interface State {
     count: number;
 }
 
-async function setup(context: TestContext, { supported = true, fail = (_command: string): unknown => null } = {}) {
+async function setup(context: TestContext, { supported = true, fail = (_command: string, _args?: Record<string, unknown>): unknown => null } = {}) {
     const runtime = hooks(), calls: [string, Record<string, unknown> | undefined][] = [], notices: [string, unknown][] = [];
     const state: State = { ready: true, enabled: true, model: "C:\\Avatars\\Mio.vrm", corner: "bottom_right", size: 40,
         phase: "idle", mode: "direct", cue: IDLE_CUE, count: 0 };
     const invoke = async (command: string, args?: Record<string, unknown>) => {
         calls.push([command, args]);
-        const failure = fail(command);
+        const failure = fail(command, args);
         if (failure) throw failure;
         return command === "caption_overlay_supported" ? supported : undefined;
     };
@@ -118,4 +118,22 @@ test("a desktop that cannot keep a window above a game asks for no window", asyn
     await s.render();
     assert.deepEqual(s.of("avatar_overlay_set"), []);
     assert.equal(s.listeners.has("avatar-overlay-problem"), false);
+});
+
+test("a close that fails is asked again a few times, then the user is told once", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const s = await setup(context, { fail: (command, args) => command === "avatar_overlay_set" && args?.open === false ? "gone wrong" : null });
+    s.state.phase = "ready";
+    await s.render();
+    s.state.phase = "idle";
+    await s.render();
+    for (let i = 0; i < 5; i++) {
+        vi.advanceTimersByTime(1000);
+        await s.render();
+    }
+    const closes = s.of("avatar_overlay_set").filter(args => args?.open === false).length;
+    // The first render's close, the close after the conversation, and three retries.
+    assert.equal(closes, 5);
+    assert.deepEqual(s.notices, [["common_error.window.avatar_overlay_close_failed", { category_id: "avatar_overlay_close_failed" }]]);
 });

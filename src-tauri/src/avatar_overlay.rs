@@ -135,6 +135,12 @@ impl Inner {
         }
     }
 
+    /// The window closed: its cues go, so a window opened for the next conversation does not show
+    /// the last one's. The numbers go on, so a page that read some is reset.
+    fn forget_cues(&mut self) {
+        self.cues.clear();
+    }
+
     fn set_model(&mut self, model: &str) -> bool {
         if self.model == model {
             return false;
@@ -193,6 +199,7 @@ pub async fn avatar_overlay_set(
     let _guard = LOCK.lock().await;
     let existing = app.get_webview_window(LABEL);
     if !open {
+        state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.forget_cues();
         if let Some(overlay) = existing {
             overlay.destroy().map_err(|error| error.to_string())?;
         }
@@ -304,7 +311,14 @@ fn read_model(path: &str) -> Result<Vec<u8>, String> {
     if metadata.len() > MAX_MODEL_BYTES {
         return Err("avatar_overlay_model_too_large".into());
     }
-    let bytes = std::fs::read(path).map_err(|_| "avatar_overlay_model_unreadable")?;
+    // Read no more than the limit, also when the file grew after its size was looked at.
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_MODEL_BYTES + 1), &mut bytes))
+        .map_err(|_| "avatar_overlay_model_unreadable")?;
+    if bytes.len() as u64 > MAX_MODEL_BYTES {
+        return Err("avatar_overlay_model_too_large".into());
+    }
     if !is_glb(&bytes) {
         return Err("avatar_overlay_model_invalid".into());
     }
@@ -389,6 +403,12 @@ mod tests {
         }
         let read = inner.since(2);
         assert_eq!((read.reset, read.cues.len(), read.last_cue), (true, MAX_CUES, 2 + MAX_CUES as u64 + 5));
+        // A closed window's cues are forgotten; the numbers go on, and a page that read some is reset.
+        inner.forget_cues();
+        let read = inner.since(4);
+        assert!(read.cues.is_empty() && read.reset);
+        inner.push(cue("idle"));
+        assert_eq!(inner.since(0).cues, vec![cue("idle")]);
         // A page that read numbers from before (the app started again) is reset too.
         let fresh = Inner::default();
         assert!(fresh.since(9).reset);

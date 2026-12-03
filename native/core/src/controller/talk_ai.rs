@@ -305,6 +305,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                 Update::Event(Event::AnswerStarted) => Some(avatar_cues::Happening::Answering),
                 Update::Event(Event::Transcript { text, .. }) => Some(avatar_cues::Happening::Transcript(text.clone())),
                 Update::Event(Event::StopPlayback) => Some(avatar_cues::Happening::Quiet),
+                Update::Event(Event::AnswerDone { .. }) => Some(avatar_cues::Happening::AnswerDone),
                 Update::Closed(_) => Some(avatar_cues::Happening::Closed),
                 _ => None,
             };

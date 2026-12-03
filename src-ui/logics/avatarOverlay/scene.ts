@@ -25,21 +25,33 @@ export class ModelError extends Error {
     }
 }
 
+// What decoding a model's images found: the bitmaps made, closed when the model goes, and whether
+// an image pointed outside the file.
+export interface DecodedImages {
+    bitmaps: ImageBitmap[];
+    external: boolean;
+}
+
 // glTF's images, decoded from the model's own bytes (GLTFParser.loadImageSource would make a blob:
 // URL for each). A VRM file is a glTF binary that carries every image; one that points elsewhere
-// is refused, as nothing but the file is read.
-export const decodeInlineImages = (parser: GLTFParser): GLTFLoaderPlugin => {
+// is refused, as nothing but the file is read. The loader drops a texture it could not load and
+// goes on, so the refusal is also noted in `found`, and load() refuses the whole model for it.
+export const decodeInlineImages = (parser: GLTFParser, found: DecodedImages = { bitmaps: [], external: false }): GLTFLoaderPlugin => {
     const decoded = new Map<number, Promise<Texture>>();
     const target = parser as GLTFParser & { loadImageSource: (index: number) => Promise<Texture> };
     target.loadImageSource = (index: number) => {
         const known = decoded.get(index);
         if (known) return known.then(texture => texture.clone());
         const source = parser.json.images?.[index] as { bufferView?: number; mimeType?: string } | undefined;
-        if (source?.bufferView === undefined) return Promise.reject(new ModelError("avatar_model_external_image"));
+        if (source?.bufferView === undefined) {
+            found.external = true;
+            return Promise.reject(new ModelError("avatar_model_external_image"));
+        }
         const texture = parser.getDependency("bufferView", source.bufferView)
             .then((view: ArrayBuffer) => createImageBitmap(new Blob([view], { type: source.mimeType ?? "image/png" }),
                 { premultiplyAlpha: "none", colorSpaceConversion: "none" }))
             .then(bitmap => {
+                found.bitmaps.push(bitmap);
                 const made = new Texture(bitmap);
                 made.needsUpdate = true;
                 made.userData.mimeType = source.mimeType;
@@ -69,6 +81,8 @@ export class AvatarScene {
     private readonly camera = new PerspectiveCamera(FOV, 1, 0.05, 20);
     private readonly gaze = new Object3D();
     private vrm: VRM | null = null;
+    // The shown model's decoded images, closed with it.
+    private bitmaps: ImageBitmap[] = [];
     private rest = { neck: 0, head: 0 };
     private top = 1.6;
 
@@ -92,17 +106,27 @@ export class AvatarScene {
     // Shows the model in `bytes`, in place of the one shown.
     async load(bytes: ArrayBuffer) {
         const loader = new GLTFLoader();
-        loader.register(decodeInlineImages);
+        const found: DecodedImages = { bitmaps: [], external: false };
+        loader.register(parser => decodeInlineImages(parser, found));
         loader.register(parser => new VRMLoaderPlugin(parser));
         let vrm: VRM | undefined;
+        let gltfScene: Object3D | undefined;
+        const refuse = (problem: ModelProblem) => {
+            if (gltfScene) VRMUtils.deepDispose(gltfScene);
+            for (const bitmap of found.bitmaps) bitmap.close();
+            return new ModelError(problem);
+        };
         try {
             const gltf = await loader.parseAsync(bytes, "");
+            gltfScene = gltf.scene;
             vrm = gltf.userData.vrm as VRM | undefined;
         } catch (error) {
-            throw error instanceof ModelError ? error : new ModelError("avatar_model_unreadable");
+            throw refuse(error instanceof ModelError ? error.code : "avatar_model_unreadable");
         }
-        if (!vrm?.humanoid) throw new ModelError("avatar_model_not_vrm");
+        if (found.external) throw refuse("avatar_model_external_image");
+        if (!vrm?.humanoid) throw refuse("avatar_model_not_vrm");
         this.unload();
+        this.bitmaps = found.bitmaps;
         VRMUtils.removeUnnecessaryVertices(vrm.scene);
         VRMUtils.combineSkeletons(vrm.scene);
         VRMUtils.rotateVRM0(vrm);
@@ -146,6 +170,9 @@ export class AvatarScene {
         if (!this.vrm) return;
         this.scene.remove(this.vrm.scene);
         VRMUtils.deepDispose(this.vrm.scene);
+        // The textures are gone; their bitmaps go now rather than when they are collected.
+        for (const bitmap of this.bitmaps) bitmap.close();
+        this.bitmaps = [];
         this.vrm = null;
     }
 

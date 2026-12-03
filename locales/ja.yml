@@ -209,6 +209,7 @@ common_error:
         caption_overlay_unsupported: "このデスクトップではデスクトップ字幕を表示できません。"
         avatar_overlay_open_failed: "AIの姿のウィンドウを開けませんでした。設定の「おしゃべりAI」で「AIの姿」をオフにしてからオンにしてください。"
         avatar_overlay_update_failed: "AIの姿の表情を更新できませんでした。次の更新がうまくいくまで、表情が止まることがあります。"
+        avatar_overlay_close_failed: "AIの姿のウィンドウを閉じられませんでした。ASTAROTを再起動すると消えます。"
         avatar_overlay_no_monitor: "AIの姿を表示する画面が見つかりません。ディスプレイがつながっているか確かめてください。"
         avatar_overlay_unsupported: "このデスクトップではAIの姿を表示できません。"
         vr_panel_open_failed: "VRパネルのウィンドウを開けませんでした。設定でVRパネルをいったんオフにしてからオンにしてください。"

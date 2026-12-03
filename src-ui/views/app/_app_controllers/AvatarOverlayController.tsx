@@ -12,6 +12,10 @@ import type { FailureRun, WindowStep } from "../../../logics/common/windowFailur
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../../logics/common/useLatestAsync.ts";
 
+// How often, and how far apart, a failed close is asked again.
+const CLOSE_RETRIES = 3;
+const CLOSE_RETRY_MS = 1000;
+
 // The AI's avatar over the desktop (#977): while the setting is on, a VRM file is chosen and a
 // conversation with the talk AI is open, the avatar's window shows, and the core's cues are handed
 // to it. A proxy session is not the AI's own conversation (it answers in the user's voice), so the
@@ -25,8 +29,8 @@ export const AvatarOverlayController = () => {
     const { showNotification_Error } = useNotificationStatus();
     const [supported, setSupported] = useState(false);
     // A window that cannot be opened or updated is said once, until it works again (#397).
-    const failures = useRef<Record<WindowStep, FailureRun> | null>(null);
-    failures.current ??= { open: failureRun(), update: failureRun() };
+    const failures = useRef<Record<WindowStep | "close", FailureRun> | null>(null);
+    failures.current ??= { open: failureRun(), update: failureRun(), close: failureRun() };
     const failure = failures.current;
     const notifyFailure = (step: WindowStep, error: unknown) => failure[step].failed(() => showNotification_Error(
         t(windowFailureKey("avatar_overlay", step, error)), { category_id: `avatar_overlay_${step}_failed` }));
@@ -43,16 +47,25 @@ export const AvatarOverlayController = () => {
         corner: currentTalkAiAvatarCorner.data, size: currentTalkAiAvatarSize.data, conversation,
     });
     const open = shown.open;
+    // A close that failed is asked again, a few times, so the avatar does not stay on the screen
+    // after the user turned it off or the conversation ended; then the user is told.
+    const [closeRetry, setCloseRetry] = useState(0);
 
     useEffect(() => {
-        if (!supported) return;
+        if (!supported) return undefined;
+        let retry: ReturnType<typeof setTimeout> | undefined;
         invoke("avatar_overlay_set", { open, model: shown.model, corner: shown.corner, size: shown.size })
-            .then(() => failure.open.succeeded(), error => {
+            .then(() => { failure.open.succeeded(); failure.close.succeeded(); }, error => {
                 console.error("The avatar's window could not be changed", error);
-                // Closing a window that is gone needs no notice; opening one that fails does.
                 if (open) notifyFailure("open", error);
+                else if (closeRetry < CLOSE_RETRIES) retry = setTimeout(() => setCloseRetry(count => count + 1), CLOSE_RETRY_MS);
+                else failure.close.failed(() => showNotification_Error(t("common_error.window.avatar_overlay_close_failed"),
+                    { category_id: "avatar_overlay_close_failed" }));
             });
-    }, [supported, open, shown.model, shown.corner, shown.size]);
+        return () => clearTimeout(retry);
+    }, [supported, open, shown.model, shown.corner, shown.size, closeRetry]);
+    // Each new wish starts the retries again.
+    useEffect(() => { setCloseRetry(0); }, [open]);
 
     // Each cue the core sends, while the window is open. The last one is handed over again when the
     // window opens, so it starts from what the avatar shows now.

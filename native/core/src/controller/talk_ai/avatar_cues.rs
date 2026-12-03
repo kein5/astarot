@@ -24,6 +24,9 @@ use crate::config::keys;
 pub(crate) const NOTICE: &str = "talk_ai_avatar";
 /// The tone is measured over frames of this many milliseconds.
 pub(crate) const FRAME_MS: u32 = 40;
+/// The most frames of tone one notice carries (four seconds); a longer piece of audio goes in
+/// several. The window takes up to 250 frames a cue (`src-tauri/src/avatar_overlay.rs`).
+pub(crate) const MAX_NOTICE_FRAMES: usize = 100;
 /// How long no audio may play before the speaking avatar listens again. The answer's audio comes in
 /// bursts faster than it plays, so a gap shorter than this is not the end.
 const SILENCE: Duration = Duration::from_millis(400);
@@ -234,7 +237,10 @@ pub(crate) enum Happening {
     Answering,
     /// Words of the answer, as it is spoken.
     Transcript(String),
-    /// This much of the answer was played.
+    /// The service finished sending the answer (it may still be playing).
+    AnswerDone,
+    /// This much of the answer was played: its tone, or none while the avatar is off and the
+    /// tone is not measured.
     Played(Vec<Tone>),
     /// No answer audio played for a while, or it was stopped.
     Quiet,
@@ -282,8 +288,15 @@ impl CueState {
                     self.feeling = Some(feeling);
                 }
             }
+            // An answer that ended before any of its audio played (a text-only answer, or one cut
+            // short) leaves the avatar listening, not thinking.
+            Happening::AnswerDone => {
+                if self.phase == Phase::Thinking {
+                    self.phase = Phase::Listening;
+                }
+            }
             Happening::Played(tones) => {
-                if self.phase == Phase::Idle || tones.is_empty() {
+                if self.phase == Phase::Idle {
                     return None;
                 }
                 self.phase = Phase::Speaking;
@@ -357,9 +370,22 @@ impl Cues {
         }
     }
 
-    /// The tone of what was just played.
+    /// The tone of what was just played, in notices of at most [`MAX_NOTICE_FRAMES`] frames. While
+    /// the avatar is off the tone is not measured (the audio thread does nothing more than before);
+    /// that the answer speaks is still followed.
     pub(crate) fn played(&self, pcm: &[u8], rate: u32) {
-        self.hear(Happening::Played(tones(pcm, rate)));
+        let on = self.core.upgrade().is_some_and(|core| core.config().read(keys::TALK_AI_AVATAR_OVERLAY));
+        if !on {
+            self.hear(Happening::Played(Vec::new()));
+            return;
+        }
+        let measured = tones(pcm, rate);
+        if measured.is_empty() {
+            self.hear(Happening::Played(Vec::new()));
+        }
+        for part in measured.chunks(MAX_NOTICE_FRAMES) {
+            self.hear(Happening::Played(part.to_vec()));
+        }
     }
 }
 
@@ -445,6 +471,19 @@ mod tests {
         assert_eq!(spoken["tone"], json!({ "frame_ms": 40, "level": [0.5], "pitch": [180.0], "brightness": [0.25] }));
         assert_eq!(state(cues.hear(1, Happening::Quiet)), Some("listening".into()));
         assert_eq!(cues.hear(1, Happening::Quiet), None);
+        // Audio played while the avatar is off says it speaks, without a tone.
+        cues.hear(1, Happening::Answering);
+        let quiet = cues.hear(1, Happening::Played(Vec::new())).unwrap();
+        assert_eq!((quiet["state"].as_str(), quiet["tone"].is_null()), (Some("speaking"), true));
+        assert_eq!(cues.hear(1, Happening::Played(Vec::new())), None, "the same as before");
+        cues.hear(1, Happening::Quiet);
+        // An answer that ends before any audio played leaves the avatar listening; one that
+        // played keeps speaking until the audio pauses.
+        cues.hear(1, Happening::Answering);
+        assert_eq!(state(cues.hear(1, Happening::AnswerDone)), Some("listening".into()));
+        cues.hear(1, Happening::Answering);
+        cues.hear(1, Happening::Played(vec![Tone { level: 0.5, pitch: 0.0, brightness: 0.0 }]));
+        assert_eq!(cues.hear(1, Happening::AnswerDone), None);
         let closed = cues.hear(1, Happening::Closed).unwrap();
         assert_eq!((closed["state"].as_str(), closed["tone"].is_null()), (Some("idle"), true));
     }

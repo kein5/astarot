@@ -120,3 +120,18 @@ test("stopping lets the listener, the frames, the resize and the drawing go", as
     await s.change();
     assert.deepEqual(s.asked, [0]);
 });
+
+test("after dropped cues, a stop among the kept ones ends the old answer's audio before the next answer", async () => {
+    const s = setup();
+    await s.run.started;
+    s.set({ last_cue: 1, cues: [speaking] });
+    await s.change();
+    s.play(5);
+    // Cues were dropped: the old answer stopped, and the next one is thinking without audio yet.
+    s.set({ last_cue: 80, reset: true, cues: [speaking, { state: "listening" }, { ...speaking, tone: null }] });
+    await s.change();
+    // Long enough for the mouth to close, and far shorter than the old answer's second of audio.
+    s.play(30);
+    const face = s.drawn.at(-1)?.face;
+    assert.ok(face && face.expressions.aa < 0.05, JSON.stringify(face?.expressions));
+});

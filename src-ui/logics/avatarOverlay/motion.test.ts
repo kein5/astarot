@@ -54,6 +54,11 @@ test("tone heard while some still plays follows it, and an answer cut short stop
     motion.hear(cue("speaking", { tone: tone(25, 0.8) }), 360);
     motion.hear(cue("listening"), 380);
     assert.ok(mouth(run(motion, 380, 700)) < 0.05, "the rest of the cut answer is not mouthed");
+    // A long frame that is playing when the answer stops stops too.
+    const long = new AvatarMotion(1, 0);
+    long.hear(cue("speaking", { tone: { frame_ms: 200, level: [0.9], pitch: [0], brightness: [0.42] } }), 0);
+    long.hear(cue("idle"), 1);
+    assert.ok(mouth(run(long, 1, 180)) < 0.05);
 });
 
 test("the answer's emotion shows as strongly as its emoji says, livelier with the voice, and fades after", () => {

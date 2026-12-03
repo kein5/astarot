@@ -40,7 +40,8 @@ test("the avatar draws a VRM file under the app's content security policy and mo
     expect(drawn).toBeGreaterThan(all * 0.1);
     expect(drawn).toBeLessThan(all * 0.9);
 
-    // Speaking with a happy answer: the mouth opens and the face changes, so the frame changes.
+    // Speaking with a happy answer: the test model's `happy` widens its head and `aa` makes it taller,
+    // so the frame paints clearly more than the idle sway alone would change.
     const frames = 50;
     await page.evaluate(frames => (window as unknown as { avatarCue: (cue: unknown) => void }).avatarCue({
         state: "speaking", emotion: "happy", emotion_weight: 1,
@@ -48,5 +49,7 @@ test("the avatar draws a VRM file under the app's content security policy and mo
     await page.waitForTimeout(600);
     await page.evaluate(() => (window as unknown as { avatarCount: () => void }).avatarCount());
     await expect(body).not.toHaveAttribute("data-drawn", String(drawn));
+    const speaking = Number(await body.getAttribute("data-drawn"));
+    expect(speaking - drawn).toBeGreaterThan(all * 0.03);
     expect(violations).toEqual([]);
 });
