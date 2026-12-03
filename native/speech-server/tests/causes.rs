@@ -20,21 +20,49 @@ use serde_json::json;
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech");
 const SECOND: Duration = Duration::from_secs(3);
 
-/// The process's sink. While `held`, a write waits, as a write to a log that stalls would.
+/// The process's sink. While writes are held, a write waits, as a write to a log that stalls
+/// would.
 #[derive(Default)]
-struct Lines(Mutex<Vec<String>>, Mutex<bool>, Condvar);
+struct Lines(Mutex<Vec<String>>, Mutex<Hold>, Condvar);
+
+/// Whether writes wait, and whose turn it is, under one lock: a test's [`let_go_in`] lets go of
+/// the writes only while its own turn lasts.
+#[derive(Default)]
+struct Hold {
+    turn: u32,
+    held: bool,
+}
 
 impl CauseSink for Lines {
     fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
-        drop(self.2.wait_while(self.1.lock().unwrap(), |held| *held).unwrap());
+        drop(self.2.wait_while(self.1.lock().unwrap(), |hold| hold.held).unwrap());
         self.0.lock().unwrap().push(format!("{code}: {cause}"));
     }
 }
 
 impl Lines {
     fn hold(&self, held: bool) {
-        *self.1.lock().unwrap() = held;
+        self.1.lock().unwrap().held = held;
         self.2.notify_all();
+    }
+
+    /// A new turn: writes go, and a net of an earlier turn no longer touches them.
+    fn next_turn(&self) {
+        let mut hold = self.1.lock().unwrap();
+        hold.turn += 1;
+        hold.held = false;
+        drop(hold);
+        self.2.notify_all();
+    }
+
+    /// Lets the writes go, if it is still `turn`.
+    fn let_go_in_turn(&self, turn: u32) {
+        let mut hold = self.1.lock().unwrap();
+        if hold.turn == turn {
+            hold.held = false;
+            drop(hold);
+            self.2.notify_all();
+        }
     }
 }
 
@@ -48,14 +76,10 @@ fn lines() -> &'static Lines {
 }
 
 /// This test's turn at the sink, with no line written yet.
-/// Which turn it is, so that a test's [`let_go_in`] lets go of its own writes only.
-static TURNS: AtomicU32 = AtomicU32::new(0);
-
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    TURNS.fetch_add(1, Ordering::SeqCst);
-    lines().hold(false);
+    lines().next_turn();
     lines().0.lock().unwrap().clear();
     turn
 }
@@ -74,12 +98,10 @@ fn written() -> Vec<String> {
 /// a limit, so that such a close ends and its test fails rather than hangs. Started once the
 /// failure is seen, so that a slow start cannot let the write go before the close.
 fn let_go_in(after: Duration) {
-    let turn = TURNS.load(Ordering::SeqCst);
+    let turn = lines().1.lock().unwrap().turn;
     std::thread::spawn(move || {
         std::thread::sleep(after);
-        if TURNS.load(Ordering::SeqCst) == turn {
-            lines().hold(false);
-        }
+        lines().let_go_in_turn(turn);
     });
 }
 
