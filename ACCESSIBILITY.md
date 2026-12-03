@@ -12,7 +12,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 - **Desktop caption overlay.** Lines from the conversation log appear as captions on top of other windows, including VRChat played without a headset. Your own words are blue and other people's words are purple. Clicks pass through the captions to the window below.
 - **VR caption overlay.** Captions appear inside SteamVR. You can change where they appear (the headset or either hand), their size, how long they stay and how see-through they are.
 - **OBS browser source.** Captions can be added to a stream.
-- **Planned for 0.6.0: notes for sounds.** Notes such as [applause] for sounds that are not speech ([#386](https://github.com/kein5/astarot/issues/386)). Version 0.5.0 does not have this.
+- **Not implemented: notes for sounds.** Notes such as [applause] for sounds that are not speech ([#386](https://github.com/kein5/astarot/issues/386)). No version of the app has this yet.
 
 ### Speaking
 
@@ -79,7 +79,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 - デスクトップの字幕オーバーレイ：会話ログの文をほかのウィンドウの上に字幕として重ねます。ヘッドセットを使わない VRChat の画面にも出せます。自分の発言は青、相手の発言は紫の文字です。字幕はクリックを通すので、下のウィンドウをそのまま操作できます。
 - VR の字幕オーバーレイ：SteamVR の中に字幕を出します。出す位置（ヘッドセットか左右の手）と大きさ、表示時間、透明度を変えられます。
 - OBS ブラウザソース：配信の画面に字幕を出せます。
-- 音の注記（0.6.0 で予定）：話し声でない音に、[拍手] のような注記を字幕で付けます（[#386](https://github.com/kein5/astarot/issues/386)）。0.5.0 にはありません。
+- 音の注記（未実施）：話し声でない音に、[拍手] のような注記を字幕で付ける機能です（[#386](https://github.com/kein5/astarot/issues/386)）。どの版にもまだありません。
 
 #### 話すことの支援
 

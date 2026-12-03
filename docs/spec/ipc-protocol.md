@@ -1,8 +1,8 @@
-# IPC protocol (UI and sidecar)
+# IPC protocol (UI and core)
 
-[日本語版](#ipcプロトコルuiとサイドカー日本語版)
+[日本語版](#ipcプロトコルuiと中核日本語版)
 
-The rules for messages between the UI (Tauri and React) and the backend. From 0.5.0 the backend is the Rust core (`native/core`) running inside the app process, and it speaks with the same line format and rules as the Python sidecar of 0.4 and earlier. This document keeps the old name and calls the backend the "sidecar". Individual endpoints are in [the IPC endpoint list](reference/ipc-endpoints.md), and error codes are in [the error code list](reference/error-codes.md).
+The rules for messages between the UI (Tauri and React) and the backend. From 0.5.0 the backend is the Rust core (`native/core`) running inside the app process, and it speaks with the same line format and rules as the Python sidecar of 0.4 and earlier. This document calls the backend the core (the earlier name is in the [glossary](glossary.md)). Individual endpoints are in [the IPC endpoint list](reference/ipc-endpoints.md), and error codes are in [the error code list](reference/error-codes.md).
 
 The LSP specification describes the "Base Protocol" apart from each message. Following it, this document covers only the rules common to all endpoints.
 
@@ -16,7 +16,7 @@ flowchart LR
     vr["vr_panel window"]
     qc["quick_chat window"]
   end
-  side["Sidecar (the Rust core, native/core, inside the app process)"]
+  side["Core (Rust, native/core, inside the app process)"]
   main -- "backend_write: request (one line of JSON)" --> side
   side -- "Channel: responses and notifications (one line of JSON)" --> main
   settings -- "backend_write: request, origin settings" --> side
@@ -25,7 +25,7 @@ flowchart LR
   qc -- "Tauri command quick_chat_submit" --> main
 ```
 
-- The `main` window starts, feeds and stops the sidecar. The VR UI and Quick Chat go through `main` ([External interfaces](external-interfaces.md#ウィンドウ間の連携)).
+- The `main` window starts, feeds and stops the core. The VR UI and Quick Chat go through `main` ([External interfaces](external-interfaces.md#ウィンドウ間の連携)).
 - The `settings` window (#1236) shows what the core holds; it does not handle the run (#1325). When its page opens it calls `settings_view_open` with a channel. The shell answers the session of the run `main` started and the core's snapshot (`Backend::ui_snapshot`): the same map of the `/get/data/…` reads as `/run/initialization_complete`, read now, at a generation, and only once the core is ready. From then on the shell sends the channel, numbered with the same generations, each line of the run with status 200 (an answer or a notification, whoever asked) and each line that answers the settings window's own requests (`origin` `settings`), as `{kind: "line", generation, line}`. It sends no other line: the refusals of `main`'s requests and the core's notices of another status are `main`'s. It also sends `{kind: "run", session}` when a new run has started and can be written to, and `{kind: "ready", generation, ready}` when the core is ready or the run has ended. The settings window takes the snapshot as the main window takes the start-up's, passes over the lines up to its generation, and takes the ones after it.
 - The settings window writes requests with `backend_write`, which sets their `origin` to `settings` whatever the page wrote, to the session it was told last. It does not start, feed or stop a run, and it asks nothing again that a line calls for, polls nothing and does not share the chat-reading window again: `main` does that for every line, the settings window's answers too. When the run ends, the settings window stays: its page is out of reach under a readout that says the engine is disconnected (decided on 2026-11-26). `main` says why the run ended and starts it again; the new run's `/run/initialization_complete` reaches the settings window as any line of 200 does, and its page comes back.
 - The backend is started with `backend_start` (`src-tauri/src/backend_host.rs`), and the UI handles it through `backendCommand.ts` in the same shape as the `Command.sidecar` of 0.4 and earlier (`src-ui/views/app/_app_controllers/StartPythonController.tsx`). Requests go through `backend_write` and shutdown through `backend_kill`, and responses and notifications arrive on a channel that keeps their order. The line format and rules are the same as up to 0.4 ([Core integration](../internals/core-integration.md)). Below, "stdin" and "stdout" mean these two directions, requests and responses.
@@ -33,7 +33,7 @@ flowchart LR
 
 ## Message format
 
-### Request (UI → sidecar, stdin)
+### Request (UI → core, stdin)
 
 ```json
 {"endpoint": "/set/data/osc_port", "data": "OTAwMQ=="}
@@ -47,14 +47,14 @@ flowchart LR
 | `request_id` | String (optional) | A name for this one request, which its answer repeats (#1327). The UI sets it on the requests whose answer the caller reads (`requestCommand` in `src-ui/logics/common/ipcClient.ts`) and on language writes. The core repeats a non-empty string of up to 128 bytes and leaves any other value out of the answer |
 
 - Each line holds one JSON object and ends with a newline (`src-ui/logics/common/ipcClient.ts`).
-- The sidecar decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol/wire.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
+- The core decodes `data` from Base64 and reads it as JSON (`native/core/src/protocol/wire.rs`, the same as Python's `encodeBase64`). If it cannot be read, it becomes an empty dictionary.
 - An endpoint then reads the value as the Python handler did: `str(data)`, `int(data)` or `float(data)`, or its own shape. The rules for reading one value are in `native/core/src/protocol/` only (`coerce.rs` and the typed inputs of `input.rs`); a handler receives the value as its type.
 - The typed inputs of `input.rs` also read, field by field, the objects that the overlays' settings and the VR UI's window and layout messages take. A missing or unknown field refuses the object. What a field of the wrong type does is the endpoint's rule: the subtitle logs and the desktop captions keep that field's saved value, a VR UI window closes, and the other objects are refused.
 - The typed inputs also read the settings of the speech servers, the speech and the direct voice. Each of these objects is read by its own normalization, which also reads it from `config.json`. An unknown field, or a field of the wrong type, refuses the object. A missing field takes its default in the speech servers' and the direct voice's settings, and keeps its saved value in the speech settings. The `profile_order` that the Settings page sends back with the speech servers' settings is left out. In the direct voice's settings, the retired engine Seed-VC is refused before any other field is read. The other endpoints that take an object still read its fields in their handlers and in the settings' checks (#1476).
 - A request with a `request_id` is matched with the answer that repeats it, and only with that answer: a read of the same setting, a later write or the other window's write does not settle it. The UI waits up to 30 seconds for that answer (`REQUEST_REPLY_WAIT_MS` in `src-ui/logics/common/inFlightRequests.ts`), and a feature's own request up to 10 minutes (`FEATURE_REPLY_WAIT_MS` in `src-ui/logics/errors/featureRefusal.ts`, #1328). The wait also ends when the session stops. A late answer settles nothing; the receive routes handle it as any other line. A write whose transport failed after it started is reported as not confirmed, and a later write to the same setting is sent, because its answer names its own request. Writes are never resent.
 - Commands and reads that carry no `request_id` are matched by `endpoint`, and only the receive routes handle their answers. Language changes are managed through the owner described below.
 
-### Responses and notifications (sidecar → UI, stdout)
+### Responses and notifications (core → UI, stdout)
 
 ```json
 {"status": 200, "endpoint": "/set/data/osc_port", "result": 9001}
@@ -70,7 +70,7 @@ flowchart LR
 
 Each window shows the notices of the answers to its own requests: the settings window those with `origin` `settings`, the main window every other line, the notifications among them (`noticesHere` in `src-ui/logics/common/settingsWindow.ts`). The main window reads every line, and the settings window every line of 200 and the answers to its own requests (#1325), so a setting changed in one is changed in the other.
 
-Responses and notifications have the same shape. A notification is not a response to a request: the sidecar sends it on its own, like a "Notification" in LSP or JSON-RPC (the UI does not reply).
+Responses and notifications have the same shape. A notification is not a response to a request: the core sends it on its own, like a "Notification" in LSP or JSON-RPC (the UI does not reply).
 
 ### stdout delivery and stalls
 
@@ -111,7 +111,7 @@ A request that sets only the URL for OpenAI-compatible or Custom Whisper (`/set/
 - On 500 the write may have been partly applied. `/set/data/…`, `/delete/data/…`, `/set/enable/…` and `/set/disable/…` are mapped to an existing `/get/data/…`, which is read again. The connection checks `/run/lmstudio_connection` and `/run/ollama_connection` use `/get/data/connected_lmstudio` and `/get/data/connected_ollama`.
 - The main switches for translation, sending and receiving transcription and OCR, and the volume tests, have no matching read endpoint. On failure they only go back to the last confirmed display and do not guess an unconfirmed result. The core added a read endpoint for `ollama_url` (`/get/data/ollama_url`).
 - A failed re-read is not repeated. If a new write is sent while a re-read is pending, the old read response does not overwrite that write's wait or value. Writes are never resent automatically. Elapsed time alone does not release a wait either.
-- When sending returns `false` or throws an exception, ordinary controls also go back to the last confirmed value. A send-failure notice is shown, but not on top of a notice that the sidecar stopped. A failed re-read alone does not add a send-failure notice on top of the original 500 notice either.
+- When sending returns `false` or throws an exception, ordinary controls also go back to the last confirmed value. A send-failure notice is shown, but not on top of a notice that the core stopped. A failed re-read alone does not add a send-failure notice on top of the original 500 notice either.
 - Language changes use the dedicated matching described below. The TTS/RVC generation numbers, the model download observation numbers and the separate error handling for 400 and 409 also stay. For TTS/RVC, a refusal of any status releases the wait only when the on/off direction of the response matches the current request: a refused ON releases an ON's wait and a refused OFF an OFF's, and a newer request in the other direction keeps waiting. After a refusal, TTS reads its state again whatever the status, and RVC on 404, 423 and 500. A send failure releases only the waits that this send still holds.
 - In the old CTranslate2 download, different weights can be requested at the same time through the same endpoint. On 404, 423 and 500, `result.data.weight_type` returns only the failed weight, and the wait and progress of that item are released. On 500 the re-read target is `/get/data/selectable_<name>_type_dict`. `is_downloaded` is not rewritten on the guess that the download succeeded. Values from other requests and secrets are not copied into the error.
 - Sends from the input box (`/run/send_message_box`) can also have several requests waiting for the same lock. On 404, 423 and 500, `result` becomes `{"message": original result, "data": {"id": row ID}}`, and only the failed row is shown as failed. The message text is not put in the error. An error without an ID (a request with no string ID) makes every input row in progress an unconfirmed failure.
@@ -167,7 +167,7 @@ The settings location and the behavior of `config.json.lock` do not change. The 
 ```mermaid
 sequenceDiagram
   participant UI as UI (main)
-  participant S as Sidecar
+  participant S as Core
   UI->>S: Start (spawn)
   Note over S: The receiver thread, 3 processing workers and the thread that handles watchdog feeds start first
   S-->>UI: /run/connected_network
@@ -179,18 +179,18 @@ sequenceDiagram
   UI->>S: /run/feed_watchdog (every 20 seconds)
 ```
 
-1. The sidecar starts the receiver thread, the processing workers and the thread that handles watchdog feeds, then runs `controller.init()`. Requests that arrive during initialization and have `"status": False` in `mapping` (turning translation or speech recognition on or off, sending messages and so on) are treated as locked.
-2. At the end of initialization, the sidecar sends `/run/initialization_complete`, which combines the results of almost every `/get/data/…` into one. It leaves out 9 of them: `available_releases` and `realtime_asr_models`, which use the network; `ocr_readiness`, which inspects the screen; `ocr_capture_status`, which shows a running state; `vrchat_osc_presence`; `telemetry_preview`; `tts_engine_voices`; `overlay_font_missing_languages`, which looks up the system fonts; and `gpu_memory`, which reads GPU memory (`INIT_EXCLUDED` in the core's `controller/lifecycle.rs`). The UI requests `realtime_asr_models` after it receives `/run/initialization_complete`. An item whose value could not be read is `null`.
+1. The core starts the receiver thread, the processing workers and the thread that handles watchdog feeds, then runs `controller.init()`. Requests that arrive during initialization and have `"status": False` in `mapping` (turning translation or speech recognition on or off, sending messages and so on) are treated as locked.
+2. At the end of initialization, the core sends `/run/initialization_complete`, which combines the results of almost every `/get/data/…` into one. It leaves out 9 of them: `available_releases` and `realtime_asr_models`, which use the network; `ocr_readiness`, which inspects the screen; `ocr_capture_status`, which shows a running state; `vrchat_osc_presence`; `telemetry_preview`; `tts_engine_voices`; `overlay_font_missing_languages`, which looks up the system fonts; and `gpu_memory`, which reads GPU memory (`INIT_EXCLUDED` in the core's `controller/lifecycle.rs`). The UI requests `realtime_asr_models` after it receives `/run/initialization_complete`. An item whose value could not be read is `null`.
 3. The UI hands each item of `/run/initialization_complete` to its receiver, sets `IsBackendReady` to true and enables the main screen (until then it shows placeholders that cannot be operated; [Handling during initialization](cross-cutting.md#初期化中オフライン能力の不足)). It first checks that each value has the shape its receiver needs: array, object, string, number or boolean. It accepts `null` where it means "not set", as for an API key or a model not yet chosen. If a required value is missing, has the wrong shape or throws an exception while being applied, the UI keeps the safe initial value for that item and moves on to the next item. The initial language values provide display slots for every tab, and language names not yet received use the existing loading display. The UI logs each failed item name and reason once to the console, without the value itself. If anything failed, the existing persistent warning notice says, in the UI language included in the same result, that some settings could not be loaded. At this point the UI fetches the voice, speech server, real-time speech recognition and model download states again itself.
 4. All endpoint locks are released only after `init()` returns.
 
-The owner of the startup is held in `sessionRegistry.backend_session_owner` (`src-ui/logics/state/sessionRegistry.ts`, made by `src-ui/logics/common/sidecarSession.ts`). Several controllers, StrictMode effect re-runs and remounts from an error boundary connect to the same session and do not start a second sidecar. For stdout, stderr, close, error and the completion of asynchronous work, it is checked that the session is the current one. Notifications from an old child process and completions of old writes do not change the state of the new session.
+The owner of the startup is held in `sessionRegistry.backend_session_owner` (`src-ui/logics/state/sessionRegistry.ts`, made by `src-ui/logics/common/sidecarSession.ts`). Several controllers, StrictMode effect re-runs and remounts from an error boundary connect to the same session and do not start a second core. For stdout, stderr, close, error and the completion of asynchronous work, it is checked that the session is the current one. Notifications from an old child process and completions of old writes do not change the state of the new session.
 
 A refused spawn, an `error` from the command before the child process exists, and an unexpected exit before the 200 initialization-complete notification set `BackendStartupState` to `failed`. A successful spawn and the completion of initialization are recorded separately. An `error` while running (such as a failure to read stdout or stderr) is only recorded, and the child process is not stopped. The reason for the failure (it could not spawn, or it exited before it was ready; for an exit, the code or signal) is recorded in `BackendStartupFailure`, and the UI shows a persistent startup-failure dialog over the inoperable main screen, with the reason, what to do next and buttons for "Try starting again" and quitting. Readiness is derived from `BackendStartupState` and `IsBackendReady` (`src-ui/logics/common/startupPhase.ts`), with no separate state. Only when the user presses the button does the UI retry, after waiting for the failed spawn to complete and for the child process's shutdown. While waiting, it closes the dialog, goes back to the starting display and ignores repeated presses. If the shutdown fails, it does not start a new child process and goes back to the failure guidance. There is no automatic retry and no resending of uncertain writes.
 
 The Rust core also reports with an exit code when it stops while getting ready (`native/core/src/backend.rs`). When the preparation panics, or its thread cannot be started, the core exits with `101` (`STARTUP_FAILED_EXIT`). When the preparation has not finished after 180 seconds (`STARTUP_LIMIT`), it exits with `124` (`STARTUP_TIMEOUT_EXIT`). In both cases it does not open the endpoints. If the preparation finishes after the deadline, it still does not open them. It writes only one fixed line to `error.log`, not the panic message (which can contain what the user said). The startup-failure dialog tells these two codes apart as "stopped on an internal error" and "did not finish getting ready in time", and for any other code shows "stopped while it was getting ready" with the code.
 
-Both `failed` and `stopped` set `IsBackendReady` to false and disable global hotkeys and sending from Quick Chat. If the sidecar exits after initialization, the main screen stays and does not go back to the inoperable starting display. The main feature switches keep their last confirmed values but are not shown as running: their text and accessible names say that the connection was lost, and they are disabled. While there is no sidecar, these switches send no requests.
+Both `failed` and `stopped` set `IsBackendReady` to false and disable global hotkeys and sending from Quick Chat. If the core exits after initialization, the main screen stays and does not go back to the inoperable starting display. The main feature switches keep their last confirmed values but are not shown as running: their text and accessible names say that the connection was lost, and they are disabled. While the core is not running, these switches send no requests.
 
 The core is started, given input and stopped with the Tauri commands `backend_start`, `backend_write` and `backend_kill` (`src-tauri/src/backend_host.rs`). All three accept calls only from the `main` window and return `backend_forbidden` to other windows. Input and stop work only when the session ID handed out at start matches the current run. A new start stops the previous run first. The app does not include the shell plugin (up to 0.4 it started the Python sidecar). Links open only through the opener plugin's list. The UI does not read or write files or make HTTP requests itself, so the app does not include the fs and http plugins (security audit SEC-05). `src-ui/logics/common/appPermissions.test.ts` checks the permission list against how the UI makes its calls.
 
@@ -205,20 +205,20 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 - Starting (`/run/typing_message_box`) and stopping (`/run/stop_typing_message_box`) the typing indicator are processed in the order received under the shared `/lock/typing_message_box`. A later stop never overtakes an earlier start, even before the worker that took the start begins processing it. The request and response formats and the usual lock wait limit do not change.
 - A request that hits the lock before initialization (`"status": False`) is held at the head of the same lock and retried every 0.1 seconds. After 300 tries (about 30 seconds) it returns 423. The wait between retries does not occupy a worker either.
 - The following requests skip the queue and are processed as soon as they are received, so that stop operations do not wait behind other heavy work: `/run/stop_voice`, `/run/disable_tts`, `/run/mute_voice`, `/run/resume_voice`, `/run/stop_direct_voice`, `/run/stop_realtime_asr`, `/run/stop_speech_server`, `/run/stop_voice_audition` (core only).
-- `/run/feed_watchdog` also skips the queue, and a dedicated thread processes it in the order received. Even when all 3 workers are busy with heavy work, the watchdog feed is not delayed, and the watchdog does not stop a sidecar that is running.
+- `/run/feed_watchdog` also skips the queue, and a dedicated thread processes it in the order received. Even when all 3 workers are busy with heavy work, the watchdog feed is not delayed, and the watchdog does not stop a core that is running.
 - The receiver thread attaches a generation number to some requests (such as `_voice_generation` on `/run/send_message_box`), so that a request's audio does not play later if a stop happened while the request waited in the queue ([Cross-cutting behavior](cross-cutting.md#停止とミュート)).
 - `/run/start_realtime_asr` and the main switches that use real-time speech recognition (`/set/enable/transcription_send`, `/set/enable/transcription_receive`) get the `_realtime_generation` at the time of receipt. The generation is kept while the server gets ready, and a request made stale by a stop that arrives later does not start recording. For the main switches, the existing 400 `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY` (`data: false`, `details.reason: realtime_stale_start`) is returned. A built-in server started by a cancelled request is released unless another start or a running speech recognition uses it.
 
 ### Matching language changes
 
-Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds, it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the sidecar is started again. The ID goes to the sidecar as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
+Only for writes to `selected_your_languages`, `selected_target_languages`, `selected_translation_engines` and `selected_tab_no` does the UI remember an ID and the state before sending for each request (`src-ui/logics/main/languageMutationCoordinator.ts`). When 400, 404, 423 or 500 comes back, it reads all language values again. When there is no response within 30 seconds, it shows "Not confirmed" but keeps ownership of the request and waits for the final response, so that the settings the write was made for stay as they were while it may still run. So if a response is lost, the languages cannot be changed until the core is started again. The ID goes to the core as the request's `request_id` (#1327), and only the answer that repeats it completes the write, so the answer to another window's write to the same setting is not taken for it. An answer without a `request_id` is matched by `endpoint`.
 
 ## Watchdog and shutdown
 
-- After startup, the UI sends `/run/feed_watchdog` every 20 seconds. There is one timer per session: it is cleared when the last controller detaches and restarts on reconnection. If the spawn completes after unmount and there is no controller, no timer is created. The sidecar stops itself if nothing arrives for 60 seconds (`WATCHDOG_TIMEOUT`, `WATCHDOG_INTERVAL`). If stopping does not finish in 30 seconds, the process is killed.
+- After startup, the UI sends `/run/feed_watchdog` every 20 seconds. There is one timer per session: it is cleared when the last controller detaches and restarts on reconnection. If the spawn completes after unmount and there is no controller, no timer is created. The core stops itself if nothing arrives for 60 seconds (`WATCHDOG_TIMEOUT`, `WATCHDOG_INTERVAL`). If stopping does not finish in 30 seconds, the process is killed.
 - When the main window closes, whether by the close button, Alt+F4 or the taskbar, the UI sends `/run/shutdown` once, waits 2 seconds and then destroys the window (`WindowCloseController` in `src-ui/logics/common/useWindow.ts`). Shutdown work that has not finished in 2 seconds does not run to the end, because the core's run is stopped when the app exits (`BackendHost::shutdown`).
-- When stdin closes (EOF), the sidecar assumes that the UI has ended and, without waiting for the watchdog deadline, enters the same shutdown as a watchdog timeout (`escalateShutdown`). An EOF after a stop was requested does nothing. Stopping the sidecar when the UI hangs and does not read the output is still the watchdog's job.
-- When the sidecar process ends, the UI releases the waits of ordinary atoms, language changes, TTS/RVC, the speech server, real-time ASR and model downloads. Downloads and servers that were running are shown as unavailable, and operations that were waiting are not resent. No polling is sent after the stop.
+- When stdin closes (EOF), the core assumes that the UI has ended and, without waiting for the watchdog deadline, enters the same shutdown as a watchdog timeout (`escalateShutdown`). An EOF after a stop was requested does nothing. Stopping the core when the UI hangs and does not read the output is still the watchdog's job.
+- When the core ends, the UI releases the waits of ordinary atoms, language changes, TTS/RVC, the speech server, real-time ASR and model downloads. Downloads and servers that were running are shown as unavailable, and operations that were waiting are not resent. No polling is sent after the stop.
 - Unless it is a planned exit through `/run/shutdown`, `/run/update_software` or `/run/update_cuda_software`, the existing persistent notice says that the engine has stopped and a restart is needed (`StartPythonController.tsx`). A planned exit also releases the waits. A planned exit is kept per session and per endpoint, and is cleared by a send failure or a response other than 200. A failed update download or verification also clears it and returns the updating screen to its earlier state. A crash after that is reported as usual. A planned exit is not carried over to the next session.
 
 ## stderr and logs
@@ -286,9 +286,9 @@ The band also has "Stop the answer" and, while `manual_turns` is `true`, "Done s
 
 ---
 
-# IPCプロトコル（UIとサイドカー）（日本語版）
+# IPCプロトコル（UIと中核）（日本語版）
 
-UI（Tauri＋React）とバックエンドの間のメッセージの規則。0.5.0からバックエンドはアプリのプロセスの中で動くRustの中核（`native/core`）で、0.4までのPythonのサイドカーと同じ行の形と規則で話す。この文書では、バックエンドを以前の呼び名のまま「サイドカー」と書く。個々のエンドポイントは[IPCエンドポイント一覧](reference/ipc-endpoints.md)、エラーコードは[エラーコード一覧](reference/error-codes.md)にある。
+UI（Tauri＋React）とバックエンドの間のメッセージの規則。0.5.0からバックエンドはアプリのプロセスの中で動くRustの中核（`native/core`）で、0.4までのPythonのサイドカーと同じ行の形と規則で話す。この文書では、バックエンドを中核と書く（以前の呼び名は[用語集](glossary.md)にある）。個々のエンドポイントは[IPCエンドポイント一覧](reference/ipc-endpoints.md)、エラーコードは[エラーコード一覧](reference/error-codes.md)にある。
 
 LSPの仕様書が「Base Protocol」と各メッセージの説明を分けているのにならい、この文書は全エンドポイントに共通する規則だけを書く。
 
@@ -302,7 +302,7 @@ flowchart LR
     vr["vr_panel ウィンドウ"]
     qc["quick_chat ウィンドウ"]
   end
-  side["サイドカー（Rustの中核, native/core。アプリのプロセスの中）"]
+  side["中核（Rust, native/core。アプリのプロセスの中）"]
   main -- "backend_write: 要求（1行のJSON）" --> side
   side -- "Channel: 応答と通知（1行のJSON）" --> main
   settings -- "backend_write: 要求（origin は settings）" --> side
@@ -311,7 +311,7 @@ flowchart LR
   qc -- "Tauriコマンド quick_chat_submit" --> main
 ```
 
-- サイドカーを起動し、ウォッチドッグに餌をやり、止めるのは`main`ウィンドウである。VRパネルとQuick Chatは`main`を経由する（[外部インターフェース](external-interfaces.md#ウィンドウ間の連携)）。
+- 中核を起動し、ウォッチドッグに餌をやり、止めるのは`main`ウィンドウである。VRパネルとQuick Chatは`main`を経由する（[外部インターフェース](external-interfaces.md#ウィンドウ間の連携)）。
 - `settings`ウィンドウ（#1236）は中核が持つものを表示するだけで、実行は扱わない（#1325）。ページが開くと、チャネルを渡して`settings_view_open`を呼ぶ。シェルは、`main`が起動した実行のセッションと、中核のスナップショット（`Backend::ui_snapshot`）を返す。スナップショットは`/run/initialization_complete`と同じ`/get/data/…`の読み取りの表をその時点で読んだもので、世代番号が付き、中核の準備ができてからだけ含まれる。それ以降、シェルはそのチャネルに、同じ世代番号を付けて、実行の状態200の行（誰の要求への応答でも、通知でも）と、設定ウィンドウ自身の要求への応答の行（`origin`が`settings`）を`{kind: "line", generation, line}`として送る。ほかの行は送らない。`main`の要求への拒否と、状態200でない中核の通知は`main`のものである。新しい実行が始まって書き込めるようになると`{kind: "run", session}`を、中核の準備ができたときと実行が終わったときに`{kind: "ready", generation, ready}`を送る。設定ウィンドウは、スナップショットをメインウィンドウが起動時のものを受け取るのと同じように受け取り、その世代番号までの行は読み飛ばし、それより後の行を受け取る。
 - 設定ウィンドウは要求を`backend_write`で、最後に知らされたセッションに書く。シェルはページが何を書いても`origin`を`settings`にする。実行の起動、餌やり、停止はせず、行が求める読み直し、定期問い合わせ、チャット読み取りのウィンドウの共有のやり直しもしない。これらは`main`が、設定ウィンドウへの応答を含むすべての行について行う。実行が終わっても設定ウィンドウは残り、ページは操作できなくなり、その上にエンジンとの接続が切れたことを示す表示が出る（2026-11-26 の決定）。理由を伝えて実行をやり直すのは`main`である。新しい実行の`/run/initialization_complete`は状態200の行として設定ウィンドウにも届き、ページが戻る。
 - 起動は`backend_start`（`src-tauri/src/backend_host.rs`）で、UIは`backendCommand.ts`を通して0.4までの`Command.sidecar`と同じ形で扱う（`src-ui/views/app/_app_controllers/StartPythonController.tsx`）。要求は`backend_write`、終了は`backend_kill`で、応答と通知は順序を保つチャネルで届く。行の形式と規則は0.4までと変わらない（[中核の統合](../internals/core-integration.md)）。下で「stdin」「stdout」と書くのは、この要求と応答の向きのことである。
@@ -319,7 +319,7 @@ flowchart LR
 
 ## メッセージの形
 
-### 要求（UI → サイドカー、stdin）
+### 要求（UI → 中核、stdin）
 
 ```json
 {"endpoint": "/set/data/osc_port", "data": "OTAwMQ=="}
@@ -333,14 +333,14 @@ flowchart LR
 | `request_id` | 文字列（省略可） | この1つの要求の名前。応答がそのまま返す（#1327）。UIは、呼び出し元が応答を読む要求（`src-ui/logics/common/ipcClient.ts`の`requestCommand`）と言語の書き込みに付ける。中核は128バイト以下の空でない文字列だけを返し、それ以外の値は応答に入れない |
 
 - 1行に1つのJSONを書き、改行で終える（`src-ui/logics/common/ipcClient.ts`）。
-- サイドカーは`data`をBase64から戻してJSONとして読む（`native/core/src/protocol/wire.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
+- 中核は`data`をBase64から戻してJSONとして読む（`native/core/src/protocol/wire.rs`。Pythonの`encodeBase64`と同じ）。読めないときは空の辞書になる。
 - そのあと、エンドポイントはPythonのハンドラーと同じように値を読む（`str(data)`、`int(data)`、`float(data)`、またはエンドポイント自身の形）。1つの値を読む決まりは`native/core/src/protocol/`の中だけにある（`coerce.rs`と`input.rs`の型付きの入力）。ハンドラーは値をその型で受け取る。
 - オーバーレイの設定と、VR UIのウィンドウとレイアウトの知らせが受け取るオブジェクトも、`input.rs`の型付きの入力が項目ごとに読む。足りない項目か知らない項目があれば、そのオブジェクトを断る。型の違う項目をどう扱うかはエンドポイントの決まりで、字幕のログとデスクトップの字幕はその項目の保存した値を残し、VR UIのウィンドウは閉じ、ほかのオブジェクトは断る。
 - 音声サーバー、読み上げ、直接音声の設定も、型付きの入力が読む。これらのオブジェクトは、それぞれ自身の正規化で読む。`config.json`から読むときも同じ正規化を使う。知らない項目か型の違う項目があれば、そのオブジェクトを断る。足りない項目は、音声サーバーと直接音声の設定では既定の値になり、読み上げの設定では保存した値を残す。音声サーバーの設定と一緒に設定画面が送り返す`profile_order`は除く。直接音声の設定では、ほかの項目を読む前に、廃止したエンジンのSeed-VCを断る。オブジェクトを受け取るほかのエンドポイントは、今もハンドラーと設定の検査の中で項目を読む（#1476）。
 - `request_id`のある要求は、それを返す応答とだけ対応づける。同じ設定の読み取り、後の書き込み、もう一方のウィンドウの書き込みへの応答では確定しない。UIはその応答を最大30秒待ち（`src-ui/logics/common/inFlightRequests.ts`の`REQUEST_REPLY_WAIT_MS`）、機能自身の要求は最大10分待つ（`src-ui/logics/errors/featureRefusal.ts`の`FEATURE_REPLY_WAIT_MS`、#1328）。セッションが止まったときも待つのをやめる。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みの途中で輸送が失敗した要求は「確定していない」として返し、同じ設定への次の書き込みは送る。次の書き込みの応答は、その要求の名前を返すからである。書き込みは再送しない。
 - `request_id`のない命令と読み取りは`endpoint`で対応づけ、応答は受信の振り分けだけが扱う。言語の変更は後述の所有者で管理する。
 
-### 応答と通知（サイドカー → UI、stdout）
+### 応答と通知（中核 → UI、stdout）
 
 ```json
 {"status": 200, "endpoint": "/set/data/osc_port", "result": 9001}
@@ -356,7 +356,7 @@ flowchart LR
 
 各ウィンドウは、自分の要求への応答の知らせだけを出す。設定ウィンドウは`origin`が`settings`のもの、メインウィンドウはそれ以外のすべての行で、通知もこちらに入る（`src-ui/logics/common/settingsWindow.ts`の`noticesHere`）。メインウィンドウはすべての行を、設定ウィンドウは状態200のすべての行と自分の要求への応答を読む（#1325）ので、一方で変えた設定はもう一方にも反映される。
 
-応答と通知は同じ形である。通知は要求に対する応答ではなく、サイドカーが自分から送るもので、LSPやJSON-RPCの「Notification」にあたる（UIは返事をしない）。
+応答と通知は同じ形である。通知は要求に対する応答ではなく、中核が自分から送るもので、LSPやJSON-RPCの「Notification」にあたる（UIは返事をしない）。
 
 ### stdoutの配送と詰まり
 
@@ -397,7 +397,7 @@ OpenAI互換とCustom WhisperのURL単独の設定要求（`/set/data/openai_com
 - 500では書き込みが途中まで適用されている可能性がある。`/set/data/…`、`/delete/data/…`、`/set/enable/…`、`/set/disable/…`には、実在する`/get/data/…`を対応づけて再取得する。接続確認の`/run/lmstudio_connection`と`/run/ollama_connection`には`/get/data/connected_lmstudio`と`/get/data/connected_ollama`を使う。
 - 翻訳・送受信の文字起こし・OCRのメインスイッチと音量テストには、対応する読み取り先がない。失敗時は最後に確認した表示へ戻すだけで、未確認の結果を推測しない。`ollama_url`の読み取り先は中核で足した（`/get/data/ollama_url`）。
 - 再取得の失敗で読み取りを繰り返さない。再取得を待つ間に新しい書き込みを送った場合、古い読み取り応答でその書き込みの待機や値を上書きしない。書き込みを自動で再送することはない。時間の経過だけでも待機を解除しない。
-- 送信が`false`を返す、または例外になった場合も、通常の制御は最後に確認した値へ戻す。送信失敗の通知を出すが、サイドカー停止の通知が出ている場合は重ねない。読み取りだけの再取得失敗でも、元の500通知に送信失敗通知を重ねない。
+- 送信が`false`を返す、または例外になった場合も、通常の制御は最後に確認した値へ戻す。送信失敗の通知を出すが、中核停止の通知が出ている場合は重ねない。読み取りだけの再取得失敗でも、元の500通知に送信失敗通知を重ねない。
 - 言語変更は後述の専用の対応づけを使う。TTS/RVCの世代番号、モデル取得の観測番号、400/409の個別エラー処理も維持する。TTS/RVCの断りは、どの状態コードでも、応答のオン・オフ方向が現在の要求と一致するときだけ待機を解除する。断られたONはONの待機を、断られたOFFはOFFの待機を解除し、あとから送った逆向きの要求の待機は残す。断りのあと、TTSはどの状態コードでも状態を再取得し、RVCは404・423・500のときに再取得する。送信失敗はその送信がまだ持っている待機だけを解除する。
 - 旧CTranslate2ダウンロードでは、同じエンドポイントで別の重みを同時に要求できる。404・423・500の`result.data.weight_type`に失敗した重みだけを返し、その項目の待機・進捗を解除する。500の再取得先は`/get/data/selectable_<名前>_type_dict`である。`is_downloaded`を成功と推測して書き換えない。他の要求の値や秘密情報はエラーへ転記しない。
 - 入力欄からの送信（`/run/send_message_box`）も、複数が同じロックを待つことがある。404・423・500では`result`を`{"message": 元の結果, "data": {"id": 行のID}}`にして、失敗した行だけを失敗と表示する。本文はエラーに入れない。IDのないエラー（文字列のIDを持たない要求）は、処理中の入力の行をすべて未確認の失敗として扱う。
@@ -453,7 +453,7 @@ Linuxの判定はD-Busのセッションバスに依存し、バスに接続で�
 ```mermaid
 sequenceDiagram
   participant UI as UI（main）
-  participant S as サイドカー
+  participant S as 中核
   UI->>S: 起動（spawn）
   Note over S: 受信スレッド、処理ワーカー3本、監視の知らせを処理するスレッドが先に動き出す
   S-->>UI: /run/connected_network
@@ -465,18 +465,18 @@ sequenceDiagram
   UI->>S: /run/feed_watchdog（20秒ごと）
 ```
 
-1. サイドカーは受信スレッド、処理ワーカー、監視の知らせを処理するスレッドを動かしてから`controller.init()`を実行する。初期化の間に届いた要求のうち、`mapping`で`"status": False`のもの（翻訳・音声認識のオンオフ、メッセージ送信など）はロック中として扱う。
+1. 中核は受信スレッド、処理ワーカー、監視の知らせを処理するスレッドを動かしてから`controller.init()`を実行する。初期化の間に届いた要求のうち、`mapping`で`"status": False`のもの（翻訳・音声認識のオンオフ、メッセージ送信など）はロック中として扱う。
 2. 初期化の最後に、ほぼすべての`/get/data/…`の結果を1つにまとめた`/run/initialization_complete`を送る。ネットワークを使う`available_releases`と`realtime_asr_models`、画面の調査をする`ocr_readiness`、実行中の状態を示す`ocr_capture_status`、`vrchat_osc_presence`、`telemetry_preview`、`tts_engine_voices`、システムの書体を調べる`overlay_font_missing_languages`、GPUのメモリーを読む`gpu_memory`の9つは含めない（中核の`controller/lifecycle.rs`の`INIT_EXCLUDED`）。`realtime_asr_models`は、UIが`/run/initialization_complete`を受けた後に要求する。値を取れなかった項目は`null`になる。
 3. UIは`/run/initialization_complete`の各項目を対応する受信先に配り、`IsBackendReady`を真にしてメイン画面の操作を有効にする（それまでは操作できない仮の表示。[初期化中の扱い](cross-cutting.md#初期化中オフライン能力の不足)）。各取得先が必要とする配列・オブジェクト・文字列・数値・真偽値の形を先に確かめる。APIキーや未選択のモデルなど、未設定を表す`null`は受け付ける。必須の値が欠けている、形が違う、または反映時に例外が出た場合は、その項目の安全な初期値を残して後続の項目へ進む。言語の初期値には全タブの表示枠を用意し、取得できていない言語名は既存の読み込み中の表示にする。失敗した項目名と理由を1回ずつコンソールに記録し、値自体は記録しない。失敗があれば、同じ結果に含まれるUIの言語で、一部の設定を読み込めなかったことを既存の消えない警告通知で知らせる。音声・音声サーバー・リアルタイム音声認識・モデル取得の状態は、このときUIから改めて取りに行く。
 4. 全エンドポイントのロックが外れるのは`init()`が戻ったあとである。
 
-起動の所有者は`sessionRegistry.backend_session_owner`に保持する（`src-ui/logics/state/sessionRegistry.ts`。作るのは`src-ui/logics/common/sidecarSession.ts`）。複数のコントローラーやStrictModeのeffect再実行、エラー境界からの再マウントは同じセッションに接続し、サイドカーを重複起動しない。stdout、stderr、close、errorと非同期処理の完了は、そのセッションが現在のものか確かめる。古い子プロセスの通知や書き込みの完了で、新しいセッションの状態を変えない。
+起動の所有者は`sessionRegistry.backend_session_owner`に保持する（`src-ui/logics/state/sessionRegistry.ts`。作るのは`src-ui/logics/common/sidecarSession.ts`）。複数のコントローラーやStrictModeのeffect再実行、エラー境界からの再マウントは同じセッションに接続し、中核を重複起動しない。stdout、stderr、close、errorと非同期処理の完了は、そのセッションが現在のものか確かめる。古い子プロセスの通知や書き込みの完了で、新しいセッションの状態を変えない。
 
 spawnの拒否、子プロセスができる前のコマンドのerror、初期化完了の200通知を受け取る前の予期しない終了は`BackendStartupState`を`failed`にする。spawnの成功と初期化完了は別に記録する。動作中のerror（stdout・stderrの読み取りの失敗など）は、子プロセスを止めずに記録だけする。失敗の理由（spawnできなかったか、準備前に終了したか。終了ならコードまたはシグナル）を`BackendStartupFailure`に記録し、UIは操作できないメイン画面の上に消えない起動失敗のダイアログを出して、理由と次の行動、「もう一度起動する」と終了のボタンを示す。準備完了の判定は`BackendStartupState`と`IsBackendReady`から導き（`src-ui/logics/common/startupPhase.ts`）、別の状態は持たない。利用者が押した場合だけ、失敗したspawnの完了と子プロセスの終了処理を待って再試行する。待機中はダイアログを閉じて起動中の表示に戻し、連打を無視する。終了処理に失敗した場合は新しい子プロセスを起動せず、失敗の案内に戻す。自動再試行や、不確かな書き込みの再送はしない。
 
 Rustの中核は、準備の途中で止まったときも終了コードで知らせる（`native/core/src/backend.rs`）。準備の処理がpanicしたとき、または準備のスレッドを起動できなかったときは`101`（`STARTUP_FAILED_EXIT`）、準備が180秒（`STARTUP_LIMIT`）たっても終わらないときは`124`（`STARTUP_TIMEOUT_EXIT`）で終わり、エンドポイントは開かない。期限を過ぎてから準備が終わっても、開かない。`error.log`には決まった1行だけを書き、panicの文言は書かない（利用者の発言を含むことがあるため）。起動失敗のダイアログは、この2つのコードを「内部のエラーで止まった」「時間内に終わらなかった」と言い分け、それ以外はコードを添えて「準備の途中で終了した」と示す。
 
-`failed`と`stopped`のどちらでも`IsBackendReady`を偽にし、グローバルホットキーとQuick Chatの送信を無効にする。初期化後に終了した場合はメイン画面を残し、起動中の操作できない表示には戻さない。メインの機能スイッチは最後に確認した値を保持するが、動作中とは表示せず、接続が切れたことを文言とアクセシブル名で示して操作を無効にする。サイドカーがない間は、これらのスイッチから要求を送らない。
+`failed`と`stopped`のどちらでも`IsBackendReady`を偽にし、グローバルホットキーとQuick Chatの送信を無効にする。初期化後に終了した場合はメイン画面を残し、起動中の操作できない表示には戻さない。メインの機能スイッチは最後に確認した値を保持するが、動作中とは表示せず、接続が切れたことを文言とアクセシブル名で示して操作を無効にする。中核が動いていない間は、これらのスイッチから要求を送らない。
 
 中核の起動・入力・終了は、Tauriのコマンド`backend_start`、`backend_write`、`backend_kill`で行う（`src-tauri/src/backend_host.rs`）。3つとも`main`ウィンドウからの呼び出しだけを受け付け、ほかのウィンドウには`backend_forbidden`を返す。入力と終了は、起動のときに渡したセッションIDが今の実行と一致するときだけ働く。新しく起動すると、前の実行を止めてから始める。アプリはshellプラグインを入れない（0.4まではPythonのサイドカーの起動に使っていた）。リンクはopenerプラグインの一覧だけで開く。UIはファイルの読み書きとHTTPの要求を自分でしないので、fsとhttpのプラグインはアプリに入れない（セキュリティ監査SEC-05）。`src-ui/logics/common/appPermissions.test.ts`が、権限の一覧とUIの呼び出し方を照合する。
 
@@ -491,20 +491,20 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 - 入力中表示の開始（`/run/typing_message_box`）と停止（`/run/stop_typing_message_box`）は、共通の`/lock/typing_message_box`で受信順に処理する。先の開始を取り出したワーカーが処理を始める前でも、後の停止が追い越すことはない。要求と応答の形式、通常のロック待機上限は変えない。
 - 初期化前のロック（`"status": False`）に当たった要求は同じロックの先頭に保持し、0.1秒ごとに再試行する。300回（約30秒）で423を返す。再試行までの待機もワーカーを専有しない。
 - 次の要求はキューを通らず、受信した時点で処理する。止める操作が、ほかの重い処理の後ろで待たないためである: `/run/stop_voice`、`/run/disable_tts`、`/run/mute_voice`、`/run/resume_voice`、`/run/stop_direct_voice`、`/run/stop_realtime_asr`、`/run/stop_speech_server`、`/run/stop_voice_audition`（中核のみ）。
-- `/run/feed_watchdog`もキューを通らず、専用のスレッドが受信順に処理する。3本のワーカーが重い処理で埋まっても監視への知らせが遅れず、動いているサイドカーを監視が止めないためである。
+- `/run/feed_watchdog`もキューを通らず、専用のスレッドが受信順に処理する。3本のワーカーが重い処理で埋まっても監視への知らせが遅れず、動いている中核を監視が止めないためである。
 - 受信スレッドは一部の要求に世代番号を付ける（`/run/send_message_box`の`_voice_generation`など）。キューで待つ間に停止操作があった要求の音声を、あとから鳴らさないためである（[横断的な振る舞い](cross-cutting.md#停止とミュート)）。
 - `/run/start_realtime_asr`と、リアルタイム音声認識を使うメインスイッチ（`/set/enable/transcription_send`、`/set/enable/transcription_receive`）には、受信時の`_realtime_generation`を付ける。サーバーの準備中もその世代を保ち、後から届いた停止で古くなった要求は録音を開始しない。メインスイッチでは既存の400 `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY`（`data: false`、`details.reason: realtime_stale_start`）を返す。取り消された要求が起動した内蔵サーバーは、別の開始処理や動作中の音声認識が使っていなければ解放する。
 
 ### 言語の変更の対応づけ
 
-`selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、サイドカーを起動し直すまで言語を変えられない。IDは要求の`request_id`としてサイドカーに送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
+`selected_your_languages`、`selected_target_languages`、`selected_translation_engines`、`selected_tab_no`への書き込みだけは、UIが要求ごとにIDと送る前の状態を覚えておく（`src-ui/logics/main/languageMutationCoordinator.ts`）。400・404・423・500が返ったときは、言語に関する値をすべて読み直す。30秒以内に応答がないときは「未確認」として示すが、要求の持ち主は手放さず、最後の応答を待つ。書き込みがまだ動いているかもしれない間、その書き込みが前提にした設定を変えないためである。そのため応答が失われると、中核を起動し直すまで言語を変えられない。IDは要求の`request_id`として中核に送り（#1327）、それを返す応答だけが書き込みを終える。もう一方のウィンドウが同じ設定へ書いた応答を、この書き込みのものと取り違えない。`request_id`のない応答は`endpoint`で対応づける。
 
 ## 監視と終了
 
-- UIは起動後20秒ごとに`/run/feed_watchdog`を送る。セッションごとのタイマーは1つで、最後のコントローラーが外れると解除し、再接続時に再開する。アンマウント後にspawnが完了しても、コントローラーがなければタイマーを作らない。サイドカーは60秒届かなければ自分を止める（`WATCHDOG_TIMEOUT`、`WATCHDOG_INTERVAL`）。止める処理が30秒で終わらなければプロセスを強制終了する。
+- UIは起動後20秒ごとに`/run/feed_watchdog`を送る。セッションごとのタイマーは1つで、最後のコントローラーが外れると解除し、再接続時に再開する。アンマウント後にspawnが完了しても、コントローラーがなければタイマーを作らない。中核は60秒届かなければ自分を止める（`WATCHDOG_TIMEOUT`、`WATCHDOG_INTERVAL`）。止める処理が30秒で終わらなければプロセスを強制終了する。
 - メインウィンドウを閉じるときは、閉じるボタンでも、Alt+F4やタスクバーからでも、`/run/shutdown`を1回だけ送り、2秒待ってからウィンドウを破棄する（`src-ui/logics/common/useWindow.ts`の`WindowCloseController`）。2秒で終わらなかった終了処理は、アプリの終了時に中核の実行を止める（`BackendHost::shutdown`）ため、最後まで実行されない。
-- stdinが閉じたら（EOF）、サイドカーはUIが終わったとみなし、監視の期限を待たずに監視の期限切れと同じ終了処理（`escalateShutdown`）に入る。停止を頼まれた後のEOFでは何もしない。UIが止まったまま出力を読まない場合に止めるのは、引き続き監視の役目である。
-- サイドカーのプロセスが終わると、UIは通常のatom、言語変更、TTS/RVC、音声サーバー、リアルタイムASR、モデル取得の待機を解除する。動作中だったダウンロードやサーバーには利用不可の状態を表示し、待機中だった操作を再送しない。停止後のポーリングは送信しない。
+- stdinが閉じたら（EOF）、中核はUIが終わったとみなし、監視の期限を待たずに監視の期限切れと同じ終了処理（`escalateShutdown`）に入る。停止を頼まれた後のEOFでは何もしない。UIが止まったまま出力を読まない場合に止めるのは、引き続き監視の役目である。
+- 中核が終わると、UIは通常のatom、言語変更、TTS/RVC、音声サーバー、リアルタイムASR、モデル取得の待機を解除する。動作中だったダウンロードやサーバーには利用不可の状態を表示し、待機中だった操作を再送しない。停止後のポーリングは送信しない。
 - `/run/shutdown`、`/run/update_software`、`/run/update_cuda_software`による予定された終了でない限り、処理部分が停止したので再起動が要ることを既存の消えない通知で知らせる（`StartPythonController.tsx`）。予定された終了でも待機は解除する。終了予定はセッションごと、エンドポイントごとに保持し、送信失敗や200以外の応答で解除する。更新のダウンロード・検証失敗も解除の対象で、更新中の画面も戻す。その後のクラッシュは通常どおり通知する。終了予定は次のセッションへ持ち越さない。
 
 ## stderrとログ

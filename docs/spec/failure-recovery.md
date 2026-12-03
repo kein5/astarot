@@ -4,7 +4,7 @@
 
 This page describes what is kept when an operation on settings, models or app updates fails partway (#517). It covers the Rust core from 0.5.0 (`native/core`, `native/ops`) and Tauri (`src-tauri`). The Python backend up to 0.4 (`src-python/`) is not started by the app from 0.5.0, and was removed from the repository as well in 0.6.0.
 
-File formats and locations are in [Data formats and storage](data-and-persistence.md), how a failed save is reported is in [Cross-cutting behavior](cross-cutting.md#サイドカーでの保存), and update destinations and signatures are in [App updates](external-interfaces.md#アプリの更新). This page does not repeat them and gives only the promises for failures.
+File formats and locations are in [Data formats and storage](data-and-persistence.md), how a failed save is reported is in [Cross-cutting behavior](cross-cutting.md#中核での保存), and update destinations and signatures are in [App updates](external-interfaces.md#アプリの更新). This page does not repeat them and gives only the promises for failures.
 
 ## What is not guaranteed
 
@@ -97,7 +97,7 @@ For every way of installing, when the download or the signature check fails, no 
 
 設定、モデル、アプリの更新で、操作が途中で失敗しても何を保つかを書く（#517）。対象は 0.5.0 からの Rust の中核（`native/core`、`native/ops`）と Tauri（`src-tauri`）である。0.4 までの Python バックエンド（`src-python/`）は、0.5.0 からアプリが起動せず、0.6.0 でリポジトリからも消した。
 
-ファイルの形と置き場所は[データ形式と保存](data-and-persistence.md)に、保存の失敗の知らせ方は[横断的な振る舞い](cross-cutting.md#サイドカーでの保存)に、更新の宛先と署名は[アプリの更新](external-interfaces.md#アプリの更新)にある。ここでは同じことを繰り返さず、失敗したときの約束だけを書く。
+ファイルの形と置き場所は[データ形式と保存](data-and-persistence.md)に、保存の失敗の知らせ方は[横断的な振る舞い](cross-cutting.md#中核での保存)に、更新の宛先と署名は[アプリの更新](external-interfaces.md#アプリの更新)にある。ここでは同じことを繰り返さず、失敗したときの約束だけを書く。
 
 ## 保証しないこと
 
