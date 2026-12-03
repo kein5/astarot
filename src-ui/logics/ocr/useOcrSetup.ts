@@ -67,13 +67,14 @@ export const ocrWaitOutcome = (waiting: readonly OcrWait[] | null, state: Waited
     return null;
 };
 // Whether every model missing now is on its way from the dialog: the wait has it, and its own
-// download is under way or ready, or its start's answer is still to come. Closing the dialog keeps the wait only then, so a download
+// download, which the start's answer named, is under way or ready (decision 2 of PR #1826, decided
+// (a)); a start whose answer is still to come is not yet a download. Closing the dialog keeps the wait only then, so a download
 // started elsewhere, later, does not turn chat reading on; nor does a model that came to be missing
 // after the wait began (the reading language changed), which the wait does not have.
 export const ocrWaitOnItsWay = (waiting: readonly OcrWait[] | null, state: WaitedState, missing: readonly string[]): boolean =>
     !!waiting && missing.every(id => {
         const wait = waiting.find(item => item.id === id);
-        return !!wait && (!!wait.answering || isHere(wait, state, missing) || ACTIVE.includes(ownPhase(wait, state)));
+        return !!wait && (isHere(wait, state, missing) || ACTIVE.includes(ownPhase(wait, state)));
     });
 // The wait for the models missing now, as a download is started for `id`: that model's wait begins
 // anew, waiting for this start's answer, and follows the job it names, even when the readiness no

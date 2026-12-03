@@ -329,7 +329,7 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     // with nothing missing.
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, unanswered: true }], state({}), []), "unanswered");
     assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, answering: true }], state({}), []), null);
-    assert.equal(setup.ocrWaitOnItsWay([{ id: "base", job: null, answering: true }], state({}), ["base"]), true, "its start's answer is to come");
+    assert.equal(setup.ocrWaitOnItsWay([{ id: "base", job: null, answering: true }], state({}), ["base"]), false, "its start's answer is to come: no download yet");
     // A later download or check of the model took the place of the dialog's: how that went is not known.
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), "abandoned");
     assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), false);
@@ -518,4 +518,20 @@ test("a model the dialog started is still followed once the readiness no longer 
     assert.equal(late.waiting(), null);
     assert.deepEqual(late.events.filter(event => event[0] === "warning" || event[0] === "chat reading"),
         [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+});
+
+test("closing before a start's answer came ends the wait, and the answer that comes later turns nothing on", async context => {
+    const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    s.show();
+    let answer!: (reply: IpcReply) => void;
+    s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    s.click("close");
+    assert.equal(s.waiting(), null, "no download from the dialog is known yet");
+    answer({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "10", jobs: { base: { job_id: "1", phase: "queued" } } } });
+    await settled();
+    s.state.jobs = { base: { job_id: "1", phase: "ready" } };
+    s.state.readiness = { required_models: ["base"], missing_models: [] };
+    s.render(); s.render();
+    assert.equal(s.waiting(), null);
+    assert.equal(s.events.some(event => event[0] === "chat reading"), false);
 });
