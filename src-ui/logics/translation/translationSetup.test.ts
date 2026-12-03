@@ -522,3 +522,38 @@ test("a later start's job ready as an earlier start's answer is found missing is
     assert.equal(s.waiting(), null);
     assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
 });
+
+// #1820: nothing is applied or turned on by itself while an earlier start's answer is still to come.
+test("a later start's job waits for an earlier start's answer before it is applied", async context => {
+    const refused: IpcReply = { ok: false, reason: "refused", endpoint: "/run/start_model_download", status: 409, result: { error_code: "download_busy" } };
+    const later = async (first: IpcReply) => {
+        const s = await fixture(context);
+        let answer!: (reply: IpcReply) => void;
+        const review = s.press();
+        review.props.onCatalogStart("small-onnx-float32", new Promise<IpcReply>(resolve => { answer = resolve; }));
+        review.props.onCatalogStart("small-onnx-int8", accepted("j1", "10"));
+        await settled();
+        s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+        s.render(); s.render();
+        assert.deepEqual(applies(s.calls), [], "the earlier start's answer is still to come");
+        answer(first);
+        await settled();
+        s.render(); s.render();
+        return s;
+    };
+    // Its answer says it made no job: the later start goes on.
+    const goes = await later(refused);
+    assert.deepEqual(applies(goes.calls), [["/run/apply_model_download", { id: "small-onnx-int8", job_id: "j1", expected: {} }]]);
+    // Its answer never came: nothing is applied, and the notice says how to go on.
+    const stops = await later({ ok: false, reason: "unconfirmed" });
+    assert.deepEqual(applies(stops.calls), []);
+    assert.deepEqual(stops.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
+});
+
+test("a start that could not be sent at all ends the wait, and holds nothing back", async context => {
+    const s = await fixture(context);
+    s.press().props.onCatalogStart("small-onnx-int8", Promise.reject(new Error("no bridge")));
+    await settled();
+    s.render();
+    assert.deepEqual([s.waiting(), s.setup.useTranslationSetup().outstanding, s.notices], [null, 0, []]);
+});

@@ -752,3 +752,39 @@ test("a wait a failed download ended goes once the start it kept gets its answer
     assert.equal(s.waiting(), null);
     assert.equal(s.events.some(event => event[0] === "chat reading" || event[0] === "warning"), false);
 });
+
+test("a model started again waits for the answer of its earlier start before chat reading turns on", async context => {
+    const later = async (first: IpcReply) => {
+        const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+        s.show();
+        let answer!: (reply: IpcReply) => void;
+        s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+        // Started again before the first answer came: its wait takes the first one's place.
+        await s.start("base", accepted("base", "b2", "11"));
+        s.state.jobs = { base: { job_id: "b2", phase: "ready" } };
+        s.state.readiness = { required_models: ["base"], missing_models: [] };
+        s.render(); s.render();
+        assert.equal(s.events.some(event => event[0] === "chat reading"), false, "the first start's answer is still to come");
+        answer(first);
+        await settled();
+        s.render(); s.render();
+        return s;
+    };
+    // The first answer names a job (one the second start took over): the wait arrives then.
+    const goes = await later({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "10", jobs: { base: { job_id: "b1", phase: "queued" } } } });
+    assert.deepEqual(goes.events.filter(event => event[0] === "chat reading"), [["chat reading", true]]);
+    // The first answer never came: nothing turns on, and the notice says how to go on.
+    const stops = await later({ ok: false, reason: "unconfirmed" });
+    assert.equal(stops.events.some(event => event[0] === "chat reading"), false);
+    assert.deepEqual(stops.events.filter(event => event[0] === "warning"), [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+});
+
+test("a start that could not be sent at all ends the wait, and holds nothing back", async context => {
+    const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    s.show();
+    s.models()?.onStart("base", Promise.reject(new Error("no bridge")));
+    await settled();
+    s.render();
+    assert.deepEqual([s.waiting(), s.setup().outstanding], [null, 0]);
+    assert.equal(s.events.some(event => event[0] === "warning" || event[0] === "chat reading"), false);
+});

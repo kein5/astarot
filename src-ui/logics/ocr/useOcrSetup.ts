@@ -37,6 +37,10 @@ export interface OcrSetup {
     // is said once it is.
     unanswered: number;
     clearUnanswered: () => void;
+    // The dialog's starts whose answer is still to come (#1820), wherever their wait went (another
+    // start of the same model took its place, a failure ended it): while one is, the wait does not
+    // arrive, as that answer may yet be found missing, and its notice says to turn chat reading on.
+    outstanding: number;
     // A download the dialog started for a model, with the answer of its start; `missing`: the models
     // missing now, all of them waited for.
     follow: (missing: readonly string[], id: string, started: Promise<Sent>) => void;
@@ -108,7 +112,8 @@ export const ocrWaitFor = (missing: readonly string[], waiting: readonly OcrWait
 // its language are missing. The dialog it opens offers them, each with its review
 // (source, license, size, consent) before it downloads (#1241). The wait for the
 // downloads outlives the dialog.
-const setup = createDomainStore<Pick<OcrSetup, "open" | "waiting" | "unanswered">>("ocrSetup", { open: false, waiting: null, unanswered: 0 });
+const setup = createDomainStore<Pick<OcrSetup, "open" | "waiting" | "unanswered" | "outstanding">>("ocrSetup",
+    { open: false, waiting: null, unanswered: 0, outstanding: 0 });
 // A wait that can no longer arrive: it ends, unless a start's answer is still to come. Then the
 // starts waiting for their answer stay, and every other model is kept as ended, so that nothing
 // arrives, and a model started again from the dialog waits for those answers too.
@@ -129,7 +134,9 @@ const follow = (missing: readonly string[], id: string, started: Promise<Sent>):
     const waiting = ocrWaitFor(missing, setup.get("waiting"), id);
     setup.set("waiting", waiting);
     const mine = waiting?.find(wait => wait.id === id);
-    void started.then(reply => {
+    setup.set("outstanding", count => count + 1);
+    const answered = (reply: Sent) => {
+        setup.set("outstanding", count => Math.max(0, count - 1));
         const job = acceptedJob(reply, id);
         // Its wait is left as it is: the dialog ends whatever wait there is once it says this.
         if (job === "unknown") { setup.set("unanswered", count => count + 1); return; }
@@ -137,13 +144,15 @@ const follow = (missing: readonly string[], id: string, started: Promise<Sent>):
         if (!mine || !now?.includes(mine)) return;
         if (job === "none") abandon(now.map(wait => wait === mine ? { id: wait.id, job: null } : wait));
         else setup.set("waiting", now.map(wait => wait !== mine ? wait : bindJob({ id: wait.id, job: null }, job)));
-    });
+    };
+    // A start that could not be sent at all made no job.
+    void started.then(answered, () => answered(null));
 };
 const clearUnanswered = (): void => setup.set("unanswered", 0);
 export const useOcrSetup = (): OcrSetup => {
     const { open: setOpen, waiting: setWaiting } = setup.setters;
     return { open: setup.useValue("open"), show: () => setOpen(true), setOpen, waiting: setup.useValue("waiting"), setWaiting, follow,
-        unanswered: setup.useValue("unanswered"), clearUnanswered, abandon: () => {
+        unanswered: setup.useValue("unanswered"), clearUnanswered, outstanding: setup.useValue("outstanding"), abandon: () => {
             const now = setup.get("waiting");
             if (now) abandon(now);
         } };

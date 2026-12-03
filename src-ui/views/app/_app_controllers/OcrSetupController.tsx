@@ -27,7 +27,7 @@ type ModelReadiness = { required_models?: readonly string[] | null; missing_mode
 // download of the same model started elsewhere neither ends the wait nor counts as the dialog's.
 export const OcrSetupController = () => {
     const { t } = useI18n();
-    const { open, setOpen, waiting, setWaiting, follow, unanswered, clearUnanswered, abandon } = useOcrSetup();
+    const { open, setOpen, waiting, setWaiting, follow, unanswered, clearUnanswered, outstanding, abandon } = useOcrSetup();
     const { currentOcrModelReadiness, getOcrModelReadiness } = useOcr();
     const { state: downloads } = useModelDownloads();
     const { switches: { ocr: { set: setOcrCapture } } } = useMainFunction();
@@ -63,7 +63,9 @@ export const OcrSetupController = () => {
     // one that came while this controller was not drawn. As it says to turn chat reading on, nothing
     // is turned on by itself any more: whatever wait there is now ends, and the dialog closes, so no
     // later start carries on without a new press of the switch. Said once: the store forgets it then.
-    const outcome = unanswered > 0 ? "unanswered" : ocrWaitOutcome(waiting, downloads, missing);
+    // Nor does the wait arrive while any start's answer is still to come, wherever its wait went.
+    const reached = ocrWaitOutcome(waiting, downloads, missing);
+    const outcome = unanswered > 0 ? "unanswered" : reached === "arrived" && outstanding > 0 ? null : reached;
     useEffect(() => {
         const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, showNotification_Warning, t, clearUnanswered, abandon } = latest.current;
         if (outcome === "arrived") {

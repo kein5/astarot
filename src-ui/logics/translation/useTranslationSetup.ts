@@ -34,12 +34,15 @@ export interface TranslationSetup {
     // place, or the controller was not drawn), and clears them.
     unanswered: number;
     clearUnanswered: () => void;
+    // The review's starts whose answer is still to come (#1820). While one is, nothing is applied or
+    // turned on by itself: its answer may yet be found missing, and its notice says to do it by hand.
+    outstanding: number;
     chooseRequests: number;
     chooseTranslator: () => void;
 }
 
 // Main-window only.
-const setup = createDomainStore<Pick<TranslationSetup, "request" | "waiting" | "chooseRequests" | "unanswered">>("translationSetup", {
+const setup = createDomainStore<Pick<TranslationSetup, "request" | "waiting" | "chooseRequests" | "unanswered" | "outstanding">>("translationSetup", {
     // The request to review and fetch the built-in translation model: raised when the user turns
     // Translation on without it, or asks from the empty conversation. `resume` is true when the
     // switch should be tried again once the model is there. `weightType` names the model to review
@@ -54,6 +57,7 @@ const setup = createDomainStore<Pick<TranslationSetup, "request" | "waiting" | "
     // stays out of the hooks the VR panel's views import.
     chooseRequests: 0,
     unanswered: 0,
+    outstanding: 0,
 });
 // The download started from the review: the wait begins at once, and follows the job the core
 // accepted once the start's answer names it. A start that made no job ends the wait, so a later
@@ -62,21 +66,25 @@ const setup = createDomainStore<Pick<TranslationSetup, "request" | "waiting" | "
 // fix does, decision 1 of PR #1806), whatever became of the wait in the meantime.
 const follow = (wait: TranslationWait, started: Promise<Sent>): void => {
     setup.set("waiting", wait);
-    void started.then(reply => {
+    setup.set("outstanding", count => count + 1);
+    const answered = (reply: Sent) => {
+        setup.set("outstanding", count => Math.max(0, count - 1));
         const job = acceptedJob(reply, wait.model);
         if (job === "unknown") setup.set("unanswered", count => count + 1);
         if (setup.get("waiting") !== wait) return;
         setup.set("waiting", typeof job === "object" ? bindJob(wait, job) : null);
-    });
+    };
+    // A start that could not be sent at all made no job.
+    void started.then(answered, () => answered(null));
 };
 const clearUnanswered = (): void => setup.set("unanswered", 0);
 
 export const useTranslationSetup = (): TranslationSetup => {
     const request = setup.useValue("request"), waiting = setup.useValue("waiting"), chooseRequests = setup.useValue("chooseRequests");
-    const unanswered = setup.useValue("unanswered");
+    const unanswered = setup.useValue("unanswered"), outstanding = setup.useValue("outstanding");
     const { request: setRequest, waiting: setWaiting, chooseRequests: setChooseRequests } = setup.setters;
     const open = (resume = false, weightType: string | null = null): void =>
         setRequest(previous => previous ?? { resume, weightType });
     const chooseTranslator = (): void => setChooseRequests(count => count + 1);
-    return { request, open, setRequest, waiting, setWaiting, follow, unanswered, clearUnanswered, chooseRequests, chooseTranslator };
+    return { request, open, setRequest, waiting, setWaiting, follow, unanswered, clearUnanswered, outstanding, chooseRequests, chooseTranslator };
 };

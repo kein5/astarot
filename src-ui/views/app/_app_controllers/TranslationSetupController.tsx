@@ -21,7 +21,10 @@ import { TranslationModelReviewDialog } from "../config_page/setting_section/set
 // of the same model, started elsewhere, is neither applied for it nor ends the wait.
 export const TranslationSetupController = () => {
     const { t } = useI18n();
-    const { request, setRequest, waiting, setWaiting, follow, unanswered, clearUnanswered, chooseRequests } = useTranslationSetup();
+    const { request, setRequest, waiting, setWaiting, follow, unanswered, clearUnanswered, outstanding, chooseRequests } = useTranslationSetup();
+    // Nothing is applied or turned on by itself while a start's answer is found missing (its notice
+    // says to do it by hand), or is still to come, as it may yet be found missing (#1820).
+    const held = unanswered > 0 || outstanding > 0;
     const { currentCTranslate2WeightTypeStatus, currentSelectedCTranslate2WeightType, currentSelectedTranslationComputeDevice } = useTranslation();
     const { current: currentTranslationStatus, set: setTranslation } = useMainFunction().switches.translation;
     const { showNotification_Success, showNotification_Warning } = useNotificationStatus();
@@ -60,17 +63,17 @@ export const TranslationSetupController = () => {
     // Applied once; the core then marks the weight downloaded, and the switch goes on.
     const ready = ours?.phase === "ready" ? ours.job_id : null;
     const sent = useRef<string | null>(null);
-    // Not while a start's answer is found missing: its notice says to apply the model by hand, and
-    // ends the wait (below).
+    // Not while a start's answer is found missing, or is still to come (held): its notice says to
+    // apply the model by hand, and ends the wait (below).
     useEffect(() => {
-        if (!ready || !waiting || sent.current === ready || unanswered > 0) return;
+        if (!ready || !waiting || sent.current === ready || held) return;
         sent.current = ready;
         void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} }).then(reply => {
             if (reply?.ok) setWaiting(now => now && now.job === ready ? { ...now, applied: true } : now);
         });
-    }, [ready, setWaiting, unanswered]);
+    }, [ready, setWaiting, held]);
     useEffect(() => {
-        if (!waiting || unanswered > 0) return;
+        if (!waiting || held) return;
         if (arrived) {
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
@@ -78,7 +81,7 @@ export const TranslationSetupController = () => {
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
-    }, [arrived, abandoned, unanswered]);
+    }, [arrived, abandoned, held]);
     // A start whose answer never came, wherever it was: nothing is applied or turned on by itself,
     // and the notice says how to go on, whatever became of its wait in the meantime, also one that
     // came while this controller was not drawn (the engine starting again takes it away). As it says
