@@ -783,7 +783,7 @@ impl Core {
     pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let Ok(microphone) = self.microphone.recognition(source) else {
-            return Reply::conflict(super::microphone::IN_USE);
+            return Reply::conflict(super::microphone::IN_USE.as_str());
         };
         if self.realtime_toggles() {
             return self.enable_realtime_toggle(source, on, &microphone);
@@ -794,7 +794,7 @@ impl Core {
         // of the recorder takes the source's lock after its claim: it comes after this start
         // otherwise.
         if !microphone.current() {
-            return Reply::conflict(super::microphone::IN_USE);
+            return Reply::conflict(super::microphone::IN_USE.as_str());
         }
         if self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).is_null() {
             return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));

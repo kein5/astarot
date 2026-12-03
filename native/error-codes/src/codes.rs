@@ -472,6 +472,56 @@ codes! {
     SavedPhraseRecordingConversionRunning = "saved_phrase_recording_conversion_running" => refusal(Conflict),
     SavedPhraseRecordingModelMissing = "saved_phrase_recording_model_missing" => refusal(Conflict),
     SavedPhraseRecordingFailed = "saved_phrase_recording_failed" => refusal(Conflict),
+    // Talk AI (`controller/talk_ai.rs`, `controller/talk_ai/`): a request it cannot take as asked,
+    // answered with 400, and a state that refuses it, answered with 409. The conversation's own
+    // failures are the codes of `astarot-talk-ai`.
+    /// The request does not give the consent the start needs, for its destination.
+    TalkConsentRequired = "talk_consent_required" => refusal(BadRequest),
+    /// The sending band is not shown: nothing leaves the PC before it is (ADR-018).
+    TalkIndicatorRequired = "talk_indicator_required" => refusal(BadRequest),
+    TalkSettingsInvalid = "talk_settings_invalid" => refusal(BadRequest),
+    /// The key to save is not one the service takes.
+    TalkKeyInvalid = "talk_key_invalid" => refusal(BadRequest),
+    /// Playing the answers aloud on an output needs its own consent.
+    TalkOutputConsentRequired = "talk_output_consent_required" => refusal(BadRequest),
+    TalkOutputInvalid = "talk_output_invalid" => refusal(BadRequest),
+    /// The microphone would hear the answers played aloud.
+    TalkMicrophoneFeedback = "talk_microphone_feedback" => refusal(BadRequest),
+    /// The conversation takes turns by itself: a turn cannot be ended by hand.
+    TalkAutomaticTurns = "talk_automatic_turns" => refusal(BadRequest),
+    TalkScreenSourceInvalid = "talk_screen_source_invalid" => refusal(BadRequest),
+    /// The proxy conversation's consent, for its destination and the virtual microphone.
+    TalkProxyConsentRequired = "talk_proxy_consent_required" => refusal(BadRequest),
+    /// The experimental feature is off, or the run ends.
+    TalkDisabled = "talk_disabled" => refusal(Conflict),
+    TalkAlreadyRunning = "talk_already_running" => refusal(Conflict),
+    TalkNotReady = "talk_not_ready" => refusal(Conflict),
+    TalkModelRequired = "talk_model_required" => refusal(Conflict),
+    TalkKeyRequired = "talk_key_required" => refusal(Conflict),
+    /// The secret store could not be read now: the key may well be there.
+    TalkCredentialUnavailable = "talk_credential_unavailable" => refusal(Conflict),
+    TalkAudioAlreadyRunning = "talk_audio_already_running" => refusal(Conflict),
+    TalkScreenAlreadyRunning = "talk_screen_already_running" => refusal(Conflict),
+    /// The model of the conversation does not take images.
+    TalkVisionUnavailable = "talk_vision_unavailable" => refusal(Conflict),
+    /// Talk AI holds the microphone (`controller/microphone.rs`): the recognition of the
+    /// microphone does not start meanwhile.
+    TalkMicrophoneInUse = "talk_microphone_in_use" => refusal(Conflict),
+    // The proxy conversation (`controller/talk_ai/proxy.rs`): what refuses its start. The codes of
+    // what it still needs are also listed in the answer of its readiness, in the order the
+    // settings page shows them.
+    TalkProxyDisabled = "talk_proxy_disabled" => refusal(Conflict),
+    TalkProxyNoticeRequired = "talk_proxy_notice_required" => refusal(Conflict),
+    TalkProxyNamesRequired = "talk_proxy_names_required" => refusal(Conflict),
+    TalkProxyModelRequired = "talk_proxy_model_required" => refusal(Conflict),
+    TalkProxySpeechRequired = "talk_proxy_speech_required" => refusal(Conflict),
+    TalkProxyVirtualMicRequired = "talk_proxy_virtual_mic_required" => refusal(Conflict),
+    TalkProxyListeningRequired = "talk_proxy_listening_required" => refusal(Conflict),
+    /// What the user listens to carries the app's voice. `astarot-talk-ai` also ends a
+    /// conversation with it.
+    TalkProxyFeedback = "talk_proxy_feedback" => refusal(Conflict),
+    /// The conversation's thread could not start.
+    TalkProxyWorker = "talk_proxy_worker" => refusal(Conflict),
 
     // What a feature's state says, or a warning beside a successful answer: state().
     // Realtime recognition's list of inputs (`/get/data/realtime_asr_endpoints`) when it has none
@@ -491,4 +541,19 @@ codes! {
     /// The recording heard nothing: the microphone is off, muted or another one.
     VoiceAuditionRecordingSilent = "voice_audition_recording_silent" => state(),
     SavedPhraseRecordingTimeout = "saved_phrase_recording_timeout" => state(),
+    // Talk AI's voice and screen (`controller/talk_ai/audio.rs`, `controller/talk_ai/screen.rs`):
+    // why they stopped, in the conversation's state.
+    /// The voice's thread could not start.
+    TalkAudioWorker = "talk_audio_worker" => state(),
+    TalkMicrophoneMissing = "talk_microphone_missing" => state(),
+    TalkMicrophoneFailed = "talk_microphone_failed" => state(),
+    TalkOutputFailed = "talk_output_failed" => state(),
+    /// The answers came faster than they could be played.
+    TalkPlaybackOverrun = "talk_playback_overrun" => state(),
+    /// The screen's thread could not start.
+    TalkScreenWorker = "talk_screen_worker" => state(),
+    TalkMonitorUnavailable = "talk_monitor_unavailable" => state(),
+    TalkWindowUnavailable = "talk_window_unavailable" => state(),
+    TalkVrUnavailable = "talk_vr_unavailable" => state(),
+    TalkScreenEncodeFailed = "talk_screen_encode_failed" => state(),
 }

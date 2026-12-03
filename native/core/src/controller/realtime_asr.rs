@@ -1125,8 +1125,8 @@ impl Core {
                 self.publish_realtime_toggle(source, None);
                 // Talk AI took the microphone during the start (its stop of the recognition may
                 // have ended a wait first): answered as a start that came while it held it.
-                if refusal.code == super::microphone::IN_USE || !microphone.current() {
-                    return Reply::conflict(super::microphone::IN_USE);
+                if refusal.code == super::microphone::IN_USE.as_str() || !microphone.current() {
+                    return Reply::conflict(super::microphone::IN_USE.as_str());
                 }
                 return Reply::error(refusal.not_ready(source));
             }
@@ -1140,7 +1140,7 @@ impl Core {
         if active {
             ok(json!(true))
         } else if !microphone.current() {
-            Reply::conflict(super::microphone::IN_USE)
+            Reply::conflict(super::microphone::IN_USE.as_str())
         } else {
             Reply::error(not_ready(source, &code.unwrap_or_else(|| UiErrorCode::RealtimeSessionFailed.as_str().into())))
         }
@@ -1237,7 +1237,7 @@ impl Core {
         let Some(RealtimeStart { source, generation }) = start else { return refused(400, UiErrorCode::RealtimeStartInvalid.as_str()) };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let Ok(microphone) = self.microphone.recognition(source) else {
-            return Reply::conflict(super::microphone::IN_USE);
+            return Reply::conflict(super::microphone::IN_USE.as_str());
         };
         let RealtimeGeneration::At(expected) = generation else {
             return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
@@ -1250,7 +1250,7 @@ impl Core {
             Ok(()) => ok(self.realtime_state()),
             // Talk AI took the microphone during the start: answered as a start that came while
             // it held it, whatever ended the start first.
-            Err(_) if !microphone.current() => Reply::conflict(super::microphone::IN_USE),
+            Err(_) if !microphone.current() => Reply::conflict(super::microphone::IN_USE.as_str()),
             Err(code) => refused(start_status(&code), &code),
         };
         self.publish_realtime_toggle(source, None);
@@ -1368,7 +1368,7 @@ impl Core {
         // seen here, and a later one stops the session placed now.
         if !microphone.current() {
             drop(state);
-            return Err(fail_start(super::microphone::IN_USE));
+            return Err(fail_start(super::microphone::IN_USE.as_str()));
         }
         let recorded = endpoint.name.clone();
         let hint = given_hint(&options);
