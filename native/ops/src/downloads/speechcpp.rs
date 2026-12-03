@@ -20,6 +20,10 @@ struct Reviewed {
     offers: Vec<Offer>,
     id_prefixes: std::collections::BTreeMap<String, String>,
     tiers: Vec<(String, u64)>,
+    /// Recognizer name -> the offered recognizers measured more accurate on the same test set in
+    /// their pinned model cards, the most accurate first (#517). The app offers the first of them
+    /// that the PC can run in place of the name speech.cpp suggests.
+    stronger: std::collections::BTreeMap<String, Vec<String>>,
     profiles: std::collections::BTreeMap<String, Profile>,
 }
 
@@ -89,6 +93,11 @@ fn profiles() -> &'static std::collections::BTreeMap<String, Profile> {
 
 fn tiers() -> &'static [(String, u64)] {
     &reviewed().tiers
+}
+
+/// The recognizers measured more accurate than `name`, the most accurate first ([`Reviewed::stronger`]).
+fn stronger(name: &str) -> &'static [String] {
+    reviewed().stronger.get(name).map_or(&[], Vec::as_slice)
 }
 
 fn snapshot() -> &'static Snapshot {
@@ -190,10 +199,13 @@ pub fn model_profile(id: &str) -> Json {
             let memory = profile.memory.as_ref().and_then(|m| m.get(&file.kind)).copied();
             let tier = memory.map(|bytes| tiers().iter().find(|(_, limit)| bytes <= *limit).map_or("heavy", |(name, _)| name.as_str()));
             let start = if file.kind == model.kind { words(profile.recommended_for.as_ref().unwrap_or(&model.start)) } else { Vec::new() };
+            // Like the recommendation, on the file the name fetches first (#517).
+            let better = if file.kind == model.kind { words(stronger(name)) } else { Vec::new() };
             return Object::new()
                 .with("summary", profile.summary.as_str())
                 .with("languages", words(&model.languages))
                 .with("recommended_for", start)
+                .with("stronger", better)
                 .with("memory_bytes", memory)
                 .with("memory_measured_on", memory.and(profile.memory_measured_on.as_deref()))
                 .with("tier", tier)
@@ -233,8 +245,39 @@ pub fn speech_model(id: &str) -> Json {
 
 #[cfg(test)]
 mod tests {
-    use super::{asr_models, speech_model, type_slug};
+    use super::{asr_models, model_profile, offered, reviewed, speech_model, type_slug};
     use crate::json::Json;
+
+    // #517: a model offered as more accurate is an offered recognizer that takes every language of
+    // the one it stands in for, so taking it loses no language; and the list names each once.
+    #[test]
+    fn a_stronger_recognizer_is_offered_and_takes_every_language_of_the_one_it_replaces() {
+        let model = |name: &str| offered().into_iter().map(|(_, model)| model).find(|model| model.name == name);
+        assert!(!reviewed().stronger.is_empty());
+        for (name, better) in &reviewed().stronger {
+            let base = model(name).unwrap_or_else(|| panic!("{name} is offered"));
+            assert!(!better.is_empty(), "{name}");
+            for (at, other) in better.iter().enumerate() {
+                assert!(other != name && !better[..at].contains(other), "{name}: {other} once, and not itself");
+                let other = model(other).unwrap_or_else(|| panic!("{other} is offered"));
+                assert!(base.languages.iter().all(|code| other.languages.contains(code)), "{} takes every language of {name}", other.name);
+            }
+        }
+    }
+
+    // The list goes with the file the name fetches first, as the recommendation does.
+    #[test]
+    fn the_stronger_recognizers_are_on_the_file_the_name_fetches_first() {
+        let words = |id: &str, key: &str| match model_profile(id).get(key) {
+            Some(Json::Array(rows)) => rows.iter().map(|row| row.as_str().unwrap().to_string()).collect::<Vec<_>>(),
+            other => panic!("{id}: {key} is {other:?}"),
+        };
+        assert_eq!(words("reazonspeech-v2-q8", "stronger"), ["parakeet-tdt_ctc-0.6b-ja"]);
+        assert_eq!(words("qwen3-asr-06b-q8", "stronger"), ["qwen3-asr-1.7b"]);
+        assert!(words("reazonspeech-v2-f16", "stronger").is_empty(), "not the file the name fetches first");
+        assert!(words("qwen3-asr-17b-q8", "stronger").is_empty(), "none measured more accurate");
+        assert!(words("silero-vad-v62", "stronger").is_empty());
+    }
 
     // #1242: the catalog says which recognizers tell the language they hear, from speech.cpp's own
     // languages: Qwen3-ASR and Parakeet TDT v3 do, ReazonSpeech v2 and the Japanese-only ones do not.

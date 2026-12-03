@@ -484,6 +484,55 @@ fn speech_plays_through_the_conversion_in_place_of_the_microphone() {
     assert_eq!(process.speak(&mut std::iter::once(Ok::<_, String>(vec![0; 2])), &|| Ok(()), &mut |_, _| Ok(())), Err(SpeakFailure::Unavailable));
 }
 
+/// #1563: proxy conversation hears the user's voice through the conversion's capture. The tap
+/// hears the microphone as it was captured, also while speech takes its place in what is
+/// converted, and nothing once it is taken away or the session has ended.
+#[test]
+fn the_microphone_tap_hears_the_microphone_and_never_the_speech_in_its_place() {
+    clock_running();
+    let voice = Voice::new("gpu");
+    let route = Arc::new(Route::default());
+    let heard = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let tap = {
+        let heard = heard.clone();
+        Arc::new(move |pcm: &[u8]| heard.lock().unwrap().extend_from_slice(pcm)) as astarot_voice_conversion::MicrophoneTap
+    };
+    let process = VcProcess::rvc(&voice.options(Some(40)), &worker(), None, route.clone(), None).unwrap();
+    process.set_microphone_tap(Some(tap.clone()));
+    process.start(endpoint("microphone", "Audio/Source")).unwrap();
+    eventually("converting", || process.speaking_available());
+    eventually("the tap hears the microphone", || heard.lock().unwrap().len() >= 4 * tone().len());
+    // Speech goes through the conversion in place of the microphone (ADR-007).
+    let before = heard.lock().unwrap().len();
+    process.speak(&mut std::iter::once(Ok::<_, String>(speech(300))), &|| Ok(()), &mut |_, _| Ok(())).unwrap();
+    let speech_part = converted(&5000i16.to_le_bytes().repeat(PART / 2));
+    eventually("the speech is played", || route.played().bytes.chunks(PART).any(|played| played == speech_part));
+    // The tap heard the microphone all the while: the capture's pieces of tone, never the speech.
+    let during = heard.lock().unwrap()[before..].to_vec();
+    assert!(during.len() >= 20 * tone().len(), "the tap stopped hearing while the speech played: {} bytes", during.len());
+    assert!(during.chunks(tone().len()).all(|piece| piece == tone()), "the tap heard something other than the microphone");
+    // Another tap in its place: the first hears nothing more. The capture calls a tap for one
+    // piece at a time, so once the second has heard, a call of the first has ended.
+    let other = Arc::new(AtomicUsize::new(0));
+    let counts = other.clone();
+    process.set_microphone_tap(Some(Arc::new(move |_: &[u8]| {
+        counts.fetch_add(1, Ordering::SeqCst);
+    })));
+    eventually("the other tap hears", || other.load(Ordering::SeqCst) > 0);
+    let kept = heard.lock().unwrap().len();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(heard.lock().unwrap().len(), kept, "a tap taken away still heard the microphone");
+    // No tap, then the first again: it hears again.
+    process.set_microphone_tap(None);
+    process.set_microphone_tap(Some(tap));
+    eventually("the tap hears again", || heard.lock().unwrap().len() > kept);
+    // The session ended, it hears nothing: the close returns once the capture has stopped.
+    assert!(process.close(common::TIMEOUT));
+    let kept = heard.lock().unwrap().len();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(heard.lock().unwrap().len(), kept, "the tap heard the microphone after the session ended");
+}
+
 #[test]
 fn speech_ends_with_the_callers_own_failure_and_is_not_played_on() {
     clock_running();

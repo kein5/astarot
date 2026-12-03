@@ -70,3 +70,24 @@ test("a catalog's recommended rows are found by id: the recognition models, the 
     assert.deepEqual([...catalogRecommendations(catalog, "en", null).keys()], ["qwen", "qwen-tts", "m2m100-418m-onnx-int8"]);
     assert.equal(catalogRecommendations(undefined, "ja", null).size, 0);
 });
+
+// #517: a model recommended in place of speech.cpp's says why: its model card measured it more
+// accurate than speech.cpp's, and, when it is larger, the GPU has room for it.
+test("a model recommended in place of speech.cpp's says it was measured more accurate", async () => {
+    const { CORE_ANSWERS } = await import("../test/coreAnswers.ts");
+    const core = CORE_ANSWERS["/get/data/model_download_catalog"] as Parameters<typeof recognitionRecommendation>[0];
+    const GiB = 1024 ** 3;
+    const pc = { hardware: { phase: "ready" as const, measured_at_ms: 1, devices: [
+        { name: "Vulkan0", description: "GPU", kind: "gpu" as const, memory_total: 12 * GiB, memory_free: 12 * GiB }] }, deviceMode: "auto" };
+    assert.deepEqual(recognitionRecommendation(core, "ja", null), { id: "parakeet-tdt-ctc-06b-ja-q8", reason: { kind: "accuracy", model: "ReazonSpeech v2", gpu: false } });
+    assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"], pc), { id: "qwen3-asr-17b-q8", reason: { kind: "accuracy", model: "Qwen3-ASR 0.6B", gpu: true } });
+    // Without room for it, speech.cpp's own, for telling the language.
+    assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"]), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
+    assert.deepEqual(listeningRecommendation(core, "ja", null, pc), { id: "qwen3-asr-17b-q8", reason: { kind: "accuracy", model: "Qwen3-ASR 0.6B", gpu: true } });
+    assert.deepEqual(listeningRecommendation(core, "ja", null), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
+    // The catalog's marks are the same models.
+    const marked = catalogRecommendations(core, "ja", null, pc);
+    assert.equal(marked.get("parakeet-tdt-ctc-06b-ja-q8")?.reason.kind, "accuracy");
+    assert.equal(marked.get("qwen3-asr-17b-q8")?.reason.kind, "accuracy");
+    assert.equal(marked.has("reazonspeech-v2-q8"), false);
+});

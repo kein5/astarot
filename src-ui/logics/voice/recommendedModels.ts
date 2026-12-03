@@ -7,7 +7,9 @@
 // - speech recognition: the model the first-run setup recommends for the screen's language and the
 //   inputs the chosen uses show (firstRunSetup.ts, #1308 ★2), from speech.cpp's own
 //   recommendations per language (the catalog's `recommended_for`); Listening's own model when that
-//   one cannot tell the language (#1242);
+//   one cannot tell the language (#1242). In place of speech.cpp's, the most accurate model the PC
+//   runs of those its model cards measured more accurate (the catalog's `stronger`, #517): one that
+//   takes no more memory, or one the speech engine's GPU has room for (`pc`);
 // - text to speech: the model the setup recommends for the screen's language (setupChoices.ts);
 // - translation: the built-in default model (translationSetup.ts), whose license allows any use;
 // - the engine and the server: speech.cpp on the bundled server, which the setup prepares.
@@ -17,8 +19,9 @@
 // Pure, so every module a test loads uses the real one (logics/test/hookHarness.ts).
 
 import type { CatalogEntry } from "./modelCatalog";
-import { detectingRecognizer, recommendedListening, recommendedRecognizer, setupSources } from "../setup/firstRunSetup.ts";
-import type { SetupCatalog } from "../setup/firstRunSetup.ts";
+import { detectingRecognizer, recommendedListening, recommendedRecognizer, setupSources, suggestedRecognizer } from "../setup/firstRunSetup.ts";
+import type { RecognizerFit, SetupCatalog } from "../setup/firstRunSetup.ts";
+import { requiredMemory } from "./modelHardwareWarning.ts";
 import { recommendedSpeech } from "../setup/setupChoices.ts";
 import { DEFAULT_TRANSLATION_WEIGHT, translationEntry } from "../setup/translationSetup.ts";
 
@@ -28,9 +31,12 @@ import { DEFAULT_TRANSLATION_WEIGHT, translationEntry } from "../setup/translati
 // not known (one model for one input, or Listening's own).
 // "built_in": the translation's built-in default model.
 // "setup": what the first-run setup prepares (speech.cpp on the bundled server).
+// "accuracy": its model card measured it more accurate than `model`, the one speech.cpp suggests
+// there (#517); `gpu`: it takes more memory, and the speech engine's GPU has room for it.
 export type RecommendationReason =
     | { readonly kind: "language"; readonly language: string; readonly screen: boolean }
     | { readonly kind: "detects"; readonly count: number }
+    | { readonly kind: "accuracy"; readonly model: string; readonly gpu: boolean }
     | { readonly kind: "built_in" }
     | { readonly kind: "setup" };
 
@@ -61,13 +67,22 @@ const byLanguage = (entry: CatalogEntry, language: unknown): RecommendationReaso
     return { kind: "language", language: suggested.includes("en") ? "en" : suggested[0] ?? "en", screen: false };
 };
 
+// The reason of a model recommended in place of the one speech.cpp suggests (#517): it was measured
+// more accurate, and, when it takes more memory, the GPU has room for it.
+const stronger = (entry: CatalogEntry, base: CatalogEntry): RecommendationReason => {
+    const own = requiredMemory(base), memory = requiredMemory(entry);
+    return { kind: "accuracy", model: base.speech?.label ?? base.name, gpu: !(own !== null && memory !== null && memory <= own) };
+};
+
 // Mic input's recognition model: the one the setup recommends for the inputs the chosen uses show
-// (`presets`, USAGE_PRESETS; both inputs when they are not known). One that is there for telling
-// the language says so.
-export const recognitionRecommendation = (catalog: SetupCatalog, language: unknown, presets?: unknown): Recommendation | null => {
+// (`presets`, USAGE_PRESETS; both inputs when they are not known), the strongest the PC runs (`pc`).
+// One that is there for telling the language says so.
+export const recognitionRecommendation = (catalog: SetupCatalog, language: unknown, presets?: unknown, pc: RecognizerFit = {}): Recommendation | null => {
     const sources = setupSources(presets);
-    const entry = recommendedRecognizer(catalog, language, sources);
+    const entry = recommendedRecognizer(catalog, language, sources, pc);
     if (!entry) return null;
+    const base = suggestedRecognizer(catalog, language, sources);
+    if (base && base.id !== entry.id) return { id: entry.id, reason: stronger(entry, base) };
     const detecting = !(sources.mic && sources.speaker) && entry.id === detectingRecognizer(catalog)?.id
         && !(entry.profile?.recommended_for ?? []).includes(primary(language));
     return { id: entry.id, reason: detecting ? { kind: "detects", count: languagesOf(entry).length } : byLanguage(entry, language) };
@@ -75,11 +90,13 @@ export const recognitionRecommendation = (catalog: SetupCatalog, language: unkno
 
 // Listening's own model: one that tells the language, when the model recommended for Mic input
 // cannot and both inputs are in use (#1242). null when Mic input's model serves Listening too.
-export const listeningRecommendation = (catalog: SetupCatalog, language: unknown, presets?: unknown): Recommendation | null => {
+export const listeningRecommendation = (catalog: SetupCatalog, language: unknown, presets?: unknown, pc: RecognizerFit = {}): Recommendation | null => {
     const sources = setupSources(presets);
     if (!(sources.mic && sources.speaker)) return null;
-    const entry = recommendedListening(catalog, recommendedRecognizer(catalog, language, sources));
-    return entry ? { id: entry.id, reason: { kind: "detects", count: languagesOf(entry).length } } : null;
+    const entry = recommendedListening(catalog, recommendedRecognizer(catalog, language, sources, pc), pc);
+    if (!entry) return null;
+    const base = detectingRecognizer(catalog);
+    return { id: entry.id, reason: base && base.id !== entry.id ? stronger(entry, base) : { kind: "detects", count: languagesOf(entry).length } };
 };
 
 // The text-to-speech model the setup recommends for the screen's language.
@@ -96,8 +113,8 @@ export const translationCatalogRecommendation = (catalog: SetupCatalog): Recomme
 
 // The catalog rows recommended in a model catalog, by row id: the recognition models (Mic input's
 // and Listening's own), the text-to-speech model and the translation model.
-export const catalogRecommendations = (catalog: SetupCatalog, language: unknown, presets?: unknown): ReadonlyMap<string, Recommendation> => {
-    const all = [recognitionRecommendation(catalog, language, presets), listeningRecommendation(catalog, language, presets),
+export const catalogRecommendations = (catalog: SetupCatalog, language: unknown, presets?: unknown, pc: RecognizerFit = {}): ReadonlyMap<string, Recommendation> => {
+    const all = [recognitionRecommendation(catalog, language, presets, pc), listeningRecommendation(catalog, language, presets, pc),
         speechRecommendation(catalog, language), translationCatalogRecommendation(catalog)];
     return new Map(all.filter((item): item is Recommendation => item !== null).map(item => [item.id, item]));
 };

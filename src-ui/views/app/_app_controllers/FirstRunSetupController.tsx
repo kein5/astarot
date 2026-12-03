@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
@@ -141,21 +141,30 @@ export const FirstRunSetupController = () => {
     const sources = setupSources(currentUsagePresets.data);
     // What the uses chosen need (#1572): a feature they do not use starts at "do not install".
     const focus = setupFocus(currentUsagePresets.data);
-    const recommendedRecognition = recommendedRecognizer(downloads.catalog, language, sources);
+    // The servers' settings: the device speech recognition runs on, and the text to speech's models.
+    const { settings: speechServers } = useSpeechServers();
+    // The recognition recommended is the strongest this PC runs (#517): the probe, read once the
+    // dialog opens, and the device the engine is set to.
+    const pc = { hardware: downloads.hardware, deviceMode: speechServers?.profiles?.asr?.device };
+    const recommendedRecognition = recommendedRecognizer(downloads.catalog, language, sources, pc);
     // Why it is recommended, under the choice (#1514): the same model, from the same uses.
-    const recognitionReason = recognitionRecommendation(downloads.catalog, language, currentUsagePresets.data)?.reason;
+    const recognitionReason = recognitionRecommendation(downloads.catalog, language, currentUsagePresets.data, pc)?.reason;
     const recognitionChoices = modelChoices(downloads.catalog, ["asr"], recommendedRecognition?.id);
     const [recognitionChoice, setRecognitionChoice] = useState<string | null>(null);
     // null while the catalog is not known yet: nothing chosen, nothing skipped.
     const recognitionValue = recognitionChoice ?? (focus.recognition ? recommendedRecognition?.id ?? null : SKIP);
     const recognitionSkipped = recognitionValue === SKIP;
-    const [consent, setConsent] = useState(false);
+    // The consent is for the models the dialog showed when it was given, in the catalog version then:
+    // when the plan changes after it, it asks again (#517: the PC's probe can make a larger model fit).
+    // Each change of the plan is counted, so a plan that comes back after a change asks again too.
+    const [consentFor, setConsentFor] = useState<{ key: string; plan: number } | null>(null);
+    const plans = useRef({ key: "", count: 0 });
     // The runs of the preparation, one after another (useSetupRuns.ts).
     const runs = useSetupRuns();
     const { run, setRun, translationRun, setTranslationRun, speechRun, setSpeechRun } = runs;
     const draftPlan = recognitionSkipped ? null
         : setupPlan({ catalog: downloads.catalog, language, engine, server, paths, asr: chosenEntry(recognitionChoices, recognitionValue),
-            sources, downloaded: downloads.state.downloaded });
+            sources, downloaded: downloads.state.downloaded, pc });
     const plan = run?.plan ?? draftPlan;
     const view: RunView = { engine, server, paths, jobs: downloads.state.jobs, started: run?.started ?? {}, applied: run?.applied ?? [] };
 
@@ -183,7 +192,6 @@ export const FirstRunSetupController = () => {
 
     // The text to speech (#955): a model for the Japanese or the other languages' voice, downloaded
     // and written into its speech server profile, as the recognition's model is into its own.
-    const { settings: speechServers } = useSpeechServers();
     // The voices the core sent with the catalog (#1579), each the speech server profile of its name.
     const voices = speechTargets(downloads.catalog);
     const speechReadyBefore = voices.some(target => {
@@ -253,6 +261,11 @@ export const FirstRunSetupController = () => {
         ...(translationWork && translationOffered?.entry ? [translationOffered.entry] : []),
         ...(speechWork && speechOffered?.entry ? [speechOffered.entry] : []),
     ];
+    // What the consent is given for: the catalog's version and the models it downloads, in order.
+    const consentKey = [downloads.catalog?.catalog_version ?? "", ...startModels.map(entry => entry.id)].join("\n");
+    if (plans.current.key !== consentKey) plans.current = { key: consentKey, count: plans.current.count + 1 };
+    const consent = consentFor?.key === consentKey && consentFor.plan === plans.current.count;
+    const setConsent = (checked: boolean) => setConsentFor(checked ? { key: consentKey, plan: plans.current.count } : null);
     const startRestrictions: StartRestriction[] = [
         ...(translationWork && translationOffered ? restrictionsToAcknowledge("translation", translationOffered) : []),
         ...(speechWork && speechOffered ? restrictionsToAcknowledge("speech", speechOffered) : []),
@@ -276,7 +289,7 @@ export const FirstRunSetupController = () => {
             speech: speechWork && speechOffered ? { offer: speechOffered, acknowledged: acknowledged.speech } : null,
         });
         // A consent is for the models it was shown with: what is chosen later asks again.
-        setConsent(false);
+        setConsentFor(null);
         setAcknowledged({ translation: [], speech: [] });
     };
     const retry = runs.retry;

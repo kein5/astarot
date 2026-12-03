@@ -36,6 +36,10 @@ export type CatalogProfile = {
     summary: string;
     languages: string[];
     recommended_for: string[];
+    // The recognizers measured more accurate than this one on the same test set in their pinned
+    // model cards, the most accurate first (#517, `stronger` in native/ops/data/speechcpp_asr.json),
+    // on the file the name fetches first. Missing from an older core's answer.
+    stronger?: readonly string[];
     memory_bytes: number | null;
     memory_measured_on: string | null;
     tier: "light" | "medium" | "heavy" | null;

@@ -48,7 +48,7 @@ use astarot_tts::settings::{self as tts_settings, VoiceSettings};
 use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions};
-use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, SpeakFailure, VcProcess, VcRoute};
+use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, MicrophoneTap, SpeakFailure, VcProcess, VcRoute};
 use crate::config::{Setting, keys};
 
 const SETTINGS_KEY: Setting<VoiceSettings> = keys::VOICE_SETTINGS;
@@ -205,6 +205,26 @@ pub struct Voice {
     voicevox: InAppVoicevox,
     /// Where in-app VOICEVOX finds its worker, runtime and voice models.
     voicevox_places: VoicevoxPlaces,
+    /// Who hears the microphone through the running conversion's capture (#1563): every
+    /// conversion passes what it captures here ([`Voice::hear_microphone`]).
+    microphone_tap: Arc<Mutex<Option<MicrophoneTap>>>,
+}
+
+/// A hold on the microphone as the conversion captures it ([`Voice::hear_microphone`]). Dropping
+/// it stops the hearing.
+pub(crate) struct MicrophoneHold {
+    slot: Arc<Mutex<Option<MicrophoneTap>>>,
+    tap: MicrophoneTap,
+}
+
+impl Drop for MicrophoneHold {
+    fn drop(&mut self) {
+        let mut slot = self.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A later hold keeps its own tap.
+        if slot.as_ref().is_some_and(|tap| Arc::ptr_eq(tap, &self.tap)) {
+            *slot = None;
+        }
+    }
 }
 
 /// The places in-app VOICEVOX looks in at each start.
@@ -334,11 +354,13 @@ impl Voice {
             let (platform, app_dir) = (platform.clone(), app_dir.clone());
             Arc::new(move |output| platform.passthrough(&app_dir, output))
         };
+        let microphone_tap: Arc<Mutex<Option<MicrophoneTap>>> = Arc::default();
         let converted: ConvertedFactory = {
             let platform = platform.clone();
             let worker = platform.rvc_worker(&app_dir);
             let settings = weak.clone();
             let runtimes_root = env.state_dir.join("vc_runtimes");
+            let taps = microphone_tap.clone();
             Arc::new(move |options, monitor, output| {
                 // Seed-VC ran on Python and ended with it; a start of it fails as one whose
                 // runtime is missing did.
@@ -361,7 +383,16 @@ impl Voice {
                 // The DirectML runtime (shared with the translation), looked up at each start: it
                 // may have been set up since the app started.
                 let directml = astarot_voice_conversion::runtime::directml_libraries(&runtimes_root).map(|found| found.lib);
-                Ok(Box::new(VcProcess::rvc(&options, &worker, directml.as_deref(), route, monitor)?) as Box<dyn astarot_voice_conversion::DirectBackend>)
+                let process = VcProcess::rvc(&options, &worker, directml.as_deref(), route, monitor)?;
+                // Whoever holds the microphone's hearing now hears what this conversion captures.
+                let taps = taps.clone();
+                process.set_microphone_tap(Some(Arc::new(move |pcm: &[u8]| {
+                    let tap = taps.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                    if let Some(tap) = tap {
+                        tap(pcm);
+                    }
+                })));
+                Ok(Box::new(process) as Box<dyn astarot_voice_conversion::DirectBackend>)
             })
         };
         let direct = Arc::new(DirectVoice::new(passthrough, Some(converted)));
@@ -506,6 +537,7 @@ impl Voice {
             audition,
             voicevox,
             voicevox_places,
+            microphone_tap,
         });
         let _ = voice.route.configure(settings.routing == "managed", Duration::from_secs(3), voice.gate_suppresses_direct(&settings));
         voice.apply_direct_policy(&settings);
@@ -1232,6 +1264,22 @@ impl Voice {
     /// Stops typed chat's speech, where proxy answers play.
     pub(crate) fn cancel_chat_speech(&self) {
         self.bus.cancel_source(&astarot_tts::Source::Chat);
+    }
+
+    /// Whether a conversion captures the microphone now, so that proxy conversation hears the
+    /// user's voice through it ([`Voice::hear_microphone`]) rather than through a second capture
+    /// of the microphone (#1563). The microphone passed through is not heard this way.
+    pub(crate) fn conversion_hears_microphone(&self) -> bool {
+        self.direct.speaking_available()
+    }
+
+    /// Hears the microphone as the conversion captures it, 48 kHz mono s16le, until the hold is
+    /// dropped: the conversion running now and any that starts later. The user's own voice only,
+    /// never the speech that goes through the conversion in its place (ADR-007). One hold at a
+    /// time: a new one takes the place of the one before.
+    pub(crate) fn hear_microphone(&self, tap: MicrophoneTap) -> MicrophoneHold {
+        *self.microphone_tap.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tap.clone());
+        MicrophoneHold { slot: self.microphone_tap.clone(), tap }
     }
 
     fn mute(&self, core: &Core) -> Reply {

@@ -115,6 +115,9 @@ struct State {
     /// The address the user consented to: the screen's consent names it again.
     destination: String,
     local: bool,
+    /// The partner takes pictures of the screen: a cloud service always, the user's own server
+    /// when the user said so (`TALK_AI_LOCAL_VISION`) before the conversation started.
+    vision: bool,
     audio: Option<Arc<audio::Audio>>,
     /// The hold on the microphone while the audio is sent ([`super::microphone`]): let go with
     /// the audio.
@@ -259,6 +262,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         provider: if local { VLLM_OMNI } else if is_gemini { GEMINI } else { OPENAI },
         destination: url.as_str().unwrap_or_default().to_owned(),
         local,
+        vision: !local || core.config().read(keys::TALK_AI_LOCAL_VISION),
         audio: None,
         microphone: None,
         screen: None,
@@ -390,7 +394,10 @@ fn set_key(core: &Core, slot: &str, data: &Value) -> Reply {
 pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_catalog", OPEN, |core, _| ok(json!([
         { "id": OPENAI.id, "name": OPENAI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
-        { "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": false, "cloud": false, "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
+        // The user's own server sees the screen once the user says its model takes images (#388):
+        // vLLM-Omni passes `input_image` on to the model, and Qwen3-Omni takes images.
+        { "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": core.config().read_json(keys::TALK_AI_LOCAL_VISION), "cloud": false,
+          "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
           "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 },
         // #1504: its own key and a model the user names. Google means the Live API for a server's
         // connections; the app connects from the user's PC with the user's key (ADR-018, 4), which
@@ -400,6 +407,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     ])));
     b.get("/get/data/talk_ai_provider", OPEN, keys::TALK_AI_PROVIDER);
     b.get("/get/data/talk_ai_local_url", OPEN, keys::TALK_AI_LOCAL_URL);
+    b.get("/get/data/talk_ai_local_vision", OPEN, keys::TALK_AI_LOCAL_VISION);
     b.with("/set/data/talk_ai_provider", OPEN, |core, data| {
         // A voice is a name of one service's: another partner starts with its own voice (#1504).
         let before = core.config().read_json(keys::TALK_AI_PROVIDER);
@@ -428,6 +436,13 @@ pub(super) fn add(b: &mut Builder<'_>) {
     });
     b.with("/set/data/talk_ai_local_url", OPEN, |core, data| {
         store(core, keys::TALK_AI_LOCAL_URL, data)
+    });
+    // Like the other settings a conversation starts with, a change ends the one in progress.
+    b.with("/set/enable/talk_ai_local_vision", OPEN, |core, _| {
+        store(core, keys::TALK_AI_LOCAL_VISION, &json!(true))
+    });
+    b.with("/set/disable/talk_ai_local_vision", OPEN, |core, _| {
+        store(core, keys::TALK_AI_LOCAL_VISION, &json!(false))
     });
     b.with("/get/data/talk_ai_auth_key", OPEN, |core, _| match core.config().secret(SECRET) {
         Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(SECRET) })),

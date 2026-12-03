@@ -2726,6 +2726,9 @@ recommended:
         language: "speech.cpp recommends this model for {{language}}."
         detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
         detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
+        # #517: measured more accurate than the model speech.cpp suggests, on its model card.
+        accuracy: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here."
+        accuracy_gpu: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here, and your GPU has room for it."
         built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
         setup: "What First-run setup prepares: it runs on your PC and needs no API key."
     # After every reason.
@@ -3716,6 +3719,10 @@ talk_ai:
     local_url:
         label: "Server address"
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
+    # Whether the user's own server is shown the screen (#388): off until its model is said to take images.
+    local_vision:
+        label: "Show this server the screen"
+        desc: "Turn this on when the model on your server takes images, as Qwen3-Omni does. Then \"Screen sharing\" can send it pictures of the screen, each time after you consent."
     conversation:
         title: "Conversation"
     # The partner chosen, beside Start (#1540); it is chosen in the "Who you talk with" fold below.
@@ -3805,6 +3812,8 @@ talk_ai:
         sent_value: "A JPEG every {{seconds}} s, {{px}} px on the long side. Each new picture removes the previous one from the conversation."
         stop_value: "Stopping screen sharing ends the conversation too."
         monitor: "The whole monitor will be sent, including other apps' windows and notifications."
+        # A server of the user's own on another machine, reached with ws:// (#388).
+        unencrypted: "The address starts with ws://, so the pictures cross your network unencrypted. Anyone who can watch that network can see them."
         agree: "Agree and share"
     indicator:
         title: "Talk AI"
@@ -3851,10 +3860,17 @@ talk_ai:
         names:
             label: "Call names"
             desc: "The names people call you by in VRChat, separated by commas: your display name, nicknames and how they are read. Up to five. The proxy answers only after one of them is said."
-            more: "Only the first five names were kept."
+            errors:
+                over_limit: "Call names are up to five, and these are {{count}}. Remove some."
+                # Also the core's refusal of a name (proxy.rs valid_names).
+                talk_settings_invalid: "Each call name is up to 32 characters and has a letter or a digit. Tabs and other control characters cannot be used."
         instructions:
             label: "Your situation"
             desc: "A short note on your situation and how to speak, such as \"Away for 10 minutes. Speak casually in Japanese.\" The proxy states only what is written here. Up to 1,000 characters."
+            errors:
+                too_long: "Your situation is up to 1,000 characters, and this is {{count}}. Shorten it."
+                # Also the core's refusal of the note (proxy.rs valid_note).
+                talk_settings_invalid: "Your situation is up to 1,000 characters. Tabs and other control characters cannot be used."
         engine:
             title: "Who decides the answers"
             desc: "The service that decides from what was heard whether to answer, and what to say."
@@ -3868,9 +3884,15 @@ talk_ai:
             label: "Model"
             desc: "The model's name as the service lists it, such as \"gpt-4.1-mini\" or \"qwen3:8b\". The proxy conversation cannot start until one is entered."
             none: "No model entered"
+            errors:
+                # Also the core's refusal of the model (proxy.rs valid_model).
+                talk_settings_invalid: "Enter the model's name as the service lists it, such as \"qwen3:8b\": up to 128 letters, digits and \".\", \"-\", \"_\", \":\" or \"/\", without spaces."
         local_url:
             label: "Local server address"
             desc: "The OpenAI-compatible address of your server, ending in /v1, on your PC or in your LAN. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1."
+            errors:
+                # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
+                talk_settings_invalid: "Enter the address of a server on your PC or in your LAN, starting with http:// or https://, such as http://127.0.0.1:11434/v1. Spaces, \"?\", \"#\" and \"@\" cannot be used."
         # The values in use, on the line of the limits' "More settings" fold.
         summary: "Listen again after {{resume}} s · Up to {{per_minute}} a minute · Ends by itself: {{auto_stop}}"
         count_value: "{{count}}"
@@ -3910,6 +3932,10 @@ talk_ai:
                 muted: "muted"
                 blocked: "not spoken: it did not pass the checks"
             silent: "Stayed quiet {{count}} times. What was said then is not kept."
+            # The bubbles of three dots that end the transcript, said to screen readers (decided on 2026-12-03).
+            typing:
+                heard: "Someone is speaking"
+                proxy: "Deciding the answer"
             copy: "Copy"
             clear: "Clear"
         consent:

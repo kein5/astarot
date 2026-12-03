@@ -145,7 +145,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     if current.phase != "ready" || data["session_id"].as_u64() != Some(current.id) {
         return Reply::conflict("talk_not_ready");
     }
-    if current.local {
+    if !current.vision {
         return Reply::conflict("talk_vision_unavailable");
     }
     if current.screen.is_some() {
