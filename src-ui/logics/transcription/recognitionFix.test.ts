@@ -192,16 +192,16 @@ test("a wait follows only the job the core accepted, and ends once a later job o
 });
 
 // #517: the model that tells the language is the switch's once its apply wrote the file the job put
-// into the field the switch's server loads. The card's own Apply writes Mic input's.
+// into the field the switch's server loads. An Apply that names no input writes Mic input's.
 test("the switch's server loads a download once its field holds the file the job put", () => {
-    const job = { job_id: "new", paths: { model: "/m/detects.gguf" } };
-    const asr = { model: "/m/a.gguf", listening_model: "/m/detects.gguf" };
-    assert.equal(loadsDownload("speaker", asr, job), true);
-    assert.equal(loadsDownload("mic", asr, job), false, "Mic input keeps its model");
-    assert.equal(loadsDownload("mic", { ...asr, model: "/m/detects.gguf" }, job), true);
-    assert.equal(loadsDownload("speaker", { ...asr, model: "/m/detects.gguf", listening_model: "/m/b.gguf" }, job), false, "written into Mic input's field");
+    const file = "/m/detects.gguf";
+    const asr = { model: "/m/a.gguf", listening_model: file };
+    assert.equal(loadsDownload("speaker", asr, file), true);
+    assert.equal(loadsDownload("mic", asr, file), false, "Mic input keeps its model");
+    assert.equal(loadsDownload("mic", { ...asr, model: file }, file), true);
+    assert.equal(loadsDownload("speaker", { ...asr, model: file, listening_model: "/m/b.gguf" }, file), false, "written into Mic input's field");
     // Before the job put a file, or before the settings came: no.
-    assert.equal(loadsDownload("speaker", asr, {}), false);
-    assert.equal(loadsDownload("speaker", { listening_model: "" }, { paths: { model: "" } }), false);
-    assert.equal(loadsDownload("speaker", null, job), false);
+    assert.equal(loadsDownload("speaker", asr, undefined), false);
+    assert.equal(loadsDownload("speaker", { listening_model: "" }, ""), false);
+    assert.equal(loadsDownload("speaker", null, file), false);
 });

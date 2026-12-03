@@ -756,15 +756,16 @@ test("the apply of a ready job is sent once, also when the effect runs again wit
     const sent: string[] = [];
     const send = () => { sent.push("apply"); return new Promise<IpcReply | null>(() => {}); };
     const { apply } = s.runtime.render(s.hook.useRecognitionFix);
-    apply(drawn, "new", send);
-    apply(drawn, "new", send);
+    apply(drawn, "new", "/models/reazonspeech.gguf", send);
+    apply(drawn, "new", "/models/reazonspeech.gguf", send);
     assert.deepEqual(sent, ["apply"]);
     assert.equal(waitingOf(s)?.applying, "new");
 });
 
-// The dialog's own apply names the input, and its answer says the core wrote the file there: the
-// language fix is done then, even when a later job of the model takes this one's place before the
-// saved settings come back.
+// The dialog's own apply names the input, and its answer says the core wrote the file there: a later
+// job of the model that takes this one's place before the saved settings come back does not end the
+// fix. It is done once the input holds the file the job put (the settings are read again after the
+// apply's answer), and not while another write has put the input's earlier model back.
 test("the language fix is done once its own apply went through, though a later job of the model followed", async context => {
     const s = await fixture(context);
     const offer = find(s.open(RECEIVE, { reason: "realtime_language_auto_unsupported", languages: ["ja"] }), node => node.type === "model-downloads");
@@ -781,7 +782,38 @@ test("the language fix is done once its own apply went through, though a later j
     await settled();
     s.render();
     s.render();
+    assert.deepEqual(s.events.slice(1), [], "the saved settings are not back yet");
+    assert.notEqual(waitingOf(s), null);
+    // Another write put the input's earlier model back: the switch is not turned on for it.
+    s.state.listening = "/models/earlier.gguf";
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.slice(1), []);
+    s.state.listening = paths.model;
+    s.render();
+    s.render();
     assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
+    assert.equal(waitingOf(s), null);
+});
+
+// The apply's answer never came, and a later job of the model took this one's place before the
+// apply showed in the job: the fix cannot tell whether it went through. It ends, and says how to go
+// on, as for a start without an answer (decision 1 of PR #1806, decided (c)).
+test("an apply without an answer whose job a later one replaced ends the wait with the notice of how to go on", async context => {
+    const s = await fixture(context);
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    s.state.applyReplies = [{ ok: false, reason: "unconfirmed" }];
+    s.state.observation = "11";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.events.length = 0;
+    await settled();
+    s.state.observation = "12";
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "checked", phase: "ready" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["warning", "recognition_fix.start_unanswered"]]);
     assert.equal(waitingOf(s), null);
 });
 

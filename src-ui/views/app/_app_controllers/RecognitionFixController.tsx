@@ -97,32 +97,40 @@ export const RecognitionFixController = () => {
     const followed = followedJob(waiting, downloads);
     const ours = followed === "gone" ? undefined : followed ?? undefined;
     const ready = ours?.phase === "ready" ? ours.job_id : null;
+    // The file the ready job put, which the input has to hold for a model that tells the language.
+    const readyFile = ready ? ours?.paths?.model : undefined;
     // Sent once no other request of the downloads waits for its answer: the sender sends none then.
     // One it did not send all the same is sent again once none waits (useRecognitionFix.ts apply).
     const busy = !!pending?.length;
     useEffect(() => {
         if (!ready || !waiting || waiting.applying === ready || busy) return;
         const source = waiting.again ? waiting.source : waiting.fix.source === "speaker" ? "speaker" : undefined;
-        apply(waiting, ready, () => sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
+        apply(waiting, ready, readyFile, () => sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: { model: waiting.expected },
             ...(source && { source }) }));
-    }, [ready, busy, waiting]);
-    // The model is there once this job's apply has gone through: a path saved does not say whose
-    // apply saved it, and a model downloaded again keeps its path (#517). The dialog's own apply names
-    // the input, so its answer says so by itself (waiting.applied). Another apply of the job, seen in
-    // its phase, may not: a model that tells the language is the switch's once the field its server
-    // loads holds the job's file as well, as an Apply that names no input (the catalog page's) writes
-    // Mic input's field, and the saved settings come after the apply's answer.
-    const arrived = !!waiting && (!!waiting.applied || (ours?.phase === "applied" && (!!waiting.again || loadsDownload(waiting.fix.source, asr, ours))));
+    }, [ready, readyFile, busy, waiting]);
+    // The model is there once this job's apply has gone through: the dialog's own apply says so in its
+    // answer (waiting.applied), which holds whatever job of the model comes after; another apply, in
+    // the job's phase. A path saved does not say whose apply saved it, and a model downloaded again
+    // keeps its path (#517). A model that tells the language is the switch's once the field its
+    // server loads holds the job's file as well: an Apply that names no input (the catalog page's)
+    // writes Mic input's field, another write may put the earlier model back, and the saved settings
+    // come after the apply's answer.
+    const done = !!waiting?.applied || ours?.phase === "applied";
+    const arrived = !!waiting && done && (!!waiting.again || loadsDownload(waiting.fix.source, asr, waiting.file ?? ours?.paths?.model));
     // Cancelled, failed, or a later download or check of the model took its place: its own card says
     // why. Not once the dialog's own apply went through: the model is there whatever came after.
     const abandoned = !waiting?.applied && (followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled");
+    // The job was replaced before its apply, whose answer never came, showed in it: whether the
+    // apply went through is not known, so the notice says how to go on (decision 1 of PR #1806).
+    const unknown = abandoned && followed === "gone" && !!waiting?.applyUnanswered;
     // The apply was refused: most often the ASR server runs, started from Settings, and keeps the
     // model it loaded until it is stopped (#1149 links the server to the switches). Only this
     // apply's own answer says so: another request's refusal is that request's.
     const refused = waiting?.refused ?? null;
-    // The start's answer never came: nothing is applied or turned on by itself, so the notice says
-    // how to go on once the download is done (decision 1 of PR #1806, decided (c)).
-    const unanswered = !!waiting?.unanswered;
+    // The start's answer never came, or the apply's before its job was replaced: nothing is applied
+    // or turned on by itself, so the notice says how to go on once the download is done (decision 1
+    // of PR #1806, decided (c)).
+    const unanswered = !!waiting?.unanswered || unknown;
     useEffect(() => {
         if (!waiting) return;
         const fix = waiting.fix;

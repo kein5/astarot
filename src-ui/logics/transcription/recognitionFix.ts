@@ -137,11 +137,8 @@ export const stillLoads = (source: CaptionSource, field: AsrFileField, path: str
 // Listening's own or Mic input's. That the job was applied does not say into which field: an Apply
 // that names no input, as the catalog page's, writes Mic input's. The core writes the job's path as
 // it is, so it is compared as is.
-export const loadsDownload = (source: CaptionSource, asr: AsrFiles | null | undefined,
-    job: { readonly paths?: Readonly<Record<string, string>> } | null | undefined): boolean => {
-    const file = text(job?.paths?.model);
-    return file !== "" && text(source === "speaker" ? asr?.listening_model : asr?.model) === file;
-};
+export const loadsDownload = (source: CaptionSource, asr: AsrFiles | null | undefined, file: string | undefined): boolean =>
+    !!file && text(source === "speaker" ? asr?.listening_model : asr?.model) === file;
 
 // A path with its separators made one: on Windows the core's destination may mix "/" (from a folder
 // given in the environment) and "\\" (from its joins), and the comparison is of the place, not the spelling.
