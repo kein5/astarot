@@ -81,6 +81,13 @@ test("an off while a start waits is sent at once, and again when the start answe
     subject.setMainSwitch("transcription_send", false);
     receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
     assert.equal(sent.length, 4);
+    // The settings opened meanwhile pause the main features: the on waits for them, which bring
+    // back what they paused when they close.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true);
+    runtime.store.set(stores.Atom_IsOpenedConfigPage, { state: "ok", data: true });
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.equal(sent.length, 4, "not turned on while the settings are open");
 });
 
 // The VR language window asks for the language settings again when it opens.

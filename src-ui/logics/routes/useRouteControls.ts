@@ -82,11 +82,30 @@ const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" 
             // waits for nothing.
             const store = getDefaultStore();
             if (change.id === "tts" || change.id === "rvc") {
-                const voiceSwitch = store.get(change.id === "tts" ? ttsSwitchAtom : rvcSwitchAtom);
-                const starting = change.id === "tts" ? voice.get("ttsPending")?.intent === true
+                const id = change.id;
+                const target = id === "tts" ? ttsSwitchAtom : rvcSwitchAtom;
+                const toggle = id === "tts" ? voiceControls.toggleTts : voiceControls.toggleRvc;
+                const voiceSwitch = store.get(target);
+                const starting = id === "tts" ? voice.get("ttsPending")?.intent === true
                     : voice.get("directPending")?.intent === true || (voice.get("directOwner") === "rvc" && voice.get("directState").pending === true);
-                const press = change.on ? !voiceSwitch.on && !voiceSwitch.pending : voiceSwitch.on || starting;
-                if (press) (change.id === "tts" ? voiceControls.toggleTts : voiceControls.toggleRvc)();
+                // The latest wish wins: an on still waiting for a stop is let go.
+                onAfterVoiceStop.get(id)?.();
+                if (!change.on) {
+                    if (voiceSwitch.on || starting) toggle();
+                    return;
+                }
+                if (!voiceSwitch.on && !voiceSwitch.pending) { toggle(); return; }
+                // On while it stops (a preset after "stop all"): pressed once the stop is done.
+                if (!voiceSwitch.on && !starting) {
+                    const stop = store.sub(target, () => {
+                        const now = store.get(target);
+                        if (now.pending) return;
+                        stop();
+                        onAfterVoiceStop.delete(id);
+                        if (!now.on) toggle();
+                    });
+                    onAfterVoiceStop.set(id, () => { stop(); onAfterVoiceStop.delete(id); });
+                }
                 return;
             }
             setMainSwitch(change.id, change.on);
@@ -105,6 +124,8 @@ const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" 
 // "stop all" was pressed: a press made before a stop all does nothing more after it.
 let presses: Promise<void> = Promise.resolve();
 let stops = 0;
+// The voice switches asked on while they stopped, each with the way to let that wish go.
+const onAfterVoiceStop = new Map<"tts" | "rvc", () => void>();
 
 // A press of the panel's routes (vr-panel-route), with the state of the moment. One of another shape
 // does nothing. `paused`: the settings pause the main features, so only "stop all" is taken.
@@ -119,6 +140,7 @@ export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
         // be answered; the core takes the requests of one setting in the order they came.
         stops += 1;
         presses = Promise.resolve();
+        for (const letGo of [...onAfterVoiceStop.values()]) letGo();
         for (const change of changesNow()) void run(change).catch(console.error);
     } else {
         // One press after another, each with the state of its own moment, and its changes in order:
