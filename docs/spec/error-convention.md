@@ -73,6 +73,8 @@ A cause goes to `error.log`. Who writes it depends on where the failure is seen:
 - Where a crate below the core sees the failure on a thread of its own, it writes the same line through the process-wide reporter of the audio route (`astarot_audio_routing::report`). The core points the reporter at its log when it starts (`AudioDevices::new` in `native/core/src/controller/audio_devices.rs`). The audio route, the voice changer and realtime recognition write their causes this way.
 - Chat reading keeps the cause in its `Failure` and writes it through the log the core hands it: the first failure of a streak in full, then at most one summary a minute (`FailureLog` in `native/ocr-runtime/src/failure.rs`).
 
+The log is written to a file in place, so a slow write holds up whoever writes it. Write a cause after the failure has been told and after anything others wait for: realtime recognition keeps the cause with its failed state and writes it as the session thread's last step, after the session has said that it ended, and a failed capture only keeps its cause.
+
 ## Adding a failure
 
 1. If the user is told about it or the UI acts on it, add a row to the core's table with its family. For a `Reply` row, also add the UI's route (`src-ui/logics/errors/backendErrorRoutes.ts`) and the `backend_errors.<code>` string in `locales/en.yml` and `locales/ja.yml` ([Cross-cutting behavior](cross-cutting.md#error-handling)).
@@ -173,6 +175,8 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 - 中核が失敗を見るところでは、中核が原因をコードと一緒に1行で書く。形は`CODE: origin: reason (detail)`である（`native/core/src/log.rs`の`Log::diagnostic`）。そのために、下のクレートは原因をエラーと一緒に上へ渡す。翻訳の提供元がそうしている（`native/core/src/controller/translation.rs`の`provider_cause`）。
 - 中核より下のクレートが自分のスレッドで失敗を見るところでは、音声経路のプロセス全体の報告先（`astarot_audio_routing::report`）を通して同じ形の行を書く。中核は起動するときにこの報告先を自分のログに向ける（`native/core/src/controller/audio_devices.rs`の`AudioDevices::new`）。音声経路、ボイスチェンジャー、リアルタイム認識は、この方法で原因を書く。
 - チャット読み取りは、原因を`Failure`に持ち、中核が渡すログを通して書く。続く失敗の最初の1件はそのまま書き、そのあとは1分に1回までまとめを書く（`native/ocr-runtime/src/failure.rs`の`FailureLog`）。
+
+ログはファイルへその場で書くので、書き込みが遅いと書く側が待たされる。原因は、失敗を伝えたあと、ほかが待つことを済ませたあとで書く。リアルタイム認識は、原因を失敗の状態と一緒に持ち、セッションが終わったと知らせたあとのスレッドの最後の手順で書く。失敗した録音は原因を残すだけで書かない。
 
 ## 失敗を足すとき
 
