@@ -80,6 +80,9 @@ test("a model recommended in place of speech.cpp's says it was measured more acc
     const pc = { hardware: { phase: "ready" as const, measured_at_ms: 1, devices: [
         { name: "Vulkan0", description: "GPU", kind: "gpu" as const, memory_total: 12 * GiB, memory_free: 12 * GiB }] }, deviceMode: "auto" };
     assert.deepEqual(recognitionRecommendation(core, "ja", null), { id: "parakeet-tdt-ctc-06b-ja-q8", reason: { kind: "accuracy", model: "ReazonSpeech v2", gpu: false } });
+    // Its dialogue fine-tune (decided on 2026-12-04, PR #1800) takes more memory on its card: with room on the GPU.
+    assert.deepEqual(recognitionRecommendation(core, "ja", null, pc),
+        { id: "parakeet-tdt-ctc-06b-ja-dialogue-q8", reason: { kind: "accuracy", model: "ReazonSpeech v2", gpu: true } });
     assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"], pc), { id: "qwen3-asr-17b-q8", reason: { kind: "accuracy", model: "Qwen3-ASR 0.6B", gpu: true } });
     // Without room for it, speech.cpp's own, for telling the language.
     assert.deepEqual(recognitionRecommendation(core, "ja", ["nonverbal"]), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
@@ -87,7 +90,8 @@ test("a model recommended in place of speech.cpp's says it was measured more acc
     assert.deepEqual(listeningRecommendation(core, "ja", null), { id: "qwen3-asr-06b-q8", reason: { kind: "detects", count: 30 } });
     // The catalog's marks are the same models.
     const marked = catalogRecommendations(core, "ja", null, pc);
-    assert.equal(marked.get("parakeet-tdt-ctc-06b-ja-q8")?.reason.kind, "accuracy");
+    assert.deepEqual(marked.get("parakeet-tdt-ctc-06b-ja-dialogue-q8")?.reason, { kind: "accuracy", model: "ReazonSpeech v2", gpu: true });
+    assert.equal(marked.has("parakeet-tdt-ctc-06b-ja-q8"), false);
     assert.equal(marked.get("qwen3-asr-17b-q8")?.reason.kind, "accuracy");
     assert.equal(marked.has("reazonspeech-v2-q8"), false);
 });

@@ -272,11 +272,39 @@ mod tests {
             Some(Json::Array(rows)) => rows.iter().map(|row| row.as_str().unwrap().to_string()).collect::<Vec<_>>(),
             other => panic!("{id}: {key} is {other:?}"),
         };
-        assert_eq!(words("reazonspeech-v2-q8", "stronger"), ["parakeet-tdt_ctc-0.6b-ja"]);
+        assert_eq!(words("reazonspeech-v2-q8", "stronger"), ["parakeet-tdt_ctc-0.6b-ja-dialogue", "parakeet-tdt_ctc-0.6b-ja"]);
         assert_eq!(words("qwen3-asr-06b-q8", "stronger"), ["qwen3-asr-1.7b"]);
         assert!(words("reazonspeech-v2-f16", "stronger").is_empty(), "not the file the name fetches first");
         assert!(words("qwen3-asr-17b-q8", "stronger").is_empty(), "none measured more accurate");
         assert!(words("silero-vad-v62", "stronger").is_empty());
+    }
+
+    // The dialogue model's entries (decided on 2026-12-04, PR #1800): one per file of speech.cpp's
+    // catalog, at the reviewed revision, the license of its model card, and the memory its card
+    // measured in GiB.
+    #[test]
+    fn parakeet_ja_dialogue_is_offered_at_its_reviewed_revision() {
+        let rows: Vec<_> = asr_models().into_iter().filter(|row| row.repo == "sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF").collect();
+        let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["parakeet-tdt-ctc-06b-ja-dialogue-q8", "parakeet-tdt-ctc-06b-ja-dialogue-f16", "parakeet-tdt-ctc-06b-ja-dialogue-q6",
+            "parakeet-tdt-ctc-06b-ja-dialogue-q5", "parakeet-tdt-ctc-06b-ja-dialogue-q4"]);
+        for row in &rows {
+            assert_eq!(row.revision, "e61a8410766c464040e5c03bdafa75e39f885548", "{}", row.id);
+            assert_eq!((row.license.as_str(), row.notice.as_str()), ("CC BY 4.0", "parakeet_ja_dialogue"), "{}", row.id);
+            assert_eq!(row.licenses, [
+                "https://huggingface.co/sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF/blob/e61a8410766c464040e5c03bdafa75e39f885548/README.md",
+                "https://creativecommons.org/licenses/by/4.0/",
+            ], "{}", row.id);
+        }
+        let q8 = &rows[0].artifacts[0];
+        assert_eq!((q8.filename.as_str(), q8.size), ("parakeet-tdt_ctc-0.6B-ja-dialogue-Q8_0.gguf", 661_012_608));
+        assert_eq!(q8.sha256, "d0239343a9148010e54e55e24b703395a356a06d50980494b3f2d15ac26d3ab3");
+        // 0.76 GiB on an Apple M5, more than ReazonSpeech v2's 0.79 GB (decimal) on its card.
+        let memory = match model_profile("parakeet-tdt-ctc-06b-ja-dialogue-q8").get("memory_bytes") {
+            Some(Json::Number(bytes)) => bytes.as_u64(),
+            _ => None,
+        };
+        assert_eq!(memory, Some(816_043_786));
     }
 
     // #1242: the catalog says which recognizers tell the language they hear, from speech.cpp's own
@@ -291,7 +319,8 @@ mod tests {
                 _ => None,
             }
         };
-        for (name, expected) in [("qwen3-asr-0.6b", true), ("parakeet-tdt-0.6b-v3", true), ("reazonspeech-v2", false), ("haas-ja-v1.0", false)] {
+        for (name, expected) in [("qwen3-asr-0.6b", true), ("parakeet-tdt-0.6b-v3", true), ("reazonspeech-v2", false), ("haas-ja-v1.0", false),
+            ("parakeet-tdt_ctc-0.6b-ja-dialogue", false)] {
             assert_eq!(detects(name), Some(expected), "{name}");
         }
     }
