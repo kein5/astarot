@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { SAME, catalogLanguages, listeningApart, listeningApply, listeningChoice, listeningRow, recognitionServerRuns, sourceApply, sourceOutcome, sourcesByPath } from "./listeningModel.ts";
+import { SAME, answerAsk, catalogLanguages, listeningApart, listeningApply, listeningChoice, listeningRow, recognitionServerRuns, sourceApply, sourceOutcome, sourcesByPath } from "./listeningModel.ts";
 import type { ModelCatalogRow, ModelDownloadCatalog } from "../voice/useModelDownloads";
 import { unchecked } from "../test/hookHarness.ts";
 
@@ -54,12 +54,18 @@ test("the model Listening uses is its own, or Mic input's when it shares it", ()
     assert.equal(listeningRow(listeningChoice(catalog, downloaded, { model: "/own.gguf", listening_model: "" })), null);
 });
 
+// The downloads' state with one job of the model, as new as `observation_id` (#1820: a check follows
+// the job the core accepted for it, which its answer named).
+const job = (job_id: string, phase: string, observation_id = "12") =>
+    ({ observation_id, jobs: { "qwen-q8": { job_id, phase, received_bytes: 1, total_bytes: 1 } } });
+
 test("a checked choice is applied for Listening once its own check is ready, with Listening's saved file", () => {
-    const asked = { id: "qwen-q8", before: "old" };
-    assert.equal(listeningApply(null, {}, ""), null);
-    const job = (job_id: string, phase: string) => ({ "qwen-q8": { job_id, phase, received_bytes: 1, total_bytes: 1 } });
-    assert.equal(listeningApply(asked, job("old", "ready"), ""), null, "an earlier check is not this one");
+    const asked = { id: "qwen-q8", job: "new", observed: "10" };
+    assert.equal(listeningApply(null, { jobs: {} }, ""), null);
+    assert.equal(listeningApply(asked, job("old", "ready", "9"), ""), null, "an earlier check is not this one");
+    assert.equal(listeningApply({ id: "qwen-q8", job: null }, job("new", "ready"), ""), null, "before its answer named the job");
     assert.equal(listeningApply(asked, job("new", "verifying"), ""), null);
+    assert.equal(listeningApply(asked, job("later", "ready"), ""), null, "a later check of the model, asked for elsewhere");
     assert.deepEqual(listeningApply(asked, job("new", "ready"), "/m/old.gguf"),
         { id: "qwen-q8", job_id: "new", expected: { model: "/m/old.gguf" }, source: "speaker" });
 });
@@ -67,14 +73,14 @@ test("a checked choice is applied for Listening once its own check is ready, wit
 // #1308 ★1: Mic input's and Listening's models are chosen side by side; a choice is applied for its
 // input alone, and the catalog marks a model with the inputs that use it.
 test("a checked choice is applied for the input it was chosen for", () => {
-    const jobs = { "qwen-q8": { job_id: "new", phase: "ready", received_bytes: 1, total_bytes: 1 } };
+    const state = job("new", "ready");
     const paths = { mic: "/m/reazon.gguf", speaker: "/m/own.gguf" };
-    assert.deepEqual(sourceApply({ id: "qwen-q8", before: null, source: "mic" }, jobs, paths),
+    assert.deepEqual(sourceApply({ id: "qwen-q8", job: "new", source: "mic" }, state, paths),
         { id: "qwen-q8", job_id: "new", expected: { model: "/m/reazon.gguf" } }, "Mic input's: no source, checked against its model");
-    assert.deepEqual(sourceApply({ id: "qwen-q8", before: null, source: "speaker" }, jobs, paths),
+    assert.deepEqual(sourceApply({ id: "qwen-q8", job: "new", source: "speaker" }, state, paths),
         { id: "qwen-q8", job_id: "new", expected: { model: "/m/own.gguf" }, source: "speaker" });
-    assert.equal(sourceApply(null, jobs, paths), null);
-    assert.equal(sourceApply({ id: "qwen-q8", before: "new", source: "mic" }, jobs, paths), null, "an earlier check is not this one");
+    assert.equal(sourceApply(null, state, paths), null);
+    assert.equal(sourceApply({ id: "qwen-q8", job: "old", observed: "13", source: "mic" }, state, paths), null, "another check is not this one");
 });
 
 test("a model file is marked with the inputs that use it", () => {
@@ -90,15 +96,33 @@ test("a model file is marked with the inputs that use it", () => {
 // the fields nor the card wait for good.
 test("a check asked for an input ends in its apply once ready, or in nothing once it ended another way", () => {
     const paths = { mic: "/m/reazon.gguf", speaker: "" };
-    const job = (job_id: string, phase: string) => ({ "qwen-q8": { job_id, phase, received_bytes: 1, total_bytes: 1 } });
-    const asked = { id: "qwen-q8", before: "old", source: "speaker" as const };
+    const asked = { id: "qwen-q8", job: "new", observed: "10", source: "speaker" as const };
     assert.equal(sourceOutcome(null, job("new", "ready"), paths), null);
-    assert.equal(sourceOutcome(asked, {}, paths), null, "not started yet");
-    assert.equal(sourceOutcome(asked, job("old", "failed"), paths), null, "an earlier job is not this check");
+    assert.equal(sourceOutcome({ ...asked, job: null }, job("old", "failed"), paths), null, "its answer has not named the job yet");
+    assert.equal(sourceOutcome(asked, { observation_id: "9", jobs: {} }, paths), null, "not started yet");
+    assert.equal(sourceOutcome(asked, job("old", "failed", "9"), paths), null, "an earlier job is not this check");
     for (const phase of ["queued", "verifying", "cancelling"]) assert.equal(sourceOutcome(asked, job("new", phase), paths), null, phase);
     assert.deepEqual(sourceOutcome(asked, job("new", "ready"), paths), { id: "qwen-q8", job_id: "new", expected: { model: "" }, source: "speaker" });
     assert.deepEqual(sourceOutcome({ ...asked, source: "mic" }, job("new", "ready"), paths), { id: "qwen-q8", job_id: "new", expected: { model: "/m/reazon.gguf" } });
     for (const phase of ["failed", "cancelled", "applied"]) assert.equal(sourceOutcome(asked, job("new", phase), paths), "ended", phase);
+    // #1820: a later check or download of the model, asked for elsewhere, took its place: nothing is
+    // applied for it, and the fields and the card wait no more.
+    assert.equal(sourceOutcome(asked, job("later", "ready"), paths), "ended");
+});
+
+test("a check's answer binds the ask still waiting to the job the core accepted, or ends it", () => {
+    const asked = { id: "qwen-q8", job: null, source: "mic" as const };
+    const reply = (job_id: string) => ({ ok: true as const, endpoint: "/run/check_model_download", status: 200 as const,
+        result: { observation_id: "10", jobs: { "qwen-q8": { job_id, phase: "verifying" } } } });
+    assert.deepEqual(answerAsk(asked, reply("new"))(asked), { id: "qwen-q8", job: "new", observed: "10", source: "mic" });
+    // The check made no job, or its answer never came: the ask ends, and nothing is applied.
+    for (const none of [null, { ok: false as const, reason: "unconfirmed" as const },
+        { ok: false as const, reason: "refused" as const, endpoint: "/run/check_model_download", status: 409, result: { error_code: "download_busy" } }])
+        assert.equal(answerAsk(asked, none)(asked), null, JSON.stringify(none));
+    // Another ask took its place, or it ended already: the answer is not its.
+    const other = { ...asked, id: "reazon" };
+    assert.equal(answerAsk(asked, reply("new"))(other), other);
+    assert.equal(answerAsk(asked, reply("new"))(null), null);
 });
 
 test("the models wait while a recognition server keeps its model: Mic input's or Listening's own", () => {

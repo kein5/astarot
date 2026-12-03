@@ -3243,6 +3243,8 @@ studio:
     startup_step: "Step {{step}} of {{total}}"
     setup_translation_ready: "The translation model is here. Turning Translation on."
     setup_translation_resume: "When the download finishes, Translation turns on. The selected model and the microphone do not change."
+    # #1820 (as decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
+    setup_translation_unanswered: "The download did not answer, so Translation does not turn on by itself. Once the model is downloaded, apply it on its card under Settings → Translation, then turn Translation on."
     setup_other_translator: "Choose another translator"
     message_input: "Message"
     message_placeholder: "Type a message…"
@@ -3343,6 +3345,8 @@ ocr_setup:
     review: "Open the chat reading settings"
     # Said once every model started from the dialog is on the PC (#1241).
     models_ready: "The chat reading models are ready. Turning Chat reading (OCR) on."
+    # #1820 (as decision 1 of PR #1806): a download's start got no answer, so chat reading does not turn on by itself.
+    start_unanswered: "A download did not answer, so Chat reading (OCR) does not turn on by itself. Once the models are on your PC, turn Chat reading (OCR) on."
 network_privacy:
     http_warning: "This connection is not encrypted. Text, audio and API keys may be visible to others on the network."
     save_notice: "The URL is checked when you save. If you enter an API key, it is sent to this address for verification."

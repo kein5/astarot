@@ -19,6 +19,8 @@ import { CORE_MODEL_KINDS } from "../../../../../../logics/test/coreAnswers.ts";
 // sends; the shared parts are stand-ins that keep their props.
 
 const GiB = 1024 ** 3;
+// The answers the requests waited for have come: what was queued after them runs.
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 // The words: a key with the values it was given. Of several keys the first in the locale is used,
 // and a key not in the locale (one with "absent" in it, or one named) gives its defaultValue, as
@@ -62,11 +64,23 @@ interface PageOptions { layout?: string; hints?: boolean; i18n?: { language?: st
 
 async function catalogPage(context: TestContext, given: Partial<Downloads> = {}, options: PageOptions = {}) {
     const sent: unknown[][] = [], opened: string[] = [], counts = { ensured: 0 };
-    const workflow = { paired: {} as Record<string, string>, followed: [] as unknown[], holds: [] as unknown[][] };
+    // The steps the page asked the workflow for, and the answers each was handed with them.
+    const workflow = { paired: {} as Record<string, string>, followed: [] as unknown[], started: [] as unknown[], holds: [] as unknown[][] };
     const consent = { asked: [] as { open: boolean; fallback: unknown }[], closed: 0 };
+    // The jobs the core accepts for the checks and starts the page sends, in turn by model (#1820):
+    // its answer names the job. Any other request is taken, with no state in its answer. `replies`:
+    // each request's answer, as the hook's send gives it.
+    const accepts: Record<string, string[]> = {}, replies: unknown[] = [];
     const downloads: Downloads = { catalog: null, state: { observation_id: "1", jobs: {} }, hardware: { phase: "unknown", devices: [] }, error: null,
         pending: null, userModels: null, ...given,
-        send: (...args: unknown[]) => { sent.push(args); }, ensureHardware: () => { counts.ensured++; } };
+        send: (...args: unknown[]) => {
+            sent.push(args);
+            const [endpoint, data] = args, id = String((data as { id?: unknown } | undefined)?.id);
+            const job = endpoint === "/run/check_model_download" || endpoint === "/run/start_model_download" ? accepts[id]?.shift() : undefined;
+            const reply = Promise.resolve({ ok: true, endpoint, status: 200, result: job ? { observation_id: "10", jobs: { [id]: { job_id: job, phase: "queued" } } } : null });
+            replies.push(reply);
+            return reply;
+        }, ensureHardware: () => { counts.ensured++; } };
     // The hooks of a harness runtime, with every state update recorded: the page's timers only ask
     // for a new drawing, which the harness leaves to the test.
     const base = hooks(), updates: unknown[] = [];
@@ -87,7 +101,8 @@ async function catalogPage(context: TestContext, given: Partial<Downloads> = {},
         // What follows a download or a check is the workflow's (downloadWorkflow.test.ts): the page
         // asks for it, and holds its uses' Apply while it is blocked.
         "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: workflow.paired,
-            follow: (step: unknown) => { workflow.followed.push(step); }, holdApplies: (...args: unknown[]) => { workflow.holds.push(args); } }) },
+            follow: (step: unknown, started: unknown) => { workflow.followed.push(step); workflow.started.push(started); },
+            holdApplies: (...args: unknown[]) => { workflow.holds.push(args); } }) },
         "../../../../../../logics/voice/modelHardwareAdvice": modelHardwareAdvice,
         "../../../../../../logics/voice/modelHardwareWarning": modelHardwareWarning,
         "../../../../../../logics/voice/modelRestrictions": modelRestrictions,
@@ -118,7 +133,7 @@ async function catalogPage(context: TestContext, given: Partial<Downloads> = {},
         props = { ...props, ...next };
         return runtime.render(module.ModelDownloads, props);
     };
-    return { module, runtime, downloads, sent, opened, consent, counts, updates, draw, workflow };
+    return { module, runtime, downloads, sent, opened, consent, counts, updates, draw, workflow, accepts, replies };
 }
 
 // The words a part of the tree shows.
@@ -919,8 +934,10 @@ test("a recognition model takes the VAD with it: one review, one consent, then t
     assert.deepEqual(runsOf(p.sent), [["/run/start_model_download", { id: "asr", consent: true, catalog_version: "v7" }]]);
     // Applied once ready, as no model is set (#1308 ★3), and the VAD's download follows with the
     // consent given, applied with the path the page holds (downloadWorkflow.ts runs them in turn).
-    assert.deepEqual(p.workflow.followed, [{ id: "asr", before: null, target: "asr", apply: { model: "" },
+    assert.deepEqual(p.workflow.followed, [{ id: "asr", job: null, target: "asr", apply: { model: "" },
         companion: { id: "vad", version: "v7", onPc: false, expected: { model: "" } } }]);
+    // With the start's own answer, which names the job the core accepted (#1820).
+    assert.equal(p.workflow.started[0], p.replies[p.sent.findIndex(([endpoint]) => endpoint === "/run/start_model_download")]);
     // Its progress shows on the recognition model's card, where it was asked for.
     p.workflow.paired.asr = "vad";
     p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "downloading", received_bytes: 1, total_bytes: 2 } } };
@@ -960,12 +977,12 @@ test("a VAD on the PC is checked after the recognition model, and a set one is l
     // takes none: downloadWorkflow.test.ts.)
     const onPc = await review(withVad({ vad: { model: "/vad.gguf" } }));
     assert.ok(onPc.lines.includes("VAD · F32 · MIT · 1.2 MiB"));
-    assert.deepEqual(onPc.p.workflow.followed, [{ id: "asr", before: null, target: "asr", apply: { model: "" },
+    assert.deepEqual(onPc.p.workflow.followed, [{ id: "asr", job: null, target: "asr", apply: { model: "" },
         companion: { id: "vad", version: "v7", onPc: true, expected: { model: "" } } }]);
     // A VAD set already: the review is the recognition model's alone, and none follows.
     const set = await review(withVad(), { ...props, expected: { asr: { model: "" }, vad: { model: "/mine/vad.gguf" } } });
     assert.ok(!set.lines.some(line => line.startsWith("VAD")) && !set.lines.includes("model_downloads.with_vad"));
-    assert.deepEqual(set.p.workflow.followed, [{ id: "asr", before: null, target: "asr", apply: { model: "" } }]);
+    assert.deepEqual(set.p.workflow.followed, [{ id: "asr", job: null, target: "asr", apply: { model: "" } }]);
 });
 
 // #1332: while the page holds its uses' Apply (a field it writes is edited, the page is busy), a
@@ -1000,7 +1017,8 @@ test("a model on the PC is checked and applied from its card, with no review in 
     assert.deepEqual(runs(p.sent), [["/run/check_model_download", { id: "here", catalog_version: "v7" }]]);
     assert.equal(find(p.draw(), isDialog), null, "no review");
     // Applied once its check is ready, with the path the page holds (downloadWorkflow.ts).
-    assert.deepEqual(p.workflow.followed, [{ id: "here", before: null, target: "asr", apply: { model: "/old.gguf" } }]);
+    assert.deepEqual(p.workflow.followed, [{ id: "here", job: null, target: "asr", apply: { model: "/old.gguf" } }]);
+    assert.equal(p.workflow.started[0], p.replies[p.sent.findIndex(([endpoint]) => endpoint === "/run/check_model_download")], "with the check's own answer (#1820)");
     p.downloads.state = { ...p.downloads.state, jobs: { here: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1, paths: { model: "/here.gguf" } } } };
     p.draw(); p.draw();
     assert.equal(runs(p.sent).length, 1, "the page itself applies nothing");
@@ -1489,10 +1507,10 @@ test("a download taken here is applied once ready; a recognition model only whil
     const one = (id: string, target = "asr") => ({ catalog: catalogOf([model(id, { name: id, target })]), state: { observation_id: "1", jobs: {} } });
     // A speech synthesis model replaces the one set.
     const tts = await download(one("voice", "japanese"), { targets: ["japanese"], expected: { japanese: { model: "/old.gguf" } } }, "voice");
-    assert.deepEqual(tts.workflow.followed, [{ id: "voice", before: null, target: "japanese", apply: { model: "/old.gguf" } }]);
+    assert.deepEqual(tts.workflow.followed, [{ id: "voice", job: null, target: "japanese", apply: { model: "/old.gguf" } }]);
     // A recognition model while Mic input has none becomes Mic input's.
     const first = await download(one("asr"), { targets: ["asr"], expected: { asr: { model: "" } }, chooseIn: ["asr"], usedBy: {} }, "asr");
-    assert.deepEqual(first.workflow.followed, [{ id: "asr", before: null, target: "asr", apply: { model: "" } }]);
+    assert.deepEqual(first.workflow.followed, [{ id: "asr", job: null, target: "asr", apply: { model: "" } }]);
     // With one set, it is downloaded and left to the fields above: nothing follows, and no Apply button.
     const asrProps = { targets: ["asr"], expected: { asr: { model: "/set.gguf" } }, chooseIn: ["asr"], usedBy: { "/set.gguf": ["mic", "speaker"] } } as const;
     const another = await download(one("asr"), asrProps, "asr");
@@ -1514,6 +1532,7 @@ const inputChoice = (card: TreeNode) => find(card, node => node.type === "input-
 
 test("a recognition model's card on the PC asks which input uses it, then checks it and applies it for that input alone", async context => {
     const p = await catalogPage(context, forInputs());
+    p.accepts.other = ["c1", "c2"];
     const tree = p.draw(inputProps);
     const other = cardNamed(tree, "other");
     assert.equal(other.props.className, "pressable", "pressed anywhere on its card (#1254)");
@@ -1532,6 +1551,7 @@ test("a recognition model's card on the PC asks which input uses it, then checks
     choice.props.onChoose("speaker");
     assert.deepEqual(runs(p.sent), [["/run/check_model_download", { id: "other", catalog_version: "v7" }]]);
     assert.equal(find(p.draw(), isDialog), null, "no review");
+    await settled();
     p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "verifying", received_bytes: 0, total_bytes: 1 } } };
     p.draw();
     assert.equal(runs(p.sent).length, 1, "nothing applied while it is checked");
@@ -1542,6 +1562,7 @@ test("a recognition model's card on the PC asks which input uses it, then checks
     // For Mic input: checked against Mic input's saved file, with no source.
     p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "applied", received_bytes: 1, total_bytes: 1 } } };
     inputChoice(cardNamed(p.draw(), "other"))?.props.onChoose("mic");
+    await settled();
     p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c2", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
     p.draw(); p.draw();
     assert.deepEqual(runs(p.sent).slice(2), [["/run/check_model_download", { id: "other", catalog_version: "v7" }],
@@ -1576,7 +1597,9 @@ test("a recognition model downloaded and checked but not applied is chosen for a
     assert.equal(card.props.className, "pressable");
     assert.ok(texts(card, "p").includes("model_catalog.choose_input"));
     assert.equal(find(card, node => node.type === kitStandIns.Button && textOf(node) === "model_downloads.review"), null, "no second download");
+    p.accepts.other = ["c1"];
     inputChoice(card)?.props.onChoose("mic");
+    await settled();
     p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
     p.draw(); p.draw();
     assert.deepEqual(runs(p.sent), [["/run/check_model_download", { id: "other", catalog_version: "v7" }],
@@ -1585,7 +1608,9 @@ test("a recognition model downloaded and checked but not applied is chosen for a
 
 test("a check from a recognition model's card that finds the files changed applies nothing, and its card offers the review", async context => {
     const p = await catalogPage(context, forInputs());
+    p.accepts.other = ["c1"];
     inputChoice(cardNamed(p.draw(inputProps), "other"))?.props.onChoose("speaker");
+    await settled();
     p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "failed", error_code: "model_files_changed", received_bytes: 0, total_bytes: 1 } } };
     p.draw();
     const card = cardNamed(p.draw(), "other");
@@ -1598,6 +1623,32 @@ test("a check from a recognition model's card that finds the files changed appli
     p.downloads.state = { ...p.downloads.state, jobs: { other: { job_id: "c1", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
     p.draw(); p.draw();
     assert.equal(runs(p.sent).length, 1);
+});
+
+// #1820: the card's choice follows the job the core accepted for its check, as the fields' does
+// (listeningModel.ts answerAsk), and no other.
+test("a card's choice applies only its own check: one of the model from elsewhere is not applied, and one with no job frees the menu", async context => {
+    const p = await catalogPage(context, forInputs());
+    p.accepts.other = ["mine"];
+    // A check of the same model asked for elsewhere, ready in a state older than this one's answer.
+    p.downloads.state = { ...p.downloads.state, observation_id: "9", jobs: { other: { job_id: "elsewhere", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    inputChoice(cardNamed(p.draw(inputProps), "other"))?.props.onChoose("mic");
+    p.draw();
+    await settled();
+    p.draw(); p.draw();
+    assert.deepEqual(runs(p.sent).map(([endpoint]) => endpoint), ["/run/check_model_download"], "not applied");
+    p.downloads.state = { ...p.downloads.state, observation_id: "11", jobs: { other: { job_id: "mine", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    p.draw(); p.draw();
+    assert.deepEqual(runs(p.sent).at(-1), ["/run/apply_model_download", { id: "other", job_id: "mine", expected: { model: "/mic.gguf" } }]);
+    // A check the core answered without a job of the model: the choice ends, and a job of the model
+    // from elsewhere is not applied for it.
+    const none = await catalogPage(context, forInputs());
+    inputChoice(cardNamed(none.draw(inputProps), "other"))?.props.onChoose("speaker");
+    await settled();
+    none.draw();
+    none.downloads.state = { ...none.downloads.state, jobs: { other: { job_id: "elsewhere", phase: "ready", received_bytes: 1, total_bytes: 1 } } };
+    none.draw(); none.draw();
+    assert.deepEqual(runs(none.sent).map(([endpoint]) => endpoint), ["/run/check_model_download"]);
 });
 
 // #1332: a caller that goes on once the model is there (onStart) applies it itself; nothing follows here.

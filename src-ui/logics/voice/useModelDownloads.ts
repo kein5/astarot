@@ -187,7 +187,7 @@ const READ_AFTER_FAILURE: Readonly<Record<string, string>> = {
 // What became of a request (#517): the core's answer as requestCommand gives it, or null when it was
 // not sent because another command waits for its answer. A caller that goes on once its request
 // is done reads it: the answer to a start or a check names the job the core accepted
-// (transcription/recognitionFix.ts acceptedJob), and an apply that was not sent is sent again.
+// (acceptedJob.ts), and an apply that was not sent is sent again.
 export type Sent = IpcReply | null;
 
 // The pages say a refusal of any of these requests, the reads too (errors/featureRefusal.ts).

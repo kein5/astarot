@@ -1,7 +1,9 @@
 import { getDefaultStore } from "jotai";
 import { createDomainStore } from "../state/createDomainStore.ts";
 import { isActiveDownload, modelDownloads, send } from "./useModelDownloads.ts";
-import type { ModelDownloadJob } from "./useModelDownloads.ts";
+import type { ModelDownloadState, Sent } from "./useModelDownloads.ts";
+import { acceptedJob, bindJob, followedJob } from "./acceptedJob.ts";
+import type { JobBinding } from "./acceptedJob.ts";
 
 // What follows a download or a check of a model the user asked for on a catalog's page (#1332): the
 // model is applied once it is ready, and a speech recognition model takes the voice activity model
@@ -9,8 +11,12 @@ import type { ModelDownloadJob } from "./useModelDownloads.ts";
 // behind when it closed and which raced each other in one render. Here they follow the downloads'
 // state in the logic, one request at a time, whether the page is drawn or not.
 //
-// Each step names the job the model had when it was asked for (`before`): only a newer job answers
-// it, so a job that was ready, failed or stopped before is never taken for this one.
+// Each step follows the job the core accepted for the start or the check that asked for it (#1820,
+// acceptedJob.ts): the answer of that request names the job, and no other job of the model answers
+// the step, so a job that was ready, failed or stopped before, or one of a download of the same
+// model started elsewhere, is never taken for this one. A request that made no job, or whose answer
+// never came (its job cannot be told from another's then), ends the step: nothing is applied or
+// taken with it by itself, and the model's card offers its Apply once it is ready.
 
 // The saved paths an Apply replaces (the core applies only while they are still saved).
 export interface AppliedPaths { readonly model?: string; readonly index?: string }
@@ -25,9 +31,10 @@ export interface CompanionModel {
     readonly expected?: AppliedPaths;
 }
 
-export interface DownloadStep {
+// job: the job the core accepted for the request that asked for the step; null until its answer
+// names it (JobBinding).
+export interface DownloadStep extends JobBinding {
     readonly id: string;
-    readonly before: string | null;
     // The catalog's use of the model (asr, vad, rvc, ...): a page that holds that use's Apply
     // (holdApplies) keeps it from being applied by itself.
     readonly target: string;
@@ -51,12 +58,20 @@ const without = <T>(record: Readonly<Record<string, T>>, key: string): Readonly<
     Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 const isHeld = (target: string) => Object.values(downloadWorkflow.get("held")[target] ?? {}).some(Boolean);
 
-// A step of the model's download or check: asked once, by the page that started it.
-export const follow = (step: DownloadStep) => {
+// A step of the model's download or check: asked once, by the page that started it, with the answer
+// of that request. The step waits for its job until the answer names it; one whose answer names
+// none goes. An answer that comes once the step has gone (the core stopped) or another step of the
+// model took its place is that step's no more.
+export const follow = (step: DownloadStep, started: Promise<Sent>) => {
     if (!step.apply && !step.companion) return;
     downloadWorkflow.set("steps", steps => ({ ...steps, [step.id]: step }));
     const companion = step.companion;
     if (companion) downloadWorkflow.set("paired", paired => ({ ...paired, [step.id]: companion.id }));
+    void started.then(reply => {
+        if (downloadWorkflow.get("steps")[step.id] !== step) return;
+        const job = acceptedJob(reply, step.id);
+        downloadWorkflow.set("steps", steps => typeof job === "object" ? { ...steps, [step.id]: bindJob(step, job) } : without(steps, step.id));
+    });
 };
 
 // A page holds the Apply of its uses while `reason` is true, and lets it go when it is false or the
@@ -69,10 +84,11 @@ export const holdApplies = (owner: string, targets: readonly string[], held: boo
     });
 };
 
-// The step's job, once it is a newer one than the step's and no longer under way.
-const settled = (step: DownloadStep, jobs: Readonly<Record<string, ModelDownloadJob | undefined>>) => {
-    const job = jobs[step.id];
-    return job?.job_id && job.job_id !== step.before && !isActiveDownload(job) ? job : null;
+// The step's job, once the answer named it and it is no longer under way; "gone" once a later
+// download or check of the model took its place.
+const settled = (step: DownloadStep, state: ModelDownloadState) => {
+    const job = followedJob(step.id, step, state);
+    return job === "gone" || (job && !isActiveDownload(job)) ? job : null;
 };
 
 // A step with nothing left to do goes.
@@ -80,16 +96,19 @@ const replace = (step: DownloadStep) => {
     if (step.apply || step.companion) downloadWorkflow.set("steps", steps => ({ ...steps, [step.id]: step }));
     else downloadWorkflow.set("steps", steps => without(steps, step.id));
 };
-const only = (step: DownloadStep): DownloadStep => ({ id: step.id, before: step.before, target: step.target });
+const only = (step: DownloadStep): DownloadStep => ({ id: step.id, job: step.job, observed: step.observed, target: step.target });
 
 // Moves the first step that can move, by one. A step that sends sends first, so the request waits
 // (useModelDownloads' pending) before any other step looks.
 const step = () => {
-    const jobs = modelDownloads.get("state").jobs;
+    const state = modelDownloads.get("state"), jobs = state.jobs;
     const waiting = !!modelDownloads.get("pending");
     for (const current of Object.values(downloadWorkflow.get("steps"))) {
-        const job = settled(current, jobs);
+        const job = settled(current, state);
         if (!job) continue;
+        // A later download or check of the model took its place: how it went is not known, so
+        // nothing is applied or taken with it.
+        if (job === "gone") { replace(only(current)); return; }
         if (current.apply) {
             const { apply, ...rest } = current;
             // Ready: applied, unless the page holds it; it then offers its Apply, with the reason.
@@ -105,11 +124,10 @@ const step = () => {
         if (!companion || !["ready", "applied"].includes(job.phase)) { replace(only(current)); return; }
         // One download at a time: the VAD waits for every other, and for any request's answer.
         if (waiting || Object.values(jobs).some(other => !!other && isActiveDownload(other))) continue;
-        const before = jobs[companion.id]?.job_id ?? null;
-        if (companion.onPc) void send("/run/check_model_download", { id: companion.id, catalog_version: companion.version });
-        else void send("/run/start_model_download", { id: companion.id, consent: true, catalog_version: companion.version });
+        const started = companion.onPc ? send("/run/check_model_download", { id: companion.id, catalog_version: companion.version })
+            : send("/run/start_model_download", { id: companion.id, consent: true, catalog_version: companion.version });
         replace(only(current));
-        follow({ id: companion.id, before, target: "vad", ...(companion.expected && { apply: companion.expected }) });
+        follow({ id: companion.id, job: null, target: "vad", ...(companion.expected && { apply: companion.expected }) }, started);
         return;
     }
 };

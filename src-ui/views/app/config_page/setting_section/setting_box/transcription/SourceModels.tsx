@@ -4,7 +4,7 @@ import { useTranscription, useUsagePresets } from "@logics_configs";
 import { useRealtimeASR } from "../../../../../../logics/transcription/useRealtimeASR";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
-import { SAME, listeningChoice, recognitionServerRuns, sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
+import { SAME, answerAsk, listeningChoice, recognitionServerRuns, sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
 import type { SourceAsk } from "../../../../../../logics/transcription/listeningModel";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import { familyLabel } from "../../../../../../logics/voice/modelCatalog";
@@ -22,7 +22,8 @@ const ENGINE = "SpeechCpp";
 // models on the PC. The catalog under 「モデルとサーバー」 downloads them, shows which input uses each,
 // and chooses one for an input from its card with the same check and apply as here. A choice is
 // checked (#1263) and applied for its input alone (#1242): Listening's own model never changes Mic
-// input's.
+// input's. Only the check asked for here is applied: the wait follows the job the core accepted for
+// it, and no other (#1820).
 //
 // Taking a recognition model here selects speech.cpp as the engine when none is selected yet (#1308
 // ★3), as the first-run setup does: the main screen then stops saying speech recognition is not
@@ -47,7 +48,7 @@ export const SourceModels = () => {
     const [asked, setAsked] = useState<SourceAsk | null>(null);
     // The check's end: its apply once it is ready, or nothing once it failed or was stopped (the
     // catalog's card says why), so the fields do not wait for good.
-    const outcome = sourceOutcome(asked, downloads.jobs, { mic: asr?.model ?? "", speaker: choice.path });
+    const outcome = sourceOutcome(asked, downloads, { mic: asr?.model ?? "", speaker: choice.path });
     useEffect(() => {
         if (!outcome) return;
         setAsked(null);
@@ -81,8 +82,10 @@ export const SourceModels = () => {
             return;
         }
         if (!catalog || !choice.choices.some(row => row.id === value)) return;
-        setAsked({ id: value, before: downloads.jobs[value]?.job_id ?? null, source });
-        void sendDownload("/run/check_model_download", { id: value, catalog_version: catalog.catalog_version });
+        const ask = { id: value, job: null, source };
+        setAsked(ask);
+        void sendDownload("/run/check_model_download", { id: value, catalog_version: catalog.catalog_version })
+            .then(reply => setAsked(answerAsk(ask, reply)));
     };
     const micValue = choice.mic?.id ?? (profile.model.trim() ? profile.model : UNSET);
     const listeningValue = choice.apart ? choice.current?.id ?? choice.path : SAME;
