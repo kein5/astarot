@@ -81,10 +81,14 @@ class UpdateVersionTest(unittest.TestCase):
         # An unchanged Cargo.toml keeps its time, so a build after `npm run dev` compiles nothing again.
         self.assertEqual([path.stat().st_mtime_ns for path in files], [0, 0, 0])
 
-    def test_a_lock_without_the_app_entry_stops_the_update(self):
-        (self.root / "Cargo.lock").write_text(LOCK.replace('name = "app"\n', 'name = "other"\n'), encoding="utf-8")
+    def test_a_lock_without_the_app_entry_stops_the_update_before_any_write(self):
+        lock = LOCK.replace('name = "app"\n', 'name = "other"\n')
+        (self.root / "Cargo.lock").write_text(lock, encoding="utf-8")
         with self.assertRaises(SystemExit):
             update_version.update_cargo(str(self.root), "0.7.0")
+        # Cargo.toml keeps its version too: a run after the lock file is repaired starts from both as they were.
+        self.assertEqual((self.root / "src-tauri/Cargo.toml").read_text(encoding="utf-8"), MANIFEST)
+        self.assertEqual((self.root / "Cargo.lock").read_text(encoding="utf-8"), lock)
 
     def test_the_repository_package_lock_keeps_npm_layout(self):
         # A run with the version it already holds must leave npm's file as npm wrote it.

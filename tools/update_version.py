@@ -15,16 +15,24 @@ import tomllib
 FIRST_VERSION_LINE = re.compile(r'(?m)^(version = ")[^"]+(")')
 
 
-def rewrite(path, change):
-    """Write change(text) to path when it differs from text; say whether it did."""
+def read(path):
     with open(path, "r", encoding="utf-8") as f:
-        text = f.read()
-    updated = change(text)
+        return f.read()
+
+
+def write_if_changed(path, text, updated):
+    """Write updated to path when it differs from text, the file as read; say whether it did."""
     if updated == text:
         return False
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(updated)
     return True
+
+
+def rewrite(path, change):
+    """Write change(text) to path when it differs from text; say whether it did."""
+    text = read(path)
+    return write_if_changed(path, text, change(text))
 
 
 def set_first_version(text, version):
@@ -41,14 +49,20 @@ def set_locked_version(text, name, version):
 
 
 def update_cargo(root, version):
-    """src-tauri/Cargo.toml's version, and Cargo.lock's entry for it: CI builds with --locked."""
-    manifest = os.path.join(root, "src-tauri", "Cargo.toml")
-    rewrite(manifest, lambda text: set_first_version(text, version))
-    with open(manifest, "rb") as f:
-        package = tomllib.load(f)["package"]
+    """src-tauri/Cargo.toml's version, and Cargo.lock's entry for it: CI builds with --locked.
+
+    Both are worked out before either is written, so a lock file without the entry stops the
+    update with neither file changed.
+    """
+    manifest_path, lock_path = os.path.join(root, "src-tauri", "Cargo.toml"), os.path.join(root, "Cargo.lock")
+    manifest, lock = read(manifest_path), read(lock_path)
+    updated_manifest = set_first_version(manifest, version)
+    package = tomllib.loads(updated_manifest)["package"]
     if package["version"] != version:
-        raise SystemExit(f"{manifest}: the first version line is not [package]'s")
-    rewrite(os.path.join(root, "Cargo.lock"), lambda text: set_locked_version(text, package["name"], version))
+        raise SystemExit(f"{manifest_path}: the first version line is not [package]'s")
+    updated_lock = set_locked_version(lock, package["name"], version)
+    write_if_changed(manifest_path, manifest, updated_manifest)
+    write_if_changed(lock_path, lock, updated_lock)
 
 
 def update_package_lock(root, version):
