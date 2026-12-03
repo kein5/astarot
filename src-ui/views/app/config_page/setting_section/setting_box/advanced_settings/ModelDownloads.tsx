@@ -239,7 +239,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // chosen, and the built-in translation model. Their cards carry the mark first in their line of
     // badges, and their file in the list of files says it.
     const { currentUsagePresets } = useUsagePresets();
-    const recommendations = catalogRecommendations(catalog, i18n?.language, currentUsagePresets?.data);
+    // The recognition recommended is the strongest this PC runs (#517), on the engine's device.
+    const recommendations = catalogRecommendations(catalog, i18n?.language, currentUsagePresets?.data, { hardware, deviceMode });
     // A model chosen for each input is in use by the inputs whose saved file it is (#1308 ★1).
     const chosenElsewhere = (target: string) => !!chooseIn?.includes(target);
     const sourcesOf = (entry: ModelCatalogRow): readonly CaptionSource[] => {
