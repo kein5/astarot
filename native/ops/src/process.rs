@@ -26,8 +26,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(5);
-/// How long a killed child is waited for. SIGKILL and `TerminateProcess` end it at once, unless
-/// the kernel holds it in a wait nothing can interrupt.
+/// How long a killed child is waited for. SIGKILL and `TerminateProcess` usually end it at once,
+/// but not always: the kernel can hold it in a wait nothing interrupts, and on a Windows PC whose
+/// cores were all busy a GPU server took up to 15.4 s to go after `TerminateProcess` (#1786). An
+/// owner that needs to know when such a child is gone looks for it later rather than waiting
+/// longer here.
 const KILL_WAIT: Duration = Duration::from_millis(500);
 /// How long the output of a child that has ended may take to arrive, even at its deadline.
 const DRAIN_GRACE: Duration = Duration::from_millis(250);
@@ -134,7 +137,8 @@ impl OwnedChild {
     }
 
     /// Asks it to end, gives it `grace` to do so, then kills it. False when its end could not be
-    /// confirmed.
+    /// confirmed within `grace` and the wait after the kill (0.5 s): it may still go later, which
+    /// [`OwnedChild::try_wait`] tells.
     pub fn end(&self, grace: Duration) -> bool {
         match self.try_wait() {
             Ok(Some(_)) => return true,

@@ -45,7 +45,7 @@ stateDiagram-v2
 | `Stopped` | No process runs: not started yet, or ended cleanly. It has no address. |
 | `Preparing` | The process is starting: its bundle is checked, it is launched and its answers are awaited, then the model is warmed up. |
 | `Ready` | The process answers on its loopback address, which is published as the server's address. |
-| `Stopping` | A stop was asked for: the address is withdrawn and the process is being ended and reaped. |
+| `Stopping` | A stop was asked for: the address is withdrawn and the process is being ended and reaped. When the cleanup's waits cannot confirm the process gone, the server stays here while the process is looked for, up to 30 s from the start of the cleanup (#1786). |
 | `Failed` | The start or the run failed, with an error code. No address is published. |
 
 ### Transitions
@@ -53,13 +53,13 @@ stateDiagram-v2
 | From | Event | Condition | To | Effect |
 |---|---|---|---|---|
 | (made) | new SpeechServer |  | `Stopped` |  |
-| `Stopped` | start() | The server was never started. At the hub, the generation the caller names is the current one, and the profile has no server that is preparing or ready. | `Preparing` | Launches the process on a thread of its own. |
+| `Stopped` | start() | The server was never started. At the hub, the generation the caller names is the current one, and the profile has no server that is preparing or ready, nor one whose process is not confirmed gone. | `Preparing` | Launches the process on a thread of its own. |
 | `Preparing` | answers and warmed up | `/health` answers, `/v1/models` lists the tasks of the profile, and the warm-up has ended. | `Ready` | Publishes the address. |
-| `Preparing` | start failed | No executable or bundle, the process exits, a wrong or missing answer, or the start timeout. | `Failed` | Ends the process and reports the error code. |
+| `Preparing` | start failed | No executable or bundle, the process exits, a wrong or missing answer, or the start timeout. | `Failed` | Ends the process and reports the error code at once. A process the cleanup's waits cannot confirm gone is looked for later, as in Stopping, and fails the server as unconfirmed when it is still there after 30 s. |
 | `Preparing`, `Ready` | stop() |  | `Stopping` | Withdraws the address and cancels the warm-up. |
 | `Ready` | process exited | The process ends without a stop. | `Failed` | Withdraws the address and reports that it exited. |
-| `Stopping` | process ended | The process and its standby are known to be gone. | `Stopped` |  |
-| `Stopping` | end not confirmed | The process cannot be confirmed gone, or the owner's notice of the end fails. The test takes the second path: a process that cannot be ended is not made in a test. | `Failed` |  |
+| `Stopping` | process ended | The process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786). | `Stopped` |  |
+| `Stopping` | end not confirmed | The standby does not end within the cleanup's waits, the last look, 30 s after the start of the cleanup, still finds the process there, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit. | `Failed` |  |
 | `Stopped`, `Failed` | start() refused | The server has run once. A restart is a new `SpeechServer`. | (done) |  |
 
 ## Talk AI conversation
@@ -272,7 +272,7 @@ stateDiagram-v2
 | `Stopped` | プロセスは動いていません。まだ起動していないか、問題なく終わったところです。アドレスはありません。 |
 | `Preparing` | プロセスを起動しているところです。同梱物を確かめて起動し、応答を待ってから、モデルを温めます。 |
 | `Ready` | プロセスがループバックのアドレスで応答し、そのアドレスをサーバーのアドレスとして公開しています。 |
-| `Stopping` | 停止を求められたところです。アドレスを取り下げ、プロセスを終わらせて回収しています。 |
+| `Stopping` | 停止を求められたところです。アドレスを取り下げ、プロセスを終わらせて回収しています。後始末の待ちでプロセスがなくなったことを確かめられないときは、後始末を始めてから30秒まで、プロセスを探しながらこの状態にとどまります（#1786）。 |
 | `Failed` | 起動か実行が、エラーコードとともに失敗しました。アドレスは公開しません。 |
 
 ### 遷移
@@ -280,13 +280,13 @@ stateDiagram-v2
 | 元 | きっかけ | 条件 | 先 | すること |
 |---|---|---|---|---|
 | （作る） | `SpeechServer::new`で作る |  | `Stopped` |  |
-| `Stopped` | `start()` | まだ一度も起動していないとき。`SpeechServers`では、呼び出し側が渡した世代番号がいまの番号で、そのプロファイルに準備中か準備完了のサーバーがないとき。 | `Preparing` | 専用のスレッドでプロセスを起動します。 |
+| `Stopped` | `start()` | まだ一度も起動していないとき。`SpeechServers`では、呼び出し側が渡した世代番号がいまの番号で、そのプロファイルに準備中か準備完了のサーバーも、プロセスがなくなったことを確かめられていないサーバーもないとき。 | `Preparing` | 専用のスレッドでプロセスを起動します。 |
 | `Preparing` | 応答してモデルを温め終えた | `/health`が応答し、`/v1/models`がプロファイルのタスクを返し、モデルを温め終えたとき。 | `Ready` | アドレスを公開します。 |
-| `Preparing` | 起動に失敗した | 実行ファイルか同梱物がない、プロセスが終わった、応答が違うかない、起動が時間切れになった、のどれかのとき。 | `Failed` | プロセスを終わらせ、エラーコードを伝えます。 |
+| `Preparing` | 起動に失敗した | 実行ファイルか同梱物がない、プロセスが終わった、応答が違うかない、起動が時間切れになった、のどれかのとき。 | `Failed` | プロセスを終わらせ、エラーコードをすぐに伝えます。後始末の待ちでなくなったことを確かめられないプロセスは、停止中と同じようにあとで探し、30秒たっても残っていれば、確かめられない終わりとしてサーバーを失敗にします。 |
 | `Preparing`、`Ready` | `stop()` |  | `Stopping` | アドレスを取り下げ、モデルを温める処理を取り消します。 |
 | `Ready` | プロセスが終わった | 停止を求めていないのにプロセスが終わったとき。 | `Failed` | アドレスを取り下げ、終わったことを伝えます。 |
-| `Stopping` | プロセスが終わった | プロセスと待機の処理がなくなったことを確かめられたとき。 | `Stopped` |  |
-| `Stopping` | 終わりを確かめられない | プロセスがなくなったことを確かめられないか、持ち主への終了の通知が失敗したとき。試験は2つ目の経路を通ります。終わらせられないプロセスは試験では作りません。 | `Failed` |  |
+| `Stopping` | プロセスが終わった | プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときです。探すのは、後始末を始めてから30秒までです（#1786）。 | `Stopped` |  |
+| `Stopping` | 終わりを確かめられない | 後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒たった最後の確認でもプロセスが残っているとき、持ち主への終了の通知が失敗したときです。試験はあとの2つの経路を通ります。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにします。 | `Failed` |  |
 | `Stopped`、`Failed` | `start()`を断る | すでに一度動いたとき。再起動は新しい`SpeechServer`で行います。 | （終わり） |  |
 
 ## おしゃべりAIの会話
