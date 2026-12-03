@@ -106,7 +106,7 @@ Report bugs and ask questions on **[Issues](https://github.com/kein5/astarot/iss
 
 ## Getting started
 
-- [TTS quick start (Japanese)](/docs/internals/tts-quickstart-ja.md)
+- [TTS quick start: reading Japanese text aloud](/docs/internals/tts-quickstart-ja.md)
 - [Troubleshooting](/docs/internals/troubleshooting.md)
 - [Accessibility: help with hearing, speaking and reading, and known limits](/ACCESSIBILITY.md)
 - [Model downloads and GPU/VRAM guidance](/docs/internals/model-downloads.md)

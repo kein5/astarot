@@ -101,7 +101,7 @@ RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です
 
 ## 使い始めるには
 
-- [TTS設定ガイド](/docs/internals/tts-quickstart-ja.md)
+- [TTSの手引き：日本語の文を読み上げる](/docs/internals/tts-quickstart-ja.md)
 - [トラブルシューティング](/docs/internals/troubleshooting.md)
 - [アクセシビリティ：聞く・話す・読むことの支援と既知の制限](/ACCESSIBILITY.md#アクセシビリティ日本語)
 - [モデル取得とGPU・VRAMの目安](/docs/internals/model-downloads.md)
