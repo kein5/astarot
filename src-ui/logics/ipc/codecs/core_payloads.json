@@ -4643,7 +4643,8 @@
     "/get/data/model_download_state": {
       "observation_id": "<observation>",
       "jobs": {},
-      "downloaded": {}
+      "downloaded": {},
+      "unreadable": []
     },
     "/get/data/model_download_hardware": {
       "phase": "unknown",

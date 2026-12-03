@@ -205,6 +205,7 @@ for (const [endpoint, broken, error] of [
         "answer.jobs.m.phase is not a string"],
     ["/get/data/model_download_state", answerWith("/get/data/model_download_state", { downloaded: { m: { model: 1 } } }),
         "answer.downloaded.m.model is not a string"],
+    ["/get/data/model_download_state", answerWith("/get/data/model_download_state", { unreadable: "parakeet" }), "answer.unreadable is not a list"],
     ["/get/data/model_download_hardware", answerWith("/get/data/model_download_hardware", { devices: [{ kind: "npu", memory_total: null, memory_free: null }] }),
         "answer.devices[0].kind is not a kind of device"],
     ["/get/data/model_download_hardware", answerWith("/get/data/model_download_hardware", { phase: "done" }), "answer.phase is not a phase of the probe"],

@@ -37,9 +37,10 @@ const job = object({
 });
 
 // /get/data/model_download_state, polled, and the answers to a download's start, check, cancel and
-// apply (Downloads::state): the downloads by model, and the files of each model on disk, by role.
+// apply (Downloads::state): the downloads by model, the files of each model on disk, by role, and
+// the models on the PC a speech server could not use in this run (#517), which the catalogs mark.
 export const modelDownloadState = codec<ModelDownloadState>(object({
-    observation_id: string, jobs: mapOf(job), downloaded: optional(mapOf(mapOf(string))),
+    observation_id: string, jobs: mapOf(job), downloaded: optional(mapOf(mapOf(string))), unreadable: optional(listOf(string)),
 }));
 
 // /get/data/model_download_hardware, polled while it probes, and the answer to a probe
