@@ -805,6 +805,20 @@ mod tests {
         assert!(errors.contains(" - error - ERROR - The first failure"), "{errors}");
         let process = read(dir.path(), "process.log");
         assert!(process.contains(" - process - INFO - {") && process.contains("A step"), "{process}");
+        assert!(!errors.contains("dropped") && !process.contains("dropped"), "no line was dropped");
+    }
+
+    #[test]
+    fn unlogged_notifications_and_polls_that_succeed_stay_out_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        log.response(200, Some("/run/realtime_caption"), &json!({ "id": "c-1" }));
+        log.response(200, Some("/get/data/voice_status"), &json!({ "state": "idle" }));
+        log.response(500, Some("/get/data/voice_status"), &json!({ "state": "failed" }));
+        assert!(log.flush(TIMEOUT));
+        let process = read(dir.path(), "process.log");
+        assert!(!process.contains("realtime_caption"), "{process}");
+        assert_eq!(process.matches("/get/data/voice_status").count(), 1, "only the failed poll: {process}");
     }
 
     #[test]
