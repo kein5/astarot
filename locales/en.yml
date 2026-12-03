@@ -1951,6 +1951,8 @@ realtime_toggle:
   speech_server_busy: "The ASR server is still stopping. Wait a moment, then turn this on again."
   speech_server_start_failed: "The bundled ASR server could not start. Check its model files and inference device in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD, then turn this on again."
   speech_server_exited: "The bundled ASR server stopped unexpectedly. Check its model files and inference device in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD, then turn this on again."
+  # #517: speech.cpp could not read a model file (not GGUF, or cut short).
+  speech_server_model_unreadable: "The bundled ASR server could not read one of its model files. The file may be damaged or incomplete. Download the model again, or choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
   # #1314 (M-3): kept through the switch's start, so the words say what fixes it.
   speech_bundle_missing_or_invalid: "The bundled speech recognition server (speech.cpp) is missing or damaged. Install ASTAROT again, then turn this on again."
   realtime_platform_unsupported: "Realtime captions are not available on this system."
@@ -1990,6 +1992,10 @@ recognition_fix:
   bundle_body: "The bundled speech recognition server (speech.cpp) is missing or damaged, so it cannot start. Installing ASTAROT again puts it back."
   open_install_guide: "Open the reinstall instructions"
   model_ready: "The new speech recognition model is set."
+  # #517: a model file the server could not use, downloaded again in the same place.
+  damaged_heading: "Download the model again"
+  damaged_body: "This model's file is on your PC, but the server could not read it. It may be damaged or incomplete. Its review shows the size and the license before anything is downloaded. Once it is back, {{name}} turns on."
+  model_back: "The speech recognition model is downloaded again."
   # #1242: Listening's own model does not fit beside Mic input's; one model for both.
   share_body: "Listening's own speech recognition model does not fit in the GPU memory beside Mic input's. Listening can use Mic input's model too, or you can turn Mic input off and turn Listening on again."
   use_shared: "Use {{model}} for Listening too and turn on"
@@ -2061,6 +2067,7 @@ speech_servers:
         speech_server_start_timeout: "The model took too long to load. Choose a smaller model or another inference device, then try again."
         speech_server_readiness: "The server started but did not answer its health check. Try again."
         speech_server_model_tasks: "This model does not fit this server's task (speech or recognition). Check the model files."
+        speech_server_model_unreadable: "The server could not read one of its model files. The file may be damaged or incomplete. Download the model again from its card, or choose another file."
         speech_server_protocol: "The server answered in an unexpected way. Try again."
         speech_server_low_latency_requires_gpu_irodori: "Low-latency standby needs an Irodori-TTS model on the GPU. Turn standby off or choose the GPU."
         speech_server_cleanup_unconfirmed: "Stopping the previous server could not be confirmed. Restart ASTAROT."
@@ -2278,6 +2285,8 @@ voice_ui:
         tts_output_missing: "No output is selected for TTS. Choose an output device in Settings → Text to speech (TTS). On Linux you can also choose the managed virtual microphone in Settings → Device → Voice route."
         speech_server_not_ready: "The TTS server for this language is not responding. If you use an external server, make sure it is running and its URL in Settings → Text to speech (TTS) is correct, then turn on Text to speech (TTS) again."
         speech_server_model_invalid: "The bundled TTS server for this language has no usable model. In Settings → Text to speech (TTS), enter an existing GGUF model file for Japanese TTS or Multilingual TTS, and turn on Text to speech (TTS) again."
+        # #517: speech.cpp could not read a model file (not GGUF, or cut short).
+        speech_server_model_unreadable: "The bundled TTS server could not read its model file. The file may be damaged or incomplete. Download the model again from its card in Settings → Text to speech (TTS), or choose another file, then turn on Text to speech (TTS) again."
         speech_server_start_failed: "The bundled TTS server could not start. Check its model files and inference device in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_vulkan_missing: "The GPU driver's Vulkan library (vulkan-1.dll) was not found. Install or update your GPU driver, then turn on Text to speech (TTS) again."
         speech_server_device_failed: "The selected inference device could not run the TTS model. Update your GPU driver, or choose another inference device or CPU in Settings → Text to speech (TTS), and turn on Text to speech (TTS) again."
@@ -2701,6 +2710,9 @@ recommended:
         language: "speech.cpp recommends this model for {{language}}."
         detects_one: "It tells which language it hears ({{count}} language), so it suits speech in a language not known beforehand."
         detects_other: "It tells which of {{count}} languages it hears, so it suits speech in a language not known beforehand."
+        # #517: measured more accurate than the model speech.cpp suggests, on its model card.
+        accuracy: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here."
+        accuracy_gpu: "In the measurements on the model cards, it made fewer mistakes than {{model}}, which speech.cpp suggests here, and your GPU has room for it."
         built_in: "The built-in model: its license (MIT) allows any use, and it runs on the CPU."
         setup: "What First-run setup prepares: it runs on your PC and needs no API key."
     # After every reason.
@@ -2786,6 +2798,10 @@ model_catalog:
         in_use_both: "In use (Mic input and Listening)"
         working: "Downloading"
         ready: "Verified, not applied"
+        # #517: on your PC, but a server could not use its file.
+        unreadable: "Cannot be read"
+    # #517: a server could not use this model's file; its download puts it back in the same place.
+    unreadable: "A server could not read this model's file. It may be damaged or incomplete. Download it again: the review shows its size and license first, and the new file goes in the same place."
     # #1308 ★1: a speech recognition model is chosen for each input above its catalog.
     choose_above: "On your PC. Choose it for Mic input or Listening under their models above."
     # A recognition model's card chooses it for an input too: its "Use this model" opens a menu of
@@ -3688,6 +3704,10 @@ talk_ai:
     local_url:
         label: "Server address"
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
+    # Whether the user's own server is shown the screen (#388): off until its model is said to take images.
+    local_vision:
+        label: "Show this server the screen"
+        desc: "Turn this on when the model on your server takes images, as Qwen3-Omni does. Then \"Screen sharing\" can send it pictures of the screen, each time after you consent."
     conversation:
         title: "Conversation"
     # The partner chosen, beside Start (#1540); it is chosen in the "Who you talk with" fold below.
@@ -3777,6 +3797,8 @@ talk_ai:
         sent_value: "A JPEG every {{seconds}} s, {{px}} px on the long side. Each new picture removes the previous one from the conversation."
         stop_value: "Stopping screen sharing ends the conversation too."
         monitor: "The whole monitor will be sent, including other apps' windows and notifications."
+        # A server of the user's own on another machine, reached with ws:// (#388).
+        unencrypted: "The address starts with ws://, so the pictures cross your network unencrypted. Anyone who can watch that network can see them."
         agree: "Agree and share"
     indicator:
         title: "Talk AI"
@@ -3823,10 +3845,17 @@ talk_ai:
         names:
             label: "Call names"
             desc: "The names people call you by in VRChat, separated by commas: your display name, nicknames and how they are read. Up to five. The proxy answers only after one of them is said."
-            more: "Only the first five names were kept."
+            errors:
+                over_limit: "Call names are up to five, and these are {{count}}. Remove some."
+                # Also the core's refusal of a name (proxy.rs valid_names).
+                talk_settings_invalid: "Each call name is up to 32 characters and has a letter or a digit. Tabs and other control characters cannot be used."
         instructions:
             label: "Your situation"
             desc: "A short note on your situation and how to speak, such as \"Away for 10 minutes. Speak casually in Japanese.\" The proxy states only what is written here. Up to 1,000 characters."
+            errors:
+                too_long: "Your situation is up to 1,000 characters, and this is {{count}}. Shorten it."
+                # Also the core's refusal of the note (proxy.rs valid_note).
+                talk_settings_invalid: "Your situation is up to 1,000 characters. Tabs and other control characters cannot be used."
         engine:
             title: "Who decides the answers"
             desc: "The service that decides from what was heard whether to answer, and what to say."
@@ -3840,9 +3869,15 @@ talk_ai:
             label: "Model"
             desc: "The model's name as the service lists it, such as \"gpt-4.1-mini\" or \"qwen3:8b\". The proxy conversation cannot start until one is entered."
             none: "No model entered"
+            errors:
+                # Also the core's refusal of the model (proxy.rs valid_model).
+                talk_settings_invalid: "Enter the model's name as the service lists it, such as \"qwen3:8b\": up to 128 letters, digits and \".\", \"-\", \"_\", \":\" or \"/\", without spaces."
         local_url:
             label: "Local server address"
             desc: "The OpenAI-compatible address of your server, ending in /v1, on your PC or in your LAN. Ollama: http://127.0.0.1:11434/v1. LM Studio: http://127.0.0.1:1234/v1."
+            errors:
+                # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
+                talk_settings_invalid: "Enter the address of a server on your PC or in your LAN, starting with http:// or https://, such as http://127.0.0.1:11434/v1. Spaces, \"?\", \"#\" and \"@\" cannot be used."
         # The values in use, on the line of the limits' "More settings" fold.
         summary: "Listen again after {{resume}} s · Up to {{per_minute}} a minute · Ends by itself: {{auto_stop}}"
         count_value: "{{count}}"
@@ -3882,6 +3917,10 @@ talk_ai:
                 muted: "muted"
                 blocked: "not spoken: it did not pass the checks"
             silent: "Stayed quiet {{count}} times. What was said then is not kept."
+            # The bubbles of three dots that end the transcript, said to screen readers (decided on 2026-12-03).
+            typing:
+                heard: "Someone is speaking"
+                proxy: "Deciding the answer"
             copy: "Copy"
             clear: "Clear"
         consent:

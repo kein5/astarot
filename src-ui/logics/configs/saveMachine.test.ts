@@ -115,6 +115,10 @@ test("a failed save is said in its code's words, else as a save that could not b
         "backend_errors.value_out_of_range|config_page.auto_save.save_failed");
     for (const failure of [{ reason: "unsent" }, { reason: "unconfirmed" }, { reason: "refused", result: "plain" }] as const)
         assert.equal(saveFailureText(t, failure), "config_page.auto_save.save_failed", failure.reason);
+    // A field's own words for a code that several settings share come first.
+    assert.equal(saveFailureText(t, { reason: "refused", result: { error_code: "talk_settings_invalid" } }, ["talk_ai.proxy.model.errors"]),
+        "talk_ai.proxy.model.errors.talk_settings_invalid|backend_errors.talk_settings_invalid|config_page.auto_save.save_failed");
+    assert.equal(saveFailureText(t, { reason: "unsent" }, ["talk_ai.proxy.model.errors"]), "config_page.auto_save.save_failed");
 });
 
 test("each step leaves the whole machine as it says, and one that changes nothing keeps it", () => {

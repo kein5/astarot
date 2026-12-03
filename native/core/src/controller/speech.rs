@@ -177,9 +177,16 @@ impl SpeechServers {
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
-    /// The options a start of `profile` would use, with its files checked.
+    /// The options a start of `profile` would use, with its files checked. Every start comes here
+    /// first (a switch, the launch, an audition, Settings' Start): a file the check refuses is
+    /// marked when it is a catalog download, so that its card offers to get it again (#517).
     pub fn start_options(&self, core: &Core, profile: Profile) -> Result<StartOptions, Code> {
-        core.config().read(SETTINGS_KEY).start_options(profile)
+        let settings = core.config().read(SETTINGS_KEY);
+        let options = settings.start_options(profile);
+        if options.as_ref().is_err_and(|code| *code == codes::MODEL_INVALID) {
+            core.mark_unusable_downloads(profile, &settings);
+        }
+        options
     }
 
     /// Puts a downloaded model file into a profile's settings (`applyModelDownload`): refused
@@ -367,6 +374,42 @@ impl Core {
         }
     }
 
+    /// Records the catalog download whose file the server of `profile` could not read (#517), so
+    /// that the downloads answer it in `unreadable` and its card offers to download it again,
+    /// which asks for the consent. It reads the server's last failure: only
+    /// [`codes::MODEL_UNREADABLE`] with the field speech.cpp named counts, and only a file the
+    /// manager published for an entry (a model of one's own marks nothing). Called whenever a
+    /// server ends by itself ([`add`]) and by the switches that wait for one, which may see the
+    /// failure first; recording twice is harmless. Only the entry's id is logged, never the path.
+    /// Returns the id when this call recorded it.
+    /// The file is the one run `run` was started with, not the one the settings name now: they may
+    /// have changed since the run failed.
+    pub(crate) fn unreadable_download(&self, profile: Profile, run: u64) -> Option<String> {
+        let path = self.speech.hub.unreadable_file(profile, run)?;
+        self.mark_download(profile, &path)
+    }
+
+    /// The catalog downloads among the files of `profile`'s settings that the start's check
+    /// refused (#517): gone, or not beginning as GGUF, as a download cut off at its start or
+    /// damaged there leaves it. Files of one's own are left to their settings.
+    fn mark_unusable_downloads(&self, profile: Profile, settings: &Settings) {
+        let row = settings.profile(profile);
+        let model = if profile == Profile::AsrListening { &row.listening_model } else { &row.model };
+        for path in [model, &row.vad_model, &row.diarization_model, &row.voice_file] {
+            if !path.is_empty() && !astarot_speech_server::settings::usable_gguf(path) {
+                self.mark_download(profile, path);
+            }
+        }
+    }
+
+    /// Marks the download whose file is `path`, if the catalog published it, and logs its id
+    /// (never the path) the first time.
+    fn mark_download(&self, profile: Profile, path: &str) -> Option<String> {
+        let id = self.ops().downloads.mark_unreadable(std::path::Path::new(path))?;
+        self.step(&format!("[speech] the {} server cannot use the file of {id}; it can be downloaded again", profile.name()));
+        Some(id)
+    }
+
     /// Waits while a server the launch started (`started`) loads its model. A server that was up
     /// already, or that did not start, is not waited for; why it did not is logged as its code.
     fn wait_at_launch(&self, server: Profile, started: Result<Option<u64>, String>) {
@@ -440,6 +483,16 @@ fn stop(core: &Core, data: &Value) -> Reply {
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
+    // A server that ended because speech.cpp could not read a model file: the download of that
+    // file is marked, whoever started the server (a switch, the launch, Settings) (#517).
+    let weak = Arc::downgrade(b.core);
+    b.core.speech_servers().on_end(Arc::new(move |ended| {
+        if !ended.stopped
+            && let (Some(core), Some(run)) = (weak.upgrade(), ended.run)
+        {
+            core.unreadable_download(ended.profile, run);
+        }
+    }));
     b.with("/get/data/speech_server_settings", OPEN, |core, _| get_settings(core));
     b.command("/set/data/speech_server_settings", OPEN, |core, settings| set_settings(core, settings));
     b.with("/get/data/speech_server_devices", OPEN, |core, _| ok(core.speech.devices()));

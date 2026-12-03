@@ -36,7 +36,7 @@ export const SourceModels = () => {
     const { currentUsagePresets } = useUsagePresets();
     const { settings: realtime } = useRealtimeASR();
     const { settings: speech, state: servers, send: sendSpeech } = useSpeechServers();
-    const { catalog, state: downloads, send: sendDownload } = useModelDownloads();
+    const { catalog, state: downloads, hardware, send: sendDownload } = useModelDownloads();
     const { currentSelectedTranscriptionEngine, setSelectedTranscriptionEngine } = useTranscription();
     const bundled = realtime?.server === "bundled";
     const asr = speech?.profiles?.asr;
@@ -88,8 +88,10 @@ export const SourceModels = () => {
     const listeningValue = choice.apart ? choice.current?.id ?? choice.path : SAME;
     // The models recommended, marked in the lists and said under the labels. Listening that shares
     // Mic input's model uses the recommended one when Mic input's is it.
-    const micRecommended = recognitionRecommendation(catalog, i18n?.language, currentUsagePresets?.data);
-    const listeningRecommended = listeningRecommendation(catalog, i18n?.language, currentUsagePresets?.data);
+    // The strongest this PC runs (#517), as the setup and the catalog recommend: on the engine's device.
+    const pc = { hardware, deviceMode: profile.device };
+    const micRecommended = recognitionRecommendation(catalog, i18n?.language, currentUsagePresets?.data, pc);
+    const listeningRecommended = listeningRecommendation(catalog, i18n?.language, currentUsagePresets?.data, pc);
     const named = (id: string) => catalog?.models.find(row => row.id === id)?.name ?? id;
     const option = (recommended: string | undefined) => (row: { id: string; name: string }) => <option key={row.id} value={row.id}>
         {row.id === recommended ? t("recommended.option", { name: row.name }) : row.name}</option>;

@@ -20,6 +20,11 @@ mod model;
 pub mod runtime;
 mod tokens;
 
+/// The tests' model folders (`tests/common`), for the unit tests too.
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod model_folders;
+
 pub use accelerate::{Accelerator, Fallback, Provider, Support, Variant};
 pub use bundle::{Bundle, Manifest, Pin, ARCHITECTURES};
 pub use model::Translator;

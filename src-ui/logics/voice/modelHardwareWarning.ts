@@ -103,3 +103,22 @@ export function hardwareWarning(model: WarnedModel, hardware: HardwareState | nu
     return required * ALLOWANCE + RESERVED_GPU > gpu.memory_total
         ? { reason: "low_memory", required, available: gpu.memory_total, device: gpu, reserve: RESERVED_GPU } : null;
 }
+
+// Whether the GPU the speech engine runs on is known to hold every model of `models` at once
+// (#517): each one's memory with the same 25% allowance, and VRChat's share of the GPU kept back
+// once, as hardwareWarning compares. Unlike the warning, not knowing says no: without the probe,
+// without a separate GPU (an integrated one shares the PC's memory), or for a model without a
+// figure, a model is never recommended for its size.
+export function gpuHasRoom(models: readonly WarnedModel[], hardware: HardwareState | null | undefined,
+    { deviceMode = "auto" }: { deviceMode?: string } = {}): boolean {
+    if (hardware?.phase !== "ready" || deviceMode === "cpu") return false;
+    const gpu = engineGpu(hardware, deviceMode);
+    if (gpu?.kind !== "gpu" || !positive(gpu.memory_total)) return false;
+    let needed = RESERVED_GPU;
+    for (const model of models) {
+        const required = requiredMemory(model);
+        if (required === null) return false;
+        needed += required * ALLOWANCE;
+    }
+    return needed <= gpu.memory_total;
+}

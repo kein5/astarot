@@ -250,6 +250,8 @@ When a saved folder can no longer be used, it also goes back to the default fold
 
 `/get/data/talk_ai_catalog` returns `id`, `name`, `vision`, `cloud` and `destination` for each destination. The initial choice is `openai`. The destination of OpenAI Realtime is fixed; the destination of `vllm_omni` can be changed with `/set/data/talk_ai_local_url`. Destinations are limited to the loopback and the LAN. A LAN connection over TLS takes a local IP address.
 
+The `vllm_omni` entry also returns the guidance its card shows: `recommended_model` (`Qwen3-Omni`), `minimum_gpu_memory_gib` (24) and `recommended_gpu_memory_gib` (32). Its `vision` is the setting `talk_ai_local_vision` (default `false`, #388), because only the user knows whether the model their server serves takes images. vLLM-Omni passes OpenAI Realtime's `input_image` on to that model, and Qwen3-Omni takes images. `/set/enable/talk_ai_local_vision` and `/set/disable/talk_ai_local_vision` turn it on and off, and `/get/data/talk_ai_local_vision` reads it. Like a change of the destination, a change ends the conversation in progress.
+
 `/run/check_talk_ai_local_server` checks whether the user's own server answers at the saved `talk_ai_local_url` (#1524). It opens the WebSocket as a conversation does, without a proxy, and closes it at once; it sends nothing else, so no conversation starts. Connecting and the handshake each wait at most 3 seconds. It returns `destination` (the address it checked), `answered` and `error` (a fixed code such as `talk_unreachable` or `talk_endpoint_not_found` when it did not answer, otherwise `null`). While a conversation is open or being opened, it is refused with `talk_already_running`. Nothing calls it by itself: the UI asks only when the user presses "Check connection" on the local card, and until then the card says that the address is set and not checked.
 
 The OpenAI key is registered by passing a string to `/set/data/talk_ai_auth_key`, and deleted with `null`. The get and set responses return whether a key exists as `configured`, and whether the credential store keeps it as `stored`. The key is not written to the settings file.
@@ -268,9 +270,9 @@ From stage 4, after the `phase: "ready"` response, the screen shows the indicato
 
 `/set/data/talk_ai_interrupt` stops the playback of the answer. To end the user's turn on vLLM-Omni, `/set/data/talk_ai_end_turn` is called. Both take the current `session_id`.
 
-Screen sharing starts separately from the voice's consent. The user confirms the destination and the capture source and consents, the indicator for the screen is shown, and then `session_id`, `destination`, `source`, `consent: { screen: true }` and `indicator_visible: true` are passed to `/set/enable/talk_ai_screen`. `source` is one of `window`, `vr` and `monitor` that `/get/data/talk_ai_screen_sources` returns. On Windows and X11, `monitor` uses the primary monitor. On Wayland, the desktop's screen picker opens.
+Screen sharing starts separately from the voice's consent. The user confirms the destination and the capture source and consents, the indicator for the screen is shown, and then `session_id`, `destination`, `source`, `consent: { screen: true }` and `indicator_visible: true` are passed to `/set/enable/talk_ai_screen`. `source` is one of `window`, `vr` and `monitor` that `/get/data/talk_ai_screen_sources` returns. On Windows and X11, `monitor` uses the primary monitor. On Wayland, the desktop's screen picker opens. A conversation whose partner had `vision: false` when it started is refused with 409 `talk_vision_unavailable`.
 
-The settings are `talk_ai_screen_interval_ms` (250 to 10000 ms, default 1000), `talk_ai_screen_long_edge` (256 to 2048 pixels, default 1024) and `talk_ai_screen_detail` (`auto`, `low`, `high`, default `auto`). Each has `/get/data/` and `/set/data/` endpoints. Pictures are scaled down and sent as JPEG. After the next picture is sent, the previous one is deleted from the conversation's history.
+The settings are `talk_ai_screen_interval_ms` (250 to 10000 ms, default 1000), `talk_ai_screen_long_edge` (256 to 2048 pixels, default 1024) and `talk_ai_screen_detail` (`auto`, `low`, `high`, default `auto`). Each has `/get/data/` and `/set/data/` endpoints. Pictures are scaled down and sent as JPEG. Only OpenAI Realtime is sent the detail; the user's own server gets the pictures without it. After the next picture is sent, the previous one is deleted from the conversation's history.
 
 `/get/data/talk_ai_status` returns the capture source as `screen_source` and the JPEG sending state as `sending_screen`. `/set/disable/talk_ai_screen` stops the sharing whose `session_id` matches; it also discards the pictures waiting to be sent, so it ends the conversation. When capture fails, the conversation ends and a fixed error code is returned.
 
@@ -536,6 +538,8 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 
 `/get/data/talk_ai_catalog` は、接続先ごとに `id`、`name`、`vision`、`cloud`、`destination` を返す。初期選択は `openai`。OpenAI Realtime の送信先は固定し、`vllm_omni` の接続先は `/set/data/talk_ai_local_url` で変更できる。接続先はループバックかLANに限る。TLSを使うLAN接続にはローカルIPアドレスを指定する。
 
+`vllm_omni` の項目は、カードが示す案内も返す。`recommended_model`（`Qwen3-Omni`）、`minimum_gpu_memory_gib`（24）、`recommended_gpu_memory_gib`（32）である。その `vision` は設定 `talk_ai_local_vision`（既定 `false`、#388）に従う。サーバーで動かすモデルが画像を受けるかは、利用者にしか分からないためである。vLLM-OmniはOpenAI Realtimeの `input_image` をそのモデルに渡し、Qwen3-Omniは画像を受ける。`/set/enable/talk_ai_local_vision` と `/set/disable/talk_ai_local_vision` でオンとオフを切り替え、`/get/data/talk_ai_local_vision` で読む。接続先の変更と同じく、変えると進行中の対話は終わる。
+
 `/run/check_talk_ai_local_server` は、保存した `talk_ai_local_url` で利用者のサーバーが応答するかを確かめる（#1524）。対話と同じようにプロキシを通さずにWebSocketを開き、すぐに閉じる。ほかには何も送らないので、対話は始まらない。接続とハンドシェイクは、それぞれ最大3秒待つ。確かめたアドレスを `destination`、応答したかを `answered`、応答しなかった理由を `error`（`talk_unreachable` や `talk_endpoint_not_found` などの固定コード。応答したときは `null`）で返す。対話が開いているか、開いている途中のときは `talk_already_running` で断る。自分から呼ぶものはない。画面は、利用者がローカルのカードの「接続確認」を押したときだけ問い合わせ、それまでカードはアドレスを設定済みで未確認と示す。
 
 OpenAI のキーは `/set/data/talk_ai_auth_key` に文字列を渡して登録し、`null` で削除する。取得と登録の応答はキーの有無を `configured`、資格情報ストアに保存済みかを `stored` で返す。キーは設定ファイルに書かない。
@@ -554,9 +558,9 @@ Gemini Live（`gemini`、#1504、2026-11-29 の PR #1497 の ★4 の決定）�
 
 `/set/data/talk_ai_interrupt` は応答の再生を止める。vLLM-Omni で利用者の発話を区切るには `/set/data/talk_ai_end_turn` を呼ぶ。両方に現在の `session_id` を渡す。
 
-画面共有は音声の同意と別に始める。利用者が接続先と取り込み元を確認して同意し、画面の送信表示を出してから、`/set/enable/talk_ai_screen` に `session_id`、`destination`、`source`、`consent: { screen: true }`、`indicator_visible: true` を渡す。`source` は `/get/data/talk_ai_screen_sources` が返す `window`、`vr`、`monitor` のいずれか。WindowsとX11の `monitor` は主モニターを使う。Waylandでは、デスクトップの画面選択ダイアログを開く。
+画面共有は音声の同意と別に始める。利用者が接続先と取り込み元を確認して同意し、画面の送信表示を出してから、`/set/enable/talk_ai_screen` に `session_id`、`destination`、`source`、`consent: { screen: true }`、`indicator_visible: true` を渡す。`source` は `/get/data/talk_ai_screen_sources` が返す `window`、`vr`、`monitor` のいずれか。WindowsとX11の `monitor` は主モニターを使う。Waylandでは、デスクトップの画面選択ダイアログを開く。始めたときの相手が `vision: false` だった対話では、409の `talk_vision_unavailable` で断る。
 
-設定は `talk_ai_screen_interval_ms`（250〜10000ミリ秒、既定1000）、`talk_ai_screen_long_edge`（256〜2048ピクセル、既定1024）、`talk_ai_screen_detail`（`auto`、`low`、`high`、既定 `auto`）。いずれも `/get/data/` と `/set/data/` の受け口を持つ。画像は縮小してJPEGで送る。次の画像を送ったあとで、前の画像を対話履歴から削除する。
+設定は `talk_ai_screen_interval_ms`（250〜10000ミリ秒、既定1000）、`talk_ai_screen_long_edge`（256〜2048ピクセル、既定1024）、`talk_ai_screen_detail`（`auto`、`low`、`high`、既定 `auto`）。いずれも `/get/data/` と `/set/data/` の受け口を持つ。画像は縮小してJPEGで送る。詳細度を送るのはOpenAI Realtimeだけで、利用者のサーバーには詳細度を付けずに送る。次の画像を送ったあとで、前の画像を対話履歴から削除する。
 
 `/get/data/talk_ai_status` は取り込み元を `screen_source`、JPEGの送信状態を `sending_screen` で返す。`/set/disable/talk_ai_screen` は `session_id` が一致する共有を止め、送信待ちの画像も破棄するため対話を終了する。取り込みが失敗したときは対話を終了し、固定のエラーコードを返す。
 

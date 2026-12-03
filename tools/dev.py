@@ -77,7 +77,8 @@ LINT_PATHS = [
     "tools/prepare_release.py", "tools/release_automation.py", "tools/changelog.py", "tools/dev.py", "tools/build_linux.py",
     "tools/check_python_lock.py", "tools/rust_licenses.py", "tools/rust_coverage.py", "tools/rust_coverage_ledger.py",
     "tools/app_resources.py", "tools/adr_catalog.py", "tools/bilingual_docs.py", "tools/component_map.py", "tools/spec_diagrams.py",
-    "tools/rvc_worker_bench.py", "tools/update_channels.py", "tools/mutation_changed.py", "tests/devtools",
+    "tools/rvc_worker_bench.py", "tools/pipeline_latency_real.py", "tools/update_channels.py", "tools/mutation_changed.py",
+    "tests/devtools",
 ]
 
 

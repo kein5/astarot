@@ -232,6 +232,39 @@ fn a_new_osc_destination_gets_every_value_again() {
     run.ui.stop();
 }
 
+// The link keeps what each toggle said while the controls work, so that the same value asks
+// nothing again; a look while they do not work forgets it, with no avatar change in between.
+#[test]
+fn the_toggles_values_are_kept_while_the_controls_work_and_forgotten_while_they_do_not() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    let ui = &run.ui;
+    let osc = run.opened.last();
+    let asked = |from: usize| ui.on(from, "/run/avatar_parameter_control").into_iter().map(|line| line["result"].clone()).collect::<Vec<_>>();
+    let tts = json!({ "action": "toggle_tts", "on": true });
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)).len(), 4, "the link looks");
+
+    let first = ui.send("/get/data/avatar_parameters", None);
+    osc.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(true)]);
+    eventually("the toggle", || !asked(first).is_empty());
+    // A renamed part shows that the link has looked since the toggle.
+    ui.ok("/set/data/avatar_parameters", Some(json!({ "names": { "speaking": "Badge/Talk" } })));
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), vec![bool_of("Badge/Talk", false), bool_of("ASTAROT/Speaking", false)]);
+    osc.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(true)]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(asked(first), vec![tts.clone()], "the same value asks nothing while the controls work");
+
+    // The controls and the state off in one change: the state's resets show a look that saw both.
+    ui.ok("/set/data/avatar_parameters", Some(json!({ "controls": false, "state": false })));
+    let resets = vec![bool_of("ASTAROT/RVC", false), bool_of("ASTAROT/Translating", false), bool_of("Badge/Talk", false)];
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(500)), resets);
+    ui.ok("/set/data/avatar_parameters", Some(json!({ "controls": true })));
+    let again = ui.send("/get/data/avatar_parameters", None);
+    osc.vrchat_sends("/avatar/parameters/ASTAROT/Toggle/TTS", vec![OscArg::Bool(true)]);
+    eventually("the toggle after the controls came back", || !asked(again).is_empty());
+    assert_eq!(asked(again), vec![tts], "the value said before the controls went off sets the switch");
+    run.ui.stop();
+}
+
 #[test]
 fn a_toggle_of_the_avatar_sets_its_switch_to_its_value() {
     let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));

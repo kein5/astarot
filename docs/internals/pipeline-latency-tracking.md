@@ -136,7 +136,7 @@ The names differ from the CI testbeds (`ubuntu-latest`, `windows-latest`), so th
 Every PC uses the same inputs and the same models, checked with SHA-256 after they are copied.
 
 - The inputs are seven Japanese WAVE files (`clip0.wav` to `clip6.wav`; synthesized speech made with Irodori-TTS v4.1, 48 kHz, 16 bit) and `texts.txt`, which holds the correct sentences. The first one is a warm-up and is not counted. They are not in the repository; the maintainer copies them to each PC. `pipeline_latency` outputs only times, counts and the character error rate, not the text or the audio.
-- Get the models from the app's model download screen, after checking their license and size. They are saved in `downloaded_models/<ID>/<revision>/` in the settings folder. Compare their SHA-256 with the values in the app's catalog (`native/ops/data/speechcpp_models.json`, `native/model-catalog/src/entries.rs`, `native/ops/data/translation_models.json`).
+- Get the models from the app's model download screen, after checking their license and size. They are saved in `downloaded_models/<ID>/<revision>/` in the settings folder (next to `config.json`). `tools/pipeline_latency_real.py` finds them under that folder and compares their SHA-256 with the catalogs of the measured commit (`native/ops/data/speechcpp_models.json`, `native/ops/data/translation_models.json`).
 
   | Use | Name in the app | File |
   |---|---|---|
@@ -148,7 +148,7 @@ Every PC uses the same inputs and the same models, checked with SHA-256 after th
 - Fetch speech.cpp and ONNX Runtime into `build/` with the repository's tools, at the versions that the measured commit pins. Do not use the ones inside the installed app, because the versions pinned by the app and by the measured commit can differ.
 - [The 2026-11-18 record](../records/pipeline-latency-2026-11-18.md) (p50 972 ms, p95 1,149 ms) was measured with a translation model exported locally. That model's encoder and decoder hashes differ from those of the published `m2m100-418m-onnx-int8`. The hand-measured series uses the published version, so its values cannot be compared directly with the values in that record.
 
-The SHA-256 values of the inputs are:
+The SHA-256 values of the inputs are below. The tool compares the inputs with the same values (`INPUTS` in the tool), and `tests/devtools/test_pipeline_latency_real.py` keeps the two lists equal.
 
 ```
 311b8c48cc5a1879e17483e8e528105c4a48a274c288d3bdda79dbed6e026f81  clip0.wav
@@ -166,81 +166,47 @@ dc39540143ace64b680bdaa0331b7706c487f5226bffcf41396dc71ff88331eb  texts.txt
 The maintainer enters the key for sending to Bencher on each PC. The CI key (the repository secret `BENCHER_API_KEY`) cannot be read back from GitHub, so it is not used for hand measurements.
 
 - Create one key per PC in the Bencher Console, as an API key of the project `astarot` (a project key that starts with `bencher_run_`). Name the key after the testbed. When a PC is no longer used, revoke only that PC's key.
-- Keep the key outside the PC, for example in a password manager. Enter it into the terminal only when sending, and clear it right after.
+- Keep the key outside the PC, for example in a password manager. `tools/pipeline_latency_real.py send` asks for it without showing it and passes it to `bencher` in its environment only, for that one send.
 - Do not put it in a command argument (`--key`), because it would stay in the shell history and the process list. Do not write it in files, shell configuration, issues or chats either.
 
 ### One-time setup on each PC
 
 1. Check out develop and install the tools with `mise install`. On Windows, Rust's MSVC toolchain also needs the Visual Studio C++ build tools.
-2. Gather the inputs and models above and check their SHA-256 (`sha256sum` on Linux, `Get-FileHash` on Windows).
-3. Get the Bencher CLI at the same version as CI (`bencherdev/bencher` in `pipeline-latency.yml`, now v0.6.16) from [the official releases](https://github.com/bencherdev/bencher/releases), compare it with the `.sha256` value in the release, and put it in a directory on the PATH under the name `bencher`. The file is `bencher-v<version>-linux-x86-64` on Linux and `bencher-v<version>-windows-x86-64.exe` on Windows.
+2. Gather the inputs and models above. The tool checks their SHA-256 at every measurement.
+3. Get the Bencher CLI at the version CI uses (the version in the comment after `bencherdev/bencher` in `pipeline-latency.yml`) from [the official releases](https://github.com/bencherdev/bencher/releases), compare it with the `.sha256` value in the release, and put it in a directory on the PATH under the name `bencher`, or give its path with `--bencher`. The file is `bencher-v<version>-linux-x86-64` on Linux and `bencher-v<version>-windows-x86-64.exe` on Windows. The tool refuses another version.
 4. The maintainer creates the key for the PC as described in "The key for sending" above.
 
 ### Each measurement
 
-1. Update the checkout to the latest develop, fetch speech.cpp and ONNX Runtime again and build `pipeline_latency` (commands below).
+`tools/pipeline_latency_real.py` runs the measurement in two steps: `measure` measures and checks the result without a key, and `send` sends it.
+
+1. Update the checkout to the latest develop and leave no changes in it. The measurement is sent under the commit, so the tool does not send a measurement of a checkout with changes or of a commit that is not on develop.
 2. Stop VRChat, SteamVR and any other heavy work. On Linux, wait until the load average (1 minute) is 1 or less. On Windows, start after checking in Task Manager or a similar tool that the CPU usage has settled.
-3. Measure with `--runs 10`.
-4. In the summary on standard error, check the number counted (`n`), the number of split utterances (`split_utterances`) and the state of the PC (`load_average` on Linux, `cpu_usage` on Windows). A run above the guide value prints a warning to standard error; do not send it, and measure again.
-5. Check what will be sent (branch, commit, testbed and the 8 values) with `bencher run --dry-run`. A dry run needs no key and saves nothing to Bencher.
-6. The maintainer enters the key, sends and clears the key right away.
+3. Run `measure` with the PC's testbed and GPU (commands below). It does the following, in this order:
+   - It compares the inputs, the models and the Bencher CLI with the values above, and stops if one differs.
+   - It fetches the speech.cpp (Vulkan build) and ONNX Runtime that the commit pins into `build/`. It does not use the ones inside the installed app, whose versions can differ.
+   - It checks that speech.cpp has the device given with `--device` and prints which GPU that is. Check that it is the GPU in the table of PCs above. When the name is wrong, the tool lists the devices and stops.
+   - It builds `pipeline_latency`, measures with `--runs 10` and keeps the results, the BMF file and the output in `build/pipeline-latency/<testbed>-<commit>-<time>/`.
+   - It checks the result and shows what would be sent (branch, commit, testbed and the 8 values) with `bencher run --dry-run`. A dry run needs no key and saves nothing to Bencher.
+4. A measurement can be sent when 20 or more utterances were counted and the PC was quiet both when the measurement started and when it ended (a load average of 1 or less on Linux, a CPU usage of 10% or less on Windows). Otherwise `measure` lists the reasons and ends with exit code 1. Do not send that measurement; measure again.
+5. The maintainer sends with `send`. It checks the measurement again, shows the dry run, asks for the key and sends the measurement. It records the time of the send in `measurement.json` and refuses to send the same measurement twice. While it sends, it keeps a file `send.lock` in the folder. If a send fails or is interrupted, the file stays and `send` refuses to go on, because Bencher may have taken the report anyway: look in the `real-models` branch on Bencher for a report of that commit and testbed, and delete the file only if there is none.
 
 On Linux (bash):
 
 ```sh
-# Fetch the speech.cpp (Vulkan build) and ONNX Runtime pinned by the measured commit into build/, and build pipeline_latency
-python tools/speechcpp_bundle.py --variant linux-x64-vulkan --download --output build/speechcpp --replace
-python tools/runtime_libraries.py --platform linux --download --output build
-cargo build --release --locked --manifest-path native/core/Cargo.toml --example pipeline_latency
-build/speechcpp/speech devices --json   # Check the name of the GPU to use
-
-T=cachyos-9950x3d-rtx4080super
-C=$(git rev-parse --short=9 HEAD)
-ORT_DYLIB_PATH="$PWD/build/onnxruntime/libonnxruntime.so" \
-target/release/examples/pipeline_latency \
-  --app-dir . --clips <input folder> \
-  --asr-model <Qwen3-ASR-0.6B-Q8_0.gguf> --vad-model <silero-vad-309K-v6.2-F32.gguf> \
-  --tts-model <Qwen3-TTS-12Hz-0.6B-CustomVoice-Q8_0.gguf> --translation <m2m100-418m-onnx-int8 folder> \
-  --device Vulkan0 --runs 10 --label "$T-$C" --out "results-$T-$C.jsonl" --bmf "pipeline-$T-$C.json"
-
-# Check what will be sent (no key needed; nothing is saved)
-bencher run --project astarot --branch real-models --hash "$(git rev-parse HEAD)" --testbed "$T" \
-  --adapter json --file "pipeline-$T-$C.json" --dry-run
-
-# The maintainer sends. Enter the key without showing it, and clear it after sending
-read -rs -p 'Bencher key: ' BENCHER_API_KEY; echo; export BENCHER_API_KEY
-bencher run --project astarot --branch real-models --hash "$(git rev-parse HEAD)" --testbed "$T" \
-  --adapter json --file "pipeline-$T-$C.json"
-unset BENCHER_API_KEY
+python tools/pipeline_latency_real.py measure --testbed cachyos-9950x3d-rtx4080super --device Vulkan0 \
+  --clips <input folder> --models ~/.config/astarot/downloaded_models
+# The maintainer sends; the tool asks for the key
+python tools/pipeline_latency_real.py send build/pipeline-latency/<folder that measure printed>
 ```
 
 On Windows (PowerShell):
 
 ```powershell
-# Fetch the speech.cpp (Vulkan build) and ONNX Runtime pinned by the measured commit into build, and build pipeline_latency
-python tools/speechcpp_bundle.py --variant windows-x64-vulkan --download --output build/speechcpp --replace
-python tools/runtime_libraries.py --platform windows --download --output build
-cargo build --release --locked --manifest-path native/core/Cargo.toml --example pipeline_latency
-build\speechcpp\speech.exe devices --json   # Check the name of the RTX 3060 Ti (Vulkan0, Vulkan1 and so on)
-
-$T = 'win11-i7-1255u-rtx3060ti'
-$C = git rev-parse --short=9 HEAD
-$env:ORT_DYLIB_PATH = "$PWD\build\onnxruntime\onnxruntime.dll"
-native\core\target\release\examples\pipeline_latency.exe `
-  --app-dir . --clips <input folder> `
-  --asr-model <Qwen3-ASR-0.6B-Q8_0.gguf> --vad-model <silero-vad-309K-v6.2-F32.gguf> `
-  --tts-model <Qwen3-TTS-12Hz-0.6B-CustomVoice-Q8_0.gguf> --translation <m2m100-418m-onnx-int8 folder> `
-  --device <name checked above> --runs 10 --label "$T-$C" --out "results-$T-$C.jsonl" --bmf "pipeline-$T-$C.json"
-
-# Check what will be sent (no key needed; nothing is saved)
-bencher run --project astarot --branch real-models --hash (git rev-parse HEAD) --testbed $T `
-  --adapter json --file "pipeline-$T-$C.json" --dry-run
-
-# The maintainer sends. Enter the key without showing it, and clear it after sending
-$env:BENCHER_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Bencher key' -AsSecureString)).Password
-bencher run --project astarot --branch real-models --hash (git rev-parse HEAD) --testbed $T `
-  --adapter json --file "pipeline-$T-$C.json"
-Remove-Item Env:BENCHER_API_KEY
+python tools/pipeline_latency_real.py measure --testbed win11-i7-1255u-rtx3060ti --device <name of the RTX 3060 Ti> `
+  --clips <input folder> --models <settings folder>\downloaded_models
+# The maintainer sends; the tool asks for the key
+python tools/pipeline_latency_real.py send build\pipeline-latency\<folder that measure printed>
 ```
 
 ---
@@ -381,7 +347,7 @@ CIのテストベッド（`ubuntu-latest`、`windows-latest`）とは名前が�
 どのPCでも同じ入力と同じモデルを使い、写したあとにSHA-256で確かめます。
 
 - 入力は、日本語の7つのWAVE（`clip0.wav`〜`clip6.wav`。Irodori-TTS v4.1で作った合成音声、48 kHz、16 bit）と、正解の文の`texts.txt`です。最初の1つは慣らしで、数えません。リポジトリには入れず、保守担当者が各PCに写します。`pipeline_latency`が出すのは時間、件数、文字誤り率だけで、文と音声は出しません。
-- モデルは、アプリのモデルの取得の画面から、ライセンスと容量を確かめて取得します。保存先は設定のフォルダーの`downloaded_models/<ID>/<revision>/`です。SHA-256は、アプリのカタログ（`native/ops/data/speechcpp_models.json`、`native/model-catalog/src/entries.rs`、`native/ops/data/translation_models.json`）の値と比べます。
+- モデルは、アプリのモデルの取得の画面から、ライセンスと容量を確かめて取得します。保存先は設定のフォルダー（`config.json`と同じ場所）の`downloaded_models/<ID>/<revision>/`です。`tools/pipeline_latency_real.py`がそのフォルダーの下からモデルを探し、SHA-256を測るコミットのカタログ（`native/ops/data/speechcpp_models.json`、`native/ops/data/translation_models.json`）の値と比べます。
 
   | 用途 | アプリでの名前 | ファイル |
   |---|---|---|
@@ -393,7 +359,7 @@ CIのテストベッド（`ubuntu-latest`、`windows-latest`）とは名前が�
 - speech.cppとONNX Runtimeは、測るコミットが固定する版を、リポジトリの道具で`build/`に取ります。インストールしたアプリの中のものは使いません。アプリと測るコミットで、固定の版がずれることがあるためです。
 - [2026-11-18の記録](../records/pipeline-latency-2026-11-18.md)（p50 972 ms、p95 1,149 ms）は、自分で書き出した翻訳のモデルで測りました。このモデルは、公開した`m2m100-418m-onnx-int8`とエンコーダーとデコーダーのハッシュが違います。手測りの系列は公開した版で測るので、その記録の値とはそのままでは比べられません。
 
-入力のSHA-256は次のとおりです。
+入力のSHA-256は次のとおりです。道具も同じ値（道具の`INPUTS`）と入力を比べ、`tests/devtools/test_pipeline_latency_real.py`が2つの一覧を同じに保ちます。
 
 ```
 311b8c48cc5a1879e17483e8e528105c4a48a274c288d3bdda79dbed6e026f81  clip0.wav
@@ -411,79 +377,45 @@ dc39540143ace64b680bdaa0331b7706c487f5226bffcf41396dc71ff88331eb  texts.txt
 Bencherに送る鍵は、保守担当者が各PCで自分で入れます。CIの鍵（リポジトリのシークレット`BENCHER_API_KEY`）はGitHubから読み出せないので、手測りには使いません。
 
 - 鍵は、BencherのConsoleで、プロジェクト`astarot`のAPIキー（`bencher_run_`で始まるプロジェクトのキー）としてPCごとに1つ作ります。キーの名前はテストベッドの名前にします。PCを使わなくなったら、そのPCのキーだけを失効させます。
-- キーはパスワードの管理の道具など、PCの外に保管します。送るときだけその端末に入れ、送ったらすぐ消します。
+- キーはパスワードの管理の道具など、PCの外に保管します。`tools/pipeline_latency_real.py send`が画面に出さずに尋ね、その1回の送信のあいだだけ、`bencher`の環境変数に渡します。
 - コマンドの引数（`--key`）には書きません。シェルの履歴とプロセスの一覧に残るためです。ファイル、シェルの設定、Issue、チャットにも書きません。
 
 ### 各PCで1回だけする準備
 
 1. developをcheckoutし、`mise install`で道具をそろえる。Windowsでは、RustのMSVCのためにVisual StudioのC++のビルドツールも要る。
-2. 上の入力とモデルをそろえ、SHA-256を確かめる（Linuxは`sha256sum`、Windowsは`Get-FileHash`）。
-3. BencherのCLIをCIと同じ版（`pipeline-latency.yml`の`bencherdev/bencher`、いまはv0.6.16）で[公式のリリース](https://github.com/bencherdev/bencher/releases)から取り、リリースにある`.sha256`の値と比べてから、`bencher`の名前でPATHの通った場所に置く。Linuxは`bencher-v<版>-linux-x86-64`、Windowsは`bencher-v<版>-windows-x86-64.exe`です。
+2. 上の入力とモデルをそろえる。SHA-256は、道具が計測のたびに確かめる。
+3. BencherのCLIをCIと同じ版（`pipeline-latency.yml`の`bencherdev/bencher`の後ろのコメントにある版）で[公式のリリース](https://github.com/bencherdev/bencher/releases)から取り、リリースにある`.sha256`の値と比べてから、`bencher`の名前でPATHの通った場所に置く。PATHに置かないときは、`--bencher`でパスを渡す。Linuxは`bencher-v<版>-linux-x86-64`、Windowsは`bencher-v<版>-windows-x86-64.exe`です。道具は、ほかの版を断ります。
 4. 保守担当者が、上の「送る鍵」のとおりにPCのキーを作る。
 
 ### 毎回の計測
 
-1. checkoutを最新のdevelopにし、speech.cppとONNX Runtimeを取り直して、`pipeline_latency`をビルドする（下のコマンド）。
+`tools/pipeline_latency_real.py`は、計測を2つの段階で行います。`measure`は鍵なしで測って結果を確かめ、`send`が送ります。
+
+1. checkoutを最新のdevelopにし、変更を残さない。計測はコミットの名前で送るので、変更のあるcheckoutの計測と、developにないコミットの計測は、道具が送りません。
 2. VRChat、SteamVR、ほかの重い処理を止める。Linuxでは、負荷平均（1分）が1以下になるまで待つ。Windowsでは、タスクマネージャーなどでCPUの使用率が落ち着いたことを見てから始める。
-3. `--runs 10`で測る。
-4. 標準エラーに出る要約で、数えた件数（`n`）、分かれた発話の数（`split_utterances`）、PCの様子（Linuxは`load_average`、Windowsは`cpu_usage`）を確かめる。目安を超えた回は標準エラーに注意が出るので、送らずに測り直す。
-5. `bencher run --dry-run`で、送る中身（枝、コミット、テストベッド、8つの値）を確かめる。dry runは鍵が要らず、Bencherに何も保存しない。
-6. 保守担当者が鍵を入れて送り、すぐ消す。
+3. PCのテストベッドとGPUを渡して`measure`を実行する（下のコマンド）。次のことを、この順に行います。
+   - 入力、モデル、BencherのCLIを上の値と比べ、1つでも違えば止まる。
+   - コミットが固定するspeech.cpp（Vulkan版）とONNX Runtimeを`build/`に取る。インストールしたアプリの中のものは、版がずれることがあるので使わない。
+   - `--device`で渡したデバイスがspeech.cppにあることを確かめ、それがどのGPUかを表示する。上のPCの表のGPUであることを確かめる。名前が違うときは、デバイスの一覧を出して止まる。
+   - `pipeline_latency`をビルドし、`--runs 10`で測り、結果、BMFのファイル、出力を`build/pipeline-latency/<テストベッド>-<コミット>-<時刻>/`に残す。
+   - 結果を確かめ、送る中身（枝、コミット、テストベッド、8つの値）を`bencher run --dry-run`で表示する。dry runは鍵が要らず、Bencherに何も保存しない。
+4. 送ってよい計測は、数えた発話が20件以上で、計測の始めと終わりのどちらでもPCが静かだったもの（Linuxは負荷平均1以下、WindowsはCPUの使用率10%以下）です。そうでないときは、`measure`が理由を並べて終了コード1で終わります。その計測は送らずに、測り直します。
+5. 保守担当者が`send`で送る。`send`は計測をもう一度確かめ、dry runを表示し、鍵を尋ねて送ります。送った時刻を`measurement.json`に書き、同じ計測を2回は送りません。送っているあいだは、フォルダーに`send.lock`というファイルを置きます。送信が失敗したときや途中で止まったときは、Bencherが報告を受け取っていることがあるので、このファイルが残り、`send`は先に進みません。Bencherの`real-models`の枝に、そのコミットとテストベッドの報告があるかを確かめ、ないときだけファイルを消します。
 
 Linux（bash）では次のとおりです。
 
 ```sh
-# 測るコミットが固定するspeech.cpp（Vulkan版）とONNX Runtimeをbuild/に取り、pipeline_latencyをビルドする
-python tools/speechcpp_bundle.py --variant linux-x64-vulkan --download --output build/speechcpp --replace
-python tools/runtime_libraries.py --platform linux --download --output build
-cargo build --release --locked --manifest-path native/core/Cargo.toml --example pipeline_latency
-build/speechcpp/speech devices --json   # 使うGPUの名前を確かめる
-
-T=cachyos-9950x3d-rtx4080super
-C=$(git rev-parse --short=9 HEAD)
-ORT_DYLIB_PATH="$PWD/build/onnxruntime/libonnxruntime.so" \
-target/release/examples/pipeline_latency \
-  --app-dir . --clips <入力のフォルダー> \
-  --asr-model <Qwen3-ASR-0.6B-Q8_0.gguf> --vad-model <silero-vad-309K-v6.2-F32.gguf> \
-  --tts-model <Qwen3-TTS-12Hz-0.6B-CustomVoice-Q8_0.gguf> --translation <m2m100-418m-onnx-int8のフォルダー> \
-  --device Vulkan0 --runs 10 --label "$T-$C" --out "results-$T-$C.jsonl" --bmf "pipeline-$T-$C.json"
-
-# 送る中身を確かめる（鍵は要らない。何も保存しない）
-bencher run --project astarot --branch real-models --hash "$(git rev-parse HEAD)" --testbed "$T" \
-  --adapter json --file "pipeline-$T-$C.json" --dry-run
-
-# 保守担当者が送る。鍵は画面に出さずに入れ、送ったら消す
-read -rs -p 'Bencher key: ' BENCHER_API_KEY; echo; export BENCHER_API_KEY
-bencher run --project astarot --branch real-models --hash "$(git rev-parse HEAD)" --testbed "$T" \
-  --adapter json --file "pipeline-$T-$C.json"
-unset BENCHER_API_KEY
+python tools/pipeline_latency_real.py measure --testbed cachyos-9950x3d-rtx4080super --device Vulkan0 \
+  --clips <入力のフォルダー> --models ~/.config/astarot/downloaded_models
+# 保守担当者が送る。鍵は道具が尋ねる
+python tools/pipeline_latency_real.py send build/pipeline-latency/<measureが表示したフォルダー>
 ```
 
 Windows（PowerShell）では次のとおりです。
 
 ```powershell
-# 測るコミットが固定するspeech.cpp（Vulkan版）とONNX Runtimeをbuildに取り、pipeline_latencyをビルドする
-python tools/speechcpp_bundle.py --variant windows-x64-vulkan --download --output build/speechcpp --replace
-python tools/runtime_libraries.py --platform windows --download --output build
-cargo build --release --locked --manifest-path native/core/Cargo.toml --example pipeline_latency
-build\speechcpp\speech.exe devices --json   # RTX 3060 Tiの名前（Vulkan0、Vulkan1など）を確かめる
-
-$T = 'win11-i7-1255u-rtx3060ti'
-$C = git rev-parse --short=9 HEAD
-$env:ORT_DYLIB_PATH = "$PWD\build\onnxruntime\onnxruntime.dll"
-native\core\target\release\examples\pipeline_latency.exe `
-  --app-dir . --clips <入力のフォルダー> `
-  --asr-model <Qwen3-ASR-0.6B-Q8_0.gguf> --vad-model <silero-vad-309K-v6.2-F32.gguf> `
-  --tts-model <Qwen3-TTS-12Hz-0.6B-CustomVoice-Q8_0.gguf> --translation <m2m100-418m-onnx-int8のフォルダー> `
-  --device <上で確かめた名前> --runs 10 --label "$T-$C" --out "results-$T-$C.jsonl" --bmf "pipeline-$T-$C.json"
-
-# 送る中身を確かめる（鍵は要らない。何も保存しない）
-bencher run --project astarot --branch real-models --hash (git rev-parse HEAD) --testbed $T `
-  --adapter json --file "pipeline-$T-$C.json" --dry-run
-
-# 保守担当者が送る。鍵は画面に出さずに入れ、送ったら消す
-$env:BENCHER_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host 'Bencher key' -AsSecureString)).Password
-bencher run --project astarot --branch real-models --hash (git rev-parse HEAD) --testbed $T `
-  --adapter json --file "pipeline-$T-$C.json"
-Remove-Item Env:BENCHER_API_KEY
+python tools/pipeline_latency_real.py measure --testbed win11-i7-1255u-rtx3060ti --device <RTX 3060 Tiの名前> `
+  --clips <入力のフォルダー> --models <設定のフォルダー>\downloaded_models
+# 保守担当者が送る。鍵は道具が尋ねる
+python tools/pipeline_latency_real.py send build\pipeline-latency\<measureが表示したフォルダー>
 ```
