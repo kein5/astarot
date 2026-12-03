@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (575: get 254, set 146, delete 13, enable 51, disable 54, run 57)
+## Requests (578: get 255, set 146, delete 13, enable 51, disable 54, run 59)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -525,6 +525,9 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/import_saved_phrases_audio` | run | accepted | useSavedPhrases.updateFromBackendSavedPhrases | masked in the log |
 | `/run/remove_saved_phrases_audio` | run | accepted | useSavedPhrases.updateFromBackendSavedPhrases | masked in the log |
 | `/run/play_saved_phrases_audio` | run | accepted | (receive only) | masked in the log |
+| `/run/record_saved_phrases_audio` | run | accepted | useSavedPhraseRecording.updateState | masked in the log |
+| `/get/data/saved_phrases_recording` | get | accepted | useSavedPhraseRecording.updateState | masked in the log |
+| `/run/stop_saved_phrases_recording` | run | accepted | useSavedPhraseRecording.updateState | immediate (skips the queue), masked in the log |
 | `/get/data/selectable_mic_host_list` | get | accepted | useDevice.updateFromBackendMicHostList |  |
 | `/get/data/selectable_mic_device_list` | get | accepted | useDevice.updateFromBackendMicDeviceList |  |
 | `/get/data/selectable_speaker_device_list` | get | accepted | useDevice.updateFromBackendSpeakerDeviceList |  |
@@ -795,7 +798,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（575件: 取得 254、設定 146、削除 13、有効化 51、無効化 54、実行 57）
+## 要求（578件: 取得 255、設定 146、削除 13、有効化 51、無効化 54、実行 59）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1308,6 +1311,9 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/import_saved_phrases_audio` | 実行 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
 | `/run/remove_saved_phrases_audio` | 実行 | 可 | useSavedPhrases.updateFromBackendSavedPhrases | ログで伏せる |
 | `/run/play_saved_phrases_audio` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
+| `/run/record_saved_phrases_audio` | 実行 | 可 | useSavedPhraseRecording.updateState | ログで伏せる |
+| `/get/data/saved_phrases_recording` | 取得 | 可 | useSavedPhraseRecording.updateState | ログで伏せる |
+| `/run/stop_saved_phrases_recording` | 実行 | 可 | useSavedPhraseRecording.updateState | 即時（キューを通らない）、ログで伏せる |
 | `/get/data/selectable_mic_host_list` | 取得 | 可 | useDevice.updateFromBackendMicHostList |  |
 | `/get/data/selectable_mic_device_list` | 取得 | 可 | useDevice.updateFromBackendMicDeviceList |  |
 | `/get/data/selectable_speaker_device_list` | 取得 | 可 | useDevice.updateFromBackendSpeakerDeviceList |  |
