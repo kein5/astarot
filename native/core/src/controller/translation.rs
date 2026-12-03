@@ -1661,6 +1661,7 @@ mod tests {
                 session: session.into(),
                 speakers: speakers.iter().map(|s| s.to_string()).collect(),
                 voiced_ms: None,
+                hint: String::new(),
             }),
         }
     }

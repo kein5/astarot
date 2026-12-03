@@ -19,8 +19,9 @@
 //!   #1516), so that the proxy does not take noise the recognition wrote words for (#1561); the
 //!   listening captions themselves are not judged by it. The classic recorder already drops a
 //!   phrase shorter than 0.3 s, and its messages come without a length. A realtime final is
-//!   screened against the vocabulary hint the recognition is given at the time (#1508); the
-//!   recorder's engines are given none, so its messages are screened without one.
+//!   screened against the vocabulary hint its session gave the model (#1508); the recorder's
+//!   engines, and a model that takes no vocabulary, are given none, so their finals are screened
+//!   without one.
 //! - **The user stepping in (★5 (a)).** A final or a partial of the microphone's recognition, any
 //!   typed text the user sends (`/run/send_message_box`: the input box, Quick Chat and the saved
 //!   phrases) and "Stop the answer" yield at once. While nothing recognises the microphone, the
@@ -54,7 +55,7 @@ use astarot_talk_ai::proxy::{
     Cancel, Effect, Entry, Heard, Input, Machine, Outcome, ProxyEngine, Role, Settings, State, Transcript, prompt,
 };
 use astarot_transcription::capture::{Source, Target};
-use astarot_transcription::{pcm, speechcpp};
+use astarot_transcription::pcm;
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
@@ -214,15 +215,7 @@ fn settings(core: &Core) -> Settings {
         per_ten_minutes: int("per_ten_minutes") as u32,
         unattended_ms: (minutes > 0).then(|| minutes as u64 * 60_000),
         blocked_words: strings(&config.read_json(keys::MIC_WORD_FILTER)),
-        hint: vocabulary_hint(core),
     }
-}
-
-/// The vocabulary hint the listening recognition is given (`speechcpp::prompt_text`), from the
-/// saved vocabulary. A change of the vocabulary starts the recognition again with the new hint.
-fn vocabulary_hint(core: &Core) -> String {
-    let vocabulary = core.config().read_json(keys::REALTIME_ASR_SETTINGS)["vocabulary"].clone();
-    speechcpp::prompt_text(&speechcpp::merged_terms(&vocabulary))
 }
 
 // ------------------------------------------------------------------------------ the session
@@ -354,17 +347,14 @@ impl Core {
         }
     }
 
-    /// A final heard on the listening device. A realtime final comes with its `voices`: who spoke
-    /// and how long its sound lasted, when the recognition tells them. The session gets the
-    /// vocabulary hint it is screened against first: for a realtime final the hint the
-    /// recognition is given now, as the user may have changed the vocabulary since the session
-    /// started; for one of the recorder, whose engines are given no hint, none.
+    /// A final heard on the listening device. A realtime final comes with its `voices`: who spoke,
+    /// how long its sound lasted, when the recognition tells them, and the vocabulary hint its
+    /// session gave the model, which the final is screened against. The recorder's engines are
+    /// given no vocabulary, so its finals come with none.
     pub(crate) fn proxy_heard(&self, text: &str, voices: Option<&Voices>) {
         if let Some(runtime) = self.talk_proxy.open() {
-            let hint = if voices.is_some() { vocabulary_hint(self) } else { String::new() };
-            runtime.send(Input::Hint(hint));
-            let (speakers, voiced_ms) = voices.map_or((Vec::new(), None), |voices| (voices.speakers.clone(), voices.voiced_ms));
-            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers, voiced_ms }));
+            let voices = voices.cloned().unwrap_or_default();
+            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: voices.speakers, voiced_ms: voices.voiced_ms, hint: voices.hint }));
         }
     }
 
