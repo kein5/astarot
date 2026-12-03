@@ -197,6 +197,22 @@ fn two_parts_never_share_a_name() {
     run.ui.stop();
 }
 
+// The end of the run resets what the link had sent, while OSC still sends, so that the avatar
+// does not keep showing the app's state, the proxy's badge (#1566) among it, after the app quits.
+#[test]
+fn the_end_of_the_run_resets_what_was_sent() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)).len(), 4);
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(arrived(&run.vrchat, Duration::from_millis(700)), vec![
+        bool_of("ASTAROT/Proxy", false),
+        bool_of("ASTAROT/RVC", false),
+        bool_of("ASTAROT/Speaking", false),
+        bool_of("ASTAROT/Translating", false),
+    ], "each once, by name");
+    run.ui.stop();
+}
+
 #[test]
 fn a_new_osc_destination_gets_every_value_again() {
     let run = start(json!({ "EXPERIMENTAL_FEATURES": { "avatar_parameters": true } }));
