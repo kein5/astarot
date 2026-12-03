@@ -1385,8 +1385,9 @@ impl Core {
             return Err(fail_start(super::microphone::IN_USE));
         }
         let recorded = endpoint.name.clone();
+        let hint = given_hint(&options);
         let session = Session::new(source, options, endpoint, platform);
-        let delivery = self.realtime_delivery(source, generation, &session, detect, language);
+        let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint);
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
         state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         drop(state);
@@ -1406,6 +1407,7 @@ impl Core {
         session: &Session,
         detect: bool,
         language: Option<String>,
+        hint: String,
     ) -> Delivery {
         let weak = Arc::downgrade(self);
         let current = {
@@ -1483,6 +1485,9 @@ impl Core {
                 } else {
                     None
                 };
+                // And the vocabulary hint the session gave its model, which the proxy screens the
+                // final against (#1508, #1561).
+                let hint = if source == Source::Speaker && update.is_final { hint.clone() } else { String::new() };
                 let process = {
                     let (weak, current, admitted) = (weak.clone(), current.clone(), admitted.clone());
                     let voice_snapshot = std::sync::Mutex::new(voice_snapshot);
@@ -1501,7 +1506,7 @@ impl Core {
                         let arrived = speech_update(update);
                         let received_ns = arrived.received_ns;
                         let mic_voice = voice_snapshot.lock().unwrap().take().map(|snapshot| super::messages::MicVoice { snapshot, update: arrived });
-                        let voices = super::messages::Voices { session: update.namespace.clone(), speakers: update.speakers.clone(), voiced_ms };
+                        let voices = super::messages::Voices { session: update.namespace.clone(), speakers: update.speakers.clone(), voiced_ms, hint: hint.clone() };
                         Ok(core.process_realtime(spec(source), &update.text, id, guard, arrival, mic_voice, received_ns, voices, &*output))
                     })
                 };
@@ -1752,9 +1757,57 @@ fn speech_update(update: &Update) -> astarot_tts::message_hook::TranscriptUpdate
     }
 }
 
+/// The vocabulary hint a session gives its model, which proxy conversation screens the session's
+/// listening finals against (#1508, #1561): the prompt it sends (`speechcpp::prompt_text`), or
+/// every keyword it sends by its written form, as the prompt's 300 characters do not cap them, and
+/// nothing when the model takes neither.
+fn given_hint(options: &Options) -> String {
+    let request = speechcpp::request_options(&options.model.options, &options.vocabulary);
+    if let Some(prompt) = request.get("prompt").and_then(Value::as_str) {
+        prompt.to_owned()
+    } else if request.contains_key("keywords") {
+        options.vocabulary.iter().map(|term| speechcpp::written_form(term)).collect::<Vec<_>>().join("、")
+    } else {
+        String::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hint_a_session_gives_is_the_one_its_model_takes() {
+        // #1508, #1561: proxy conversation screens a listening final against the vocabulary its
+        // session gave the model. A model that takes neither a prompt nor keywords is given none.
+        let options = |takes: &[&str], terms: &[&str]| Options {
+            base_url: String::new(),
+            model: speechcpp::Model {
+                id: "m".into(),
+                languages: vec!["ja".into()],
+                accepts_language: true,
+                detects_language: false,
+                options: takes.iter().map(|name| name.to_string()).collect(),
+            },
+            language: "ja".into(),
+            vocabulary: terms.iter().map(|term| term.to_string()).collect(),
+            silence_duration_ms: None,
+            vad_threshold_percent: None,
+            diarizes: false,
+            limits: astarot_transcription::realtime::session::Limits::default(),
+            diagnostics: None,
+        };
+        assert_eq!(given_hint(&options(&["prompt"], &["猫=ねこ", "集会"])), "VRChat用語: 猫、集会");
+        assert_eq!(given_hint(&options(&["keywords"], &["猫=ねこ", "集会"])), "猫、集会");
+        assert_eq!(given_hint(&options(&["language"], &["猫=ねこ", "集会"])), "");
+        assert_eq!(given_hint(&options(&["prompt"], &[])), "");
+        assert_eq!(given_hint(&options(&["keywords"], &[])), "");
+        // The prompt stops at 300 characters; every keyword is sent.
+        let many: Vec<String> = (0..120).map(|i| format!("用語{i:03}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(!given_hint(&options(&["prompt"], &many)).contains("用語119"));
+        assert!(given_hint(&options(&["keywords"], &many)).contains("用語119"));
+    }
 
     #[test]
     fn a_device_page_row_finds_its_endpoint_by_node_on_linux_and_by_name_on_windows() {

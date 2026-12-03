@@ -147,7 +147,8 @@ pub fn vrchat_terms() -> &'static [String] {
     TERMS.get_or_init(|| terms_in(VRCHAT_TERMS_TEXT))
 }
 
-fn written_form(term: &str) -> &str {
+/// How a term is written: the part before its readings (`猫=ねこ` is written `猫`).
+pub fn written_form(term: &str) -> &str {
     term.split_once('=').map_or(term, |(written, _)| written)
 }
 

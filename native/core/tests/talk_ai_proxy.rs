@@ -10,8 +10,9 @@
 
 mod common;
 
-use common::fake_asr::FakeAsr;
-use common::fake_capture::{FakeCapture, Sound, speech};
+use common::fake_asr::{FakeAsr, KEY, recognition_model};
+use common::fake_audio::{FakeAudio, windows};
+use common::fake_capture::{FakeCapture, Sound, quiet, speech};
 use common::fake_tts::FakeTts;
 use common::fake_voice::{FakeVoice, source};
 use common::net::eventually;
@@ -22,6 +23,7 @@ use std::net::TcpListener;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use astarot_audio_routing::manager::Topology;
 use astarot_core::config::Platform;
 use astarot_transcription::capture::Source;
 
@@ -494,6 +496,221 @@ fn noise_the_listening_recognition_wrote_words_for_does_not_reach_the_proxy() {
     assert!(transcript()["entries"][0]["text"].as_str().unwrap().contains("みお、いる？"));
     ui.ok("/set/disable/talk_ai_proxy", None);
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    ui.stop();
+}
+
+/// The headphones, then the cable, as the system's output on Windows.
+fn outputs(default: &str) -> astarot_audio_routing::snapshot::RawLists {
+    windows(
+        &[("Mic A", "{a}")],
+        Some("{a}"),
+        &[("Headphones (Realtek Audio)", "{p}"), ("CABLE Input (VB-Audio Virtual Cable)", "{c}")],
+        Some(default),
+    )
+}
+
+/// The loopback of the cable the answers play into, as Windows lists it.
+const CABLE_LOOPBACK: &str = "CABLE Input (VB-Audio Virtual Cable) [Loopback]";
+
+/// A proxy session that listens through the recorder on the headphones' loopback, with Auto
+/// Select following the system's output (#1561).
+struct RecorderRun {
+    ui: Ui,
+    audio: FakeAudio,
+    capture: FakeCapture,
+    consent: Value,
+    // What the run hears and speaks through, kept until it ends.
+    _engine: Engine,
+    _asr: FakeAsr,
+    _voice: FakeVoice,
+    _tts: FakeTts,
+}
+
+impl RecorderRun {
+    fn start() -> RecorderRun {
+        let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+        let asr = FakeAsr::start();
+        let capture = FakeCapture::new();
+        let audio = FakeAudio::with(outputs("{p}"));
+        let voice = FakeVoice::new();
+        let tts = FakeTts::speechcpp(0.3);
+        let saved = json!({
+            "EXPERIMENTAL_FEATURES": on(),
+            "SELECTED_TRANSCRIPTION_ENGINE": "OpenAI_Whisper",
+            "TRANSCRIPTION_AUTH_KEYS": { "Groq_Whisper": null, "OpenAI_Whisper": KEY, "Custom_Whisper": null, "Deepgram": null },
+            "TALK_AI_PROXY_NAMES": ["みお"],
+            "TALK_AI_PROXY_BACKEND": "local",
+            "TALK_AI_PROXY_LOCAL_URL": engine.base,
+            "TALK_AI_PROXY_MODEL": "stand-in",
+            "TALK_AI_PROXY_NOTICE_ACK": 1,
+        });
+        let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+        setup.services.voice = voice.platform();
+        setup.services.audio = audio.platform();
+        setup.services.transcription.capture = capture.factory();
+        setup.services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+        let ui = Ui::with(setup);
+        ui.ready();
+        ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+        let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+        ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+        assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+        // The recorder listens on the headphones' loopback, where the people around are.
+        assert_eq!(ui.ok("/get/data/selected_speaker_device", None), "Headphones (Realtek Audio) [Loopback]");
+        let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+        let run = RecorderRun { ui, audio, capture, consent, _engine: engine, _asr: asr, _voice: voice, _tts: tts };
+        assert_eq!(run.missing(), json!([]));
+        run.ui.ok("/set/enable/talk_ai_proxy", Some(run.consent.clone()));
+        eventually("the proxy listens", || run.status()["proxy_state"] == "listening");
+        run
+    }
+
+    fn status(&self) -> Value {
+        self.ui.ok("/get/data/talk_ai_status", None)
+    }
+
+    fn missing(&self) -> Value {
+        self.ui.ok("/get/data/talk_ai_proxy_readiness", None)["missing"].clone()
+    }
+
+    /// The system's output moves to the cable, and Auto Select chooses its loopback.
+    fn output_moves_to_the_cable(&self) {
+        self.audio.set(outputs("{c}"));
+        self.audio.event(Topology::DefaultChanged);
+    }
+}
+
+/// #1561: the answers play into the virtual cable, so the proxy does not listen there. The
+/// recorder listens on an output's loopback, which Windows lists as "<output> [Loopback]": on the
+/// cable's, the proxy does not start, and a session whose recorder moves onto it, as Auto Select
+/// follows the system's output, stops. The recorder's device counts only while the recorder is on.
+#[test]
+fn the_proxy_does_not_listen_on_the_loopback_of_the_cable_it_answers_into() {
+    let run = RecorderRun::start();
+    run.output_moves_to_the_cable();
+    eventually("the recorder follows the system's output", || run.ui.ok("/get/data/selected_speaker_device", None) == CABLE_LOOPBACK);
+    eventually("the session stops", || run.status()["phase"] == "failed");
+    assert_eq!(run.status()["error"], "talk_proxy_feedback");
+    // Nor does it start there.
+    assert_eq!(run.missing(), json!(["talk_proxy_feedback"]));
+    assert_eq!(error_code(&run.ui.request("/set/enable/talk_ai_proxy", Some(run.consent.clone()))), "talk_proxy_feedback");
+    // With the recorder off, nothing listens on its device.
+    run.ui.ok("/set/disable/transcription_receive", None);
+    assert_eq!(run.missing(), json!(["talk_proxy_listening_required"]));
+    run.ui.stop();
+}
+
+/// #1561: the check reads the device the recorder has open, not the one chosen. While the recorder
+/// is still opening the cable's loopback, which can take seconds, the session goes on; once the
+/// recorder has it open, the session stops.
+#[test]
+fn the_proxy_stops_once_the_recorder_has_the_cable_open() {
+    let run = RecorderRun::start();
+    run.capture.hold("{c}");
+    run.output_moves_to_the_cable();
+    // The session checks the devices each second: two checks pass while the recorder opens.
+    std::thread::sleep(Duration::from_millis(2500));
+    let status = run.status();
+    assert_eq!(status["proxy_state"], "listening", "the session stopped before the recorder had the cable open: {status}");
+    run.capture.let_go("{c}");
+    eventually("the session stops", || run.status()["phase"] == "failed");
+    assert_eq!(run.status()["error"], "talk_proxy_feedback");
+    run.ui.stop();
+}
+
+/// #1508, #1561: with nobody speaking, a model given the vocabulary as its prompt can write terms
+/// of it, and a piece of two passes the recognition's own check of a list (#1508). The proxy does
+/// not take such a final for a turn, even with the user's name in it. It checks against the
+/// vocabulary the recognition has now, which the user may change while the session is open. The
+/// recorder's engines are given no vocabulary, so the same words from the recorder are a turn.
+#[test]
+fn the_proxy_does_not_take_terms_of_the_vocabulary_hint_for_a_turn() {
+    let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
+    let asr = FakeAsr::start();
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("qwen3-asr", &["ja", "en"], true, &["prompt"])] });
+    // One utterance when the test says so.
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let voice = FakeVoice::new();
+    let tts = FakeTts::speechcpp(0.3);
+    let realtime = |term: &str| {
+        json!({
+            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "qwen3-asr",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [term] },
+        })
+    };
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "REALTIME_ASR_SETTINGS": realtime("ねこまる"),
+        "SELECTED_TRANSCRIPTION_ENGINE": "OpenAI_Whisper",
+        "TRANSCRIPTION_AUTH_KEYS": { "Groq_Whisper": null, "OpenAI_Whisper": KEY, "Custom_Whisper": null, "Deepgram": null },
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": engine.base,
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let audio = FakeAudio::with(windows(&[("Mic A", "{a}")], Some("{a}"), &[("Headphones (Realtek Audio)", "{p}")], Some("{p}")));
+    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.audio = audio.platform();
+    setup.services.transcription.capture = capture.factory();
+    setup.services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+    let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+    ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+    let status = || ui.ok("/get/data/talk_ai_status", None);
+    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    // The recognition writes `text` for the next sound, and its caption is done with.
+    let hear = |text: &str| {
+        *asr.behaviour.text.lock().unwrap() = text.into();
+        let mark = ui.lines().len();
+        asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+        capture.hear(Source::Speaker, &[speech(1500)]);
+        ui.wait_from(mark, "outcome", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "outcome");
+    };
+
+    hear("みお、ねこまる");
+    // The user changes the vocabulary: the recognition stops, and starts again with the new hint
+    // as the settings page starts it.
+    let sessions = asr.turn_detection.lock().unwrap().len();
+    ui.ok("/set/data/realtime_asr_settings", Some(realtime("しろくま")));
+    eventually("the recognition stops", || capture.running(Source::Speaker) == 0);
+    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the recognition starts again", || asr.turn_detection.lock().unwrap().len() > sessions);
+    hear("みお、しろくま");
+    // A call is a turn: the first the engine is asked about. A term taken before it would have
+    // been asked about first, or with it.
+    *asr.behaviour.text.lock().unwrap() = "みお、いる？".into();
+    asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(1500)]);
+    eventually("the engine is asked", || !engine.bodies.lock().unwrap().is_empty());
+    let body = engine.bodies.lock().unwrap()[0].to_string();
+    assert!(body.contains("みお、いる？"), "the call was not asked about");
+    assert!(!body.contains("ねこまる"), "a term of the hint was taken for a turn");
+    assert!(!body.contains("しろくま"), "a term of the new hint was taken for a turn");
+
+    // The recorder, whose engine is given no vocabulary, listens instead: the same words are a call.
+    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    eventually("the recognition stops", || capture.running(Source::Speaker) == 0);
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    eventually("the recorder listens", || capture.running(Source::Speaker) == 1);
+    *asr.behaviour.text.lock().unwrap() = "みお、しろくま".into();
+    capture.hear(Source::Speaker, &[quiet(200), speech(900), quiet(1200)]);
+    eventually("the engine is asked again", || engine.bodies.lock().unwrap().len() == 2);
+    assert!(engine.bodies.lock().unwrap()[1].to_string().contains("みお、しろくま"), "the recorder's call was not asked about");
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    ui.ok("/set/disable/transcription_receive", None);
     ui.stop();
 }
 

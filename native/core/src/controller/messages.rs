@@ -282,6 +282,9 @@ pub(crate) struct Voices {
     /// threshold (#1516), for proxy conversation, which does not take one with too little voice
     /// (#1561). `None` for the microphone and for a final the server did not place in the audio.
     pub voiced_ms: Option<u64>,
+    /// For a final of the listening device, the vocabulary hint its session gave the model, which
+    /// proxy conversation screens it against (#1508, #1561); empty when it gave none.
+    pub hint: String,
 }
 
 /// What a realtime microphone final needs to become speech after its translation: the voice
@@ -739,11 +742,7 @@ impl Core {
         // Proxy conversation hears the people around on the listening device, and yields when the
         // user speaks (#1563). Nothing of either goes anywhere from there but to the proxy.
         if spec.kind == "speaker" && guard.as_ref().is_none_or(|g| g()) {
-            self.proxy_heard(
-                message,
-                voices.map_or(&[][..], |voices| voices.speakers.as_slice()),
-                voices.and_then(|voices| voices.voiced_ms),
-            );
+            self.proxy_heard(message, voices);
         } else if mic {
             self.proxy_user_spoke();
         }

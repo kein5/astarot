@@ -317,6 +317,17 @@ impl Core {
         &self.transcription
     }
 
+    /// The device the recorder of `source` has open, while its capture runs: for recognition or
+    /// for the meter, which share it. `None` while the recorder is being moved, which has none
+    /// open then; the caller does not wait for the move, which can wait for an engine's answer.
+    pub(crate) fn recorder_device(&self, source: Source) -> Option<Device> {
+        match self.transcription.legacy[index(source)].try_lock() {
+            Ok(legacy) => legacy.active.clone(),
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().active.clone(),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
     /// `_realtimeToggles`: the main switches start realtime recognition (Linux always, Windows
     /// with the local engine) instead of the recorder.
     pub(crate) fn realtime_toggles(&self) -> bool {

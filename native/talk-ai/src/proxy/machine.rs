@@ -218,8 +218,6 @@ pub struct Settings {
     pub unattended_ms: Option<u64>,
     /// Words no answer may have: the word filter's and the proxy's own.
     pub blocked_words: Vec<String>,
-    /// The vocabulary hint the listening recognition was given (`speechcpp::prompt_text`).
-    pub hint: String,
 }
 
 impl Default for Settings {
@@ -232,7 +230,6 @@ impl Default for Settings {
             per_ten_minutes: 30,
             unattended_ms: Some(3_600_000),
             blocked_words: Vec::new(),
-            hint: String::new(),
         }
     }
 }
@@ -245,6 +242,9 @@ pub struct Heard {
     pub speakers: Vec<String>,
     /// How much voice it came from, when the recognition says.
     pub voiced_ms: Option<u64>,
+    /// The vocabulary hint the recognition that wrote it was given (`speechcpp::prompt_text`),
+    /// which it may have written out instead of speech (#1508); empty when it was given none.
+    pub hint: String,
 }
 
 /// What happens to a session.
@@ -586,7 +586,7 @@ impl Machine {
             return;
         }
         let refused: Result<(), Refusal> =
-            trust::screen(&heard.text, heard.voiced_ms, &self.settings.hint).and_then(|()| self.echo.check(&heard.text, now));
+            trust::screen(&heard.text, heard.voiced_ms, &heard.hint).and_then(|()| self.echo.check(&heard.text, now));
         if refused.is_err() {
             return;
         }

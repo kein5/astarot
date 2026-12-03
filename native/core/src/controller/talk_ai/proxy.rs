@@ -18,7 +18,10 @@
 //!   comes with how long its sound lasted as loud as the listening threshold (`SPEAKER_THRESHOLD`,
 //!   #1516), so that the proxy does not take noise the recognition wrote words for (#1561); the
 //!   listening captions themselves are not judged by it. The classic recorder already drops a
-//!   phrase shorter than 0.3 s, and its messages come without a length.
+//!   phrase shorter than 0.3 s, and its messages come without a length. A realtime final is
+//!   screened against the vocabulary hint its session gave the model (#1508); the recorder's
+//!   engines, and a model that takes no vocabulary, are given none, so their finals are screened
+//!   without one.
 //! - **The user stepping in (★5 (a)).** A final or a partial of the microphone's recognition, any
 //!   typed text the user sends (`/run/send_message_box`: the input box, Quick Chat and the saved
 //!   phrases) and "Stop the answer" yield at once. So does a rise in the microphone's level, which
@@ -32,7 +35,8 @@
 //! - **Mute (CT-23).** The session follows the voice's mute: nothing is decided or spoken, and
 //!   nothing waits to burst out on unmute.
 //! - **Checks each second.** The listening device against the voices' output (#1561): the session
-//!   fails on a loop. Listening that stopped for good fails it too.
+//!   fails on a loop. The devices are the realtime session's and, while the recorder is on, the
+//!   recorder's, an output's loopback on Windows. Listening that stopped for good fails it too.
 //! - **The avatar (★1 (a), #1566).** While a session is open and past connecting
 //!   ([`Core::talk_proxy_active`]), the avatar link (`controller::avatar`) sets the synced
 //!   avatar parameter `ASTAROT/Proxy` to true, so that an avatar made to show it tells the people
@@ -43,6 +47,7 @@
 //!   the user clears it or the app closes. It is never written to disk or to `process.log`, and
 //!   never goes to the tray companion.
 
+use super::super::messages::Voices;
 use super::proxy_engine::ChatEngine;
 use super::{Core, invalid, ok};
 use crate::config::keys;
@@ -52,7 +57,7 @@ use astarot_talk_ai::proxy::{
     Cancel, Effect, Entry, Heard, Input, Machine, Outcome, ProxyEngine, Role, Settings, State, Transcript, prompt,
 };
 use astarot_transcription::capture::{Source, Target};
-use astarot_transcription::{pcm, speechcpp};
+use astarot_transcription::pcm;
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak, mpsc};
@@ -258,7 +263,6 @@ impl crate::config::SettingValue for ProxyOptions {
 fn settings(core: &Core) -> Settings {
     let config = core.config();
     let options = config.read(keys::TALK_AI_PROXY_OPTIONS);
-    let vocabulary = config.read_json(keys::REALTIME_ASR_SETTINGS)["vocabulary"].clone();
     Settings {
         names: config.read(keys::TALK_AI_PROXY_NAMES),
         quiet_greeting: options.quiet_greeting,
@@ -267,7 +271,6 @@ fn settings(core: &Core) -> Settings {
         per_ten_minutes: options.per_ten_minutes as u32,
         unattended_ms: options.unattended_ms(),
         blocked_words: config.read(keys::MIC_WORD_FILTER),
-        hint: speechcpp::prompt_text(&speechcpp::merged_terms(&vocabulary)),
     }
 }
 
@@ -400,11 +403,14 @@ impl Core {
         }
     }
 
-    /// A final heard on the listening device, with who spoke and how long its sound lasted when
-    /// the recognition tells them.
-    pub(crate) fn proxy_heard(&self, text: &str, speakers: &[String], voiced_ms: Option<u64>) {
+    /// A final heard on the listening device. A realtime final comes with its `voices`: who spoke,
+    /// how long its sound lasted, when the recognition tells them, and the vocabulary hint its
+    /// session gave the model, which the final is screened against. The recorder's engines are
+    /// given no vocabulary, so its finals come with none.
+    pub(crate) fn proxy_heard(&self, text: &str, voices: Option<&Voices>) {
         if let Some(runtime) = self.talk_proxy.open() {
-            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: speakers.to_vec(), voiced_ms }));
+            let voices = voices.cloned().unwrap_or_default();
+            runtime.send(Input::Heard(Heard { text: text.to_owned(), speakers: voices.speakers, voiced_ms: voices.voiced_ms, hint: voices.hint }));
         }
     }
 
@@ -434,10 +440,15 @@ impl Core {
         self.config().read(keys::ENABLE_TRANSCRIPTION_SEND) || self.realtime_requested(Source::Mic)
     }
 
-    /// The devices the listening recognition records, by name.
+    /// The devices the listening recognition records, by name: the realtime session's while it is
+    /// requested, and the one the recorder has open while its recognition is on. The recorder's
+    /// is the device it opened, not the one chosen: Auto Select can choose a device before the
+    /// recorder moves, and the recorder falls back to another one it can open.
     fn listening_devices(&self) -> Vec<String> {
         let mut names: Vec<String> = self.realtime_endpoint(Source::Speaker).into_iter().collect();
-        if let Some(device) = self.audio_devices().target(Source::Speaker, true).filter(|device| !device.is_no_device()) {
+        if self.config().read(keys::ENABLE_TRANSCRIPTION_RECEIVE)
+            && let Some(device) = self.recorder_device(Source::Speaker).filter(|device| !device.is_no_device())
+        {
             names.push(device.name);
         }
         names
