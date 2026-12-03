@@ -7,8 +7,8 @@ import type { CatalogEntry, ModelKinds, UserModel } from "./modelCatalog.ts";
 import type { HardwareState, ModelGuidance, ModelValidation } from "./modelHardwareAdvice.ts";
 
 // The model download replies of the core (docs/internals/model-downloads.md), as far as this
-// hook reads them. The catalog is checked in this shape where it comes in (logics/ipc/codecs,
-// #1334); the pages read the other fields.
+// hook reads them. They are checked in this shape where they come in (logics/ipc/codecs, #1334);
+// the pages read the other fields.
 
 // A model's measured guidance as the catalog sends it: always with its validation
 // (native/ops/src/downloads/guidance.rs).

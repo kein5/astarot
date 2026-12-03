@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { anything, boolean, codec, count, listOf, mapOf, nullable, number, numbers, object, oneOf, optional, string } from "./decode.ts";
+import { anything, boolean, codec, count, like, listOf, mapOf, nullable, number, numbers, object, oneOf, optional, string } from "./decode.ts";
 
 test("a value of the shape comes back as it is", () => {
     const value = { name: "a", count: 2, on: false, items: ["x"], extra: { kept: true } };
@@ -59,4 +59,20 @@ test("a count, a word of a list and a few numbers", () => {
 
 test("a check of a window's message names the message where it differs", () => {
     assert.deepEqual(codec(object({ x: number }), "pointer").decode({ x: "1" }), { ok: false, error: "pointer.x is not a number" });
+});
+
+// A setting's value is held to its default's kinds (codecs/settings.ts, initializationFields.ts).
+test("a value like a default has each of its fields, each of the default's kind", () => {
+    const error = (fallback: unknown, value: unknown) => { const decoded = codec(like(fallback)).decode(value); return decoded.ok ? null : decoded.error; };
+    const fallback = { on: false, name: "", size: 1, items: [], place: { x: 0 }, extra: null };
+    assert.equal(error(fallback, { on: true, name: "a", size: 2.5, items: [1], place: { x: 3, y: 4 }, extra: { any: 1 }, more: "kept" }), null);
+    assert.equal(error(fallback, { on: true, name: "a", size: 2, items: [], place: { x: 3 }, extra: null }), null);
+    assert.deepEqual([
+        error(fallback, { ...fallback, on: "true" }), error(fallback, { ...fallback, name: 1 }), error(fallback, { ...fallback, size: "1" }),
+        error(fallback, { ...fallback, items: {} }), error(fallback, { ...fallback, place: { x: null } }), error(fallback, { ...fallback, extra: [] }),
+        error(fallback, []), error(null, "a"), error(undefined, 1),
+    ], ["answer.on is not a boolean", "answer.name is not a string", "answer.size is not a number", "answer.items is not a list",
+        "answer.place.x is not a number", "answer.extra is not an object or null", "answer is not an object", "answer is not an object or null",
+        "answer is not an object or null"]);
+    assert.deepEqual([error(null, null), error(undefined, {}), error([], [1]), error(1n, 2n), error(1n, 2)], [null, null, null, null, "answer is not a bigint"]);
 });

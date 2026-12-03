@@ -10,6 +10,7 @@ import type { SidecarSessionStore } from "./sidecarSession.ts";
 import { componentName, componentOf, find, findIn, hooks, loadModule, stubGlobals, unchecked, windowState } from "../test/hookHarness.ts";
 import { deferred, flush } from "../test/bridgeHarness.ts";
 import { loadRecordedRoutes } from "../test/routeRecorder.ts";
+import { coreAnswerOf } from "../test/coreAnswers.ts";
 
 // The settings window (#1236): the settings in a window of their own, beside the main window.
 
@@ -450,7 +451,7 @@ test("the settings window says what its own requests met, and takes its snapshot
 test("the settings window asks nothing again that a line calls for; the main window does", async context => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const lines = [
-        { endpoint: "/run/use_transcription_catalog_entry", status: 200, result: true, origin: "settings" },
+        { endpoint: "/run/use_transcription_catalog_entry", status: 200, result: coreAnswerOf("/run/use_transcription_catalog_entry"), origin: "settings" },
         { endpoint: "/set/data/speech_server_settings", status: 500, result: null, origin: "settings" },
         { endpoint: "/set/enable/obs_browser_source", status: 200, result: true, origin: "settings" },
     ];

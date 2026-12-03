@@ -72,6 +72,9 @@ test("a stopped core leaves idle domains as they were", async () => {
     assert.equal(s.virtualMic().check, before[2]);
 });
 
+// A download or a setup as the core reports it (logics/ipc/codecs): its phase and its bytes.
+const download = (job_id: string, phase: string) => ({ job_id, phase, received_bytes: 0, total_bytes: 0 });
+
 // The downloads, the two catalogs and the runtime setups (#1326): what a stopped core ends, and
 // what a started one asks for first.
 test("a stopped core fails the downloads and setups under way, and a started one asks for the downloads and catalogs first", async () => {
@@ -79,10 +82,10 @@ test("a stopped core fails the downloads and setups under way, and a started one
     void s.modelDownloads().send("/run/start_model_download", { id: "model" });
     void s.modelDownloads().send("/run/refresh_model_download_hardware", {});
     s.receiveRoutes({ endpoint: "/get/data/model_download_state", status: 200,
-        result: { observation_id: "5", jobs: { model: { job_id: "job", phase: "downloading" }, done: { job_id: "old", phase: "ready" } } } });
+        result: { observation_id: "5", jobs: { model: download("job", "downloading"), done: download("old", "ready") } } });
     void s.vcRuntimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
     s.receiveRoutes({ endpoint: "/get/data/vc_runtime_state", status: 200,
-        result: { observation_id: "3", jobs: { rvc: { job_id: "setup", phase: "packages" } }, installed: {} } });
+        result: { observation_id: "3", jobs: { rvc: { ...download("setup", "packages"), step: 3, steps: 9 } }, installed: {} } });
     void s.translationCatalog().send("/run/register_translation_catalog_entry", { group: "api" });
     void s.transcriptionCatalog().send("/run/register_transcription_catalog_entry", { id: "asr" });
     assert.equal(s.modelDownloads().hardware.phase, "probing");
@@ -90,12 +93,12 @@ test("a stopped core fails the downloads and setups under way, and a started one
     s.backendStopped();
     const downloads = s.modelDownloads();
     assert.deepEqual([downloads.pending, downloads.error], [null, "backend_unavailable"]);
-    assert.deepEqual(downloads.state.jobs.model, { job_id: "job", phase: "failed", error_code: "backend_unavailable" });
-    assert.deepEqual(downloads.state.jobs.done, { job_id: "old", phase: "ready" });
+    assert.deepEqual(downloads.state.jobs.model, { ...download("job", "failed"), error_code: "backend_unavailable" });
+    assert.deepEqual(downloads.state.jobs.done, download("old", "ready"));
     assert.deepEqual([downloads.hardware.phase, downloads.hardware.error_code], ["failed", "backend_unavailable"]);
     const runtimes = s.vcRuntimes();
     assert.deepEqual([runtimes.pending, runtimes.error], [false, "backend_unavailable"]);
-    assert.deepEqual(runtimes.state.jobs.rvc, { job_id: "setup", phase: "failed", error_code: "backend_unavailable" });
+    assert.deepEqual(runtimes.state.jobs.rvc, { ...download("setup", "failed"), step: 3, steps: 9, error_code: "backend_unavailable" });
     // The catalogs' changes will get no answer: their buttons work again, and each says why (#1326).
     assert.deepEqual([s.translationCatalog().pending, s.translationCatalog().error, s.translationCatalog().errorGroup],
         [null, "backend_unavailable", "api"]);
@@ -117,7 +120,7 @@ test("a stopped core fails the downloads and setups under way, and a started one
     assert.deepEqual([s.transcriptionCatalog().pending, s.transcriptionCatalog().catalog], [null, null]);
     // A state the core sends after its start is taken, though its number is below the last run's.
     s.receiveRoutes({ endpoint: "/get/data/model_download_state", status: 200,
-        result: { observation_id: "1", jobs: { model: { job_id: "next", phase: "queued" } } } });
+        result: { observation_id: "1", jobs: { model: download("next", "queued") } } });
     assert.deepEqual([s.modelDownloads().state.observation_id, s.modelDownloads().state.jobs.model?.job_id], ["1", "next"]);
 });
 

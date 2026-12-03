@@ -59,7 +59,7 @@ import { sayerOf } from "./errors/backendErrorRoutes.ts";
 import { SETTINGS_ARRAY } from "./configs/config_page_setter/ui_config_setter";
 import { pendingRequestRecovery } from "./common/pendingRequestRecovery.ts";
 import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } from "./main/languageMutations";
-import { decodeAnswer } from "./ipc/codecs/index.ts";
+import { answerCodecs, decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
 import { receiveReply, sendCommand } from "./common/ipcClient.ts";
@@ -69,6 +69,9 @@ import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
 import type { InitializationRoutes } from "./common/initializationFields.ts";
 
 const INIT_FIELD_VALIDATORS = createInitializationValidators(SETTINGS_ARRAY);
+// The checks of the core's answers (logics/ipc/codecs, #1334), those of the settings whose value is
+// an object among them.
+const ANSWER_CHECKS = answerCodecs(SETTINGS_ARRAY);
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 // A field of a value the backend sent, read as `value?.[name]` reads it.
@@ -287,7 +290,7 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
         // says the core's, a value held pending and a language write read again, and a typed
         // message is marked as failed. It is a notice only to a request that leaves its failure to
         // the notice: a line that answers no waiting request, such as a poll's, is not.
-        const answer = received.status === 200 ? decodeAnswer(received.endpoint, received.result) : null;
+        const answer = received.status === 200 ? decodeAnswer(received.endpoint, received.result, ANSWER_CHECKS) : null;
         const misshapen = answer?.ok === false;
         if (misshapen) console.error("An answer of another shape was not applied", received.endpoint, answer.error);
         const parsed_data: BackendResponse = misshapen ? { ...received, status: 500, result: null } : received;

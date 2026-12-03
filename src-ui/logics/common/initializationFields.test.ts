@@ -97,23 +97,26 @@ test("the start-up values that no setting describes have their own checks", () =
     assert.deepEqual([check("virtual_mic_notice", true), check("virtual_mic_notice", 1)], [true, false]);
     assert.deepEqual([check("version", "1.0"), check("version", 1)], [true, false]);
     assert.deepEqual([check("message_box_ratio", 0.5), check("message_box_ratio", Number.NaN)], [true, false]);
-    for (const name of ["voice_status", "voice_route", "voice_output_devices", "tts_model_options",
-        "direct_voice_sources", "speech_server_state", "realtime_asr_state", "realtime_asr_models", "realtime_asr_endpoints",
-        "model_download_state", "model_download_hardware", "user_models"]) {
-        assert.deepEqual([check(name, {}), check(name, [])], [true, false], name);
-    }
+    // Realtime recognition's sessions are checked row by row where they are taken.
+    assert.deepEqual([check("realtime_asr_state", {}), check("realtime_asr_state", [])], [true, false]);
     // The answers the UI checks wherever they come (logics/ipc/codecs, #1334): the core's own passes,
     // a list does not, and neither does an object without the fields the pages read.
-    for (const name of ["voice_settings", "direct_voice_state", "speech_server_settings", "realtime_asr_settings", "model_download_catalog"]) {
+    for (const name of ["voice_settings", "direct_voice_state", "speech_server_settings", "realtime_asr_settings", "model_download_catalog",
+        "voice_status", "voice_route", "voice_output_devices", "direct_voice_sources", "speech_server_state", "speech_server_devices",
+        "realtime_asr_endpoints", "model_download_state", "model_download_hardware", "user_models", "translation_catalog",
+        "transcription_catalog", "vc_runtime_state", "tts_model_options"]) {
         assert.deepEqual([check(name, coreAnswerOf(`/get/data/${name}`)), check(name, [])], [true, false], name);
     }
-    for (const name of ["speech_server_settings", "realtime_asr_settings", "model_download_catalog"]) {
+    for (const name of ["speech_server_settings", "realtime_asr_settings", "model_download_catalog", "voice_output_devices",
+        "direct_voice_sources", "realtime_asr_endpoints", "model_download_state", "model_download_hardware", "user_models",
+        "translation_catalog", "transcription_catalog", "vc_runtime_state", "tts_model_options"]) {
         assert.equal(check(name, {}), false, name);
     }
 });
 
 test("the usage presets, the catalogs' layout and the theme are kept only in the shape the UI reads", () => {
-    const valid = createInitializationValidators([]);
+    // The theme's own rule is that of its setting (ipc/codecs/settings.ts), whatever its default.
+    const valid = createInitializationValidators([{ base_endpoint_name: "theme", logics_template_id: "get_set", default_value: {} }]);
     const check = (name: string, value: unknown) => valid[`/get/data/${name}`](value);
     // Preset ids the UI does not know are kept here; the UI filters them itself.
     assert.deepEqual([["basic", "nonverbal"], [], ["future_preset"]].map(value => check("usage_presets", value)), [true, true, true]);

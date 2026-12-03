@@ -8,12 +8,17 @@ import { readLocale, localeAt } from "./test/locales.ts";
 import { QUIET_REFUSAL, SAYS_REFUSAL } from "./errors/featureRefusal.ts";
 import { ACTIVE_SETUP_PHASES, captionSwitchAtoms, loadRecordedRoutes, translate } from "./test/routeRecorder.ts";
 import type { Call, HookValues, RecordedRoutes } from "./test/routeRecorder.ts";
+import { ANSWER_CODECS } from "./ipc/codecs/index.ts";
+import { coreAnswerOf } from "./test/coreAnswers.ts";
 
 // What useReceiveRoutes does with an answer besides handing it to its route (routeTable.test.ts):
 // the requests it sends after one, the errors it gives a feature, the notices it shows, and the
 // polls it keeps while a feature is busy. The hooks are recorders (test/routeRecorder.ts).
 
 const call = (name: string, ...args: unknown[]): Call => ({ name, args });
+// An answer the routes take: the core's own where the UI checks its shape (logics/ipc/codecs), and
+// an empty object otherwise.
+const answerTo = (endpoint: string): unknown => Object.hasOwn(ANSWER_CODECS, endpoint) ? coreAnswerOf(endpoint) : {};
 // A field of a value a hook was given.
 const fieldOf = (value: unknown, name: string): unknown => typeof value === "object" && value !== null ? Reflect.get(value, name) : undefined;
 // The calls besides the language mutations, which every answer passes on.
@@ -77,7 +82,7 @@ test("everything the routes ask the core for is a request the core answers", asy
     for (const endpoint of ["/run/register_translation_catalog_entry", "/set/enable/obs_browser_source", "/set/data/selected_mic_device",
         "/run/apply_model_download", "/set/data/voice_settings", "/run/enable_tts", "/set/enable/transcription_send",
         "/set/data/talk_ai_local_url", "/set/data/talk_ai_provider", "/run/use_transcription_catalog_entry",
-        "/set/data/selected_ctranslate2_weight_type"]) r.receive(endpoint, 200, {});
+        "/set/data/selected_ctranslate2_weight_type"]) r.receive(endpoint, 200, answerTo(endpoint));
     const unknown = sent(r).filter(endpoint => typeof endpoint !== "string" || !requests.has(endpoint));
     // The domains' own reads at the start are their tests' (domainLifecycles.test.ts).
     assert.ok(sent(r).length > 20, String(sent(r).length));
@@ -173,11 +178,11 @@ test("a catalog entry that came, went or was used asks again for the models and 
         "/get/data/selectable_openai_compatible_model_list", "/get/data/selected_openai_compatible_model"];
     for (const endpoint of ["/run/register_translation_catalog_entry", "/run/remove_translation_catalog_entry", "/run/use_translation_catalog_entry"]) {
         const r = await loadRecordedRoutes();
-        r.receive(endpoint, 200, {});
+        r.receive(endpoint, 200, answerTo(endpoint));
         assert.deepEqual(r.argsOf("ipcClient.sendCommand"), reads.map(read => [read]), endpoint);
     }
     const r = await loadRecordedRoutes();
-    r.receive("/get/data/translation_catalog", 200, {});
+    r.receive("/get/data/translation_catalog", 200, answerTo("/get/data/translation_catalog"));
     assert.deepEqual(r.argsOf("ipcClient.sendCommand"), []);
 });
 
@@ -223,12 +228,12 @@ test("a microphone chosen on the device page asks for the voice input sources ag
 test("an applied model asks for the speech server settings and the voice input state", async () => {
     for (const endpoint of ["/run/apply_model_download", "/run/apply_user_model"]) {
         const r = await loadRecordedRoutes();
-        r.receive(endpoint, 200, {});
+        r.receive(endpoint, 200, answerTo(endpoint));
         assert.deepEqual(r.argsOf("useSpeechServers.send"), [["/get/data/speech_server_settings"]], endpoint);
         assert.deepEqual(r.argsOf("useVoice.send"), [["/get/data/direct_voice_state"]], endpoint);
     }
     const r = await loadRecordedRoutes();
-    r.receive("/run/start_model_download", 200, {});
+    r.receive("/run/start_model_download", 200, answerTo("/run/start_model_download"));
     assert.deepEqual([...r.argsOf("useSpeechServers.send"), ...r.argsOf("useVoice.send")], []);
 });
 

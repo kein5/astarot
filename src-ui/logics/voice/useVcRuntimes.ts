@@ -5,7 +5,8 @@ import type { ObservedSnapshot } from "../common/polledState.ts";
 import { createDomainStore } from "../state/createDomainStore.ts";
 
 // The voice conversion runtime replies of the core, as far as this hook reads them. They are
-// not checked here; the setup page reads the other fields.
+// checked in this shape where they come in (logics/ipc/codecs, #1334); the setup page reads the
+// other fields.
 
 // One runtime the backend can prepare (native/voice-conversion/src/runtime.rs, catalog): the sizes are
 // in bytes, `destination` is the folder it goes to and `notice` names its own wording.

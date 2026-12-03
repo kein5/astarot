@@ -74,3 +74,15 @@ export const mapOf = (check: Check): Check => (value, at) => {
     }
     return null;
 };
+
+// A value of the kind of a fallback, as a setting's value is held to its default
+// (codecs/settings.ts, initializationFields.ts): an object with each of the fallback's fields, each
+// of its kind (others pass), a list, a number, or a value of the same type. A fallback of null or
+// nothing takes an object or null.
+export const like = (fallback: unknown): Check => {
+    if (fallback === null || fallback === undefined) return (value, at) => value === null || isRecord(value) ? null : `${at} is not an object or null`;
+    if (Array.isArray(fallback)) return (value, at) => Array.isArray(value) ? null : `${at} is not a list`;
+    if (isRecord(fallback)) return object(Object.fromEntries(Object.entries(fallback).map(([key, item]) => [key, like(item)])));
+    if (typeof fallback === "number") return number;
+    return (value, at) => typeof value === typeof fallback ? null : `${at} is not a ${typeof fallback}`;
+};

@@ -11,7 +11,8 @@ import type { RouteSnapshot } from "./routeState";
 import type { RvcSettings } from "./rvcStartOptions";
 
 // The voice replies of the core (native/core/src/controller/voice), as far as this hook reads
-// them. They are not checked here; the settings pages read the other fields.
+// them. They are checked in this shape where they come in (logics/ipc/codecs, #1334); the settings
+// pages read the other fields.
 
 // /get/data/voice_settings. The core keeps every field as a string (native/tts/src/settings.rs);
 // a field saved before it existed is missing.

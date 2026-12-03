@@ -9,7 +9,6 @@ import type { MessageLogRow } from "./transcription/realtimeCaptionState.ts";
 import { NONE, RECEIVE_ONLY, notices, receivers, requests, uiOnly } from "./test/ipcReference.ts";
 import { loadRecordedRoutes } from "./test/routeRecorder.ts";
 import { coreAnswerOf } from "./test/coreAnswers.ts";
-import { ANSWER_CODECS } from "./ipc/codecs/index.ts";
 
 test("the reference lists the requests, the notices and the UI's own routes", () => {
     // A heading or table that changes shape would empty a set and pass every route below.
@@ -61,8 +60,9 @@ test("an answer of 200 goes to its route's receiver with its result", async () =
         if (hook_name === null || method_name === null) continue;
         routed++;
         r.clear();
-        // An answer the UI checks (logics/ipc/codecs) has the core's shape; any other is passed as it is.
-        const result = Object.hasOwn(ANSWER_CODECS, endpoint) ? coreAnswerOf(endpoint) : { answer: endpoint };
+        // An answer the UI checks (logics/ipc/codecs) has the core's shape, which the core wrote for
+        // each of them (contract.test.ts); any other is passed as it is.
+        const result = coreAnswerOf(endpoint) ?? { answer: endpoint };
         r.receive(endpoint, 200, result);
         // The receivers the domains registered (state/domainReceivers.ts) are told which request they answer.
         const expected = r.domainRoutes.has(endpoint) ? [result, endpoint] : [result];
