@@ -60,13 +60,15 @@ export const TranslationSetupController = () => {
     // Applied once; the core then marks the weight downloaded, and the switch goes on.
     const ready = ours?.phase === "ready" ? ours.job_id : null;
     const sent = useRef<string | null>(null);
+    // Not while a start's answer is found missing: its notice says to apply the model by hand, and
+    // ends the wait (below).
     useEffect(() => {
-        if (!ready || !waiting || sent.current === ready) return;
+        if (!ready || !waiting || sent.current === ready || unanswered > 0) return;
         sent.current = ready;
         void sendDownload("/run/apply_model_download", { id: waiting.model, job_id: ready, expected: {} }).then(reply => {
             if (reply?.ok) setWaiting(now => now && now.job === ready ? { ...now, applied: true } : now);
         });
-    }, [ready, setWaiting]);
+    }, [ready, setWaiting, unanswered]);
     useEffect(() => {
         if (!waiting || unanswered > 0) return;
         if (arrived) {

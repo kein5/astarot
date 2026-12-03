@@ -506,3 +506,19 @@ test("a later start's model that arrives as an earlier start's answer is found m
     assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
     assert.equal(s.waiting(), null);
 });
+
+test("a later start's job ready as an earlier start's answer is found missing is not applied", async context => {
+    const s = await fixture(context);
+    let answer!: (reply: IpcReply) => void;
+    const review = s.press();
+    review.props.onCatalogStart("small-onnx-float32", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    review.props.onCatalogStart("small-onnx-int8", accepted("j1", "10"));
+    await settled();
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    s.render(); s.render();
+    assert.deepEqual(applies(s.calls), [], "the notice says to apply it by hand");
+    assert.equal(s.waiting(), null);
+    assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
+});
