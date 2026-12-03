@@ -119,6 +119,9 @@ test("a check refused, or answered in another shape, ends as not connected", asy
             { request_id: "", pending: false, connected: false, error_code: code });
         // The refusal is the notice's to say, as before: the page's error stays as it was.
         assert.equal(error, null);
+        // A caller that reads the answer gets it.
+        assert.deepEqual(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }, {}),
+            { endpoint: "/get/data/tts_engine_voices", ...answer });
     }
 });
 

@@ -359,14 +359,16 @@ export async function send(endpoint: string, data?: VoiceRequestData | null, wri
         data = { ...data, request_id };
         voice.set("modelOptions", { ...voice.get("modelOptions"), [`${data.role}`]: { request_id, options: null } });
     }
-    if (endpoint === ENGINE_VOICES && data?.catalog) {
-        const request_id = `${CATALOG_CHECK}${Date.now()}-${++engineSequence}`;
-        data = { engine: data.engine, url: data.url, request_id };
-        voice.set("engineChecks", { ...voice.get("engineChecks"), [`${data.engine}`]: { request_id, pending: true } });
-    } else if (endpoint === ENGINE_VOICES) {
-        const request_id = `ui-${Date.now()}-${++engineSequence}`;
-        data = { ...data, request_id };
-        voice.set("engineVoices", { request_id, engine: data.engine, pending: true, voices: [] });
+    if (endpoint === ENGINE_VOICES) {
+        if (data?.catalog) {
+            const request_id = `${CATALOG_CHECK}${Date.now()}-${++engineSequence}`;
+            data = { engine: data.engine, url: data.url, request_id };
+            voice.set("engineChecks", { ...voice.get("engineChecks"), [`${data.engine}`]: { request_id, pending: true } });
+        } else {
+            const request_id = `ui-${Date.now()}-${++engineSequence}`;
+            data = { ...data, request_id };
+            voice.set("engineVoices", { request_id, engine: data.engine, pending: true, voices: [] });
+        }
     }
     const ttsCommand = ["/run/enable_tts", "/run/disable_tts"].includes(endpoint);
     const directCommand = ["/run/start_direct_voice", "/run/stop_direct_voice"].includes(endpoint);
