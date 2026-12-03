@@ -320,7 +320,8 @@ const refused = ({ endpoint, status, code }: Refusal) => {
 const ENGINE_VOICES = "/get/data/tts_engine_voices";
 // The check of an installed speech engine ends with its answer. One refused, or of another shape
 // (logics/ipc/codecs, #1334), does not reach updateEngineVoices: it ends the check here, as not
-// connected, with the refusal's code. The refusal is said by its notice, as before.
+// connected, with the refusal's code. The refusal is said by its notice, as before. A check whose
+// answer never came ends as not confirmed, on its own: the voice page's error is not the check's.
 const endEngineCheck = (data: VoiceRequestData | null | undefined, error_code: string) => {
     const request_id = data?.request_id, engineVoices = voice.get("engineVoices");
     if (!request_id) return;
@@ -334,6 +335,11 @@ const deliver = async (endpoint: string, data: VoiceRequestData | null | undefin
         const reply = await requestCommand(endpoint, data, write ?? AWAIT_ANSWER);
         const refusal = refusalOf(reply);
         if (refusal) endEngineCheck(data, refusal.code || "voice_request_failed");
+        if (!reply.ok && reply.reason === "unconfirmed") {
+            endEngineCheck(data, "voice_request_unconfirmed");
+            // It was sent; a caller that reads the answer has none.
+            return !write;
+        }
         return write ? lineOf(reply) : wasSent(reply);
     }
     if (!saysOwnRefusal(endpoint)) return write ? lineOf(await requestCommand(endpoint, data, write)) : sendCommand(endpoint, data);

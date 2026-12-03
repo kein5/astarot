@@ -14,7 +14,9 @@ import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 // sent: whether the request went out (false: it could not be sent), at once or later, or how the
 // core answered one that waits for its answer (errors/featureRefusal.ts).
-async function load(context: TestContext, sent: (endpoint: string) => FeatureAnswer | Promise<FeatureAnswer> = () => true) {
+// "unconfirmed": a request that waits for its answer, whose wait ran out without one.
+type Sent = FeatureAnswer | "unconfirmed";
+async function load(context: TestContext, sent: (endpoint: string) => Sent | Promise<Sent> = () => true) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const requests: [string, unknown][] = [], said: [string, string][] = [];
@@ -22,7 +24,11 @@ async function load(context: TestContext, sent: (endpoint: string) => FeatureAns
         "./routeState": routeState, "./pendingVoiceRequest.ts": pendingVoiceRequest, "./voiceActionNotice.ts": voiceActionNotices(said),
         "../common/ipcClient.ts": {
             sendCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return await sent(endpoint) !== false; },
-            requestCommand: async (endpoint: string, data?: unknown) => { requests.push([endpoint, data]); return replyOf(endpoint, await sent(endpoint)); },
+            requestCommand: async (endpoint: string, data?: unknown) => {
+                requests.push([endpoint, data]);
+                const answer = await sent(endpoint);
+                return answer === "unconfirmed" ? { ok: false, reason: "unconfirmed" } : replyOf(endpoint, answer);
+            },
             AWAIT_ANSWER: {},
         },
     });
@@ -113,6 +119,21 @@ test("a check refused, or answered in another shape, ends as not connected", asy
         // The refusal is the notice's to say, as before: the page's error stays as it was.
         assert.equal(error, null);
     }
+});
+
+// A check whose answer never came (its wait ran out) ends on its own, as not confirmed: the voice
+// page's error, which the voice's other requests set, stays as it was.
+test("a check whose answer never came ends as not confirmed, and leaves the page's error alone", async context => {
+    const s = await load(context, () => "unconfirmed");
+    s.render().updateError("voice_route_closed");
+    assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }), true);
+    await s.render().send("/get/data/tts_engine_voices", { engine: "aivisspeech", url: "http://127.0.0.1:10101", catalog: true });
+    const { engineVoices, engineChecks, error } = s.render();
+    assert.deepEqual(engineVoices && { ...engineVoices, request_id: "" }, { request_id: "", engine: "voicevox", pending: false, voices: [],
+        connected: false, error_code: "voice_request_unconfirmed" });
+    assert.deepEqual(engineChecks.aivisspeech && { ...engineChecks.aivisspeech, request_id: "" },
+        { request_id: "", pending: false, connected: false, error_code: "voice_request_unconfirmed" });
+    assert.equal(error, "voice_route_closed");
 });
 
 test("a switch that could not be sent waits for nothing, and a late failure leaves a newer switch waiting", async context => {
