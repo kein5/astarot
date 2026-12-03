@@ -320,6 +320,11 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "failed" } }), []), "arrived", "on the PC already");
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "old", phase: "ready" } }, "9"), ["base"]), null, "the job from before is not it");
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "new", phase: "ready" } }), ["base"]), "arrived", "its own job is ready");
+    // A start without an answer, or with its answer still to come, is not taken as arrived, even
+    // with nothing missing.
+    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, unanswered: true }], state({}), []), "unanswered");
+    assert.equal(setup.ocrWaitOutcome([{ id: "base", job: null, answering: true }], state({}), []), null);
+    assert.equal(setup.ocrWaitOnItsWay([{ id: "base", job: null, answering: true }], state({}), ["base"]), true, "its start's answer is to come");
     // A later download or check of the model took the place of the dialog's: how that went is not known.
     assert.equal(setup.ocrWaitOutcome(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), "abandoned");
     assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "later", phase: "downloading" } }), ["base"]), false);
@@ -332,7 +337,7 @@ test("nothing missing, nothing to wait for; a model not missing is here whatever
     assert.equal(setup.ocrWaitOnItsWay(waiting, state({ base: { job_id: "new", phase: "ready" } }), ["korean"]), false);
     // A model started again from the dialog waits anew; another model keeps its wait.
     const both = [{ id: "base", job: "new", observed: "10" }, { id: "korean", job: "k", observed: "11" }];
-    assert.deepEqual(setup.ocrWaitFor(["base", "korean"], both, "base"), [{ id: "base", job: null }, both[1]]);
+    assert.deepEqual(setup.ocrWaitFor(["base", "korean"], both, "base"), [{ id: "base", job: null, answering: true }, both[1]]);
     assert.equal(setup.ocrWaitFor(["base", "korean"], both, "korean")?.[0], both[0]);
 });
 
@@ -389,14 +394,46 @@ test("a download of the model started elsewhere neither ends the wait nor counts
 });
 
 test("an answer that comes after the wait ended leaves it as it is", async context => {
-    const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    const s = await fixture(context);
     s.show();
     let answer!: (reply: IpcReply) => void;
     s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
-    assert.deepEqual(s.waiting(), [{ id: "base", job: null }]);
+    assert.deepEqual(s.waiting(), [{ id: "base", job: null, answering: true }, { id: "korean", job: null }]);
     s.click("close");
-    assert.equal(s.waiting(), null, "nothing on its way from the dialog yet");
+    assert.equal(s.waiting(), null, "the second model is not on its way from the dialog");
     answer({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "10", jobs: { base: { job_id: "1", phase: "queued" } } } });
     await settled();
     assert.equal(s.waiting(), null);
+});
+
+// #1820 (decision 1 of PR #1826, decided (a)): a start whose answer never came turns nothing on, even
+// once the models are on the PC; nor does one whose answer is still to come.
+test("the models on the PC turn chat reading on only once every start's answer named its job", async context => {
+    const unanswered = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    unanswered.show();
+    let answer!: (reply: IpcReply) => void;
+    unanswered.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    // The readiness says the model is here before the start's answer comes.
+    unanswered.state.readiness = { required_models: ["base"], missing_models: [] };
+    unanswered.render(); unanswered.render();
+    assert.equal(unanswered.events.some(event => event[0] === "chat reading"), false, "the start's answer is still to come");
+    assert.notEqual(unanswered.waiting(), null);
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    unanswered.render(); unanswered.render();
+    assert.equal(unanswered.waiting(), null);
+    assert.deepEqual(unanswered.events.filter(event => event[0] === "warning" || event[0] === "chat reading" || event[0] === "success"),
+        [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+    // Its answer names the job: the models on the PC turn chat reading on then.
+    const answered = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    answered.show();
+    let accept!: (reply: IpcReply) => void;
+    answered.models()?.onStart("base", new Promise<IpcReply>(resolve => { accept = resolve; }));
+    answered.state.readiness = { required_models: ["base"], missing_models: [] };
+    answered.render();
+    assert.equal(answered.events.some(event => event[0] === "chat reading"), false);
+    accept({ ok: true, endpoint: "/run/start_model_download", status: 200, result: { observation_id: "10", jobs: { base: { job_id: "1", phase: "queued" } } } });
+    await settled();
+    answered.render(); answered.render();
+    assert.deepEqual(answered.events.filter(event => event[0] === "chat reading"), [["chat reading", true]]);
 });
