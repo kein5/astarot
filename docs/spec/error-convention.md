@@ -1,0 +1,199 @@
+# Error convention
+
+[日本語版](#エラーの規約日本語版)
+
+How the Rust crates (`native/` and `src-tauri`) represent a failure (#1350). A failure has two halves, kept apart: a stable code that the UI branches on and the usage events count, and a cause that says why it happened and goes to the diagnostic log only. How the UI shows a code is in [Cross-cutting behavior](cross-cutting.md#error-handling), and the codes answered with the full error body are listed in the [error code list](reference/error-codes.md).
+
+## The two halves of a failure
+
+| Half | Type | Who gets it | What it may hold |
+|---|---|---|---|
+| Code | `UiErrorCode` (`native/error-codes`), or a code of a crate's own table | The UI (answers, notifications, states), the usage events, the logs | A fixed wire string |
+| Cause | `DiagnosticCause` (`native/error-codes`) | The diagnostic log (`error.log`) only | Two fixed names and at most one number |
+
+- The wire string of a code never changes once it has been released (decided on 2026-11-29, #1350). The UI, `locales/`, the usage events and the tests know a code by it. A code that should be told apart from another gets a new row, not a renamed one.
+- A code says what the user is told or what the UI does. Reasons the UI does not tell apart (the server's error, a broken connection, an OS error number) are causes, not more codes.
+- A code and a cause never carry text the user wrote, said or read, audio, a device, user or file name, a path, an address or a key.
+
+## The code table
+
+`native/error-codes/src/codes.rs` (the crate `astarot-error-codes`) holds one row for every code that crosses the core's boundary. A macro makes the enum `UiErrorCode`, `UiErrorCode::ALL`, the metadata and the lookup by wire string (`UiErrorCode::from_wire`) from the same rows. So a code cannot be added without its metadata, and two rows with the same wire string do not build (the crate denies `unreachable_patterns`). The crate has no dependencies, so every crate of the app may depend on it.
+
+Each row has this metadata (`Metadata`):
+
+| Field | Meaning |
+|---|---|
+| `wire` | The string on the wire |
+| `status_class` | How the code reaches the UI: `BadRequest` (status 400), `Conflict` (status 409) or `Event` (not the answer to a request) |
+| `reported_to_telemetry` | Whether the code is sent as a usage event. False for a code that answers an expected state rather than a failure |
+| `family` | Which kind of code it is, below |
+
+| Family | Status | Shape of the answer | Usage event | Wire string |
+|---|---|---|---|---|
+| `Reply(Body)` | 400 | The full error body `{"error_code", "message", "data", "details", "category", "severity"}` | As the row says | Upper case (`AUTH_DEEPL_FAILED`) |
+| `Failure(Area)` | None: a notification or a state the UI reads | `{"error_code": …}` in the feature's state | Yes, under its area | Lower case (`realtime_session_failed`) |
+| `Refusal` | 409 | `{"error_code"}` only | No | Lower case (`download_busy`) |
+
+- `Body` gives the full error body's `category` and `severity`, whether the user has to act (`user_action_required`) and the default English `message`. The UI usually shows the `locales/` string for the code instead of the message.
+- `Area` is the voice feature a failure belongs to: `SpeechServer`, `VoiceConversion`, `Realtime` or `Tts`. The core reports a feature's failure by its own code when the table lists it under that area, and otherwise by the area's `…_failed_other` code (`errors::reported_failure` in `native/core/src/errors/mod.rs`). Text to speech has no such code: its other failures are not reported.
+- The table holds the refusals answered with 409. A refusal of the same endpoints that is not a row is answered with 400 (`errors::refusal_status`).
+- A 400 answer (`ErrorReply`) whose code has no `Body` is described with `GENERAL_UNKNOWN`'s fields, as the Python backend described a code it did not know.
+
+## Each crate's own codes
+
+A crate that fails with codes of its own names them by an enum. The crates with many codes keep them in one table of their own (`code.rs`), made by a macro in the same way: the enum `Code`, `Code::ALL`, `Code::as_str` and `Code::from_wire`, with the crate denying `unreachable_patterns`. A row may carry what the crate needs to know about a code, such as the audio route's `Kind` and `Group` or the voice changer's `Stage`. The tables are:
+
+| Crate | Table | What a row adds |
+|---|---|---|
+| `astarot-audio-routing` | `native/audio-routing/src/code.rs` | `Kind` (speech, control, request) and `Group` (the voice changer, the source bridge, the speech outputs, a capture) |
+| `astarot-voice-conversion` | `native/voice-conversion/src/code.rs` | `Stage` (a start, what a worker may say, the pipe, a session, a runtime setup, the audition) |
+| `astarot-tts` | `native/tts/src/code.rs` | Nothing |
+| `astarot-transcription` (realtime recognition) | `native/transcription/src/realtime/code.rs` | Nothing |
+
+Other crates write their few codes in a `match` on their error enum (`Failure::code` in `native/talk-ai/src/session.rs`), or answer with a `UiErrorCode` itself (`StartError::code` in `native/ocr-runtime/src/pipeline.rs`).
+
+- A crate raises its own codes as variants of its table, never as string literals. A code that another crate raised is carried as it is: as that crate's error where the crate depends on it (`astarot_voice_conversion::Error` holds the audio route's errors), or as its wire string where it does not (`SpeechError` of `astarot-tts` holds an output device's or the voice changer's code that way).
+- A code may be a row of two tables when two crates raise it, with the same wire string in both: `vc_block_expired` in the voice changer's and the audio route's, and `asr_capture_start_timeout` and `asr_capture_stream_create_failed` in realtime recognition's and the audio route's.
+- A crate's code reaches the UI and the usage events by its wire string. The core's table decides how: a failure code reported under its area, a refusal answered with 409, or neither. A crate's code that the UI must tell apart needs a row in the core's table too.
+- Do not classify codes at a boundary by a prefix of their string (`starts_with("vc_")`) or by a hand-written list. Use what the tables say: the family and area of the core's table, or the group or stage of the crate's.
+
+## Causes
+
+`DiagnosticCause` says why a failure happened. It holds two names and at most one number:
+
+- `origin`: where it happened, as `crate.part` (`voice_conversion.worker`, `transcription.realtime`).
+- `reason`: the lower layer's own code or a fixed word for what failed (`managed_setup_timeout`, `server_error`, `hash_mismatch`).
+- A `Detail`: the OS's error number, the kind of an I/O error that has no number, a child process's exit status, or the HTTP status a server answered with.
+
+Both names are `&'static str`, written in the code, never text made at run time. A name with anything but ASCII letters, digits and `_`, `.`, `-` or `:`, or longer than 64 bytes, is held as `unnamed`. `DiagnosticCause::io` keeps an I/O error's number or kind and drops its message, since the message may name a file. So nothing private reaches the log through a cause, whatever failed.
+
+A cause goes to `error.log`. Who writes it depends on where the failure is seen:
+
+- Where the core sees the failure, it writes the cause with the code as one line, `CODE: origin: reason (detail)` (`Log::diagnostic` in `native/core/src/log.rs`). A crate below hands the cause up with its error for this, as translation's providers do (`provider_cause` in `native/core/src/controller/translation.rs`).
+- Where a crate below the core sees the failure on a thread of its own, it writes the same line through the process-wide reporter of the audio route (`astarot_audio_routing::report`). The core points the reporter at its log when it starts (`AudioDevices::new` in `native/core/src/controller/audio_devices.rs`). The audio route, the voice changer and realtime recognition write their causes this way.
+- Chat reading keeps the cause in its `Failure` and writes it through the log the core hands it: the first failure of a streak in full, then at most one summary a minute (`FailureLog` in `native/ocr-runtime/src/failure.rs`).
+
+## Adding a failure
+
+1. If the user is told about it or the UI acts on it, add a row to the core's table with its family. For a `Reply` row, also add the UI's route (`src-ui/logics/errors/backendErrorRoutes.ts`) and the `backend_errors.<code>` string in `locales/en.yml` and `locales/ja.yml` ([Cross-cutting behavior](cross-cutting.md#error-handling)), then run `mise run spec`.
+2. If a crate below the core raises it, add a row to that crate's table too, and raise it as a variant, not as a string.
+3. Put why it happened in a cause, not in the code, a message or a log line made from the error's text.
+4. Never change or reuse the wire string of a released code.
+
+## What the checks catch
+
+- `native/error-codes/tests/codes.rs`: every row comes back from its wire string, no two rows share one, the wire strings are upper case for `Reply` and lower case for the other families, `Reply` is answered with 400 and `Refusal` with 409, and only the expected states are kept out of the usage events.
+- `native/error-codes/tests/cause.rs`: a name that is not a name is held as `unnamed`, and a cause's text holds only names and numbers.
+- `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each of them as a `UiErrorCode` variant, not as a string; and each code the core reports under the voice changer's, text to speech's and realtime recognition's areas is in the table of a crate that raises it.
+- Each crate's table has a test that every row comes back from its wire string.
+
+What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. This is the case for the parts listed in the next section.
+
+## Parts that do not follow it yet
+
+As of 2026-12-03, these parts still hold codes as strings (#1350):
+
+- The speech server's codes (`codes` in `native/speech-server/src/lib.rs`) and the llama.cpp server's (`codes` in `native/llama-server/src/lib.rs`): `&'static str` constants.
+- The core's own codes in realtime recognition's start (`native/core/src/controller/realtime_asr.rs`) and in the voice controller (the audition's `voice_audition_*`, `direct_voice_stop_required`). Direct voice's `speak` carries its caller's codes as strings (`SpeakFailure::Caller` in `native/voice-conversion/src/process.rs`).
+- The `Result<_, String>` at the boundaries of `src-tauri` and `astarot-transcription` (the capture's open and its endpoints, the server VAD).
+- `vc_capture_invalid` is a row of the core's table that no code raises since the Python worker. Whether to remove the row is not decided.
+
+---
+
+# エラーの規約（日本語版）
+
+Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを決める（#1350）。失敗は2つに分けて持つ。UIが分岐に使い利用状況の通知が数える安定したコードと、なぜ起きたかを言い診断のログにだけ行く原因である。UIがコードをどう見せるかは[横断的な振る舞い](cross-cutting.md#エラーの扱い)にあり、エラーの本体で答えるコードは[エラーコード一覧](reference/error-codes.md)にある。
+
+## 失敗の2つの部分
+
+| 部分 | 型 | 受け取るもの | 持ってよいもの |
+|---|---|---|---|
+| コード | `UiErrorCode`（`native/error-codes`）か、クレート自身の表のコード | UI（応答、通知、状態）、利用状況の通知、ログ | 決まった通信の文字列 |
+| 原因 | `DiagnosticCause`（`native/error-codes`） | 診断のログ（`error.log`）だけ | 決まった名前2つと、数1つまで |
+
+- コードの通信の文字列は、一度公開したら変えない（2026-11-29の決定、#1350）。UI、`locales/`、利用状況の通知、試験はこの文字列でコードを知っている。ほかと見分けたいコードには、名前を変えるのではなく新しい行を足す。
+- コードは、利用者に伝えることかUIがすることを言う。UIが見分けない理由（サーバーのエラー、切れた接続、OSのエラー番号）は、コードを増やさず原因にする。
+- コードと原因には、利用者が書いた・話した・読んだ文字、音声、機器や利用者やファイルの名前、パス、アドレス、キーを入れない。
+
+## コードの表
+
+`native/error-codes/src/codes.rs`（クレート`astarot-error-codes`）は、中核の境界を越えるすべてのコードを1行ずつ持つ。マクロが同じ行から、列挙型`UiErrorCode`、`UiErrorCode::ALL`、メタデータ、通信の文字列からの引き当て（`UiErrorCode::from_wire`）を作る。そのため、メタデータのないコードは足せず、同じ通信の文字列を持つ2行はビルドが通らない（クレートが`unreachable_patterns`を禁じている）。このクレートは依存を持たないので、アプリのどのクレートも依存してよい。
+
+各行は次のメタデータ（`Metadata`）を持つ。
+
+| 項目 | 意味 |
+|---|---|
+| `wire` | 通信の文字列 |
+| `status_class` | コードがUIに届く形。`BadRequest`（状態400）、`Conflict`（状態409）、`Event`（要求への応答ではない）のどれか |
+| `reported_to_telemetry` | 利用状況の通知として送るか。失敗ではなく想定した状態に答えるコードでは偽 |
+| `family` | コードの種類。下の表のとおり |
+
+| 種類 | 状態 | 応答の形 | 利用状況の通知 | 通信の文字列 |
+|---|---|---|---|---|
+| `Reply(Body)` | 400 | エラーの本体`{"error_code", "message", "data", "details", "category", "severity"}` | 行の指定のとおり | 大文字（`AUTH_DEEPL_FAILED`） |
+| `Failure(Area)` | なし。UIが読む通知か状態 | 機能の状態の中の`{"error_code": …}` | 送る。領域ごと | 小文字（`realtime_session_failed`） |
+| `Refusal` | 409 | `{"error_code"}`だけ | 送らない | 小文字（`download_busy`） |
+
+- `Body`は、エラーの本体の`category`と`severity`、利用者の操作が要るか（`user_action_required`）、既定の英語の`message`を持つ。UIはふつう`message`の代わりに、コードに対応する`locales/`の文言を出す。
+- `Area`は、失敗が属する音声の機能で、`SpeechServer`、`VoiceConversion`、`Realtime`、`Tts`のどれかである。中核は、機能の失敗を、表がその領域のコードとして載せていればそのコードで、そうでなければ領域の`…_failed_other`のコードで報告する（`native/core/src/errors/mod.rs`の`errors::reported_failure`）。読み上げにはこのコードがなく、ほかの失敗は報告しない。
+- 表に載せる断りは409で答えるものである。同じエンドポイントの断りで行のないものは400で答える（`errors::refusal_status`）。
+- `Body`のないコードを400の応答（`ErrorReply`）で答えるときは、`GENERAL_UNKNOWN`の項目で説明する。Pythonのバックエンドが知らないコードを説明したのと同じである。
+
+## クレートごとのコード
+
+自分のコードで失敗するクレートは、コードを列挙型で名付ける。コードの多いクレートは、自分の表（`code.rs`）を1つ持ち、同じやり方のマクロで作る。列挙型`Code`、`Code::ALL`、`Code::as_str`、`Code::from_wire`を作り、クレートは`unreachable_patterns`を禁じる。行には、音声経路の`Kind`と`Group`、ボイスチェンジャーの`Stage`のように、そのクレートがコードについて知る必要のあることを足してよい。表は次のとおり。
+
+| クレート | 表 | 行が足すもの |
+|---|---|---|
+| `astarot-audio-routing` | `native/audio-routing/src/code.rs` | `Kind`（読み上げ、制御、要求）と`Group`（ボイスチェンジャー、ソースブリッジ、読み上げの出力、録音） |
+| `astarot-voice-conversion` | `native/voice-conversion/src/code.rs` | `Stage`（開始、ワーカーが言えること、パイプ、セッション、ランタイムの準備、試聴） |
+| `astarot-tts` | `native/tts/src/code.rs` | なし |
+| `astarot-transcription`（リアルタイム認識） | `native/transcription/src/realtime/code.rs` | なし |
+
+ほかのクレートは、少ないコードをエラーの列挙型の`match`で書く（`native/talk-ai/src/session.rs`の`Failure::code`）か、`UiErrorCode`そのもので答える（`native/ocr-runtime/src/pipeline.rs`の`StartError::code`）。
+
+- クレートは自分のコードを表の列挙子で出し、文字列のリテラルでは出さない。ほかのクレートが出したコードは、そのまま運ぶ。そのクレートに依存しているならそのクレートのエラーとして運び（`astarot_voice_conversion::Error`は音声経路のエラーを持つ）、依存していないなら通信の文字列として運ぶ（`astarot-tts`の`SpeechError`は、出力の機器やボイスチェンジャーのコードをそうして持つ）。
+- 2つのクレートが出すコードは、両方の表の行になってよい。通信の文字列は同じにする。ボイスチェンジャーと音声経路の`vc_block_expired`、リアルタイム認識と音声経路の`asr_capture_start_timeout`と`asr_capture_stream_create_failed`がそうである。
+- クレートのコードは、通信の文字列でUIと利用状況の通知に届く。どう扱うかは中核の表が決める。領域の失敗のコードとして報告するか、409で答える断りか、どちらでもないかである。UIが見分ける必要のあるクレートのコードには、中核の表にも行が要る。
+- 境界でコードを文字列の接頭辞（`starts_with("vc_")`）や手書きの一覧で分類しない。表が持つこと、つまり中核の表の種類と領域、クレートの表のグループや段階を使う。
+
+## 原因
+
+`DiagnosticCause`は失敗がなぜ起きたかを言う。名前2つと、数1つまでを持つ。
+
+- `origin`：起きた場所。`クレート.部分`の形にする（`voice_conversion.worker`、`transcription.realtime`）。
+- `reason`：下の層自身のコードか、失敗したことを表す決まった語（`managed_setup_timeout`、`server_error`、`hash_mismatch`）。
+- `Detail`：OSのエラー番号、番号のないI/Oエラーの種類、子プロセスの終了状態、サーバーが答えたHTTPの状態のどれか。
+
+2つの名前はどちらも`&'static str`で、コードに書いたものであり、実行中に作った文字列ではない。ASCIIの英字、数字、`_`、`.`、`-`、`:`以外を含む名前と、64バイトより長い名前は`unnamed`として持つ。`DiagnosticCause::io`はI/Oエラーの番号か種類を残し、メッセージを捨てる。メッセージにはファイルの名前が入ることがあるためである。そのため、何が失敗しても、原因を通して機微な情報がログに届くことはない。
+
+原因は`error.log`に行く。誰が書くかは、失敗をどこで見るかで決まる。
+
+- 中核が失敗を見るところでは、中核が原因をコードと一緒に1行で書く。形は`CODE: origin: reason (detail)`である（`native/core/src/log.rs`の`Log::diagnostic`）。そのために、下のクレートは原因をエラーと一緒に上へ渡す。翻訳の提供元がそうしている（`native/core/src/controller/translation.rs`の`provider_cause`）。
+- 中核より下のクレートが自分のスレッドで失敗を見るところでは、音声経路のプロセス全体の報告先（`astarot_audio_routing::report`）を通して同じ形の行を書く。中核は起動するときにこの報告先を自分のログに向ける（`native/core/src/controller/audio_devices.rs`の`AudioDevices::new`）。音声経路、ボイスチェンジャー、リアルタイム認識は、この方法で原因を書く。
+- チャット読み取りは、原因を`Failure`に持ち、中核が渡すログを通して書く。続く失敗の最初の1件はそのまま書き、そのあとは1分に1回までまとめを書く（`native/ocr-runtime/src/failure.rs`の`FailureLog`）。
+
+## 失敗を足すとき
+
+1. 利用者に伝えるか、UIが何かをするなら、中核の表に種類を決めて行を足す。`Reply`の行なら、UIの経路（`src-ui/logics/errors/backendErrorRoutes.ts`）と、`locales/en.yml`と`locales/ja.yml`の`backend_errors.<コード>`の文言も足し（[横断的な振る舞い](cross-cutting.md#エラーの扱い)）、`mise run spec`を実行する。
+2. 中核より下のクレートが出すなら、そのクレートの表にも行を足し、文字列ではなく列挙子で出す。
+3. なぜ起きたかは原因に入れる。コード、メッセージ、エラーの文から作ったログの行には入れない。
+4. 公開したコードの通信の文字列は、変えず、使い回さない。
+
+## 検査が見つけること
+
+- `native/error-codes/tests/codes.rs`：どの行も通信の文字列から引き当てられること、2行が同じ文字列を持たないこと、通信の文字列が`Reply`では大文字でほかの種類では小文字であること、`Reply`は400、`Refusal`は409で答えること、利用状況の通知から外すのは想定した状態だけであること。
+- `native/error-codes/tests/cause.rs`：名前にならない名前は`unnamed`として持つこと、原因の文には名前と数しか入らないこと。
+- `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードがそれらを文字列ではなく`UiErrorCode`の列挙子で書いていること、中核がボイスチェンジャー、読み上げ、リアルタイム認識の領域で報告するコードが、それを出すクレートの表にあること。
+- 各クレートの表には、どの行も通信の文字列から引き当てられることを確かめる試験がある。
+
+検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。次の節に挙げる部分がこれに当たる。
+
+## まだ規約に沿っていない部分
+
+2026-12-03の時点で、次の部分はまだコードを文字列で持つ（#1350）。
+
+- 音声サーバーのコード（`native/speech-server/src/lib.rs`の`codes`）とllama.cppのサーバーのコード（`native/llama-server/src/lib.rs`の`codes`）。`&'static str`の定数である。
+- リアルタイム認識の開始（`native/core/src/controller/realtime_asr.rs`）と音声の制御（試聴の`voice_audition_*`、`direct_voice_stop_required`）にある中核自身のコード。直接音声の`speak`は、呼び手のコードを文字列で運ぶ（`native/voice-conversion/src/process.rs`の`SpeakFailure::Caller`）。
+- `src-tauri`と`astarot-transcription`の境界の`Result<_, String>`（録音を開くところと録音の端点、サーバーのVAD）。
+- `vc_capture_invalid`は中核の表の行だが、Pythonのワーカーのあと、どのコードも出していない。行を消すかは決まっていない。
