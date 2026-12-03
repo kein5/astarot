@@ -809,7 +809,8 @@ impl Ending {
         matches!(self.child.try_wait(), Ok(Some(_))) && self.shown_until.is_none_or(|until| Instant::now() >= until)
     }
 
-    /// Looks for the child every [`END_CHECK_EVERY`] until it is gone or `limit` has passed.
+    /// Looks for the child every [`END_CHECK_EVERY`] until it is gone or `limit` has passed. A
+    /// child found gone counts as gone, also when a late look finds it so after the limit.
     fn gone_by(&self, limit: Instant) -> bool {
         loop {
             if self.gone() {
