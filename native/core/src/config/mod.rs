@@ -286,6 +286,25 @@ impl Config {
         }
     }
 
+    /// Stores what `change` makes of a value, without its check, for state the backend computes
+    /// itself from the value as it is now: under the lock a set holds, so a set made meanwhile is
+    /// neither lost nor overwritten. Returns the value as stored.
+    pub fn update(&self, name: &str, change: impl FnOnce(&Value) -> Value) -> Value {
+        let serialize = self.key(name).is_some_and(|k| k.serialize);
+        let stored = {
+            let mut state = self.state.lock().unwrap();
+            let value = change(state.values.get(name).unwrap_or(&Value::Null));
+            Self::store(&mut state, name, value.clone());
+            state.file.newer.remove(name);
+            value
+        };
+        self.flush_changed_secrets();
+        if serialize {
+            self.schedule_save(self.key(name).is_some_and(|k| k.immediate));
+        }
+        stored
+    }
+
     /// Changes one credential without overwriting another provider's (`updateCredential`).
     pub fn update_credential(&self, map: Setting<Value>, provider: &str, value: Option<&str>) -> Result<(), Invalid> {
         let invalid = || Invalid { key: map.name().to_string() };

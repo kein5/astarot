@@ -205,6 +205,9 @@ pub struct Voice {
     voicevox: InAppVoicevox,
     /// Where in-app VOICEVOX finds its worker, runtime and voice models.
     voicevox_places: VoicevoxPlaces,
+    /// The saved phrases being sent whose audio plays in place of reading them aloud (#1746): the
+    /// slot by the message's id, from the send's admission to its answer.
+    saved_phrases: Mutex<HashMap<String, &'static str>>,
 }
 
 /// The places in-app VOICEVOX looks in at each start.
@@ -506,6 +509,7 @@ impl Voice {
             audition,
             voicevox,
             voicevox_places,
+            saved_phrases: Mutex::new(HashMap::new()),
         });
         let _ = voice.route.configure(settings.routing == "managed", Duration::from_secs(3), voice.gate_suppresses_direct(&settings));
         voice.apply_direct_policy(&settings);
@@ -1582,6 +1586,65 @@ fn start_options(mode: &str, options: &Value) -> Result<Value, ()> {
 // ---------------------------------------------------------------- the message pipeline
 
 impl Voice {
+    /// The message `id` being sent is the phrase of `slot`, whose audio plays in place of reading
+    /// it aloud (#1746), until [`Voice::forget_saved_phrase`].
+    pub(crate) fn expect_saved_phrase(&self, id: &str, slot: &'static str) {
+        self.saved_phrases.lock().unwrap().insert(id.to_owned(), slot);
+    }
+
+    pub(crate) fn forget_saved_phrase(&self, id: &str) {
+        self.saved_phrases.lock().unwrap().remove(id);
+    }
+
+    /// Plays a saved phrase's audio alone (#1746), as typed chat would be read aloud: refused
+    /// while the voice is muted (`saved_phrase_audio_muted`) and while speech is off or does not
+    /// read chat (`saved_phrase_audio_speech_off`).
+    pub(crate) fn play_saved_phrase(&self, clip: astarot_tts::Clip) -> Result<(), &'static str> {
+        let status = self.bus.status();
+        if status.muted || self.route.status().requested_muted {
+            return Err("saved_phrase_audio_muted");
+        }
+        let id = format!("saved-phrase-{}", super::saved_phrases::random_hex());
+        let event = astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, "");
+        if status.closed || !status.tts_enabled || status.mode == "off" || !self.bus.publish_clip(event, Arc::new(clip), None) {
+            return Err("saved_phrase_audio_speech_off");
+        }
+        Ok(())
+    }
+
+    /// The audio of the saved phrase `slot` for a message about to be read aloud: queued in place
+    /// of the reading, past the voice conversion. `None` when the slot has no audio now, so the
+    /// phrase is read aloud as typed text is; `Some(Err)` when it could not be read, which the
+    /// message reports as its speech's failure.
+    fn speak_saved_phrase(&self, event: &SpokenMessage, slot: &str) -> Option<Result<(), ()>> {
+        let core = self.core.upgrade()?;
+        let status = self.bus.status();
+        if status.closed || status.muted || !status.tts_enabled {
+            // Not read aloud now, as typed text would not be: nothing failed.
+            return Some(Ok(()));
+        }
+        let clip = match core.saved_phrase_clip(slot)? {
+            Ok(clip) => clip,
+            Err(error) => {
+                core.step(&format!("[saved phrases] the audio could not be read ({})", error.code()));
+                return Some(Err(()));
+            }
+        };
+        let _settings = self.settings_lock.lock().unwrap();
+        let generation = event.voice_generation.unwrap_or_else(|| self.bus.generation());
+        let id = event.id.clone().unwrap_or_else(|| format!("saved-phrase-{}", super::saved_phrases::random_hex()));
+        let message = astarot_tts::SpeechMessageEvent {
+            timestamp_ns: event.started_ns,
+            source_language: event.source_language.clone(),
+            ..astarot_tts::SpeechMessageEvent::new(id, astarot_tts::Source::Chat, &event.message)
+        };
+        let queued = self.bus.publish_clip(message, Arc::new(clip), Some(generation));
+        if let Some(trace) = event.id.as_deref().and_then(|id| self.traces.get(id)) {
+            trace.speech_queued(queued);
+        }
+        Some(Ok(()))
+    }
+
     /// A chat message for speech (`_publishChatVoice`), at the stage its voice mode speaks.
     fn spoken(&self, event: &SpokenMessage) -> Result<(), ()> {
         if event.kind != "chat" {
@@ -1592,6 +1655,12 @@ impl Voice {
         let speaks = matches!((event.stage, settings.mode.as_str()), (SpeechStage::Original, "original") | (SpeechStage::Translated, "translated"));
         if !speaks {
             return Ok(());
+        }
+        // A saved phrase with audio plays it in place of its words (#1746), whatever the
+        // translation gave.
+        let slot = event.id.as_deref().and_then(|id| self.saved_phrases.lock().unwrap().get(id).copied());
+        if let Some(spoken) = slot.and_then(|slot| self.speak_saved_phrase(event, slot)) {
+            return spoken;
         }
         let _settings = self.settings_lock.lock().unwrap();
         let generation = event.voice_generation.unwrap_or_else(|| self.bus.generation());

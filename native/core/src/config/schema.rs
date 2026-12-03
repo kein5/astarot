@@ -488,6 +488,13 @@ pub const SAVED_PHRASE_IDS: [&str; 8] = [
 /// `config.json` small.
 pub const SAVED_PHRASE_MAX_CHARS: usize = 500;
 
+/// The longest audio a slot keeps, in milliseconds (`astarot_tts::clip::MAX_DURATION`, #1746).
+pub const SAVED_PHRASE_AUDIO_MAX_MS: u64 = 30_000;
+/// The longest name of a chosen file that a slot keeps to show it, in characters.
+pub const SAVED_PHRASE_AUDIO_NAME_MAX_CHARS: usize = 255;
+/// Where a slot's audio came from: a WAV file the user chose (#1746).
+pub const SAVED_PHRASE_AUDIO_SOURCES: [&str; 1] = ["file"];
+
 /// The hotkeys' actions: the fixed ones, then one per saved phrase (#445).
 const HOTKEY_ACTIONS: [&str; 9] = [
     "open_quick_chat",
@@ -523,25 +530,66 @@ fn saved_phrases_default() -> Value {
     Value::Object(SAVED_PHRASE_IDS.iter().map(|id| (id.to_string(), json!({ "text": "" }))).collect())
 }
 
-/// One slot of `SAVED_PHRASES`: `{"text": phrase}`, the phrase at most
-/// [`SAVED_PHRASE_MAX_CHARS`] characters without control characters (the field is one line).
-/// Empty is a slot with no phrase.
-fn saved_phrase(value: &Value) -> Option<Value> {
+/// The phrase of one slot: at most [`SAVED_PHRASE_MAX_CHARS`] characters without control
+/// characters (the field is one line). Empty is a slot with no phrase.
+fn saved_phrase_text(value: &Value) -> Option<&str> {
     let text = value.as_object()?.get("text")?.as_str()?;
-    (text.chars().count() <= SAVED_PHRASE_MAX_CHARS && !text.chars().any(char::is_control)).then(|| json!({ "text": text }))
+    (text.chars().count() <= SAVED_PHRASE_MAX_CHARS && !text.chars().any(char::is_control)).then_some(text)
 }
 
-/// `SAVED_PHRASES`: `{slot id: {"text": phrase}}` (#445). A request changes the slots it names
-/// and keeps the others, as `HOTKEYS` does; a slot the core does not know or a phrase
-/// [`saved_phrase`] refuses refuses the whole request. A saved file keeps the slots it can read:
-/// a slot the core does not know is left out, and one it cannot read is empty.
+/// Whether `file` names a slot's audio in the core's folder (`saved_phrases/` beside
+/// `config.json`, #1746): the slot's id, a dash, 16 lower-case hexadecimal digits and `.wav`.
+/// Nothing else is read as a slot's file, so the settings cannot point outside the folder.
+pub fn is_saved_phrase_audio_file(slot: &str, file: &str) -> bool {
+    file.strip_prefix(slot)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|rest| rest.strip_suffix(".wav"))
+        .is_some_and(|digits| digits.len() == 16 && digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// A slot's audio (#1746): `{"file", "source", "name", "ms"}`, the file in the core's folder
+/// ([`is_saved_phrase_audio_file`]), where it came from ([`SAVED_PHRASE_AUDIO_SOURCES`]), the
+/// name of the file the user chose (one line, for the settings to show) and how long it plays.
+/// Only the core writes it; anything else is not a slot's audio.
+fn saved_phrase_audio(slot: &str, value: &Value) -> Option<Value> {
+    let audio = value.as_object()?;
+    let file = audio.get("file")?.as_str()?;
+    let source = audio.get("source")?.as_str()?;
+    let name = audio.get("name")?.as_str()?;
+    let ms = audio.get("ms")?.as_u64()?;
+    let name_ok = !name.trim().is_empty() && name.chars().count() <= SAVED_PHRASE_AUDIO_NAME_MAX_CHARS && !name.chars().any(char::is_control);
+    (audio.len() == 4
+        && is_saved_phrase_audio_file(slot, file)
+        && SAVED_PHRASE_AUDIO_SOURCES.contains(&source)
+        && name_ok
+        && (1..=SAVED_PHRASE_AUDIO_MAX_MS).contains(&ms))
+    .then(|| json!({ "file": file, "source": source, "name": name, "ms": ms }))
+}
+
+/// One slot as the core keeps it: `{"text": phrase}`, with `"audio"` when the slot has audio it
+/// can read ([`saved_phrase_audio`]).
+pub fn saved_phrase(slot: &str, value: &Value) -> Option<Value> {
+    let mut phrase = json!({ "text": saved_phrase_text(value)? });
+    if let Some(audio) = value.get("audio").and_then(|audio| saved_phrase_audio(slot, audio)) {
+        phrase["audio"] = audio;
+    }
+    Some(phrase)
+}
+
+/// `SAVED_PHRASES`: `{slot id: {"text": phrase}}` (#445), and a slot's `"audio"` (#1746). A request
+/// changes the phrases of the slots it names and keeps the others, as `HOTKEYS` does; a slot the
+/// core does not know, a phrase [`saved_phrase_text`] refuses or an `"audio"` refuses the whole
+/// request: a slot's audio changes only through its own endpoints
+/// (`controller/saved_phrases.rs`), and a request keeps it. A saved file keeps the slots it can
+/// read: a slot the core does not know is left out, one it cannot read is empty, and audio it
+/// cannot read is dropped.
 fn saved_phrases() -> Check {
     validated(|value, ctx| {
         let value = value.as_object()?;
         let current = ctx.get("SAVED_PHRASES");
         let mut new = Map::new();
         for id in SAVED_PHRASE_IDS {
-            let kept = current.get(id).and_then(saved_phrase).unwrap_or_else(|| json!({ "text": "" }));
+            let kept = current.get(id).and_then(|slot| saved_phrase(id, slot)).unwrap_or_else(|| json!({ "text": "" }));
             new.insert(id.to_string(), kept);
         }
         for (id, given) in value {
@@ -551,13 +599,17 @@ fn saved_phrases() -> Check {
                 }
                 return None;
             }
-            match saved_phrase(given) {
-                Some(phrase) => {
+            if ctx.loading {
+                if let Some(phrase) = saved_phrase(id, given) {
                     new.insert(id.clone(), phrase);
                 }
-                None if ctx.loading => {}
-                None => return None,
+                continue;
             }
+            if given.get("audio").is_some() {
+                return None;
+            }
+            let text = saved_phrase_text(given)?;
+            new.get_mut(id).expect("every slot is kept above")["text"] = json!(text);
         }
         Some(Value::Object(new))
     })

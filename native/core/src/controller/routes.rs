@@ -289,7 +289,8 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     let avatar = store(core, keys::AVATAR_PARAMETERS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/avatar_parameters", OPEN, avatar);
     // The saved phrases (#445): the UI sends a slot's phrase as typed text when its hotkey or the
-    // tray companion's control panel asks for it.
+    // tray companion's control panel asks for it. A slot's audio (#1746) has its own endpoints
+    // (controller/saved_phrases.rs).
     b.get("/get/data/saved_phrases", OPEN, keys::SAVED_PHRASES);
     let saved_phrases = store(core, keys::SAVED_PHRASES, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/saved_phrases", OPEN, saved_phrases);
@@ -547,6 +548,7 @@ const AREAS: &[fn(&mut Builder<'_>)] = &[
     super::translation_catalog::add,
     super::transcription_catalog::add,
     super::messages::add,
+    super::saved_phrases::add,
     super::audio_devices::add,
     super::updates::add,
     super::transcription::add,
