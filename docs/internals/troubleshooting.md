@@ -14,7 +14,7 @@
 | `audio_devices_unavailable` | On Windows, the WASAPI devices (from 0.5.0 the core's `native/audio-routing` reads them directly; up to 0.4, PyAudioWPatch). On Linux, the user's PipeWire session (the 0.5.0 core reads it with libpipewire-0.3; up to 0.4, pw-dump) |
 | `speech_server_vulkan_missing` | The Vulkan build of speech.cpp cannot find the loader. Check `vulkan-1.dll` on Windows and `libvulkan.so.1` on Linux. To use the CPU on Linux, choose "CPU" under "Inference device" |
 | `vc_feedback_blocked` | On Windows, the input and the output are the two ends of the same virtual cable. Choose a real microphone as the input |
-| `vc_capture_overrun`, `vc_block_expired` | Conversion is not keeping up with real time. Stop other apps that use the GPU. The delay at the time it stopped is recorded under `voice conversion stopped` in `process.log` (a large `round_trip_ms` means waiting for the GPU to process; if only `block_age_ms` is large, the wait is before the block reaches the worker). The steps for Windows are [here](local-setup-windows.md#rvc) |
+| `vc_capture_overrun`, `vc_block_expired` | Conversion is not keeping up with real time, on the GPU or on the CPU. Stop other apps that use the GPU, and when conversion runs on the CPU, also apps that use much of the CPU. While conversion runs, "Inputs and outputs" shows the measured "Round trip" in ms on the voice changer; a large value means the conversion takes long to return each block. The steps for Windows are [here](local-setup-windows.md#rvc) |
 | `output_missing*` / `output_disconnected` | Refresh the list and choose the device again explicitly. There is no automatic switch to the default device |
 | `output_stalled` / `output_drain_timeout` | The sink and source connections in the PipeWire graph, and the input selected in VRChat |
 | `monitor_output_missing` / `monitor_output_disconnected` / `monitor_pipewire_unavailable` | A problem with the monitor output (listening on your own speakers) only. Speech to the virtual microphone continues. Choose the monitor output again on the TTS page |
@@ -45,7 +45,7 @@ In the settings UI, the voice name is typed in as the name registered with serve
 | `audio_devices_unavailable` | WindowsはWASAPIのデバイス（0.5.0から中核の`native/audio-routing`が直接読む。0.4まではPyAudioWPatch）、LinuxはユーザーのPipeWireセッション（0.5.0の中核はlibpipewire-0.3で読む。0.4まではpw-dump） |
 | `speech_server_vulkan_missing` | Vulkan版のspeech.cppがローダーを見つけられない。Windowsでは `vulkan-1.dll`、Linuxでは `libvulkan.so.1` を確認する。LinuxでCPUを使う場合は、推論デバイスで「CPU」を選ぶ |
 | `vc_feedback_blocked` | Windowsで入力と出力が同じ仮想ケーブルの両端。入力に実際のマイクを選ぶ |
-| `vc_capture_overrun`、`vc_block_expired` | 変換が実時間に追いついていない。GPUを使う他のアプリを止める。止まったときの遅れは、`process.log`の`voice conversion stopped`に残る（`round_trip_ms`が大きければGPUの処理待ち、`block_age_ms`だけが大きければワーカーへ渡すまでの待ち）。Windowsの手順は[ここ](local-setup-windows.md#rvc) |
+| `vc_capture_overrun`、`vc_block_expired` | GPUかCPUでの変換が実時間に追いついていない。GPUを使うほかのアプリを止める。CPUで変換しているときは、CPUを多く使うほかのアプリも止める。変換している間は、「入力と出力」のボイスチェンジャーに、計った「往復」の時間（ms）が出る。大きければ、変換がブロックを返すまでに時間がかかっている。Windowsの手順は[ここ](local-setup-windows.md#rvc) |
 | `output_missing*` / `output_disconnected` | 一覧更新・明示再選択。既定デバイスへ自動切替しない |
 | `output_stalled` / `output_drain_timeout` | PipeWireグラフのsink/source接続、VRChat入力選択 |
 | `monitor_output_missing` / `monitor_output_disconnected` / `monitor_pipewire_unavailable` | モニター出力（自分のスピーカーで聞く）だけの問題。仮想マイクへの読み上げは続く。TTSページでモニター出力先を選び直す |

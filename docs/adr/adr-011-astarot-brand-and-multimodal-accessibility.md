@@ -5,10 +5,11 @@ era: python-sidecar
 validity: current
 validity_note: 12 節は追記案（レビュー待ち）として書かれたままで、採否の記録はない。
 implementation_status: partial
-implementation_checked: 2026-11-23
-implementation_note: アプリの表示名は ASTAROT に移した（tauri.conf.json の productName）。識別子の移行（P2）は ADR-014 で決め、0.6.0 から順に移している。アプリ ID と実行ファイル名は vrct-vox のまま。
+implementation_checked: 2026-12-03
+implementation_note: アプリの表示名は ASTAROT に移した（tauri.conf.json の productName）。識別子の移行（P2）は ADR-014 で決め、0.6.0 から順に移している（残りは ADR-014 の注記）。0.7.0 からアプリ ID は io.github.kein5.astarot、実行ファイル名は astarot になった（tauri.conf.json の identifier と mainBinaryName、Cargo.toml の [[bin]]）。
 evidence:
   - src-tauri/tauri.conf.json
+  - src-tauri/Cargo.toml
   - docs/internals/project-rename.md
 ---
 # ADR-011: The ASTAROT name, a unified brand and multimodal accessibility as product policy

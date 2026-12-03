@@ -4,13 +4,15 @@ status: accepted
 era: rust-core
 validity: current
 implementation_status: partial
-implementation_checked: 2026-11-23
-implementation_note: 0.6.0 で Linux の保存先、環境変数、モデル取得の所有マーカーを移し、その後に資格情報の名前、クレートとパッケージの名前、Linux の音声経路の名前（#979）を移した（project-rename.md の表）。アプリ ID、Windows のインストール先とレジストリのキー、実行ファイル名、Linux のパッケージ、配布物の名前（手順 4〜8）はまだ旧名のままで、0.7.0 で一緒に出す（2.10 の決定の注記）。
+implementation_checked: 2026-12-03
+implementation_note: 0.6.0 で Linux の保存先、環境変数、モデル取得の所有マーカーを移し、その後に資格情報の名前、クレートとパッケージの名前、Linux の音声経路の名前（#979）を移した（project-rename.md の表）。アプリ ID、Windows のインストール先とレジストリのキー、実行ファイル名、Linux のパッケージ、配布物の名前（手順 4〜8）は、2.10 の決定の注記のとおり 0.7.0 で一緒に出した。旧名を読む期間（2.11 の「0.7.0 の計画で決める」）を決めた記録は見つかっていない。
 evidence:
   - docs/adr/adr-014-internal-identifier-migration.md
   - docs/internals/project-rename.md
   - src-tauri/tauri.conf.json
+  - src-tauri/Cargo.toml
   - src-tauri/nsis/template.nsi
+  - tools/linux_packages.py
   - src-tauri/src/backend_host.rs
   - native/core/src/config/secrets/credential_manager.rs
   - native/core/src/config/secrets/secret_service.rs

@@ -65,10 +65,13 @@ From 0.7.0 the package names start with `ASTAROT` (section 2.10 of ADR-014). Whe
 | `_internal/build/speechcpp/` | The executables of the Vulkan build of speech.cpp, `bundle.json` and the license texts |
 | `_internal/build/speechcpp-cpu/` (Linux) | The executables of the CPU build of speech.cpp, `bundle.json` and the license texts. It runs when "CPU" is chosen in the settings, and when "Automatic" cannot use a GPU |
 | `_internal/build/astarot-rvc-worker.exe` | The voice conversion worker (no `.exe` on Linux) |
+| `_internal/build/astarot-voicevox-worker.exe` | The worker of the in-app VOICEVOX (no `.exe` on Linux; `tools/build_voicevox_worker.py`). The VOICEVOX CORE runtime and the voice models are not shipped; they are downloaded after consent (ADR-019) |
 | `_internal/build/astarot-voice-gate` and others (Linux) | Helper programs for the audio routes: `astarot-voice-gate`, `astarot-source-bridge` and `astarot-screen-capture` (`tools/build_voice_gate.py`; up to 0.5.x they had `vrct-*` names, and there were also `vrct-vc-worker` and `vrct-asr-capture`) |
-| `_internal/build/sudachi/` | The reading dictionary SudachiDict full (`system.dic`) and its license texts (`LEGAL`, `LICENSE-2.0.txt`). `tools\build.bat` and `tools/build_linux.py` download it with `tools/sudachi_dictionary.py` (#924) |
+| `_internal/build/sudachi/` | The reading dictionary SudachiDict full (`system.dic`), its license texts (`LEGAL`, `LICENSE-2.0.txt`) and `dictionary.json`, which records its edition, version and SHA-256. `tools\build.bat` and `tools/build_linux.py` download it with `tools/sudachi_dictionary.py` (#924) |
+| `_internal/onnxruntime/` | ONNX Runtime (the official CPU build) for chat reading and local translation (`tools/runtime_libraries.py`, #509) |
+| `_internal/openvr/` | The OpenVR client library for the VR overlay and for chat reading from the headset view (`tools/runtime_libraries.py`) |
 | `_internal/config/pipewire/` (Linux) | The PipeWire settings (`config/pipewire` in the repository) |
-| `_internal/licenses/` | The repository's `LICENSE` and `NOTICE.md`, the license texts of the Rust crates and the NScurl license text (Windows) |
+| `_internal/licenses/` | The repository's `LICENSE` and `NOTICE.md` (in `licenses/VRCT/`), the license texts of the Rust crates (`licenses/rust/`), ONNX Runtime and OpenVR, and the NScurl license text (Windows) |
 
 These are the commands that build each part on its own.
 
@@ -233,10 +236,13 @@ Windowsの配布物は1つです。0.5まではCUDA版（`VRCT-VOX_cuda.zip`）�
 | `_internal/build/speechcpp/` | speech.cppのVulkan版の実行ファイル、`bundle.json`、ライセンス文 |
 | `_internal/build/speechcpp-cpu/`（Linux） | speech.cppのCPU版の実行ファイル、`bundle.json`、ライセンス文。設定で「CPU」を選んだときと、「自動」でGPUを使えないときに動く |
 | `_internal/build/astarot-rvc-worker.exe` | 声質変換のworker（Linuxでは`.exe`なし） |
+| `_internal/build/astarot-voicevox-worker.exe` | アプリ内のVOICEVOXのworker（Linuxでは`.exe`なし。`tools/build_voicevox_worker.py`）。VOICEVOX COREの実行環境と音声モデルは同梱せず、同意のあとに取得する（ADR-019） |
 | `_internal/build/astarot-voice-gate`ほか（Linux） | 音声経路の補助プログラム。`astarot-voice-gate`、`astarot-source-bridge`、`astarot-screen-capture`（`tools/build_voice_gate.py`。0.5.xまでは`vrct-*`の名前で、`vrct-vc-worker`と`vrct-asr-capture`もあった） |
-| `_internal/build/sudachi/` | 読みの辞書SudachiDict full（`system.dic`）と、そのライセンス文（`LEGAL`、`LICENSE-2.0.txt`）。`tools\build.bat`と`tools/build_linux.py`が`tools/sudachi_dictionary.py`で取得する（#924） |
+| `_internal/build/sudachi/` | 読みの辞書SudachiDict full（`system.dic`）と、そのライセンス文（`LEGAL`、`LICENSE-2.0.txt`）と、辞書の種類と版とSHA-256を記録した`dictionary.json`。`tools\build.bat`と`tools/build_linux.py`が`tools/sudachi_dictionary.py`で取得する（#924） |
+| `_internal/onnxruntime/` | チャット読み取りとローカル翻訳が使うONNX Runtime（公式のCPU版。`tools/runtime_libraries.py`、#509） |
+| `_internal/openvr/` | VRのオーバーレイと、チャット読み取りのヘッドセットの映像の読み取りが使うOpenVRのクライアントライブラリ（`tools/runtime_libraries.py`） |
 | `_internal/config/pipewire/`（Linux） | PipeWireの設定（リポジトリの`config/pipewire`） |
-| `_internal/licenses/` | リポジトリの`LICENSE`と`NOTICE.md`、Rustのクレートのライセンス文、NScurlのライセンス文（Windows） |
+| `_internal/licenses/` | リポジトリの`LICENSE`と`NOTICE.md`（`licenses/VRCT/`の中）、Rustのクレートのライセンス文（`licenses/rust/`）、ONNX RuntimeとOpenVRのライセンス文、NScurlのライセンス文（Windows） |
 
 個別にビルドするコマンドは次のとおりです。
 

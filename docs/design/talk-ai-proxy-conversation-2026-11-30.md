@@ -2,7 +2,7 @@
 
 [日本語版](#おしゃべりai代理会話モードの設計2026-11-30日本語版)
 
-Status: Proposal (design only; implementation and issue filing wait for the maintainer's decisions in Section 5).
+Status: decided on 2026-11-30 (option (a) for each of `★1` to `★10`, recorded on PR #1560) and implemented through #1588, #1597, #1619, #1639, #1644, #1649, #1666 and #1669. On 2026-12-03 the description in the specifications and the user guide (#1654) was not yet in develop.
 Base commit: `263cf59ddf1894d3317158fbc6ba4586bb0bc0a6` (`astarot/develop`).
 Related: Issue #388, Issue #980, Issue #1093, Issue #1402, Issue #1498, Issue #1499, Issue #1501, Issue #1504, Issue #1508, Issue #1516, PR #1454, PR #1455, PR #1497, PR #1553, PR #1554, PR #1555, PR #1559, `kein5/astarot-avatar-link` PR #1, [ADR-018](../adr/adr-018-talk-ai-through-external-services.md), [ADR-007](../adr/adr-007-translated-speech-through-voice-conversion.md), [DESIGN.md](../../DESIGN.md), [PRODUCT.md](../../PRODUCT.md).
 
@@ -402,7 +402,7 @@ The sequence below is a draft plan for splitting implementation after `★1` to 
 
 # おしゃべりAI代理会話モードの設計（2026-11-30）（日本語版）
 
-状態: 提案（設計のみ。実装とIssueの起票は、5の判断事項に対する保守担当者の決定を待つ）。
+状態: 2026-11-30に決定し（`★1`〜`★10`はすべて案a。PR #1560に記録）、#1588、#1597、#1619、#1639、#1644、#1649、#1666、#1669で実装しました。仕様と利用者ガイドの説明（#1654）は、2026-12-03の時点でdevelopに入っていません。
 基準コミット: `263cf59ddf1894d3317158fbc6ba4586bb0bc0a6`（`astarot/develop`）。
 関連: Issue #388、Issue #980、Issue #1093、Issue #1402、Issue #1498、Issue #1499、Issue #1501、Issue #1504、Issue #1508、Issue #1516、PR #1454、PR #1455、PR #1497、PR #1553、PR #1554、PR #1555、PR #1559、`kein5/astarot-avatar-link` PR #1、[ADR-018](../adr/adr-018-talk-ai-through-external-services.md)、[ADR-007](../adr/adr-007-translated-speech-through-voice-conversion.md)、[DESIGN.md](../../DESIGN.md)、[PRODUCT.md](../../PRODUCT.md)。
 
