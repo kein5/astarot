@@ -98,6 +98,17 @@ const SYMBOL_KEYS: [(char, &str); 11] = [
     ('\\', "backslash"), (';', "semicolon"), ('\'', "apostrophe"), (',', "comma"), ('.', "period"), ('/', "slash"),
 ];
 
+/// The keys the UI records by the browser's name (`KeyboardEvent.key`) that xkbcommon names
+/// otherwise. The shortcuts specification takes the names of xkbcommon-keysyms.h without
+/// `XKB_KEY_`, and these browser names are not among them. Each becomes the keysym WebKitGTK reads
+/// as that name, under the name the header lists first for it; the header calls `Page_Up` and
+/// `Page_Down` deprecated aliases of `Prior` and `Next`. `Escape`, `Tab`, `Home`, `End`, `Insert`,
+/// `Delete`, `Pause` and the F keys have the same name in both.
+const KEYSYM_NAMES: [(&str, &str); 8] = [
+    ("PageUp", "Prior"), ("PageDown", "Next"), ("Backspace", "BackSpace"), ("PrintScreen", "Print"),
+    ("ScrollLock", "Scroll_Lock"), ("NumLock", "Num_Lock"), ("CapsLock", "Caps_Lock"), ("ContextMenu", "Menu"),
+];
+
 /// What Shift types on a US layout, and the key. Shortcuts saved before the UI recorded the key
 /// (digits before 2026-11-07, symbols before 2026-11-18) hold the typed character ("Shift+?").
 const SHIFTED_KEYS: [(char, char); 21] = [
@@ -148,7 +159,8 @@ fn trigger(keys: &[String]) -> Option<String> {
                         "ArrowDown" => "Down".to_owned(),
                         "ArrowLeft" => "Left".to_owned(),
                         "ArrowRight" => "Right".to_owned(),
-                        _ if other.chars().all(|c| c.is_ascii_alphanumeric()) => other.to_owned(),
+                        _ if other.chars().all(|c| c.is_ascii_alphanumeric()) => KEYSYM_NAMES.iter()
+                            .find(|(browser, _)| *browser == other).map_or(other, |(_, keysym)| *keysym).to_owned(),
                         _ => return None,
                     },
                 });
@@ -903,6 +915,18 @@ mod tests {
         for (name, portal) in [("Space", "space"), ("Enter", "Return"), ("ArrowUp", "Up"), ("ArrowDown", "Down"),
             ("ArrowLeft", "Left"), ("ArrowRight", "Right"), ("F12", "F12"), ("Escape", "Escape"), ("Home", "Home")] {
             assert_eq!(trigger(&keys(&["Ctrl", name])), Some(format!("CTRL+{portal}")), "{name}");
+        }
+        // The browser's names that xkbcommon-keysyms.h does not have, by the keysym WebKitGTK reads
+        // as each, under its canonical name there.
+        for (name, portal) in [("PageUp", "Prior"), ("PageDown", "Next"), ("Backspace", "BackSpace"),
+            ("PrintScreen", "Print"), ("ScrollLock", "Scroll_Lock"), ("NumLock", "Num_Lock"), ("CapsLock", "Caps_Lock"),
+            ("ContextMenu", "Menu")] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), Some(format!("CTRL+{portal}")), "{name}");
+        }
+        assert_eq!(trigger(&keys(&["Shift", "Alt", "PageDown"])).as_deref(), Some("SHIFT+ALT+Next"));
+        // Names that are the same in both stay as they are.
+        for name in ["Tab", "End", "Insert", "Delete", "Pause", "F1", "F24"] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), Some(format!("CTRL+{name}")), "{name}");
         }
         for name in ["Num Lock", "Page-Up", "Fünf"] {
             assert_eq!(trigger(&keys(&["Ctrl", name])), None, "{name}");
