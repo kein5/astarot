@@ -20,6 +20,8 @@ astarot-net-transport = { path = "../net-transport" }
 astarot-voicevox = { path = "../voicevox" }
 astarot-model-catalog = { path = "../model-catalog" }
 astarot-ops = { path = "../ops" }
+# The saved phrases' audio files (#1746): the WAV reader and writer the RVC worker already ships.
+hound = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 # arbitrary_precision keeps integer literals beyond u64 as integers, as Python's json does.
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
@@ -30,3 +32,6 @@ libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_Performance"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

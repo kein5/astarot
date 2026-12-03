@@ -23,6 +23,10 @@
 //!   in progress, empty the queue, silence speech monitors and advance the
 //!   generation, so requests made against an older state are refused.
 //!   Cancelling one source affects only that source.
+//! - A saved phrase's audio ([`Clip`], #1746) is chat speech that is played,
+//!   not synthesized: it waits, expires and stops as typed chat does, plays
+//!   to the speech output and its monitor, never through the voice
+//!   conversion, and may take as long as it lasts ([`Clip::play_time`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -34,6 +38,7 @@ use serde::Serialize;
 
 use crate::cancel::CancelToken;
 use crate::client::SpeechCppTts;
+use crate::clip::Clip;
 use crate::clock::monotonic_ns;
 use crate::code::Code;
 use crate::converted::ConvertedRouter;
@@ -199,6 +204,8 @@ struct Job {
     epoch: u64,
     /// [`Busy::total`] when the message was queued.
     busy_at_queue: i64,
+    /// A saved phrase's audio, played in place of the message's speech (#1746).
+    clip: Option<Arc<Clip>>,
 }
 
 /// How long the worker has spent on utterances, so that typed chat can leave out the time it
@@ -506,6 +513,18 @@ impl VoiceEventBus {
     }
 
     pub fn publish(&self, event: SpeechMessageEvent, expected_generation: Option<u64>, expected_source_generation: Option<u64>) -> bool {
+        self.admit(event, None, expected_generation, expected_source_generation)
+    }
+
+    /// Offers a saved phrase's audio (#1746) as the speech of a chat message: played as it is,
+    /// past the voice conversion, by the rules of typed chat (speech on, not muted, the chat
+    /// mode not `off`). The message's text may be empty: a phrase can be only its audio. Whether
+    /// it was queued.
+    pub fn publish_clip(&self, event: SpeechMessageEvent, clip: Arc<Clip>, expected_generation: Option<u64>) -> bool {
+        event.source == Source::Chat && self.admit(event, Some(clip), expected_generation, None)
+    }
+
+    fn admit(&self, event: SpeechMessageEvent, clip: Option<Arc<Clip>>, expected_generation: Option<u64>, expected_source_generation: Option<u64>) -> bool {
         let mut state = self.inner.state();
         if expected_generation.is_some_and(|generation| generation != state.epoch) {
             return false;
@@ -535,7 +554,7 @@ impl VoiceEventBus {
             }
             Source::Other(_) => return false,
         }
-        if event.event_id.is_empty() || is_blank(&event.original_text) {
+        if event.event_id.is_empty() || (clip.is_none() && is_blank(&event.original_text)) {
             return false;
         }
         let now = Instant::now();
@@ -565,7 +584,7 @@ impl VoiceEventBus {
             state.seen.remove(&key);
         }
         let busy_at_queue = state.busy.total(monotonic_ns());
-        let job = Job { event: Arc::new(event), settings: state.settings.clone(), epoch: state.epoch, busy_at_queue };
+        let job = Job { event: Arc::new(event), settings: state.settings.clone(), epoch: state.epoch, busy_at_queue, clip };
         state.queue.push_back(job);
         state.stats.accepted += 1;
         if state.worker.is_none() {
@@ -800,7 +819,9 @@ fn next_job(inner: &Arc<Inner>) -> Option<(Job, CancelToken, Option<i64>)> {
 fn work(inner: &Arc<Inner>) {
     while let Some((job, token, deadline)) = next_job(inner) {
         let start_expiry = deadline.map(|deadline| StartExpiry::start(token.clone(), deadline));
-        let timer = RequestTimer::start(token.clone(), inner.request_timeout);
+        // A clip plays for as long as it lasts, however long a synthesis may take.
+        let timeout = job.clip.as_ref().map_or(inner.request_timeout, |clip| inner.request_timeout.max(clip.play_time()));
+        let timer = RequestTimer::start(token.clone(), timeout);
         let mut first_write: Option<(i64, u32)> = None;
         let mut monitor: Option<Arc<dyn Monitor>> = None;
         let result = catch_unwind(AssertUnwindSafe(|| speak(inner, &job, &token, &mut first_write, &mut monitor))).unwrap_or(Err(TtsError::Output));
@@ -858,13 +879,16 @@ fn work(inner: &Arc<Inner>) {
     }
 }
 
-fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut Option<(i64, u32)>, monitor_slot: &mut Option<Arc<dyn Monitor>>) -> Result<(), TtsError> {
-    let synthesis_started = monotonic_ns();
-    let event = &job.event;
+/// What one utterance plays: speech made now from its text, or a saved phrase's audio (#1746).
+fn utterance(inner: &Arc<Inner>, job: &Job, token: &CancelToken) -> Result<(Frames, bool), TtsError> {
+    if let Some(clip) = &job.clip {
+        // Played as it is: a converted voice is kept converted in the file (#1746).
+        return Ok((clip.frames_iter(), false));
+    }
     let settings = &job.settings;
     let resolve = inner.resolve_server.clone();
     let resolver = resolve.as_ref().map(|resolve| &**resolve as &dyn Fn(&str) -> Result<String, TtsError>);
-    let request = settings.request_for(event, resolver)?;
+    let request = settings.request_for(&job.event, resolver)?;
     let provider = if request.engine == SPEECHCPP {
         (inner.provider_factory)(&request.url)?
     } else {
@@ -878,13 +902,21 @@ fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut O
     // engines keep the silence their own settings put there.
     let skips_silence = request.engine == SPEECHCPP || request.engine == VOICEVOX_CORE;
     let frames = if skips_silence { crate::onset::skip_leading_silence(frames) } else { frames };
+    // A voice whose terms forbid voice conversion plays as itself, past the conversion (decision ★3
+    // (a) of 2026-11-29, ADR-019); the screen says why.
+    Ok((frames, !request.conversion_forbidden()))
+}
+
+fn speak(inner: &Arc<Inner>, job: &Job, token: &CancelToken, first_write: &mut Option<(i64, u32)>, monitor_slot: &mut Option<Arc<dyn Monitor>>) -> Result<(), TtsError> {
+    let synthesis_started = monotonic_ns();
+    let event = &job.event;
+    let settings = &job.settings;
+    let (frames, convertible) = utterance(inner, job, token)?;
     let (converted_router, on_first_audio) = {
         let hooks = inner.hooks.read().unwrap_or_else(|p| p.into_inner());
         (hooks.converted_router.clone(), hooks.on_first_audio.clone())
     };
-    // A voice whose terms forbid voice conversion plays as itself, past the conversion (decision ★3
-    // (a) of 2026-11-29, ADR-019); the screen says why.
-    let converted_router = converted_router.filter(|router| settings.conversion == "on" && router.available() && !request.conversion_forbidden());
+    let converted_router = converted_router.filter(|router| convertible && settings.conversion == "on" && router.available());
     let converted = converted_router.is_some();
     let mut first_audio = |timestamp: i64, rate: u32| -> Result<(), SpeechError> {
         *first_write = Some((timestamp, rate));

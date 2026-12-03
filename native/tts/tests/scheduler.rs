@@ -1020,3 +1020,99 @@ fn speech_that_starts_stops_a_warm_up_under_way() {
     assert!(stopped.wait(Some(Duration::from_secs(2))), "the speech stopped the warm-up");
     close(&bus);
 }
+
+/// A saved phrase's audio (#1746): one second of a 22.05 kHz stereo clip.
+fn clip() -> Arc<astarot_tts::Clip> {
+    Arc::new(astarot_tts::Clip::new([3u8, 0, 4, 0].repeat(22050), 22050, 2).unwrap())
+}
+
+#[test]
+fn a_saved_phrases_audio_plays_as_it_is_past_the_conversion_and_never_synthesizes() {
+    let device = Arc::new(Played { played: Mutex::default(), available: true });
+    let converted = Arc::new(Played { played: Mutex::default(), available: true });
+    let through: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let record = through.clone();
+    let mut options = BusOptions::new(device.clone());
+    options.provider_factory = provider(|_, _, _| panic!("a clip is not synthesized"));
+    options.converted_router = Some(converted.clone());
+    options.on_first_audio = Some(Arc::new(move |_: &SpeechMessageEvent, _: i64, via: bool, _: i64| record.lock().unwrap().push(via)));
+    let settings = VoiceSettings { conversion: "on".into(), ..original() };
+    let bus = VoiceEventBus::new(settings, options);
+    // Its text may be empty: a phrase can be only its audio.
+    assert!(bus.publish_clip(SpeechMessageEvent::new("clip-1", Source::Chat, ""), clip(), None));
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(*device.played.lock().unwrap(), vec![(1, false)], "played on the speech output");
+    assert!(converted.played.lock().unwrap().is_empty(), "never through the conversion");
+    assert_eq!(*through.lock().unwrap(), vec![false]);
+}
+
+#[test]
+fn a_saved_phrases_audio_reaches_the_output_in_its_own_format() {
+    let sink = Sink::default();
+    let (router, opens) = router(&sink);
+    let bus = VoiceEventBus::new(original(), BusOptions::new(router));
+    assert!(bus.publish_clip(chat("clip-1"), clip(), None));
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(*opens.lock().unwrap(), vec![("cable".to_owned(), 22050, 2)]);
+    assert_eq!(sink.bytes(), [3u8, 0, 4, 0].repeat(22050));
+}
+
+#[test]
+fn a_saved_phrases_audio_follows_the_rules_of_typed_chat() {
+    let sink = Sink::default();
+    // Speech off, muted, chat not read, an older generation, a microphone message and a repeat:
+    // nothing is queued.
+    let off = bus(original(), &sink, |o| o.enabled = false);
+    assert!(!off.publish_clip(chat("a"), clip(), None));
+    close(&off);
+    let muted = bus(original(), &sink, |_| {});
+    muted.set_muted(true);
+    assert!(!muted.publish_clip(chat("a"), clip(), None));
+    close(&muted);
+    let not_read = bus(VoiceSettings { mode: "off".into(), ..original() }, &sink, |_| {});
+    assert!(!not_read.publish_clip(chat("a"), clip(), None));
+    close(&not_read);
+    let bus = bus(original(), &sink, |_| {});
+    let generation = bus.generation();
+    bus.cancel();
+    assert!(!bus.publish_clip(chat("a"), clip(), Some(generation)));
+    assert!(!bus.publish_clip(mic("a"), clip(), None), "only chat plays a clip");
+    assert!(bus.publish_clip(chat("b"), clip(), Some(bus.generation())));
+    assert!(!bus.publish_clip(chat("b"), clip(), None), "each message plays once");
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(sink.bytes().len(), 22050 * 4, "the clip played once, whole");
+}
+
+#[test]
+fn stop_cuts_a_saved_phrases_audio_short_and_it_may_play_longer_than_a_synthesis() {
+    // An output that takes its time: a 30-second clip at 10 ms a block would need 30 s.
+    struct Slow(Sink);
+    impl OutputSink for Slow {
+        fn write(&mut self, pcm: &[u8], token: &CancelToken) -> Result<(), TtsError> {
+            token.wait(ms(2));
+            self.0.write(pcm, token)
+        }
+        fn close(&mut self, drain: bool, token: &CancelToken) -> Result<(), TtsError> {
+            self.0.close(drain, token)
+        }
+    }
+    let sink = Sink::default();
+    let writing = sink.clone();
+    let factory = move |_: &str, _: u32, _: u16| -> Result<Box<dyn OutputSink>, TtsError> { Ok(Box::new(Slow(writing.clone()))) };
+    let mut options = BusOptions::new(Arc::new(astarot_tts::playback::AudioRouter::new(Arc::new(factory))));
+    // A synthesis would be given 200 ms; the clip of two seconds is given its own length.
+    options.request_timeout = ms(200);
+    let bus = VoiceEventBus::new(original(), options);
+    let long = Arc::new(astarot_tts::Clip::new([1u8, 0].repeat(48000 * 2), 48000, 1).unwrap());
+    assert!(bus.publish_clip(chat("long"), long.clone(), None));
+    until2(|| sink.writes() > 150);
+    assert_eq!(bus.status().errors, 0, "not ended by the synthesis' time limit");
+    bus.cancel();
+    until2(|| bus.status().cancelled == 1);
+    assert!(sink.writes() < 200, "stopped before its end");
+    assert_eq!(*sink.closed.lock().unwrap(), vec![false], "what was queued is discarded");
+    close(&bus);
+}
