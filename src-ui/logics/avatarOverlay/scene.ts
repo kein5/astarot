@@ -31,7 +31,8 @@ export class ModelError extends Error {
 }
 
 // The size of a PNG or JPEG image from its header, without decoding it; null for another kind or a
-// header that cannot be read, which is then measured after decoding.
+// header that cannot be read. glTF's images are PNG or JPEG, and an image whose size cannot be read
+// is not decoded.
 export const imageSize = (bytes: Uint8Array): { width: number; height: number } | null => {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (bytes.length >= 24 && view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452) {
@@ -40,6 +41,11 @@ export const imageSize = (bytes: Uint8Array): { width: number; height: number } 
     if (bytes.length >= 4 && view.getUint16(0) === 0xffd8) {
         let at = 2;
         while (at + 9 <= bytes.length && bytes[at] === 0xff) {
+            // A marker may follow any number of fill bytes (0xFF).
+            if (bytes[at + 1] === 0xff) {
+                at += 1;
+                continue;
+            }
             const marker = bytes[at + 1];
             const length = view.getUint16(at + 2);
             // The start-of-frame markers (SOF0 to SOF15, apart from DHT, JPG and DAC) carry the size.
@@ -63,6 +69,8 @@ export interface DecodedImages {
     external: boolean;
     // An image, or all of them together, was larger than the limits above.
     tooLarge?: boolean;
+    // An image's size could not be read from its header (not a PNG or a JPEG).
+    unreadable?: boolean;
     pixels?: number;
 }
 
@@ -83,22 +91,23 @@ export const decodeInlineImages = (parser: GLTFParser, found: DecodedImages = { 
         }
         const texture = parser.getDependency("bufferView", source.bufferView)
             .then((view: ArrayBuffer) => {
-                // Refused from its header where it says its size, before any of it is decoded.
+                // Checked from its header, before any of it is decoded, and its pixels kept for it, so
+                // images decoded at the same time cannot go past the budget together. One whose size
+                // cannot be read is not decoded.
                 const size = imageSize(new Uint8Array(view));
-                if (size && tooLarge(size.width, size.height, found.pixels ?? 0)) {
+                if (!size || size.width === 0 || size.height === 0) {
+                    found.unreadable = true;
+                    throw new ModelError("avatar_model_unreadable");
+                }
+                if (tooLarge(size.width, size.height, found.pixels ?? 0)) {
                     found.tooLarge = true;
                     throw new ModelError("avatar_model_images_too_large");
                 }
+                found.pixels = (found.pixels ?? 0) + size.width * size.height;
                 return createImageBitmap(new Blob([view], { type: source.mimeType ?? "image/png" }),
                     { premultiplyAlpha: "none", colorSpaceConversion: "none" });
             })
             .then(bitmap => {
-                if (tooLarge(bitmap.width, bitmap.height, found.pixels ?? 0)) {
-                    bitmap.close();
-                    found.tooLarge = true;
-                    throw new ModelError("avatar_model_images_too_large");
-                }
-                found.pixels = (found.pixels ?? 0) + bitmap.width * bitmap.height;
                 found.bitmaps.push(bitmap);
                 const made = new Texture(bitmap);
                 made.needsUpdate = true;
@@ -173,6 +182,7 @@ export class AvatarScene {
         }
         if (found.external) throw refuse("avatar_model_external_image");
         if (found.tooLarge) throw refuse("avatar_model_images_too_large");
+        if (found.unreadable) throw refuse("avatar_model_unreadable");
         if (!vrm?.humanoid) throw refuse("avatar_model_not_vrm");
         this.unload();
         this.bitmaps = found.bitmaps;

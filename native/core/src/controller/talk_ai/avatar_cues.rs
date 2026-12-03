@@ -14,7 +14,7 @@
 //! the conversation: only a state, an emotion name and numbers.
 
 use serde_json::{Value, json};
-use std::sync::{Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use super::Core;
@@ -359,63 +359,116 @@ impl CueState {
     }
 }
 
+/// What the cues of one conversation hold between the threads that tell them: the state, when
+/// audio last played, and a count that changes whenever the avatar stops speaking, so a tone measured
+/// before that is not shown after it.
+struct Shared {
+    cues: CueState,
+    last_played: Option<Instant>,
+    epoch: u64,
+}
+
+/// Where the cues go: the core's notice, while the avatar is on.
+fn deliver(core: &Weak<Core>, session_id: u64, shared: &Mutex<Shared>, happening: Happening, epoch: Option<u64>) {
+    let Some(core) = core.upgrade() else { return };
+    let mut state = shared.lock().unwrap();
+    // A tone measured for audio played before the avatar stopped speaking is not shown.
+    if epoch.is_some_and(|epoch| epoch != state.epoch) {
+        return;
+    }
+    if matches!(happening, Happening::Played(_)) {
+        state.last_played = Some(Instant::now());
+    }
+    let was = state.cues.phase;
+    let notice = state.cues.hear(session_id, happening);
+    if was == Phase::Speaking && state.cues.phase != Phase::Speaking {
+        state.epoch += 1;
+    }
+    drop(state);
+    // Off, the avatar is not told anything; what it would show is still followed, so it is right
+    // from the next change once it is turned on.
+    if let Some(notice) = notice
+        && core.config().read(keys::TALK_AI_AVATAR_OVERLAY)
+    {
+        core.notify(NOTICE, notice);
+    }
+}
+
+/// Audio to measure, with the count of [`Shared`] when it played.
+type Measure = (Vec<u8>, u32, u64);
+/// How many pieces of audio may wait to be measured; more are not measured (the avatar's mouth
+/// misses them), so the audio never waits for the avatar.
+const WAITING_MEASURES: usize = 16;
+
 /// The cues of one conversation and where they go. Shared by the conversation's events and the
-/// thread that plays its audio.
+/// thread that plays its audio. The tone is measured on a thread of its own, so playing the answer
+/// never waits for it.
 pub(crate) struct Cues {
     session_id: u64,
     core: Weak<Core>,
-    state: Mutex<(CueState, Option<Instant>)>,
+    shared: Arc<Mutex<Shared>>,
+    measure: Mutex<Option<mpsc::SyncSender<Measure>>>,
 }
 
 impl Cues {
     pub(crate) fn new(session_id: u64, core: Weak<Core>) -> Cues {
-        Cues { session_id, core, state: Mutex::new((CueState::default(), None)) }
+        let shared = Arc::new(Mutex::new(Shared { cues: CueState::default(), last_played: None, epoch: 0 }));
+        Cues { session_id, core, shared, measure: Mutex::new(None) }
     }
 
     pub(crate) fn hear(&self, happening: Happening) {
-        let Some(core) = self.core.upgrade() else { return };
-        let mut state = self.state.lock().unwrap();
-        if matches!(happening, Happening::Played(_)) {
-            state.1 = Some(Instant::now());
-        }
-        let notice = state.0.hear(self.session_id, happening);
-        drop(state);
-        // Off, the avatar is not told anything; what it would show is still followed, so it is right
-        // from the next change once it is turned on.
-        if let Some(notice) = notice
-            && core.config().read(keys::TALK_AI_AVATAR_OVERLAY)
-        {
-            core.notify(NOTICE, notice);
-        }
+        deliver(&self.core, self.session_id, &self.shared, happening, None);
     }
 
     /// Called while the audio thread waits for audio: a pause long enough ends the speaking.
     pub(crate) fn idle_tick(&self) {
         let quiet = {
-            let state = self.state.lock().unwrap();
-            state.0.phase == Phase::Speaking && state.1.is_some_and(|last| last.elapsed() >= SILENCE)
+            let state = self.shared.lock().unwrap();
+            state.cues.phase == Phase::Speaking && state.last_played.is_some_and(|last| last.elapsed() >= SILENCE)
         };
         if quiet {
             self.hear(Happening::Quiet);
         }
     }
 
-    /// The tone of what was just played, in notices of at most [`MAX_NOTICE_FRAMES`] frames. While
-    /// the avatar is off the tone is not measured (the audio thread does nothing more than before);
-    /// that the answer speaks is still followed.
+    /// What was just played. That the answer speaks is followed at once; its tone is measured on
+    /// the measuring thread and comes in notices of at most [`MAX_NOTICE_FRAMES`] frames, only while
+    /// the avatar is on and has a model to show.
     pub(crate) fn played(&self, pcm: &[u8], rate: u32) {
-        let on = self.core.upgrade().is_some_and(|core| core.config().read(keys::TALK_AI_AVATAR_OVERLAY));
-        if !on {
-            self.hear(Happening::Played(Vec::new()));
+        self.hear(Happening::Played(Vec::new()));
+        let wanted = !pcm.is_empty()
+            && self.core.upgrade().is_some_and(|core| {
+                core.config().read(keys::TALK_AI_AVATAR_OVERLAY) && !core.config().read(keys::TALK_AI_AVATAR_MODEL).is_empty()
+            });
+        if !wanted {
             return;
         }
-        let measured = tones(pcm, rate);
-        if measured.is_empty() {
-            self.hear(Happening::Played(Vec::new()));
+        let epoch = self.shared.lock().unwrap().epoch;
+        let mut measure = self.measure.lock().unwrap();
+        if measure.is_none() {
+            *measure = self.start_measuring();
         }
-        for part in measured.chunks(MAX_NOTICE_FRAMES) {
-            self.hear(Happening::Played(part.to_vec()));
+        if let Some(sender) = measure.as_ref() {
+            // Full: this piece goes unmeasured rather than holding up the audio.
+            let _ = sender.try_send((pcm.to_vec(), rate, epoch));
         }
+    }
+
+    /// The measuring thread. It ends when the conversation's cues go (the sender with them).
+    fn start_measuring(&self) -> Option<mpsc::SyncSender<Measure>> {
+        let (sender, pieces) = mpsc::sync_channel::<Measure>(WAITING_MEASURES);
+        let (core, session_id, shared) = (self.core.clone(), self.session_id, Arc::clone(&self.shared));
+        std::thread::Builder::new()
+            .name("talk-ai-avatar-tone".into())
+            .spawn(move || {
+                for (pcm, rate, epoch) in pieces {
+                    for part in tones(&pcm, rate).chunks(MAX_NOTICE_FRAMES) {
+                        deliver(&core, session_id, &shared, Happening::Played(part.to_vec()), Some(epoch));
+                    }
+                }
+            })
+            .ok()
+            .map(|_| sender)
     }
 }
 

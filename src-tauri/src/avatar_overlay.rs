@@ -175,6 +175,10 @@ fn placed(work: (i32, i32, u32, u32), corner: &str, size: u8) -> (i32, i32, u32,
     (left.round() as i32, top.round() as i32, wide as u32, tall as u32)
 }
 
+/// A close hid the window but could not destroy it: its page still holds the closed conversation's
+/// avatar, so the next open destroys it first instead of showing it again.
+static STALE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 // One open or close at a time, as for the caption overlay.
 static LOCK: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
@@ -204,14 +208,32 @@ pub async fn avatar_overlay_set(
             // Hidden first, so the avatar leaves the screen even if the window cannot be destroyed.
             let hidden = overlay.hide();
             if let Err(error) = overlay.destroy() {
+                STALE.store(true, std::sync::atomic::Ordering::SeqCst);
                 return hidden.and(Err(error)).map_err(|error| error.to_string());
             }
         }
+        STALE.store(false, std::sync::atomic::Ordering::SeqCst);
         return Ok(());
     }
     if !crate::caption_overlay::platform_supported() {
         return Err("avatar_overlay_unsupported".into());
     }
+    let existing = match existing {
+        Some(overlay) if STALE.load(std::sync::atomic::Ordering::SeqCst) => {
+            overlay.destroy().map_err(|error| error.to_string())?;
+            STALE.store(false, std::sync::atomic::Ordering::SeqCst);
+            for _ in 0..40 {
+                if app.get_webview_window(LABEL).is_none() {
+                    break;
+                }
+                tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(50)))
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            app.get_webview_window(LABEL)
+        }
+        other => other,
+    };
     let changed = state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.set_model(&model);
     let monitor = window
         .current_monitor()
