@@ -27,7 +27,7 @@ type ModelReadiness = { required_models?: readonly string[] | null; missing_mode
 // download of the same model started elsewhere neither ends the wait nor counts as the dialog's.
 export const OcrSetupController = () => {
     const { t } = useI18n();
-    const { open, setOpen, waiting, setWaiting, follow } = useOcrSetup();
+    const { open, setOpen, waiting, setWaiting, follow, unanswered } = useOcrSetup();
     const { currentOcrModelReadiness, getOcrModelReadiness } = useOcr();
     const { state: downloads } = useModelDownloads();
     const { switches: { ocr: { set: setOcrCapture } } } = useMainFunction();
@@ -58,24 +58,30 @@ export const OcrSetupController = () => {
     // Every model started here is on the PC: chat reading is turned on, and the dialog, done, closes.
     // A download started here that failed or was cancelled ends the wait; its card says why. Only
     // the job the core accepted for the dialog's start counts (ocrWaitOutcome, #1332, #1820). A
-    // start whose answer never came ends the wait too, and says how to go on: nothing is turned on
-    // by itself (as the recognition fix, decision 1 of PR #1806).
+    // start whose answer never came ends the wait too: nothing is turned on by itself.
     const outcome = ocrWaitOutcome(waiting, downloads, missing);
     useEffect(() => {
-        const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, showNotification_Warning, t } = latest.current;
+        const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, t } = latest.current;
         if (outcome === "arrived") {
             setWaiting(null);
             close();
             setOpen(false);
             showNotification_Success(t("ocr_setup.models_ready"), { category_id: "ocr_setup_ready" });
             setOcrCapture(true);
-        } else if (outcome === "unanswered") {
-            setWaiting(null);
-            showNotification_Warning(t("ocr_setup.start_unanswered"), { category_id: "ocr_setup_unanswered" });
-        } else if (outcome === "abandoned") {
+        } else if (outcome === "unanswered" || outcome === "abandoned") {
             setWaiting(null);
         }
     }, [outcome]);
+    // A start whose answer never came says how to go on (as the recognition fix, decision 1 of PR
+    // #1806), whatever became of the wait in the meantime (#1820). Only the starts counted while
+    // this controller is drawn: drawing it again does not say them again.
+    const saidUnanswered = useRef(unanswered);
+    useEffect(() => {
+        if (unanswered === saidUnanswered.current) return;
+        saidUnanswered.current = unanswered;
+        const { showNotification_Warning, t } = latest.current;
+        showNotification_Warning(t("ocr_setup.start_unanswered"), { category_id: "ocr_setup_unanswered" });
+    }, [unanswered]);
 
     if (!open) return null;
     // Closing keeps the wait only while every missing model is on its way from the dialog: chat
