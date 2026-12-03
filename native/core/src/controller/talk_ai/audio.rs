@@ -455,9 +455,9 @@ fn play(
             }
             return Err(UiErrorCode::TalkOutputFailed.as_str());
         }
-        if !muted {
-            audio.cues.played(&chunk.bytes, RATE);
-        }
+        // A muted chunk counts as played for the avatar too, without a tone: it speaks with its
+        // mouth shut and listens again once the answer is over, rather than thinking on.
+        audio.cues.played(if muted { &[] } else { &chunk.bytes }, RATE);
         bytes += chunk.bytes.len() as u64;
         if let Some(talk) = talk.upgrade() {
             talk.played(&item, bytes / BYTES_PER_MS);

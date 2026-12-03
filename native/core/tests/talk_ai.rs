@@ -554,9 +554,13 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
                 Err(_) => break,
             }
             match answers.try_recv() {
-                Ok(item) => socket
-                    .send(Message::text(format!(r#"{{"type":"response.output_audio.delta","response_id":"r-{item}","item_id":"{item}","delta":"AQACAA=="}}"#)))
-                    .unwrap(),
+                Ok(item) => {
+                    socket.send(Message::text(format!(r#"{{"type":"response.created","response":{{"id":"r-{item}"}}}}"#))).unwrap();
+                    socket
+                        .send(Message::text(format!(r#"{{"type":"response.output_audio.delta","response_id":"r-{item}","item_id":"{item}","delta":"AQACAA=="}}"#)))
+                        .unwrap();
+                    socket.send(Message::text(format!(r#"{{"type":"response.done","response":{{"id":"r-{item}","status":"completed"}}}}"#))).unwrap();
+                }
                 Err(mpsc::TryRecvError::Disconnected) => break,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
@@ -584,6 +588,9 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
         thread::sleep(Duration::from_millis(10));
     }
     ui.ok("/run/mute_voice", None);
+    // #977: the AI's avatar is on, and must not go on thinking over an answer that is muted.
+    ui.ok("/set/enable/talk_ai_avatar_overlay", None);
+    let avatar = ui.lines().len();
     ui.ok(
         "/set/enable/talk_ai_audio",
         Some(json!({
@@ -595,6 +602,11 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     thread::sleep(Duration::from_millis(400));
     assert_eq!(played(), 0, "nothing reaches the virtual microphone while muted");
     assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "ready", "the conversation goes on");
+    let thought = ui.wait_from(avatar, "the avatar thinking", |line| line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "thinking");
+    let after = ui.lines().iter().position(|line| *line == thought).unwrap();
+    ui.wait_from(after, "the avatar listening after the muted answer", |line| {
+        line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "listening"
+    });
     // Unmuted (once the route has confirmed the mute), the next answer is heard.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
