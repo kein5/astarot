@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { companionReport } from "../companion/status.ts";
 import {
-    IDLE_STATUS, INSTRUCTIONS_MAX_CHARS, INSTRUCTIONS_REFUSALS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, audioRequest, choicesWith,
-    companionTalkAi, errorKeys, instructionsProblem, isActive, isScreenSource, readCatalog, readCheck, readKey, readSources, readStatus, screenRequest,
-    seconds, sessionRequest, startRequest, unencryptedOverLan, virtualMicDevice,
+    GEMINI_MODEL_MAX_CHARS, IDLE_STATUS, INSTRUCTIONS_MAX_CHARS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, TALK_REFUSALS, VOICE_MAX_CHARS,
+    audioRequest, choicesWith, companionTalkAi, errorKeys, geminiModelProblem, instructionsProblem, isActive, isScreenSource, readCatalog, readCheck, readKey,
+    readSources, readStatus, screenRequest, seconds, sessionRequest, startRequest, unencryptedOverLan, virtualMicDevice, voiceProblem,
 } from "./talkAi.ts";
 import { saveFailureText } from "../configs/saveMachine.ts";
 import { AUDIO, CHECK, INITIAL_VIEW, SCREEN, START, answered, checked, partnerIsLocal, refused, withStatus } from "./talkView.ts";
@@ -184,10 +184,16 @@ test("every code the core and the connection send has words in both languages", 
     }
 });
 
+// The app's words in English and Japanese, as the locale files hold them.
+const locales = async () => {
+    const { load } = await import("js-yaml");
+    return ["en", "ja"].map(language => load(readFileSync(new URL(`../../../locales/${language}.yml`, import.meta.url), "utf8")) as
+        { talk_ai: Record<string, { errors?: Record<string, string> } | undefined> });
+};
+
 // #1504: the instructions' field checks the core's rule (talk_ai.rs valid_instructions) before it
-// sends, and says the core's refusal in the field's own words, not in backend_errors' sentence about
-// the server's ws:// address. The proxy's note keeps the same rule (prompt.rs valid_note).
-test("the instructions take 1,000 characters on lines and no other control character, and are refused in their own words", async () => {
+// sends. The proxy's note keeps the same rule (prompt.rs valid_note).
+test("the instructions take 1,000 characters on lines and no other control character, and too many are said with their count", async () => {
     for (const [path, name] of [["native/core/src/controller/talk_ai.rs", "INSTRUCTIONS_MAX_CHARS"], ["native/talk-ai/src/proxy/prompt.rs", "NOTE_MAX_CHARS"]] as const)
         assert.match(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"), new RegExp(`const ${name}: usize = ${INSTRUCTIONS_MAX_CHARS};`), path);
     assert.equal(instructionsProblem(""), null);
@@ -198,17 +204,40 @@ test("the instructions take 1,000 characters on lines and no other control chara
         assert.equal(instructionsProblem(text), "talk_ai.instructions.errors.talk_settings_invalid", JSON.stringify(text));
     // Too long and with a tab: the length is said, as its words give the count.
     assert.equal(instructionsProblem(`\t${"あ".repeat(INSTRUCTIONS_MAX_CHARS)}`), "talk_ai.instructions.errors.too_long");
-    // A refusal by the core is said in the field's words, before backend_errors'.
+    for (const texts of await locales()) assert.match(texts.talk_ai.instructions?.errors?.too_long ?? "", /\{\{count\}\}/);
+});
+
+// #1504: a voice and Gemini Live's model are names of the service's. Their fields check the core's
+// rules (talk_ai.rs valid_voice and valid_model) before they send.
+test("a voice and a Gemini Live model are the service's names: letters, digits, \".\", \"-\" and \"_\", up to 64 and 128", () => {
+    const core = readFileSync(new URL("../../../native/core/src/controller/talk_ai.rs", import.meta.url), "utf8");
+    assert.match(core, new RegExp(`voice\\.len\\(\\) <= ${VOICE_MAX_CHARS} `));
+    assert.match(core, new RegExp(`name\\.len\\(\\) <= ${GEMINI_MODEL_MAX_CHARS}\\b`));
+    for (const voice of ["", "marin", "Puck", "en-US.voice_2", "a".repeat(VOICE_MAX_CHARS)]) assert.equal(voiceProblem(voice), null, voice);
+    for (const voice of ["mar in", " marin", "marin ", "a/b", "声", "é", "bell\u0007", "a".repeat(VOICE_MAX_CHARS + 1)])
+        assert.equal(voiceProblem(voice), "talk_ai.voice.errors.talk_settings_invalid", JSON.stringify(voice));
+    // Empty until the user names one, and a name with or without "models/" before it.
+    for (const model of ["", "test-live-model", "models/test-live-model", "gemini-2.5.flash_live", `models/${"a".repeat(GEMINI_MODEL_MAX_CHARS)}`])
+        assert.equal(geminiModelProblem(model), null, model);
+    // The core's tests' refusals, "models/" twice or after a space, and too long a name.
+    for (const model of ["models/", "bad model", "a/b", "models/models/x", " models/x", "モデル", "a".repeat(GEMINI_MODEL_MAX_CHARS + 1)])
+        assert.equal(geminiModelProblem(model), "talk_ai.gemini_model.errors.talk_settings_invalid", JSON.stringify(model));
+});
+
+// Each text field of the page says the core's refusal (talk_settings_invalid) in its own words,
+// before backend_errors', whose words are about the server's ws:// address (#1504).
+test("each text field says the core's refusal in its own words, in both languages, and none speaks of ws://", async () => {
     const t = (keys: string | string[]) => [keys].flat().join("|");
-    assert.equal(saveFailureText(t, { reason: "refused", result: { error_code: "talk_settings_invalid" } }, INSTRUCTIONS_REFUSALS),
-        "talk_ai.instructions.errors.talk_settings_invalid|backend_errors.talk_settings_invalid|config_page.auto_save.save_failed");
-    const { load } = await import("js-yaml");
-    for (const language of ["en", "ja"]) {
-        const texts = load(readFileSync(new URL(`../../../locales/${language}.yml`, import.meta.url), "utf8")) as
-            { talk_ai: { instructions: { errors: Record<string, string> } } };
-        const words = texts.talk_ai.instructions.errors;
-        assert.match(words.too_long, /\{\{count\}\}/, language);
-        assert.ok(words.talk_settings_invalid && !words.talk_settings_invalid.includes("ws://"), language);
+    const texts = await locales();
+    assert.deepEqual(Object.keys(TALK_REFUSALS), ["voice", "instructions", "gemini_model"]);
+    for (const [field, lists] of Object.entries(TALK_REFUSALS)) {
+        assert.deepEqual(lists, [`talk_ai.${field}.errors`]);
+        assert.equal(saveFailureText(t, { reason: "refused", result: { error_code: "talk_settings_invalid" } }, lists),
+            `talk_ai.${field}.errors.talk_settings_invalid|backend_errors.talk_settings_invalid|config_page.auto_save.save_failed`);
+        for (const language of texts) {
+            const words = language.talk_ai[field]?.errors?.talk_settings_invalid ?? "";
+            assert.ok(words !== "" && !words.includes("ws://"), `${field}: ${words}`);
+        }
     }
 });
 

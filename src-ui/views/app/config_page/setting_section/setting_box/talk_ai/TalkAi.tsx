@@ -11,8 +11,8 @@ import { useTalkAiSession } from "../../../../../../logics/talk_ai/useTalkAiSess
 import type { TalkView } from "../../../../../../logics/talk_ai/useTalkAiSession.ts";
 import type { KeySlot } from "../../../../../../logics/talk_ai/talkView.ts";
 import {
-    DETAIL_CHOICES, INSTRUCTIONS_REFUSALS, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, choicesWith, errorKeys, instructionsProblem, isActive, isProxy,
-    isScreenSource, seconds, virtualMicDevice,
+    DETAIL_CHOICES, INTERVAL_CHOICES_MS, LONG_EDGE_CHOICES, SCREEN_SOURCES, TALK_REFUSALS, choicesWith, errorKeys, geminiModelProblem, instructionsProblem,
+    isActive, isProxy, isScreenSource, seconds, virtualMicDevice, voiceProblem,
 } from "../../../../../../logics/talk_ai/talkAi.ts";
 import type { TalkKey, TalkProvider } from "../../../../../../logics/talk_ai/talkAi.ts";
 import { SectionLabelComponent } from "../_components";
@@ -334,7 +334,9 @@ const LocalVisionRow = () => {
 };
 
 // Gemini Live's model, by Google's name for it (#1504). The app ships none: the user names one from
-// Google's list. It saves by itself (#1111) and is read-only while a conversation runs.
+// Google's list. It saves by itself (#1111) and is read-only while a conversation runs. A name the
+// field's check refuses is not sent; what is wrong is said under the field, in the words a refusal
+// by the core is said in too.
 const GeminiModelRow = () => {
     const { t } = useI18n();
     const { view } = useTalkAiSession();
@@ -344,6 +346,8 @@ const GeminiModelRow = () => {
         variable: currentTalkAiGeminiModel.data,
         state: currentTalkAiGeminiModel.state,
         setFunction: setTalkAiGeminiModel,
+        validate: value => { const key = geminiModelProblem(value); return key ? t(key) : null; },
+        refusals: TALK_REFUSALS.gemini_model,
     });
     return <EntryWithSaveButtonContainer setting_id="talk_ai.gemini_model" label={t("talk_ai.gemini_model.label")} desc={t("talk_ai.gemini_model.desc")}
         variable={variable} state={locked ? "pending" : currentTalkAiGeminiModel.state}
@@ -354,7 +358,9 @@ const GeminiModelRow = () => {
 // The answer's voice and short instructions (decided on 2026-11-29 in PR #1497 ★4, #1504): set to
 // taste, so folded; the line says what is in use. Empty keeps the service's own voice and gives no
 // instructions. A voice is a name of one service's: choosing another partner clears it (the core).
-// Both are read-only while a conversation runs, as the other settings it started with.
+// Both are read-only while a conversation runs, as the other settings it started with. A value the
+// field's check refuses is not sent; what is wrong is said under the field, in the words a refusal
+// by the core is said in too.
 const Behavior = () => {
     const { t } = useI18n();
     const { view } = useTalkAiSession();
@@ -364,15 +370,15 @@ const Behavior = () => {
         variable: currentTalkAiVoice.data,
         state: currentTalkAiVoice.state,
         setFunction: setTalkAiVoice,
+        validate: value => { const key = voiceProblem(value); return key ? t(key) : null; },
+        refusals: TALK_REFUSALS.voice,
     });
-    // Instructions the field's check refuses are not sent; what is wrong is said under the field, in
-    // the words a refusal by the core is said in too.
     const instructions = useSaveButtonLogic({
         variable: currentTalkAiInstructions.data,
         state: currentTalkAiInstructions.state,
         setFunction: setTalkAiInstructions,
         validate: value => { const key = instructionsProblem(value); return key ? t(key, { count: [...value].length }) : null; },
-        refusals: INSTRUCTIONS_REFUSALS,
+        refusals: TALK_REFUSALS.instructions,
     });
     const voiceName = typeof currentTalkAiVoice.data === "string" && currentTalkAiVoice.data !== "" ? currentTalkAiVoice.data : t("talk_ai.voice.default");
     const given = typeof currentTalkAiInstructions.data === "string" && currentTalkAiInstructions.data !== "";

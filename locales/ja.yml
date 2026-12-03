@@ -3707,6 +3707,9 @@ talk_ai:
         label: "Gemini Liveのモデル"
         desc: "Live APIに対応したGeminiのモデルの名前を、Googleの一覧のとおりに入れます（「models/」は付けても付けなくてもかまいません）。入れるまで、Gemini Liveは始められません。"
         none: "まだ入れていません"
+        errors:
+            # Also the core's refusal of the model (talk_ai.rs valid_model).
+            talk_settings_invalid: "モデルの名前を、Googleの一覧にあるとおりに入力してください（「models/」は付けても付けなくてもかまいません）。名前は英数字と「.」「-」「_」で128文字まで、空白は使えません。"
     # 応答の声と短い指示文（#1504）。折りたたむ。
     behavior:
         title: "声と話し方"
@@ -3716,6 +3719,9 @@ talk_ai:
         label: "声"
         desc: "選んだサービスの声の名前を、サービスの一覧のとおりに入れます。空のときはサービスの声のままです。対話の相手を変えると消えます。"
         default: "サービスの声"
+        errors:
+            # Also the core's refusal of the voice (talk_ai.rs valid_voice).
+            talk_settings_invalid: "声の名前を、サービスの一覧にあるとおりに入力してください。英数字と「.」「-」「_」で64文字まで、空白は使えません。空にすると、サービスの声になります。"
     instructions:
         label: "指示文"
         desc: "「日本語で短く答えて」のように、AIにどう答えてほしいかを書きます。始めるたびにサービスへ送ります。1,000文字までです。空のときは送りません。"

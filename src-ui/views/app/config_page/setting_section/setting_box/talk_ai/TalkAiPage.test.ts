@@ -699,6 +699,29 @@ test("the instructions are checked before they are sent, and a refusal is said u
     assert.equal(entry?.props.error, "refused in talk_ai.instructions.errors");
 });
 
+// #1504 (decided on 2026-12-03 in PR #1785): the voice and Gemini Live's model are checked by the
+// core's rules before they are sent, and a refusal is said under each in its own words. The
+// server's address keeps backend_errors' words, which are about it.
+test("the voice and Gemini Live's model are checked before they are sent, and a refusal is said under each in its own words", async context => {
+    const page = await talkPage(context, { catalog: WITH_GEMINI });
+    const nodes = page.tree();
+    const fieldOf = (list: string) => {
+        const field = page.fields.find(request => request.refusals?.includes(list));
+        assert.ok(field?.validate, list);
+        return field.validate;
+    };
+    const voice = fieldOf("talk_ai.voice.errors");
+    assert.deepEqual([voice(""), voice("marin")], [null, null]);
+    assert.equal(voice("mar in"), "talk_ai.voice.errors.talk_settings_invalid");
+    const model = fieldOf("talk_ai.gemini_model.errors");
+    assert.deepEqual([model(""), model("models/test-live-model")], [null, null]);
+    assert.equal(model("models/"), "talk_ai.gemini_model.errors.talk_settings_invalid");
+    // Each says, under it, what its save logic says.
+    const errorOf = (id: string) => nodes.find(node => node.type === "entry" && node.props.setting_id === id)?.props.error;
+    assert.deepEqual(["talk_ai.voice", "talk_ai.gemini_model"].map(errorOf), ["refused in talk_ai.voice.errors", "refused in talk_ai.gemini_model.errors"]);
+    assert.equal(page.fields.find(request => request.variable === "ws://127.0.0.1:8091/v1/realtime")?.refusals, undefined, "the address's own words");
+});
+
 // #388: only the user knows whether the model on their own server takes images, so the switch that
 // shows it the screen is theirs, in a form row under the server's address. Pressing it asks the
 // core; while a conversation runs, or while its change waits for the core, it waits, as the address does.
