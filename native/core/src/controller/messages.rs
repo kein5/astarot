@@ -972,7 +972,13 @@ impl Core {
                     let original = if snapshot.send_only_translated && translated { "" } else { message };
                     let sent: &[String] = if translated { &translations } else { &[] };
                     let text = format_message(&snapshot.format_parts, sent, original);
-                    let chatbox_current = || current() && self.config().read(gate);
+                    // Read again as it is sent, as sending to VRChat is: a route turned off while
+                    // the message was translated does not send it.
+                    let chatbox_current = || {
+                        current()
+                            && self.config().read(gate)
+                            && route.is_none_or(|id| self.config().read(keys::ROUTE_SWITCHES).get(id).on)
+                    };
                     let send = || self.messages().chatbox.lock().unwrap().send(sequence, || self.chatbox_send(&text, &chatbox_current));
                     // A realtime final that reached the chatbox is delivered even if it expires
                     // after (`output_progress`, decision 15).
