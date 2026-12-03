@@ -1,5 +1,6 @@
 use super::{Core, State, invalid, ok};
 use crate::protocol::Reply;
+use crate::protocol::input::TranscriptionOff;
 use astarot_audio_routing::router::{CancelToken, Output, PlaybackToken};
 use astarot_talk_ai::{BYTES_PER_MS, RATE, Talk};
 use astarot_transcription::{
@@ -142,7 +143,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
     // realtime session. A recognition start in flight sees the claim where it would place what it
     // started; this stop comes after it otherwise. Dropping the lease on a refusal lets the
     // microphone go.
-    core.set_disable_transcription(Source::Mic, &Value::Null);
+    core.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: false });
     core.stop_realtime_for_recorder(Source::Mic);
     if !core.drain_realtime(Source::Mic) {
         return Reply::conflict(super::super::microphone::IN_USE);

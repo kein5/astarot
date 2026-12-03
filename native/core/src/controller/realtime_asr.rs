@@ -16,6 +16,9 @@ use super::transcription::{direction, flags, index};
 use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::{
+    FromRequest, ModelsSource, RealtimeGeneration, RealtimeSettings, RealtimeSource, RealtimeStart, TranscriptionOn,
+};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -221,14 +224,6 @@ fn advance(state: &mut State, i: usize) -> u64 {
     state.generation[i] += 1;
     std::mem::take(&mut state.cancels[i]).cancel();
     state.generation[i]
-}
-
-fn source_of(data: &Value) -> Result<Source, ()> {
-    match data.get("source").and_then(Value::as_str) {
-        Some("mic") if data.is_object() => Ok(Source::Mic),
-        Some("speaker") if data.is_object() => Ok(Source::Speaker),
-        _ => Err(()),
-    }
 }
 
 fn refused(status: u16, code: &str) -> Reply {
@@ -569,7 +564,8 @@ impl Core {
                 if !data.is_object() {
                     return;
                 }
-                let generation = source_of(data).ok().map(|s| self.realtime().state().generation[index(s)]);
+                let source = Option::<RealtimeSource>::from_request(data);
+                let generation = source.map(|RealtimeSource(s)| self.realtime().state().generation[index(s)]);
                 data["_realtime_generation"] = json!(generation);
                 return;
             }
@@ -587,8 +583,8 @@ impl Core {
     }
 
     /// `setRealtimeASRSettings`.
-    fn set_realtime_settings(self: &Arc<Self>, data: &Value) -> Reply {
-        let Ok(settings) = crate::voice_settings::normalize_realtime(data) else {
+    fn set_realtime_settings(self: &Arc<Self>, settings: Option<RealtimeSettings>) -> Reply {
+        let Some(RealtimeSettings(settings)) = settings else {
             return refused(400, "realtime_settings_invalid");
         };
         let vad = self.vad_available();
@@ -619,8 +615,8 @@ impl Core {
     }
 
     /// `getRealtimeASREndpoints`.
-    fn realtime_endpoints(&self, data: &Value) -> Reply {
-        let Ok(source) = source_of(data) else { return refused(400, "realtime_source_invalid") };
+    fn realtime_endpoints(&self, source: Option<RealtimeSource>) -> Reply {
+        let Some(RealtimeSource(source)) = source else { return refused(400, "realtime_source_invalid") };
         let platform = (self.services().transcription.capture)(self.config().environment());
         match platform.endpoints(source) {
             Ok(rows) => {
@@ -640,14 +636,8 @@ impl Core {
     /// `getRealtimeASRModels`: the models of the server a source uses (`{"source": "speaker"}`,
     /// Mic input's without one), which is Listening's own bundled server while Listening has a
     /// model of its own (#1242).
-    fn realtime_models(&self, data: &Value) -> Reply {
-        let source = match data.get("source") {
-            None | Some(Value::Null) => Source::Mic,
-            Some(_) => match source_of(data) {
-                Ok(source) => source,
-                Err(_) => return refused(400, "realtime_source_invalid"),
-            },
-        };
+    fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
+        let Some(ModelsSource(source)) = source else { return refused(400, "realtime_source_invalid") };
         let profile = self.recognition_profile(source);
         let settings = self.realtime().state().settings.clone();
         let mut result = json!({
@@ -680,8 +670,8 @@ impl Core {
     }
 
     /// `stopRealtimeASR`.
-    fn stop_realtime(self: &Arc<Self>, data: &Value) -> Reply {
-        let Ok(source) = source_of(data) else { return refused(400, "realtime_source_invalid") };
+    fn stop_realtime(self: &Arc<Self>, source: Option<RealtimeSource>) -> Reply {
+        let Some(RealtimeSource(source)) = source else { return refused(400, "realtime_source_invalid") };
         self.invalidate_locked(&mut self.realtime().state(), source);
         self.publish_realtime_toggle(source, None);
         ok(self.realtime_state())
@@ -726,8 +716,7 @@ impl Core {
     }
 
     /// `_noteRealtimePause`.
-    pub(crate) fn note_realtime_pause(&self, source: Source, data: &Value) {
-        let paused = data.get("reason").and_then(Value::as_str) == Some("settings_pause");
+    pub(crate) fn note_realtime_pause(&self, source: Source, paused: bool) {
         let mut state = self.realtime().state();
         state.paused[index(source)] = paused;
         state.refused[index(source)] = false;
@@ -1093,12 +1082,11 @@ impl Core {
     }
 
     /// `_enableRealtimeToggle`.
-    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, data: &Value, microphone: &Ticket<'_>) -> Reply {
+    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let refused_resume = {
             let mut state = self.realtime().state();
-            let resume = data.get("reason").and_then(Value::as_str) == Some("settings_resume");
-            let refused = resume && state.refused[i];
+            let refused = on.settings_resume && state.refused[i];
             state.paused[i] = false;
             state.refused[i] = false;
             refused
@@ -1109,12 +1097,10 @@ impl Core {
         }
         let (expected, active) = {
             let state = self.realtime().state();
-            let expected = match data.get("_realtime_generation") {
-                None => state.generation[i],
-                Some(value) => match value.as_u64() {
-                    Some(generation) => generation,
-                    None => return Reply::error(not_ready(source, "realtime_start_invalid")),
-                },
+            let expected = match on.generation {
+                RealtimeGeneration::Unstamped => state.generation[i],
+                RealtimeGeneration::At(generation) => generation,
+                RealtimeGeneration::Unreadable => return Reply::error(not_ready(source, "realtime_start_invalid")),
             };
             if state.closed || expected != state.generation[i] {
                 return Reply::error(not_ready(source, "realtime_stale_start"));
@@ -1247,13 +1233,13 @@ impl Core {
     /// `startRealtimeASR`. The model list is asked for before the session is placed (decision
     /// 81): a server that does not answer it, or does not list the saved model or its language,
     /// is answered here (409), where Python's session started and then failed with it.
-    fn start_realtime(self: &Arc<Self>, data: &Value) -> Reply {
-        let Ok(source) = source_of(data) else { return refused(400, "realtime_start_invalid") };
+    fn start_realtime(self: &Arc<Self>, start: Option<RealtimeStart>) -> Reply {
+        let Some(RealtimeStart { source, generation }) = start else { return refused(400, "realtime_start_invalid") };
         // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
         let Ok(microphone) = self.microphone.recognition(source) else {
             return Reply::conflict(super::microphone::IN_USE);
         };
-        let Some(expected) = data.get("_realtime_generation").and_then(Value::as_u64) else {
+        let RealtimeGeneration::At(expected) = generation else {
             return refused(400, "realtime_start_invalid");
         };
         let started = self
@@ -1702,17 +1688,17 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         }
     }));
     b.with("/get/data/realtime_asr_settings", OPEN, |core, _| core.get_realtime_settings());
-    b.with("/set/data/realtime_asr_settings", OPEN, |core, data| core.set_realtime_settings(data));
-    b.with("/get/data/realtime_asr_endpoints", OPEN, |core, data| core.realtime_endpoints(data));
-    b.with("/get/data/realtime_asr_models", OPEN, |core, data| core.realtime_models(data));
+    b.command("/set/data/realtime_asr_settings", OPEN, |core, settings| core.set_realtime_settings(settings));
+    b.command("/get/data/realtime_asr_endpoints", OPEN, |core, source| core.realtime_endpoints(source));
+    b.command("/get/data/realtime_asr_models", OPEN, |core, source| core.realtime_models(source));
     // The built-in VRChat terms as the app ships them (#792): the settings page lists them to be
     // changed or taken out. They are no secret, but the name holds "vocabulary" and is masked in
     // the log like the rest of the dictionary.
     b.with("/get/data/builtin_vocabulary", OPEN, |_, _| ok(json!({ "terms": speechcpp::vrchat_terms() })));
     b.with("/get/data/realtime_asr_state", OPEN, |core, _| ok(core.realtime_state()));
-    b.with("/run/start_realtime_asr", OPEN, |core, data| core.start_realtime(data));
+    b.command("/run/start_realtime_asr", OPEN, |core, start| core.start_realtime(start));
     // Answered as it arrives (`IMMEDIATE_ENDPOINTS`).
-    b.with("/run/stop_realtime_asr", OPEN, |core, data| core.stop_realtime(data));
+    b.command("/run/stop_realtime_asr", OPEN, |core, source| core.stop_realtime(source));
 }
 
 /// The VR large log's view of a caption (`publishRealtimeCaptionOverlay`): the original's
