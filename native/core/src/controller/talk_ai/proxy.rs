@@ -213,6 +213,18 @@ pub struct ProxyOptions {
     pub chatbox: bool,
 }
 
+impl ProxyOptions {
+    /// How long after the user's last step-in the proxy listens again, in milliseconds.
+    pub fn resume_after_ms(&self) -> u64 {
+        self.resume_seconds as u64 * 1000
+    }
+
+    /// How long a session stays open with no step-in, in milliseconds; `None` keeps it open.
+    pub fn unattended_ms(&self) -> Option<u64> {
+        (self.auto_stop_minutes > 0).then(|| self.auto_stop_minutes as u64 * 60_000)
+    }
+}
+
 impl crate::config::SettingValue for ProxyOptions {
     fn from_stored(value: &Value) -> Self {
         let int = |name: &str| value[name].as_i64().unwrap_or_else(|| INT_OPTIONS.iter().find(|(n, ..)| *n == name).map_or(0, |o| o.1));
@@ -245,14 +257,13 @@ fn settings(core: &Core) -> Settings {
     let config = core.config();
     let options = config.read(keys::TALK_AI_PROXY_OPTIONS);
     let vocabulary = config.read_json(keys::REALTIME_ASR_SETTINGS)["vocabulary"].clone();
-    let minutes = options.auto_stop_minutes;
     Settings {
         names: config.read(keys::TALK_AI_PROXY_NAMES),
         quiet_greeting: options.quiet_greeting,
-        resume_after_ms: options.resume_seconds as u64 * 1000,
+        resume_after_ms: options.resume_after_ms(),
         per_minute: options.per_minute as u32,
         per_ten_minutes: options.per_ten_minutes as u32,
-        unattended_ms: (minutes > 0).then(|| minutes as u64 * 60_000),
+        unattended_ms: options.unattended_ms(),
         blocked_words: config.read(keys::MIC_WORD_FILTER),
         hint: speechcpp::prompt_text(&speechcpp::merged_terms(&vocabulary)),
     }
@@ -981,5 +992,15 @@ mod tests {
         assert_eq!((part.per_minute, part.per_ten_minutes, part.chatbox), (3, 30, false));
         assert!(!ProxyOptions::holds(&json!({ "per_minute": 3 })), "a part of the options");
         assert!(!ProxyOptions::holds(&json!([])));
+    }
+
+    #[test]
+    fn the_session_gets_the_options_times_in_milliseconds() {
+        use crate::config::SettingValue;
+        let options = ProxyOptions::from_stored(&options_default());
+        assert_eq!((options.resume_after_ms(), options.unattended_ms()), (20_000, Some(3_600_000)));
+        let changed = ProxyOptions { resume_seconds: 45, auto_stop_minutes: 1, ..options };
+        assert_eq!((changed.resume_after_ms(), changed.unattended_ms()), (45_000, Some(60_000)));
+        assert_eq!(ProxyOptions { auto_stop_minutes: 0, ..options }.unattended_ms(), None, "0 keeps the session open");
     }
 }
