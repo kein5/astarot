@@ -1,8 +1,15 @@
 """tools/ci_failures.py: the weekly count of CI failures per workflow and job."""
+from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta, timezone
+import io
+import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -135,6 +142,112 @@ class CountTests(unittest.TestCase):
         api = FakeApi([created(0) for _ in range(ci_failures.API_LIMIT + 1)])
         with self.assertRaises(RuntimeError):
             ci_failures.runs_created(DAY, DAY + timedelta(seconds=1), "o/r", api.fetch)
+
+
+class JobTests(unittest.TestCase):
+    def test_every_page_of_a_runs_jobs_is_read(self):
+        asked = []
+
+        def fetch(path):
+            asked.append(path)
+            page = int(path.rsplit("page=", 1)[1])
+            return {"jobs": [{"id": (page - 1) * 100 + i} for i in range(100 if page == 1 else 20)]}
+
+        self.assertEqual(len(ci_failures.run_jobs(7, fetch, "o/r")), 120)
+        self.assertEqual(asked, ["repos/o/r/actions/runs/7/jobs?filter=all&per_page=100&page=1",
+                                 "repos/o/r/actions/runs/7/jobs?filter=all&per_page=100&page=2"])
+
+
+class MainTests(unittest.TestCase):
+    def setUp(self):
+        self.asked = []
+
+        def runs_created(start, end):
+            self.asked.append((start, end))
+            return [{"id": 1, "name": "CI: tests and checks", "event": "pull_request", "head_branch": "feature",
+                     "conclusion": "success", "run_attempt": 2, "path": ".github/workflows/voice-tests.yml"}]
+
+        class Monday(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 7, 0, 17, tzinfo=timezone.utc)
+
+        jobs = {"jobs": [{"id": 11, "name": "crates", "run_attempt": 1, "conclusion": "failure", "created_at": "2026-12-02T10:00:00Z",
+                          "html_url": "https://x/11"},
+                         {"id": 12, "name": "crates", "run_attempt": 2, "conclusion": "success", "html_url": "https://x/12"}]}
+        for patch in (mock.patch.object(ci_failures, "runs_created", runs_created),
+                      mock.patch.object(ci_failures, "datetime", Monday),
+                      mock.patch.object(ci_failures, "api", lambda path: jobs),
+                      mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_days_end_yesterday_so_that_the_weekly_runs_meet(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(ci_failures.main(["--no-logs"]), 0)
+        self.assertEqual(self.asked, [(datetime(2026, 11, 30, tzinfo=timezone.utc), datetime(2026, 12, 7, tzinfo=timezone.utc))])
+        self.assertIn("## CI failures from 2026-11-30 to 2026-12-06", out.getvalue())
+        self.assertNotIn("Flaky tests", out.getvalue())
+
+    def test_the_job_table_goes_out_before_the_list_and_commands_in_names_are_not_read(self):
+        def broken(*args):
+            raise RuntimeError("the list failed")
+
+        with mock.patch.object(ci_failures, "flaky", broken), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
+                redirect_stdout(io.StringIO()) as out, self.assertRaises(RuntimeError):
+            ci_failures.main([])
+        lines = out.getvalue().splitlines()
+        self.assertTrue(lines[0].startswith("::stop-commands::"))
+        token = lines[0].split("::")[2]
+        self.assertEqual(len(token), 32)
+        self.assertIn("## CI failures from 2026-11-30 to 2026-12-06", out.getvalue())
+        self.assertEqual(lines[-1], f"::{token}::")
+
+    def test_the_flaky_tests_are_listed_and_kept_when_the_earlier_runs_cannot_be_read(self):
+        log = "\n".join(["##[group]Run cargo test --manifest-path native/a/Cargo.toml", "     Running tests/b.rs (x)", "test t ... FAILED"])
+
+        def history(*args):
+            raise urllib.error.URLError("no network")
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(ci_failures.flaky_tests, "token", lambda: "key"), \
+                mock.patch.object(ci_failures.flaky_tests, "job_log", lambda job, key: log if job["conclusion"] == "failure" else ""), \
+                mock.patch.object(ci_failures.flaky_tests, "history", history), \
+                mock.patch.object(ci_failures.flaky_tests, "load", lambda: {}), \
+                redirect_stdout(io.StringIO()) as out:
+            kept = Path(folder) / "out/flaky-tests.json"
+            self.assertEqual(ci_failures.main(["--json", str(kept)]), 0)
+            document = json.loads(kept.read_text(encoding="utf-8"))
+        self.assertIn("could not be read (<urlopen error no network>), so the list covers this week only, and the deadline step fails",
+                      out.getvalue())
+        self.assertIn("| `native/a/tests/b.rs::t` | rust | new | 2026-12-16 | 1 | [1](https://x/12) | 1 |", out.getvalue())
+        self.assertEqual([row["test"] for row in document["flaky"]], ["native/a/tests/b.rs::t"])
+        self.assertEqual(document["summary"]["tests_passed_again"], 1)
+        self.assertEqual(document["history"], "failed: <urlopen error no network>")
+
+    def test_an_earlier_failure_found_passed_later_counts_and_deadlines_are_held_to_the_day_of_the_run(self):
+        # Kept by an earlier weekly run before its run was run again; run 1 (created before this week
+        # in the fake) has passed on its second try since then.
+        before = {"test": "native/x.rs::late", "detail": "", "date": "2026-11-29", "branch": "feature", "workflow": "voice-tests.yml",
+                  "job": "crates", "job_id": 11, "run_id": 1, "attempt": 1, "url": "https://x/11", "again": ""}
+        # Its first pass on a rerun was 2026-11-22: the deadline, 2026-12-06, is the last day counted.
+        overdue = dict(before, test="native/y.rs::old", date="2026-11-22", job_id=99, run_id=99, again="https://x/99")
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(ci_failures.flaky_tests, "token", lambda: "key"), \
+                mock.patch.object(ci_failures.flaky_tests, "job_log", lambda job, key: ""), \
+                mock.patch.object(ci_failures.flaky_tests, "history", lambda *args: ([before, overdue], 1, {})), \
+                mock.patch.object(ci_failures.flaky_tests, "load", lambda: {}), \
+                redirect_stdout(io.StringIO()):
+            kept = Path(folder) / "flaky-tests.json"
+            self.assertEqual(ci_failures.main(["--json", str(kept)]), 0)
+            document = json.loads(kept.read_text(encoding="utf-8"))
+        self.assertEqual(self.asked[-1], (datetime(2026, 11, 27, tzinfo=timezone.utc), datetime(2026, 11, 30, tzinfo=timezone.utc)),
+                         "the runs of the 3 days before the week are read again")
+        rows = {row["test"]: row for row in document["flaky"]}
+        self.assertEqual((rows["native/x.rs::late"]["state"], rows["native/x.rs::late"]["deadline"]), ("open", "2026-12-13"))
+        self.assertTrue(rows["native/y.rs::old"]["overdue"], "the run is on 2026-12-07, a day after the deadline")
+        self.assertEqual(document["history"], "read")
+        self.assertIn({**before, "again": "https://x/12"}, document["records"])
 
 
 if __name__ == "__main__":
