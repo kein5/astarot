@@ -32,14 +32,14 @@ fn a_wire_string_is_written_as_its_family_writes_them() {
         let wire = code.as_str();
         let (upper, ok) = match code.metadata().family {
             Family::Reply(_) => (true, wire.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')),
-            Family::Failure(_) | Family::Refusal => (false, wire.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')),
+            Family::Failure(_) | Family::Refusal | Family::State => (false, wire.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')),
         };
-        assert!(ok, "{wire}: the codes of the full error body are upper case ({upper}), the failures lower case");
+        assert!(ok, "{wire}: the codes of the full error body are upper case ({upper}), the others lower case");
     }
 }
 
 #[test]
-fn the_full_error_body_is_answered_with_400_and_a_failure_is_no_answer() {
+fn the_full_error_body_is_answered_with_400_and_a_failure_or_a_state_is_no_answer() {
     for code in UiErrorCode::ALL {
         let metadata = code.metadata();
         match metadata.family {
@@ -65,6 +65,14 @@ fn the_full_error_body_is_answered_with_400_and_a_failure_is_no_answer() {
                 assert!(!metadata.reported_to_telemetry, "{code}");
                 assert_eq!((code.body(), code.area()), (None, None));
             }
+            Family::State => {
+                // Said in a feature's state or beside a successful answer: no answer of its own,
+                // and no usage event (#1796).
+                assert_eq!(metadata.status_class, StatusClass::Event, "{code}");
+                assert_eq!(metadata.status_class.http_status(), None);
+                assert!(!metadata.reported_to_telemetry, "{code}");
+                assert_eq!((code.body(), code.area()), (None, None));
+            }
         }
     }
 }
@@ -73,7 +81,7 @@ fn the_full_error_body_is_answered_with_400_and_a_failure_is_no_answer() {
 fn only_the_expected_states_are_kept_out_of_the_usage_events() {
     let unreported: HashSet<&str> = UiErrorCode::ALL
         .iter()
-        .filter(|code| !code.metadata().reported_to_telemetry && code.metadata().family != Family::Refusal)
+        .filter(|code| !code.metadata().reported_to_telemetry && matches!(code.metadata().family, Family::Reply(_) | Family::Failure(_)))
         .map(|code| code.as_str())
         .collect();
     assert_eq!(

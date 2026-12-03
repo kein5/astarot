@@ -58,6 +58,9 @@ macro_rules! codes {
     (@row $wire:literal, refusal($status:ident)) => {
         Metadata { wire: $wire, status_class: StatusClass::$status, reported_to_telemetry: false, family: Family::Refusal }
     };
+    (@row $wire:literal, state()) => {
+        Metadata { wire: $wire, status_class: StatusClass::Event, reported_to_telemetry: false, family: Family::State }
+    };
 }
 
 impl UiErrorCode {
@@ -75,7 +78,7 @@ impl UiErrorCode {
     pub fn body(self) -> Option<&'static Body> {
         match &self.metadata().family {
             Family::Reply(body) => Some(body),
-            Family::Failure(_) | Family::Refusal => None,
+            Family::Failure(_) | Family::Refusal | Family::State => None,
         }
     }
 
@@ -83,7 +86,7 @@ impl UiErrorCode {
     pub fn area(self) -> Option<Area> {
         match self.metadata().family {
             Family::Failure(area) => Some(area),
-            Family::Reply(_) | Family::Refusal => None,
+            Family::Reply(_) | Family::Refusal | Family::State => None,
         }
     }
 }
@@ -350,4 +353,62 @@ codes! {
     TranscriptionCatalogKeyMissing = "transcription_catalog_key_missing" => refusal(BadRequest),
     /// As `translation_catalog_connect_failed`, for the transcription catalog.
     TranscriptionCatalogConnectFailed = "transcription_catalog_connect_failed" => refusal(BadRequest),
+    // Realtime recognition (`controller/realtime_asr.rs`) and the export of its dictionary
+    // (`controller/files.rs`). A start that cannot be done as the settings ask is answered with
+    // 400 by the settings page's start, as Python's `ValueError` was; any other with 409. A switch
+    // that stays off says the code as its reason (`details.reason` of
+    // `TRANSCRIPTION_SEND_NOT_READY` and `TRANSCRIPTION_RECEIVE_NOT_READY`).
+    /// The realtime settings to save are not of the saved shape.
+    RealtimeSettingsInvalid = "realtime_settings_invalid" => refusal(BadRequest),
+    /// The dictionary to write out is not of the saved shape.
+    RealtimeVocabularyInvalid = "realtime_vocabulary_invalid" => refusal(BadRequest),
+    /// A request names no source realtime recognition has.
+    RealtimeSourceInvalid = "realtime_source_invalid" => refusal(BadRequest),
+    /// A start names no source or no generation the core can read.
+    RealtimeStartInvalid = "realtime_start_invalid" => refusal(BadRequest),
+    /// The source follows no default and names no input.
+    RealtimeEndpointRequired = "realtime_endpoint_required" => refusal(BadRequest),
+    RealtimeEndpointInvalid = "realtime_endpoint_invalid" => refusal(BadRequest),
+    /// The input carries the app's own voice.
+    RealtimeEndpointFeedback = "realtime_endpoint_feedback" => refusal(BadRequest),
+    /// The settings page's start has no model to ask for.
+    RealtimeModelInvalid = "realtime_model_invalid" => refusal(BadRequest),
+    /// The chosen language has no name the translation knows.
+    RealtimeTranslationLanguageUnsupported = "realtime_translation_language_unsupported" => refusal(BadRequest),
+    /// The address of the server is not one on this computer. Also the reason the recorder's VAD
+    /// cannot use the server.
+    RealtimeBaseUrlInvalid = "realtime_base_url_invalid" => refusal(BadRequest),
+    /// A stop, a settings change or another start came first.
+    RealtimeStaleStart = "realtime_stale_start" => refusal(Conflict),
+    RealtimeAlreadyStarted = "realtime_already_started" => refusal(Conflict),
+    /// The device the source follows on the Device page is not among the inputs (#1510).
+    RealtimeDeviceMissing = "realtime_device_missing" => refusal(Conflict),
+    /// The server did not list its models. Also in the answer of the model list, and the reason
+    /// the recorder's VAD cannot reach an external server.
+    RealtimeModelsUnavailable = "realtime_models_unavailable" => refusal(Conflict),
+    /// No model is saved, and the server loads more than one.
+    RealtimeModelRequired = "realtime_model_required" => refusal(Conflict),
+    /// The server does not list the saved model.
+    RealtimeModelUnavailable = "realtime_model_unavailable" => refusal(Conflict),
+    /// The source's previous session did not end in time.
+    RealtimePreviousOwnerBusy = "realtime_previous_owner_busy" => refusal(Conflict),
+    /// The recorder that held the source did not stop.
+    RealtimeLegacyStopFailed = "realtime_legacy_stop_failed" => refusal(Conflict),
+    // Said only as a switch's reason, or as the reason the recorder's VAD cannot use the bundled
+    // server (`details.reason` of `VAD_UNAVAILABLE`): 409, as the start answers a code it has no
+    // other status for.
+    /// The bundled server has no recognition model set.
+    RealtimeAsrModelMissing = "realtime_asr_model_missing" => refusal(Conflict),
+    /// The bundled server has no Silero VAD model set.
+    RealtimeVadModelMissing = "realtime_vad_model_missing" => refusal(Conflict),
+    /// Listening's own server ran out of memory beside Mic input's (decided on 2026-11-27).
+    RealtimeAsrModelsDoNotFit = "realtime_asr_models_do_not_fit" => refusal(Conflict),
+
+    // What a feature's state says, or a warning beside a successful answer: state().
+    // Realtime recognition's list of inputs (`/get/data/realtime_asr_endpoints`) when it has none
+    // to give.
+    /// The audio graph could not be read.
+    RealtimeGraphUnavailable = "realtime_graph_unavailable" => state(),
+    /// This system has no input realtime recognition can record (raised by `astarot-transcription`).
+    RealtimePlatformUnsupported = "realtime_platform_unsupported" => state(),
 }

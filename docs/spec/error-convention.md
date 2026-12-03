@@ -33,10 +33,12 @@ Each row has this metadata (`Metadata`):
 | `Reply(Body)` | 400 | The full error body `{"error_code", "message", "data", "details", "category", "severity"}` | As the row says | Upper case (`AUTH_DEEPL_FAILED`) |
 | `Failure(Area)` | None: a notification or a state the UI reads | `{"error_code": …}` in the feature's state | Yes, under its area | Lower case (`realtime_session_failed`) |
 | `Refusal` | 409 or 400, as its row says | `{"error_code"}` only | No | Lower case (`download_busy`) |
+| `State` | None: a state the UI reads, or a warning beside a successful answer | `{"error_code": …}` in the feature's state or in the successful answer | No | Lower case (`realtime_graph_unavailable`) |
 
 - `Body` gives the full error body's `category` and `severity`, whether the user has to act (`user_action_required`) and the default English `message`. The UI usually shows the `locales/` string for the code instead of the message.
 - `Area` is the voice feature a failure belongs to: `SpeechServer`, `VoiceConversion`, `Realtime` or `Tts`. The core reports a feature's failure by its own code when the table lists it under that area, and otherwise by the area's `…_failed_other` code (`errors::reported_failure` in `native/core/src/errors/mod.rs`). Text to speech has no such code: its other failures are not reported.
 - A refusal's row gives the status it is answered with: 409 (`Conflict`) when the request may pass once the state changes, 400 (`BadRequest`) when it cannot be done as asked. `errors::refusal_status` gives a refusal of the table its row's status, and any other code 400. The core's own refusals that are still strings are not rows yet (see the last section).
+- A `State` code says how a feature is, not that a request or a feature failed: a list the core could not read, a check's result, or a warning beside a successful answer. No answer carries it alone, and it is not a usage event (decided on 2026-12-03, #1796).
 - A 400 answer (`ErrorReply`) whose code has no `Body` is described with `GENERAL_UNKNOWN`'s fields, as the Python backend described a code it did not know.
 
 ## Each crate's own codes
@@ -87,7 +89,7 @@ The core's log writes each of its two files on a thread of its own (#1797). A wr
 
 ## What the checks catch
 
-- `native/error-codes/tests/codes.rs`: every row comes back from its wire string, no two rows share one, the wire strings are upper case for `Reply` and lower case for the other families, `Reply` is answered with 400 and `Refusal` with 409 or 400, and only the expected states are kept out of the usage events.
+- `native/error-codes/tests/codes.rs`: every row comes back from its wire string, no two rows share one, the wire strings are upper case for `Reply` and lower case for the other families; `Reply` is answered with 400, `Refusal` with 409 or 400, and `Failure` and `State` with no answer; and among the codes of `Reply` and `Failure`, only the expected states are kept out of the usage events.
 - `native/error-codes/tests/cause.rs`: a name that is not a name is held as `unnamed`, and a cause's text holds only names and numbers.
 - `native/error-codes/tests/sink.rs`: a cause goes to the sink the host set last.
 - `native/core/tests/error_codes.rs`: the codes of the full error body are those of the [error code list](reference/error-codes.md), in its order and with its fields; the core's own code names each code of the table as a `UiErrorCode` variant, not as a string, except in the files of `STILL_STRINGS`, which lists exactly the files that still write a code other than the full error body's as a string; and each code the core reports under a voice area (the speech server's, the voice changer's, text to speech's and realtime recognition's) is in the table of a crate that raises it.
@@ -100,7 +102,6 @@ What the checks do not catch: where the core reads a code it got from another cr
 As of 2026-12-03, these parts still hold codes as strings (#1796):
 
 - The core's own codes in these groups of files under `native/core/src/`. Each group moves into the core's table in a pull request of its own, which takes its line out of this list:
-  - Realtime recognition: `controller/realtime_asr.rs`, the reasons `voice_settings.rs` refuses saved settings for, and the vocabulary's export in `controller/files.rs`.
   - The voice controller: `controller/voice/` (the audition's `voice_audition_*`, `direct_voice_stop_required`, the recording of a saved phrase and VOICEVOX) and `controller/saved_phrases.rs`. Direct voice's `speak` carries its caller's codes as strings (`SpeakFailure::Caller` in `native/voice-conversion/src/process.rs`).
   - Talk AI: `controller/talk_ai.rs`, `controller/talk_ai/` and `controller/microphone.rs`.
   - The catalogs' warnings in a successful answer: `translation_catalog_model_not_listed` in `controller/translation_catalog.rs` and `transcription_catalog_model_not_listed` in `controller/transcription_catalog.rs`.
@@ -144,10 +145,12 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 | `Reply(Body)` | 400 | エラーの本体`{"error_code", "message", "data", "details", "category", "severity"}` | 行の指定のとおり | 大文字（`AUTH_DEEPL_FAILED`） |
 | `Failure(Area)` | なし。UIが読む通知か状態 | 機能の状態の中の`{"error_code": …}` | 送る。領域ごと | 小文字（`realtime_session_failed`） |
 | `Refusal` | 行が決める409か400 | `{"error_code"}`だけ | 送らない | 小文字（`download_busy`） |
+| `State` | なし。UIが読む状態か、成功の答えに添える警告 | 機能の状態か成功の答えの中の`{"error_code": …}` | 送らない | 小文字（`realtime_graph_unavailable`） |
 
 - `Body`は、エラーの本体の`category`と`severity`、利用者の操作が要るか（`user_action_required`）、既定の英語の`message`を持つ。UIはふつう`message`の代わりに、コードに対応する`locales/`の文言を出す。
 - `Area`は、失敗が属する音声の機能で、`SpeechServer`、`VoiceConversion`、`Realtime`、`Tts`のどれかである。中核は、機能の失敗を、表がその領域のコードとして載せていればそのコードで、そうでなければ領域の`…_failed_other`のコードで報告する（`native/core/src/errors/mod.rs`の`errors::reported_failure`）。読み上げにはこのコードがなく、ほかの失敗は報告しない。
 - 断りの行は、それを答える状態を決める。状態が変われば通るかもしれない要求は409（`Conflict`）、頼まれたとおりにはできない要求は400（`BadRequest`）である。`errors::refusal_status`は、表の断りには行の状態を、ほかのコードには400を返す。中核自身の断りで、まだ文字列のものは、行になっていない（最後の節）。
+- `State`のコードは、要求や機能が失敗したことではなく、機能がどうなっているかを言う。中核が読めなかった一覧、確認の結果、成功の答えに添える警告がそうである。どの応答もこのコードだけでは答えず、利用状況の通知にも送らない（2026-12-03の決定、#1796）。
 - `Body`のないコードを400の応答（`ErrorReply`）で答えるときは、`GENERAL_UNKNOWN`の項目で説明する。Pythonのバックエンドが知らないコードを説明したのと同じである。
 
 ## クレートごとのコード
@@ -198,7 +201,7 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 
 ## 検査が見つけること
 
-- `native/error-codes/tests/codes.rs`：どの行も通信の文字列から引き当てられること、2行が同じ文字列を持たないこと、通信の文字列が`Reply`では大文字でほかの種類では小文字であること、`Reply`は400、`Refusal`は409か400で答えること、利用状況の通知から外すのは想定した状態だけであること。
+- `native/error-codes/tests/codes.rs`：どの行も通信の文字列から引き当てられること、2行が同じ文字列を持たないこと、通信の文字列が`Reply`では大文字でほかの種類では小文字であること、`Reply`は400、`Refusal`は409か400で答え、`Failure`と`State`は応答にならないこと、`Reply`と`Failure`のコードのうち利用状況の通知から外すのは想定した状態だけであること。
 - `native/error-codes/tests/cause.rs`：名前にならない名前は`unnamed`として持つこと、原因の文には名前と数しか入らないこと。
 - `native/error-codes/tests/sink.rs`：原因は、ホストが最後に向けた報告先に行くこと。
 - `native/core/tests/error_codes.rs`：エラーの本体のコードが[エラーコード一覧](reference/error-codes.md)のコードと同じ順で同じ項目を持つこと、中核自身のコードが表のコードを文字列ではなく`UiErrorCode`の列挙子で書いていること（例外は`STILL_STRINGS`のファイルで、エラーの本体のコード以外をまだ文字列で書くファイルをちょうど挙げる）、中核が音声の領域（音声サーバー、ボイスチェンジャー、読み上げ、リアルタイム認識）で報告するコードが、それを出すクレートの表にあること。
@@ -211,7 +214,6 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 2026-12-03の時点で、次の部分はまだコードを文字列で持つ（#1796）。
 
 - `native/core/src/`の次のファイルの群にある中核自身のコード。群ごとに別のPRで中核の表に移し、そのPRでこの一覧から群の行を消す。
-  - リアルタイム認識：`controller/realtime_asr.rs`、`voice_settings.rs`が保存された設定を断る理由、`controller/files.rs`の語彙の書き出し。
   - 音声の制御：`controller/voice/`（試聴の`voice_audition_*`、`direct_voice_stop_required`、定型文の録音、VOICEVOX）と`controller/saved_phrases.rs`。直接音声の`speak`は、呼び手のコードを文字列で運ぶ（`native/voice-conversion/src/process.rs`の`SpeakFailure::Caller`）。
   - おしゃべりAI：`controller/talk_ai.rs`、`controller/talk_ai/`、`controller/microphone.rs`。
   - 成功の答えに載せるカタログの警告：`controller/translation_catalog.rs`の`translation_catalog_model_not_listed`と、`controller/transcription_catalog.rs`の`transcription_catalog_model_not_listed`。
