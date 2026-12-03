@@ -26,9 +26,6 @@ use crate::config::keys;
 
 /// The engine an entry points.
 const ENGINE: &str = "Custom_Whisper";
-/// The entry's model is not in the endpoint's list; another model was chosen. A warning in a
-/// successful answer, not a refusal.
-pub const MODEL_NOT_LISTED: &str = "transcription_catalog_model_not_listed";
 /// A refusal with its status ([`crate::errors::refusal_status`]): 409 for a state that may pass
 /// (`transcription_catalog_unusable`, `transcription_catalog_key_unreadable`, `codes::EXISTS`
 /// and `codes::UNREADABLE`), 400 otherwise.
@@ -168,7 +165,7 @@ impl Core {
         }
         let mut view = self.transcription_catalog_view();
         if !listed {
-            view["warning"] = json!(MODEL_NOT_LISTED);
+            view["warning"] = json!(UiErrorCode::TranscriptionCatalogModelNotListed.as_str());
         }
         ok(view)
     }

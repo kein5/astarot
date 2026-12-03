@@ -37,9 +37,6 @@ use crate::config::keys;
 
 /// The engine the API entries switch.
 const COMPATIBLE_ENGINE: &str = "OpenAI_Compatible";
-/// The API entry's model is not in the endpoint's list; another model was chosen. A warning
-/// in a successful answer, not a refusal.
-pub const MODEL_NOT_LISTED: &str = "translation_catalog_model_not_listed";
 /// A refusal with its status ([`crate::errors::refusal_status`]): 409 for a state that may pass
 /// (`translation_catalog_in_use`, `translation_catalog_unusable`,
 /// `translation_catalog_key_unreadable` and `codes::EXISTS`), 400 otherwise.
@@ -308,7 +305,7 @@ impl Core {
         let listed = model.is_empty() || self.set_model(Provider::OpenAiCompatible, Text(model.to_string())).status == 200;
         let mut view = self.translation_catalog_view();
         if !listed {
-            view["warning"] = json!(MODEL_NOT_LISTED);
+            view["warning"] = json!(UiErrorCode::TranslationCatalogModelNotListed.as_str());
         }
         ok(view)
     }

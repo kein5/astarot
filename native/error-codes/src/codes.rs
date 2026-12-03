@@ -556,4 +556,9 @@ codes! {
     TalkWindowUnavailable = "talk_window_unavailable" => state(),
     TalkVrUnavailable = "talk_vr_unavailable" => state(),
     TalkScreenEncodeFailed = "talk_screen_encode_failed" => state(),
+    // The user's catalogs (`controller/translation_catalog.rs`, `controller/transcription_catalog.rs`):
+    // the warning beside a successful answer (`warning`) that the entry's model is not in the
+    // endpoint's list, so another model was chosen.
+    TranslationCatalogModelNotListed = "translation_catalog_model_not_listed" => state(),
+    TranscriptionCatalogModelNotListed = "transcription_catalog_model_not_listed" => state(),
 }
