@@ -222,6 +222,19 @@ mod tests {
         assert_eq!(heard.lock().unwrap().len(), count);
     }
 
+    /// A run that starts while the settings window is closed is told to the window when it opens:
+    /// opening its view answers the session.
+    #[test]
+    fn a_settings_window_opened_after_the_run_started_learns_its_session_when_it_opens() {
+        let state = UiState::from_saved(&BootstrapConfig::default());
+        state.begin_run("a");
+        state.announce_run("a");
+        let heard: Arc<Mutex<Vec<ViewMessage>>> = Arc::default();
+        let keep = Arc::clone(&heard);
+        assert_eq!(state.open_view(Box::new(move |message| keep.lock().unwrap().push(message))), Some("a".into()));
+        assert!(heard.lock().unwrap().is_empty(), "the run was announced before the view opened");
+    }
+
     fn change(generation: u64, slices: &Slices) -> UiChange {
         UiChange {
             generation,

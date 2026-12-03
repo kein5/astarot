@@ -1,7 +1,8 @@
 """Measures the coverage of each Rust crate with cargo-llvm-cov and prints it as a table (#550).
 
-    python tools/rust_coverage.py                          # every crate of tools/dev.py
+    python tools/rust_coverage.py                          # the crates of tools/dev.py's NATIVE_CRATES
     python tools/rust_coverage.py --crate native/ops       # one crate (repeatable)
+    python tools/rust_coverage.py --crate src-tauri        # any crate of the workspace, also one CI does not measure
     python tools/rust_coverage.py --summary "$GITHUB_STEP_SUMMARY"
     python tools/rust_coverage.py --check-ledger           # the ledger against the sources only
 
@@ -25,7 +26,9 @@ counting them; a second table gives the line figures without them, counted as ll
 (tools/rust_coverage_ledger.py). Lines of the kind "not-found" are left out too, and counted in a
 column of their own: a search only failed to reach them. An entry whose function or text no longer matches the
 source is not left out and is listed instead; `--check-ledger` checks the ledger without measuring
-(an entry of the wrong form fails, a stale one warns).
+(an entry of the wrong form fails, a stale one warns). An entry may name any crate of the workspace
+(tools/dev.py's CARGO_MEMBERS); those CI does not measure, such as src-tauri, are left out when the
+crate is measured with `--crate`.
 
 It needs cargo-llvm-cov (mise.toml) and rustup's llvm-tools component.
 """
@@ -42,7 +45,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import rust_coverage_ledger as ledger  # noqa: E402
-from dev import NATIVE_CRATES  # noqa: E402
+from dev import CARGO_MEMBERS, NATIVE_CRATES  # noqa: E402
 
 KINDS = ("lines", "functions", "regions")
 NOT_BUILT = "not measured (build or run failed)"
@@ -263,7 +266,7 @@ def read_ledger(path: Path, crates: list[str]) -> dict:
     or checking it: the usual figures never wait on the ledger."""
     try:
         entries = ledger.load(path)
-        return {"entries": entries, "error": None, "stale": ledger.stale([entry for entry in entries if entry.crate in crates], NATIVE_CRATES)}
+        return {"entries": entries, "error": None, "stale": ledger.stale([entry for entry in entries if entry.crate in crates], CARGO_MEMBERS)}
     except ledger.LedgerError as error:
         return {"entries": [], "error": str(error), "stale": []}
     except Exception as error:  # noqa: BLE001 - the usual figures must still be measured
@@ -362,7 +365,7 @@ def check_ledger(path: Path) -> int:
             annotate("error", path, line, message)
         print(f"Rust coverage ledger: {len(error.problems)} error(s) in {ledger.escape_controls(ledger.relative(path))}")
         return 1
-    found = ledger.stale(entries, NATIVE_CRATES)
+    found = ledger.stale(entries, CARGO_MEMBERS)
     for item in found:
         annotate("warning", path, item.entry.line, f"{item.entry.where()} does not match the source, so its lines are not left out: {item.message}")
     if found:
@@ -374,7 +377,7 @@ def check_ledger(path: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--crate", action="append", help="a crate folder (native/<name>); default: every crate")
+    parser.add_argument("--crate", action="append", help="a crate folder of the workspace (native/<name>, src-tauri); default: tools/dev.py's NATIVE_CRATES")
     parser.add_argument("--summary", type=Path, help="also append the table to this file (GITHUB_STEP_SUMMARY)")
     parser.add_argument("--json", type=Path, help="also write the measured totals as JSON")
     parser.add_argument("--ledger", type=Path, default=ledger.LEDGER, help="the ledger of lines no test runs on purpose "

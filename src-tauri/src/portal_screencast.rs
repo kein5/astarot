@@ -879,6 +879,29 @@ mod tests {
         let development = helper_candidates(Path::new("/src/target/debug/astarot"), Some(Path::new("/src")));
         assert_eq!(development.last(), Some(&PathBuf::from("/src/build/astarot-screen-capture")));
         assert_eq!(development.len(), 3);
+        // An app at the root has no folder above its own to hold a package's lib/; without its own
+        // path (current_exe failed) only the checkout is left.
+        assert_eq!(helper_candidates(Path::new("/astarot"), None), vec![PathBuf::from("/_internal/build/astarot-screen-capture")]);
+        assert_eq!(helper_candidates(Path::new(""), Some(Path::new("/src"))), vec![PathBuf::from("/src/build/astarot-screen-capture")]);
+    }
+
+    /// The shared window's frame goes in the private folder `prepare` made and announced
+    /// (ASTAROT_VR_PANEL_DIR), where the OCR reads it; with no such folder, nothing is shared.
+    #[test]
+    fn the_frame_goes_only_in_the_folder_the_app_made() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("vr-panel-1");
+        std::fs::create_dir(&folder).unwrap();
+        // SAFETY: the other tests of this binary read the environment only through std, and none
+        // reads this variable: only `frame_path`, which this test alone calls, and `prepare` and
+        // `cleanup`, which no test calls, use it.
+        unsafe { std::env::set_var(DIRECTORY_ENV, &folder) };
+        assert_eq!(frame_path(), Some(folder.join("screen-frame")));
+        // Gone, as after `cleanup` or a crash: no frame is written.
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(frame_path(), None);
+        unsafe { std::env::remove_var(DIRECTORY_ENV) };
+        assert_eq!(frame_path(), None);
     }
 
     #[test]

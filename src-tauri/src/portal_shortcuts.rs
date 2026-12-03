@@ -896,6 +896,81 @@ mod tests {
         assert_eq!(qt_text(QT_META | QT_ALT | 0x0100_0031), "Meta+Alt+F2");
     }
 
+    /// The keys the UI records by name (KeyboardEvent.key, HotkeysEntry.tsx) become the shortcuts
+    /// specification's names for the portal; a name that is not a plain word is refused.
+    #[test]
+    fn named_keys_become_the_portals_key_names() {
+        for (name, portal) in [("Space", "space"), ("Enter", "Return"), ("ArrowUp", "Up"), ("ArrowDown", "Down"),
+            ("ArrowLeft", "Left"), ("ArrowRight", "Right"), ("F12", "F12"), ("Escape", "Escape"), ("Home", "Home")] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), Some(format!("CTRL+{portal}")), "{name}");
+        }
+        for name in ["Num Lock", "Page-Up", "Fünf"] {
+            assert_eq!(trigger(&keys(&["Ctrl", name])), None, "{name}");
+        }
+    }
+
+    /// KDE is given each named key the UI records as its Qt key, and the key KDE kept reads back
+    /// in the UI's own names. A key KDE kept that the UI cannot name shows as `?`.
+    #[test]
+    fn named_keys_go_to_kde_and_read_back_in_the_uis_names() {
+        let named = QT_NAMED.iter().map(|(name, _)| (*name).to_owned());
+        let functions = (1..=35).map(|n| format!("F{n}"));
+        for name in named.chain(functions) {
+            let combined = qt_key(&keys(&["Ctrl", "Alt", &name])).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(qt_text(combined), format!("Ctrl+Alt+{name}"));
+        }
+        assert_eq!(qt_key(&keys(&["Ctrl", "Pause"])), None);
+        assert_eq!(qt_key(&keys(&["Ctrl", "F36"])), None);
+        // One key besides the modifiers, as for the portal.
+        assert_eq!(qt_key(&keys(&["Ctrl", "A", "B"])), None);
+        // Print (Qt::Key_Print), set in KDE's own settings.
+        assert_eq!(qt_text(QT_CTRL | 0x0100_0009), "Ctrl+?");
+    }
+
+    #[test]
+    fn this_apps_own_file_follows_the_binary_and_anyone_elses_stays() {
+        let directory = applications();
+        let file = directory.path().join("io.github.kein5.astarot.desktop");
+        // The AppImage moved: the file this app wrote names the new place.
+        std::fs::write(&file, desktop_entry("/home/user/Downloads/ASTAROT.AppImage")).unwrap();
+        write_desktop_file(directory.path(), "/home/user/Applications/ASTAROT.AppImage").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), desktop_entry("/home/user/Applications/ASTAROT.AppImage"));
+        // A packager's or the user's file under the same name, without the marker, is theirs.
+        let theirs = "[Desktop Entry]\nType=Application\nName=ASTAROT\nExec=astarot %U\n";
+        std::fs::write(&file, theirs).unwrap();
+        write_desktop_file(directory.path(), "/opt/astarot/astarot").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+    }
+
+    /// A file under the name that cannot be read may be anyone's: it is not replaced.
+    #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = applications();
+        let file = directory.path().join("io.github.kein5.astarot.desktop");
+        let theirs = "[Desktop Entry]\nType=Application\nName=ASTAROT\nExec=astarot %U\n";
+        std::fs::write(&file, theirs).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // root reads it anyway, and then finds it is not this app's.
+        let readable = std::fs::read_to_string(&file).is_ok();
+        let written = write_desktop_file(directory.path(), "/opt/astarot/astarot");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+        assert_eq!(written, if readable { Ok(()) } else { Err("portal_desktop_file_failed".to_owned()) });
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_leaves_the_one_there() {
+        let directory = applications();
+        let file = directory.path().join("io.github.kein5.astarot.desktop");
+        let before = desktop_entry("/home/user/Downloads/ASTAROT.AppImage");
+        std::fs::write(&file, &before).unwrap();
+        // The file is written beside it first; here a folder holds that name.
+        std::fs::create_dir(directory.path().join(".io.github.kein5.astarot.desktop.tmp")).unwrap();
+        assert_eq!(write_desktop_file(directory.path(), "/opt/astarot/astarot"), Err("portal_desktop_file_failed".to_owned()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    }
+
     #[test]
     fn a_lost_or_replaced_portal_or_backend_ends_the_session() {
         assert!(portal_owner_lost(DESTINATION, ":1.48", &[]));

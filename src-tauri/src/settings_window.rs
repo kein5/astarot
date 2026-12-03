@@ -226,7 +226,18 @@ pub async fn settings_window_hand_over(window: WebviewWindow, app: AppHandle, ac
 
 #[cfg(test)]
 mod tests {
-    use super::{Navigation, checked};
+    use super::{LABEL, Navigation, checked, main_or_settings};
+
+    /// The commands of the settings pages answer the main window, which showed the settings until
+    /// #1236, and the settings window; no other window, which may show a page of its own.
+    #[test]
+    fn only_the_main_window_and_the_settings_window_use_the_settings_pages_commands() {
+        assert!(main_or_settings("main"));
+        assert!(main_or_settings(LABEL));
+        for label in ["vr_panel", "quick_chat", "caption_overlay", crate::companion::PANEL, crate::companion::HANDLE, "Main", "settings ", ""] {
+            assert!(!main_or_settings(label), "{label:?}");
+        }
+    }
 
     #[test]
     fn a_page_is_an_id_and_a_setting_plain_text() {

@@ -316,8 +316,17 @@ pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, Backend
 
 #[cfg(test)]
 mod tests {
-    use super::with_origin;
+    use super::{BackendHost, with_origin, with_session};
     use serde_json::{Value, json};
+
+    /// A request line names its run. Before the main window has started one, or once it has been
+    /// ended, the line is refused, and the page that wrote it hears that the run is over.
+    #[test]
+    fn a_request_for_a_run_that_is_not_there_is_refused() {
+        let host = BackendHost::default();
+        let written = with_session(&host, "0b3c9f2e", |_| unreachable!("there is no run to write to"));
+        assert_eq!(written, Err::<(), _>("backend_session_ended".to_string()));
+    }
 
     #[test]
     fn the_settings_windows_lines_are_named_its_own() {

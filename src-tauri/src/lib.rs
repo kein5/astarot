@@ -577,6 +577,20 @@ mod tests {
         assert!(template.contains(&format!("!define STEAMVRMANIFEST \"{}\"", astarot_app_identity::steamvr::MANIFEST)));
     }
 
+    /// The start-up log is `logs/startup.log` in the folder the settings are read from: beside
+    /// the binary in a build that is not a Linux package, or the folder ASTAROT_CONFIG_DIR names.
+    /// The folders are settled once per process, so this asks with the running binary, as every
+    /// other caller does. Not on Windows, where the test below settles them from a path of its own.
+    #[test]
+    #[cfg(not(windows))]
+    fn startup_log_is_stored_in_the_logs_folder_of_the_settings() {
+        let executable = std::env::current_exe().unwrap();
+        let settings = astarot_app_identity::env::CONFIG_DIR
+            .value_os()
+            .map_or_else(|| executable.parent().unwrap().to_path_buf(), std::path::PathBuf::from);
+        assert_eq!(startup_log_path(&executable), settings.join("logs").join("startup.log"));
+    }
+
     #[test]
     #[cfg(windows)]
     fn startup_log_is_stored_next_to_the_application() {

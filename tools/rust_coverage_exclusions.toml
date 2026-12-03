@@ -376,3 +376,154 @@ lines = "1449"
 fingerprint = "d10b36aa74a5"
 kind = "unreachable"
 reason = "The other side of `if let Some((_, job))` at the end of a setup: as in `Shared::update`, the job of the runtime being set up is always there."
+
+# ---- src-tauri: lines no input reaches ------------------------------------------------------------
+# CI does not measure src-tauri; `python tools/rust_coverage.py --crate src-tauri` does.
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/app_update.rs"
+function = "detect_install"
+lines = "139-140"
+fingerprint = "c5f523408189"
+kind = "unreachable"
+reason = "What follows the Windows branch and the Linux branch, each of which returns. Only a build for another OS gets here, and the app is built for Windows and Linux only."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_shortcut_worker.rs"
+function = "Worker::restore"
+lines = "218"
+fingerprint = "23f7069d6c3d"
+kind = "unreachable"
+reason = "No binding is left after a failed attempt, so the one before is never still bound here. A failed check fails `attempt`'s own check too, which invalidates, since a cancel, a newer bind and a deadline are never undone; the retry wait and a failed connection happen only without a portal, and so without a binding; and `bind` drops the binding before it asks the portal."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_shortcut_worker.rs"
+function = "LatePortal::alive"
+lines = "638"
+fingerprint = "fe92df21e507"
+kind = "unreachable"
+reason = "The test's stand-in is asked whether it is alive only before a later bind on the same connection or after a bind that held, and its one bind is cancelled."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/vr_panel_state.rs"
+function = "recording"
+lines = "118"
+fingerprint = "0e4a1f3cf097"
+kind = "unreachable"
+reason = "The tests' channel takes JSON values, which Tauri always sends as JSON text, so the arm for raw bytes is not taken."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/window_placement.rs"
+function = "rect"
+lines = "140-142"
+fingerprint = "289318d675b1"
+kind = "unreachable"
+reason = "A `const fn` the tests call only in `const` items, which the compiler evaluates: it never runs, but llvm-cov counts its lines."
+
+# ---- src-tauri: commands and glue that only pass a call on ------------------------------------------
+# Thin wrappers get no test of their own (decision of 2026-12-01). Tauri's own window and app types
+# (`WebviewWindow`, `AppHandle`), which these take, cannot be made in a unit test.
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/backend_host.rs"
+function = "BackendHost::snapshot"
+lines = "73-76"
+fingerprint = "7afbe4548b3d"
+kind = "wrapper"
+reason = "The run's session and the core's snapshot of it: it clones the session and passes the call to the core's `Backend::ui_snapshot`. A run is a started core, which a unit test does not start."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/backend_host.rs"
+function = "settle_folders"
+lines = "107-115"
+fingerprint = "5dc5c123987f"
+kind = "wrapper"
+reason = "Settles the folders once, through `resolve`, and passes on its line for the start-up log; `run` calls it first. The folders are settled once per process, and the test of `startup_log_path` settles them for the tests."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/companion.rs"
+function = "sender, companion_hexagram_supported, companion_show_main, companion_status, companion_panel_hide"
+lines = "501-503, 1241-1246, 1655-1658, 1757-1761, 1803-1806"
+fingerprint = "e5e65707f665"
+kind = "wrapper"
+reason = "Commands of the panel, the hexagram and the settings page, and `sender`, which they share: each checks the window with `sender_is`, `from_main` or `settings_window::main_or_settings`, which the tests check, and passes the call on to the window, the state, `status_now` or `hexagram_supported`."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/companion.rs"
+function = "log"
+lines = "1407-1411"
+fingerprint = "e5e87b04440c"
+kind = "wrapper"
+reason = "Writes a failed call of the tray's menu to the start-up log, and nothing else."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_screencast.rs"
+function = "Screencast::cancel, Screencast::take, Screencast::active"
+lines = "90-96, 98-100, 102-104"
+fingerprint = "df0d1d9d84a2"
+kind = "wrapper"
+reason = "The one window share: its stop flag set, the share taken out to wait for it, and whether its thread still runs. Only `screencast_start`, which needs the XDG ScreenCast portal on the session bus, makes a share."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_shortcut_worker.rs"
+function = "ThreadWake::wake, ThreadWake::wake_by_ref"
+lines = "57, 58"
+fingerprint = "2ec3767957aa"
+kind = "wrapper"
+reason = "Pass a wake-up on to `Thread::unpark`. The tests' futures are ready at once or never, so none wakes the thread; `wait_until` polls again within 25 ms whether woken or not."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_shortcuts.rs"
+function = "failure, next"
+lines = "90-92, 326-328"
+fingerprint = "3d288bd692d1"
+kind = "wrapper"
+reason = "`failure` gives the closure that turns a D-Bus error into the portal's code, and `next` waits for a stream's next item. The calls and the signal streams that use them need the GlobalShortcuts portal on the session bus."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/quick_chat.rs"
+function = "context_changed"
+lines = "51-53"
+fingerprint = "feaa24f2450c"
+kind = "wrapper"
+reason = "Tells the Quick Chat window to read its context again, an event with nothing in it."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/ui_state.rs"
+function = "observer, tell_windows"
+lines = "158-163, 166-173"
+fingerprint = "0817c06de451"
+kind = "wrapper"
+reason = "The core's observer: it passes each change to `UiState::take`, which the tests check, and tells the windows that show a changed slice through `quick_chat::context_changed` and `companion::snapshot_changed`."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/vr_panel_state.rs"
+function = "vr_panel_send, vr_panel_state_subscribe, vr_panel_state_push"
+lines = "82-86, 89-95, 98-104"
+fingerprint = "e5985722e210"
+kind = "wrapper"
+reason = "The VR panel's commands: each passes the window's label and the call to `check_panel_event`, `VrPanelState::subscribe` or `VrPanelState::push`, which the tests check, and `vr_panel_send` sends the checked event to the main window."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/window_placement.rs"
+function = "monitor, apply"
+lines = "100-109, 113-115"
+fingerprint = "cf6dcf3b07a6"
+kind = "wrapper"
+reason = "`monitor` copies a Tauri monitor's bounds, work area and scale into this module's `Monitor`, which `place` takes and the tests check; `apply` places the main window with `apply_saved`. Both need Tauri's monitors and windows."

@@ -377,7 +377,7 @@ def stale(entries: list[Entry], crates) -> list[Stale]:
     cache: dict[Path, tuple[list[str] | None, dict]] = {}
     for entry in entries:
         if entry.crate not in crates:
-            found.append(Stale(entry, f"{entry.crate} is not a crate tools/rust_coverage.py measures (tools/dev.py's NATIVE_CRATES)"))
+            found.append(Stale(entry, f"{entry.crate} is not a crate of the workspace (tools/dev.py's CARGO_MEMBERS)"))
             continue
         path = entry.resolved
         if path is None:
