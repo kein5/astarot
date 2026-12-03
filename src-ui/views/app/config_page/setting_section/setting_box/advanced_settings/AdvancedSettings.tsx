@@ -256,7 +256,7 @@ export const LogDestinationContainer = () => {
         const id = tracker.sent(path);
         const answering = () => tracker.get().request?.id === id || tracker.get().late?.id === id;
         try {
-            const response = await setPathLogs(path, INLINE);
+            const response = await setPathLogs(path, tracker.writeOf(id, INLINE));
             if (!answering()) return;
             const reply = answerOf(response);
             if (reply?.status === 200) {
@@ -548,7 +548,7 @@ const WebsocketTlsContainer = () => {
     }), [currentWebsocketTls.data]);
     const label = (name: string) => t(`config_page.advanced_settings.websocket_tls_${name}.label`);
     // The refusal of this save is said under the pair, not as a notice too (#1328).
-    const write = (value: TlsPaths) => setWebsocketTls(value, INLINE);
+    const write = (value: TlsPaths, given: WriteOptions) => setWebsocketTls(value, { ...given, ...INLINE });
     // Saves by itself as a pair (#1111, decided 3): when focus leaves the pair (both fields and
     // their pickers, #1231), or on Enter, once both paths are given or both are empty. The core
     // takes the two only together.

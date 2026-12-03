@@ -86,56 +86,6 @@ test("a domain made again keeps one poll under its name, and stores keep their o
     startDomainPolls(other, () => false)();
 });
 
-// The model downloads' wait for an answer (#431): it starts again at every change while a request
-// waits, ends with one question, and runs whether or not the core is stopped.
-test("a wait starts again at each change while the domain is busy, and asks once when it ends", context => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    context.onTestFinished(() => { vi.useRealTimers(); });
-    const store = {}, asked: string[] = [];
-    let busy = false, changed = () => {}, subscribed = 0;
-    registerDomainPoll(store, "modelDownloads.0", { after: 10000, busy: () => busy, ask: () => asked.push("expire"),
-        subscribe: listener => { changed = listener; subscribed++; return () => { changed = () => {}; subscribed--; }; } });
-    const stop = startDomainPolls(store, () => true);
-    vi.advanceTimersByTime(20000);
-    assert.deepEqual(asked, []);
-    busy = true;
-    changed();
-    vi.advanceTimersByTime(9000);
-    // Another change while it waits: the wait starts again.
-    changed();
-    vi.advanceTimersByTime(9000);
-    assert.deepEqual(asked, []);
-    vi.advanceTimersByTime(1000);
-    assert.deepEqual(asked, ["expire"]);
-    // Once: nothing more until the state changes again.
-    vi.advanceTimersByTime(30000);
-    assert.deepEqual(asked, ["expire"]);
-    changed();
-    busy = false;
-    changed();
-    vi.advanceTimersByTime(30000);
-    assert.deepEqual(asked, ["expire"]);
-    busy = true;
-    changed();
-    stop();
-    assert.equal(subscribed, 0);
-    vi.advanceTimersByTime(30000);
-    assert.deepEqual(asked, ["expire"]);
-});
-
-test("a wait for a domain busy when the polls start runs from then on", context => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    context.onTestFinished(() => { vi.useRealTimers(); });
-    const store = {}, asked: string[] = [];
-    registerDomainPoll(store, "modelDownloads.0", { after: 10000, busy: () => true, ask: () => asked.push("expire"), subscribe: () => () => {} });
-    const stop = startDomainPolls(store, () => false);
-    vi.advanceTimersByTime(9999);
-    assert.deepEqual(asked, []);
-    vi.advanceTimersByTime(1);
-    assert.deepEqual(asked, ["expire"]);
-    stop();
-});
-
 // The voice status: asked at once when the voice settings come, then every second.
 test("a poll asked at once asks when its domain becomes busy, then every so often, and not while the core is stopped", context => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

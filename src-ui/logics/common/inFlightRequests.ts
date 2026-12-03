@@ -10,7 +10,8 @@
 // ends once; anything later for the same request_id is not for anyone, and the receive routes
 // handle the line as any other. This tracker is the only clock of a request's wait: what the UI
 // holds for a request hears that its wait ran out from here (`unanswered`), not from a timer of its
-// own.
+// own. A page that says sooner that an answer is late hears that from here too (`late`): its
+// shorter time is the request's, and the request still waits for its answer after it.
 
 import type { BackendResponse } from "./pendingRequestRecovery.ts";
 
@@ -64,10 +65,26 @@ export interface InFlightRequest {
     end(reason: IpcFailure): void;
 }
 
+// A page's shorter wait for the answer (#1327): `run` is called once `afterMs` has passed with the
+// request still waiting. The request goes on waiting; the page says the answer is late, and what the
+// answer or the request's end then brings is still taken. A time not shorter than the request's
+// wait is never heard.
+export interface LateNotice {
+    afterMs: number;
+    run: () => void;
+}
+
+// What the holder of a request hears of its wait, besides how it ended (the reply).
+export interface WaitNotices {
+    // The wait ran out without an answer, and only then: not after an answer, a failed send or the
+    // session's stop.
+    unanswered?: () => void;
+    // The answer is late (LateNotice); not heard once the request has ended in any way.
+    late?: LateNotice;
+}
+
 export interface InFlightRequests {
-    // `unanswered` runs when the wait runs out, and only then: not after an answer, a failed send or
-    // the session's stop.
-    begin(requestId: string, endpoint: string, timeoutMs?: number, errorPolicy?: TrackedPolicy, unanswered?: () => void): InFlightRequest;
+    begin(requestId: string, endpoint: string, timeoutMs?: number, errorPolicy?: TrackedPolicy, notices?: WaitNotices): InFlightRequest;
     // The error policy of the waiting request the line answered, which it then settles; null when
     // it answered none, or a request no caller reads.
     receive(line: ReplyLine): ErrorPolicy | null;
@@ -92,14 +109,15 @@ const answers = (status: number) => status === 200 || (status >= 400 && status <
 export function createInFlightRequests(timers: Timers = browserTimers): InFlightRequests {
     const requests = new Map<string, { endpoint: string; errorPolicy: TrackedPolicy; settle: (reply: IpcReply) => void }>();
     const begin = (requestId: string, endpoint: string, timeoutMs = REQUEST_REPLY_WAIT_MS, errorPolicy: TrackedPolicy = "notify",
-        unanswered?: () => void): InFlightRequest => {
+        { unanswered, late }: WaitNotices = {}): InFlightRequest => {
         // The executor runs at once, so resolve is set before anything can call it.
         let resolve!: (reply: IpcReply) => void;
         const reply = new Promise<IpcReply>(done => { resolve = done; });
         // A request ends once: the promise keeps its first answer, and a request begun again under
-        // the same request_id is not forgotten with this one.
+        // the same request_id is not forgotten with this one. Its end stops both of its clocks.
         const settle = (answer: IpcReply) => {
             timers.clearTimeout(timer);
+            timers.clearTimeout(lateTimer);
             if (requests.get(requestId)?.settle === settle) requests.delete(requestId);
             resolve(answer);
         };
@@ -107,6 +125,9 @@ export function createInFlightRequests(timers: Timers = browserTimers): InFlight
             settle({ ok: false, reason: "unconfirmed" });
             unanswered?.();
         }, timeoutMs);
+        // Set after the wait's own clock: at the same time, the wait's end comes first and the
+        // answer is not said to be late as well. A later one is stopped with the wait's end.
+        const lateTimer = late ? timers.setTimeout(() => { late.run(); }, late.afterMs) : undefined;
         requests.set(requestId, { endpoint, errorPolicy, settle });
         return { requestId, reply, end: reason => { settle({ ok: false, reason }); } };
     };

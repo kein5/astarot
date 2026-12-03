@@ -34,16 +34,17 @@ export interface DomainStoreOptions<O> {
     observed?: readonly O[];
 }
 
-// A question asked every so often while busy (every), or once when a wait ends (after), as
-// domainPolls.ts says.
+// A question asked every so often while busy, as domainPolls.ts says.
 export type DomainPollOptions<S> = {
-    // The fields busy reads: a change of any of them reads it again (and starts a wait again).
+    // The fields busy reads: a change of any of them reads it again.
     fields: readonly (keyof S)[];
     // Another domain's atoms busy reads as well.
     watch?: readonly Atom<unknown>[];
     busy: () => boolean;
     ask: () => unknown;
-} & ({ every: number; now?: boolean } | { after: number });
+    every: number;
+    now?: boolean;
+};
 
 export interface DomainStore<S extends object, O extends keyof S = never> {
     readonly name: string;

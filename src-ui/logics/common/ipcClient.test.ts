@@ -466,6 +466,55 @@ test("requestCommand says how a request that got no answer ended", async () => {
     assert.deepEqual(await subject.client.requestCommand("/set/data/osc_port", 9001), { ok: false, reason: "relayed" });
 });
 
+// #1327: a page's shorter wait goes with its request, and the tracker's clock says when it ends: the
+// page hears that the answer is late only while the request still waits for it.
+test("a request's late notice is heard only while the request still waits", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+        const subject = await setup(), writes: string[] = [], late: string[] = [];
+        const options = (id: string) => ({ errorPolicy: "inline" as const, late: { afterMs: 5000, run: () => { late.push(id); } } });
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        const waits = subject.client.requestCommand("/run/start_voice_audition", { kind: "tts" }, options("waits"));
+        const answered = subject.client.requestCommand("/run/start_voice_audition", { kind: "rvc" }, options("answered"));
+        await vi.advanceTimersByTimeAsync(0);
+        subject.client.receiveReply(subject.answer(writes[1], 200, { state: "playing" }));
+        subject.store.backend_subprocess = { write: async () => { throw Error("unknown delivery"); } };
+        const failed = subject.client.requestCommand("/run/start_voice_audition", {}, options("failed"));
+        subject.store.backend_subprocess = null;
+        const unsent = subject.client.requestCommand("/run/start_voice_audition", {}, options("unsent"));
+        subject.store.is_vr_panel = true;
+        const relayed = subject.client.requestCommand("/run/start_voice_audition", {}, options("relayed"));
+        assert.deepEqual((await Promise.all([answered, failed, unsent, relayed])).map(reply => reply.ok || reply.reason), [true, "unconfirmed", "not_sent", "relayed"]);
+        await vi.advanceTimersByTimeAsync(4999);
+        assert.deepEqual(late, []);
+        await vi.advanceTimersByTimeAsync(1);
+        assert.deepEqual(late, ["waits"]);
+        subject.client.receiveReply(subject.answer(writes[0], 200, { state: "playing" }));
+        assert.equal((await waits).ok, true, "the late request still takes its answer");
+        assert.deepEqual(late, ["waits"]);
+    } finally { vi.useRealTimers(); }
+});
+
+// An answer can come before the write that sent its line returns. It ends the request and its
+// clock, so the caller has it at once rather than waiting for the write without a clock (#1327).
+test("a request's answer reaches its caller before the write that sent it returns", async () => {
+    const subject = await setup(), writes: string[] = [];
+    let written: (done: boolean) => void = () => {};
+    subject.store.backend_subprocess = { write: (line: string) => { writes.push(line); return new Promise<boolean>(done => { written = done; }); } };
+    const asking = subject.client.requestCommand("/run/start_voice_audition", { kind: "tts" }, { late: { afterMs: 5000, run: () => assert.fail("the answer came") } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    subject.client.receiveReply(subject.answer(writes[0], 200, { state: "playing" }));
+    const waiting = new Promise(resolve => setTimeout(() => resolve("still waiting"), 50));
+    assert.deepEqual(await Promise.race([asking, waiting]), { ok: true, endpoint: "/run/start_voice_audition", status: 200, result: { state: "playing" } });
+    written(true);
+    // A write that fails before any answer still ends its request as it says.
+    const failing = subject.client.requestCommand("/run/start_voice_audition", { kind: "rvc" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    written(false);
+    assert.deepEqual(await failing, { ok: false, reason: "unconfirmed" });
+});
+
 test("a language write names itself on the wire with its requestId", async () => {
     const subject = await setup(), writes: string[] = [];
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };

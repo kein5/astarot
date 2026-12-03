@@ -24,6 +24,7 @@ export interface StopPress {
     press: number;
 }
 export const IDLE_STOP: StopPress = { phase: "idle", press: 0 };
-// How long a press waits for the answer, and how long "stopped" stays.
+// How long a press waits for the answer (the request's late notice, #1327), and how long "stopped"
+// stays.
 export const STOP_ANSWER_MS = 4000;
 export const STOPPED_MS = 1500;

@@ -2,39 +2,40 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test, vi } from "vitest";
 import { hooks, loadModule } from "../test/hookHarness.ts";
 import * as shapes from "./stopVoice.ts";
-import { replyOf, voiceActionNotices } from "../test/featureAnswers.ts";
+import { trackedRequests, voiceActionNotices } from "../test/featureAnswers.ts";
 import type { FeatureAnswer } from "../test/featureAnswers.ts";
 import { SAYS_REFUSAL } from "../errors/featureRefusal.ts";
+import type { RequestOptions } from "../common/ipcClient.ts";
 
 // #937: the top bar's stop answers its press, as the hexagram's switches do (#911).
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 // answer: how the core answers the press, when the test gives it at once (errors/featureRefusal.ts);
-// without one, the press waits until the test answers it.
+// without one, the press waits until the test answers it. Each press waits in the tracker, whose
+// clock says when its answer is late (#1327).
 async function setup(answer?: FeatureAnswer) {
-    const runtime = hooks(), sent: string[] = [], options: unknown[] = [], errors: unknown[] = [], said: [string, string][] = [];
-    const waiting: ((answer: FeatureAnswer) => void)[] = [];
+    const runtime = hooks(), core = trackedRequests(), errors: unknown[] = [], said: [string, string][] = [];
     const { useStopVoice } = await loadModule<typeof import("./useStopVoice.ts")>(new URL("./useStopVoice.ts", import.meta.url), runtime, {
-        "../common/ipcClient.ts": { requestCommand: async (endpoint: string, _data: unknown, given: unknown) => {
-            sent.push(endpoint);
-            options.push(given);
-            return replyOf(endpoint, answer ?? await new Promise<FeatureAnswer>(done => { waiting.push(done); }));
+        "../common/ipcClient.ts": { requestCommand: (endpoint: string, data: unknown, given: RequestOptions) => {
+            const reply = core.requestCommand(endpoint, data, given);
+            if (answer !== undefined) core.answer(endpoint, answer);
+            return reply;
         } },
         "./stopVoice.ts": shapes,
         "./useVoice.ts": { updateError: (code: unknown) => { errors.push(code); } },
         "./voiceActionNotice.ts": voiceActionNotices(said),
     });
     // The core's answer to the oldest press still waiting.
-    const answerPress = (given: FeatureAnswer) => waiting.shift()?.(given);
-    return { stop: () => runtime.render(useStopVoice), sent, options, errors, said, answerPress };
+    const answerPress = (given: FeatureAnswer) => { core.answer("/run/stop_voice", given); };
+    return { stop: () => runtime.render(useStopVoice), get sent() { return core.sent.map(([endpoint]) => endpoint); }, core, options: core.options, errors, said, answerPress };
 }
 
 test("a press waits for the answer and takes no other press, says stopped a moment, then is idle", async () => {
     const s = await setup();
     assert.equal(s.stop().stop.phase, "idle");
     void s.stop().press();
-    assert.deepEqual([s.stop().stop.phase, s.sent, s.options], ["stopping", ["/run/stop_voice"], [SAYS_REFUSAL]]);
+    assert.deepEqual([s.stop().stop.phase, s.sent, s.options, s.core.late], ["stopping", ["/run/stop_voice"], [SAYS_REFUSAL], [shapes.STOP_ANSWER_MS]]);
     assert.equal(await s.stop().press(), false, "a second press while it waits is ignored");
     assert.equal(s.sent.length, 1);
     s.stop().answered();
@@ -53,9 +54,14 @@ test("a press while it says stopped waits for its own answer; the earlier moment
     void s.stop().press();
     s.stop().answered();
     assert.equal(s.stop().stop.phase, "stopped");
+    vi.advanceTimersByTime(1000);
     void s.stop().press();
     assert.deepEqual([s.stop().stop, s.sent], [{ phase: "stopping", press: 2 }, ["/run/stop_voice", "/run/stop_voice"]]);
     vi.advanceTimersByTime(shapes.STOPPED_MS);
+    assert.deepEqual(s.stop().stop, { phase: "stopping", press: 2 });
+    // The first press's request has not been answered either: its wait running out is not the
+    // second press's (#1327).
+    vi.advanceTimersByTime(shapes.STOP_ANSWER_MS - 1000 - shapes.STOPPED_MS);
     assert.deepEqual(s.stop().stop, { phase: "stopping", press: 2 });
     s.stop().answered();
     assert.deepEqual(s.stop().stop, { phase: "stopped", press: 2 });
@@ -77,8 +83,11 @@ test("a press refused, not sent or not answered in time is idle at once", async 
 
     const silent = await setup();
     void silent.stop().press();
-    vi.advanceTimersByTime(shapes.STOP_ANSWER_MS);
+    vi.advanceTimersByTime(shapes.STOP_ANSWER_MS - 1);
+    assert.equal(silent.stop().stop.phase, "stopping");
+    vi.advanceTimersByTime(1);
     assert.equal(silent.stop().stop.phase, "idle");
+    assert.deepEqual(silent.core.waiting(), ["/run/stop_voice"], "the request still waits for its answer");
     // Its answer, come late, says nothing more.
     silent.answerPress(true);
     await vi.runAllTimersAsync();

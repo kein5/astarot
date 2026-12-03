@@ -129,7 +129,11 @@ A line that something in the UI waits on is a request in flight (#1327). That is
 | Wait ran out (30 seconds; 10 minutes for a feature's own request) | The caller learns that the request is not confirmed. A language write is shown as not confirmed and keeps its ownership. A write whose control has a read has that control read again, and the read's answer releases it. The core runs a read and a write of a setting under different locks, so while the write still runs, the read can give the value from before it; the write's late answer then applies its own value. A read, and a control without a read (the main switches and the volume tests), stay held until an answer comes or the session stops |
 | Session stopped | Every request ends, and the UI lets go of everything it holds |
 
-The tracker is the only clock of these waits. A late answer settles nothing and goes to the receive routes as any other line. Writes are never resent. The features' pages still keep their own shorter timers that say an answer is late (the voice, the speech servers, the model downloads, the audition, the stop and a form's save). These timers do not end the request.
+The tracker is the only clock of these waits. A late answer settles nothing and goes to the receive routes as any other line. Writes are never resent.
+
+A page that says sooner that an answer is late gives that shorter time with its request (`late` in `RequestOptions`), and the tracker's clock says when it has passed. It says so once, and only while the request still waits: not after its answer, a failed send or the session's stop. The request goes on waiting, and an answer that comes after that time is still taken. These pages say it this way: the audition and a saved phrase's recording (5 seconds), the stop (4 seconds), a model download command (10 seconds from that command's own send) and a form's save (5 seconds). A request that the VR UI hands to the main window is not waited on in the VR UI, so the VR UI never hears it.
+
+Timers that do not wait for the answer of one request stay where they are. The switches of the speech and of direct voice wait 5 seconds for the voice's state to show what was asked, and longer while a bundled speech server starts. Their answer can come before that: the stop of direct voice is answered at once and ends later. The VR UI's language screen waits 30 seconds for the main window it relays to, and Quick Chat waits 5 seconds for a Tauri command, which is not a request to the core.
 
 ### Error body
 
@@ -458,7 +462,11 @@ UIのどこかが応答を待つ行を、処理中の要求と呼ぶ（#1327）�
 | 待ち時間の終わり（30秒。機能自身の要求は10分） | 呼び出し元には未確認と伝える。言語の書き込みは未確認と示し、持ち主のままにする。読み取り先のある制御への書き込みは、その制御を読み直し、読み取りの応答で待機を解除する。中核は設定の読み取りと書き込みを別のロックで動かすので、書き込みがまだ動いている間は、読み取りが書き込みの前の値を返すことがある。そのときは、遅れて届いた書き込みの応答がその値を反映する。読み取りと、読み取り先のない制御（メインスイッチと音量テスト）は、応答が届くかセッションが止まるまで待機のままにする |
 | セッションの停止 | すべての要求が終わり、UIは持っているものをすべて手放す |
 
-待ち時間を数えるのはこの追跡だけである。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みは再送しない。各機能の画面は、応答が遅れていると早めに伝える短い時計を今も別に持つ（読み上げ、音声サーバー、モデルの取得、試聴、停止、フォームの保存）。これらの時計は要求を終わらせない。
+待ち時間を数えるのはこの追跡だけである。遅れて届いた応答では何も確定せず、受信の振り分けがほかの行と同じように扱う。書き込みは再送しない。
+
+応答が遅れていると早めに伝える画面は、その短い時間を要求と一緒に渡し（`RequestOptions`の`late`）、時間が過ぎたことは追跡の時計が知らせる。知らせは1回だけで、要求がまだ待っている間に限る。応答、送信の失敗、セッションの停止のあとには知らせない。要求はそのあとも待ち、その時間のあとに届いた応答も受け取る。この形で遅れを伝えるのは、試聴と定型文の録音（5秒）、停止（4秒）、モデルの取得の命令（その命令を送ってから10秒）、フォームの保存（5秒）である。VR UIがメインウィンドウへ渡す要求はVR UIでは待たないので、VR UIにこの知らせは来ない。
+
+1つの要求の応答を待つのではない時計は、もとの場所に残す。読み上げとダイレクトボイスのスイッチは、声の状態が求めた向きを示すまで5秒待ち、同梱の音声サーバーが起動している間はさらに待つ。応答はそれより先に来ることがある。ダイレクトボイスの停止はすぐに答え、あとで止まり終わる。VR UIの言語の画面は、中継先のメインウィンドウを30秒待つ。Quick Chatの5秒はTauriのコマンドを待つもので、中核への要求ではない。
 
 ### エラーの本体
 
