@@ -31,7 +31,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | VR UI | The wrist launcher and windows you operate inside VR | `vr_panel` |
 | Quick Chat | An input-only window that opens with a hotkey | `quick_chat` |
 | Avatar parameters | An experimental feature: the values ASTAROT sends the user's own avatar over OSC and hears from its menu's toggles (#382) | `AVATAR_PARAMETERS`, `controller/avatar.rs` |
-| Saved phrases | An experimental feature: eight slots of text, each sent as typed text from its hotkey or the hexagram overlay's control panel (#445) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8` |
+| Saved phrases | An experimental feature: eight slots of text, each sent as typed text from its hotkey or the hexagram overlay's control panel (#445). A slot may have audio, a WAV file that plays instead of reading the text aloud (#1746) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8`, `saved_phrases/` |
 | OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `tinyoscquery` |
 | VRC mic mute sync | The feature that does not send microphone recognition results while you are muted in VRChat | `vrc_mic_mute_sync` |
 | Mic input word filter | The feature that does not send recognition results containing words you listed | `mic_word_filter` |
@@ -69,7 +69,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | VR UI | VRの中で操作する手首のランチャーとウィンドウ | `vr_panel` |
 | チャット入力の小窓 | ホットキーで開く入力専用のウィンドウ | `quick_chat` |
 | アバターのパラメーター | 実験的機能。ASTAROTがOSCで自分のアバターに送り、そのメニューのトグルから受け取る値（#382） | `AVATAR_PARAMETERS`、`controller/avatar.rs` |
-| 定型文 | 実験的機能。8つの文の枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから、入力と同じように送る（#445） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8` |
+| 定型文 | 実験的機能。8つの文の枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから、入力と同じように送る（#445）。枠には音声を付けられ、読み上げの代わりにそのWAVファイルを流す（#1746） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8`、`saved_phrases/` |
 | OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `tinyoscquery` |
 | VRCマイクミュート同期 | VRChatでミュートしている間、マイクの認識結果を送らない機能 | `vrc_mic_mute_sync` |
 | ワードフィルター | 指定した語を含む認識結果を送らない機能 | `mic_word_filter` |

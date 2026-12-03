@@ -2522,6 +2522,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/import_saved_phrases_audio",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/remove_saved_phrases_audio",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/play_saved_phrases_audio",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/selectable_mic_host_list",
       "wait_for_init": false,
       "immediate": false
