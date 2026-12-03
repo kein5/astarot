@@ -8,7 +8,7 @@ This is the record of the check on a real Windows PC that #1342 asked for. The q
 
 - On this PC, `shutdown()` does not end a blocked read, as #884 found. The speech server no longer depends on it: since #1442 its reads wait with `WSAPoll` in 20 ms slices and look at the cancel between them.
 - Stops while a low-latency standby request waits, and stops during the first warm-up, end in about 0.1 to 0.2 s on a real GPU, as `Stopped`.
-- In 2 of 125 stops with low latency on, the stop was not confirmed. The one whose state was recorded ended as `speech_server_cleanup_unconfirmed`. The cause was not a read: the standby had stopped, and the speech.cpp process had not disappeared 1.5 s after `TerminateProcess`. See [A process that is slow to end](#a-process-that-is-slow-to-end).
+- In 2 of 125 stops with low latency on, the stop was not confirmed. The one whose state was recorded ended as `speech_server_cleanup_unconfirmed`. The cause was not a read: the standby had stopped, and the speech.cpp process was still listed right after the stop, which took 1.55 s. See [A process that is slow to end](#a-process-that-is-slow-to-end).
 
 ## The PC and what ran
 
@@ -70,14 +70,14 @@ A first version of the test stopped 300 ms after the checks. With an empty cache
 
 ## A process that is slow to end
 
-On Windows, `OwnedChild::end` (`native/ops/src/process.rs`) calls `TerminateProcess` at once, waits 1 s for the exit, kills again and waits another 0.5 s. A stop that is not confirmed after 1.55 s therefore means the process had not ended 1.5 s after `TerminateProcess`. The 734 ms stop of run 4 may be the same delay within the limit; its parts were not measured.
+On Windows, `OwnedChild::end` (`native/ops/src/process.rs`) calls `TerminateProcess` at once, waits 1 s for the exit, kills again and waits another 0.5 s. What was observed is the whole stop, 1.55 s, and the process still listed right after it. That matches both waits running out with the process still there, but it was not measured: `end` does not report an error of the kill or of the wait, and such an error could also end the waits. The 734 ms stop of run 4 may be the same delay within the limit; its parts were not measured.
 
 To see whether the app's way of starting the process matters, a scratch program (not committed) started `speech.exe serve` directly, sent standby-like requests (a request, 100 ms, a request), and called `TerminateProcess` 1 to 1.4 s later.
 
 | Started | Rounds | Exit after `TerminateProcess` (min / median / max) | Over 1 s |
 |---|---|---|---|
 | Directly, requests running | 80 | 129 / 180 / 454 ms | 0 |
-| By the speech server (section 3) | 125 | about 100 / 140 / over 1,550 ms (the whole stop) | 1 known, 1 likely (run 1) |
+| By the speech server (section 3) | 125 | about 100 / 140 / over 1,550 ms (the whole stop) 1 (run 2). The failure of run 1 is not counted: its time is unknown |
 
 The delay did not show when the process was started directly, but 2 in 125 is too rare to say from 80 rounds that the way of starting matters. How long such a process takes to end in the end was not measured: the failures came before the test measured it.
 
@@ -107,7 +107,7 @@ What it means for users on such a PC: rarely, a stop with low latency on shows "
 
 - この PC でも #884 のとおり `shutdown()` では止まっている読み取りが終わりません。音声サーバーはもうこれに頼っていません。#1442 からは、読み取りは `WSAPoll` で 20 ミリ秒ずつ待ち、その合間に取り消しを見ます。
 - 低遅延の待機の要求を待っている間の停止と、初回のウォームアップの間の停止は、実際の GPU で約 0.1〜0.2 秒で終わり、`Stopped` になりました。
-- ただし低遅延をオンにした 125 回の停止のうち 2 回は、停止を確認できませんでした。状態を記録できた 1 回は `speech_server_cleanup_unconfirmed` で終わりました。原因は読み取りではありません。待機は止まっていて、speech.cpp のプロセスが `TerminateProcess` から 1.5 秒たっても消えていませんでした。[終わるのが遅いプロセス](#終わるのが遅いプロセス)を見てください。
+- ただし低遅延をオンにした 125 回の停止のうち 2 回は、停止を確認できませんでした。状態を記録できた 1 回は `speech_server_cleanup_unconfirmed` で終わりました。原因は読み取りではありません。待機は止まっていて、1.55 秒かかった停止の直後にも speech.cpp のプロセスが残っていました。[終わるのが遅いプロセス](#終わるのが遅いプロセス)を見てください。
 
 ## PC と動かしたもの
 
@@ -169,14 +169,14 @@ What it means for users on such a PC: rarely, a stop with low latency on shows "
 
 ## 終わるのが遅いプロセス
 
-Windows の `OwnedChild::end`（`native/ops/src/process.rs`）は、すぐに `TerminateProcess` を呼びます。終了を 1 秒待ち、もう一度終わらせて、さらに 0.5 秒待ちます。1.55 秒後に停止を確認できないのは、`TerminateProcess` から 1.5 秒たってもプロセスが終わっていなかったということです。実行 4 の 734 ミリ秒の停止も、上限の内側に収まった同じ遅れかもしれません。その内訳は測っていません。
+Windows の `OwnedChild::end`（`native/ops/src/process.rs`）は、すぐに `TerminateProcess` を呼びます。終了を 1 秒待ち、もう一度終わらせて、さらに 0.5 秒待ちます。測れたのは停止全体の 1.55 秒と、その直後にもプロセスが残っていたことです。2 つの待ちがどちらもプロセスの残ったまま過ぎたと考えると合いますが、それは測っていません。`end` は終わらせる処理や待つ処理のエラーを知らせず、そうしたエラーでも待ちは早く終わりえます。実行 4 の 734 ミリ秒の停止も、上限の内側に収まった同じ遅れかもしれません。その内訳は測っていません。
 
 アプリの起動のしかたが関係するかを見るため、コミットしていない試しのプログラムでも測りました。`speech.exe serve` を直接起動し、待機と同じ形の要求（要求、100 ミリ秒の休み、要求）を送りながら、1〜1.4 秒後に `TerminateProcess` を呼びます。
 
 | 起動のしかた | 回数 | `TerminateProcess` から終わるまで（最小 / 中央値 / 最大） | 1 秒を超えた回 |
 |---|---|---|---|
 | 直接、要求を送りながら | 80 | 129 / 180 / 454 ミリ秒 | 0 |
-| 音声サーバーから（3 節） | 125 | 約 100 / 140 / 1,550 ミリ秒超（停止全体の時間） | 確かなもの 1、おそらく 1（実行 1） |
+| 音声サーバーから（3 節） | 125 | 約 100 / 140 / 1,550 ミリ秒超（停止全体の時間） | 1（実行 2）。実行 1 の失敗は時間が分からないので数えていません |
 
 直接起動したときには遅れが出ませんでした。ただ、125 回に 2 回という頻度では、80 回で出なかったからといって起動のしかたが関係するとは言えません。遅いプロセスが最終的に終わるまでの時間は測れていません。失敗が出たのは試験がその時間を測るようになる前でした。
 
