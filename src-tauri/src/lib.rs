@@ -380,6 +380,8 @@ pub fn run() {
             // The shared window's last frame (it can show the conversation) must not outlive the app.
             #[cfg(target_os = "linux")]
             portal_screencast::cleanup();
+            // The causes still waiting to be written (code.rs), before the process ends.
+            code::flush(std::time::Duration::from_secs(1));
             startup_log("ASTAROT event loop ended");
         }
     });

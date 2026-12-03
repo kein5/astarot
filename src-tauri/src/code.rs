@@ -12,6 +12,9 @@
 //! text, which may name a file or a window.
 
 use astarot_error_codes::DiagnosticCause;
+use std::sync::OnceLock;
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::time::{Duration, Instant};
 
 astarot_error_codes::code_table! {
     /// One of the codes the app's own commands fail with. Codes never carry the error's text, a
@@ -152,9 +155,82 @@ pub(crate) fn failed<E: Cause>(code: Code, origin: &'static str, reason: &'stati
 /// Writes `cause` to the app's log as one line, `CODE: origin: reason (detail)`, and gives back
 /// `code`. The app's log is the start-up log (`logs/startup.log`), which the app writes from
 /// before the core starts and after it ends.
+///
+/// The line goes to a thread of its own, which writes it ([`Writer`]): a command that failed
+/// does not wait for the disk before it lets go of what it holds (a portal's request or session,
+/// a window) and answers. Without that thread the line is written in place.
 pub(crate) fn report(code: Code, cause: &DiagnosticCause) -> Code {
-    crate::startup_log(&format!("{code}: {cause}"));
+    write_line(format!("{code}: {cause}"));
     code
+}
+
+/// What the writer's thread is handed.
+enum Task {
+    Line(String),
+    /// Answer once every line before it is written.
+    Flush(SyncSender<()>),
+}
+
+/// The thread that writes the causes to the app's log, in the order they come. At most
+/// [`QUEUED`] lines wait; a line that comes while the queue is full is dropped, so a disk that
+/// stalls holds up no command.
+struct Writer(SyncSender<Task>);
+
+/// How many lines may wait for the writer.
+const QUEUED: usize = 256;
+
+fn writer() -> Option<&'static Writer> {
+    static WRITER: OnceLock<Option<Writer>> = OnceLock::new();
+    WRITER
+        .get_or_init(|| {
+            let (sender, receiver) = sync_channel(QUEUED);
+            std::thread::Builder::new().name("astarot-cause-log".into()).spawn(move || write_all(receiver)).ok()?;
+            Some(Writer(sender))
+        })
+        .as_ref()
+}
+
+fn write_all(tasks: Receiver<Task>) {
+    for task in tasks {
+        match task {
+            Task::Line(line) => crate::startup_log(&line),
+            Task::Flush(done) => {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+fn write_line(line: String) {
+    match writer() {
+        Some(writer) => match writer.0.try_send(Task::Line(line)) {
+            Ok(()) | Err(TrySendError::Full(_)) => {}
+            Err(TrySendError::Disconnected(Task::Line(line))) => crate::startup_log(&line),
+            Err(TrySendError::Disconnected(Task::Flush(_))) => {}
+        },
+        None => crate::startup_log(&line),
+    }
+}
+
+/// Waits up to `limit` for the lines handed to the writer so far to be written: at the end of
+/// the run, so that the last causes are not lost with the process.
+pub(crate) fn flush(limit: Duration) {
+    let Some(writer) = writer() else { return };
+    let (done, written) = sync_channel(1);
+    let deadline = Instant::now() + limit;
+    let mut task = Task::Flush(done);
+    // The queue may be full for a moment: try again until the limit.
+    loop {
+        match writer.0.try_send(task) {
+            Ok(()) => break,
+            Err(TrySendError::Full(back)) if Instant::now() < deadline => {
+                task = back;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return,
+        }
+    }
+    let _ = written.recv_timeout(deadline.saturating_duration_since(Instant::now()));
 }
 
 #[cfg(test)]
@@ -175,6 +251,15 @@ mod tests {
         for &code in Code::ALL {
             assert_eq!(serde_json::to_value(code).unwrap(), serde_json::json!(code.as_str()));
         }
+    }
+
+    #[test]
+    fn a_reported_cause_is_written_after_the_command_has_its_code() {
+        // The writer's thread writes it; the flush waits for every line handed over before it.
+        assert_eq!(super::report(Code::CompanionUnavailable, &astarot_error_codes::DiagnosticCause::new("app.test", "show")), Code::CompanionUnavailable);
+        let began = std::time::Instant::now();
+        super::flush(std::time::Duration::from_secs(5));
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "the flush waited past its limit");
     }
 
     #[test]
