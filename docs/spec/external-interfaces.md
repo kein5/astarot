@@ -914,7 +914,7 @@ VRパネルの要求は`main`が中継する（セキュリティ監査 SEC-02�
 | `vr-panel-stdout` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VRパネルからの要求。`main`が許可したものだけを中核へ渡す。形の違う要求は送らない（`src-ui/logics/ipc/codecs/vrPanel.ts`の`vrPanelRequest`、#1334）。言語の書き込みは、VR UI自身の要求（文字列の`requestId`と`endpoint`、`source`が`"vr"`）を持つこと |
 | `vr-panel-config-page` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VR内の設定を開いた・閉じた |
 | `vr-panel-voice` | `vr_panel` → Rust（`vr_panel_send`） → `main` | ランチャーの読み上げのスイッチか停止を押した（`"toggle_tts"`か`"stop"`）。`main`はホットキーと同じく自分のスイッチか停止を押し、中核へは何も送らない（#1314） |
-| `vr-panel-route` | `vr_panel` → Rust（`vr_panel_send`） → `main` | 経路のウィンドウを押した（#1077）。経路のスイッチかその翻訳（`{route, part: "on" \| "translate", value}`）、プリセット（`{preset}`）、「全部止める」（`{stop_all: true}`）のどれか。`main`は自分のスイッチと設定で変える（`src-ui/logics/routes/`）。ランチャーと同じく、それぞれの確認と通知を通る。設定画面がメイン機能を止めている間は「全部止める」だけを受け、VRパネルへ状態を送り直す |
+| `vr-panel-route` | `vr_panel` → Rust（`vr_panel_send`） → `main` | 経路のウィンドウを押した（#1077）。経路のスイッチかその翻訳（`{route, part: "on" \| "translate", value}`）、プリセット（`{preset}`）、「全部止める」（`{stop_all: true}`）のどれか。`main`は自分のスイッチと設定で変える（`src-ui/logics/routes/`）。ランチャーと同じく、それぞれの確認と通知を通る。設定画面がメイン機能を止めている間は「全部止める」だけを受け、VR UIへ状態を送り直す |
 | `vr-panel-pointer` | `main` → 全体 | VR内のポインタの位置。数の`{x, y}`か`null`。VR UIは形の違う位置を読み飛ばし、ポインタはそれまでの位置のままにする（`vrPanelPointer`、#1334） |
 | `caption-overlay-changed` | Rust → `caption_overlay` | 描く内容か調整中の状態が変わった。ペイロードは使わず、`caption_overlay_snapshot`で読み直す |
 | `caption-overlay-moved` | Rust → `main` | Ctrlキーを押したままのドラッグが終わった。`{x, y}`はウィンドウの左上（物理ピクセル）。`main`は`/set/data/overlay_desktop_placement`で保存する |
