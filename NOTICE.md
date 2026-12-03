@@ -366,18 +366,28 @@ releases at pinned versions and checks their sizes and SHA-256
 | Open JTalk system dictionary ([r9y9/open_jtalk](https://github.com/r9y9/open_jtalk)) | 1.11 (release v1.11.1) | BSD-3-Clause; its `COPYING` is kept beside it as `open_jtalk_dic-COPYING` |
 | Voice model `0.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | [VOICEVOX 音声モデル 利用規約](https://github.com/VOICEVOX/voicevox_vvm/blob/2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d/TERMS.txt) and each character's own terms: [四国めたん and ずんだもん](https://zunko.jp/con_ongen_kiyaku.html), [春日部つむぎ](https://tsumugi-official.studio.site/rule), [雨晴はう](https://amehau.com/?page_id=225) |
 | Voice models `6.vvm`, `7.vvm`, `15.vvm`, `16.vvm`, `17.vvm`, `18.vvm` and `20.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and each character's own terms: [No.7](https://voiceseven.com/#j0200) (`6.vvm`), [後鬼](https://ついなちゃん.com/voicevox_terms/) (`7.vvm`, `16.vvm`), [青山龍星](https://www.virvoxproject.com/voicevoxの利用規約), [もち子さん](https://vtubermochio.wixsite.com/mochizora/利用規約) and [小夜/SAYO](https://316soramegu.wixsite.com/sayo-official/guideline) with more styles of ずんだもん (`15.vvm`), [Voidoll](https://blog.nicovideo.jp/niconews/224589.html) (`17.vvm`), [ぞん子](https://zonko.zone-energy.jp/guideline) and 中部つるぎ (`18.vvm`, the latter under the terms of ずんだもん), [ユーレイちゃん](https://u-stella.co.jp/voicevox-ure-chan-tucumo-terms-of-use/) (`20.vvm`) |
+| Voice models `1.vvm`, `2.vvm`, `3.vvm`, `4.vvm`, `5.vvm`, `8.vvm`, `9.vvm`, `10.vvm`, `11.vvm`, `12.vvm`, `13.vvm`, `14.vvm`, `19.vvm`, `21.vvm`, `22.vvm`, `23.vvm`, `24.vvm` and `25.vvm` ([voicevox_vvm](https://github.com/VOICEVOX/voicevox_vvm)) | 0.17.1 | The same `TERMS.txt`, and the own terms of the characters they add: [冥鳴ひまり](https://meimeihimari.wixsite.com/himari/terms-of-use), [九州そら, 中国うさぎ, 東北ずん子, 東北きりたん, 東北イタコ and あんこもん](https://zunko.jp/con_ongen_kiyaku.html), [波音リツ](https://www.canon-voice.com/terms/), [玄野武宏, 白上虎太郎, 雀松朱司, 麒ヶ島宗麟 and 黒沢冴白](https://www.virvoxproject.com/voicevoxの利用規約), [剣崎雌雄](https://frontier.creatia.cc/fanclubs/413/posts/4507), [WhiteCUL](https://www.whitecul.com/guideline), [ちび式じい](https://docs.google.com/presentation/d/1AcD8zXkfzKFf2ertHwWRwJuQXjNnijMxhz7AJzEkaI4), [櫻歌ミコ](https://voicevox35miko.studio.site/rule), [ナースロボ＿タイプＴ](https://www.krnr.top/rules), [†聖騎士 紅桜†](https://commons.nicovideo.jp/material/nc296132), [春歌ナナ](https://nanahira.jp/haruka_nana/guideline.html), [猫使アル and 猫使ビィ](https://nekotukarb.wixsite.com/nekonohako/利用規約), [栗田まろん](https://aivoice.jp/character/maron/), [あいえるたん](https://www.infiniteloop.co.jp/special/iltan/terms/), [満別花丸](https://100hanamaru.wixsite.com/manbetsu-hanamaru/rule), [琴詠ニア](https://commons.nicovideo.jp/works/nc315435), [離途](https://litmus9.com/voicebank), [夜語トバリ and 暁記ミタマ](https://yogataritobari.studio.site/#rules), [里石ユカ](https://satoishiyuka.wixsite.com/satoishi/kiyaku), [ブイブイ・コバコ](https://vv-cobaco.com/terms). They also hold more styles of 四国めたん, ずんだもん, 九州そら and the characters above | <!-- writing-exempt: the character's name as its terms write it -->
 
 <!-- writing-exempt-start: the credits exactly as the voices' terms write them -->
-Credits: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ,
-VOICEVOX:雨晴はう, VOICEVOX:No.7, VOICEVOX:後鬼, VOICEVOX:青山龍星,
+Credits: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう,
+VOICEVOX:冥鳴ひまり, VOICEVOX:九州そら, VOICEVOX:波音リツ, VOICEVOX:中国うさぎ, VOICEVOX:玄野武宏,
+VOICEVOX:剣崎雌雄, VOICEVOX:No.7, VOICEVOX:後鬼, VOICEVOX:WhiteCUL, VOICEVOX:白上虎太郎,
+VOICEVOX:ちび式じい, VOICEVOX:櫻歌ミコ, VOICEVOX:ナースロボ＿タイプＴ, VOICEVOX:†聖騎士 紅桜†,
+VOICEVOX:雀松朱司, VOICEVOX:麒ヶ島宗麟, VOICEVOX:春歌ナナ, VOICEVOX:猫使アル, VOICEVOX:猫使ビィ,
+VOICEVOX:栗田まろん, VOICEVOX:あいえるたん, VOICEVOX:満別花丸, VOICEVOX:琴詠ニア, VOICEVOX:青山龍星,
 VOICEVOX:もち子(cv 明日葉よもぎ), VOICEVOX:小夜/SAYO, VOICEVOX:Voidoll(CV:丹下桜),
-VOICEVOX:ぞん子, VOICEVOX:中部つるぎ, VOICEVOX:ユーレイちゃん(CV:神崎零).
+VOICEVOX:ぞん子, VOICEVOX:中部つるぎ, VOICEVOX:離途, VOICEVOX:黒沢冴白,
+VOICEVOX:ユーレイちゃん(CV:神崎零), VOICEVOX:東北ずん子, VOICEVOX:東北きりたん, VOICEVOX:東北イタコ,
+VOICEVOX:あんこもん, VOICEVOX:夜語トバリ, VOICEVOX:暁記ミタマ, VOICEVOX:里石ユカ（つぼみ）,
+VOICEVOX:ブイブイ・コバコ.
 <!-- writing-exempt-end -->
 
 The app shows the credit of the chosen character below the voice choice, on
 the download consent screen and in "About ASTAROT". Speech in the voice of
 雨晴はう is not passed through the voice conversion, as that character's terms
-forbid audio that VOICEVOX did not generate directly.
+forbid audio that VOICEVOX did not generate directly. Nor is speech in the
+voice of ナースロボ＿タイプＴ, whose terms forbid turning its audio into another <!-- writing-exempt: the character's name as its terms write it -->
+voice with an AI voice changer.
 
 `TERMS.txt` limits the use of seven characters. Individuals may use No.7 and
 ユーレイちゃん only for non-commercial purposes. Use of 青山龍星, もち子さん, 後鬼

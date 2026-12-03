@@ -5,7 +5,7 @@ era: rust-core
 validity: current
 implementation_status: implemented
 implementation_checked: 2026-12-03
-implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機でアプリを通した確認（DirectML の経路と OS の DirectML.dll）は残っている。制限のあるキャラクターを含む VVM（6、7、15、16、17、18、20.vvm、決定の 4）は Issue #1747 で入った。TERMS.txt が制限する使い方を人物ごとの制限の種類にし、取得の前に種類ごとに確認を求め、声の選択でも示す。"
+implementation_note: "2 段目の本実装は #1631、#1643、#1647、#1653、#1683、#1689 で入った。配布物に入れるワーカー（native/voicevox）、同意のあとに取得する実行環境と 0.vvm、区間ごとの合成と別のプロセスでの速さの計測、GPU（DirectML）と CPU の経路とスレッド数、声変換の制限、4 か所のクレジットと VRChat の案内、ワーカーのない配布物でアプリ内の VOICEVOX を外すこと。Linux では公式のファイルで動作を確かめた（無視する試験の real_runtime と in_app_voicevox_real）。Windows の実機でアプリを通した確認（DirectML の経路と OS の DirectML.dll）は残っている。制限のあるキャラクターを含む VVM（6、7、15、16、17、18、20.vvm、決定の 4）は Issue #1747 で入った。TERMS.txt が制限する使い方を人物ごとの制限の種類にし、取得の前に種類ごとに確認を求め、声の選択でも示す。標準の規約の残り 18 本も入り、カタログはリリースの読み上げのモデル 26 本をすべて載せる（n0 と s0 は除く）。"
 evidence:
   - docs/adr/adr-019-voicevox-core-tts-runtime-exception.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
