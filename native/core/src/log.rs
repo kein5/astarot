@@ -14,8 +14,9 @@
 //! Each file is written by a thread of its own (#1797). A writer makes its line, with the time it
 //! was handed over, and puts it in the file's queue; it never waits for the file, so a write that
 //! stalls holds up no one but that file's thread. Up to [`QUEUE_LIMIT`] of lines wait for each
-//! file; a line that comes while more wait is dropped, and the file gets one line that says how
-//! many were. The end of a run waits up to [`FLUSH_LIMIT`] for the queues to be written
+//! file or are being written to it; a line that comes while more do is dropped, and so is every
+//! line after it until the file has caught up, which then gets one line that says how many were.
+//! The end of a run waits up to [`FLUSH_LIMIT`] for the queues to be written
 //! ([`Log::flush`]), before anyone hears that the run ended.
 //!
 //! [`src-python/utils.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/utils.py
@@ -30,10 +31,10 @@ use std::time::{Duration, Instant};
 
 const LIMIT: u64 = 10 * 1024 * 1024;
 
-/// How many bytes of lines may wait for a file's writer thread. A line is taken while fewer wait,
-/// so a queue holds at most this and one line more, and a single long line is not dropped for its
-/// length alone. The value is an estimate, not a measure: room for a long stall, and little memory
-/// beside the models.
+/// How many bytes of lines a file may hold that are not written yet: those waiting and those
+/// being written. A line is taken while fewer are held, so a file holds at most this and one line
+/// more, and a single long line is not dropped for its length alone. The value is an estimate, not
+/// a measure: room for a long stall, and little memory beside the models.
 pub const QUEUE_LIMIT: usize = 4 * 1024 * 1024;
 
 /// How long the end of a run waits for the writer threads to write the lines they were handed.
@@ -384,11 +385,13 @@ impl LogFile {
 /// The lines waiting for a file's writer thread.
 struct Queue {
     lines: VecDeque<String>,
-    /// The bytes of `lines`.
+    /// The bytes of the lines taken and not written yet: those in `lines`, and those the writer
+    /// took and is writing.
     bytes: usize,
     /// No line is taken while `bytes` is this or more.
     limit: usize,
-    /// The lines dropped since the writer last took the queue.
+    /// The lines dropped since the writer last took the queue. While there are any, no line is
+    /// taken: the note of them goes after every line taken before them.
     dropped: u64,
     /// The lines taken since the log was made, and how many of them have been written.
     accepted: u64,
@@ -460,7 +463,6 @@ impl Shared {
         let mut file = lock(&self.file);
         let (lines, dropped) = {
             let mut queue = lock(&self.queue);
-            queue.bytes = 0;
             (std::mem::take(&mut queue.lines), std::mem::take(&mut queue.dropped))
         };
         let note = |file: &mut LogFile| {
@@ -476,7 +478,11 @@ impl Shared {
             if index + 1 == count {
                 note(&mut file);
             }
-            lock(&self.queue).written += 1;
+            {
+                let mut queue = lock(&self.queue);
+                queue.bytes -= line.len();
+                queue.written += 1;
+            }
             self.wrote.notify_all();
         }
         if count == 0 {
@@ -534,7 +540,7 @@ impl Writer {
         let shared = &self.shared;
         {
             let mut queue = lock(&shared.queue);
-            if queue.bytes >= queue.limit {
+            if queue.dropped > 0 || queue.bytes >= queue.limit {
                 queue.dropped += 1;
                 return;
             }
@@ -973,6 +979,66 @@ mod tests {
         drop(release);
         assert!(log.flush(TIMEOUT));
         assert!(read(dir.path(), "process.log").contains("after the mark"));
+    }
+
+    #[test]
+    fn a_line_being_written_still_takes_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let process = log.writers()[0];
+        lock(&process.shared.queue).limit = 1;
+        let (entered, writing) = mpsc::channel::<()>();
+        let (release, released) = mpsc::channel::<()>();
+        let (entered, released) = (Mutex::new(entered), Mutex::new(released));
+        *lock(&process.shared.before_line) = Some(Box::new(move |_line: &str| {
+            let _ = lock(&entered).send(());
+            let _ = lock(&released).recv();
+        }));
+        log.step("The line being written", None);
+        writing.recv_timeout(TIMEOUT).expect("the writer took the line");
+        log.step("A line while the first is written", None);
+        drop(release);
+        assert!(log.flush(TIMEOUT));
+        let written = read(dir.path(), "process.log");
+        assert!(written.contains("The line being written") && !written.contains("while the first"), "{written}");
+        assert!(written.contains(" - process - WARNING - 1 line was dropped"), "{written}");
+        assert_eq!(lock(&process.shared.queue).bytes, 0, "written lines give their room back");
+    }
+
+    #[test]
+    fn once_a_line_is_dropped_none_is_taken_until_the_file_catches_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let process = log.writers()[0];
+        let (entered, writing) = mpsc::channel::<()>();
+        let (release, released) = mpsc::channel::<()>();
+        let (entered, released) = (Mutex::new(entered), Mutex::new(released));
+        *lock(&process.shared.before_line) = Some(Box::new(move |line: &str| {
+            if line.contains("First") || line.contains("Second") {
+                let _ = lock(&entered).send(());
+                let _ = lock(&released).recv();
+            }
+        }));
+        // Two lines fill the room, and the writer takes them together.
+        let held = lock(&process.shared.file);
+        log.step("First", None);
+        log.step("Second", None);
+        {
+            let mut queue = lock(&process.shared.queue);
+            queue.limit = queue.bytes;
+        }
+        drop(held);
+        writing.recv_timeout(TIMEOUT).expect("the writer is at the first line");
+        log.step("Dropped while the room is full", None);
+        release.send(()).unwrap();
+        writing.recv_timeout(TIMEOUT).expect("the writer is at the second line");
+        // The first line is written, so there is room again; the dropped line came first.
+        log.step("After the dropped line", None);
+        release.send(()).unwrap();
+        assert!(log.flush(TIMEOUT));
+        let written = read(dir.path(), "process.log");
+        assert!(!written.contains("After the dropped line"), "{written}");
+        assert!(written.contains(" - process - WARNING - 2 lines were dropped"), "{written}");
     }
 
     #[test]
