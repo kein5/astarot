@@ -15,7 +15,7 @@ use serde::{Serialize, Serializer};
 use super::speechcpp;
 use crate::url::quote;
 
-pub const CATALOG_VERSION: &str = "2026-12-03.2";
+pub const CATALOG_VERSION: &str = "2026-12-03.4";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {
@@ -512,7 +512,8 @@ mod translation_tests {
             .filter(|m| m.target != TRANSLATION_TARGET && !m.restrictions().is_empty())
             .map(|m| (m.id.clone(), m.restrictions()))
             .collect();
-        let packs: Vec<(String, Vec<&str>)> = voicevox::VOICE_PACKS.iter().map(|pack| (pack.model.id.to_owned(), pack.restrictions())).collect();
+        let packs: Vec<(String, Vec<&str>)> =
+            voicevox::VOICE_PACKS.iter().map(|pack| (pack.model.id.to_owned(), pack.restrictions())).filter(|(_, kinds)| !kinds.is_empty()).collect();
         assert_eq!(restricted, packs);
         let irodori = catalog().into_iter().find(|m| m.id == "irodori-v4-large-q8").unwrap();
         assert_eq!(license_restrictions(&irodori.license), ["gemma_terms"]);

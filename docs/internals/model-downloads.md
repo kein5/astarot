@@ -265,19 +265,39 @@ The voice models (VVM) are entries of the pinned catalog under the target `voice
 | ID | Source | File / bytes | SHA-256 |
 |---|---|---|---|
 | `voicevox-vvm-0` | Release `0.17.1` of `VOICEVOX/voicevox_vvm` (commit `2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d`) | `0.vvm` / 59,308,488 | `ecd35374d4182cd883cba5040376f7f888cc6ba248b1c2f4cea07cdb34bb1318` |
+| `voicevox-vvm-1` | The same release | `1.vvm` / 60,571,189 | `e16ffb6fc3e13e1be4ebc3831cc39df019cbac96b28bbed7653a4bb51c4d7d5d` |
+| `voicevox-vvm-2` | The same release | `2.vvm` / 59,308,683 | `2eb9a67e3bce09a7f209eb21a56926fa94476352b6ce874c9acd8f465871a4f4` |
+| `voicevox-vvm-3` | The same release | `3.vvm` / 63,346,737 | `54aeea4aa51c56e87acc1d406fafc2bd980414c36ebceae0830340b83791d3d7` |
+| `voicevox-vvm-4` | The same release | `4.vvm` / 59,304,904 | `716d2900f6b93ba22119af0e236c32fdbf6fea81c519b5d4830afcb2db349522` |
+| `voicevox-vvm-5` | The same release | `5.vvm` / 57,611,312 | `67451cdbc3e473dba4d09c878903a656be9e7030cb5901155e5a51634ed8b318` |
 | `voicevox-vvm-6` | The same release | `6.vvm` / 59,304,854 | `975d29f225cf605b0e75a0bb66f3f952821b16bbfa49a3a9b96a7688bf21abbe` |
 | `voicevox-vvm-7` | The same release | `7.vvm` / 58,326,212 | `d8e3bc97610805901fb7647226a233fe15056f30d1f91d270895c60198625569` |
+| `voicevox-vvm-8` | The same release | `8.vvm` / 59,304,782 | `0625c497f1f22be87d03281676c0292d834e262338e70ccaf83af7f34aa83b99` |
+| `voicevox-vvm-9` | The same release | `9.vvm` / 58,328,935 | `3dca586c0aa553772419bdc090045f9ea73bd9ed82b88b7dd5737bdd6eddee29` |
+| `voicevox-vvm-10` | The same release | `10.vvm` / 58,327,087 | `dea2104b05391fdc37d8c27b4104569d5bff3a52bcb9e4077bb2b1f951c7524a` |
+| `voicevox-vvm-11` | The same release | `11.vvm` / 61,687,324 | `3fb0c0f12ec37fda568020509d6e63a0a6b5d6edf3c2330508c6bf4e3eeb8b82` |
+| `voicevox-vvm-12` | The same release | `12.vvm` / 59,305,189 | `894464a6cbf59bdf930b8406097f44d2f25bb762db5bc71c9e9c31e1f904c715` |
+| `voicevox-vvm-13` | The same release | `13.vvm` / 61,686,018 | `df381d94df92992c4170017d2f1ca386f7a5c3cb559e1bd0578f899910529e29` |
+| `voicevox-vvm-14` | The same release | `14.vvm` / 66,281,498 | `63cbabeb29ee9a4837a2462c77fc5cecd380abb5bdbcda4c40b3c34f8f2f9d38` |
 | `voicevox-vvm-15` | The same release | `15.vvm` / 67,265,793 | `c29b0c0f8e332fcedc2a5de4b4426feb75fc9f587c314da99af8dbc964287221` |
 | `voicevox-vvm-16` | The same release | `16.vvm` / 59,303,880 | `545a2365dbb3f457d2ee9e24b45313968aa4c8351d513f3a79d9922a17569cab` |
 | `voicevox-vvm-17` | The same release | `17.vvm` / 59,304,258 | `eb96b6c71fa80f905a86ec7f221f10fbf31f84c0675f919a25d198d8561e3f9a` |
 | `voicevox-vvm-18` | The same release | `18.vvm` / 62,519,486 | `33e5177ebbe1ec5829769c1017f1294641dbf22c43cd2af4896ae0738a14ed13` |
+| `voicevox-vvm-19` | The same release | `19.vvm` / 60,021,787 | `b9e1c5ddd5b418a6f1d6377d7d00df32c682b580ac9d326675ba4e0b7bb4fc3d` |
 | `voicevox-vvm-20` | The same release | `20.vvm` / 60,535,324 | `fcfa6438d71df86c2013a8f285224fb96b632c4f07486d9855474f3df9a50a09` |
+| `voicevox-vvm-21` | The same release | `21.vvm` / 63,195,138 | `f6b937e953409a65f3d7609335a4dfd19fdd9458be27d988bdd8296034adfaf6` |
+| `voicevox-vvm-22` | The same release | `22.vvm` / 63,409,684 | `1c580f93caaa89f517d2431ee82519eab39c389d1bfb8791035f5c5af71eb17d` |
+| `voicevox-vvm-23` | The same release | `23.vvm` / 60,022,581 | `4e09d14a73e5c3e6ec237cf37aae1ce44464e0d4b8a36e7580cb7b475f494dda` |
+| `voicevox-vvm-24` | The same release | `24.vvm` / 60,024,319 | `3e62f5ce0ac345ed74c0e3bc9051cd99baaed37389e33f64195c9e0e49f34594` |
+| `voicevox-vvm-25` | The same release | `25.vvm` / 60,022,590 | `735e9d62928d3528a31d194d495b860ac2ec20aa978630311b29dc6be0d2de6a` |
 
 - `0.vvm` is the representative pack (decisions ★3 (a) of 2026-11-23 and ★2 (a) of 2026-11-29): Shikoku Metan (四国めたん), Zundamon (ずんだもん), Kasukabe Tsumugi (春日部つむぎ) and Amehare Hau (雨晴はう), with 10 talk styles. The SHA-256 are the digests the release publishes, and the 2026-12-03 downloads matched them.
 - The other packs hold the seven characters whose use `TERMS.txt` limits (Issue #1747): `6.vvm` No.7, `7.vvm` and `16.vvm` 後鬼, `15.vvm` 青山龍星 and もち子さん with 小夜/SAYO and two more styles of ずんだもん, `17.vvm` Voidoll, `18.vvm` ぞん子 with 中部つるぎ, `20.vvm` ユーレイちゃん. The characters and styles are those of each file's `metas.json`. None of these packs is a default or a recommendation, and the setup does not offer them.
+- The remaining eighteen packs (`1` to `5`, `8` to `14`, `19` and `21` to `25.vvm`) hold only characters under the standard terms of `TERMS.txt` (decision ★1 (a) of PR #1778, 2026-12-03), with more styles of characters of other packs. The catalog offers every talk model of the release, 26 files with 44 characters; VOICEVOX Nemo (`n0.vvm`) and the singing voices (`s0.vvm`) stay out. The terms pages are those `TERMS.txt` names, except two that moved: 波音リツ's page says its terms moved to `https://www.canon-voice.com/terms/`, and 離途's site serves its terms at `https://litmus9.com/voicebank`. WhiteCUL's site now shows another page, so its terms were read in a copy of 2025-01-16 on the Internet Archive, and the catalog links that copy; the review and the voice choice say it is a copy of that date. The page of 琴詠ニア (drawn by script on ニコニ・コモンズ) could not be read on 2026-12-03.
 - A voice model comes from its GitHub release (`https://github.com/<repo>/releases/download/<tag>/<file>`), which redirects to `release-assets.githubusercontent.com`. Both hosts were added to the hosts of the model downloads (`HOSTS` in `native/ops/src/downloads/transport.rs`). Only the reviewed packs in `native/model-catalog/src/voicevox.rs` may use the target; each holds its tag and its characters.
 - Each character carries its credit, the page of its own terms and its restrictions. The catalog row of a voice model lists them in `voices`. The license links of the entry are the common `TERMS.txt` of the release (at its commit) and the characters' own pages, which have no pin: they change without notice, so the app links to them.
 - `TERMS.txt` has no entry for Amehare Hau. That character's own terms forbid audio that VOICEVOX did not generate directly, so the character carries the restriction `no_voice_conversion` (decision ★3 (a) of 2026-11-29). The entry carries it too: the confirmation dialog asks for it with its own checkbox, the start request names it in `acknowledged`, and in-app VOICEVOX keeps that character's speech out of the voice conversion.
+- ナースロボ＿タイプＴ's own terms forbid turning its audio into another voice with an AI voice changer, so that character carries `no_voice_conversion` as Amehare Hau does (decision ★3 (a) of 2026-11-29); the review asks for it on `11.vvm`. The wording of `no_voice_conversion` says what both terms share: they do not allow the audio to be turned into another voice by a voice changer. The voice choice also shows the clauses only the own terms of ナースロボ＿タイプＴ and 里石ユカ have, as for 後鬼 and もち子さん. <!-- writing-exempt: the character's name as its terms write it -->
 - The characters whose use `TERMS.txt` limits carry one restriction per limit (`RESTRICTIONS` in `native/model-catalog/src/voicevox.rs`): `personal_non_commercial` (No.7, ユーレイちゃん: individuals, non-commercial only, with fan works and income from streaming allowed), `company_use_needs_permission` (青山龍星, もち子さん, 後鬼, Voidoll: the rights holder's confirmation before use in which a company takes part), `commercial_use_needs_permission` (ぞん子: an inquiry before commercial use) and `no_audio_works` (もち子さん: audio works, voice material and games are left out). An entry carries the kinds of its characters, each once, and a standard character in the same pack carries none. The card names the characters whose terms limit their use. The confirmation dialog says each kind with the characters it is for and asks for it with its own checkbox; the start request names every kind in `acknowledged`. The voice choice repeats the limits of the chosen character under its credit. For 後鬼 and もち子さん it also says the clauses only their own terms have: 後鬼's forbid voicing another character with the voice, もち子さん's using it as another character's voice without the credit, and both forbid voice changers made from the audio (decision ★4 (b) of PR #1778, 2026-12-03). None of these characters' own terms forbids voice conversion, so their speech may go through it.
 - A downloaded voice model writes nothing to the settings: in-app VOICEVOX finds it by catalog id, as chat reading and the local translation find theirs.
 - `.vvm` is a model extension of the distribution check (`tools/distribution_policy.py`), which also refuses the libraries of VOICEVOX CORE in a package.
@@ -640,19 +660,39 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 | ID | 取得元 | ファイル / バイト | SHA-256 |
 |---|---|---|---|
 | `voicevox-vvm-0` | `VOICEVOX/voicevox_vvm`のリリース`0.17.1`（コミット`2c47eb0db00acf5a6dbcc3a6e887d726f9b04d5d`） | `0.vvm` / 59,308,488 | `ecd35374d4182cd883cba5040376f7f888cc6ba248b1c2f4cea07cdb34bb1318` |
+| `voicevox-vvm-1` | 同じリリース | `1.vvm` / 60,571,189 | `e16ffb6fc3e13e1be4ebc3831cc39df019cbac96b28bbed7653a4bb51c4d7d5d` |
+| `voicevox-vvm-2` | 同じリリース | `2.vvm` / 59,308,683 | `2eb9a67e3bce09a7f209eb21a56926fa94476352b6ce874c9acd8f465871a4f4` |
+| `voicevox-vvm-3` | 同じリリース | `3.vvm` / 63,346,737 | `54aeea4aa51c56e87acc1d406fafc2bd980414c36ebceae0830340b83791d3d7` |
+| `voicevox-vvm-4` | 同じリリース | `4.vvm` / 59,304,904 | `716d2900f6b93ba22119af0e236c32fdbf6fea81c519b5d4830afcb2db349522` |
+| `voicevox-vvm-5` | 同じリリース | `5.vvm` / 57,611,312 | `67451cdbc3e473dba4d09c878903a656be9e7030cb5901155e5a51634ed8b318` |
 | `voicevox-vvm-6` | 同じリリース | `6.vvm` / 59,304,854 | `975d29f225cf605b0e75a0bb66f3f952821b16bbfa49a3a9b96a7688bf21abbe` |
 | `voicevox-vvm-7` | 同じリリース | `7.vvm` / 58,326,212 | `d8e3bc97610805901fb7647226a233fe15056f30d1f91d270895c60198625569` |
+| `voicevox-vvm-8` | 同じリリース | `8.vvm` / 59,304,782 | `0625c497f1f22be87d03281676c0292d834e262338e70ccaf83af7f34aa83b99` |
+| `voicevox-vvm-9` | 同じリリース | `9.vvm` / 58,328,935 | `3dca586c0aa553772419bdc090045f9ea73bd9ed82b88b7dd5737bdd6eddee29` |
+| `voicevox-vvm-10` | 同じリリース | `10.vvm` / 58,327,087 | `dea2104b05391fdc37d8c27b4104569d5bff3a52bcb9e4077bb2b1f951c7524a` |
+| `voicevox-vvm-11` | 同じリリース | `11.vvm` / 61,687,324 | `3fb0c0f12ec37fda568020509d6e63a0a6b5d6edf3c2330508c6bf4e3eeb8b82` |
+| `voicevox-vvm-12` | 同じリリース | `12.vvm` / 59,305,189 | `894464a6cbf59bdf930b8406097f44d2f25bb762db5bc71c9e9c31e1f904c715` |
+| `voicevox-vvm-13` | 同じリリース | `13.vvm` / 61,686,018 | `df381d94df92992c4170017d2f1ca386f7a5c3cb559e1bd0578f899910529e29` |
+| `voicevox-vvm-14` | 同じリリース | `14.vvm` / 66,281,498 | `63cbabeb29ee9a4837a2462c77fc5cecd380abb5bdbcda4c40b3c34f8f2f9d38` |
 | `voicevox-vvm-15` | 同じリリース | `15.vvm` / 67,265,793 | `c29b0c0f8e332fcedc2a5de4b4426feb75fc9f587c314da99af8dbc964287221` |
 | `voicevox-vvm-16` | 同じリリース | `16.vvm` / 59,303,880 | `545a2365dbb3f457d2ee9e24b45313968aa4c8351d513f3a79d9922a17569cab` |
 | `voicevox-vvm-17` | 同じリリース | `17.vvm` / 59,304,258 | `eb96b6c71fa80f905a86ec7f221f10fbf31f84c0675f919a25d198d8561e3f9a` |
 | `voicevox-vvm-18` | 同じリリース | `18.vvm` / 62,519,486 | `33e5177ebbe1ec5829769c1017f1294641dbf22c43cd2af4896ae0738a14ed13` |
+| `voicevox-vvm-19` | 同じリリース | `19.vvm` / 60,021,787 | `b9e1c5ddd5b418a6f1d6377d7d00df32c682b580ac9d326675ba4e0b7bb4fc3d` |
 | `voicevox-vvm-20` | 同じリリース | `20.vvm` / 60,535,324 | `fcfa6438d71df86c2013a8f285224fb96b632c4f07486d9855474f3df9a50a09` |
+| `voicevox-vvm-21` | 同じリリース | `21.vvm` / 63,195,138 | `f6b937e953409a65f3d7609335a4dfd19fdd9458be27d988bdd8296034adfaf6` |
+| `voicevox-vvm-22` | 同じリリース | `22.vvm` / 63,409,684 | `1c580f93caaa89f517d2431ee82519eab39c389d1bfb8791035f5c5af71eb17d` |
+| `voicevox-vvm-23` | 同じリリース | `23.vvm` / 60,022,581 | `4e09d14a73e5c3e6ec237cf37aae1ce44464e0d4b8a36e7580cb7b475f494dda` |
+| `voicevox-vvm-24` | 同じリリース | `24.vvm` / 60,024,319 | `3e62f5ce0ac345ed74c0e3bc9051cd99baaed37389e33f64195c9e0e49f34594` |
+| `voicevox-vvm-25` | 同じリリース | `25.vvm` / 60,022,590 | `735e9d62928d3528a31d194d495b860ac2ec20aa978630311b29dc6be0d2de6a` |
 
 - `0.vvm`は代表パックである（2026-11-23の判断★3 (a)、2026-11-29の判断★2 (a)）。四国めたん、ずんだもん、春日部つむぎ、雨晴はうの4人で、読み上げのスタイルは10ある。SHA-256はリリースが公開している値で、2026-12-03に取得したファイルと一致した。
 - ほかのパックには、`TERMS.txt`が使い方を制限する7人が入っている（Issue #1747）。`6.vvm`はNo.7、`7.vvm`と`16.vvm`は後鬼、`15.vvm`は青山龍星ともち子さんで、小夜/SAYOとずんだもんの2つのスタイルも入る。`17.vvm`はVoidoll、`18.vvm`はぞん子と中部つるぎ、`20.vvm`はユーレイちゃんである。人物とスタイルは、各ファイルの`metas.json`のとおりにした。これらのパックは既定にもおすすめにもせず、初期設定でも出さない。
+- 残りの18本（`1`〜`5`、`8`〜`14`、`19`、`21`〜`25.vvm`）には、`TERMS.txt`の標準の規約の人物だけが入っている（PR #1778の判断★1 (a)、2026-12-03）。ほかのパックの人物のスタイルも入る。カタログはリリースの読み上げのモデルをすべて載せ、26ファイルに44人が入る。VOICEVOX Nemo（`n0.vvm`）と歌声（`s0.vvm`）は載せない。規約のページは`TERMS.txt`が挙げるものだが、移った2つは移った先にした。波音リツのページは規約が`https://www.canon-voice.com/terms/`に移ったと書いていて、離途のサイトは規約を`https://litmus9.com/voicebank`に置いている。WhiteCULのサイトは今は別のページを出しているので、規約はInternet Archiveにある2025-01-16の写しで読んだ。カタログもその写しにリンクし、確認の画面と声の選択はその日付の写しだと示す。琴詠ニアの規約のページ（ニコニ・コモンズで画面側で描いている）は、2026-12-03には読めなかった。
 - 声のモデルはGitHubのリリース（`https://github.com/<repo>/releases/download/<タグ>/<ファイル>`）から取得し、`release-assets.githubusercontent.com`へ転送される。2つのホストを、モデルの取得のホスト（`native/ops/src/downloads/transport.rs`の`HOSTS`）に足した。この対象を使えるのは、`native/model-catalog/src/voicevox.rs`の確かめたパックだけで、それぞれがタグと人物を持つ。
 - 人物ごとに、クレジット、本人の規約のページ、制限を持たせた。声のモデルのカタログの行は、これを`voices`に並べる。項目のライセンスのリンクは、リリースの共通の`TERMS.txt`（そのコミットのもの）と、人物ごとの規約のページである。人物のページは予告なく変わるので固定せず、リンクする。
 - `TERMS.txt`には雨晴はうの項目がない。本人の規約が、VOICEVOXで直接生成していない音声を禁じているので、この人物に制限`no_voice_conversion`を付けた（2026-11-29の判断★3 (a)）。項目もこの制限を持つ。確認の画面は別のチェックボックスでこれを求め、取得の要求は`acknowledged`にこれを入れ、アプリ内のVOICEVOXはこの人物の読み上げを声質変換に通さない。
+- ナースロボ＿タイプＴ本人の規約は、その音声をAIのボイスチェンジャーでほかの声にすることを禁じているので、雨晴はうと同じく`no_voice_conversion`を付けた（2026-11-29の判断★3 (a)）。`11.vvm`の確認の画面はこれを求める。`no_voice_conversion`の文言は、2人の規約に共通すること（音声をボイスチェンジャーでほかの声に変えることを認めない）を書く。声の選択は、後鬼ともち子さんと同じく、ナースロボ＿タイプＴと里石ユカの本人の規約にだけある条項も示す。 <!-- writing-exempt: the character's name as its terms write it -->
 - `TERMS.txt`が使い方を制限する人物は、制限ごとに1つの種類を持つ（`native/model-catalog/src/voicevox.rs`の`RESTRICTIONS`）。`personal_non_commercial`（No.7、ユーレイちゃん。個人の非商用に限り、同人の利用と配信による収入は認められる）、`company_use_needs_permission`（青山龍星、もち子さん、後鬼、Voidoll。企業が関わる形で使う前に権利者の確認が要る）、`commercial_use_needs_permission`（ぞん子。商用で使う前に問い合わせが要る）、`no_audio_works`（もち子さん。音声作品、音声素材、ゲームは含まれない）である。項目は人物の種類を1つずつ持ち、同じパックの標準の規約の人物は何も持たない。カードは使い方に条件のある人物の名前を挙げる。確認の画面は種類ごとに対象の人物を挙げて示し、別のチェックボックスで確認を求める。開始の要求は、すべての種類を`acknowledged`に入れる。声の選択は、選んだ人物の制限をクレジットの下に繰り返す。後鬼ともち子さんでは、本人の規約にだけある条項も示す。後鬼の規約は別のキャラクターへの声当てを、もち子さんの規約はクレジットを書かずにほかのキャラクターの声として使うことを禁じ、どちらも音声から作ったボイスチェンジャーを禁じている（PR #1778の判断★4 (b)、2026-12-03）。これらの人物の規約は声質変換を禁じていないので、その読み上げは声質変換に通せる。
 - 取得した声のモデルは設定に何も書かない。チャットの読み取りやローカル翻訳と同じく、アプリ内のVOICEVOXがカタログのIDで見つける。
 - `.vvm`を配布物の検査（`tools/distribution_policy.py`）のモデルの拡張子に入れた。この検査は、VOICEVOX COREのライブラリが配布物に入っていても止める。

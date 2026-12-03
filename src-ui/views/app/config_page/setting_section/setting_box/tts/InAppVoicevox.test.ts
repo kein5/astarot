@@ -106,14 +106,14 @@ test("the uses a character's terms limit are under the chosen voice", async () =
 test("each character's conditions have words in both languages", async () => {
     const s = await setup({}, null);
     const { CONDITIONS } = s.module;
-    assert.deepEqual(Object.values(CONDITIONS), ["amehare_hau", "goki", "mochiko"]);
+    assert.deepEqual(Object.values(CONDITIONS), ["amehare_hau", "goki", "mochiko", "nurse_robo", "satoishi_yuka"]);
     for (const language of ["en", "ja"]) {
         const locale = readLocale(language);
         for (const key of Object.values(CONDITIONS)) assert.equal(typeof localeAt(locale, `voice_ui.voicevox.conditions.${key}`), "string", `${language}: ${key}`);
     }
     const catalog = coreAnswerOf("/get/data/model_download_catalog") as { models: { voices?: { speaker_uuid: string; name: string }[] }[] };
     const named = Object.fromEntries(catalog.models.flatMap(model => model.voices ?? []).map(voice => [voice.speaker_uuid, voice.name]));
-    assert.deepEqual(Object.keys(CONDITIONS).map(uuid => named[uuid]), ["雨晴はう", "後鬼", "もち子さん"]);
+    assert.deepEqual(Object.keys(CONDITIONS).map(uuid => named[uuid]), ["雨晴はう", "後鬼", "もち子さん", "ナースロボ＿タイプＴ", "里石ユカ"]);
     s.unmount();
 });
 

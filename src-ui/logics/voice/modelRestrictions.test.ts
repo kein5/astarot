@@ -9,7 +9,7 @@ import * as languageNames from "../common/languageNames.ts";
 import * as modelCatalog from "./modelCatalog.ts";
 import * as modelHardwareWarning from "./modelHardwareWarning.ts";
 import * as modelRestrictions from "./modelRestrictions.ts";
-import { CHARACTER_RESTRICTIONS, RESTRICTIONS, USE_RESTRICTIONS, canStart, charactersWith, limitedCharacters, nameList, restrictionValues, restrictionsOf, startRequest }
+import { CHARACTER_RESTRICTIONS, RESTRICTIONS, USE_RESTRICTIONS, archivedOn, canStart, charactersWith, limitedCharacters, nameList, restrictionValues, restrictionsOf, startRequest }
     from "./modelRestrictions.ts";
 import { CORE_MODEL_KINDS, coreAnswerOf } from "../test/coreAnswers.ts";
 
@@ -239,6 +239,23 @@ test("every restriction the core's catalog carries has words in the UI", () => {
     assert.ok(kinds.includes("personal_non_commercial") && kinds.includes("no_audio_works"));
     for (const kind of new Set(kinds)) assert.ok(RESTRICTIONS.includes(kind as never), kind);
     const packs = catalog.models.filter(model => model.target === "voicevox");
-    assert.deepEqual(packs.map(model => model.id), ["voicevox-vvm-0", "voicevox-vvm-6", "voicevox-vvm-7", "voicevox-vvm-15", "voicevox-vvm-16", "voicevox-vvm-17",
-        "voicevox-vvm-18", "voicevox-vvm-20"]);
+    // Every talk model of the release, in the order of its file (decision ★1 (a) of PR #1778).
+    assert.deepEqual(packs.map(model => model.id), Array.from({ length: 26 }, (_, n) => `voicevox-vvm-${n}`));
+});
+
+// A terms page its site no longer serves is linked as its copy on the Internet Archive (WhiteCUL's),
+// and the UI says the date of that copy.
+test("a link to a copy on the Internet Archive says its date", () => {
+    assert.equal(archivedOn("https://web.archive.org/web/20250116120251/https://www.whitecul.com/guideline"), "2025-01-16");
+    assert.equal(archivedOn("https://www.whitecul.com/guideline"), null);
+    assert.equal(archivedOn("https://example.com/web.archive.org/web/20250116120251/x"), null);
+    assert.equal(archivedOn(undefined), null);
+    const catalog = coreAnswerOf("/get/data/model_download_catalog") as { models: { voices?: { name: string; terms: string }[] }[] };
+    const archived = catalog.models.flatMap(model => model.voices ?? []).filter(voice => archivedOn(voice.terms));
+    assert.deepEqual([...new Set(archived.map(voice => voice.name))], ["WhiteCUL"]);
+    for (const language of ["en", "ja"]) {
+        const locale = readLocale(language);
+        assert.match(textAt(locale, "model_catalog.voicevox_terms_archived"), /\{\{date\}\}/, language);
+        assert.match(textAt(locale, "voice_ui.voicevox.terms_archived"), /\{\{date\}\}/, language);
+    }
 });

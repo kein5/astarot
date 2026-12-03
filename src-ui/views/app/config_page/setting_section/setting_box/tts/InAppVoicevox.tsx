@@ -5,7 +5,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
-import { USE_RESTRICTIONS } from "../../../../../../logics/voice/modelRestrictions";
+import { archivedOn, USE_RESTRICTIONS } from "../../../../../../logics/voice/modelRestrictions";
 import { useVcRuntimes } from "../../../../../../logics/voice/useVcRuntimes";
 import type { EngineVoices, VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import type { VcRuntimeCatalog } from "../../../../../../logics/voice/useVcRuntimes";
@@ -47,11 +47,14 @@ export const NO_VOICE_CONVERSION = "no_voice_conversion";
 // Amehare Hau has no entry in VOICEVOX's TERMS.txt, and her own terms forbid R18 use and audio
 // VOICEVOX did not generate directly. 後鬼's terms forbid voicing another character with the voice,
 // and もち子さん's using it as another character's voice without the credit, clauses TERMS.txt does
-// not have (decision ★4 (b) of PR #1778, 2026-12-03). Keyed by VOICEVOX's speaker_uuid.
+// not have (decision ★4 (b) of PR #1778, 2026-12-03). ナースロボ＿タイプＴ's and 里石ユカ's own terms
+// have clauses of the same kind (Issue #1747). Keyed by VOICEVOX's speaker_uuid.
 export const CONDITIONS: Readonly<Record<string, string>> = {
     "3474ee95-c274-47f9-aa1a-8322163d96f1": "amehare_hau",
     "0f56c2f2-644c-49c9-8989-94e11f7129d0": "goki",
     "9f3ee141-26ad-437e-97bd-d22298d02ad2": "mochiko",
+    "882a636f-3bac-431a-966d-c5e6bba9f949": "nurse_robo",
+    "cc7baa71-6c74-4399-803b-b60576176a08": "satoishi_yuka",
 };
 
 // One voice of the downloaded voice packs, as /get/data/tts_engine_voices lists it for in-app VOICEVOX.
@@ -163,7 +166,8 @@ export const InAppVoicevoxVoice = ({ draft, setDraft }: InAppVoicevoxVoiceProps)
         {chosen?.credit && <div role="group" aria-label={t("voice_ui.voicevox.credit", { credit: chosen.credit })}>
             <p><strong>{t("voice_ui.voicevox.credit", { credit: chosen.credit })}</strong>
                 {chosen.terms && <>{" · "}<a href={chosen.terms} target="_blank" rel="noreferrer" onClick={event => open(event, chosen.terms ?? "")}>
-                    {t("voice_ui.voicevox.terms", { name: chosen.speaker })}</a></>}</p>
+                    {archivedOn(chosen.terms) ? t("voice_ui.voicevox.terms_archived", { name: chosen.speaker, date: archivedOn(chosen.terms) ?? "" })
+                        : t("voice_ui.voicevox.terms", { name: chosen.speaker })}</a></>}</p>
             {condition && <p role="note">{t(`voice_ui.voicevox.conditions.${condition}`)}</p>}
             {limits.map(kind => <p key={kind} role="note">{t(`model_downloads.restriction.${kind}.note`, { names: chosen.speaker })}</p>)}
             {forbidsConversion && <p role={draft.conversion === "on" ? "status" : undefined}>

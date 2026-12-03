@@ -200,6 +200,27 @@ test("the chosen voice of a restricted character says what its terms limit", asy
     await expect(credit).not.toContainText("does not go through the voice changer");
 });
 
+// Decision ★1 (a) of PR #1778: the packs under the standard terms are offered too. 11.vvm holds a
+// character whose own terms forbid turning its audio into another voice with a voice changer, so its
+// review asks, as 0.vvm's does, to accept that this speech skips the voice changer.
+test("a pack under the standard terms asks only for the voice changer's exception its terms need", async ({ app }) => {
+    const page = app.page;
+    await chooseInApp(app);
+    const setup = page.getByRole("region", { name: "VOICEVOX in the app", exact: true });
+    await setup.getByRole("heading", { name: "VOICEVOX voice packs", exact: true }).click();
+    await expect(setup.locator("[data-model-download]")).toHaveCount(26);
+    const card = setup.getByRole("group", { name: "VOICEVOX 11.vvm", exact: true });
+    await app.unfold(card);
+    await expect(card).not.toContainText("Voices whose terms limit their use");
+    await card.getByRole("button", { name: /^Review download \(/ }).click();
+    const review = page.getByRole("dialog", { name: "Model download and terms" });
+    await expect(review).toContainText("One voice does not go through the voice changer.");
+    await expect(review).toContainText("do not allow its audio to be turned into another voice by a voice changer");
+    await expect(review.getByRole("checkbox")).toHaveCount(2);
+    await review.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+});
+
 // ADR-019 (Decision, item 6 (c)): "About ASTAROT" carries VOICEVOX's attribution, with every
 // character's credit, in every package.
 test("About ASTAROT carries VOICEVOX's attribution and the characters' credits", async ({ app }) => {
@@ -208,5 +229,6 @@ test("About ASTAROT carries VOICEVOX's attribution and the characters' credits",
     const about = page.getByText(/^In-app VOICEVOX uses VOICEVOX CORE \(MIT\)/);
     await expect(about).toContainText("VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう");
     await expect(about).toContainText("VOICEVOX:もち子(cv 明日葉よもぎ), VOICEVOX:小夜/SAYO, VOICEVOX:Voidoll(CV:丹下桜)");
-    await expect(about).toContainText("VOICEVOX:ユーレイちゃん(CV:神崎零).");
+    await expect(about).toContainText("VOICEVOX:ユーレイちゃん(CV:神崎零), VOICEVOX:東北ずん子");
+    await expect(about).toContainText("VOICEVOX:里石ユカ（つぼみ）, VOICEVOX:ブイブイ・コバコ.");
 });

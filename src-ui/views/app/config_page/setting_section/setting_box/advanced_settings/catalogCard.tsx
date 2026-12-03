@@ -3,7 +3,7 @@ import { useI18n } from "@useI18n";
 import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import type { TranslateKeys as Translate } from "../../../../../../logics/errors/errorText.ts";
 import { createLanguageNames } from "../../../../../../logics/common/languageNames";
-import { canStart, RESTRICTIONS, restrictionsOf, restrictionValues } from "../../../../../../logics/voice/modelRestrictions";
+import { archivedOn, canStart, RESTRICTIONS, restrictionsOf, restrictionValues } from "../../../../../../logics/voice/modelRestrictions";
 import type { DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
@@ -215,7 +215,8 @@ export const licenseLabel = (t: Translate, model: Pick<ModelCatalogRow, "license
     const cards = model.licenses.filter((link, index) => isCard(link, index));
     if (isCard(url, model.licenses.indexOf(url))) return cards.length > 1 ? `${t("model_downloads.model_card")} (${cards.indexOf(url) + 1})` : t("model_downloads.model_card");
     const names = voicesOf(model).filter(voice => voice.terms === url).map(voice => voice.name);
-    if (names.length) return t("model_catalog.voicevox_terms", { names: names.join(", ") });
+    const date = archivedOn(url);
+    if (names.length) return date ? t("model_catalog.voicevox_terms_archived", { names: names.join(", "), date }) : t("model_catalog.voicevox_terms", { names: names.join(", ") });
     if (url.startsWith(HUB)) return url.split("/").pop() || url;
     const pages = model.licenses.filter((link, index) => !isCard(link, index) && !link.startsWith(HUB));
     return pages.length > 1 ? `${model.license} (${pages.indexOf(url) + 1})` : model.license;
