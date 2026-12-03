@@ -303,7 +303,8 @@ impl SpeechServer {
         }
     }
 
-    /// Stop and wait. True when the server's child is known to be gone.
+    /// Stop and wait. True when the run ended within `timeout`, its hooks and the causes it writes
+    /// included, and the server's child is known to be gone.
     pub fn close(&self, timeout: Duration) -> bool {
         self.stop();
         let (started, own_thread) = {
@@ -741,12 +742,13 @@ impl Inner {
                 causes.push(Failure::new(Code::SpeechServerNotificationFailed, HOOKS, "on_end_panicked"));
             }
         }
-        self.done.finish();
-        // The thread's last step: a slow write holds up no one who waits for the end, only a
-        // `close` that joins this thread (`docs/spec/error-convention.md`, "Causes").
+        // After the end was told (the state, the hooks) and before `done`: a `close` then waits
+        // for a slow write only within its time limit, and the join after `done` waits for nothing
+        // but the thread's return (`docs/spec/error-convention.md`, "Causes").
         for failure in causes {
             failure.report();
         }
+        self.done.finish();
     }
 }
 

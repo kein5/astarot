@@ -8,8 +8,8 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use astarot_error_codes::{CauseSink, DiagnosticCause};
 use astarot_llama_server::{Code, Device, LlamaServer, Options, State};
@@ -17,12 +17,21 @@ use astarot_llama_server::{Code, Device, LlamaServer, Options, State};
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-llama");
 const WAIT: Duration = Duration::from_secs(10);
 
+/// The process's sink. While `held`, a write waits, as a write to a log that stalls would.
 #[derive(Default)]
-struct Lines(Mutex<Vec<String>>);
+struct Lines(Mutex<Vec<String>>, Mutex<bool>, Condvar);
 
 impl CauseSink for Lines {
     fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
+        drop(self.2.wait_while(self.1.lock().unwrap(), |held| *held).unwrap());
         self.0.lock().unwrap().push(format!("{code}: {cause}"));
+    }
+}
+
+impl Lines {
+    fn hold(&self, held: bool) {
+        *self.1.lock().unwrap() = held;
+        self.2.notify_all();
     }
 }
 
@@ -39,6 +48,7 @@ fn lines() -> &'static Lines {
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    lines().hold(false);
     lines().0.lock().unwrap().clear();
     turn
 }
@@ -154,6 +164,27 @@ fn a_server_that_does_not_get_ready_is_logged_with_why() {
     assert_eq!(failed(folder.options("bad_health")), (Code::LlamaServerReadiness, vec![line.to_owned()]));
     let line = "llama_server_protocol: llama_server.output: line_too_long";
     assert_eq!(failed(folder.options("overflow")), (Code::LlamaServerProtocol, vec![line.to_owned()]));
+}
+
+#[test]
+fn a_write_that_stalls_holds_a_close_up_only_within_its_time_limit() {
+    let _turn = turn();
+    let folder = Folder::new();
+    lines().hold(true);
+    // Let the write go later, so that a close that waited for it without a limit would end too.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(2));
+        lines().hold(false);
+    });
+    let server = LlamaServer::new(folder.options("crash"), None);
+    server.start().unwrap();
+    // The end was told before the write: the owner's wait, and a close that gives up in its time.
+    assert_eq!(server.wait_ready(WAIT), Err(Code::LlamaServerExited));
+    let began = Instant::now();
+    assert!(!server.close(Duration::from_millis(200)));
+    assert!(began.elapsed() < Duration::from_secs(1), "the close took {:?}", began.elapsed());
+    assert!(server.close(WAIT));
+    assert_eq!(written(), ["llama_server_exited: llama_server.launch: exited (exit status 1)"]);
 }
 
 #[test]

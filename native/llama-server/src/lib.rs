@@ -163,6 +163,9 @@ pub struct Health {
 struct Shared {
     health: Health,
     started: bool,
+    /// The run has ended and said all it says: its end, its hook and its causes. A `close` waits
+    /// for this, within its time limit, before it joins the run's thread.
+    finished: bool,
     thread: Option<(ThreadId, JoinHandle<()>)>,
     child: Option<Arc<OwnedChild>>,
     cleanup_ok: bool,
@@ -189,7 +192,7 @@ impl LlamaServer {
                 options,
                 on_end,
                 stop: AtomicBool::new(false),
-                shared: Mutex::new(Shared { health, started: false, thread: None, child: None, cleanup_ok: true }),
+                shared: Mutex::new(Shared { health, started: false, finished: false, thread: None, child: None, cleanup_ok: true }),
                 changed: Condvar::new(),
             }),
         }
@@ -215,6 +218,7 @@ impl LlamaServer {
             Ok(thread) => shared.thread = Some((thread.thread().id(), thread)),
             Err(error) => {
                 shared.health = Health { state: State::Failed, base_url: None, error_code: Some(Code::LlamaServerLaunchFailed) };
+                shared.finished = true;
                 self.inner.changed.notify_all();
                 drop(shared);
                 Failure::io(Code::LlamaServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error).report();
@@ -249,7 +253,8 @@ impl LlamaServer {
         self.inner.changed.notify_all();
     }
 
-    /// Stops and waits. True when the server's child is known to be gone.
+    /// Stops and waits. True when the run ended within `timeout`, its hook and the causes it writes
+    /// included, and the server's child is known to be gone.
     pub fn close(&self, timeout: Duration) -> bool {
         self.stop();
         let thread = {
@@ -258,12 +263,8 @@ impl LlamaServer {
                 Some((id, _)) if *id == std::thread::current().id() => return false,
                 _ => {}
             }
-            let (mut shared, _) = self
-                .inner
-                .changed
-                .wait_timeout_while(shared, timeout, |shared| shared.started && matches!(shared.health.state, State::Preparing | State::Ready | State::Stopping))
-                .unwrap();
-            if matches!(shared.health.state, State::Stopping) && shared.started {
+            let (mut shared, _) = self.inner.changed.wait_timeout_while(shared, timeout, |shared| shared.started && !shared.finished).unwrap();
+            if shared.started && !shared.finished {
                 return false;
             }
             shared.thread.take()
@@ -500,11 +501,14 @@ impl Inner {
         if let Some(hook) = &self.on_end {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(failure)));
         }
-        // The thread's last step: a slow write holds up no one who waits for the end, only a
-        // `close` that joins this thread (`docs/spec/error-convention.md`, "Causes").
+        // After the end was told (the state, the hook) and before `finished`: a `close` then
+        // waits for a slow write only within its time limit, and its join waits for nothing but
+        // the thread's return (`docs/spec/error-convention.md`, "Causes").
         for failure in causes {
             failure.report();
         }
+        self.shared.lock().unwrap().finished = true;
+        self.changed.notify_all();
     }
 }
 

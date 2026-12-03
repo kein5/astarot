@@ -4,10 +4,10 @@
 //! [`astarot_error_codes::DiagnosticCause`]: where, as one of the origins below, and a fixed
 //! reason, with the OS's error number, the server's exit status or the HTTP status it answered
 //! with. The run keeps the two together (`Failure`) and writes them through the process-wide
-//! sink of `astarot-error-codes`, which the core points at its `error.log`, as the last step of the
-//! run's thread: after the failure was told, so that a slow write holds up no one
-//! (`docs/spec/error-convention.md`, "Causes"). A cause never holds what the server printed, the
-//! model's path or the key.
+//! sink of `astarot-error-codes`, which the core points at its `error.log`: once the failure was
+//! told and before the run tells a `close` that it is over, so that a slow write holds a `close`
+//! up only within its time limit (`docs/spec/error-convention.md`, "Causes"). A cause never holds
+//! what the server printed, the model's path or the key.
 
 use crate::Code;
 

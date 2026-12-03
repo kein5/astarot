@@ -2,7 +2,7 @@
 //!
 //! Generated audio is discarded here: no router, user text, microphone or queue. This
 //! trades idle power for latency; it is never enabled by default. Why a standby failed goes to the
-//! diagnostic log as its thread's last step (`crate::cause`).
+//! diagnostic log once its state says so (`crate::cause`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -167,12 +167,14 @@ impl Inner {
             shared.health.state = "failed";
             shared.health.error_code = Some(Code::SpeechServerLowLatencyFailed);
         }
+        // Written once the state says so and before `finished`: a `close` waits for a slow write
+        // only within its time limit, and its join waits for nothing but the thread's return.
+        if let Some(cause) = failed {
+            drop(shared);
+            Failure { code: Code::SpeechServerLowLatencyFailed, cause }.report();
+            shared = self.shared.lock().unwrap();
+        }
         shared.finished = true;
         self.changed.notify_all();
-        drop(shared);
-        // The thread's last step, after `close` was told the standby finished.
-        if let Some(cause) = failed {
-            Failure { code: Code::SpeechServerLowLatencyFailed, cause }.report();
-        }
     }
 }

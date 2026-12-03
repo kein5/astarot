@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use astarot_error_codes::{CauseSink, DiagnosticCause};
@@ -20,12 +20,21 @@ use serde_json::json;
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech");
 const SECOND: Duration = Duration::from_secs(3);
 
+/// The process's sink. While `held`, a write waits, as a write to a log that stalls would.
 #[derive(Default)]
-struct Lines(Mutex<Vec<String>>);
+struct Lines(Mutex<Vec<String>>, Mutex<bool>, Condvar);
 
 impl CauseSink for Lines {
     fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
+        drop(self.2.wait_while(self.1.lock().unwrap(), |held| *held).unwrap());
         self.0.lock().unwrap().push(format!("{code}: {cause}"));
+    }
+}
+
+impl Lines {
+    fn hold(&self, held: bool) {
+        *self.1.lock().unwrap() = held;
+        self.2.notify_all();
     }
 }
 
@@ -42,6 +51,7 @@ fn lines() -> &'static Lines {
 fn turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    lines().hold(false);
     lines().0.lock().unwrap().clear();
     turn
 }
@@ -208,6 +218,26 @@ fn an_end_hook_that_panics_is_logged_after_the_failure() {
             "speech_server_notification_failed: speech_server.hooks: on_end_panicked",
         ]
     );
+}
+
+#[test]
+fn a_write_that_stalls_holds_a_close_up_only_within_its_time_limit() {
+    let _turn = turn();
+    let folder = Folder::new();
+    lines().hold(true);
+    // Let the write go later, so that a close that waited for it without a limit would end too.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(2));
+        lines().hold(false);
+    });
+    let server = server(folder.options("crash", false), launch(FAKE, SECOND), Hooks::default());
+    wait_for(|| server.health().state == State::Failed);
+    // The end was told before the write: the state, and a close that gives up in its time.
+    let began = Instant::now();
+    assert!(!server.close(Duration::from_millis(200)));
+    assert!(began.elapsed() < Duration::from_secs(1), "the close took {:?}", began.elapsed());
+    assert!(server.close(SECOND));
+    assert_eq!(written(), ["speech_server_exited: speech_server.launch: exited (exit status 1)"]);
 }
 
 #[test]
