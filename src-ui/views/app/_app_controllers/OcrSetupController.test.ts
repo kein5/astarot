@@ -52,6 +52,7 @@ async function fixture(context: TestContext, readiness: FixtureState["readiness"
     const show = () => { runtime.render(setup.useOcrSetup).show(); return render(); };
     const models = () => find(render(), node => node.type === "ocr-models")?.props;
     const waiting = () => runtime.render(setup.useOcrSetup).waiting;
+    const store = () => runtime.render(setup.useOcrSetup);
     // A download started from the dialog's card, and the answer of its start; then the answer has come.
     const start = async (id: string, answer: Promise<IpcReply | null>) => {
         const models = s.models();
@@ -60,7 +61,7 @@ async function fixture(context: TestContext, readiness: FixtureState["readiness"
         await settled();
         render();
     };
-    const s = { render, click, show, models, waiting, start, events, state };
+    const s = { render, click, show, models, waiting, setup: store, start, events, state };
     return s;
 }
 
@@ -630,4 +631,18 @@ test("a start whose answer never came is said once, however often the dialog is 
     await s.start("base", Promise.resolve({ ok: false, reason: "unconfirmed" }));
     s.render(); s.render(); s.render();
     assert.equal(s.events.filter(event => event[0] === "warning").length, 1);
+});
+
+test("a start whose answer never came while the dialog was not drawn is said once it is", async context => {
+    const s = await fixture(context, { required_models: ["base"], missing_models: ["base"] });
+    s.show();
+    let answer!: (reply: IpcReply) => void;
+    s.models()?.onStart("base", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    const store = s.setup();
+    assert.equal(store.unanswered, 1, "kept until the controller says it");
+    s.render(); s.render();
+    assert.equal(s.setup().unanswered, 0);
+    assert.deepEqual(s.events.filter(event => event[0] === "warning"), [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
 });

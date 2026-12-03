@@ -451,3 +451,26 @@ test("an apply's answer that comes once another start took the wait's place is n
     s.render();
     assert.equal(s.enables(), 1);
 });
+
+// #1820: a start whose answer never came is said whatever became of the wait in the meantime.
+test("a start whose answer never came is said after a later start took the wait's place, and after the controller came back", async context => {
+    const s = await fixture(context);
+    let answer!: (reply: IpcReply) => void;
+    const review = s.press();
+    review.props.onCatalogStart("small-onnx-int8", new Promise<IpcReply>(resolve => { answer = resolve; }));
+    // A later start from the review takes the wait's place before the first answer comes.
+    review.props.onCatalogStart("small-onnx-float32", accepted("f1", "10", "small-onnx-float32"));
+    await settled();
+    // The engine starting again takes the controller away while the first answer is missing.
+    answer({ ok: false, reason: "unconfirmed" });
+    await settled();
+    assert.deepEqual(s.notices, [], "not said while the controller is away");
+    await s.remount();
+    s.render();
+    assert.deepEqual(s.notices, [["warning", "studio.setup_translation_unanswered translation_setup_unanswered"]]);
+    assert.deepEqual(s.waiting(), { weightType: "small", model: "small-onnx-float32", job: "f1", observed: "10" }, "the later start's wait goes on");
+    s.render();
+    await s.remount();
+    s.render();
+    assert.equal(s.notices.length, 1, "said once, also when the controller comes back again");
+});

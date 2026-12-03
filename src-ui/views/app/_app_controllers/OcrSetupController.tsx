@@ -27,7 +27,7 @@ type ModelReadiness = { required_models?: readonly string[] | null; missing_mode
 // download of the same model started elsewhere neither ends the wait nor counts as the dialog's.
 export const OcrSetupController = () => {
     const { t } = useI18n();
-    const { open, setOpen, waiting, setWaiting, follow, unanswered } = useOcrSetup();
+    const { open, setOpen, waiting, setWaiting, follow, unanswered, clearUnanswered } = useOcrSetup();
     const { currentOcrModelReadiness, getOcrModelReadiness } = useOcr();
     const { state: downloads } = useModelDownloads();
     const { switches: { ocr: { set: setOcrCapture } } } = useMainFunction();
@@ -73,15 +73,14 @@ export const OcrSetupController = () => {
         }
     }, [outcome]);
     // A start whose answer never came says how to go on (as the recognition fix, decision 1 of PR
-    // #1806), whatever became of the wait in the meantime (#1820). Only the starts counted while
-    // this controller is drawn: drawing it again does not say them again.
-    const saidUnanswered = useRef(unanswered);
+    // #1806), whatever became of the wait in the meantime (#1820), also one that came while this
+    // controller was not drawn. Said once: the store forgets it then.
     useEffect(() => {
-        if (unanswered === saidUnanswered.current) return;
-        saidUnanswered.current = unanswered;
+        if (unanswered === 0) return;
+        clearUnanswered();
         const { showNotification_Warning, t } = latest.current;
         showNotification_Warning(t("ocr_setup.start_unanswered"), { category_id: "ocr_setup_unanswered" });
-    }, [unanswered]);
+    }, [unanswered, clearUnanswered]);
 
     if (!open) return null;
     // Closing keeps the wait only while every missing model is on its way from the dialog: chat

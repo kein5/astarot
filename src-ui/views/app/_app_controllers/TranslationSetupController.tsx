@@ -21,7 +21,7 @@ import { TranslationModelReviewDialog } from "../config_page/setting_section/set
 // of the same model, started elsewhere, is neither applied for it nor ends the wait.
 export const TranslationSetupController = () => {
     const { t } = useI18n();
-    const { request, setRequest, waiting, setWaiting, follow, chooseRequests } = useTranslationSetup();
+    const { request, setRequest, waiting, setWaiting, follow, unanswered, clearUnanswered, chooseRequests } = useTranslationSetup();
     const { currentCTranslate2WeightTypeStatus, currentSelectedCTranslate2WeightType, currentSelectedTranslationComputeDevice } = useTranslation();
     const { current: currentTranslationStatus, set: setTranslation } = useMainFunction().switches.translation;
     const { showNotification_Success, showNotification_Warning } = useNotificationStatus();
@@ -57,8 +57,6 @@ export const TranslationSetupController = () => {
     // Cancelled, failed, or a later download or check of the model took its place before its apply
     // went through: its own card says why.
     const abandoned = !applied && (followed === "gone" || ours?.phase === "failed" || ours?.phase === "cancelled");
-    // The start's answer never came: nothing is applied or turned on by itself.
-    const unanswered = !!waiting?.unanswered;
     // Applied once; the core then marks the weight downloaded, and the switch goes on.
     const ready = ours?.phase === "ready" ? ours.job_id : null;
     const sent = useRef<string | null>(null);
@@ -75,13 +73,19 @@ export const TranslationSetupController = () => {
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
             if (currentTranslationStatus.data !== true) setTranslation(true);
-        } else if (unanswered) {
-            setWaiting(null);
-            showNotification_Warning(t("studio.setup_translation_unanswered"), { category_id: "translation_setup_unanswered" });
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
-    }, [arrived, abandoned, unanswered]);
+    }, [arrived, abandoned]);
+    // A start whose answer never came: nothing is applied or turned on by itself, and the notice
+    // says how to go on, whatever became of the wait in the meantime, also one that came while this
+    // controller was not drawn (the engine starting again takes it away). Said once: the store
+    // forgets it then.
+    useEffect(() => {
+        if (unanswered === 0) return;
+        clearUnanswered();
+        showNotification_Warning(t("studio.setup_translation_unanswered"), { category_id: "translation_setup_unanswered" });
+    }, [unanswered, clearUnanswered, showNotification_Warning, t]);
 
     if (!request) return null;
     const close = () => setRequest(null);

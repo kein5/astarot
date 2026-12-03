@@ -27,9 +27,12 @@ export interface OcrSetup {
     // chat reading is turned on. null while none was started.
     waiting: readonly OcrWait[] | null;
     setWaiting: (waiting: readonly OcrWait[] | null) => void;
-    // Counts the dialog's starts whose answer never came (#1820): each is said with how to go on,
-    // whatever became of the wait since, as nothing is turned on by itself.
+    // The dialog's starts whose answer never came and that are not said yet (#1820): the controller
+    // says them with how to go on, whatever became of the wait since, as nothing is turned on by
+    // itself, and clears them. Kept here, so that one that came while the controller was not drawn
+    // is said once it is.
     unanswered: number;
+    clearUnanswered: () => void;
     // A download the dialog started for a model, with the answer of its start; `missing`: the models
     // missing now, all of them waited for.
     follow: (missing: readonly string[], id: string, started: Promise<Sent>) => void;
@@ -118,10 +121,11 @@ const follow = (missing: readonly string[], id: string, started: Promise<Sent>):
             : job === "unknown" ? { id: wait.id, job: null, unanswered: true } : bindJob({ id: wait.id, job: null }, job)));
     });
 };
+const clearUnanswered = (): void => setup.set("unanswered", 0);
 export const useOcrSetup = (): OcrSetup => {
     const { open: setOpen, waiting: setWaiting } = setup.setters;
     return { open: setup.useValue("open"), show: () => setOpen(true), setOpen, waiting: setup.useValue("waiting"), setWaiting, follow,
-        unanswered: setup.useValue("unanswered") };
+        unanswered: setup.useValue("unanswered"), clearUnanswered };
 };
 
 export interface FocusOcrModelsOptions {
