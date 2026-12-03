@@ -14,6 +14,7 @@
 mod audition;
 mod flow;
 pub mod platform;
+mod recording;
 mod voicevox;
 
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
@@ -208,6 +209,8 @@ pub struct Voice {
     /// The saved phrases being sent whose audio plays in place of reading them aloud (#1746): the
     /// slot by the message's id, from the send's admission to its answer.
     saved_phrases: Mutex<HashMap<String, &'static str>>,
+    /// A saved phrase's speech being recorded into its audio (#1746).
+    recorder: Arc<recording::Recorder>,
 }
 
 /// The places in-app VOICEVOX looks in at each start.
@@ -510,6 +513,7 @@ impl Voice {
             voicevox,
             voicevox_places,
             saved_phrases: Mutex::new(HashMap::new()),
+            recorder: recording::Recorder::new(),
         });
         let _ = voice.route.configure(settings.routing == "managed", Duration::from_secs(3), voice.gate_suppresses_direct(&settings));
         voice.apply_direct_policy(&settings);
@@ -1323,23 +1327,115 @@ impl Voice {
     /// index rate, the runtime and the worker's choices of the live conversion. Refused while a
     /// conversion runs: it holds the GPU, and the audition would compete with the voice heard.
     fn rvc_audition_worker(&self, core: &Core, request: &audition::RvcRequest) -> Result<astarot_voice_conversion::PreparedRvc, String> {
-        let health = self.direct.health();
-        if self.direct_engine.lock().unwrap().is_some() && (health.requested || health.pending || health.stopping) {
+        if self.converting() {
             return Err("voice_audition_conversion_running".into());
         }
         let (model, index) = core.rvc_model_files(&request.entry).ok_or("voice_audition_model_missing")?;
         let direct = core.config().read_json(DIRECT_KEY);
-        // The runtime the live conversion uses, or else the one the app set up.
+        let runtime = self.rvc_runtime(&direct)?;
+        self.prepare_rvc_worker(core, &audition::rvc_start_options(request, &runtime, &model, &index, &direct))
+    }
+
+    /// A live conversion runs, starts or stops: it holds the GPU, and a worker of one's own would
+    /// compete with the voice heard.
+    fn converting(&self) -> bool {
+        let health = self.direct.health();
+        self.direct_engine.lock().unwrap().is_some() && (health.requested || health.pending || health.stopping)
+    }
+
+    /// The runtime the live conversion uses, or else the one the app set up.
+    fn rvc_runtime(&self, direct: &Value) -> Result<String, String> {
         let installed = self.runtimes.state()["installed"]["rvc"].as_str().unwrap_or_default().to_owned();
-        let runtime = [direct["rvc_runtime"].as_str().unwrap_or_default().to_owned(), installed]
+        [direct["rvc_runtime"].as_str().unwrap_or_default().to_owned(), installed]
             .into_iter()
             .find(|path| !path.trim().is_empty() && astarot_voice_conversion::worker::runtime_complete(Path::new(path)))
-            .ok_or(VcCode::VcRuntimeMissing.as_str())?;
-        let options = with_block(&audition::rvc_start_options(request, &runtime, &model, &index, &direct), Some(core.config().read_json(keys::RVC_BLOCK_MS)));
+            .ok_or_else(|| VcCode::VcRuntimeMissing.as_str().to_owned())
+    }
+
+    /// An RVC worker of its own for `options`, with the saved block and the DirectML runtime. Its
+    /// refusals are the voice changer's codes.
+    fn prepare_rvc_worker(&self, core: &Core, options: &Value) -> Result<astarot_voice_conversion::PreparedRvc, String> {
+        let options = with_block(options, Some(core.config().read_json(keys::RVC_BLOCK_MS)));
         let env = core.config().environment();
         let directml = astarot_voice_conversion::runtime::directml_libraries(&env.state_dir.join("vc_runtimes")).map(|found| found.lib);
-        // The audition's refusals are its own codes; the worker's are the voice changer's.
         astarot_voice_conversion::process::prepare_rvc(&options, &self.platform.rvc_worker(&env.app_dir), directml.as_deref()).map_err(|error| error.code().to_owned())
+    }
+
+    /// The worker a saved phrase's recording converts with (#1746): the live conversion's model,
+    /// index, pitch and index rate, as the voice changer page saved them. Refused while a live
+    /// conversion runs (`saved_phrase_recording_conversion_running`) and without a model
+    /// (`saved_phrase_recording_model_missing`).
+    fn recording_worker(&self, core: &Core) -> Result<astarot_voice_conversion::PreparedRvc, String> {
+        if self.converting() {
+            return Err("saved_phrase_recording_conversion_running".into());
+        }
+        let direct = core.config().read_json(DIRECT_KEY);
+        let model = direct["rvc_model"].as_str().unwrap_or_default();
+        if model.trim().is_empty() {
+            return Err("saved_phrase_recording_model_missing".into());
+        }
+        let runtime = self.rvc_runtime(&direct)?;
+        let index = direct["rvc_index"].as_str().unwrap_or_default();
+        // Without an index file the rate has nothing to blend and is 0, as in the RVC audition.
+        let index_rate = if index.is_empty() { json!(0) } else { direct["rvc_index_rate"].clone() };
+        let mut options = json!({
+            "engine": "rvc", "runtime": runtime, "model": model, "index": index, "pitch": direct["rvc_pitch"].clone(), "index_rate": index_rate,
+        });
+        for (key, saved) in [("device", "rvc_device"), ("threads", "rvc_threads"), ("highpass", "rvc_highpass")] {
+            if let Some(value) = direct.get(saved).filter(|value| !value.is_null()) {
+                options[key] = value.clone();
+            }
+        }
+        self.prepare_rvc_worker(core, &options)
+    }
+
+    /// Starts recording the saved phrase `slot` (its words `text`, in `language`) into its audio
+    /// (#1746, recording.rs). Refused while speech is off (`saved_phrase_recording_speech_off`): the
+    /// voice is the one TTS reads with, from a server that runs. When TTS goes through the voice
+    /// changer, the worker is checked first ([`Voice::recording_worker`]).
+    pub(crate) fn start_saved_phrase_recording(&self, core: &Core, slot: &'static str, text: String, language: Option<String>) -> Reply {
+        let status = self.bus.status();
+        if status.closed || !status.tts_enabled {
+            return refused(409, "saved_phrase_recording_speech_off");
+        }
+        let prepared = if self.bus.settings().conversion == "on" {
+            match self.recording_worker(core) {
+                Ok(prepared) => Some(prepared),
+                Err(code) => return refused(409, &code),
+            }
+        } else {
+            None
+        };
+        let bus = self.bus.clone();
+        let owner = self.core.clone();
+        let job: recording::Job = Box::new(move |token, stage| {
+            let (frames, convertible) = bus.synthesize(&text, language.as_deref(), token).map_err(|error| error.failure_code().to_owned())?;
+            let speech = recording::collect(frames, token)?;
+            let (clip, converted) = match prepared.filter(|_| convertible) {
+                Some(prepared) => {
+                    stage.set("converting");
+                    (recording::convert(&prepared, &speech, token)?, true)
+                }
+                None => (speech, false),
+            };
+            token.check().map_err(|error| error.code().to_owned())?;
+            stage.set("saving");
+            let core = owner.upgrade().ok_or("saved_phrase_recording_closed")?;
+            core.keep_recorded_saved_phrase(slot, &clip, &text, converted)
+        });
+        match self.recorder.start(slot, recording::TIMEOUT, job) {
+            Ok(state) => ok(state),
+            Err(code) => refused(409, code),
+        }
+    }
+
+    pub(crate) fn saved_phrase_recording(&self) -> Value {
+        self.recorder.status()
+    }
+
+    pub(crate) fn stop_saved_phrase_recording(&self) -> Value {
+        self.recorder.stop();
+        self.recorder.status()
     }
 
     /// The bundled server of `role` for a TTS audition (#1398 ★2, decided on 2026-11-28): the one
@@ -1505,8 +1601,10 @@ impl Voice {
             }
             let output = self.direct_output()?;
             if mode == "converted" {
-                // The live conversion's worker comes first: an RVC audition ends (#415).
+                // The live conversion's worker comes first: an RVC audition ends (#415), and so
+                // does a saved phrase's recording, which may be converting (#1746).
                 self.audition.stop_rvc();
+                self.recorder.stop();
             }
             // One monitor setting covers TTS and converted voice; passthrough is never monitored.
             let monitor = if mode == "converted" { self.bus.settings().monitor_choice().map(|(device, volume)| MonitorSpec { device: device.to_owned(), volume }) } else { None };
@@ -2015,6 +2113,9 @@ impl Core {
         let Some(voice) = self.voice() else { return };
         if !voice.audition.close(Duration::from_secs(2)) {
             self.step("[voice] audition shutdown pending");
+        }
+        if !voice.recorder.close(Duration::from_secs(2)) {
+            self.step("[voice] saved phrase recording shutdown pending");
         }
         voice.runtimes.request_close();
         if !voice.runtimes.close(Duration::from_secs(2)) {

@@ -492,8 +492,9 @@ pub const SAVED_PHRASE_MAX_CHARS: usize = 500;
 pub const SAVED_PHRASE_AUDIO_MAX_MS: u64 = 30_000;
 /// The longest name of a chosen file that a slot keeps to show it, in characters.
 pub const SAVED_PHRASE_AUDIO_NAME_MAX_CHARS: usize = 255;
-/// Where a slot's audio came from: a WAV file the user chose (#1746).
-pub const SAVED_PHRASE_AUDIO_SOURCES: [&str; 1] = ["file"];
+/// Where a slot's audio came from (#1746): a WAV file the user chose, or the phrase's own speech
+/// recorded after the voice conversion.
+pub const SAVED_PHRASE_AUDIO_SOURCES: [&str; 2] = ["file", "recording"];
 
 /// The hotkeys' actions: the fixed ones, then one per saved phrase (#445).
 const HOTKEY_ACTIONS: [&str; 9] = [
@@ -547,23 +548,36 @@ pub fn is_saved_phrase_audio_file(slot: &str, file: &str) -> bool {
         .is_some_and(|digits| digits.len() == 16 && digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-/// A slot's audio (#1746): `{"file", "source", "name", "ms"}`, the file in the core's folder
-/// ([`is_saved_phrase_audio_file`]), where it came from ([`SAVED_PHRASE_AUDIO_SOURCES`]), the
-/// name of the file the user chose (one line, for the settings to show) and how long it plays.
+/// A slot's audio (#1746): the file in the core's folder ([`is_saved_phrase_audio_file`]), where it
+/// came from ([`SAVED_PHRASE_AUDIO_SOURCES`]) and how long it plays, with
+///
+/// - for a chosen file, `{"file", "source": "file", "name", "ms"}`: the name of the file the user
+///   chose (one line, for the settings to show);
+/// - for a recording, `{"file", "source": "recording", "text", "converted", "ms"}`: the words it
+///   was recorded from (so that the settings can say when the phrase changed since), and whether
+///   the voice changer converted it.
+///
 /// Only the core writes it; anything else is not a slot's audio.
 fn saved_phrase_audio(slot: &str, value: &Value) -> Option<Value> {
     let audio = value.as_object()?;
     let file = audio.get("file")?.as_str()?;
-    let source = audio.get("source")?.as_str()?;
-    let name = audio.get("name")?.as_str()?;
     let ms = audio.get("ms")?.as_u64()?;
-    let name_ok = !name.trim().is_empty() && name.chars().count() <= SAVED_PHRASE_AUDIO_NAME_MAX_CHARS && !name.chars().any(char::is_control);
-    (audio.len() == 4
-        && is_saved_phrase_audio_file(slot, file)
-        && SAVED_PHRASE_AUDIO_SOURCES.contains(&source)
-        && name_ok
-        && (1..=SAVED_PHRASE_AUDIO_MAX_MS).contains(&ms))
-    .then(|| json!({ "file": file, "source": source, "name": name, "ms": ms }))
+    if !is_saved_phrase_audio_file(slot, file) || !(1..=SAVED_PHRASE_AUDIO_MAX_MS).contains(&ms) {
+        return None;
+    }
+    match audio.get("source")?.as_str()? {
+        "file" => {
+            let name = audio.get("name")?.as_str()?;
+            let name_ok = !name.trim().is_empty() && name.chars().count() <= SAVED_PHRASE_AUDIO_NAME_MAX_CHARS && !name.chars().any(char::is_control);
+            (audio.len() == 4 && name_ok).then(|| json!({ "file": file, "source": "file", "name": name, "ms": ms }))
+        }
+        "recording" => {
+            let text = saved_phrase_text(value)?;
+            let converted = audio.get("converted")?.as_bool()?;
+            (audio.len() == 5 && !text.trim().is_empty()).then(|| json!({ "file": file, "source": "recording", "text": text, "converted": converted, "ms": ms }))
+        }
+        _ => None,
+    }
 }
 
 /// One slot as the core keeps it: `{"text": phrase}`, with `"audio"` when the slot has audio it

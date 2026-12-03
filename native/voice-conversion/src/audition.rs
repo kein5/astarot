@@ -1,5 +1,6 @@
 //! A short sample converted by an RVC worker of its own, for the voice audition of the RVC
-//! catalog (#415).
+//! catalog (#415), and a saved phrase's speech converted the same way before it is kept as the
+//! phrase's audio (#1746, [`convert_within`]).
 //!
 //! The worker is started first, since loading its networks takes seconds; the sample is made
 //! meanwhile. Once the worker is ready, the sample goes to it in blocks at the pace it plays, as
@@ -30,6 +31,9 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_AGE_NS: i64 = 2_000_000_000;
 /// The longest sample: 10 seconds of 48 kHz mono s16le.
 pub const MAX_SAMPLE_BYTES: usize = 10 * p::RATE as usize * 2;
+/// The longest saved phrase's speech (#1746): 30 seconds of 48 kHz mono s16le, as long as a
+/// phrase's audio may be.
+pub const MAX_SPEECH_BYTES: usize = 30 * p::RATE as usize * 2;
 
 /// Converts `sample` (48 kHz mono s16le, made by `make_sample` while the worker loads) and hands
 /// each answer to `write` with its state (`converted` or `vad_silence`, which is silence).
@@ -38,6 +42,17 @@ pub const MAX_SAMPLE_BYTES: usize = 10 * p::RATE as usize * 2;
 /// The worker has ended when this returns.
 pub fn convert_sample<E: From<Error>>(
     prepared: &PreparedRvc,
+    make_sample: &mut dyn FnMut() -> Result<Vec<u8>, E>,
+    write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), E>,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<(), E> {
+    convert_within(prepared, MAX_SAMPLE_BYTES, make_sample, write, check)
+}
+
+/// [`convert_sample`] of a sample of at most `limit` bytes.
+pub fn convert_within<E: From<Error>>(
+    prepared: &PreparedRvc,
+    limit: usize,
     make_sample: &mut dyn FnMut() -> Result<Vec<u8>, E>,
     write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), E>,
     check: &dyn Fn() -> Result<(), E>,
@@ -51,7 +66,7 @@ pub fn convert_sample<E: From<Error>>(
             return Err(failed.into());
         }
     };
-    let result = converse(&worker, prepared, make_sample, write, check);
+    let result = converse(&worker, prepared, limit, make_sample, write, check);
     let ended = worker.end();
     match result {
         Ok(()) if !ended => Err(Error::new(Code::VcCleanupFailed).into()),
@@ -62,12 +77,13 @@ pub fn convert_sample<E: From<Error>>(
 fn converse<E: From<Error>>(
     worker: &WorkerPipe,
     prepared: &PreparedRvc,
+    limit: usize,
     make_sample: &mut dyn FnMut() -> Result<Vec<u8>, E>,
     write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), E>,
     check: &dyn Fn() -> Result<(), E>,
 ) -> Result<(), E> {
     let mut sample = make_sample()?;
-    if sample.len() > MAX_SAMPLE_BYTES {
+    if sample.len() > limit {
         return Err(Error::new(Code::VoiceAuditionSampleInvalid).into());
     }
     check()?;

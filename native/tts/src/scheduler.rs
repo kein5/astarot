@@ -612,6 +612,20 @@ impl VoiceEventBus {
         true
     }
 
+    /// Makes the speech of `text`, in `language`, as typed chat would be read aloud now but always
+    /// its words as written, and does not play it (#1746: a saved phrase recorded into its audio).
+    /// Also whether the voice goes through the conversion: the settings ask for it and the
+    /// voice's terms allow it. Nothing is queued, so nothing waits or is cut for it; `token` stops
+    /// it. Whether speech is on is the caller's to check: a bundled server is found only while it
+    /// runs.
+    pub fn synthesize(&self, text: &str, language: Option<&str>, token: &CancelToken) -> Result<(Frames, bool), TtsError> {
+        let settings = self.settings();
+        let settings = VoiceSettings { mode: "original".into(), ..(*settings).clone() };
+        let event = SpeechMessageEvent { source_language: language.map(str::to_owned), ..SpeechMessageEvent::new("recording", Source::Chat, text) };
+        let (frames, convertible) = synthesize(&self.inner, &settings, &event, token)?;
+        Ok((frames, convertible && settings.conversion == "on"))
+    }
+
     pub fn status(&self) -> VoiceStatus {
         let mut state = self.inner.state();
         state.observation_id = monotonic_ns().max(state.observation_id + 1);
@@ -885,10 +899,14 @@ fn utterance(inner: &Arc<Inner>, job: &Job, token: &CancelToken) -> Result<(Fram
         // Played as it is: a converted voice is kept converted in the file (#1746).
         return Ok((clip.frames_iter(), false));
     }
-    let settings = &job.settings;
+    synthesize(inner, &job.settings, &job.event, token)
+}
+
+/// The speech of `event` by `settings`, and whether its voice may go through the conversion.
+fn synthesize(inner: &Inner, settings: &VoiceSettings, event: &SpeechMessageEvent, token: &CancelToken) -> Result<(Frames, bool), TtsError> {
     let resolve = inner.resolve_server.clone();
     let resolver = resolve.as_ref().map(|resolve| &**resolve as &dyn Fn(&str) -> Result<String, TtsError>);
-    let request = settings.request_for(&job.event, resolver)?;
+    let request = settings.request_for(event, resolver)?;
     let provider = if request.engine == SPEECHCPP {
         (inner.provider_factory)(&request.url)?
     } else {

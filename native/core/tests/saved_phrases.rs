@@ -281,3 +281,125 @@ fn a_saved_phrases_audio_that_cannot_be_read_is_reported_as_its_speech_failing()
     assert!(run.played().is_empty());
     run.ui.stop();
 }
+
+// ---------------------------------------------------------------- recording (#1746)
+
+impl Run {
+    fn record(&self, slot: &str) -> Value {
+        self.ui.request("/run/record_saved_phrases_audio", Some(json!({ "slot": slot })))
+    }
+
+    /// The outcome and error code of recording `run`, once it ended.
+    fn recorded(&self, run: &Value) -> (Value, Value) {
+        let mut state = Value::Null;
+        eventually("the recording ends", || {
+            state = self.ui.ok("/get/data/saved_phrases_recording", None);
+            state["state"] == "idle" && state["last_run"] == *run
+        });
+        (state["outcome"].clone(), state["error_code"].clone())
+    }
+
+    fn phrase(&self, slot: &str) -> Value {
+        self.ui.ok("/get/data/saved_phrases", None)[slot].clone()
+    }
+}
+
+/// An RVC runtime and a voice model the fake worker accepts (`behaviour` in the model file).
+fn rvc_files(behaviour: &str) -> (tempfile::TempDir, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("rvc");
+    std::fs::create_dir_all(runtime.join("lib")).unwrap();
+    std::fs::write(runtime.join("lib").join(astarot_voice_conversion::worker::ort_library()), b"x").unwrap();
+    for asset in astarot_voice_conversion::worker::ASSETS {
+        let path = runtime.join("assets").join(asset);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+    let model = dir.path().join("voice.pth");
+    std::fs::write(&model, behaviour).unwrap();
+    (dir, json!({ "rvc_runtime": runtime.to_str().unwrap(), "rvc_model": model.to_str().unwrap(), "rvc_index": "", "rvc_pitch": 5, "rvc_index_rate": 0.7, "rvc_device": "cpu", "rvc_threads": 2 }))
+}
+
+#[test]
+fn a_phrase_is_recorded_as_read_aloud_and_kept_as_its_audio_without_playing_anything() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": serde_json::from_str::<Value>(FEATURES_ON).unwrap(),
+        "SAVED_PHRASES": { "saved_phrase_1": { "text": "こんにちは" }, "saved_phrase_2": { "text": "" } } }));
+    let server = FakeTts::speechcpp(0.5);
+    // TTS reads with a server that runs: off, nothing is recorded.
+    assert_eq!(error_code(&run.record("saved_phrase_1")), "saved_phrase_recording_speech_off");
+    run.speaking(&server);
+    assert_eq!(error_code(&run.record("saved_phrase_2")), "saved_phrase_recording_no_text");
+    assert_eq!(error_code(&run.ui.request("/run/record_saved_phrases_audio", Some(json!({ "slot": "saved_phrase_9" })))), "saved_phrase_audio_request_invalid");
+
+    let started = run.record("saved_phrase_1");
+    assert_eq!(started["status"], 200, "{started}");
+    assert_eq!((started["result"]["state"].clone(), started["result"]["slot"].clone()), (json!("recording"), json!("saved_phrase_1")));
+    assert_eq!(run.recorded(&started["result"]["run"]), (json!("completed"), Value::Null));
+    let audio = run.phrase("saved_phrase_1")["audio"].clone();
+    assert_eq!((audio["source"].clone(), audio["text"].clone(), audio["converted"].clone()), (json!("recording"), json!("こんにちは"), json!(false)));
+    assert_eq!(audio["ms"], 500, "the speech as the server made it");
+    let file = audio["file"].as_str().unwrap();
+    let clip = Clip::open(&run.ui.dir.join("saved_phrases").join(file)).unwrap();
+    assert_eq!((clip.sample_rate(), clip.channels()), (24000, 1));
+    let asked = server.requests();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["input"], "こんにちは", "the words as written, read as typed text is");
+    // Nothing was played or queued: the recording is not speech.
+    assert!(run.voice.played().is_empty(), "the recording reached an output");
+    assert_eq!(run.status()["accepted"], 0);
+    // A recording sent from the hotkey plays as the slot's audio.
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "p-1", "message": "こんにちは", "saved_phrase": "saved_phrase_1" })));
+    // Half a second at 24 kHz, mono.
+    eventually("the recording plays", || run.played() == vec![(24000, 1, 24000)]);
+    assert_eq!(server.requests().len(), 1, "it was not read aloud again");
+    let log = run.process_log();
+    assert!(!log.contains("こんにちは"), "the words reached the log");
+    // The start-up's answer names every read; a poll of the recording is not logged itself.
+    let polls = log.lines().filter(|line| line.contains(r#""endpoint":"/get/data/saved_phrases_recording""#)).count();
+    assert_eq!(polls, 0, "a poll reached the log");
+    run.ui.stop();
+}
+
+#[test]
+fn a_recording_through_the_voice_changer_is_converted_by_a_worker_of_its_own() {
+    let (files, direct) = rvc_files("convert");
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": serde_json::from_str::<Value>(FEATURES_ON).unwrap(),
+        "SAVED_PHRASES": { "saved_phrase_3": { "text": "hello" } }, "DIRECT_VOICE_SETTINGS": direct }));
+    let server = FakeTts::speechcpp(0.4);
+    run.speaking(&server);
+    assert_eq!(run.ui.request("/set/data/voice_settings", Some(json!({ "conversion": "on" })))["status"], 200);
+    let started = run.record("saved_phrase_3");
+    assert_eq!(started["status"], 200, "{started}");
+    assert_eq!(run.recorded(&started["result"]["run"]), (json!("completed"), Value::Null));
+    let audio = run.phrase("saved_phrase_3")["audio"].clone();
+    assert_eq!((audio["source"].clone(), audio["converted"].clone()), (json!("recording"), json!(true)));
+    let clip = Clip::open(&run.ui.dir.join("saved_phrases").join(audio["file"].as_str().unwrap())).unwrap();
+    assert_eq!((clip.sample_rate(), clip.channels()), (48000, 1), "the voice changer's output");
+    assert!(clip.duration() >= std::time::Duration::from_millis(350), "{:?}", clip.duration());
+    // The live conversion's values, without an index file the rate is 0.
+    assert_eq!(std::fs::read_to_string(files.path().join("rvc").join("asked-pitch")).unwrap(), "5 0");
+    assert!(run.voice.played().is_empty(), "the recording reached an output");
+    // Without a model the voice changer cannot convert, and nothing is recorded.
+    assert_eq!(run.ui.request("/set/data/direct_voice_settings", Some(json!({ "rvc_model": "" })))["status"], 200);
+    assert_eq!(error_code(&run.record("saved_phrase_3")), "saved_phrase_recording_model_missing");
+    run.ui.stop();
+}
+
+#[test]
+fn a_recording_can_be_stopped_and_keeps_nothing() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": serde_json::from_str::<Value>(FEATURES_ON).unwrap(),
+        "SAVED_PHRASES": { "saved_phrase_1": { "text": "hello" } } }));
+    let server = FakeTts::speechcpp(0.5);
+    run.speaking(&server);
+    // A server that takes its time to speak.
+    server.set_pace(std::time::Duration::from_millis(400));
+    let started = run.record("saved_phrase_1");
+    assert_eq!(started["status"], 200, "{started}");
+    assert_eq!(error_code(&run.record("saved_phrase_1")), "saved_phrase_recording_busy");
+    let stopped = run.ui.ok("/run/stop_saved_phrases_recording", None);
+    assert_eq!(stopped["slot"], "saved_phrase_1");
+    assert_eq!(run.recorded(&started["result"]["run"]), (json!("stopped"), Value::Null));
+    assert!(run.phrase("saved_phrase_1").get("audio").is_none(), "a stopped recording kept audio");
+    assert!(run.kept().is_empty());
+    run.ui.stop();
+}

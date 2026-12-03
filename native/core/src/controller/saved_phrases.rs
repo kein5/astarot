@@ -15,6 +15,11 @@
 //!   slot's hotkey and the control panel do (`Voice::play_saved_phrase`). A slot with a phrase is
 //!   sent as typed text with `"saved_phrase"`, and its audio plays in place of reading the phrase
 //!   aloud (`messages.rs`, `Voice::spoken`).
+//! - `/run/record_saved_phrases_audio` `{"slot"}`: records the slot's phrase, read aloud as typed
+//!   text would be and converted when TTS goes through the voice changer, into its audio
+//!   (`voice/recording.rs`, decision 2 of the 2026-11-17 plan on #445). It answers at once with the
+//!   recording's state, which `/get/data/saved_phrases_recording` gives while it runs and
+//!   `/run/stop_saved_phrases_recording` ends. Nothing of it is played.
 //!
 //! The audio plays only as speech does: while TTS is on and the voice is not muted, and never
 //! through the voice conversion. The endpoints refuse while the experimental feature
@@ -164,6 +169,38 @@ impl Core {
         ok(self.set_saved_phrase_audio(slot, Some(audio)))
     }
 
+    /// Keeps a recording of `slot`'s words `text` as its audio (#1746): `converted` when the voice
+    /// changer converted it.
+    pub(crate) fn keep_recorded_saved_phrase(&self, slot: &'static str, clip: &Clip, text: &str, converted: bool) -> Result<(), String> {
+        let _change = CHANGES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let folder = self.saved_phrases_folder();
+        let file = format!("{slot}-{}.wav", random_hex());
+        let saved = std::fs::create_dir_all(&folder).map_err(|_| ClipError::WriteFailed).and_then(|()| clip.save(&folder.join(&file)));
+        if let Err(error) = saved {
+            self.step(&format!("[saved phrases] the recording could not be kept ({})", error.code()));
+            return Err(error.code().to_owned());
+        }
+        let audio = json!({ "file": file, "source": "recording", "text": text, "converted": converted, "ms": length_ms(clip) });
+        self.set_saved_phrase_audio(slot, Some(audio));
+        Ok(())
+    }
+
+    fn record_saved_phrase_audio(&self, data: &Value) -> Reply {
+        let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID) };
+        if !self.saved_phrases_on() {
+            return refused(409, FEATURE_OFF);
+        }
+        let phrases = self.config().read(keys::SAVED_PHRASES);
+        let text = phrases.get(slot).and_then(|phrase| phrase.get("text")).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        if text.is_empty() {
+            return refused(409, "saved_phrase_recording_no_text");
+        }
+        let Some(voice) = self.voice() else { return refused(409, "saved_phrase_recording_speech_off") };
+        // The language the user speaks, as typed text is read aloud in it.
+        let language = super::messages::Snapshot::capture(self, &super::messages::CHAT, None).source_language;
+        voice.start_saved_phrase_recording(self, slot, text, language)
+    }
+
     fn remove_saved_phrase_audio(&self, data: &Value) -> Reply {
         let Some(slot) = slot_of(data, &["slot"]) else { return refused(400, REQUEST_INVALID) };
         if !self.saved_phrases_on() {
@@ -202,6 +239,16 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/import_saved_phrases_audio", OPEN, |core, data| core.import_saved_phrase_audio(data));
     b.with("/run/remove_saved_phrases_audio", OPEN, |core, data| core.remove_saved_phrase_audio(data));
     b.with("/run/play_saved_phrases_audio", OPEN, |core, data| core.play_saved_phrase_audio(data));
+    b.with("/run/record_saved_phrases_audio", OPEN, |core, data| core.record_saved_phrase_audio(data));
+    b.with("/get/data/saved_phrases_recording", OPEN, |core, _| match core.voice() {
+        Some(voice) => ok(voice.saved_phrase_recording()),
+        None => refused(409, "saved_phrase_recording_speech_off"),
+    });
+    // Answered as it arrives: it only stops.
+    b.with("/run/stop_saved_phrases_recording", OPEN, |core, _| match core.voice() {
+        Some(voice) => ok(voice.stop_saved_phrase_recording()),
+        None => refused(409, "saved_phrase_recording_speech_off"),
+    });
 }
 
 #[cfg(test)]
