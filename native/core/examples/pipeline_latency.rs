@@ -581,6 +581,13 @@ fn main() {
         line: Arc::new(move |line: String| {
             let at = monotonic_ns();
             if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                // A measurement that stops says why: the code and the reason, never a text.
+                if value["status"].as_u64().is_some_and(|status| status != 200) {
+                    eprintln!(
+                        "[pipeline] the core answered {} with {} {} ({})",
+                        value["endpoint"], value["status"], value["result"]["error_code"], value["result"]["details"]["reason"]
+                    );
+                }
                 lines.0.lock().unwrap().lines.push((at, value));
                 lines.1.notify_all();
             }
