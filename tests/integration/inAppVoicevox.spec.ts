@@ -15,7 +15,14 @@ const TERMS = {
     zunko: "https://zunko.jp/con_ongen_kiyaku.html",
     tsumugi: "https://tsumugi-official.studio.site/rule",
     hau: "https://amehau.com/?page_id=225",
+    // The pages TERMS.txt of the release names for the characters of 15.vvm (Issue #1747).
+    ryusei: "https://www.virvoxproject.com/voicevoxの利用規約",
+    mochiko: "https://vtubermochio.wixsite.com/mochizora/利用規約",
+    sayo: "https://316soramegu.wixsite.com/sayo-official/guideline",
 };
+// A pack with characters whose terms limit their use (Issue #1747): ずんだもん's extra styles, 青山龍星,
+// もち子さん and 小夜/SAYO.
+const MIXED = "voicevox-vvm-15";
 
 /** The package ships the VOICEVOX worker from the next start of the core. */
 function shipWorker(app: App) {
@@ -26,10 +33,10 @@ function shipWorker(app: App) {
 
 /** The voice pack is on the PC, as its download leaves it. The core lists its voices from the
  *  catalog and never reads the file, so a placeholder does. */
-function placePack(app: App) {
-    const folder = path.join(app.state, "downloaded_models", PACK, REVISION);
+function placePack(app: App, id = PACK) {
+    const folder = path.join(app.state, "downloaded_models", id, REVISION);
     mkdirSync(folder, { recursive: true });
-    writeFileSync(path.join(folder, "0.vvm"), "");
+    writeFileSync(path.join(folder, `${id.replace("voicevox-vvm-", "")}.vvm`), "");
 }
 
 /** The TTS page with in-app VOICEVOX chosen in a package that ships the worker. */
@@ -132,6 +139,67 @@ test("the chosen voice shows its credit, its terms, the VRChat hint, and Amehare
     await expect(hau).toContainText("its speech does not go through the voice changer (RVC)");
 });
 
+// Issue #1747; ADR-019 (Decision, item 4): a pack that holds characters whose terms limit their
+// use names them on its card, and its review says each restriction with the characters it is for,
+// with a checkbox of its own. Nothing is downloaded before every one is ticked, and Back starts nothing.
+test("a pack with restricted characters names them, and its review asks for each restriction", async ({ app }) => {
+    const page = app.page;
+    await chooseInApp(app);
+    const setup = page.getByRole("region", { name: "VOICEVOX in the app", exact: true });
+    await setup.getByRole("heading", { name: "VOICEVOX voice packs", exact: true }).click();
+    const card = setup.getByRole("group", { name: "VOICEVOX 15.vvm", exact: true });
+    await app.unfold(card);
+    await expect(card).toContainText("Voices: ずんだもん, 青山龍星, もち子さん, 小夜/SAYO");
+    await expect(card).toContainText("Voices whose terms limit their use: 青山龍星, もち子さん");
+    await card.getByRole("button", { name: /^Review download \(/ }).click();
+
+    const review = page.getByRole("dialog", { name: "Model download and terms" });
+    await expect(review).toContainText("Use with a company needs the rights holder's confirmation.");
+    await expect(review).toContainText("The terms of 青山龍星 and もち子さん need the rights holder's confirmation first when a company takes part in the use.");
+    await expect(review).toContainText("The terms of もち子さん leave audio works");
+    await expect(review).not.toContainText("does not go through the voice changer");
+    await review.locator("summary").filter({ hasText: "Breakdown" }).click();
+    const terms = review.getByRole("link");
+    await expect(terms.filter({ hasText: "青山龍星: terms" })).toHaveAttribute("href", TERMS.ryusei);
+    await expect(terms.filter({ hasText: "もち子さん: terms" })).toHaveAttribute("href", TERMS.mochiko);
+    await expect(terms.filter({ hasText: "小夜/SAYO: terms" })).toHaveAttribute("href", TERMS.sayo);
+
+    const start = review.getByRole("button", { name: "Agree and download", exact: true });
+    await review.getByRole("checkbox", { name: "I have checked the license and the size, and I agree to the download." }).check();
+    await review.getByRole("checkbox", { name: "Before I use the voice of 青山龍星 and もち子さん with a company, I will get the rights holder's confirmation." }).check();
+    await expect(start).toBeDisabled();
+    await review.getByRole("checkbox", { name: /^I will not use the voice of もち子さん in audio works/ }).check();
+    await expect(start).toBeEnabled();
+    await review.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    expect(existsSync(path.join(app.state, "downloaded_models", MIXED))).toBe(false);
+});
+
+// Issue #1747: under a chosen voice whose terms limit its use, the limits, with its exact credit
+// and its terms, and the clauses only its own terms have; its voice may go through the voice
+// changer, as its terms do not forbid it.
+test("the chosen voice of a restricted character says what its terms limit", async ({ app }) => {
+    const page = app.page;
+    placePack(app);
+    placePack(app, MIXED);
+    await chooseInApp(app);
+    const voice = page.getByLabel("Voice", { exact: true });
+    // ずんだもん's styles of both packs are in one group.
+    await expect(voice.locator("optgroup")).toHaveCount(7);
+    await expect(voice.locator('optgroup[label="ずんだもん"] option')).toHaveCount(6);
+    await voice.selectOption("20");
+    await expect.poll(() => (app.settings().VOICE_SETTINGS as Record<string, unknown> | undefined)?.engine_voice_id).toBe("20");
+    const credit = page.getByRole("group", { name: "Credit: VOICEVOX:もち子(cv 明日葉よもぎ)", exact: true });
+    await expect(credit.getByRole("link", { name: "もち子さん's terms" })).toHaveAttribute("href", TERMS.mochiko);
+    // The clauses of her own terms (decision ★4 (b) of PR #1778), then the limits of TERMS.txt.
+    const notes = credit.getByRole("note");
+    await expect(notes).toHaveCount(3);
+    await expect(notes.nth(0)).toContainText("もち子さん's own terms forbid using the voice as the voice of another character without the credit");
+    await expect(notes.nth(1)).toContainText("when a company takes part in the use. They set conditions on other uses too, commercial use by individuals included.");
+    await expect(notes.nth(2)).toContainText("The terms of もち子さん leave audio works");
+    await expect(credit).not.toContainText("does not go through the voice changer");
+});
+
 // ADR-019 (Decision, item 6 (c)): "About ASTAROT" carries VOICEVOX's attribution, with every
 // character's credit, in every package.
 test("About ASTAROT carries VOICEVOX's attribution and the characters' credits", async ({ app }) => {
@@ -139,4 +207,6 @@ test("About ASTAROT carries VOICEVOX's attribution and the characters' credits",
     await app.openSettings("About ASTAROT");
     const about = page.getByText(/^In-app VOICEVOX uses VOICEVOX CORE \(MIT\)/);
     await expect(about).toContainText("VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう");
+    await expect(about).toContainText("VOICEVOX:もち子(cv 明日葉よもぎ), VOICEVOX:小夜/SAYO, VOICEVOX:Voidoll(CV:丹下桜)");
+    await expect(about).toContainText("VOICEVOX:ユーレイちゃん(CV:神崎零).");
 });

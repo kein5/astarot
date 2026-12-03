@@ -63,7 +63,9 @@ test("#476: Japanese strings put no space between Japanese and a Latin word", ()
     const units = new Set(["ms", "Hz", "GB", "GiB", "MB"]);
     const spaced = new RegExp(`([A-Za-z][\\w.-]*) (?=${jp})|${jp} ([A-Za-z][\\w.-]*)`, "g");
     const lines = locale("ja").split("\n").filter(line => !line.trim().startsWith("#") && line.includes('"')).filter(line => {
-        const value = line.split('"').slice(1).join('"');
+        // A VOICEVOX credit is written exactly as the voice's terms write it, such as
+        // VOICEVOX:もち子(cv 明日葉よもぎ) (ADR-019, Issue #1747).
+        const value = line.split('"').slice(1).join('"').replace(/VOICEVOX:[^、。"]*/g, "");
         // A URL or an English sentence keeps its spaces.
         if (/https?:\/\/|[A-Za-z]+\. /.test(value)) return false;
         return [...value.matchAll(spaced)].some(match => !units.has(match[1] ?? match[2]));

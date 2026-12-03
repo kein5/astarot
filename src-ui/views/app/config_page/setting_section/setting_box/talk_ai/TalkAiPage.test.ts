@@ -16,6 +16,13 @@ const provider = (id: string, cloud: boolean, vision = true, model: string | nul
     model, direct_client: id === "gemini" });
 const CATALOG = [provider("openai", true), provider("omni", false)];
 
+// What a text field asks of useSaveButtonLogic (useSettingsLogics.ts SaveButtonLogicOptions).
+interface SaveRequest {
+    variable: unknown;
+    validate?: (value: string) => string | null;
+    refusals?: readonly string[];
+}
+
 // Where the page runs: in the app (Tauri) or not, how the system's opener answers, the layout the
 // other catalogs use, and the voice settings the virtual microphone is read from.
 interface PageOptions {
@@ -36,6 +43,8 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
     const said: { key: unknown; values: unknown }[] = [];
     const t = (key: unknown, values?: unknown) => { said.push({ key, values }); return key; };
     const checks: string[] = [];
+    // What each text field asked of useSaveButtonLogic: its check and its words for the core's refusals.
+    const fields: SaveRequest[] = [];
     const shown: TalkView = { ...INITIAL_VIEW, catalog: CATALOG, key: { configured: false, stored: false }, ...view };
     const setting = (data: unknown) => ({ state: "ok", data });
     // The page's reads go through the session, which says a refusal on the page (#1328): the same
@@ -61,7 +70,12 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
                 currentTalkAiGeminiModel: setting(saved.gemini_model ?? ""), setTalkAiGeminiModel: record("setTalkAiGeminiModel"),
                 currentTalkAiVoice: setting(saved.voice ?? ""), setTalkAiVoice: record("setTalkAiVoice"),
                 currentTalkAiInstructions: setting(saved.instructions ?? ""), setTalkAiInstructions: record("setTalkAiInstructions") }),
-            useSaveButtonLogic: (request: { variable: unknown }) => ({ variable: request.variable, onChangeFunction: "change", saveFunction: "save", leaveFunction: "leave", revert: "revert", error: null }),
+            // A field with words of its own for the core's refusals says, under it, what its save logic says.
+            useSaveButtonLogic: (request: SaveRequest) => {
+                fields.push(request);
+                return { variable: request.variable, onChangeFunction: "change", saveFunction: "save", leaveFunction: "leave", revert: "revert",
+                    error: request.refusals ? `refused in ${request.refusals[0]}` : null };
+            },
         },
         "@ui_configs": { openai_auth_key_url: "https://platform.openai.com/api-keys" },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: options.settings ?? { routing: "managed" } }) },
@@ -106,7 +120,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         drawing = runtime;
         return drawAll(runtime.render(module.TalkAi));
     };
-    return { tree, draw, keys, reads, checks, calls, said, runtime };
+    return { tree, draw, keys, reads, checks, calls, said, fields, runtime };
 }
 
 const partNamed = (nodes: TreeNode[], name: string) => {
@@ -666,6 +680,23 @@ test("the voice and instructions line says what is in use, and every saved setti
     const ids = ["talk_ai.local_url", "talk_ai.gemini_model", "talk_ai.voice", "talk_ai.instructions"];
     assert.deepEqual([Object.keys(idle).sort(), Object.keys(locked).sort()], [[...ids].sort(), [...ids].sort()]);
     assert.deepEqual(ids.map(id => [idle[id], locked[id]]), ids.map(() => ["ok", "pending"]));
+});
+
+// #1504: the instructions are checked by the core's rule before they are sent. A refusal, the
+// field's or the core's, is said under the field in the field's own words, not in backend_errors'
+// sentence about the server's ws:// address.
+test("the instructions are checked before they are sent, and a refusal is said under them in their own words", async context => {
+    const page = await talkPage(context, { catalog: WITH_GEMINI });
+    const nodes = page.tree();
+    const field = page.fields.find(request => request.refusals?.includes("talk_ai.instructions.errors"));
+    assert.ok(field?.validate, "the instructions' field checks what it sends");
+    assert.equal(field.validate("Answer briefly in Japanese.\nUse polite words."), null);
+    assert.equal(field.validate("あ".repeat(talkAi.INSTRUCTIONS_MAX_CHARS + 1)), "talk_ai.instructions.errors.too_long");
+    assert.deepEqual(valuesOf(page.said, "talk_ai.instructions.errors.too_long"), { count: talkAi.INSTRUCTIONS_MAX_CHARS + 1 }, "the length is said");
+    assert.equal(field.validate("Answer\tbriefly"), "talk_ai.instructions.errors.talk_settings_invalid");
+    // Under the fold, the field says what its save logic says.
+    const entry = nodes.find(node => node.type === "entry" && node.props.setting_id === "talk_ai.instructions");
+    assert.equal(entry?.props.error, "refused in talk_ai.instructions.errors");
 });
 
 // #388: only the user knows whether the model on their own server takes images, so the switch that

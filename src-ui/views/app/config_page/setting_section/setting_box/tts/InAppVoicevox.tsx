@@ -5,6 +5,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useVoice } from "../../../../../../logics/voice/useVoice";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
+import { USE_RESTRICTIONS } from "../../../../../../logics/voice/modelRestrictions";
 import { useVcRuntimes } from "../../../../../../logics/voice/useVcRuntimes";
 import type { EngineVoices, VoiceSettings } from "../../../../../../logics/voice/useVoice";
 import type { VcRuntimeCatalog } from "../../../../../../logics/voice/useVcRuntimes";
@@ -44,8 +45,14 @@ export const useInAppVoicevoxOffered = () => {
 export const NO_VOICE_CONVERSION = "no_voice_conversion";
 // Characters whose own terms add conditions the voice choice says (decision ★2 (a) of 2026-11-29):
 // Amehare Hau has no entry in VOICEVOX's TERMS.txt, and her own terms forbid R18 use and audio
-// VOICEVOX did not generate directly. Keyed by VOICEVOX's speaker_uuid.
-const CONDITIONS: Readonly<Record<string, string>> = { "3474ee95-c274-47f9-aa1a-8322163d96f1": "amehare_hau" };
+// VOICEVOX did not generate directly. 後鬼's terms forbid voicing another character with the voice,
+// and もち子さん's using it as another character's voice without the credit, clauses TERMS.txt does
+// not have (decision ★4 (b) of PR #1778, 2026-12-03). Keyed by VOICEVOX's speaker_uuid.
+export const CONDITIONS: Readonly<Record<string, string>> = {
+    "3474ee95-c274-47f9-aa1a-8322163d96f1": "amehare_hau",
+    "0f56c2f2-644c-49c9-8989-94e11f7129d0": "goki",
+    "9f3ee141-26ad-437e-97bd-d22298d02ad2": "mochiko",
+};
 
 // One voice of the downloaded voice packs, as /get/data/tts_engine_voices lists it for in-app VOICEVOX.
 export interface InAppVoice {
@@ -98,7 +105,7 @@ export interface InAppVoicevoxVoiceProps {
 }
 
 // The voice part: where it reads, the voice, and what its terms ask (the credit, the VRChat hint,
-// the conditions and the voice changer). Checking asks the core for the voices of the downloaded
+// the conditions, the uses its terms limit and the voice changer). Checking asks the core for the voices of the downloaded
 // packs; nothing is started.
 export const InAppVoicevoxVoice = ({ draft, setDraft }: InAppVoicevoxVoiceProps) => {
     const { t } = useI18n();
@@ -116,6 +123,8 @@ export const InAppVoicevoxVoice = ({ draft, setDraft }: InAppVoicevoxVoiceProps)
     const gpuRoute = answer?.gpu_route === true;
     const forbidsConversion = !!chosen?.restrictions?.includes(NO_VOICE_CONVERSION);
     const condition = chosen?.speaker_uuid ? CONDITIONS[chosen.speaker_uuid] : undefined;
+    // What the character's terms limit, as its pack's review said it (Issue #1747).
+    const limits = (chosen?.restrictions ?? []).filter(kind => (USE_RESTRICTIONS as readonly string[]).includes(kind));
     const open = async (event: MouseEvent<HTMLAnchorElement>, link: string) => {
         if (!isTauri()) return;
         event.preventDefault();
@@ -156,6 +165,7 @@ export const InAppVoicevoxVoice = ({ draft, setDraft }: InAppVoicevoxVoiceProps)
                 {chosen.terms && <>{" · "}<a href={chosen.terms} target="_blank" rel="noreferrer" onClick={event => open(event, chosen.terms ?? "")}>
                     {t("voice_ui.voicevox.terms", { name: chosen.speaker })}</a></>}</p>
             {condition && <p role="note">{t(`voice_ui.voicevox.conditions.${condition}`)}</p>}
+            {limits.map(kind => <p key={kind} role="note">{t(`model_downloads.restriction.${kind}.note`, { names: chosen.speaker })}</p>)}
             {forbidsConversion && <p role={draft.conversion === "on" ? "status" : undefined}>
                 {t(draft.conversion === "on" ? "voice_ui.voicevox.no_conversion_active" : "voice_ui.voicevox.no_conversion")}</p>}
             <Description text={t("voice_ui.voicevox.credit_hint", { credit: chosen.credit })} />

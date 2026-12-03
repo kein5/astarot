@@ -693,6 +693,41 @@ test("a model's guidance lines say the measured memory, where it was checked and
     assert.deepEqual(await linesOf({ state: "pending" }, { bytes: null }), ["model_downloads.validation_summary", "model_downloads.validation_pending_heavy"]);
 });
 
+// Issue #1747: a VOICEVOX voice pack with characters whose terms limit their use names them on its
+// card, and its review says each restriction with the characters it is for, in the UI language,
+// with a box of its own.
+test("a voice pack's card and review name the characters whose terms limit their use", async context => {
+    const pack = model("voicevox-vvm-15", { target: "voicevox", name: "VOICEVOX 15.vvm", license: "VOICEVOX 音声モデル 利用規約", notice: "voicevox",
+        restrictions: ["company_use_needs_permission", "no_audio_works"], voices: [
+            { name: "ずんだもん", terms: "https://zunko.jp/con_ongen_kiyaku.html", restrictions: [] },
+            { name: "青山龍星", terms: "https://www.virvoxproject.com/voicevoxの利用規約", restrictions: ["company_use_needs_permission"] },
+            { name: "もち子さん", terms: "https://vtubermochio.wixsite.com/mochizora/利用規約", restrictions: ["company_use_needs_permission", "no_audio_works"] },
+            { name: "小夜/SAYO", terms: "https://316soramegu.wixsite.com/sayo-official/guideline", restrictions: [] }] });
+    for (const [language, list] of [["en", "青山龍星 and もち子さん"], ["ja", "青山龍星、もち子さん"]]) {
+        const p = await catalogPage(context, { catalog: catalogOf([pack]) }, { i18n: { language } });
+        const card = cardNamed(p.draw({ targets: ["voicevox"] }), "VOICEVOX 15.vvm");
+        assert.deepEqual(texts(card, "p").filter(line => line.startsWith("model_catalog.voicevox")), [
+            `model_catalog.voicevox_characters {"names":"ずんだもん, 青山龍星, もち子さん, 小夜/SAYO"}`, `model_catalog.voicevox_limited {"names":"青山龍星, もち子さん"}`]);
+        buttonNamed(card, "model_downloads.review").props.onClick();
+        const dialog = findIn(p.draw(), isDialog);
+        const notes = named(dialog, "RestrictionNote").map(node => node.props);
+        assert.deepEqual(notes.map(note => [note.kind, note.names]), [["company_use_needs_permission", list], ["no_audio_works", "もち子さん"]], language);
+        const license = "VOICEVOX 音声モデル 利用規約";
+        assert.deepEqual(texts(dialog, "label").slice(1), [`model_downloads.restriction.company_use_needs_permission.acknowledge {"license":"${license}","names":"${list}"}`,
+            `model_downloads.restriction.no_audio_works.acknowledge {"license":"${license}","names":"もち子さん"}`]);
+        // The note says the characters: drawn, it gives them to its words.
+        assert.match(textOf(drawPart(dialog, "RestrictionNote", notes[1])), /model_downloads\.restriction\.no_audio_works\.note \{"license":"[^"]+","names":"もち子さん"\}/);
+        const boxes = () => ofType(findIn(p.draw(), isDialog), "input");
+        for (const box of boxes().slice(0, 2)) box.props.onChange({ target: { checked: true } });
+        const start = () => buttonNamed(findIn(p.draw(), isDialog), "model_downloads.start");
+        assert.equal(start().props.disabled, true, "one restriction still to tick");
+        boxes()[2].props.onChange({ target: { checked: true } });
+        start().props.onClick();
+        assert.deepEqual(p.sent.at(-1), ["/run/start_model_download", { id: "voicevox-vvm-15", consent: true, catalog_version: "v7",
+            acknowledged: ["company_use_needs_permission", "no_audio_works"] }]);
+    }
+});
+
 test("the review shows what the download is, where it goes and what it needs, and starts only once everything is ticked", async context => {
     const row = model("m", { name: "Model · Q8_0", target: "asr", restrictions: ["non_commercial", "gemma_terms"], license: "CC-BY-NC-4.0",
         artifacts: [{ filename: "model.gguf", size: GiB }, { filename: "vocab.json", size: 2048 }] });

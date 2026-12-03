@@ -15,7 +15,7 @@ use serde::{Serialize, Serializer};
 use super::speechcpp;
 use crate::url::quote;
 
-pub const CATALOG_VERSION: &str = "2026-12-03.1";
+pub const CATALOG_VERSION: &str = "2026-12-03.2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {
@@ -88,11 +88,21 @@ pub fn restrictions_for(target: &str, license: &str) -> Vec<&'static str> {
 /// before a download starts (`acknowledged` of `/run/start_model_download`), in the order they
 /// are listed. `non_commercial`: a Creative Commons NonCommercial license (CC-BY-NC-4.0 and its
 /// -SA and -ND variants). `gemma_terms`: the Gemma Terms of Use, whose Prohibited Use Policy
-/// binds whoever uses the model, not only who distributes it (ADR-015). `no_voice_conversion`: a
-/// VOICEVOX character whose terms forbid audio that VOICEVOX did not generate directly; the app
-/// keeps its speech out of the voice conversion (ADR-019). A new kind is added here and in the
-/// UI's texts.
-pub const RESTRICTIONS: [&str; 3] = ["non_commercial", "gemma_terms", voicevox::NO_VOICE_CONVERSION];
+/// binds whoever uses the model, not only who distributes it (ADR-015). Then the kinds of the
+/// VOICEVOX characters' terms ([`voicevox::RESTRICTIONS`], ADR-019): `no_voice_conversion`, a
+/// character whose terms forbid audio that VOICEVOX did not generate directly, whose speech the app
+/// keeps out of the voice conversion; and the uses `TERMS.txt` restricts (Issue #1747):
+/// `personal_non_commercial`, `company_use_needs_permission`, `commercial_use_needs_permission` and
+/// `no_audio_works`. A new kind is added here and in the UI's texts.
+pub const RESTRICTIONS: [&str; 7] = [
+    "non_commercial",
+    "gemma_terms",
+    voicevox::NO_VOICE_CONVERSION,
+    voicevox::PERSONAL_NON_COMMERCIAL,
+    voicevox::COMPANY_USE_NEEDS_PERMISSION,
+    voicevox::COMMERCIAL_USE_NEEDS_PERMISSION,
+    voicevox::NO_AUDIO_WORKS,
+];
 
 /// The words of one part of a license string, in upper case.
 fn license_words(part: &str) -> Vec<String> {
@@ -502,7 +512,8 @@ mod translation_tests {
             .filter(|m| m.target != TRANSLATION_TARGET && !m.restrictions().is_empty())
             .map(|m| (m.id.clone(), m.restrictions()))
             .collect();
-        assert_eq!(restricted, [("voicevox-vvm-0".to_owned(), vec![voicevox::NO_VOICE_CONVERSION])]);
+        let packs: Vec<(String, Vec<&str>)> = voicevox::VOICE_PACKS.iter().map(|pack| (pack.model.id.to_owned(), pack.restrictions())).collect();
+        assert_eq!(restricted, packs);
         let irodori = catalog().into_iter().find(|m| m.id == "irodori-v4-large-q8").unwrap();
         assert_eq!(license_restrictions(&irodori.license), ["gemma_terms"]);
         assert_eq!(irodori.restrictions(), Vec::<&str>::new());
@@ -629,5 +640,24 @@ mod voicevox_tests {
         other_file.artifacts[0].filename = "0.onnx".into();
         assert_eq!(validate_catalog(&[other_file]), Err("catalog_invalid"));
         assert_eq!(validate_catalog(&[entry]), Ok(()));
+    }
+
+    // Every pack comes from the same release by its own file, and carries the restrictions of its
+    // characters, which the download asks for apart from the consent (Issue #1747).
+    #[test]
+    fn every_pack_comes_from_the_release_with_its_characters_restrictions() {
+        let entries: Vec<Model> = catalog().into_iter().filter(|m| m.target == VOICEVOX_TARGET).collect();
+        assert_eq!(entries.len(), voicevox::VOICE_PACKS.len());
+        for entry in &entries {
+            let file = &entry.artifacts[0].filename;
+            assert_eq!(artifact_url(entry, &entry.artifacts[0]), format!("https://github.com/VOICEVOX/voicevox_vvm/releases/download/0.17.1/{file}"));
+            assert!(entry.restrictions().iter().all(|kind| RESTRICTIONS.contains(kind)), "{}", entry.id);
+        }
+        let mixed = entries.iter().find(|m| m.id == "voicevox-vvm-15").unwrap();
+        assert_eq!(mixed.restrictions(), [voicevox::COMPANY_USE_NEEDS_PERMISSION, voicevox::NO_AUDIO_WORKS]);
+        assert!(license_restrictions(&mixed.license).is_empty(), "the characters' terms, not the license string");
+        for kind in voicevox::RESTRICTIONS {
+            assert!(RESTRICTIONS.contains(&kind), "{kind}");
+        }
     }
 }

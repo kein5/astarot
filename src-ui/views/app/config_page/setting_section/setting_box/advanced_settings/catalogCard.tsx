@@ -3,7 +3,7 @@ import { useI18n } from "@useI18n";
 import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import type { TranslateKeys as Translate } from "../../../../../../logics/errors/errorText.ts";
 import { createLanguageNames } from "../../../../../../logics/common/languageNames";
-import { canStart, RESTRICTIONS, restrictionsOf } from "../../../../../../logics/voice/modelRestrictions";
+import { canStart, RESTRICTIONS, restrictionsOf, restrictionValues } from "../../../../../../logics/voice/modelRestrictions";
 import type { DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
@@ -182,9 +182,10 @@ export const modelCard = ({ id, name, entry, status, sources, layout, pressable,
 };
 
 // What a model's license restricts (modelRestrictions.ts), said before the consent: marked
-// like a warning, and naming the license. The checkbox under the consent acknowledges it.
+// like a warning, and naming the license, or for a VOICEVOX voice pack the characters whose terms
+// restrict it (`names`). The checkbox under the consent acknowledges it.
 const RESTRICTION_KINDS: readonly string[] = RESTRICTIONS;
-const RestrictionNote = ({ kind, license, id }: { kind: string; license: string; id: string }) => {
+const RestrictionNote = ({ kind, license, names, id }: { kind: string; license: string; names?: string; id: string }) => {
     const { t } = useI18n();
     const key = RESTRICTION_KINDS.includes(kind) ? kind : "other";
     // The title on its own line, so the two sentences need no joining rule per language; the
@@ -193,7 +194,7 @@ const RestrictionNote = ({ kind, license, id }: { kind: string; license: string;
         <span className={styles.warning_mark} aria-hidden="true" />
         <span className={styles.restriction_text}>
             <strong>{t(`model_downloads.restriction.${key}.title`)}</strong>{" "}
-            <span>{t(`model_downloads.restriction.${key}.note`, { license })}</span>
+            <span>{t(`model_downloads.restriction.${key}.note`, names === undefined ? { license } : { license, names })}</span>
         </span>
     </p>;
 };
@@ -248,6 +249,8 @@ export interface ModelReviewParts {
     acknowledge: (kind: string, checked: boolean) => void;
     // The prefix of the restriction notes' ids, which their checkboxes point to.
     restrictionId: string;
+    // The UI language, which lists the characters a restriction names.
+    language?: string;
     linkError: string | null;
     openLink: (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
     busy: boolean;
@@ -255,9 +258,11 @@ export interface ModelReviewParts {
 }
 
 export const modelReview = ({ t, dialog, onClose, selected, companion, withFiles, warning, requirements, breakdownEnd, consent, setConsent,
-    acknowledged, acknowledge, restrictionId, linkError, openLink, busy, onStart }: ModelReviewParts) => {
+    acknowledged, acknowledge, restrictionId, language, linkError, openLink, busy, onStart }: ModelReviewParts) => {
     const models = [selected, ...(companion ? [companion] : [])];
     const restrictions = restrictionsOf(selected);
+    // The words of each restriction: the license, and the characters of a voice pack it names.
+    const values = (kind: string) => restrictionValues(selected, kind, language);
     // The consent and every restriction ticked: only then may the review start.
     const agreed = canStart(selected, consent, acknowledged);
     const link = (url: string, label: string) => <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer">{label}</a>;
@@ -268,7 +273,8 @@ export const modelReview = ({ t, dialog, onClose, selected, companion, withFiles
             {/* One line per file: its name, license and size (decided on 2026-11-27, #1266). */}
             {models.map(model => <p key={model.id}>{[model.name, model.license, fileSize(model.total_bytes)].filter(Boolean).join(" · ")}</p>)}
             {withFiles}
-            {restrictions.map(kind => <RestrictionNote key={kind} kind={kind} license={selected.license} id={`${restrictionId}-${kind}`} />)}
+            {restrictions.map(kind => <RestrictionNote key={kind} kind={kind} license={selected.license} names={values(kind).names}
+                id={`${restrictionId}-${kind}`} />)}
             {warning}
             <p>{t(`model_downloads.notice_${selected.notice}`)}</p>
             {requirements}
@@ -295,7 +301,7 @@ export const modelReview = ({ t, dialog, onClose, selected, companion, withFiles
         {restrictions.filter(kind => RESTRICTION_KINDS.includes(kind)).map(kind => <label key={kind} className={styles.checkLabel}>
             <input type="checkbox" checked={acknowledged.includes(kind)} aria-describedby={`${restrictionId}-${kind}`}
                 onChange={event => acknowledge(kind, event.target.checked)} />
-            {t(`model_downloads.restriction.${kind}.acknowledge`, { license: selected.license })}</label>)}
+            {t(`model_downloads.restriction.${kind}.acknowledge`, values(kind))}</label>)}
         <DialogFooter>
             <Button autoFocus onClick={onClose}>{t("model_downloads.back")}</Button>
             {/* Start is the dialog's main action: blue (#462). */}

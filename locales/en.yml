@@ -531,7 +531,7 @@ config_page:
         # #1266: the fold with the notice's English original, under its wording in another UI language.
         vrchat_disclaimer_original: "English original"
         voicevox_heading: "VOICEVOX"
-        voicevox: "In-app VOICEVOX uses VOICEVOX CORE (MIT), the ONNX Runtime built for VOICEVOX and the Open JTalk dictionary (BSD-3-Clause), which you download from their official releases. Voices: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう."
+        voicevox: "In-app VOICEVOX uses VOICEVOX CORE (MIT), the ONNX Runtime built for VOICEVOX and the Open JTalk dictionary (BSD-3-Clause), which you download from their official releases. Voices: VOICEVOX:四国めたん, VOICEVOX:ずんだもん, VOICEVOX:春日部つむぎ, VOICEVOX:雨晴はう, VOICEVOX:No.7, VOICEVOX:後鬼, VOICEVOX:青山龍星, VOICEVOX:もち子(cv 明日葉よもぎ), VOICEVOX:小夜/SAYO, VOICEVOX:Voidoll(CV:丹下桜), VOICEVOX:ぞん子, VOICEVOX:中部つるぎ, VOICEVOX:ユーレイちゃん(CV:神崎零)."
     search:
         placeholder: "Search settings..."
         label: "Search settings"
@@ -2437,6 +2437,10 @@ voice_ui:
         no_conversion_active: "\"Speak through voice conversion\" is on, but this voice plays as itself: its terms forbid audio that VOICEVOX did not generate directly."
         conditions:
             amehare_hau: "雨晴はう's own terms forbid R18 use and audio that VOICEVOX did not generate directly, including voice changer models made from its voice. Reading text aloud is allowed."
+            # Clauses that only the characters' own terms have, not TERMS.txt (decision ★4 (b) of
+            # PR #1778, 2026-12-03).
+            goki: "後鬼's own terms forbid using the voice to voice another character (for commercial use, ask the project first), and making voice models or voice changers from its audio. Reading text aloud with a text reader is allowed."
+            mochiko: "もち子さん's own terms forbid using the voice as the voice of another character without the credit, and using voice changer models made from its audio or training AI on it."
 
 quick_chat:
     label: "Open quick chat"
@@ -2610,8 +2614,26 @@ model_downloads:
             note: "This model's license, {{license}}, has conditions that this version of the app cannot show or ask you to accept. It cannot be downloaded here."
         no_voice_conversion:
             title: "One voice does not go through the voice changer."
-            note: "A character in this pack has terms, apart from {{license}}, that forbid audio VOICEVOX did not generate directly. ASTAROT reads with that voice as it is: its speech does not go through the voice changer (RVC), even when \"Speak through voice conversion\" is on."
+            note: "The terms of {{names}}, apart from {{license}}, forbid audio VOICEVOX did not generate directly. ASTAROT reads with that voice as it is: its speech does not go through the voice changer (RVC), even when \"Speak through voice conversion\" is on."
             acknowledge: "I understand that this character's speech does not go through the voice changer."
+        # The uses a VOICEVOX character's terms limit (TERMS.txt of the release, Issue #1747). The
+        # notes name the characters, and the voice choice shows the note of the chosen one.
+        personal_non_commercial:
+            title: "Only non-commercial use by individuals."
+            note: "The terms of {{names}} let individuals use the voice only for non-commercial purposes. Fan works and income from streaming are allowed. Other commercial use needs the rights holder's confirmation first."
+            acknowledge: "I will use the voice of {{names}} only for non-commercial purposes unless the rights holder agrees."
+        company_use_needs_permission:
+            title: "Use with a company needs the rights holder's confirmation."
+            note: "The terms of {{names}} need the rights holder's confirmation first when a company takes part in the use. They set conditions on other uses too, commercial use by individuals included. Read them before such use."
+            acknowledge: "Before I use the voice of {{names}} with a company, I will get the rights holder's confirmation."
+        commercial_use_needs_permission:
+            title: "Commercial use needs the rights holder's confirmation."
+            note: "The terms of {{names}} ask you to contact the rights holder before commercial use. The terms say what counts as commercial use."
+            acknowledge: "Before I use the voice of {{names}} commercially, I will contact the rights holder."
+        no_audio_works:
+            title: "Audio works, voice material and games are left out."
+            note: "The terms of {{names}} leave audio works (such as ASMR or situation voices), voice material and games out of the use they allow. Read the terms and ask the rights holder before such use."
+            acknowledge: "I will not use the voice of {{names}} in audio works, voice material or games unless the terms or the rights holder allow it."
     start: "Agree and download"
     back: "Back"
     cancel: "Cancel download"
@@ -2888,6 +2910,7 @@ model_catalog:
             aivis: "A Japanese text-to-speech program. You add voice models to it, and each model has its own license."
             sharevox: "A free Japanese text-to-speech program, connected the same way as VOICEVOX. Some voices need a credit."
     voicevox_characters: "Voices: {{names}}"
+    voicevox_limited: "Voices whose terms limit their use: {{names}}"
     voicevox_terms: "{{names}}: terms"
 
 # The voice audition of the TTS catalog (#415): a short fixed sentence, played on the monitor output only.
@@ -3751,9 +3774,13 @@ talk_ai:
         default: "The service's voice"
     instructions:
         label: "Instructions"
-        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Leave it empty for none."
+        desc: "A few words on how the AI should answer, such as \"Answer briefly in Japanese.\" They are sent to the service at every start. Up to 1,000 characters. Leave it empty for none."
         given: "Instructions given"
         none: "No instructions"
+        errors:
+            too_long: "Instructions are up to 1,000 characters, and these are {{count}}. Shorten them."
+            # Also the core's refusal of the instructions (talk_ai.rs valid_instructions).
+            talk_settings_invalid: "Instructions are up to 1,000 characters. Tabs and other control characters cannot be used."
     local_url:
         label: "Server address"
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."

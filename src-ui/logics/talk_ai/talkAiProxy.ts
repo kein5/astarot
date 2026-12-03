@@ -11,13 +11,14 @@
 //   2. Every start: the user consents to the destination and to the answers going into the virtual
 //      microphone, and the sending band shows (/set/enable/talk_ai_proxy, proxyStartRequest).
 
-import { PROXY_STATES } from "./talkAi.ts";
+import { INSTRUCTIONS_MAX_CHARS, PROXY_STATES, instructionsRule } from "./talkAi.ts";
 import type { ProxyState, TalkStatus } from "./talkAi.ts";
 
 // The first-run notice the page shows; the core asks for this version (proxy.rs NOTICE_VERSION).
 export const NOTICE_VERSION = 1;
 export const MAX_NAMES = 5;
-export const NOTE_MAX_CHARS = 1000;
+// The note's limit is the instructions' (prompt.rs NOTE_MAX_CHARS).
+export const NOTE_MAX_CHARS = INSTRUCTIONS_MAX_CHARS;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
 const text = (value: unknown): string => typeof value === "string" ? value : "";
@@ -177,12 +178,11 @@ export const namesProblem = (value: string): string | null => {
         ? null : `talk_ai.proxy.names.errors.${REFUSED}`;
 };
 
-// The note may run over lines; nothing else of Cc is taken. Too long a note is said with its
-// length ({{count}}).
+// The note is the talk AI's instructions' rule (instructionsRule): it may run over lines, and
+// nothing else of Cc is taken. Too long a note is said with its length ({{count}}).
 export const noteProblem = (value: string): string | null => {
-    const chars = [...value];
-    if (chars.length > NOTE_MAX_CHARS) return "talk_ai.proxy.instructions.errors.too_long";
-    return chars.some(char => char !== "\n" && CONTROL.test(char)) ? `talk_ai.proxy.instructions.errors.${REFUSED}` : null;
+    const problem = instructionsRule(value);
+    return problem && `talk_ai.proxy.instructions.errors.${problem}`;
 };
 
 // A model as the service names it, or empty until the user names one.
