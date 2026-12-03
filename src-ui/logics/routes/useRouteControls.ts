@@ -2,7 +2,7 @@ import { atom, getDefaultStore } from "jotai";
 import type { Getter } from "jotai";
 import { selectAtom } from "jotai/utils";
 import { Atom_MainFunctionsStateMemory, Atom_SwitchBlocks, Atom_SwitchStates } from "@store";
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand, sendCommand } from "../common/ipcClient.ts";
 import { settingAtomOf } from "../configs/config_page_setter/ui_config_setter.ts";
 import { setMainSwitch } from "../main/useMainFunction.ts";
 import { send as sendVoice, voice } from "../voice/useVoice.ts";
@@ -55,8 +55,17 @@ const sourcesAtom = atom(sourcesOf);
 export const vrRoutesAtom = selectAtom(atom(get => vrRoutesOf(get(sourcesAtom))), value => value,
     (a, b) => JSON.stringify(a) === JSON.stringify(b));
 
-// One change, made with the main window's own press of it.
-const run = (change: RouteChange): void => {
+// One change, made with the main window's own press of it. Whether the changes after it may follow:
+// a route switch's change waits for the core's answer, and one refused stops them (below).
+const run = async (change: RouteChange): Promise<boolean> => {
+    if (change.kind === "route_switches") {
+        return (await requestCommand("/set/data/route_switches", change.value)).ok;
+    }
+    apply(change);
+    return true;
+};
+
+const apply = (change: Exclude<RouteChange, { kind: "route_switches" }>): void => {
     switch (change.kind) {
         case "switch": {
             // The voice switches' presses have no direction (useVoiceControls.ts). An off presses
@@ -81,9 +90,6 @@ const run = (change: RouteChange): void => {
         case "voice_settings":
             void sendVoice("/set/data/voice_settings", change.value);
             return;
-        case "route_switches":
-            void sendCommand("/set/data/route_switches", change.value);
-            return;
         case "stop_voice":
             voiceControls.pressStop();
             return;
@@ -96,7 +102,13 @@ export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
     const action = parseVrRouteAction(payload);
     if (!action || (paused && !("stop_all" in action))) return false;
     const store = getDefaultStore();
-    for (const change of actionChanges(sourcesOf(target => store.get(target)), action)) run(change);
+    // In order: a route switch is saved before what follows it, so that turning sending to VRChat
+    // on for one chatbox route comes after the other route was kept off (routeSwitches.ts). The
+    // core takes requests of different settings side by side, so the order is kept here.
+    const changes = actionChanges(sourcesOf(target => store.get(target)), action);
+    void (async () => {
+        for (const change of changes) if (!(await run(change))) return;
+    })().catch(console.error);
     // The settings page brings back on leaving what it paused (ConfigPageCloseTriggerController).
     // "Stop all" pressed meanwhile stops the inputs for good: they are not brought back.
     if ("stop_all" in action) {
