@@ -1191,6 +1191,11 @@ mod tests {
     }
 
     fn session_at(base_url: &str, limits: Limits) -> Session {
+        session_in(base_url, limits, "ja")
+    }
+
+    /// A session for `language`, with a model that takes Japanese and detects no language.
+    fn session_in(base_url: &str, limits: Limits, language: &str) -> Session {
         let model = speechcpp::Model {
             id: "m".into(),
             languages: vec!["ja".into()],
@@ -1201,7 +1206,7 @@ mod tests {
         let options = Options {
             base_url: base_url.into(),
             model,
-            language: "ja".into(),
+            language: language.into(),
             vocabulary: Vec::new(),
             silence_duration_ms: None,
             vad_threshold_percent: None,
@@ -1238,6 +1243,33 @@ mod tests {
         }
     }
 
+    /// Waits until `session` has failed, and gives its code.
+    fn failed(session: &Session) -> Option<Code> {
+        let started = Instant::now();
+        while session.state() != "failed" {
+            assert!(started.elapsed() < Duration::from_secs(5), "the session did not fail: {}", session.state());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        session.error()
+    }
+
+    #[test]
+    fn a_language_the_model_does_not_take_ends_the_session_before_it_connects() {
+        // The start checked the language against the model it listed; the session checks it again
+        // against the model it was given, and says which of the two refusals it is. Nothing listens
+        // on the address: the session never gets as far as connecting.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        drop(listener);
+        for (language, code) in [("en", Code::RealtimeLanguageUnsupported), ("auto", Code::RealtimeLanguageAutoUnsupported)] {
+            let session = session_in(&base, Limits::default(), language);
+            session.start().unwrap();
+            assert_eq!(failed(&session), Some(code), "{language}");
+            assert_eq!(session.health()["error_code"], code.as_str());
+            assert!(session.close(Duration::from_secs(1)));
+        }
+    }
+
     /// The diagnostic lines of the process-wide reporter the session writes its causes through.
     #[derive(Default)]
     struct Lines(Mutex<Vec<String>>);
@@ -1265,12 +1297,7 @@ mod tests {
         });
         let session = session_at(&base, Limits::default());
         session.start().unwrap();
-        let started = Instant::now();
-        while session.state() != "failed" {
-            assert!(started.elapsed() < Duration::from_secs(5), "the session did not fail: {}", session.state());
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(session.error(), Some(Code::RealtimeSessionFailed));
+        assert_eq!(failed(&session), Some(Code::RealtimeSessionFailed));
         assert_eq!(session.health()["error_code"], "realtime_session_failed");
         let logged = lines.0.lock().unwrap().clone();
         assert!(
