@@ -377,7 +377,7 @@ fingerprint = "d10b36aa74a5"
 kind = "unreachable"
 reason = "The other side of `if let Some((_, job))` at the end of a setup: as in `Shared::update`, the job of the runtime being set up is always there."
 
-# ---- src-tauri: lines no input reaches ------------------------------------------------------------
+# ---- src-tauri: lines no input reaches, or none the app passes ------------------------------------
 # CI does not measure src-tauri; `python tools/rust_coverage.py --crate src-tauri` does.
 
 [[exclusions]]
@@ -425,9 +425,28 @@ fingerprint = "289318d675b1"
 kind = "unreachable"
 reason = "A `const fn` the tests call only in `const` items, which the compiler evaluates: it never runs, but llvm-cov counts its lines."
 
+[[exclusions]]
+crate = "src-tauri"
+file = "src/ui_state.rs"
+function = "slices, with_slices"
+lines = "142-143, 152"
+fingerprint = "9ee1c785484a"
+kind = "guard"
+reason = "A manager without the shell's view of the core reads the saved settings here. The app manages `UiState` before it makes a window or answers a command (`run` in lib.rs), and the tests make their apps on Tauri's mock runtime with it, as the app does."
+
 # ---- src-tauri: commands and glue that only pass a call on ------------------------------------------
-# Thin wrappers get no test of their own (decision of 2026-12-01). Tauri's own window and app types
-# (`WebviewWindow`, `AppHandle`), which these take, cannot be made in a unit test.
+# Thin wrappers get no test of their own (decision of 2026-12-01). The window and app types of Tauri's
+# default runtime (`WebviewWindow`, `AppHandle`), which these take, cannot be made in a unit test;
+# Tauri's mock runtime (the `test` feature) makes only those of code generic over `Runtime`.
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/app_update.rs"
+function = "replaced_appimage, clean_up_after_updates"
+lines = "391-393, 631-635"
+fingerprint = "08b7f3116bdb"
+kind = "wrapper"
+reason = "The AppImage an install replaces, and the removal at start of what a stopped replacement left beside it: they pass `install_kind` and `$APPIMAGE` on to `remove_appimage_leftovers` and `replace_appimage`, which the tests check. The tests are a debug build, which `detect_install` makes a development copy, so neither has an AppImage to give."
 
 [[exclusions]]
 crate = "src-tauri"
