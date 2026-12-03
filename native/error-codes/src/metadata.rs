@@ -6,7 +6,8 @@ use crate::UiErrorCode;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StatusClass {
     /// 400: the request cannot be done as asked, or a feature turned itself off. The full error
-    /// body ([`Family::Reply`]) is always answered with it.
+    /// body ([`Family::Reply`]) is always answered with it, and so is a [`Family::Refusal`] whose
+    /// row says so.
     BadRequest,
     /// 409: the request may pass once the state changes, such as a download that is running or
     /// settings that changed meanwhile ([`Family::Refusal`]).
@@ -149,10 +150,11 @@ pub enum Family {
     /// A failure of a running voice feature, counted in the usage events by its area. The UI
     /// picks its own text for it, which differs between the features that show it.
     Failure(Area),
-    /// A refusal answered with only the code (`{"error_code"}`) by the model downloads and the
-    /// user's catalogs, which the UI explains with its own text. Not a usage event. The table
-    /// holds the refusals answered with 409; the others of those endpoints are answered with 400
-    /// and are not listed.
+    /// A refusal the core answers with only the code (`{"error_code"}`), which the UI explains
+    /// with its own text. Not a usage event. Its row gives the status it is answered with:
+    /// [`StatusClass::Conflict`] (409) when the request may pass once the state changes,
+    /// [`StatusClass::BadRequest`] (400) when it cannot be done as asked. The core's own codes
+    /// that are still strings are not listed yet (#1796).
     Refusal,
 }
 
