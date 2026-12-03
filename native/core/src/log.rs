@@ -393,7 +393,8 @@ struct Queue {
     /// The lines dropped since the writer last took the queue. While there are any, no line is
     /// taken: the note of them goes after every line taken before them.
     dropped: u64,
-    /// The lines taken since the log was made, and how many of them have been written.
+    /// The lines handed over since the log was made, the dropped ones included, and how many of
+    /// them are done: written, or, when dropped, told of by the note.
     accepted: u64,
     written: u64,
     /// The log was dropped: the writer writes what is left and ends.
@@ -456,38 +457,37 @@ impl Shared {
     }
 
     /// Writes every line in the queue, then one line for the lines dropped meanwhile: they were
-    /// dropped after every line taken, as the queue was full. Each line counts as written as soon
-    /// as it is, so a flush does not wait for a later line of the same batch; the last one counts
-    /// once the note is written too.
+    /// dropped after every line taken, as none is taken once one is dropped. Each line is done as
+    /// soon as it is written, so a flush does not wait for a later line of the same batch; the
+    /// dropped lines are done once the note is written.
     fn write_waiting(&self) {
         let mut file = lock(&self.file);
         let (lines, dropped) = {
             let mut queue = lock(&self.queue);
             (std::mem::take(&mut queue.lines), std::mem::take(&mut queue.dropped))
         };
-        let note = |file: &mut LogFile| {
-            if dropped > 0 {
-                let what = if dropped == 1 { "1 line was".to_string() } else { format!("{dropped} lines were") };
-                file.write(&format!("{} - {} - WARNING - {what} dropped: the log could not keep up", timestamp(), self.name));
-            }
-        };
-        let count = lines.len();
-        for (index, line) in lines.into_iter().enumerate() {
+        for line in lines {
             self.before_line(&line);
             file.write(&line);
-            if index + 1 == count {
-                note(&mut file);
-            }
-            {
-                let mut queue = lock(&self.queue);
-                queue.bytes -= line.len();
-                queue.written += 1;
-            }
-            self.wrote.notify_all();
+            self.done(1, line.len());
         }
-        if count == 0 {
-            note(&mut file);
+        if dropped > 0 {
+            let what = if dropped == 1 { "1 line was".to_string() } else { format!("{dropped} lines were") };
+            let note = format!("{} - {} - WARNING - {what} dropped: the log could not keep up", timestamp(), self.name);
+            self.before_line(&note);
+            file.write(&note);
+            self.done(dropped, 0);
         }
+    }
+
+    /// `lines` lines of `bytes` bytes are done.
+    fn done(&self, lines: u64, bytes: usize) {
+        {
+            let mut queue = lock(&self.queue);
+            queue.bytes -= bytes;
+            queue.written += lines;
+        }
+        self.wrote.notify_all();
     }
 
     #[cfg(test)]
@@ -540,6 +540,8 @@ impl Writer {
         let shared = &self.shared;
         {
             let mut queue = lock(&shared.queue);
+            // A dropped line counts too: a flush after it waits for the note of it.
+            queue.accepted += 1;
             if queue.dropped > 0 || queue.bytes >= queue.limit {
                 queue.dropped += 1;
                 return;
@@ -547,7 +549,6 @@ impl Writer {
             // The time under the queue's lock, so the times in a file go in the order of its lines.
             let line = format!("{} - {} - {level} - {text}", timestamp(), shared.name);
             queue.bytes += line.len();
-            queue.accepted += 1;
             queue.lines.push_back(line);
         }
         if self.threaded {
@@ -649,8 +650,9 @@ impl Log {
         self.files.as_ref().map(|files| HeldFiles { _files: [lock(&files.process.shared.file), lock(&files.error.shared.file)] })
     }
 
-    /// Waits up to `limit` until every line handed to the log before this call has been written;
-    /// false when the limit passed first. A line the file refused counts as written.
+    /// Waits up to `limit` until every line handed to the log before this call has been written,
+    /// or, when it was dropped, the note of it; false when the limit passed first. A line the file
+    /// refused counts as written.
     pub fn flush(&self, limit: Duration) -> bool {
         self.flush_marked(self.mark(), limit)
     }
@@ -1003,6 +1005,30 @@ mod tests {
         assert!(written.contains("The line being written") && !written.contains("while the first"), "{written}");
         assert!(written.contains(" - process - WARNING - 1 line was dropped"), "{written}");
         assert_eq!(lock(&process.shared.queue).bytes, 0, "written lines give their room back");
+    }
+
+    #[test]
+    fn a_flush_waits_for_the_note_of_the_lines_dropped_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = Log::new(dir.path());
+        let process = log.writers()[0];
+        lock(&process.shared.queue).limit = 1;
+        let (entered, writing) = mpsc::channel::<()>();
+        let (release, released) = mpsc::channel::<()>();
+        let (entered, released) = (Mutex::new(entered), Mutex::new(released));
+        *lock(&process.shared.before_line) = Some(Box::new(move |_line: &str| {
+            let _ = lock(&entered).send(());
+            let _ = lock(&released).recv();
+        }));
+        log.step("The line being written", None);
+        writing.recv_timeout(TIMEOUT).expect("the writer is at the line");
+        log.step("A dropped line", None);
+        release.send(()).unwrap();
+        writing.recv_timeout(TIMEOUT).expect("the writer is at the note");
+        assert!(!log.flush(Duration::from_millis(50)), "the note is not written yet");
+        release.send(()).unwrap();
+        assert!(log.flush(TIMEOUT));
+        assert!(read(dir.path(), "process.log").contains(" - process - WARNING - 1 line was dropped"));
     }
 
     #[test]
