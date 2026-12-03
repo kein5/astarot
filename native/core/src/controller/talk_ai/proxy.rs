@@ -928,7 +928,7 @@ impl Worker {
                     if self.speech.as_ref().is_some_and(|speech| speech.turn == turn) {
                         self.speech = None;
                         if let Some(voice) = self.core.upgrade().and_then(|core| core.voice().cloned()) {
-                            voice.cancel_chat_speech();
+                            voice.cancel_proxy_answer(&self.answer_id(turn));
                         }
                     }
                 }
@@ -967,8 +967,7 @@ impl Worker {
         };
         let before = voice.speech_counts();
         let japanese = astarot_talk_ai::proxy::safety::is_japanese(spoken);
-        let id = format!("talk-ai-proxy-{}-{turn}", self.runtime.id);
-        if voice.speak_proxy_answer(id, spoken, japanese) {
+        if voice.speak_proxy_answer(self.answer_id(turn), spoken, japanese) {
             self.speech = Some(Speech { turn, before, started: false, at: Instant::now() });
         } else {
             let _ = self.sender.send(Input::PlaybackEnded { turn, completed: false });
@@ -978,15 +977,20 @@ impl Worker {
         }
     }
 
+    /// The speech bus's id of one turn's answer, which a cancel names.
+    fn answer_id(&self, turn: u64) -> String {
+        format!("talk-ai-proxy-{}-{turn}", self.runtime.id)
+    }
+
     /// Lets go of everything the session holds.
     fn finish(&mut self) {
         if let Some((_, cancel)) = self.evaluation.take() {
             cancel.cancel();
         }
-        if self.speech.take().is_some()
+        if let Some(speech) = self.speech.take()
             && let Some(voice) = self.core.upgrade().and_then(|core| core.voice().cloned())
         {
-            voice.cancel_chat_speech();
+            voice.cancel_proxy_answer(&self.answer_id(speech.turn));
         }
         self.stop_watching();
     }

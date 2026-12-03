@@ -244,6 +244,8 @@ struct State {
     worker: Option<Event>,
     active: Option<CancelToken>,
     active_source: Option<Source>,
+    /// The event of the utterance speaking now ([`VoiceEventBus::cancel_event`]).
+    active_event: Option<String>,
     monitors: Vec<(Arc<dyn Monitor>, Source)>,
     closed: bool,
     muted: bool,
@@ -330,6 +332,7 @@ impl VoiceEventBus {
                     worker: None,
                     active: None,
                     active_source: None,
+                    active_event: None,
                     monitors: Vec::new(),
                     closed: false,
                     muted: false,
@@ -452,6 +455,24 @@ impl VoiceEventBus {
 
     pub fn source_generation(&self, source: &Source) -> u64 {
         self.inner.state().source_epochs.get(source).copied().unwrap_or(0)
+    }
+
+    /// Cancel one message's speech, queued or speaking, and nothing else of its source: proxy
+    /// conversation stops its own answer, not the typed text or saved phrase the user sent after
+    /// it (#1746). Unlike [`Self::cancel_source`], it moves no generation on, and leaves the
+    /// monitors of earlier utterances to drain; the worker closes the cancelled one's own.
+    pub fn cancel_event(&self, source: &Source, event_id: &str) {
+        let mut state = self.inner.state();
+        let before = state.queue.len();
+        state.queue.retain(|job| job.event.source != *source || job.event.event_id != event_id);
+        state.stats.dropped += (before - state.queue.len()) as u64;
+        if state.active_source.as_ref() == Some(source)
+            && state.active_event.as_deref() == Some(event_id)
+            && let Some(active) = &state.active
+        {
+            active.cancel();
+        }
+        self.inner.changed.notify_all();
     }
 
     /// Cancel one source's queued, active and monitored speech.
@@ -602,6 +623,7 @@ impl VoiceEventBus {
                         state.busy.end(monotonic_ns());
                         state.active = None;
                         state.active_source = None;
+                        state.active_event = None;
                         inner.changed.notify_all();
                     }
                     finished.set();
@@ -812,6 +834,7 @@ fn next_job(inner: &Arc<Inner>) -> Option<(Job, CancelToken, Option<i64>)> {
         state.busy.start(now);
         state.active = Some(token.clone());
         state.active_source = Some(job.event.source.clone());
+        state.active_event = Some(job.event.event_id.clone());
         return Some((job, token, deadline));
     }
 }
@@ -874,6 +897,7 @@ fn work(inner: &Arc<Inner>) {
         state.busy.end(monotonic_ns());
         state.active = None;
         state.active_source = None;
+        state.active_event = None;
         state.ready_at = Some(Instant::now());
         inner.changed.notify_all();
     }

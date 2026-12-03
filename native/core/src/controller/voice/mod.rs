@@ -1267,9 +1267,10 @@ impl Voice {
         }
     }
 
-    /// Stops typed chat's speech, where proxy answers play.
-    pub(crate) fn cancel_chat_speech(&self) {
-        self.bus.cancel_source(&astarot_tts::Source::Chat);
+    /// Stops one proxy answer ([`Self::speak_proxy_answer`]), queued or speaking. Only the answer:
+    /// typed text and saved phrases the user sends as it yields play on (#1746).
+    pub(crate) fn cancel_proxy_answer(&self, id: &str) {
+        self.bus.cancel_event(&astarot_tts::Source::Chat, id);
     }
 
     /// Whether a conversion captures the microphone now, so that proxy conversation hears the
