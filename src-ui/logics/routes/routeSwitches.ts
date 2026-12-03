@@ -323,12 +323,14 @@ export type VrRouteAction =
 export const parseVrRouteAction = (payload: unknown): VrRouteAction | null => {
     if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
     const fields = payload as Record<string, unknown>;
-    const keys = Object.keys(fields).sort().join(",");
-    if (keys === "part,route,value" && isRouteId(fields.route) && (fields.part === "on" || fields.part === "translate") && typeof fields.value === "boolean") {
+    // Exactly these fields, and no other.
+    const keys = Object.keys(fields);
+    const only = (...names: string[]) => keys.length === names.length && names.every(name => keys.includes(name));
+    if (only("route", "part", "value") && isRouteId(fields.route) && (fields.part === "on" || fields.part === "translate") && typeof fields.value === "boolean") {
         return { route: fields.route, part: fields.part, value: fields.value };
     }
-    if (keys === "preset" && typeof fields.preset === "string" && ROUTE_PRESET_IDS.includes(fields.preset)) return { preset: fields.preset };
-    if (keys === "stop_all" && fields.stop_all === true) return { stop_all: true };
+    if (only("preset") && typeof fields.preset === "string" && ROUTE_PRESET_IDS.includes(fields.preset)) return { preset: fields.preset };
+    if (only("stop_all") && fields.stop_all === true) return { stop_all: true };
     return null;
 };
 
