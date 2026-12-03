@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
-use crate::code::Code;
+use crate::code::{Code, failed, report};
+use astarot_error_codes::DiagnosticCause;
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
 // zbus is pinned; its macro support re-export avoids adding a new dependency.
 use zbus::export::futures_core::Stream;
@@ -33,6 +34,8 @@ use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 pub(crate) const APP_ID: &str = astarot_app_identity::APP_ID.current();
 pub(crate) const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 pub(crate) const DESKTOP: &str = "/org/freedesktop/portal/desktop";
+/// Where the global shortcuts and the desktop file fail, in the app's log.
+const ORIGIN: &str = "app.portal";
 const INTERFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 /// The desktop's own portal processes (`...desktop.kde`, `...desktop.gnome`). They hold the
 /// dialog and the key grabs; the frontend keeps its name and our session when one restarts.
@@ -89,8 +92,20 @@ struct Activation {
     activation_token: Option<String>,
 }
 
-pub(crate) fn failure(code: Code) -> impl Fn(zbus::Error) -> Code {
-    move |_| code
+/// Answers a failed D-Bus call with `code`, and writes why it failed to the app's log: where
+/// (`origin`), the step (`reason`) and, when the bus itself failed, the I/O error's number. Never
+/// the error's text (#1796).
+pub(crate) fn failure(code: Code, origin: &'static str, reason: &'static str) -> impl FnOnce(zbus::Error) -> Code {
+    crate::code::failed(code, origin, reason)
+}
+
+impl crate::code::Cause for zbus::Error {
+    fn cause(&self, origin: &'static str, reason: &'static str) -> DiagnosticCause {
+        match self {
+            zbus::Error::InputOutput(error) => DiagnosticCause::io(origin, reason, error),
+            _ => DiagnosticCause::new(origin, reason),
+        }
+    }
 }
 
 /// The symbol keys the UI records (a US layout's keys without Shift), with their XKB keysym names
@@ -277,8 +292,8 @@ pub(crate) fn ensure_desktop_file() -> Result<(), Code> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
-        .ok_or(Code::PortalDesktopFileFailed)?;
-    let current = std::env::current_exe().map_err(|_| Code::PortalDesktopFileFailed)?;
+        .ok_or_else(|| report(Code::PortalDesktopFileFailed, &DiagnosticCause::new(ORIGIN, "data_folder_unknown")))?;
+    let current = std::env::current_exe().map_err(failed(Code::PortalDesktopFileFailed, ORIGIN, "current_exe"))?;
     // APPIMAGE is inherited by children of any AppImage; trust it only when
     // this executable runs from that image's own mount (APPDIR).
     let mounted = std::env::var_os("APPDIR").is_some_and(|directory| current.starts_with(directory));
@@ -286,7 +301,9 @@ pub(crate) fn ensure_desktop_file() -> Result<(), Code> {
         .map(PathBuf::from)
         .filter(|path| mounted && path.is_absolute())
         .unwrap_or(current);
-    let executable = executable.to_str().ok_or(Code::PortalDesktopFileFailed)?;
+    let executable = executable
+        .to_str()
+        .ok_or_else(|| report(Code::PortalDesktopFileFailed, &DiagnosticCause::new(ORIGIN, "executable_path_not_utf8")))?;
     write_desktop_file(&data.join("applications"), executable)
 }
 
@@ -310,15 +327,16 @@ fn write_current_desktop_file(directory: &Path, executable: &str) -> Result<(), 
         Ok(existing) if existing == content || !existing.contains(&marker) => return Ok(()),
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(Code::PortalDesktopFileFailed),
+        Err(error) => return Err(failed(Code::PortalDesktopFileFailed, ORIGIN, "read_desktop_file")(error)),
     }
-    std::fs::create_dir_all(directory).map_err(|_| Code::PortalDesktopFileFailed)?;
+    std::fs::create_dir_all(directory).map_err(failed(Code::PortalDesktopFileFailed, ORIGIN, "create_folder"))?;
     let temporary = directory.join(format!(".{APP_ID}.desktop.tmp"));
     std::fs::write(&temporary, content)
-        .and_then(|()| std::fs::rename(&temporary, &path))
-        .map_err(|_| {
+        .map_err(|error| ("write_desktop_file", error))
+        .and_then(|()| std::fs::rename(&temporary, &path).map_err(|error| ("rename_desktop_file", error)))
+        .map_err(|(reason, error)| {
             let _ = std::fs::remove_file(&temporary);
-            Code::PortalDesktopFileFailed
+            failed(Code::PortalDesktopFileFailed, ORIGIN, reason)(error)
         })
 }
 
@@ -345,7 +363,7 @@ impl Portal {
     fn open(app: AppHandle, operation: &Operation) -> Result<Self, Code> {
         operation.check()?;
         ensure_desktop_file()?;
-        let connection = operation.wait(Connection::session())?.map_err(failure(Code::PortalUnavailable))?;
+        let connection = operation.wait(Connection::session())?.map_err(failure(Code::PortalUnavailable, ORIGIN, "session_bus"))?;
         // Build the owner before any fallible setup, so failure closes the connection.
         let mut portal = Self {
             connection, destination: DESTINATION.into(), sender: String::new(), counter: 0,
@@ -369,40 +387,40 @@ impl Portal {
         self.wait(operation, self.connection.call_method(
             Some(DESTINATION), DESKTOP, Some("org.freedesktop.host.portal.Registry"), "Register",
             &(APP_ID, HashMap::<&str, Variant>::new()),
-        ))?.map_err(failure(Code::PortalAppIdUnavailable))?;
+        ))?.map_err(failure(Code::PortalAppIdUnavailable, ORIGIN, "register_app_id"))?;
         // Watch owner changes before resolving the owner, including replacement.
         let owner_rule = MatchRule::builder().msg_type(zbus::message::Type::Signal)
             .sender("org.freedesktop.DBus")
             .interface("org.freedesktop.DBus")
             .member("NameOwnerChanged")
-            .add_arg(DESTINATION).build().map_err(failure(Code::PortalUnavailable))?;
+            .add_arg(DESTINATION).build().map_err(failure(Code::PortalUnavailable, ORIGIN, "owner_rule"))?;
         let owners = self.wait(operation, MessageStream::for_match_rule(owner_rule, &self.connection, NonZeroUsize::new(8)))?
-            .map_err(failure(Code::PortalUnavailable))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "owner_stream"))?;
         let backend_rule = MatchRule::builder().msg_type(zbus::message::Type::Signal)
             .sender("org.freedesktop.DBus")
             .interface("org.freedesktop.DBus")
             .member("NameOwnerChanged")
-            .arg0ns(BACKENDS).build().map_err(failure(Code::PortalUnavailable))?;
+            .arg0ns(BACKENDS).build().map_err(failure(Code::PortalUnavailable, ORIGIN, "backend_rule"))?;
         let backends = self.wait(operation, MessageStream::for_match_rule(backend_rule, &self.connection, NonZeroUsize::new(8)))?
-            .map_err(failure(Code::PortalUnavailable))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "backend_stream"))?;
         let reply = self.wait(operation, self.connection.call_method(
             Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"),
             "GetNameOwner", &(DESTINATION,),
-        ))?.map_err(failure(Code::PortalUnavailable))?;
-        self.destination = reply.body().deserialize().map_err(failure(Code::PortalUnavailable))?;
+        ))?.map_err(failure(Code::PortalUnavailable, ORIGIN, "name_owner"))?;
+        self.destination = reply.body().deserialize().map_err(failure(Code::PortalUnavailable, ORIGIN, "name_owner_answer"))?;
         let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal)
-            .sender(self.destination.as_str()).build().map_err(failure(Code::PortalUnavailable))?;
+            .sender(self.destination.as_str()).build().map_err(failure(Code::PortalUnavailable, ORIGIN, "signal_rule"))?;
         let signals = self.wait(operation, MessageStream::for_match_rule(rule, &self.connection, NonZeroUsize::new(64)))?
-            .map_err(failure(Code::PortalUnavailable))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "signal_stream"))?;
         let (connection, session, alive) = (self.connection.clone(), self.session.clone(), self.alive.clone());
         let holders = self.holders.clone();
         self.listener = Some(std::thread::Builder::new().name("astarot-portal-signals".into())
             .spawn(move || listen(connection, signals, owners, backends, session, holders, alive, app))
-            .map_err(|_| Code::PortalUnavailable)?);
+            .map_err(failed(Code::PortalUnavailable, ORIGIN, "signal_thread"))?);
         let version: u32 = self.wait(operation, async {
             Proxy::new(&self.connection, self.destination.as_str(), DESKTOP, INTERFACE).await?
                 .get_property("version").await
-        })?.map_err(failure(Code::PortalShortcutsUnsupported))?;
+        })?.map_err(failure(Code::PortalShortcutsUnsupported, ORIGIN, "version"))?;
         if version < 1 { return Err(Code::PortalShortcutsUnsupported); }
         self.sender = self.connection.unique_name().ok_or(Code::PortalUnavailable)?
             .trim_start_matches(':').replace('.', "_");
@@ -425,17 +443,17 @@ impl Portal {
         self.request_path = Some(path.clone());
         let results: Result<HashMap<String, OwnedVariant>, Code> = self.wait(operation, async {
             let request = Proxy::new(&self.connection, self.destination.as_str(), path.as_str(), "org.freedesktop.portal.Request")
-                .await.map_err(failure(Code::PortalUnavailable))?;
-            let mut responses = request.receive_signal("Response").await.map_err(failure(Code::PortalUnavailable))?;
+                .await.map_err(failure(Code::PortalUnavailable, ORIGIN, "request_proxy"))?;
+            let mut responses = request.receive_signal("Response").await.map_err(failure(Code::PortalUnavailable, ORIGIN, "response_signal"))?;
             let portal = Proxy::new(&self.connection, self.destination.as_str(), DESKTOP, INTERFACE)
-                .await.map_err(failure(Code::PortalUnavailable))?;
+                .await.map_err(failure(Code::PortalUnavailable, ORIGIN, "portal_proxy"))?;
             self.check(operation)?;
-            let _: OwnedObjectPath = portal.call(method, body).await.map_err(failure(Code::PortalRequestFailed))?;
+            let _: OwnedObjectPath = portal.call(method, body).await.map_err(failure(Code::PortalRequestFailed, ORIGIN, "request_call"))?;
             self.check(operation)?;
             let message = next(&mut responses).await.ok_or(Code::PortalRequestFailed)?;
             self.check(operation)?;
             let (code, results): (u32, HashMap<String, OwnedVariant>) =
-                message.body().deserialize().map_err(failure(Code::PortalRequestFailed))?;
+                message.body().deserialize().map_err(failure(Code::PortalRequestFailed, ORIGIN, "response_body"))?;
             match code {
                 0 => Ok(results),
                 1 => Err(Code::PortalCancelled),
@@ -552,7 +570,7 @@ impl Portal {
         // cancelled. Closing the connection below is the fallback on failure.
         worker::wait_until(Instant::now() + Duration::from_secs(1), || Ok(()),
             self.connection.call_method(Some(self.destination.as_str()), path, Some(interface), "Close", &()))?
-            .map_err(failure(Code::PortalUnavailable))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "close"))?;
         Ok(())
     }
 
@@ -781,7 +799,7 @@ pub async fn portal_shortcuts_bind(
             let jobs = Arc::new(Jobs::default());
             let (app, receiver) = (app.clone(), jobs.clone());
             std::thread::Builder::new().name("astarot-portal-shortcuts".into())
-                .spawn(move || run(app, receiver)).map_err(|_| Code::PortalUnavailable)?;
+                .spawn(move || run(app, receiver)).map_err(failed(Code::PortalUnavailable, ORIGIN, "worker_thread"))?;
             *worker = Some(jobs);
         }
         worker.as_ref().unwrap().clone()
@@ -792,12 +810,22 @@ pub async fn portal_shortcuts_bind(
     struct CancelOnDrop(Operation);
     impl Drop for CancelOnDrop { fn drop(&mut self) { self.0.cancel(); } }
     let _cancel = CancelOnDrop(ticket.operation.clone());
-    tauri::async_runtime::spawn_blocking(move || ticket.receive()).await.map_err(|_| Code::PortalUnavailable)?
+    tauri::async_runtime::spawn_blocking(move || ticket.receive()).await.map_err(failed(Code::PortalUnavailable, ORIGIN, "wait_bind"))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_bus_call_keeps_the_step_and_an_io_errors_number_only() {
+        use crate::code::Cause;
+        let denied = zbus::Error::InputOutput(Arc::new(std::io::Error::from_raw_os_error(13)));
+        assert_eq!(denied.cause(ORIGIN, "session_bus").to_string(), "app.portal: session_bus (os error 13)");
+        // Another failure of the bus keeps the step only, never its text.
+        let refused = zbus::Error::Failure("/home/taro/.local/share was refused".into());
+        assert_eq!(refused.cause(ORIGIN, "request_call").to_string(), "app.portal: request_call");
+    }
 
     fn keys(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
