@@ -230,6 +230,18 @@ mod tests {
         assert_eq!(pill_place((100, 50, 200, 40), (340, 52), 16), (100, 50));
     }
 
+    /// The control panel makes room for the strip only while a conversation is open.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_panel_makes_room_for_the_strip_only_while_a_conversation_is_open() {
+        let app = crate::ui_state::mock::app("{}");
+        assert_eq!(strip_height(&app), 0.0, "no companion");
+        app.manage(Companion::default());
+        assert_eq!(strip_height(&app), 0.0);
+        app.state::<Companion>().lock().unwrap().report.talk_ai.active = true;
+        assert_eq!(strip_height(app.handle()), STRIP_HEIGHT);
+    }
+
     #[test]
     fn a_report_says_only_fixed_flags_and_a_name_of_one_line() {
         let read: TalkAi = serde_json::from_value(serde_json::json!({ "active": true, "provider_name": "vLLM-Omni" })).unwrap();

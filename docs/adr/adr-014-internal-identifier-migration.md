@@ -5,7 +5,7 @@ era: rust-core
 validity: current
 implementation_status: partial
 implementation_checked: 2026-12-03
-implementation_note: 0.6.0 で Linux の保存先、環境変数、モデル取得の所有マーカーを移し、その後に資格情報の名前、クレートとパッケージの名前、Linux の音声経路の名前（#979）を移した（project-rename.md の表）。アプリ ID、Windows のインストール先とレジストリのキー、実行ファイル名、Linux のパッケージ、配布物の名前（手順 4〜8）は、2.10 の決定の注記のとおり 0.7.0 で一緒に出した。旧名を読む期間（2.11 の「0.7.0 の計画で決める」）を決めた記録は見つかっていない。
+implementation_note: 0.6.0 で Linux の保存先、環境変数、モデル取得の所有マーカーを移し、その後に資格情報の名前、クレートとパッケージの名前、Linux の音声経路の名前（#979）を移した（project-rename.md の表）。アプリ ID、Windows のインストール先とレジストリのキー、実行ファイル名、Linux のパッケージ、配布物の名前（手順 4〜8）は、2.10 の決定の注記のとおり 0.7.0 で一緒に出した。残るのは 2.11 の旧名を読む処理である。環境変数、所有マーカー、Linux の旧のパスのリンク、資格情報の旧名の項目は、2026-12-03 の決定（2.11 の決定の注記）で外す版を決めずに読み続けている。未実施なのではなく、判断のうえで残している。Linux の音声経路の旧名は、2.11 の 2026-11-23 の決定の注記（#979）のとおり `READS_LEGACY_NAMES` で読む。
 evidence:
   - docs/adr/adr-014-internal-identifier-migration.md
   - docs/internals/project-rename.md
@@ -18,6 +18,7 @@ evidence:
   - native/core/src/config/secrets/secret_service.rs
   - native/audio-routing/src/pipewire/managed.rs
   - native/app-identity/src/lib.rs
+  - native/core/src/storage/linux.rs
 ---
 # ADR-014: Align internal identifiers with ASTAROT and carry over settings and models
 
@@ -189,6 +190,8 @@ For the whole of 0.6.x, the code that removes temporary streams from the input c
 The old environment variable names, the old value of the ownership marker, the links at the old Linux paths, the credential entries under the old name and the old prefixes of temporary streams are read (kept) for the whole of 0.6.x. When to remove them is decided in the 0.7.0 plan.
 
 > **Decision note** (2026-11-23, PR #979): 0.6.0 was released without these steps, so the old names of the Linux audio routes (2.8) are read for the release series that ships the new names (0.7.x, if they ship in 0.7.0), rather than "for the whole of 0.6.x" above. Reading the old names (removing nodes and streams with the old prefixes from the input candidates, finding manually placed configuration under the old name, reporting old routes that are not the core's) and cleaning up the old units (stopping and deleting them only when their name, owner marker and content all match what the core up to 0.6.0 wrote) use separate constants, and the cleanup stays with no end date. This keeps environments that skipped versions when updating from being left with an old virtual microphone. The paragraph above is kept as the record of the time it was written.
+
+> **Decision note** (2026-12-03, PR #1761): The 0.7.0 plan did not set when to remove the old names, and 0.7.0 was released without that version. It was decided on 2026-12-03 not to set the version yet, and to go on reading the old names until a later decision sets it. This covers the old environment variable names, the old value of the ownership marker, the links at the old Linux paths and the credential entries under the old name. The code reads them with no version condition (`native/app-identity`, `native/core/src/storage/linux.rs`). The old prefixes of temporary streams and the other old names of the Linux audio routes are outside this decision and stay as the PR #979 note above says. The revisit trigger in section 7 that names the 0.7.0 plan now applies to that later decision. The paragraph above is kept as the record of the time it was written.
 
 ### 2.12 Names used only in code (decision 10)
 
@@ -468,6 +471,8 @@ ZIP 版は展開先で動くので、保存先は変わらない。実行ファ�
 環境変数の旧名、所有マーカーの旧値、Linux の旧のパスのリンク、資格情報の旧名の項目、一時のストリームの旧の接頭辞は、0.6.x の間は読む（残す）。いつ外すかは 0.7.0 の計画で決める。
 
 > **決定の注記**（2026-11-23、PR #979）：0.6.0 はこの手順を含まずに公開されたので、Linux の音声経路の旧名（2.8）は、上の「0.6.x の間」ではなく、新しい名前を出した版の系列の間読む（0.7.0 で出せば 0.7.x の間）。旧名を読むこと（旧の接頭辞のノードとストリームを入力の候補から外す、旧の名前の手で置いた設定を見つける、中核のものでない旧の経路を知らせる）と、旧のユニットの片付け（0.6.0 までの中核が書いたものと名前、所有者のマーカー、中身がどれも一致するときだけ止めて消す）は定数を分け、片付けは期限を設けずに残す。版を飛ばして更新した環境でも旧の仮想マイクを残さないためである。上の段落は書いた時点の記録として残す。
+
+> **決定の注記**（2026-12-03、PR #1761）：旧名を外す版は 0.7.0 の計画で決まらず、0.7.0 はその版を決めないまま公開された。2026-12-03 に、外す版はまだ決めず、あとの判断で決めるまで旧名を読み続けると決まった。対象は、環境変数の旧名、所有マーカーの旧値、Linux の旧のパスのリンク、資格情報の旧名の項目である。コードはこれらを版の条件なしで読む（`native/app-identity`、`native/core/src/storage/linux.rs`）。一時のストリームの旧の接頭辞と、そのほかの Linux の音声経路の旧名は、この決定の対象外で、上の PR #979 の注記のままである。7 の見直す条件のうち 0.7.0 の計画を挙げたものは、そのあとの判断に当てはめる。上の段落は書いた時点の記録として残す。
 
 ### 2.12 コードの中だけの名前（判断 10）
 
