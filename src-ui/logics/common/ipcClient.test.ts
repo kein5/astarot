@@ -496,6 +496,25 @@ test("a request's late notice is heard only while the request still waits", asyn
     } finally { vi.useRealTimers(); }
 });
 
+// An answer can come before the write that sent its line returns. It ends the request and its
+// clock, so the caller has it at once rather than waiting for the write without a clock (#1327).
+test("a request's answer reaches its caller before the write that sent it returns", async () => {
+    const subject = await setup(), writes: string[] = [];
+    let written: (done: boolean) => void = () => {};
+    subject.store.backend_subprocess = { write: (line: string) => { writes.push(line); return new Promise<boolean>(done => { written = done; }); } };
+    const asking = subject.client.requestCommand("/run/start_voice_audition", { kind: "tts" }, { late: { afterMs: 5000, run: () => assert.fail("the answer came") } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    subject.client.receiveReply(subject.answer(writes[0], 200, { state: "playing" }));
+    const waiting = new Promise(resolve => setTimeout(() => resolve("still waiting"), 50));
+    assert.deepEqual(await Promise.race([asking, waiting]), { ok: true, endpoint: "/run/start_voice_audition", status: 200, result: { state: "playing" } });
+    written(true);
+    // A write that fails before any answer still ends its request as it says.
+    const failing = subject.client.requestCommand("/run/start_voice_audition", { kind: "rvc" });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    written(false);
+    assert.deepEqual(await failing, { ok: false, reason: "unconfirmed" });
+});
+
 test("a language write names itself on the wire with its requestId", async () => {
     const subject = await setup(), writes: string[] = [];
     subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
