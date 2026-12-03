@@ -58,8 +58,8 @@ stateDiagram-v2
 | `Preparing` | start failed | No executable or bundle, the process exits, a wrong or missing answer, or the start timeout. | `Failed` | Ends the process and reports the error code at once. A process the cleanup's waits cannot confirm gone is looked for later, as in Stopping, and fails the server as unconfirmed when it is still there after 30 s. |
 | `Preparing`, `Ready` | stop() |  | `Stopping` | Withdraws the address and cancels the warm-up. |
 | `Ready` | process exited | The process ends without a stop. | `Failed` | Withdraws the address and reports that it exited. |
-| `Stopping` | process ended | The process and its standby are known to be gone: at the end of the cleanup's waits, or when the process is found gone later, within 30 s of the start of the cleanup (#1786). | `Stopped` |  |
-| `Stopping` | end not confirmed | The standby does not end within the cleanup's waits, the process is not found gone within 30 s of the start of the cleanup, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit. | `Failed` |  |
+| `Stopping` | process ended | The process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786). | `Stopped` |  |
+| `Stopping` | end not confirmed | The standby does not end within the cleanup's waits, the last look, 30 s after the start of the cleanup, still finds the process there, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit. | `Failed` |  |
 | `Stopped`, `Failed` | start() refused | The server has run once. A restart is a new `SpeechServer`. | (done) |  |
 
 ## Talk AI conversation
@@ -285,8 +285,8 @@ stateDiagram-v2
 | `Preparing` | 起動に失敗した | 実行ファイルか同梱物がない、プロセスが終わった、応答が違うかない、起動が時間切れになった、のどれかのとき。 | `Failed` | プロセスを終わらせ、エラーコードをすぐに伝えます。後始末の待ちでなくなったことを確かめられないプロセスは、停止中と同じようにあとで探し、30秒たっても残っていれば、確かめられない終わりとしてサーバーを失敗にします。 |
 | `Preparing`、`Ready` | `stop()` |  | `Stopping` | アドレスを取り下げ、モデルを温める処理を取り消します。 |
 | `Ready` | プロセスが終わった | 停止を求めていないのにプロセスが終わったとき。 | `Failed` | アドレスを取り下げ、終わったことを伝えます。 |
-| `Stopping` | プロセスが終わった | プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、後始末を始めてから30秒以内に、あとでプロセスがなくなったのを見つけたときです（#1786）。 | `Stopped` |  |
-| `Stopping` | 終わりを確かめられない | 後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒以内にプロセスがなくなったのを見つけられないとき、持ち主への終了の通知が失敗したときです。試験はあとの2つの経路を通ります。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにします。 | `Failed` |  |
+| `Stopping` | プロセスが終わった | プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときです。探すのは、後始末を始めてから30秒までです（#1786）。 | `Stopped` |  |
+| `Stopping` | 終わりを確かめられない | 後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒たった最後の確認でもプロセスが残っているとき、持ち主への終了の通知が失敗したときです。試験はあとの2つの経路を通ります。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにします。 | `Failed` |  |
 | `Stopped`、`Failed` | `start()`を断る | すでに一度動いたとき。再起動は新しい`SpeechServer`で行います。 | （終わり） |  |
 
 ## おしゃべりAIの会話

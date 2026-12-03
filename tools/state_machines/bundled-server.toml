@@ -101,8 +101,8 @@ from = "Stopping"
 to = "Stopped"
 event = "process ended"
 event_ja = "プロセスが終わった"
-guard = "The process and its standby are known to be gone: at the end of the cleanup's waits, or when the process is found gone later, within 30 s of the start of the cleanup (#1786)."
-guard_ja = "プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、後始末を始めてから30秒以内に、あとでプロセスがなくなったのを見つけたときです（#1786）。"
+guard = "The process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786)."
+guard_ja = "プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときです。探すのは、後始末を始めてから30秒までです（#1786）。"
 
 [[transition]]
 id = "stop_unconfirmed"
@@ -110,8 +110,8 @@ from = "Stopping"
 to = "Failed"
 event = "end not confirmed"
 event_ja = "終わりを確かめられない"
-guard = "The standby does not end within the cleanup's waits, the process is not found gone within 30 s of the start of the cleanup, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit."
-guard_ja = "後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒以内にプロセスがなくなったのを見つけられないとき、持ち主への終了の通知が失敗したときです。試験はあとの2つの経路を通ります。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにします。"
+guard = "The standby does not end within the cleanup's waits, the last look, 30 s after the start of the cleanup, still finds the process there, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit."
+guard_ja = "後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒たった最後の確認でもプロセスが残っているとき、持ち主への終了の通知が失敗したときです。試験はあとの2つの経路を通ります。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにします。"
 
 [[transition]]
 id = "done"
