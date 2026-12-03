@@ -11,10 +11,10 @@ const ASKING = ["main_page.switch_blocked", "realtime_toggle", "voice_ui", "spee
 const SAVE = { en: /\b(?:save|discard|unsaved)\b/i, ja: /保存して|保存し、|保存し直|保存するか|破棄|未保存/ };
 // The notice #1787 found, which the patterns still catch.
 const FOUND = { en: "Save or discard the direct input settings before starting.", ja: "直接入力の設定を保存するか、変更を破棄してから開始してください。" };
-// The buttons and the leave dialog of the save bar the voice pages had before #1111. Only the kit's
-// samples (kit_catalog, kit_lab) show them, and save_route nothing; whether they go is decided apart
-// (#1787). Each must still have a text, so the list shrinks when one goes.
-const OLD_SAVE_BAR = ["voice_ui.save_route", "voice_ui.save_changes", "voice_ui.discard", "voice_ui.leave_title", "voice_ui.leave_hint", "voice_ui.discard_leave"];
+// The buttons and the leave dialog of the save bar the voice pages had before #1111. They stay only
+// as the kit's samples (kit_catalog, kit_lab); the one nothing read is gone (decided on 2026-12-03 in
+// PR #1789). Each must still have a text, so the list shrinks when one goes.
+const OLD_SAVE_BAR = ["voice_ui.save_changes","voice_ui.discard", "voice_ui.leave_title", "voice_ui.leave_hint", "voice_ui.discard_leave"];
 const strings = (branch: LocaleBranch, path: string): [string, string][] => Object.entries(branch).flatMap(([key, value]) =>
     typeof value === "string" ? [[`${path}.${key}`, value] as [string, string]] : value && typeof value === "object" ? strings(value as LocaleBranch, `${path}.${key}`) : []);
 

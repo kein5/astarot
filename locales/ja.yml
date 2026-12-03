@@ -2248,7 +2248,6 @@ voice_ui:
     route_current: "いまの経路: {{route}}"
     route_hint_device: "TTSと直接音声はどちらも「テキスト読み上げ（TTS）」の設定で選んだ出力デバイスで再生します。変更前に直接入力を停止してください。"
     route_hint: "TTSと直接音声で共有する経路です。変更前に直接入力を停止してください。外部ケーブルへ切り替えると管理された入力接続を解除します。"
-    save_route: "音声経路を保存"
     discard: "変更を破棄"
     save_changes: "変更を保存"
     select_rvc: "直接音声でRVCを使う"
