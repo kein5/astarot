@@ -18,6 +18,7 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     mic = { state: "ok", data: false }, sendToVrc = true, routeAnswer = { ok: true } as { ok: boolean } | Promise<{ ok: boolean }>, listening = false, routes = DEFAULT_CORE_ROUTES as CoreRouteSwitches } = {}) {
     const runtime = hooks(), calls: unknown[][] = [];
     const memory = atom(ok({ translation: true, transcription_send: true, transcription_receive: true }));
+    const configOpen = atom(ok(false));
     const states = atom({ translation: ok(false), transcription_send: mic, transcription_receive: ok(listening), ocr: ok(false) });
     const settings: Record<string, Atom<unknown>> = {
         RouteSwitches: atom(ok(routes)), EnableSendMessageToVrc: atom(ok(sendToVrc)),
@@ -25,7 +26,8 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     };
     const { runVrRouteAction } = await loadModule<typeof import("./useRouteControls.ts")>(new URL("./useRouteControls.ts", import.meta.url), runtime, {
         "jotai/utils": { selectAtom },
-        "@store": { Atom_MainFunctionsStateMemory: memory, Atom_SwitchBlocks: atom(ok({})), Atom_SwitchStates: states },
+        "@store": { Atom_MainFunctionsStateMemory: memory, Atom_SwitchBlocks: atom(ok({})), Atom_SwitchStates: states,
+            Atom_IsOpenedConfigPage: configOpen, Atom_IsSoftwareUpdating: atom(ok(false)) },
         "../common/ipcClient.ts": { sendCommand: (...args: unknown[]) => { calls.push(["send", ...args]); },
             requestCommand: async (...args: unknown[]) => { calls.push(["request", ...args]); return routeAnswer; } },
         "../configs/config_page_setter/ui_config_setter.ts": { settingAtomOf: (name: string) => settings[name] },
@@ -37,7 +39,8 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     });
     // The presses run in order, each route switch after the core answered it.
     const settled = () => new Promise(resolve => setTimeout(resolve, 0));
-    return { runVrRouteAction, calls, settled, memory: () => runtime.store.get(memory).data };
+    return { runVrRouteAction, calls, settled, memory: () => runtime.store.get(memory).data,
+        openSettings: () => { runtime.store.set(configOpen, ok(true)); } };
 }
 
 test("stop all stops speech, turns the inputs off and keeps the settings page from bringing them back", async () => {
@@ -88,7 +91,7 @@ test("sending to VRChat is turned on only after the other chatbox route was kept
     await view.settled();
     assert.deepEqual(view.calls, [
         ["request", "/set/data/route_switches", { chat_chatbox: { on: true }, mic_chatbox: { on: false } }],
-        ["send", "/set/enable/send_message_to_vrc"],
+        ["request", "/set/enable/send_message_to_vrc"],
     ]);
     const refused = await setup({ sendToVrc: false, routeAnswer: { ok: false } });
     refused.runVrRouteAction({ route: "chat_chatbox", part: "on", value: true });
@@ -105,7 +108,7 @@ test("a press that waits for its route switch goes no further after stop all", a
     await view.settled();
     const before = view.calls.length;
     assert.ok(view.calls.some(call => call[0] === "request"), "the route switch is asked for");
-    assert.ok(!view.calls.some(call => call[1] === "/set/enable/send_message_to_vrc"), "sending to VRChat waits for its answer");
+    assert.ok(!view.calls.some(call => call[1] === "/set/enable/send_message_to_vrc" || call[1] === "/set/enable/overlay_small_log"), "the rest waits for its answer");
     view.runVrRouteAction({ stop_all: true });
     await view.settled();
     assert.deepEqual(view.calls.slice(before), [["stop"]], "stop all goes at once");
@@ -134,4 +137,23 @@ test("a preset after stop all writes its routes, also those that show as already
     await view.settled();
     const requests = view.calls.slice(before).filter(call => call[0] === "request").map(call => call[2]);
     assert.deepEqual(requests[0], { speaker_caption: { on: true, translate: false } }, "the route is written again, after the off still on its way");
+});
+// A press that waits for an answer while the settings page opens starts no input after it; what it
+// turns off is still turned off. A refused route switch does the same to the rest of its press.
+test("a waiting press starts nothing once the settings open, and a refused route switch keeps only the stops", async () => {
+    let answer: (reply: { ok: boolean }) => void = () => {};
+    const held = new Promise<{ ok: boolean }>(resolve => { answer = resolve; });
+    const view = await setup({ routeAnswer: held, tts: { on: true, pending: false } });
+    view.runVrRouteAction({ preset: "accessibility" });
+    await view.settled();
+    view.openSettings();
+    answer({ ok: true });
+    for (let i = 0; i < 4; i += 1) await view.settled();
+    const switches = view.calls.filter(call => call[0] === "switch" || call[0] === "toggleTts");
+    assert.deepEqual(switches, [["toggleTts"]], "text to speech is turned off; listening and chat reading are not started");
+
+    const refused = await setup({ routeAnswer: { ok: false }, tts: { on: true, pending: false } });
+    refused.runVrRouteAction({ preset: "accessibility" });
+    for (let i = 0; i < 4; i += 1) await refused.settled();
+    assert.deepEqual(refused.calls.filter(call => call[0] !== "request"), [["toggleTts"]], "only the stop goes after the refusal");
 });

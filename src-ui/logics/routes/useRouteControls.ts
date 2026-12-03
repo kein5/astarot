@@ -1,8 +1,8 @@
 import { atom, getDefaultStore } from "jotai";
 import type { Getter } from "jotai";
 import { selectAtom } from "jotai/utils";
-import { Atom_MainFunctionsStateMemory, Atom_SwitchBlocks, Atom_SwitchStates } from "@store";
-import { requestCommand, sendCommand } from "../common/ipcClient.ts";
+import { Atom_IsOpenedConfigPage, Atom_IsSoftwareUpdating, Atom_MainFunctionsStateMemory, Atom_SwitchBlocks, Atom_SwitchStates } from "@store";
+import { requestCommand } from "../common/ipcClient.ts";
 import { settingAtomOf } from "../configs/config_page_setter/ui_config_setter.ts";
 import { setMainSwitch } from "../main/useMainFunction.ts";
 import { send as sendVoice, voice } from "../voice/useVoice.ts";
@@ -55,17 +55,25 @@ const sourcesAtom = atom(sourcesOf);
 export const vrRoutesAtom = selectAtom(atom(get => vrRoutesOf(get(sourcesAtom))), value => value,
     (a, b) => JSON.stringify(a) === JSON.stringify(b));
 
-// One change, made with the main window's own press of it. Whether the changes after it may follow:
-// a route switch's change waits for the core's answer, and one refused stops them (below).
+// One change, made with the main window's own press of it, and whether the core took it. A change
+// of a setting (a route switch, sending to VRChat, a log) waits for the core's answer, so that the
+// next change, and the next press, reads it (below).
 const run = async (change: RouteChange): Promise<boolean> => {
     if (change.kind === "route_switches") {
         return (await requestCommand("/set/data/route_switches", change.value)).ok;
+    }
+    if (change.kind === "toggle") {
+        return (await requestCommand(`/set/${change.on ? "enable" : "disable"}/${change.endpoint}`)).ok;
     }
     apply(change);
     return true;
 };
 
-const apply = (change: Exclude<RouteChange, { kind: "route_switches" }>): void => {
+// A change that only stops something: made also after a change before it was refused, and while the
+// settings pause the main features.
+const onlyStops = (change: RouteChange): boolean => change.kind === "stop_voice" || (change.kind === "switch" && !change.on);
+
+const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" }>): void => {
     switch (change.kind) {
         case "switch": {
             // The voice switches' presses have no direction (useVoiceControls.ts). An off presses
@@ -84,9 +92,6 @@ const apply = (change: Exclude<RouteChange, { kind: "route_switches" }>): void =
             setMainSwitch(change.id, change.on);
             return;
         }
-        case "toggle":
-            void sendCommand(`/set/${change.on ? "enable" : "disable"}/${change.endpoint}`);
-            return;
         case "voice_settings":
             void sendVoice("/set/data/voice_settings", change.value);
             return;
@@ -120,12 +125,18 @@ export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
         // a route switch is saved before what follows it, so that turning sending to VRChat on for
         // one chatbox route comes after the other route was kept off (routeSwitches.ts). The core
         // takes requests of different settings side by side, so the order is kept here.
+        // A change the core refused leaves the rest of the press to what only stops something, and
+        // so do the settings opened (or the app updating itself) while the press waited: an input
+        // is not started then, and one the press turns off still is.
         const stopsWhenPressed = stops;
         const stopped = () => stops !== stopsWhenPressed;
+        const pausedNow = () => store.get(Atom_IsOpenedConfigPage).data === true || store.get(Atom_IsSoftwareUpdating).data === true;
         presses = presses.then(async () => {
-            if (stopped()) return;
+            let refused = false;
             for (const change of changesNow()) {
-                if (stopped() || !(await run(change))) return;
+                if (stopped()) return;
+                if ((refused || pausedNow()) && !onlyStops(change)) continue;
+                if (!(await run(change))) refused = true;
             }
         }).catch(console.error);
     }

@@ -69,6 +69,18 @@ test("an off while a start waits is sent at once, and again when the start answe
     receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(false, "/set/enable/transcription_send");
     receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
     assert.equal(sent.length, 3);
+    // On while it stops (a preset after "stop all"): nothing is sent until the stop answers off.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true);
+    assert.equal(sent.length, 3);
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.deepEqual(sent.slice(3), ["/set/enable/transcription_send"]);
+    // An off asked after it wins.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true);
+    subject.setMainSwitch("transcription_send", false);
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.equal(sent.length, 4);
 });
 
 // The VR language window asks for the language settings again when it opens.

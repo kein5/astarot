@@ -316,8 +316,9 @@ export const presetChanges = (s: RouteSources, presetId: string): RouteChange[] 
         const need = inputs.has(input);
         const { on, pending } = s.switches[input];
         // An input the preset does not use is turned off also while it is on its way, as "stop
-        // all" does, so that a start not answered yet does not leave it on.
-        if (need ? !on : on || pending) changes.push({ kind: "switch", id: input, on: need });
+        // all" does, so that a start not answered yet does not leave it on. One it uses is asked on
+        // also while it changes, as "stop all" may be stopping it: it is turned on once stopped.
+        if (need ? !on || pending : on || pending) changes.push({ kind: "switch", id: input, on: need });
     }
     return changes;
 };
