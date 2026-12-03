@@ -322,6 +322,7 @@ const ENGINE_VOICES = "/get/data/tts_engine_voices";
 // (logics/ipc/codecs, #1334), does not reach updateEngineVoices: it ends the check here, as not
 // connected, with the refusal's code. The refusal is said by its notice, as before. A check whose
 // answer never came ends as not confirmed, on its own: the voice page's error is not the check's.
+// A check that could not be sent ends with the engine unavailable, and the page says so.
 const endEngineCheck = (data: VoiceRequestData | null | undefined, error_code: string) => {
     if (!data?.request_id) return;
     const { request_id } = data, engineVoices = voice.get("engineVoices");
@@ -330,18 +331,20 @@ const endEngineCheck = (data: VoiceRequestData | null | undefined, error_code: s
     if (checks[engine]?.request_id === request_id)
         voice.set("engineChecks", { ...checks, [engine]: { request_id, pending: false, connected: false, error_code } });
 };
-const deliver = async (endpoint: string, data: VoiceRequestData | null | undefined, write: WriteOptions | undefined): Promise<boolean | Answer> => {
-    if (endpoint === ENGINE_VOICES) {
-        const reply = await requestCommand(endpoint, data, write ?? AWAIT_ANSWER);
-        const refusal = refusalOf(reply);
-        if (refusal) endEngineCheck(data, refusal.code || "voice_request_failed");
-        if (!reply.ok && reply.reason === "unconfirmed") {
-            endEngineCheck(data, "voice_request_unconfirmed");
-            // It was sent; a caller that reads the answer has none.
-            return !write;
-        }
-        return write ? lineOf(reply) : wasSent(reply);
+// `write`: a caller that reads the answer gets it, or none (false) when no answer came; a command
+// without it gets whether it was sent.
+const checkEngine = async (data: VoiceRequestData, write: WriteOptions | undefined): Promise<boolean | Answer> => {
+    const reply = await requestCommand(ENGINE_VOICES, data, write ?? AWAIT_ANSWER);
+    const refusal = refusalOf(reply);
+    if (refusal) endEngineCheck(data, refusal.code || "voice_request_failed");
+    else if (!reply.ok && reply.reason === "unconfirmed") endEngineCheck(data, "voice_request_unconfirmed");
+    else if (!wasSent(reply)) {
+        endEngineCheck(data, "backend_unavailable");
+        updateError("backend_unavailable");
     }
+    return write ? lineOf(reply) : reply.ok || reply.reason !== "not_sent";
+};
+const deliver = async (endpoint: string, data: VoiceRequestData | null | undefined, write: WriteOptions | undefined): Promise<boolean | Answer> => {
     if (!saysOwnRefusal(endpoint)) return write ? lineOf(await requestCommand(endpoint, data, write)) : sendCommand(endpoint, data);
     const reply = await requestCommand(endpoint, data, { ...write, ...SAYS_REFUSAL });
     const refusal = refusalOf(reply);
@@ -369,6 +372,7 @@ export async function send(endpoint: string, data?: VoiceRequestData | null, wri
             data = { ...data, request_id };
             voice.set("engineVoices", { request_id, engine: data.engine, pending: true, voices: [] });
         }
+        return checkEngine(data, write);
     }
     const ttsCommand = ["/run/enable_tts", "/run/disable_tts"].includes(endpoint);
     const directCommand = ["/run/start_direct_voice", "/run/stop_direct_voice"].includes(endpoint);
@@ -402,7 +406,6 @@ export async function send(endpoint: string, data?: VoiceRequestData | null, wri
     if (ok === false) {
         // A delayed transport failure must not clear a newer command's owner.
         if (pendingTarget && voice.get(pendingTarget) === pendingRequest) voice.set(pendingTarget, null);
-        endEngineCheck(data, "backend_unavailable");
         report("backend_unavailable");
     }
     return ok;

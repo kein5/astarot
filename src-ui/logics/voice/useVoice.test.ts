@@ -157,8 +157,9 @@ test("a check whose answer never came ends as not confirmed, and leaves the page
     assert.deepEqual(engineChecks.aivisspeech && { ...engineChecks.aivisspeech, request_id: "" },
         { request_id: "", pending: false, connected: false, error_code: "voice_request_unconfirmed" });
     assert.equal(error, "voice_route_closed");
-    // A caller that reads the answer has none.
+    // A caller that reads the answer has none, and the page's error stays as it was for it too.
     assert.equal(await s.render().send("/get/data/tts_engine_voices", { engine: "voicevox", url: "http://127.0.0.1:50021" }, {}), false);
+    assert.deepEqual([s.render().engineVoices?.error_code, s.render().error], ["voice_request_unconfirmed", "voice_route_closed"]);
 });
 
 test("a switch that could not be sent waits for nothing, and a late failure leaves a newer switch waiting", async context => {

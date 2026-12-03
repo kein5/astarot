@@ -65,6 +65,7 @@ const updateState = (value: VcRuntimeState | null | undefined) => {
 };
 const acknowledge = (value: VcRuntimeState | null | undefined) => { updateState(value); vcRuntimes.set("pending", false); };
 export const updateError = (value: string | null) => { vcRuntimes.set("error", value); vcRuntimes.set("pending", false); };
+const STATE = "/get/data/vc_runtime_state";
 // The setup page says a refusal of any of these requests, the reads too (errors/featureRefusal.ts).
 const send = async (endpoint: string, data?: unknown): Promise<void> => {
     const command = endpoint.startsWith("/run/");
@@ -74,8 +75,13 @@ const send = async (endpoint: string, data?: unknown): Promise<void> => {
     }
     const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
     const refusal = refusalOf(reply);
-    if (refusal) updateError(refusal.code || "vc_runtime_failed");
-    else if (!wasSent(reply) && command) updateError("backend_unavailable");
+    if (refusal) {
+        updateError(refusal.code || "vc_runtime_failed");
+        // A command the core failed (500), or answered in another shape (logics/ipc/codecs, #1334),
+        // may have been done: the state is read again, so that a setup it started is followed and
+        // can be cancelled.
+        if (command && refusal.status === 500) void send(STATE);
+    } else if (!wasSent(reply) && command) updateError("backend_unavailable");
 };
 const reset = () => vcRuntimes.reset();
 const backendStopped = () => {
@@ -92,7 +98,7 @@ vcRuntimes.receive({
 });
 vcRuntimes.lifecycle({ backendStopped, backendReady: reset });
 // Asked while a setup is asked for or runs.
-vcRuntimes.poll({ every: 750, fields: ["pending", "state"], ask: () => send("/get/data/vc_runtime_state"),
+vcRuntimes.poll({ every: 750, fields: ["pending", "state"], ask: () => send(STATE),
     busy: () => vcRuntimes.get("pending") || Object.values(vcRuntimes.get("state").jobs).some(job => activeSetupPhases.some(phase => phase === job.phase)) });
 
 export const useVcRuntimes = () => ({
