@@ -20,6 +20,7 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     const memory = atom(ok({ translation: true, transcription_send: true, transcription_receive: true }));
     const configOpen = atom(ok(false));
     const ttsAtom = atom<VoiceSwitch>(tts);
+    const rvcAtom = atom<VoiceSwitch>(rvc);
     const states = atom({ translation: ok(false), transcription_send: mic, transcription_receive: ok(listening), ocr: ok(false) });
     const settings: Record<string, Atom<unknown>> = {
         RouteSwitches: atom(ok(routes)), EnableSendMessageToVrc: atom(ok(sendToVrc)),
@@ -35,14 +36,15 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
         "../main/useMainFunction.ts": { setMainSwitch: (id: string, on: boolean) => { calls.push(["switch", id, on]); } },
         "../voice/useVoice.ts": { send: (...args: unknown[]) => { calls.push(["voice", ...args]); },
             voice: { atoms: { settings: atom(null) }, get: (key: string) => voiceState[key] } },
-        "../voice/useVoiceControls.ts": { ttsSwitchAtom: ttsAtom, rvcSwitchAtom: atom<VoiceSwitch>(rvc),
+        "../voice/useVoiceControls.ts": { ttsSwitchAtom: ttsAtom, rvcSwitchAtom: rvcAtom,
             voiceControls: { toggleTts: () => calls.push(["toggleTts"]), toggleRvc: () => calls.push(["toggleRvc"]), pressStop: () => calls.push(["stop"]) } },
     });
     // The presses run in order, each route switch after the core answered it.
     const settled = () => new Promise(resolve => setTimeout(resolve, 0));
     return { runVrRouteAction, calls, settled, memory: () => runtime.store.get(memory).data,
         openSettings: () => { runtime.store.set(configOpen, ok(true)); },
-        setTts: (value: VoiceSwitch) => { runtime.store.set(ttsAtom, value); } };
+        setTts: (value: VoiceSwitch) => { runtime.store.set(ttsAtom, value); },
+        setRvc: (value: VoiceSwitch) => { runtime.store.set(rvcAtom, value); } };
 }
 
 test("stop all stops speech, turns the inputs off and keeps the settings page from bringing them back", async () => {
@@ -177,4 +179,28 @@ test("a preset that needs text to speech while it stops turns it on once it stop
     stopped.runVrRouteAction({ stop_all: true });
     stopped.setTts({ on: false, pending: false });
     assert.ok(!stopped.calls.some(call => call[0] === "toggleTts"), "stop all let the wish go");
+});
+// The settings opened while text to speech or the voice changer still stopped: the preset's on is
+// let go, as the settings pause the route presses.
+test("a voice switch asked on while it stopped is not pressed once the settings opened", async () => {
+    const tts = await setup({ tts: { on: false, pending: true }, voiceState: { ttsPending: null } });
+    tts.runVrRouteAction({ preset: "nonverbal" });
+    await tts.settled();
+    tts.openSettings();
+    tts.setTts({ on: false, pending: false });
+    assert.ok(!tts.calls.some(call => call[0] === "toggleTts"));
+
+    const rvc = await setup({ rvc: { on: false, pending: true }, voiceState: { directPending: null, directState: {} } });
+    rvc.runVrRouteAction({ preset: "voice_changer" });
+    await rvc.settled();
+    assert.ok(!rvc.calls.some(call => call[0] === "toggleRvc"), "not pressed while it stops");
+    rvc.openSettings();
+    rvc.setRvc({ on: false, pending: false });
+    assert.ok(!rvc.calls.some(call => call[0] === "toggleRvc"));
+    // Without the settings, the voice changer is pressed once it stopped.
+    const settled = await setup({ rvc: { on: false, pending: true }, voiceState: { directPending: null, directState: {} } });
+    settled.runVrRouteAction({ preset: "voice_changer" });
+    await settled.settled();
+    settled.setRvc({ on: false, pending: false });
+    assert.deepEqual(settled.calls.filter(call => call[0] === "toggleRvc"), [["toggleRvc"]]);
 });

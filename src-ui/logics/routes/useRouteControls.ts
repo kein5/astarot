@@ -102,7 +102,8 @@ const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" 
                         if (now.pending) return;
                         stop();
                         onAfterVoiceStop.delete(id);
-                        if (!now.on) toggle();
+                        // Not while the settings or an update pause the route presses meanwhile.
+                        if (!now.on && !routesPaused()) toggle();
                     });
                     onAfterVoiceStop.set(id, () => { stop(); onAfterVoiceStop.delete(id); });
                 }
@@ -126,6 +127,11 @@ let presses: Promise<void> = Promise.resolve();
 let stops = 0;
 // The voice switches asked on while they stopped, each with the way to let that wish go.
 const onAfterVoiceStop = new Map<"tts" | "rvc", () => void>();
+// Whether the settings page (or the app updating itself) pauses the route presses now.
+const routesPaused = (): boolean => {
+    const store = getDefaultStore();
+    return store.get(Atom_IsOpenedConfigPage).data === true || store.get(Atom_IsSoftwareUpdating).data === true;
+};
 
 // A press of the panel's routes (vr-panel-route), with the state of the moment. One of another shape
 // does nothing. `paused`: the settings pause the main features, so only "stop all" is taken.
@@ -152,12 +158,11 @@ export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
         // is not started then, and one the press turns off still is.
         const stopsWhenPressed = stops;
         const stopped = () => stops !== stopsWhenPressed;
-        const pausedNow = () => store.get(Atom_IsOpenedConfigPage).data === true || store.get(Atom_IsSoftwareUpdating).data === true;
         presses = presses.then(async () => {
             let refused = false;
             for (const change of changesNow()) {
                 if (stopped()) return;
-                if ((refused || pausedNow()) && !onlyStops(change)) continue;
+                if ((refused || routesPaused()) && !onlyStops(change)) continue;
                 if (!(await run(change))) refused = true;
             }
         }).catch(console.error);
