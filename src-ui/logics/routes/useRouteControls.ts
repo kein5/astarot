@@ -58,11 +58,15 @@ export const vrRoutesAtom = selectAtom(atom(get => vrRoutesOf(get(sourcesAtom)))
 // One change, made with the main window's own press of it.
 const run = (change: RouteChange): void => {
     switch (change.kind) {
-        case "switch":
-            if (change.id === "tts") { if (getDefaultStore().get(ttsSwitchAtom).on !== change.on) voiceControls.toggleTts(); return; }
-            if (change.id === "rvc") { if (getDefaultStore().get(rvcSwitchAtom).on !== change.on) voiceControls.toggleRvc(); return; }
+        case "switch": {
+            // A voice switch on its way counts as on, so that an off reaches a start not answered
+            // yet: the press then cancels it (useVoiceControls.ts).
+            const active = (voiceSwitch: { on: boolean; pending: boolean }) => voiceSwitch.on || voiceSwitch.pending;
+            if (change.id === "tts") { if (active(getDefaultStore().get(ttsSwitchAtom)) !== change.on) voiceControls.toggleTts(); return; }
+            if (change.id === "rvc") { if (active(getDefaultStore().get(rvcSwitchAtom)) !== change.on) voiceControls.toggleRvc(); return; }
             setMainSwitch(change.id, change.on);
             return;
+        }
         case "toggle":
             void sendCommand(`/set/${change.on ? "enable" : "disable"}/${change.endpoint}`);
             return;

@@ -510,6 +510,14 @@ impl Snapshot {
         self.translation_enabled && route.is_none_or(|id| self.routes.get(id).translate)
     }
 
+    /// Whether the route's own translation switch leaves out a translation that translation as a
+    /// whole gives (#1077): only then does an output show the original instead of the translation
+    /// alone. With translation off there is none to leave out, and "only the translations" keeps
+    /// hiding a message without one, as before.
+    pub(crate) fn route_drops_translation(&self, route: Option<&str>) -> bool {
+        self.translation_enabled && route.is_some_and(|id| !self.routes.get(id).translate)
+    }
+
     fn destinations(&self) -> &TabSlots {
         if self.multi_target {
             &self.target
@@ -1039,7 +1047,7 @@ impl Core {
             // shows them; without its translation, the logs show the original alone.
             let route = spec.caption_route();
             let route_on = snapshot.route_on(route);
-            let translated = route.is_none() || snapshot.route_translates(route);
+            let translated = !snapshot.route_drops_translation(route);
             let only_translated = snapshot.overlay_only_translated && translated;
             let (shown, shown_readings) = if translated {
                 (translations.clone(), readings_translations.clone())

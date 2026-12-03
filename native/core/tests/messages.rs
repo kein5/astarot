@@ -639,6 +639,14 @@ fn the_subtitles_of_the_other_party_follow_their_routes() {
         overlays.lock().unwrap().iter().map(|o| (o.log, o.message.clone(), o.translations.len())).collect::<Vec<_>>()
     };
 
+    // Translation off as a whole: "only the translations" still hides a message without one; the
+    // route's own translation switch does not take its place.
+    run.ui.ok("/set/disable/translation", None);
+    run.ui.ok("/set/enable/overlay_show_only_translated_messages", None);
+    assert_eq!(shown(Source::Speaker, "unseen"), []);
+    run.ui.ok("/set/disable/overlay_show_only_translated_messages", None);
+    run.ui.ok("/set/enable/translation", None);
+
     assert_eq!(shown(Source::Speaker, "hello"), [(OverlayLog::Small, Some("hello".into()), 1), (OverlayLog::Large, Some("hello".into()), 1)]);
     assert_eq!(shown(Source::Ocr, "hi"), [(OverlayLog::Large, Some("hi".into()), 1)]);
 

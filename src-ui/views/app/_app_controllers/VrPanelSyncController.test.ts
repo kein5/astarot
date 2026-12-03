@@ -35,7 +35,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
     languageMutation = () => false, catalogStore = createStore(), windowed = false }: SyncSetup = {}) {
     const runtime = hooks(), lifecycle = hooks(), listeners = new Map<string, Listener>();
     // delivered: whether a panel received the state pushed; sent: what relaying a request answers.
-    const state = { enabled: true, configOpen: false, settingsWindowOpen: false, mic: true, delivered: true, sent: true as unknown };
+    const state = { enabled: true, configOpen: false, settingsWindowOpen: false, mic: true, delivered: true, sent: true as unknown, updating: false };
     // Who listens to each of the test's atoms, named by their value's key.
     const subscribers = new Map<string, Set<() => void>>();
     const actions: unknown[][] = [], requests: unknown[][] = [], windows: unknown[] = [], pushes: [string, InvokeArgs][] = [],
@@ -46,6 +46,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
             setIsOpenedConfigPage: (value: boolean) => { state.configOpen = value; } }),
         useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }),
         useVolume: () => ({ currentMicThresholdCheckStatus: { data: false }, currentSpeakerThresholdCheckStatus: { data: false } }),
+        useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: state.updating } }),
     };
     const { VrPanelSyncController } = await loadModule<typeof import("./VrPanelSyncController.tsx")>(new URL("./VrPanelSyncController.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { invoke: async (name: string, args: InvokeArgs) => {
@@ -358,6 +359,12 @@ test("the route window's presses reach the route controls, paused while the sett
     view.listener("vr-panel-route")({ payload: { stop_all: true } });
     assert.deepEqual(view.routes.slice(2), [[press, true], [{ stop_all: true }, true]]);
     assert.equal(view.pushes.length, pushed + 1, "the refused press sent the panel its state again");
+    // While the app updates itself, the presses are paused the same way.
+    view.state.configOpen = false;
+    view.state.updating = true;
+    view.render();
+    view.listener("vr-panel-route")({ payload: press });
+    assert.deepEqual(view.routes.at(-1), [press, true]);
     view.state.enabled = false;
     view.render();
     await Promise.resolve();

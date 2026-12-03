@@ -45,7 +45,11 @@ test("a route is on while its input and its output are, and translates as its ow
     for (const id of ["voice_rvc", "voice_chatbox", "voice_tts", "chat_tts", "chat_chatbox", "others_voice_caption", "others_chat_caption"] as const) {
         assert.ok(running[id].on, id);
     }
-    assert.deepEqual(["voice_rvc", "voice_chatbox", "voice_tts", "chat_tts"].map(id => running[id as "voice_rvc"].translate), [true, true, false, true]);
+    // The voice changer's translation needs the voice read aloud translated: here it is read as said.
+    assert.deepEqual(["voice_rvc", "voice_chatbox", "voice_tts", "chat_tts"].map(id => running[id as "voice_rvc"].translate), [false, true, false, true]);
+    const throughRvc = sources({ translation: true, voice: { mic_mode: "translated", conversion: "on" } }, { transcription_send: on, tts: on, rvc: on });
+    assert.ok(routeStates(throughRvc).voice_rvc.translate);
+    assert.ok(!routeStates({ ...throughRvc, switches: { ...throughRvc.switches, tts: off } }).voice_rvc.translate, "no speech, no translated voice");
     assert.ok(!running.others_voice_tts.on && !running.others_chat_tts.on, "the others are not read aloud");
 
     // The chatbox and the subtitles follow the core's switches.
@@ -113,12 +117,14 @@ test("a route's translation switch turns translation on when it is off, and only
     assert.deepEqual(routeChanges(sources({ translation: true, voice: { mode: "original" } }, { tts: on }), "chat_tts", "translate", true),
         [{ kind: "voice_settings", value: { mode: "translated" } }]);
     assert.deepEqual(routeChanges(sources({ translation: true }), "chat_tts", "translate", true), []);
-    // Translated speech through the conversion (ADR-007): the voice is read translated, and mixing
-    // gives way, as on the text to speech page.
-    assert.deepEqual(routeChanges(sources({ translation: true, voice: { direct_policy: "mix" } }, { rvc: on }), "voice_rvc", "translate", true),
-        [{ kind: "voice_settings", value: { conversion: "on", mic_mode: "translated", direct_policy: "suppress" } }]);
-    assert.deepEqual(routeChanges(sources({ translation: true, voice: { conversion: "on" } }, { rvc: on }), "voice_rvc", "translate", false),
-        [{ kind: "voice_settings", value: { conversion: "off" } }]);
+    // Translated speech through the conversion (ADR-007): the voice is recognized and read aloud
+    // translated, so their switches go on too, and mixing gives way, as on the text to speech page.
+    assert.deepEqual(routeChanges(sources({ translation: true, voice: { direct_policy: "mix" } }, { rvc: on }), "voice_rvc", "translate", true), [
+        { kind: "switch", id: "transcription_send", on: true }, { kind: "switch", id: "tts", on: true },
+        { kind: "voice_settings", value: { conversion: "on", mic_mode: "translated", direct_policy: "suppress" } },
+    ]);
+    assert.deepEqual(routeChanges(sources({ translation: true, voice: { conversion: "on", mic_mode: "translated" } },
+        { rvc: on, transcription_send: on, tts: on }), "voice_rvc", "translate", false), [{ kind: "voice_settings", value: { conversion: "off" } }]);
 });
 
 // #1077: a preset turns the routes as its usage preset uses them, and every input to what they need.
@@ -126,10 +132,10 @@ test("a preset turns its routes on, the others off, and every input to what they
     const running = sources({ translation: false, voice: { mode: "original", mic_mode: "original", conversion: "off" } },
         { transcription_send: on, tts: on, rvc: on });
     const changes = presetChanges(running, "translation");
-    // A preset says each listed route's translation.
+    // A preset says each listed route's translation; the voice's chatbox is already on and saved as
+    // translated, so it is left as it is.
     assert.deepEqual(changes, [
         { kind: "switch", id: "translation", on: true },
-        { kind: "route_switches", value: { mic_chatbox: { on: true, translate: true } } },
         { kind: "voice_settings", value: { mic_mode: "off" } },
         { kind: "voice_settings", value: { mode: "off" } },
         { kind: "route_switches", value: { speaker_caption: { on: true, translate: true } } },
@@ -142,6 +148,13 @@ test("a preset turns its routes on, the others off, and every input to what they
         { kind: "switch", id: "rvc", on: false },
     ]);
     assert.deepEqual(presetChanges(sources(), "voice_changer"), [{ kind: "switch", id: "rvc", on: true }]);
+    // A preset writes its routes' own translation choice even while translation is off as a whole:
+    // a subtitle route saved as translated would otherwise translate once translation is on.
+    const savedTranslated = sources({ largeLog: true }, { transcription_receive: on, ocr: on });
+    assert.deepEqual(presetChanges(savedTranslated, "accessibility"), [
+        { kind: "route_switches", value: { speaker_caption: { on: true, translate: false } } },
+        { kind: "route_switches", value: { ocr_caption: { on: true, translate: false } } },
+    ]);
     assert.deepEqual(presetChanges(sources(), "all"), [], "only the presets the panel offers");
     // The routes as a preset turns them mark that preset.
     const translated = sources({ translation: true, smallLog: true, largeLog: true }, { transcription_send: on, transcription_receive: on, ocr: on });

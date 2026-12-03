@@ -113,12 +113,16 @@ const mainSwitch = (feature: ToggledFeature, current: AtomState<boolean>, send: 
 };
 
 // Turns a main switch the core turns on or off from outside React (the VR panel's route switches,
-// #1077), with its state of the moment: nothing while a change is on its way or when it already is so.
+// #1077), with its state of the moment: nothing when it already is so. A change on its way waits,
+// but for one exception: a switch that is off and on its way on (a start not answered yet) is
+// turned off at once, so that "Stop all" leaves it off however the start ends. The core takes the
+// requests in order, as it does a second press of the main window's switch while it starts.
 export const setMainSwitch = (id: ToggledSwitchId, on: boolean): void => {
     const feature = TOGGLED_SWITCHES.find(candidate => candidate.id === id);
     if (!feature) return;
     const current = getDefaultStore().get(Atom_SwitchStates)[id];
-    if (current.state === "pending" || current.data === on) return;
+    const startingOn = current.state === "pending" && current.data !== true;
+    if (current.state === "pending" ? !(startingOn && !on) : current.data === on) return;
     mainSwitch(feature, current, sendCommand).set(on);
 };
 

@@ -1557,10 +1557,14 @@ impl Core {
         if !valid() {
             return false;
         }
-        // The other party's subtitles follow their route's switch (#1077).
-        if self.config().read(keys::OVERLAY_LARGE_LOG) && snapshot.route_on(spec(source).caption_route()) {
+        // The other party's subtitles follow their route's switch (#1077). While it is off, a
+        // partial is not drawn, and any other update of the utterance discards it, so that a
+        // partial drawn before the switch went off does not stay.
+        let route_on = snapshot.route_on(spec(source).caption_route());
+        let state = payload["state"].as_str().unwrap_or("").to_string();
+        if self.config().read(keys::OVERLAY_LARGE_LOG) && (route_on || state != "partial") {
+            let state = if route_on { state } else { "discarded".to_string() };
             let namespace = payload["namespace"].as_str().unwrap_or("").to_string();
-            let state = payload["state"].as_str().unwrap_or("").to_string();
             let item = payload["item_id"].as_str().unwrap_or("").to_string();
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
@@ -1711,7 +1715,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot) -> super::overlay::OverlayMessage {
     // The other party's subtitles without their route's translation show the original alone (#1077).
     let route = spec(source).caption_route();
-    let translated = route.is_none() || snapshot.route_translates(route);
+    let translated = !snapshot.route_drops_translation(route);
     let rows = if translated { payload["translations"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
     let original = payload.get("original").cloned().unwrap_or_else(|| json!({ "message": payload["text"], "transliteration": [] }));
     super::overlay::OverlayMessage {

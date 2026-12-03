@@ -117,7 +117,11 @@ const speechMode = (value: string | undefined): "off" | "original" | "translated
 const outputOf = (id: RouteId, s: RouteSources): { on: boolean; translate: boolean } => {
     const core = (route: CoreRouteId) => s.routes[route];
     switch (id) {
-        case "voice_rvc": return { on: true, translate: s.voice.conversion === "on" };
+        // The translated speech goes through the conversion only while the voice is recognized
+        // and read aloud translated (ADR-007): mic input and text to speech on, as the route
+        // "voice → text to speech" needs.
+        case "voice_rvc": return { on: true, translate: s.voice.conversion === "on" && speechMode(s.voice.mic_mode) === "translated"
+            && s.switches.transcription_send.on && s.switches.tts.on };
         case "voice_chatbox": return { on: s.sendToVrc && core("mic_chatbox").on, translate: core("mic_chatbox").translate };
         case "voice_tts": { const mode = speechMode(s.voice.mic_mode); return { on: mode !== "off", translate: mode === "translated" }; }
         case "chat_tts": { const mode = speechMode(s.voice.mode); return { on: mode !== "off", translate: mode === "translated" }; }
@@ -227,7 +231,9 @@ export const routeChanges = (s: RouteSources, id: RouteId, part: "on" | "transla
     // The translation of a route that is off waits for the route: its switch keeps it.
     const changes: RouteChange[] = value ? turnOn(s, "translation") : [];
     switch (id) {
-        case "voice_rvc": return [...changes, ...outputChanges(id, state.on, value, s)];
+        // Translated speech needs the voice recognized and read aloud: their switches go on with it.
+        case "voice_rvc": return [...changes, ...(value && state.on ? [...turnOn(s, "transcription_send"), ...turnOn(s, "tts")] : []),
+            ...outputChanges(id, state.on, value, s)];
         case "voice_tts": case "chat_tts":
             return state.on ? [...changes, ...outputChanges(id, true, value, s)] : [];
         default:
@@ -283,7 +289,9 @@ export const presetChanges = (s: RouteSources, presetId: string): RouteChange[] 
         if (id === "chat_chatbox" || UNAVAILABLE_ROUTES.includes(id)) continue;
         const route = preset.routes[id];
         if (route) {
-            if (!states[id].on || states[id].translate !== route.translate) changes.push(...outputChanges(id, true, route.translate, s));
+            // The route's own choice is compared, not what it takes now: with translation off as a
+            // whole, a route saved as translated would otherwise keep that and translate later.
+            if (!states[id].on || outputOf(id, s).translate !== route.translate) changes.push(...outputChanges(id, true, route.translate, s));
         } else if (states[id].on && id !== "voice_rvc") {
             // Off, keeping the route's own translation choice. The voice changer is turned off
             // with the inputs below.
