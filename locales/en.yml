@@ -3688,6 +3688,10 @@ talk_ai:
     local_url:
         label: "Server address"
         desc: "The /v1/realtime address of vLLM-Omni. It starts with ws:// or wss:// and is on your PC or in your LAN. With wss://, write it as an IP address."
+    # Whether the user's own server is shown the screen (#388): off until its model is said to take images.
+    local_vision:
+        label: "Show this server the screen"
+        desc: "Turn this on when the model on your server takes images, as Qwen3-Omni does. Then \"Screen sharing\" can send it pictures of the screen, each time after you consent."
     conversation:
         title: "Conversation"
     # The partner chosen, beside Start (#1540); it is chosen in the "Who you talk with" fold below.

@@ -54,6 +54,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
             useExperimentalFeature: (id: string) => saved.proxy === true && id === "talk_ai_proxy",
             useTalkAi: () => ({ currentTalkAiProvider: setting(chosen), setTalkAiProvider: record("setTalkAiProvider"),
                 currentTalkAiLocalUrl: setting("ws://127.0.0.1:8091/v1/realtime"), setTalkAiLocalUrl: record("setTalkAiLocalUrl"),
+                currentTalkAiLocalVision: setting(saved.local_vision ?? false), toggleTalkAiLocalVision: record("toggleTalkAiLocalVision"),
                 currentTalkAiScreenIntervalMs: setting(saved.interval_ms ?? 1000), setTalkAiScreenIntervalMs: record("setTalkAiScreenIntervalMs"),
                 currentTalkAiScreenLongEdge: setting(saved.long_edge ?? 1024), setTalkAiScreenLongEdge: record("setTalkAiScreenLongEdge"),
                 currentTalkAiScreenDetail: setting(saved.detail ?? "auto"), setTalkAiScreenDetail: record("setTalkAiScreenDetail"),
@@ -78,7 +79,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
-        "../_templates/Templates": { EntryWithSaveButtonContainer: "entry" },
+        "../_templates/Templates": { EntryWithSaveButtonContainer: "entry", SwitchContainer: "switch" },
         "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogList: "ul", CatalogState: "catalog-state",
             useCatalogLayout: () => options.layout ?? "list" },
         "./TalkAiDialogs": { TalkAiConsentDialog: "consent-dialog", TalkAiScreenDialog: "screen-dialog" },
@@ -133,9 +134,9 @@ test("the local group comes first with its address, then the API group with its 
         assert.deepEqual(groups.map(group => group.props["data-catalog-group"]), ["local", "api"], chosen);
         const setting = (group: TreeNode) => {
             const ground = findIn(group, node => node.props?.["data-settings-group"] === true, "the setting's ground");
-            return nodesIn(ground).filter(node => ["KeyRow", "LocalUrlRow"].includes(componentName(node) ?? "")).map(componentName);
+            return nodesIn(ground).filter(node => ["KeyRow", "LocalUrlRow", "LocalVisionRow"].includes(componentName(node) ?? "")).map(componentName);
         };
-        assert.deepEqual(groups.map(setting), [["LocalUrlRow"], ["KeyRow"]], chosen);
+        assert.deepEqual(groups.map(setting), [["LocalUrlRow", "LocalVisionRow"], ["KeyRow"]], chosen);
     }
 });
 
@@ -665,6 +666,31 @@ test("the voice and instructions line says what is in use, and every saved setti
     const ids = ["talk_ai.local_url", "talk_ai.gemini_model", "talk_ai.voice", "talk_ai.instructions"];
     assert.deepEqual([Object.keys(idle).sort(), Object.keys(locked).sort()], [[...ids].sort(), [...ids].sort()]);
     assert.deepEqual(ids.map(id => [idle[id], locked[id]]), ids.map(() => ["ok", "pending"]));
+});
+
+// #388: only the user knows whether the model on their own server takes images, so the switch that
+// shows it the screen is theirs, under the server's address and as the group's last row. Pressing it
+// asks the core; while a conversation runs it waits, as the address does.
+test("a server of one's own is shown the screen only once the user turns it on under its address, and the switch waits while a conversation runs", async context => {
+    const switchIn = (nodes: TreeNode[]) => {
+        const found = nodes.filter(node => node.type === "switch");
+        assert.equal(found.length, 1, "one switch on the page");
+        return found[0];
+    };
+    const page = await talkPage(context, {}, "omni", { local_vision: true });
+    const nodes = page.tree();
+    const vision = switchIn(nodes);
+    assert.deepEqual([vision.props.setting_id, vision.props.label, vision.props.desc],
+        ["talk_ai.local_vision", "talk_ai.local_vision.label", "talk_ai.local_vision.desc"]);
+    assert.deepEqual(vision.props.variable, { state: "ok", data: true });
+    assert.equal(vision.props.is_available, true);
+    assert.equal(vision.props.remove_border_bottom, true, "the group's last row");
+    const address = nodes.find(node => node.type === "entry" && node.props.setting_id === "talk_ai.local_url");
+    assert.equal(address?.props.remove_border_bottom, undefined, "the address is no longer the last row");
+    vision.props.toggleFunction();
+    assert.deepEqual(page.calls, [["toggleTalkAiLocalVision"]]);
+    const running = await talkPage(context, { key: KEPT, status: open() });
+    assert.equal(switchIn(running.tree()).props.is_available, false);
 });
 
 // The screen has a consent of its own (talkAi.ts): offered once a conversation with a partner that

@@ -1654,6 +1654,15 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "talk_ai_local_url",
     },
     {
+        // Whether that server is shown the screen: off until the user says its model takes images.
+        Category: "TalkAi",
+        Base_Name: "TalkAiLocalVision",
+        default_value: false,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "talk_ai_local_vision",
+    },
+    {
         Category: "TalkAi",
         Base_Name: "TalkAiScreenIntervalMs",
         default_value: 1000,
