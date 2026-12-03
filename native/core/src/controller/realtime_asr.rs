@@ -885,7 +885,7 @@ impl Core {
                 // A model file speech.cpp could not read (#517): its download is marked before the
                 // refusal, so the fix that follows finds it to download again.
                 if code == astarot_speech_server::codes::MODEL_UNREADABLE {
-                    self.unreadable_download(profile);
+                    self.unreadable_download(profile, run);
                 }
                 return Some(if ASR_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" }.into());
             }

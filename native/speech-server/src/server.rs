@@ -225,6 +225,25 @@ impl SpeechServer {
         self.inner.profile
     }
 
+    /// The path of the file [`Health::unreadable`] names, from this server's own start options:
+    /// the file its owner gave it, never what the server printed. None unless it failed with
+    /// [`codes::MODEL_UNREADABLE`] and named one of its fields.
+    pub(crate) fn unreadable_file(&self) -> Option<String> {
+        let shared = self.inner.shared.lock().unwrap();
+        if shared.health.error_code != Some(codes::MODEL_UNREADABLE) {
+            return None;
+        }
+        let options = &shared.options;
+        let path = match shared.health.unreadable? {
+            "model" => &options.model,
+            "vad_model" => &options.vad_model,
+            "diarization_model" => &options.diarization_model,
+            "voice_file" => &options.voice_file,
+            _ => return None,
+        };
+        Some(path.clone())
+    }
+
     pub fn health(&self) -> Health {
         self.inner.health()
     }

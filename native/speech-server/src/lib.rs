@@ -16,7 +16,9 @@
 //! Nothing in this crate logs or returns what the server prints, a model path, text
 //! or audio. A failure is one of the fixed codes in [`codes`]. The one exception is
 //! [`check`]: a run of the command line hands its stdout (the recognized text) to the caller,
-//! which compares it and drops it.
+//! which compares it and drops it. [`SpeechServers::unreadable_file`] hands its owner back a
+//! path of the owner's own start options (the file a failed run could not read, #517), never
+//! anything the server printed.
 
 pub mod builds;
 pub mod bundle;

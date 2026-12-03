@@ -382,19 +382,10 @@ impl Core {
     /// server ends by itself ([`add`]) and by the switches that wait for one, which may see the
     /// failure first; recording twice is harmless. Only the entry's id is logged, never the path.
     /// Returns the id when this call recorded it.
-    pub(crate) fn unreadable_download(&self, profile: Profile) -> Option<String> {
-        let health = self.speech.hub.profile_state(profile).health;
-        if health.error_code != Some(codes::MODEL_UNREADABLE) {
-            return None;
-        }
-        let options = self.speech.start_options(self, profile).ok()?;
-        let path = match health.unreadable? {
-            "model" => options.model,
-            "vad_model" => options.vad_model,
-            "diarization_model" => options.diarization_model,
-            "voice_file" => options.voice_file,
-            _ => return None,
-        };
+    /// The file is the one run `run` was started with, not the one the settings name now: they may
+    /// have changed since the run failed.
+    pub(crate) fn unreadable_download(&self, profile: Profile, run: u64) -> Option<String> {
+        let path = self.speech.hub.unreadable_file(profile, run)?;
         self.mark_download(profile, &path)
     }
 
@@ -497,9 +488,9 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     let weak = Arc::downgrade(b.core);
     b.core.speech_servers().on_end(Arc::new(move |ended| {
         if !ended.stopped
-            && let Some(core) = weak.upgrade()
+            && let (Some(core), Some(run)) = (weak.upgrade(), ended.run)
         {
-            core.unreadable_download(ended.profile);
+            core.unreadable_download(ended.profile, run);
         }
     }));
     b.with("/get/data/speech_server_settings", OPEN, |core, _| get_settings(core));
