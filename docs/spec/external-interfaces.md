@@ -2,7 +2,7 @@
 
 [日本語版](#外部インターフェース日本語版)
 
-The points where ASTAROT exchanges data with other programs. The interface between the UI and the sidecar is in the [IPC protocol](ipc-protocol.md).
+The points where ASTAROT exchanges data with other programs. The interface between the UI and the core is in the [IPC protocol](ipc-protocol.md).
 
 ## OSC to VRChat
 
@@ -222,7 +222,7 @@ These are the results of running the 0.5.0 Windows build (WebView2 Runtime 158.0
 | `wpad` | Proxy auto-detection | Remains |
 
 - `--disable-background-networking` is put in the launch arguments of every window (`BROWSER_ARGS`) to stop the first two above. It is a Chromium switch that is not in the official WebView2 list, so a Runtime update may make it stop working. It is a stopgap; when the Runtime version goes up by a large step, check it again the same way.
-- It goes into the launch arguments rather than an environment variable because an environment variable is also inherited by the sidecar and other programs the app starts. From WebView2's side, both end up as the same sequence of launch arguments. If the user has set `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, it is appended after them.
+- It goes into the launch arguments rather than an environment variable because an environment variable also reaches the core and is inherited by the other programs the app starts. From WebView2's side, both end up as the same sequence of launch arguments. If the user has set `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, it is appended after them.
 - Windows diagnostic data (what the WebView2 documentation calls Windows data reporting) is outside this measure. It does not appear in the net log and follows the Windows setting.
 - Crash dumps are not sent (#564). The app creates the WebView2 environment that all windows share (`src-tauri/src/webview_environment.rs`) and turns `IsCustomCrashReportingEnabled` on. WebView2 then does not send crash records to Microsoft and leaves them in the user data folder. The app neither reads nor sends those records.
   - The contents of the environment match what Tauri and wry (0.57) create: the user data folder (`app_local_data_dir`), the launch arguments (`BROWSER_ARGS`), the language (the user's UI language), extensions off and default scrollbars. The crash dump setting is added to this.
@@ -420,9 +420,9 @@ The Quick Chat context holds `ready`, `language`, `enter_to_send`, `clear_on_sen
 | `portal-shortcuts-not-restored` | Rust → `main` | On Wayland, registering with the portal failed, and the keys registered before could not be registered again either. No hotkey works. No payload. After the notice about the failed registration, `main` adds that the previous keys could not be restored either, and suggests opening and closing Settings. It is not sent when a newer registration has started. If it arrives while hotkeys are suspended (such as while Settings is open), no notice is shown (#561) |
 | `app-update-restarting` | Rust → `main` | During an update, the installer could not be started after the core was stopped ahead of it (#561). No payload. `main` closes the notice that the core stopped and shows "Could not install the update. ASTAROT is restarting with the current version." The app restarts on the current version 5 seconds later. The user did not ask for this restart, so it is announced first |
 | `vr-panel-ready` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The VR panel is ready. `main` sends the state again |
-| `vr-panel-stdout` | `vr_panel` → Rust (`vr_panel_send`) → `main` | A request from the VR panel. `main` passes only the allowed ones to the sidecar. A request of another shape is not sent (`vrPanelRequest` in `src-ui/logics/ipc/codecs/vrPanel.ts`, #1334): a language write has to carry the VR UI's own request (`requestId` and `endpoint` as strings, `source` `"vr"`) |
+| `vr-panel-stdout` | `vr_panel` → Rust (`vr_panel_send`) → `main` | A request from the VR panel. `main` passes only the allowed ones to the core. A request of another shape is not sent (`vrPanelRequest` in `src-ui/logics/ipc/codecs/vrPanel.ts`, #1334): a language write has to carry the VR UI's own request (`requestId` and `endpoint` as strings, `source` `"vr"`) |
 | `vr-panel-config-page` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The settings in VR were opened or closed |
-| `vr-panel-voice` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The launcher's text-to-speech switch or stop was pressed (`"toggle_tts"` or `"stop"`). `main` presses its own switch or stop, as a hotkey does; nothing goes to the sidecar (#1314) |
+| `vr-panel-voice` | `vr_panel` → Rust (`vr_panel_send`) → `main` | The launcher's text-to-speech switch or stop was pressed (`"toggle_tts"` or `"stop"`). `main` presses its own switch or stop, as a hotkey does; nothing goes to the core (#1314) |
 | `vr-panel-pointer` | `main` → all | The pointer position in VR: `{x, y}` in numbers, or `null`. The VR UI passes over a position of another shape, and the pointer stays where it was (`vrPanelPointer`, #1334) |
 | `caption-overlay-changed` | Rust → `caption_overlay` | What to draw, or the adjusting state, changed. The payload is not used; the content is read again with `caption_overlay_snapshot` |
 | `caption-overlay-moved` | Rust → `main` | A drag with Ctrl held has ended. `{x, y}` is the window's top-left corner (physical pixels). `main` saves it with `/set/data/overlay_desktop_placement` |
@@ -468,7 +468,7 @@ Sharing ends on `RunEvent::Exit`. The helper also stops when its parent disappea
 - The hotkeys for stopping speech, muting, TTS and RVC go through the same code as pressing the same buttons and switches on the main screen. They act on the state at the moment of the press, and show the same confirmations and notices. While audio is muted, if the route is not ready, it does not resume.
 - On X11 and XWayland they are registered with Tauri's global shortcuts, and on native Wayland with the XDG GlobalShortcuts portal. On KDE, the configured keys are also applied on the desktop side, and a notice is shown if that fails.
 - When registering with the portal fails (declined on the confirmation dialog, timed out or a portal failure), the keys registered before are registered again in a new session. The previous session was closed before the new registration, so otherwise all the keys would be gone (#423). The desktop shows the confirmation dialog only for a registration that includes actions it has not seen yet. Registering again uses the actions of the previous successful registration, so the confirmation dialog does not appear again (checked on KDE Plasma 6.8 and GNOME 51, #561). Registering in a new session before closing the old one is not used, because on KDE, closing either of two sessions that have the same actions makes the keys for those actions stop working. If registering again also fails, the app says so (`portal-shortcuts-not-restored`).
-- Hotkeys are disabled while the settings window shows the Hotkeys page (in a browser, while the settings page is open) and until the sidecar is ready (#1236).
+- Hotkeys are disabled while the settings window shows the Hotkeys page (in a browser, while the settings page is open) and until the core is ready (#1236).
 - The keys that change the text size of the desktop captions (Ctrl and `=`, Ctrl+Shift and `=`, Ctrl and numpad `+`, Ctrl and `-`, Ctrl and numpad `-`) are registered by Rust as global shortcuts only while Ctrl is held with the mouse over the caption window, or during a drag. At other times these keys reach other apps. Keys the user has already assigned to hotkeys are not registered.
 
 ### Permissions
@@ -492,7 +492,7 @@ When SteamVR starts, it starts the applications in its list whose auto-launch fl
 
 # 外部インターフェース（日本語版）
 
-ASTAROTが他のプログラムとやり取りする口。UIとサイドカーの間は[IPCプロトコル](ipc-protocol.md)にある。
+ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[IPCプロトコル](ipc-protocol.md)にある。
 
 ## VRChatへのOSC
 
@@ -712,7 +712,7 @@ Microsoftの文書（[Data and privacy in WebView2](https://learn.microsoft.com/
 | `wpad` | プロキシの自動検出 | 残る |
 
 - 全ウィンドウの起動引数（`BROWSER_ARGS`）に`--disable-background-networking`を入れて、上の2つを止める。Chromiumのスイッチで、WebView2の公式の一覧にはないため、Runtimeの更新で効かなくなることがある。暫定の対策とし、Runtimeの版が大きく上がったら同じ方法で確かめ直す。
-- 環境変数ではなく起動引数に入れるのは、環境変数がサイドカーや起動した別のプログラムにも受け継がれるためである。WebView2から見ると、どちらも同じ起動引数の並びになる。利用者が`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`を設定していれば、その後ろに足される。
+- 環境変数ではなく起動引数に入れるのは、環境変数が中核にも届き、起動した別のプログラムにも受け継がれるためである。WebView2から見ると、どちらも同じ起動引数の並びになる。利用者が`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`を設定していれば、その後ろに足される。
 - Windowsの診断データ（WebView2の文書がいうWindows data reporting）は、この対策の外にある。ネットログに出ず、Windowsの設定に従う。
 - クラッシュダンプは送らない（#564）。全ウィンドウが共有するWebView2の環境をアプリが作り（`src-tauri/src/webview_environment.rs`）、`IsCustomCrashReportingEnabled`をオンにする。WebView2は異常終了の記録をMicrosoftへ送らず、ユーザーデータのフォルダーに残す。アプリはその記録を読まず、送りもしない。
   - 環境の中身は、Tauriとwry（0.57）が作るものと同じにする。ユーザーデータのフォルダー（`app_local_data_dir`）、起動引数（`BROWSER_ARGS`）、言語（利用者のUIの言語）、拡張機能はオフ、スクロールバーは既定である。これにクラッシュダンプの設定を足す。
@@ -910,9 +910,9 @@ VRパネルの要求は`main`が中継する（セキュリティ監査 SEC-02�
 | `portal-shortcuts-not-restored` | Rust → `main` | Waylandでポータルへの登録が失敗し、前に登録していたキーも登録し直せなかった。どのホットキーも効かない。ペイロードはない。`main`は、登録の失敗の知らせに続けて「前のキーにも戻せなかった」と知らせ、設定を開いて閉じるよう案内する。より新しい登録が始まっていたときは送らない。ホットキーを止めている間（設定を開いているときなど）に届いたときは、知らせない（#561） |
 | `app-update-restarting` | Rust → `main` | 更新でインストーラーの前に中核を止めたあと、インストーラーを起動できなかった（#561）。ペイロードはない。`main`は中核の停止の知らせを閉じ、「更新を入れられませんでした。今の版のままASTAROTを再起動します。」と知らせる。アプリは5秒後に今の版のまま再起動する。利用者が頼んでいない再起動なので、先に知らせる |
 | `vr-panel-ready` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VRパネルの準備ができた。`main`は状態を送り直す |
-| `vr-panel-stdout` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VRパネルからの要求。`main`が許可したものだけをサイドカーへ渡す。形の違う要求は送らない（`src-ui/logics/ipc/codecs/vrPanel.ts`の`vrPanelRequest`、#1334）。言語の書き込みは、VR UI自身の要求（文字列の`requestId`と`endpoint`、`source`が`"vr"`）を持つこと |
+| `vr-panel-stdout` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VRパネルからの要求。`main`が許可したものだけを中核へ渡す。形の違う要求は送らない（`src-ui/logics/ipc/codecs/vrPanel.ts`の`vrPanelRequest`、#1334）。言語の書き込みは、VR UI自身の要求（文字列の`requestId`と`endpoint`、`source`が`"vr"`）を持つこと |
 | `vr-panel-config-page` | `vr_panel` → Rust（`vr_panel_send`） → `main` | VR内の設定を開いた・閉じた |
-| `vr-panel-voice` | `vr_panel` → Rust（`vr_panel_send`） → `main` | ランチャーの読み上げのスイッチか停止を押した（`"toggle_tts"`か`"stop"`）。`main`はホットキーと同じく自分のスイッチか停止を押し、サイドカーへは何も送らない（#1314） |
+| `vr-panel-voice` | `vr_panel` → Rust（`vr_panel_send`） → `main` | ランチャーの読み上げのスイッチか停止を押した（`"toggle_tts"`か`"stop"`）。`main`はホットキーと同じく自分のスイッチか停止を押し、中核へは何も送らない（#1314） |
 | `vr-panel-pointer` | `main` → 全体 | VR内のポインタの位置。数の`{x, y}`か`null`。VR UIは形の違う位置を読み飛ばし、ポインタはそれまでの位置のままにする（`vrPanelPointer`、#1334） |
 | `caption-overlay-changed` | Rust → `caption_overlay` | 描く内容か調整中の状態が変わった。ペイロードは使わず、`caption_overlay_snapshot`で読み直す |
 | `caption-overlay-moved` | Rust → `main` | Ctrlキーを押したままのドラッグが終わった。`{x, y}`はウィンドウの左上（物理ピクセル）。`main`は`/set/data/overlay_desktop_placement`で保存する |
@@ -958,7 +958,7 @@ VRパネルで会話ログを閉じている間も、状態の受信とログの
 - 読み上げの停止、ミュート、TTS、RVCのホットキーは、メイン画面の同じボタンとスイッチを押したのと同じ処理を通る。押した時点の状態で判断し、同じ確認とお知らせが出る。ミュート中に経路の準備ができていなければ、再開はしない。
 - X11とXWaylandではTauriのグローバルショートカット、ネイティブのWaylandではXDG GlobalShortcuts portalで登録する。KDEでは設定したキーをデスクトップ側にも反映し、反映できなかったときはお知らせを出す。
 - ポータルでの登録が失敗したとき（確認画面で断った、時間切れ、ポータルの失敗）は、前に登録していたキーを新しいセッションで登録し直す。前のセッションは新しい登録の前に閉じているので、そのままではすべてのキーが消えるためである（#423）。デスクトップが確認画面を出すのは、まだ見ていない動作を含む登録のときだけである。登録し直すのは前に成功した登録の動作なので、確認画面はもう一度出ない（KDE Plasma 6.8 と GNOME 51 で確かめた。#561）。新しいセッションで登録してから古いセッションを閉じる方法は使わない。KDEでは、同じ動作を持つ2つのセッションのどちらかを閉じると、その動作のキーが効かなくなる。登録し直しも失敗したときは、そのことを知らせる（`portal-shortcuts-not-restored`）。
-- 設定のウィンドウがホットキーのページを出している間（ブラウザーでは設定のページを開いている間）と、サイドカーの準備ができるまでは無効にする（#1236）。
+- 設定のウィンドウがホットキーのページを出している間（ブラウザーでは設定のページを開いている間）と、中核の準備ができるまでは無効にする（#1236）。
 - デスクトップの字幕の文字の大きさを変えるキー（Ctrlと`=`、Ctrl+Shiftと`=`、Ctrlとテンキーの`+`、Ctrlと`-`、Ctrlとテンキーの`-`）は、Ctrlキーを押したまま字幕のウィンドウの上にマウスがあるか、ドラッグしている間だけ、Rustがグローバルショートカットとして登録する。それ以外のときはほかのアプリに届く。利用者がホットキーに割り当て済みのキーは登録しない。
 
 ### 権限
