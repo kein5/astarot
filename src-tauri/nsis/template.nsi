@@ -2374,6 +2374,9 @@ Section Uninstall
     RmDir /r "$INSTDIR\vc_runtimes"
     RmDir /r "$INSTDIR\logs"
     RmDir /r "$INSTDIR\weights"
+    ; The copies of the saved phrases' audio the app made (#1746); the files the user chose stay
+    ; where they are.
+    RmDir /r "$INSTDIR\saved_phrases"
     ; Logs the Python backend up to 0.5 wrote next to the app.
     Delete "$INSTDIR\process.log"
     Delete "$INSTDIR\error.log"
