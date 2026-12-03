@@ -1,6 +1,10 @@
 # Once a week, counts the CI failures of the last 7 days per workflow and job, and how many of
 # them passed when the same run was run again (tools/ci_failures.py; the CI audit of 2026-11-22,
-# item 7). It only writes the job summary: nothing is opened, sent or changed.
+# item 7). Then it reads the logs of the failed jobs of the workflows that run tests and lists the
+# flaky tests, each with an owner and a deadline (tools/flaky_tests.py, issue #1073). It keeps the
+# week's records as an artifact, which the next weekly runs read back, and fails while a listed
+# test is past its deadline with no decision in tools/flaky_tests.toml. Nothing is opened, sent or
+# changed.
 name: "Report: weekly CI failures"
 on:
   schedule:
@@ -12,16 +16,28 @@ jobs:
   count:
     if: github.repository == 'kein5/astarot'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # About 750 API requests a week (the runs of the week and of the 3 days before it, their jobs,
+    # and up to 300 logs in all, the failed jobs' and the passed tries'): GITHUB_TOKEN gives 1,000
+    # an hour.
+    timeout-minutes: 30
     permissions:
       contents: read
-      # Reads the runs and their jobs.
+      # Reads the runs, their jobs and logs, and the artifacts of the earlier weekly runs.
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Count the failures of the last 7 days
+      - name: Count the failures of the last 7 days and list the flaky tests
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m tools.ci_failures --days 7
+        run: python3 -m tools.ci_failures --days 7 --json build/flaky-tests/flaky-tests.json
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flaky-tests
+          path: build/flaky-tests/flaky-tests.json
+          if-no-files-found: ignore
+          retention-days: 90
+      - name: Fail while a flaky test is past its deadline
+        run: python3 tools/flaky_tests.py --overdue build/flaky-tests/flaky-tests.json
