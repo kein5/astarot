@@ -2446,7 +2446,10 @@ mod tests {
         assert_eq!(app.webview_windows().keys().collect::<Vec<_>>(), [PANEL]);
         assert!(app.state::<Companion>().lock().unwrap().panel_hidden_at.is_none());
         let anchor = Anchor { right: 1900.0, top: 1040.0, bottom: 1080.0 };
+        let before = Instant::now();
         assert_eq!(toggle_panel(app.handle(), anchor), Ok(()));
-        assert!(app.state::<Companion>().lock().unwrap().panel_hidden_at.is_some_and(|at| at.elapsed() < REOPEN_GUARD));
+        let after = Instant::now();
+        let hidden_at = app.state::<Companion>().lock().unwrap().panel_hidden_at;
+        assert!(hidden_at.is_some_and(|at| before <= at && at <= after), "noted when it was hidden");
     }
 }
