@@ -29,8 +29,7 @@
 
 use super::Core;
 use super::adapters::AVATAR_CHANGE;
-use crate::config::keys;
-use crate::config::schema::AVATAR_PARAMETER_NAMES;
+use crate::config::{AvatarParameters, ExperimentalFeatures, keys};
 use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -48,35 +47,22 @@ const IDLE_TICK: Duration = Duration::from_millis(500);
 pub struct LinkSettings {
     /// The experimental feature `avatar_parameters` is on.
     pub enabled: bool,
-    pub state: bool,
-    pub controls: bool,
-    /// The proxy conversation's badge (#1566).
-    pub proxy: bool,
-    /// Each part's parameter name; an empty one sends and hears nothing.
-    pub names: HashMap<&'static str, String>,
+    /// The parts and each part's parameter name.
+    pub parameters: AvatarParameters,
 }
 
 /// The experimental feature's id (`EXPERIMENTAL_FEATURE_IDS`).
 pub const FEATURE_ID: &str = "avatar_parameters";
 
 impl LinkSettings {
-    /// `value` is `AVATAR_PARAMETERS`, `features` is `EXPERIMENTAL_FEATURES`: only a confirmed
-    /// `true` turns the link on.
-    pub fn read(value: &Value, features: &Value) -> Self {
-        let switch = |part: &str, default: bool| value.get(part).and_then(Value::as_bool).unwrap_or(default);
-        let names = AVATAR_PARAMETER_NAMES
-            .iter()
-            .map(|(part, default)| {
-                let name = value.get("names").and_then(|names| names.get(*part)).and_then(Value::as_str).unwrap_or(default);
-                (*part, name.to_string())
-            })
-            .collect();
-        let enabled = features.get(FEATURE_ID).and_then(Value::as_bool) == Some(true);
-        Self { enabled, state: switch("state", true), controls: switch("controls", true), proxy: switch("proxy", true), names }
+    /// The link's settings: `parameters` (`AVATAR_PARAMETERS`), on while the user has turned the
+    /// experimental feature on in `features` (`EXPERIMENTAL_FEATURES`).
+    pub fn new(parameters: AvatarParameters, features: &ExperimentalFeatures) -> Self {
+        Self { enabled: features.is_on(FEATURE_ID), parameters }
     }
 
     fn name(&self, part: &str) -> Option<&str> {
-        self.names.get(part).map(String::as_str).filter(|name| !name.is_empty())
+        self.parameters.name(part)
     }
 }
 
@@ -102,12 +88,12 @@ pub fn desired(settings: &LinkSettings, observed: Observed) -> Vec<(String, OscA
             values.push((name.to_string(), value));
         }
     };
-    if settings.state {
+    if settings.parameters.state {
         put("speaking", OscArg::Bool(observed.speaking));
         put("translating", OscArg::Bool(observed.translating));
         put("rvc", OscArg::Bool(observed.rvc));
     }
-    if settings.proxy {
+    if settings.parameters.proxy {
         put("proxy", OscArg::Bool(observed.proxy));
     }
     values
@@ -167,7 +153,7 @@ impl Control {
 /// toggle's value that waits for its switch, as the new avatar may have no such toggle. Nothing is
 /// told while the controls do not work, as nothing waits there then.
 pub fn avatar_change_notice(settings: &LinkSettings) -> Option<Value> {
-    (settings.enabled && settings.controls).then(|| json!({ "action": "avatar_changed" }))
+    (settings.enabled && settings.parameters.controls).then(|| json!({ "action": "avatar_changed" }))
 }
 
 /// A BCP-47 tag as a language toggle carries it: letters, digits and `-`, at most 35 characters.
@@ -177,7 +163,7 @@ fn valid_tag(tag: &str) -> bool {
 
 /// The control a parameter `name` (below `/avatar/parameters/`) is, for these settings.
 pub fn control_for(settings: &LinkSettings, name: &str) -> Option<Control> {
-    if !settings.enabled || !settings.controls {
+    if !settings.enabled || !settings.parameters.controls {
         return None;
     }
     let is = |part: &str| settings.name(part) == Some(name);
@@ -255,7 +241,8 @@ impl AvatarLink {
 
 impl Core {
     fn avatar_settings(&self) -> LinkSettings {
-        LinkSettings::read(&self.config().read(keys::AVATAR_PARAMETERS), &self.config().read(keys::EXPERIMENTAL_FEATURES))
+        let experimental = self.config().experimental();
+        LinkSettings::new(experimental.avatar_parameters, &experimental.features)
     }
 
     /// Text to speech became audible (the voice's first audio).
@@ -321,7 +308,7 @@ impl Core {
             }
             // While the controls do not work, what the toggles said is forgotten: when they work
             // again, a toggle's next value sets its switch.
-            if !settings.enabled || !settings.controls {
+            if !settings.enabled || !settings.parameters.controls {
                 state.heard.clear();
             }
             let observed = Observed { speaking: active && state.audible, translating, rvc, proxy };
@@ -418,13 +405,19 @@ pub(crate) fn add(b: &mut super::routes::Builder<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SettingValue;
+
+    /// The link's settings from the two settings' values, as the core holds them.
+    fn read(value: Value, features: Value) -> LinkSettings {
+        LinkSettings::new(AvatarParameters::from_stored(&value), &ExperimentalFeatures::from_stored(&features))
+    }
 
     fn on() -> LinkSettings {
-        LinkSettings::read(&json!({}), &json!({ "avatar_parameters": true }))
+        read(json!({}), json!({ "avatar_parameters": true }))
     }
 
     fn with(value: Value) -> LinkSettings {
-        LinkSettings::read(&value, &json!({ "avatar_parameters": true }))
+        read(value, json!({ "avatar_parameters": true }))
     }
 
     #[test]
@@ -439,11 +432,13 @@ mod tests {
 
     #[test]
     fn the_settings_read_their_defaults_and_names() {
-        let settings = LinkSettings::read(&json!({}), &json!({}));
-        assert!(!settings.enabled && settings.state && settings.controls && settings.proxy, "the parts start on");
-        assert_eq!(settings.names["speaking"], "ASTAROT/Speaking");
-        assert_eq!(settings.names["proxy"], "ASTAROT/Proxy");
-        assert!(!LinkSettings::read(&json!({}), &json!({ "avatar_parameters": "yes" })).enabled, "only a true turns it on");
+        let settings = read(json!({}), json!({}));
+        let parts = &settings.parameters;
+        assert!(!settings.enabled && parts.state && parts.controls && parts.proxy, "the parts start on");
+        assert_eq!(settings.name("speaking"), Some("ASTAROT/Speaking"));
+        assert_eq!(settings.name("proxy"), Some("ASTAROT/Proxy"));
+        assert_eq!(settings.name("glow"), None, "not a part");
+        assert!(!read(json!({}), json!({ "avatar_parameters": "yes" })).enabled, "only a true turns it on");
         let renamed = with(json!({ "names": { "speaking": "Talking", "rvc": "" } }));
         assert_eq!(renamed.name("speaking"), Some("Talking"));
         assert_eq!(renamed.name("rvc"), None, "an empty name is that part off");
@@ -452,7 +447,7 @@ mod tests {
     #[test]
     fn the_avatar_gets_what_the_switches_and_names_ask_for() {
         let seen = Observed { speaking: true, translating: true, rvc: false, proxy: true };
-        assert_eq!(desired(&LinkSettings::read(&json!({}), &json!({})), seen), Vec::new(), "off by default");
+        assert_eq!(desired(&read(json!({}), json!({})), seen), Vec::new(), "off by default");
         assert_eq!(desired(&on(), seen), vec![
             ("ASTAROT/Speaking".to_string(), OscArg::Bool(true)),
             ("ASTAROT/Translating".to_string(), OscArg::Bool(true)),
@@ -495,7 +490,7 @@ mod tests {
         }
         let off = with(json!({ "controls": false }));
         assert_eq!(control_for(&off, "ASTAROT/Toggle/TTS"), None);
-        assert_eq!(control_for(&LinkSettings::read(&json!({}), &json!({})), "ASTAROT/Toggle/TTS"), None);
+        assert_eq!(control_for(&read(json!({}), json!({})), "ASTAROT/Toggle/TTS"), None);
     }
 
     #[test]
@@ -512,7 +507,7 @@ mod tests {
     fn an_avatar_change_is_told_only_while_the_controls_work() {
         assert_eq!(avatar_change_notice(&on()), Some(json!({ "action": "avatar_changed" })));
         assert_eq!(avatar_change_notice(&with(json!({ "controls": false }))), None, "the controls off");
-        assert_eq!(avatar_change_notice(&LinkSettings::read(&json!({}), &json!({}))), None, "the link off");
+        assert_eq!(avatar_change_notice(&read(json!({}), json!({}))), None, "the link off");
     }
 
     #[test]

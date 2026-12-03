@@ -83,6 +83,19 @@ impl SpeechServers {
         }
     }
 
+    /// The file that run `run` of `profile` could not read ([`codes::MODEL_UNREADABLE`]), from the
+    /// start options its owner gave that run (#517), for the owner to lead to the file's download
+    /// again. None when the profile's last run is another one (a newer start's options are not the
+    /// failed run's), or when that run did not fail so.
+    pub fn unreadable_file(&self, profile: Profile, run: u64) -> Option<String> {
+        let shared = self.inner.shared.lock().unwrap();
+        let slot = &shared.slots[profile.index()];
+        if slot.run != Some(run) {
+            return None;
+        }
+        slot.owner.as_ref()?.1.unreadable_file()
+    }
+
     pub fn current_run(&self, profile: Profile) -> Option<u64> {
         self.inner.shared.lock().unwrap().slots[profile.index()].run
     }

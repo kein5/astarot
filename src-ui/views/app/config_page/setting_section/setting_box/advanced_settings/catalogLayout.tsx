@@ -66,6 +66,7 @@ const STATE_LOOKS: ReadonlyMap<string, StateLook> = new Map([
     ["changed", { tone: "warning" }],
     ["url_invalid", { tone: "failed" }],
     ["missing", { tone: "failed" }],
+    ["unreadable", { tone: "failed" }],
 ]);
 export const stateLook = (state: string): StateLook => STATE_LOOKS.get(state) ?? {};
 

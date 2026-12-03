@@ -262,6 +262,27 @@ mod tests {
     }
 
     #[test]
+    fn the_device_list_offers_every_provider_this_build_has_but_tensorrt() {
+        use Provider::*;
+        let offered: Vec<Provider> = Provider::ALL.into_iter().filter(|p| p.offered()).collect();
+        // DirectML on Windows only.
+        let expected: Vec<Provider> =
+            [Cpu, DirectMl, Cuda, OpenVino, MiGraphX, WebGpu].into_iter().filter(|p| *p != DirectMl || cfg!(windows)).collect();
+        assert_eq!(offered, expected);
+        // Each offered device has a compute type to choose besides `auto`.
+        for provider in offered {
+            assert!(compute_types(provider).len() > 1, "{provider:?}");
+        }
+    }
+
+    #[test]
+    fn the_device_list_names_each_provider_once_and_the_cpu_as_the_settings_saved_it() {
+        let labels: std::collections::HashSet<&str> = Provider::ALL.into_iter().map(Provider::label).collect();
+        assert_eq!(labels.len(), Provider::ALL.len());
+        assert_eq!(Provider::Cpu.label(), "cpu");
+    }
+
+    #[test]
     fn the_cpu_keeps_its_saved_compute_types() {
         assert_eq!(compute_types(Provider::Cpu), ["auto", "float32", "int8", "int8_float32", "int4"]);
         assert_eq!(compute_types(Provider::DirectMl), ["auto", "float32", "float16", "int8", "int4"]);
@@ -338,10 +359,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "DirectML is built in on Windows")]
     fn a_provider_this_platform_lacks_is_not_tried() {
-        if cfg!(windows) {
-            return;
-        }
         let mut tried = Vec::new();
         let opened = open_with_fallback(Accelerator::new(Provider::DirectMl, 0), |at| {
             tried.push(at.provider);

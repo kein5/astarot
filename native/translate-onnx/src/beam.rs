@@ -267,6 +267,65 @@ mod tests {
             _ => one_hot(5, END as usize),
         });
         assert_eq!(search(&mut model, &settings(2, 16)).unwrap().tokens, [LANG, 3, END]);
+        // Not even when it would win: ln(0.45)/2 = -0.399 would beat every sentence after 3, at
+        // ln(0.55 × 0.25)/4 = -0.496.
+        let mut model = Table::new(9, |beam| match beam {
+            [START] => vec![1.0; 9],
+            [START, LANG] => vec![0.0, 0.45, 0.0, 0.55, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [START, LANG, 3] => vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.25, 0.25, 0.25],
+            _ => one_hot(9, END as usize),
+        });
+        assert_eq!(search(&mut model, &settings(2, 16)).unwrap().tokens, [LANG, 3, 5, END]);
+    }
+
+    #[test]
+    fn each_step_takes_twice_the_beam_size_of_continuations() {
+        // Three beams after the first free step: [LANG, 3], [LANG, 5] and [LANG, 6]. On the next
+        // step the six best continuations are [LANG, 3, END], [LANG, 3, 6], [LANG, 3, 7],
+        // [LANG, 5, END], [LANG, 6, END] and [LANG, 3, 8]: the first ends, and its place goes to
+        // the sixth, the first of the spare three that does not end.
+        let mut model = Table::new(9, |beam| match beam {
+            [START] => vec![1.0; 9],
+            [START, LANG] => vec![0.0, 0.0, 0.0, 0.6, 0.0, 0.25, 0.15, 0.0, 0.0],
+            [START, LANG, 3] => vec![0.0, 0.3, 0.0, 0.0, 0.0, 0.0, 0.26, 0.255, 0.185],
+            [START, LANG, 5] => vec![0.0, 0.55, 0.0, 0.0, 0.0, 0.1125, 0.1125, 0.1125, 0.1125],
+            [START, LANG, 6] => vec![0.0, 0.8, 0.0, 0.0, 0.0, 0.05, 0.05, 0.05, 0.05],
+            [START, LANG, 3, 6 | 7] => vec![1.0; 9],
+            _ => one_hot(9, END as usize),
+        });
+        let best = search(&mut model, &settings(3, 16)).unwrap();
+        // ln(0.6 × 0.185)/4 = -0.550 against ln(0.6 × 0.3)/3 = -0.572 for [LANG, 3, END].
+        assert_eq!(best.tokens, [LANG, 3, 8, END]);
+    }
+
+    #[test]
+    fn beams_that_end_on_one_step_take_the_spare_continuations_in_turn() {
+        // The six best continuations of [LANG, 3], [LANG, 5] and [LANG, 6] are [LANG, 3, 7],
+        // [LANG, 5, END], [LANG, 3, END], [LANG, 3, 8], [LANG, 3, 5] and one of [LANG, 5]'s. The
+        // two that end give their places to the fourth and the fifth, one each.
+        let mut model = Table::new(9, |beam| match beam {
+            [START] => vec![1.0; 9],
+            [START, LANG] => vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.45, 0.05, 0.0, 0.0],
+            [START, LANG, 3] => vec![0.0, 0.26, 0.0, 0.0, 0.0, 0.2, 0.0, 0.3, 0.24],
+            [START, LANG, 5] => vec![0.0, 0.3, 0.0, 0.0, 0.0, 0.175, 0.175, 0.175, 0.175],
+            [START, LANG, 6] | [START, LANG, 3, 7 | 8] => vec![1.0; 9],
+            _ => one_hot(9, END as usize),
+        });
+        let best = search(&mut model, &settings(3, 16)).unwrap();
+        // The fifth ends next: ln(0.5 × 0.2)/4 = -0.576 against ln(0.45 × 0.3)/3 = -0.667 for
+        // [LANG, 5, END], the best of the others.
+        assert_eq!(best.tokens, [LANG, 3, 5, END]);
+    }
+
+    #[test]
+    fn of_equal_scores_the_hypothesis_recorded_first_wins() {
+        let mut model = Table::new(9, |beam| match beam {
+            [START] => vec![1.0; 9],
+            [START, LANG] => vec![0.0, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0],
+            _ => one_hot(9, END as usize),
+        });
+        // [LANG, 3, END] and [LANG, 5, END] end on the same step with the same score.
+        assert_eq!(search(&mut model, &settings(2, 16)).unwrap().tokens, [LANG, 3, END]);
     }
 
     #[test]
@@ -291,5 +350,20 @@ mod tests {
         assert_eq!(best.tokens, [LANG, 3, END]);
         assert!((best.score - 0.6f32.ln() / 3.0).abs() < 1e-4);
         assert_eq!(model.calls.len(), 4);
+    }
+
+    #[test]
+    fn a_hypothesis_that_ends_later_wins_when_its_score_per_token_is_higher() {
+        // After [LANG, 3] the end and 5 are as likely, and [LANG, 3, 5] surely ends next.
+        let mut model = Table::new(6, |beam| match beam {
+            [START] => vec![1.0; 6],
+            [START, LANG] => one_hot(6, 3),
+            [START, LANG, 3] => vec![0.0, 0.5, 0.0, 0.0, 0.0, 0.5],
+            _ => one_hot(6, END as usize),
+        });
+        let best = search(&mut model, &settings(2, 16)).unwrap();
+        // ln(0.5)/4 = -0.173 against ln(0.5)/3 = -0.231 for [LANG, 3, END], which ended first.
+        assert_eq!(best.tokens, [LANG, 3, 5, END]);
+        assert!((best.score - 0.5f32.ln() / 4.0).abs() < 1e-4, "{}", best.score);
     }
 }

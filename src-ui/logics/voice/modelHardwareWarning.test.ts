@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { GPU_RESERVE, hardwareWarning, RAM_RESERVE, requiredMemory, translationDeviceMode } from "./modelHardwareWarning.ts";
+import { GPU_RESERVE, gpuHasRoom, hardwareWarning, RAM_RESERVE, requiredMemory, translationDeviceMode } from "./modelHardwareWarning.ts";
 import type { TranslationDevice, WarnedModel } from "./modelHardwareWarning.ts";
 import type { HardwareDevice, HardwareState } from "./modelHardwareAdvice.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -181,4 +181,27 @@ test("a translation model without a measurement is never warned about", () => {
     assert.equal(hardwareWarning(m2m100, ready([cpu(GiB / 4)]), { deviceMode: "cpu" }), null);
     // The probe failed (no speech.cpp to ask): an unknown PC is not shown as too weak.
     assert.equal(translationWarning("", { phase: "failed", devices: [], error_code: "hardware_unavailable" }), null);
+});
+// #517: a model is recommended for its size only where the GPU is known to hold it, with the models
+// beside it: the same allowance and VRChat's share as the warning, once, and no guess.
+test("the GPU has room only when it is known to hold every model with the allowance and VRChat's share", () => {
+    const fits = (models: WarnedModel[], hardware: HardwareState | null, deviceMode?: string) => gpuHasRoom(models, hardware, { deviceMode });
+    const room = 8 * GiB;
+    // 4 GiB (the reserve) + 1.25 × each model; the figures are whole bytes.
+    const half = Math.floor((room - GPU_RESERVE.vrchat) / 2.5), exact = 2 * half;
+    assert.equal(fits([model(exact)], ready([cpu(), gpu(room)])), true);
+    assert.equal(fits([model(exact + 1)], ready([cpu(), gpu(room)])), false);
+    assert.equal(fits([model(half), model(half)], ready([cpu(), gpu(room)])), true, "two models beside each other");
+    assert.equal(fits([model(half), model(half + 1)], ready([cpu(), gpu(room)])), false);
+    // Not known: no probe, no separate GPU, an integrated one, the CPU chosen, a model without a figure.
+    assert.equal(fits([model(GiB)], null), false);
+    assert.equal(fits([model(GiB)], { phase: "probing", devices: [] }), false);
+    assert.equal(fits([model(GiB)], ready([cpu(64 * GiB)])), false);
+    assert.equal(fits([model(GiB)], ready([cpu(), gpu(32 * GiB, { kind: "igpu" })])), false);
+    assert.equal(fits([model(GiB)], ready([cpu(), gpu(32 * GiB)]), "cpu"), false);
+    assert.equal(fits([model(GiB)], ready([cpu(), gpu(null)])), false);
+    assert.equal(fits([model(null)], ready([cpu(), gpu(32 * GiB)])), false);
+    // A GPU named in the settings is the one compared.
+    assert.equal(fits([model(GiB)], ready([cpu(), gpu(32 * GiB), gpu(4 * GiB, { name: "Vulkan1" })]), "Vulkan1"), false);
+    assert.equal(fits([model(GiB)], ready([cpu(), gpu(4 * GiB), gpu(32 * GiB, { name: "Vulkan1" })]), "Vulkan1"), true);
 });

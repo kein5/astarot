@@ -58,8 +58,10 @@ const RENAME_NOTICE_KEY: Setting<bool> = keys::MANAGED_ROUTE_RENAME_NOTICE_PENDI
 /// A started server enforces its own start timeout; this only bounds the toggle's wait.
 const TTS_SERVER_WAIT: Duration = Duration::from_secs(astarot_speech_server::server::START_TIMEOUT.as_secs() + 5);
 /// Server failures with their own next step; the rest share a generic code.
-const TTS_START_FAILURES: [&str; 5] = [
+const TTS_START_FAILURES: [&str; 6] = [
     "speech_server_out_of_memory",
+    // #517: a model file speech.cpp could not read; the end of the server marks its download.
+    "speech_server_model_unreadable",
     "speech_server_start_timeout",
     "speech_server_low_latency_requires_gpu_irodori",
     "speech_server_vulkan_missing",
