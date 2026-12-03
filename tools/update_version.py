@@ -17,6 +17,10 @@ import tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The first `version = "…"` line: [package]'s in Cargo.toml, [project]'s in pyproject.toml.
 FIRST_VERSION_LINE = re.compile(r'(?m)^(version = ")[^"]+(")')
+# A pre-release as package.json spells it (0.8.0-beta.1), and PEP 440's normal spelling of its
+# kind, which uv.lock records (0.8.0b1).
+PRE_RELEASE = re.compile(r'(?i)^([0-9]+(?:\.[0-9]+)*)[-._]?(alpha|a|beta|b|rc|c)[-._]?([0-9]+)$')
+PRE_RELEASE_KINDS = {"alpha": "a", "a": "a", "beta": "b", "b": "b", "rc": "rc", "c": "rc"}
 
 
 def read(path):
@@ -98,14 +102,40 @@ def write_files(files):
     return [path for path, text, updated in files if write_if_changed(path, text, updated)]
 
 
+def python_version(version):
+    """version as uv.lock records it: PEP 440's normal form of X.Y.Z and its alpha, beta and rc releases."""
+    match = PRE_RELEASE.match(version)
+    if not match:
+        return version
+    release, kind, number = match.groups()
+    return f"{release}{PRE_RELEASE_KINDS[kind.lower()]}{int(number)}"
+
+
+def uv_lock_is_behind(root, version):
+    """Whether uv.lock lacks pyproject.toml's project at version.
+
+    Read from uv.lock itself, not from whether this run wrote pyproject.toml: after a `uv lock`
+    that failed, the next run finds pyproject.toml already updated and must still relock.
+    """
+    with open(os.path.join(root, "pyproject.toml"), "rb") as f:
+        name = tomllib.load(f)["project"]["name"]
+    try:
+        with open(os.path.join(root, "uv.lock"), "rb") as f:
+            packages = tomllib.load(f).get("package", [])
+    except FileNotFoundError:
+        return True
+    wanted = python_version(version)
+    return not any(package["name"] == name and package.get("version") == wanted for package in packages)
+
+
 def update_versions(root=ROOT):
     with open(os.path.join(root, "package.json"), "r", encoding="utf-8") as f:
         version = json.load(f)["version"]
 
-    written = write_files(version_files(root, version))
+    write_files(version_files(root, version))
 
-    # uv.lock records pyproject.toml's version, so relock when it changed.
-    if os.path.join(root, "pyproject.toml") in written:
+    # uv.lock records pyproject.toml's version.
+    if uv_lock_is_behind(root, version):
         subprocess.run(["uv", "lock"], cwd=root, check=True)
 
     # docs/spec/reference/config-keys.md lists VERSION, and CI checks the catalog is current.

@@ -1,10 +1,13 @@
 """tools/update_version.py: the app's version reaches tauri.conf.json, Cargo.toml, Cargo.lock,
 package-lock.json and pyproject.toml, all of them or none."""
+from contextlib import redirect_stdout
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +45,7 @@ PACKAGE_LOCK = {
                  "node_modules/dep": {"version": "1.0.0"}},
 }
 PYPROJECT = '[project]\nname = "app"\nversion = "0.6.0"\n'
+UV_LOCK = 'version = 1\n\n[[package]]\nname = "app"\nversion = "0.6.0"\nsource = { virtual = "." }\n'
 
 
 class UpdateVersionTest(unittest.TestCase):
@@ -109,6 +113,34 @@ class UpdateVersionTest(unittest.TestCase):
             self.update("0.7.0")
         # The Cargo pair, worked out before package-lock.json, is not written either.
         self.assertEqual(self.texts(), before)
+
+    def run_update_versions(self, version, uv_lock_version):
+        """The commands a full run starts, with package.json at version and uv.lock at uv_lock_version."""
+        (self.root / "package.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+        (self.root / "uv.lock").write_text(UV_LOCK.replace("0.6.0", uv_lock_version), encoding="utf-8")
+        with mock.patch.object(update_version.subprocess, "run") as run, redirect_stdout(io.StringIO()):
+            update_version.update_versions(str(self.root))
+        return [call.args[0][:2] for call in run.call_args_list]
+
+    def test_uv_lock_runs_while_uv_lock_records_another_version(self):
+        # pyproject.toml already holds 0.7.0, as after a run whose `uv lock` failed.
+        (self.root / "pyproject.toml").write_text(PYPROJECT.replace("0.6.0", "0.7.0"), encoding="utf-8")
+        self.assertIn(["uv", "lock"], self.run_update_versions("0.7.0", "0.6.0"))
+
+    def test_uv_lock_does_not_run_when_uv_lock_holds_the_version(self):
+        (self.root / "pyproject.toml").write_text(PYPROJECT.replace("0.6.0", "0.7.0"), encoding="utf-8")
+        commands = self.run_update_versions("0.7.0", "0.7.0")
+        self.assertNotIn(["uv", "lock"], commands)
+        # The spec catalog lists the version, so it is regenerated on every run.
+        self.assertEqual(len(commands), 1)
+
+    def test_a_beta_is_compared_as_uv_lock_spells_it(self):
+        # uv.lock records 0.8.0-beta.1 as 0.8.0b1: a beta that is locked does not relock on every run.
+        self.assertEqual(update_version.python_version("0.8.0-beta.1"), "0.8.0b1")
+        self.assertEqual(update_version.python_version("1.0.0-rc.2"), "1.0.0rc2")
+        self.assertEqual(update_version.python_version("0.7.0"), "0.7.0")
+        self.assertNotIn(["uv", "lock"], self.run_update_versions("0.8.0-beta.1", "0.8.0b1"))
+        self.assertIn(["uv", "lock"], self.run_update_versions("0.8.0-beta.2", "0.8.0b1"))
 
     def test_the_repository_json_files_keep_their_layout(self):
         # A run with the version they already hold must leave them byte for byte: package-lock.json
