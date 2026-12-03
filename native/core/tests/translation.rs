@@ -695,6 +695,10 @@ fn the_same_language_on_both_sides_is_not_translated() {
     target["1"]["1"]["language"] = your["1"]["1"]["language"].clone();
     target["1"]["1"]["country"] = your["1"]["1"]["country"].clone();
     ui.ok("/set/data/selected_target_languages", Some(target));
+    // The tab's engine becomes the local one, and the service is not offered for the tab.
+    assert_eq!(ui.ok("/get/data/selected_translation_engines", None)["1"], "CTranslate2");
+    let offered = ui.ok("/get/data/selectable_translation_engines", None);
+    assert!(!offered.as_array().unwrap().contains(&json!("DeepL_API")), "{offered}");
     let before = (fake.seen_under("/deepl-free/v2/translate").len(), *local.translations.lock().unwrap());
     let answer = ui.ok("/run/send_message_box", Some(json!({ "id": "m1", "message": "そのまま" })));
     assert_eq!(answer["translations"][0]["message"], "そのまま");

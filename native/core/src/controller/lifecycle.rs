@@ -52,7 +52,7 @@ impl Core {
         let available = (self.services().translation.weight_available)(&weight)
             || super::translation::default_weight_available(config.environment(), &weight);
         self.set_translation_available(available);
-        let uses_local = config.read_json(keys::SELECTED_TRANSLATION_ENGINES)[config.read(keys::SELECTED_TAB_NO)] == "CTranslate2";
+        let uses_local = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&config.read(keys::SELECTED_TAB_NO)) == "CTranslate2";
         self.notify("enable_ai_models", json!(!(uses_local && !available)));
 
         self.step("Init Translation Engine Status");

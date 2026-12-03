@@ -2298,7 +2298,7 @@ fn translated_chat_and_microphone_finals_speak_the_selected_translation() {
     let core = run.ui.backend.core().clone();
     let config = core.config();
     let tab = config.read(astarot_core::config::keys::SELECTED_TAB_NO);
-    let targets = config.get("SELECTED_TARGET_LANGUAGES")[&tab].clone();
+    let targets = config.read(astarot_core::config::keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone();
     let update = |item: &str| astarot_tts::message_hook::TranscriptUpdate {
         source: "mic".into(), is_final: true, state: "final".into(), namespace: "session".into(), item_id: item.into(), text: "ohayou".into(), revision: 1, received_ns: astarot_tts::clock::monotonic_ns(),
     };
