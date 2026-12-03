@@ -638,11 +638,17 @@ fn a_sent_message_is_drawn_on_the_running_large_log() {
     ui.stop();
 }
 
+/// The game audio's realtime tests below take turns: each starts a speech server, a capture and
+/// the fonts, and the small log's test waits on timing that another one running beside it upset
+/// (#1077).
+static GAME_AUDIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn the_game_audio_s_captions_stay_off_the_large_log_while_their_route_is_off() {
     // #1077: with the others' voice route to the subtitles off, a realtime utterance draws no
     // caption on the large log: its partials are not drawn, and its final discards a partial a
     // drawing might have left from before the route went off.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     use common::fake_asr::{FakeAsr, recognition_model};
     use common::fake_capture::{FakeCapture, speech};
     use astarot_transcription::capture::Source;
@@ -700,6 +706,7 @@ fn the_game_audio_s_captions_stay_off_the_large_log_while_their_route_is_off() {
 fn the_game_audio_s_realtime_finals_reach_the_small_log_under_who_spoke() {
     // #447: the small log shows a realtime final of the game audio as it shows a message, once
     // translated, with the voices the server told apart written above it.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     use common::fake_asr::{FakeAsr, diarization_model, recognition_model};
     use common::fake_capture::{FakeCapture, speech};
     use astarot_transcription::capture::Source;
