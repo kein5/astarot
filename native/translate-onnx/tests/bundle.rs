@@ -119,11 +119,14 @@ fn only_a_plain_file_of_a_manifests_size_is_read_as_the_manifest() {
     let folder = Folder::new();
     std::fs::create_dir(folder.0.join("manifest.json")).unwrap();
     assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::MANIFEST_MISSING);
-    // Over 1 MiB is not a manifest, even one that would parse.
+    // Up to 1 MiB: one byte more is not a manifest, even one that would parse.
     let folder = Folder::new();
     write(&folder, &manifest());
-    let padded = format!("{}{}", manifest(), " ".repeat(1024 * 1024));
-    std::fs::write(folder.0.join("manifest.json"), padded).unwrap();
+    let text = manifest().to_string();
+    let padded = format!("{text}{}", " ".repeat(1024 * 1024 - text.len()));
+    std::fs::write(folder.0.join("manifest.json"), &padded).unwrap();
+    assert!(Bundle::open(&folder.0).is_ok());
+    std::fs::write(folder.0.join("manifest.json"), padded + " ").unwrap();
     assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::BUNDLE_INVALID);
 }
 
