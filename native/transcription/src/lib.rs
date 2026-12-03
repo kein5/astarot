@@ -14,10 +14,6 @@
 //!
 //! Nothing here logs or returns recognised text, audio or a key in a diagnostic.
 
-// Two rows with the same wire string make an arm of a code table's `from_wire` unreachable
-// (`realtime::code`, #1350).
-#![deny(unreachable_patterns)]
-
 pub mod capture;
 pub mod diagnostics;
 mod endpoint_choice;

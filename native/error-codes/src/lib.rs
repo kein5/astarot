@@ -10,6 +10,8 @@
 //! - Its [`DiagnosticCause`]: why it happened, for the diagnostic log only, made of fixed names
 //!   and numbers so that nothing private can reach a log through it.
 //!
+//! A crate with codes of its own makes its table with [`code_table!`].
+//!
 //! No dependencies: every crate of the app may depend on this one.
 
 // Two rows with the same wire string make an arm of `UiErrorCode::from_wire` unreachable.
@@ -18,6 +20,7 @@
 mod cause;
 pub mod codes;
 mod metadata;
+mod table;
 
 pub use cause::{Detail, DiagnosticCause, MAX_NAME, UNNAMED, is_name};
 pub use codes::UiErrorCode;

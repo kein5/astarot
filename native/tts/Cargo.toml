@@ -15,6 +15,8 @@ name = "astarot_tts"
 astarot-app-identity = { path = "../app-identity" }
 # The connections to the speech.cpp servers (#1343).
 astarot-net-transport = { path = "../net-transport" }
+# The macro that makes the table of the crate's codes (#1350). It has no dependencies.
+astarot-error-codes = { path = "../error-codes" }
 # In-app VOICEVOX (ADR-019): the worker's pipe contract, the characters' restrictions in the
 # catalog, and the owned child process the worker runs as.
 astarot-voicevox = { path = "../voicevox" }
