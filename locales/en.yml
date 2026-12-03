@@ -3781,6 +3781,8 @@ talk_ai:
         sent_value: "A JPEG every {{seconds}} s, {{px}} px on the long side. Each new picture removes the previous one from the conversation."
         stop_value: "Stopping screen sharing ends the conversation too."
         monitor: "The whole monitor will be sent, including other apps' windows and notifications."
+        # A server of the user's own on another machine, reached with ws:// (#388).
+        unencrypted: "The address starts with ws://, so the pictures cross your network unencrypted. Anyone who can watch that network can see them."
         agree: "Agree and share"
     indicator:
         title: "Talk AI"
