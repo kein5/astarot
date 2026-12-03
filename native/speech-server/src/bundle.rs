@@ -9,13 +9,13 @@ use sha2::{Digest, Sha256};
 use crate::Code;
 
 /// The release the bundle has to be.
-pub const VERSION: &str = "0.11.2";
+pub const VERSION: &str = "0.11.4";
 
 /// SHA-256 of the executable of each variant, as in tools/speechcpp-bundle-artifacts.json.
 pub const HASHES: [(&str, &str); 3] = [
-    ("linux-x64-cpu", "e34eeb083306e7b01ecf16be89eb901f6308d6c6c20ee6f2ecd545aa22e1580e"),
-    ("linux-x64-vulkan", "d598440999a2348d3b1ddb3090a9597085e85dccb672be17608828910e92238f"),
-    ("windows-x64-vulkan", "89ffb275308a0ac4d1309be5865602497b5d029e5287e52ac65482348248d4c8"),
+    ("linux-x64-cpu", "895c5cf025d8583f01372e4c3cf832bc371648a9d5492c29f1140a87bd6959f7"),
+    ("linux-x64-vulkan", "159313ecb4092b272675b8e891000174ba66a9f93ed9641a6827940988d44b28"),
+    ("windows-x64-vulkan", "d3a313874648bdb861f6f991e7a909574fd4373d538259717defc002d1ee1dd9"),
 ];
 
 pub const EXECUTABLE: &str = if cfg!(windows) { "speech.exe" } else { "speech" };

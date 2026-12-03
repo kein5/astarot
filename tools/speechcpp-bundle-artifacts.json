@@ -1,29 +1,29 @@
 {
   "schema": 1,
   "component": "speech.cpp",
-  "version": "0.11.2",
-  "source_commit": "cc16a71e46ee3324ca07f9df4d90ce43622ae598",
+  "version": "0.11.4",
+  "source_commit": "768c51a4787c5b398366973df6190906fdf5d079",
   "assets": {
     "linux-x64-cpu": {
       "id": "linux-x64-cpu",
-      "name": "speech-0.11.2-linux-x64-cpu.zip",
-      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.2/speech-0.11.2-linux-x64-cpu.zip",
-      "size": 6496394,
-      "sha256": "e04de4380d8a0f1bdd61b1c61b7075363a7cadc78d31d40f64187750b0c39a7d"
+      "name": "speech-0.11.4-linux-x64-cpu.zip",
+      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.4/speech-0.11.4-linux-x64-cpu.zip",
+      "size": 6568270,
+      "sha256": "723afbdd54a01e31cb84797c4f1301426d591e6c9d0c254557034abe6d089502"
     },
     "linux-x64-vulkan": {
       "id": "linux-x64-vulkan",
-      "name": "speech-0.11.2-linux-x64-vulkan.zip",
-      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.2/speech-0.11.2-linux-x64-vulkan.zip",
-      "size": 32725105,
-      "sha256": "28e6841c650c8a4d7c5be06b8e34eb2f14d43f8b26d52fc73f24b504875dc12d"
+      "name": "speech-0.11.4-linux-x64-vulkan.zip",
+      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.4/speech-0.11.4-linux-x64-vulkan.zip",
+      "size": 32809577,
+      "sha256": "816164cf840d3863f0af1379b9fbd062f4396a45b1db1550df89bf3ffa50d395"
     },
     "windows-x64-vulkan": {
       "id": "windows-x64-vulkan",
-      "name": "speech-0.11.2-windows-x64-vulkan.zip",
-      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.2/speech-0.11.2-windows-x64-vulkan.zip",
-      "size": 29726411,
-      "sha256": "2cf46f0351a2a90b9ce0bfb83cf63ac209ca31c88df9a5bc0126898a20a58586"
+      "name": "speech-0.11.4-windows-x64-vulkan.zip",
+      "url": "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.4/speech-0.11.4-windows-x64-vulkan.zip",
+      "size": 29775497,
+      "sha256": "9c3cfd6322824d9bb53637ebb3dc07dea8ff97aaac29f8db1a33d3bc1a785827"
     }
   },
   "notices": [
@@ -31,25 +31,25 @@
       "path": "speech.cpp-LICENSE",
       "size": 1067,
       "sha256": "688f8aca0abe167966d277ed00bd594a5a51b028a4fbc1516ff9de7ef05c521a",
-      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/cc16a71e46ee3324ca07f9df4d90ce43622ae598/LICENSE"
+      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/768c51a4787c5b398366973df6190906fdf5d079/LICENSE"
     },
     {
       "path": "ggml-LICENSE",
       "size": 1078,
       "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
-      "source_url": "https://github.com/nyosegawa/ggml/blob/79b50d239d0b88852814c873db0d85d43ed66d9b/LICENSE"
+      "source_url": "https://github.com/nyosegawa/ggml/blob/2e0321200c448d94b3528ff69e432125967a8430/LICENSE"
     },
     {
       "path": "cpp-httplib-LICENSE",
       "size": 1075,
       "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b",
-      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/cc16a71e46ee3324ca07f9df4d90ce43622ae598/vendor/cpp-httplib/LICENSE"
+      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/768c51a4787c5b398366973df6190906fdf5d079/vendor/cpp-httplib/LICENSE"
     },
     {
       "path": "miniaudio-LICENSE",
       "size": 2598,
       "sha256": "bde09ed161fef45da2194cba70601aab33ca6fdfe6eed2e3d95efd15b48561f9",
-      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/cc16a71e46ee3324ca07f9df4d90ce43622ae598/vendor/miniaudio/LICENSE"
+      "source_url": "https://github.com/nyosegawa/speech.cpp/blob/768c51a4787c5b398366973df6190906fdf5d079/vendor/miniaudio/LICENSE"
     },
     {
       "path": "GCC-COPYING3",
@@ -66,7 +66,7 @@
     {
       "path": "NOTICE.md",
       "size": 2411,
-      "sha256": "c352814b41ad5a35ef702bc7f5059bcb9e32c0a5005fbe0b2be7baeba28418e1",
+      "sha256": "1bb9e89eaa4c96c6a9b79f7a8b0c531705376fdf2a5968d79c5a2b53ec68609c",
       "source_url": "local packaging attribution"
     }
   ]
