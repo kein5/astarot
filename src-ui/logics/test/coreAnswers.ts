@@ -18,6 +18,7 @@ export const READ_OF: Readonly<Record<string, string>> = {
     "/run/cancel_vc_runtime_setup": "/get/data/vc_runtime_state",
     "/run/start_model_download": "/get/data/model_download_state",
     "/run/check_model_download": "/get/data/model_download_state",
+    "/run/verify_model_download": "/get/data/model_download_state",
     "/run/cancel_model_download": "/get/data/model_download_state",
     "/run/apply_model_download": "/get/data/model_download_state",
     "/run/refresh_model_download_hardware": "/get/data/model_download_hardware",

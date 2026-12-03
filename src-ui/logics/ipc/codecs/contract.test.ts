@@ -203,6 +203,9 @@ for (const [endpoint, broken, error] of [
     // The model downloads, the probe of the PC and the user's models.
     ["/get/data/model_download_state", answerWith("/get/data/model_download_state", { jobs: { m: { job_id: "j", received_bytes: 0, total_bytes: 0 } } }),
         "answer.jobs.m.phase is not a string"],
+    // What a job does (#517): a verification's readout and failure are said in their own words.
+    ["/get/data/model_download_state", answerWith("/get/data/model_download_state",
+        { jobs: { m: { job_id: "j", action: 1, phase: "verified", received_bytes: 0, total_bytes: 0 } } }), "answer.jobs.m.action is not a string"],
     ["/get/data/model_download_state", answerWith("/get/data/model_download_state", { downloaded: { m: { model: 1 } } }),
         "answer.downloaded.m.model is not a string"],
     ["/get/data/model_download_state", answerWith("/get/data/model_download_state", { unreadable: "parakeet" }), "answer.unreadable is not a list"],

@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (581: get 256, set 146, delete 13, enable 52, disable 55, run 59)
+## Requests (582: get 256, set 146, delete 13, enable 52, disable 55, run 60)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -291,6 +291,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/model_download_state` | get | accepted | useModelDownloads.updateState |  |
 | `/run/start_model_download` | run | accepted | useModelDownloads.acknowledge |  |
 | `/run/check_model_download` | run | accepted | useModelDownloads.acknowledge |  |
+| `/run/verify_model_download` | run | accepted | useModelDownloads.acknowledge |  |
 | `/run/cancel_model_download` | run | accepted | useModelDownloads.acknowledge |  |
 | `/run/apply_model_download` | run | accepted | useModelDownloads.acknowledge |  |
 | `/get/data/user_models` | get | accepted | useModelDownloads.updateUserModels | masked in the log |
@@ -802,7 +803,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（581件: 取得 256、設定 146、削除 13、有効化 52、無効化 55、実行 59）
+## 要求（582件: 取得 256、設定 146、削除 13、有効化 52、無効化 55、実行 60）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1081,6 +1082,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/model_download_state` | 取得 | 可 | useModelDownloads.updateState |  |
 | `/run/start_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
 | `/run/check_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
+| `/run/verify_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
 | `/run/cancel_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
 | `/run/apply_model_download` | 実行 | 可 | useModelDownloads.acknowledge |  |
 | `/get/data/user_models` | 取得 | 可 | useModelDownloads.updateUserModels | ログで伏せる |

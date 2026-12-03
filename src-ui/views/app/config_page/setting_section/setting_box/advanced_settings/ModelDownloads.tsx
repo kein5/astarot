@@ -19,7 +19,7 @@ import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
 import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
 import { fileSize, gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
-import { Badge, Button, Select, SelectOption } from "astarot-segal";
+import { Badge, Button, Select, SelectOption, Tooltip } from "astarot-segal";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { EngineCatalog } from "./EngineCatalog";
 import { UserModelCards, UserModelRegistration } from "./UserModels";
@@ -117,6 +117,24 @@ const WarningNote = ({ warning }: { warning: HardwareWarning }) => {
             reason: t(`model_catalog.hardware_warning.${key}`, { required: gib(warning.required ?? 0),
                 available: gib(warning.available ?? 0), reserve: gib(warning.reserve ?? 0) }) })}</span>
     </p>;
+};
+
+// The files of a model on the PC checked on the user's press alone (#517): their SHA-256, for a file
+// damaged without its size changing, which the state's look at the sizes cannot see. Nothing is
+// downloaded, changed or applied. What it does is the app's tooltip, on the pointer and on keyboard
+// focus, and the button's description, as the audition's is; its name names the model, as the
+// card's main action's does.
+const VerifyFiles = ({ name, disabled, onVerify }: { name: string; disabled: boolean; onVerify: () => void }) => {
+    const { t } = useI18n();
+    const aboutId = useId();
+    const about = t("model_catalog.verify_tooltip");
+    return <Tooltip bare title={about}>
+        <Button data-verify-model aria-label={t("model_catalog.verify_named", { name })} aria-describedby={aboutId} disabled={disabled}
+            onClick={onVerify}>
+            {t("model_catalog.verify")}
+            <span id={aboutId} hidden>{about}</span>
+        </Button>
+    </Tooltip>;
 };
 
 // Every downloadable model of one use (a target), one card per model with its file types.
@@ -298,6 +316,11 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         setAssigning({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, source });
         void send("/run/check_model_download", { id: entry.id, catalog_version: version });
     };
+    // The user asks for the files of a model on the PC to be checked (#517). The job says how it went
+    // on the card: the files match, or they do not and the card offers the download's review, which
+    // gets them again. A caller that goes on once a model is there (onStart: the recognition fix, the
+    // translation review) asks about the model it needs and offers no such check.
+    const verify = (entry: ModelCatalogRow, version: string) => void send("/run/verify_model_download", { id: entry.id, catalog_version: version });
     // Why no input can take a model now, said in the card's menu: a recognition server keeps its
     // model (the fields above wait for it too), or the page holds the paths it would replace.
     const inputsWait = inputs?.running ? t("source_models.running")
@@ -325,8 +348,15 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         const job = state.jobs[current.id];
         const shownStatus = status(current);
         const downloaded = ["downloaded", "in_use"].includes(shownStatus);
+        // A check or a verification of the files on the PC found them changed: getting them again is
+        // a download, reviewed, even for the model in use (#517).
+        const changed = job?.phase === "failed" && ["model_files_changed", "model_not_downloaded"].includes(job.error_code ?? "");
         // Ready to use: nothing to check or prepare, so no button offers it (#947).
-        const prepared = isPrepared(kinds, current.target, shownStatus, !!usable?.includes(current.id));
+        const prepared = !changed && isPrepared(kinds, current.target, shownStatus, !!usable?.includes(current.id));
+        // Its files are on the PC and no job of it runs or waits to be applied: they can be checked (#517).
+        const verifiable = !onStart && !!state.downloaded?.[current.id] && !activePhases.includes(job?.phase) && job?.phase !== "ready";
+        // A verification that passed leaves nothing to do: the card reads as it did before it.
+        const settled = !job || job.phase === "verified";
         // A download of another file of this model keeps its progress and actions in view.
         const others = family.rows.filter(entry => entry.id !== current.id &&
             (activePhases.includes(state.jobs[entry.id]?.phase) || state.jobs[entry.id]?.phase === "ready"));
@@ -407,8 +437,6 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         // Only after the user picks another file; the file in use shown first is not a choice.
         const manualChoice = choices[family.key] && hint.recommended && family.rows.some(entry => entry.id === hint.recommended) && current.id !== hint.recommended &&
             <p>{t('model_downloads.manual_choice')}</p>;
-        // A check of the files on the PC found them changed: getting them again is a download, reviewed.
-        const changed = job?.phase === "failed" && ["model_files_changed", "model_not_downloaded"].includes(job.error_code ?? "");
         // A model chosen for each input (#1308 ★1): in its input's field above, and, with `inputs`,
         // from its card, for the input the user picks.
         const choosesAbove = chosenElsewhere(current.target);
@@ -418,7 +446,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         const choosesInput = choosesAbove && !!inputs && !changed && (downloaded || shownStatus === "ready") && usedFor.length < 2;
         // A server could not use its file (#517): its download, reviewed, gets it again in the same place.
         const unreadableHint = shownStatus === "unreadable" && <p>{t("model_catalog.unreadable")}</p>;
-        const useHint = downloaded && !prepared && !job && (!choosesAbove || shownStatus === "downloaded") &&
+        const useHint = downloaded && !prepared && settled && (!choosesAbove || shownStatus === "downloaded") &&
             <p>{t(!choosesAbove ? "model_catalog.use_hint" : inputs ? "model_catalog.choose_input" : "model_catalog.choose_above")}</p>;
         // The card's main action is pressed anywhere on it (#1254): a model on the PC is used (a
         // recognition model, for the input chosen in its menu), one that is not has its download
@@ -459,9 +487,11 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                     }}>{t("model_downloads.review")}</Button>)}
                 {/* The TTS models: a short sentence on the monitor output only; the RVC models: that sentence converted (#415). */}
                 <AuditionButton target={target} status={shownStatus} entry={current.id} values={audition?.values} input={audition?.input} />
+                {/* Last: it only reads the files, and is seldom needed (#517). */}
+                {verifiable && <VerifyFiles name={label} disabled={busy} onVerify={() => verify(current, version)} />}
             </div>
             {/* Why Use waits, as a ready download's Apply says it. */}
-            {!prepared && downloaded && !changed && !onStart && blocked && !job && !choosesAbove &&
+            {!prepared && downloaded && !changed && !onStart && blocked && settled && !choosesAbove &&
                 <p>{t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked")}</p>}
         </>;
         const auditionNote = <AuditionNote target={target} status={shownStatus} entry={current.id} values={audition?.values} input={audition?.input} />;
