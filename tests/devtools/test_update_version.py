@@ -139,6 +139,11 @@ class UpdateVersionTest(unittest.TestCase):
         (self.root / "pyproject.toml").write_text(PYPROJECT.replace("0.6.0", "0.7.0"), encoding="utf-8")
         self.assertIn(["uv", "lock"], self.run_update_versions("0.7.0", '0.7.0"\n[[package'))
 
+    def test_uv_lock_runs_when_uv_lock_is_not_utf8(self):
+        (self.root / "pyproject.toml").write_text(PYPROJECT.replace("0.6.0", "0.7.0"), encoding="utf-8")
+        (self.root / "uv.lock").write_bytes(b'version = 1\n# \xff\n')
+        self.assertTrue(update_version.uv_lock_is_behind(str(self.root), "0.7.0"))
+
     def test_a_beta_is_compared_as_uv_lock_spells_it(self):
         # uv.lock records 0.8.0-beta.1 as 0.8.0b1: a beta that is locked does not relock on every run.
         self.assertEqual(update_version.python_version("0.8.0-beta.1"), "0.8.0b1")
