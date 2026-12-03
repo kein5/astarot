@@ -156,6 +156,38 @@ impl State {
     }
 }
 
+/// The entries a speech server could not use (#517), each with the order it was last found in, so
+/// that a job clears only what was found before it was asked for.
+#[derive(Default)]
+struct Marks {
+    ids: Vec<(String, u64)>,
+    next: u64,
+}
+
+impl Marks {
+    /// Records `id` as found now. True when it was not listed yet; a listed one is found again.
+    fn mark(&mut self, id: &str) -> bool {
+        let at = self.next;
+        self.next += 1;
+        match self.ids.iter_mut().find(|(listed, _)| listed == id) {
+            Some(found) => {
+                found.1 = at;
+                false
+            }
+            None => {
+                self.ids.push((id.to_owned(), at));
+                true
+            }
+        }
+    }
+
+    /// Takes `id` off once its files are verified: every finding with `since` None (new files
+    /// replaced them), or only those made before `since`.
+    fn clear(&mut self, id: &str, since: Option<u64>) {
+        self.ids.retain(|(listed, at)| listed != id || since.is_some_and(|since| *at >= since));
+    }
+}
+
 /// `str(time.monotonic_ns())`: distinct for every answer of one process.
 /// The characters of a VOICEVOX voice model as the catalog lists them: name, credit, terms page,
 /// restrictions and styles.
@@ -204,7 +236,7 @@ struct Inner {
     /// The entries whose published file speech.cpp could not read in this run, in the order they
     /// were found (#517, [`Downloads::mark_unreadable`]). A lock of its own that is never held
     /// while another is taken: the servers' starts mark files under locks of their own.
-    unreadable: Mutex<Vec<String>>,
+    unreadable: Mutex<Marks>,
     closing: AtomicBool,
     #[cfg(test)]
     hooks: Mutex<TestHooks>,
@@ -250,7 +282,7 @@ impl Downloads {
                 options,
                 state: Mutex::new(State::default()),
                 cancel: Mutex::new(None),
-                unreadable: Mutex::new(Vec::new()),
+                unreadable: Mutex::new(Marks::default()),
                 closing: AtomicBool::new(false),
                 #[cfg(test)]
                 hooks: Mutex::new(TestHooks::default()),
@@ -362,12 +394,7 @@ impl Downloads {
             let destination = self.inner.destination(entry);
             entry.artifacts.iter().any(|artifact| resolved(&destination.join(&artifact.filename)) == file)
         })?;
-        let mut unreadable = self.inner.unreadable.lock().unwrap();
-        if unreadable.contains(&entry.id) {
-            return None;
-        }
-        unreadable.push(entry.id.clone());
-        Some(entry.id.clone())
+        self.inner.unreadable.lock().unwrap().mark(&entry.id).then(|| entry.id.clone())
     }
 
     /// Starts downloading one entry. The request is exactly `{id, consent, catalog_version}`,
@@ -456,6 +483,8 @@ impl Downloads {
             return Err(Error::Code("download_busy"));
         }
         let job = Job { job_id: uuid::Uuid::new_v4().simple().to_string(), action, phase: "queued", received_bytes: 0, total_bytes: entry.total_bytes(), paths: Vec::new(), error_code: None };
+        // A server's failure found from now on is newer than what this job verifies.
+        let asked = self.inner.unreadable.lock().unwrap().next;
         let job_id = job.job_id.clone();
         let id = entry.id.clone();
         // What the new job replaces, put back if its thread cannot be started.
@@ -477,7 +506,7 @@ impl Downloads {
         let finished = done.clone();
         let started = self.spawn_worker(move || {
             let previous = handed.lock().unwrap().take();
-            inner.run(entry, job_id, cancel, previous, action);
+            inner.run(entry, job_id, cancel, previous, action, asked);
             finished.set();
         });
         match started {
@@ -667,7 +696,7 @@ impl Inner {
         let Json::Object(mut answer) = state.to_json() else { unreachable!("the state is an object") };
         answer.insert("downloaded", self.downloaded());
         // On the PC, and still listed in `downloaded`, but a speech server cannot use it (#517).
-        let unreadable = self.unreadable.lock().unwrap().iter().map(|id| Json::from(id.as_str())).collect::<Vec<_>>();
+        let unreadable = self.unreadable.lock().unwrap().ids.iter().map(|(id, _)| Json::from(id.as_str())).collect::<Vec<_>>();
         answer.insert("unreadable", unreadable);
         Json::Object(answer)
     }
@@ -741,14 +770,14 @@ impl Inner {
         file.sync_all()
     }
 
-    fn run(&self, entry: Model, job_id: String, cancel: Arc<AtomicBool>, previous: Option<Worker>, action: Action) {
+    fn run(&self, entry: Model, job_id: String, cancel: Arc<AtomicBool>, previous: Option<Worker>, action: Action, asked: u64) {
         // A finished job is reported before its worker releases the root lease.
         if let Some(previous) = previous {
             let _ = previous.handle.join();
         }
         let mut staging = None;
         let mut lease = RootLease::new(&self.root);
-        let outcome = self.download(&entry, &job_id, &cancel, &mut staging, &mut lease, action);
+        let outcome = self.download(&entry, &job_id, &cancel, &mut staging, &mut lease, action, asked);
         let cancelled = cancel.load(Ordering::SeqCst);
         let mut terminal: Option<(&'static str, Option<&'static str>)> = match outcome {
             Ok(()) => None,
@@ -784,7 +813,9 @@ impl Inner {
 
     /// The job of an entry. A check or a verification of the files on the PC never downloads and
     /// leaves files that do not match as they are (`Downloads::check`, `Downloads::verify`).
-    fn download(&self, entry: &Model, job_id: &str, cancel: &AtomicBool, staging: &mut Option<PathBuf>, lease: &mut RootLease, action: Action) -> Result<(), Stop> {
+    /// `asked`: the order of the server failures recorded when the job was asked for.
+    #[allow(clippy::too_many_arguments)]
+    fn download(&self, entry: &Model, job_id: &str, cancel: &AtomicBool, staging: &mut Option<PathBuf>, lease: &mut RootLease, action: Action, asked: u64) -> Result<(), Stop> {
         let fetch = action.fetches();
         directory(&self.root.join(&entry.id))?;
         lease.acquire()?;
@@ -875,6 +906,7 @@ impl Inner {
         // Cancellation and publication have one linearization point.
         let mut state = self.state.lock().unwrap();
         self.checkpoint(cancel)?;
+        let replaced = staging.is_some();
         if let Some(dir) = staging.as_ref() {
             directory(destination.parent().expect("a destination has a parent"))?;
             if fs::symlink_metadata(&destination).is_ok() {
@@ -884,8 +916,10 @@ impl Inner {
             *staging = None;
             super::sync_directory(destination.parent().expect("a destination has a parent"));
         }
-        // Its files are verified again: a server's failure to use them no longer stands.
-        self.unreadable.lock().unwrap().retain(|id| *id != entry.id);
+        // Its files are verified again: a server's failure to use them no longer stands. When the
+        // files were kept, a failure found after the job was asked for is newer than what it
+        // verified (a check or a verification does not try the server), and it stays.
+        self.unreadable.lock().unwrap().clear(&entry.id, (!replaced).then_some(asked));
         if let Some(job) = state.job(&entry.id).filter(|j| j.job_id == job_id) {
             job.received_bytes = job.total_bytes;
             if action == Action::Verify {

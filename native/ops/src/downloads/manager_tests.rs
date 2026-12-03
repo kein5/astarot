@@ -1125,8 +1125,7 @@ fn a_verification_waits_its_turn_and_can_be_cancelled_keeping_the_files() {
     let path = model_path(&finish(&s.manager));
     // The download's worker is done first: it would otherwise meet the hook below and hold the
     // verification behind it.
-    let worker = s.manager.inner.state.lock().unwrap().worker.as_ref().map(|worker| worker.done.clone());
-    assert!(worker.is_none_or(|done| done.wait(Duration::from_secs(5))), "the download's worker ended");
+    last_worker_ended(&s.manager);
     // The first verification ends but its worker is held, so the next one stays queued behind it.
     let release = Arc::new(Flag::default());
     let gate = release.clone();
@@ -1147,6 +1146,58 @@ fn a_verification_waits_its_turn_and_can_be_cancelled_keeping_the_files() {
     assert_eq!((text(&job, "job_id"), phase(&job)), (text(&queued, "job_id"), "cancelled"));
     assert_eq!(fs::read(&path).unwrap(), CONTENT);
     assert_eq!(s.opened.lock().unwrap().len(), 1);
+}
+
+/// Waits until the worker of the last job has ended, so that a hook put in now meets only later jobs.
+fn last_worker_ended(m: &Downloads) {
+    let worker = m.inner.state.lock().unwrap().worker.as_ref().map(|worker| worker.done.clone());
+    assert!(worker.is_none_or(|done| done.wait(Duration::from_secs(5))), "the last worker ended");
+}
+
+#[test]
+fn a_server_failure_found_after_a_verification_was_asked_for_stays_listed() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    let path = model_path(&finish(&s.manager));
+    last_worker_ended(&s.manager);
+    // Found before the verification is asked for: taken off once the files match.
+    assert!(s.manager.mark_unreadable(&path).is_some());
+    let release = Arc::new(Flag::default());
+    let gate = release.clone();
+    s.manager.hooks().before_lease_close = Some(Arc::new(move || {
+        gate.wait(Duration::from_secs(30));
+    }));
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    assert!(unreadable(&s.manager).is_empty());
+    // The next one waits behind the first one's worker. A server fails on the file meanwhile: that
+    // is newer than what the verification looks at, so it stays when the files match.
+    verify(&s.manager).unwrap();
+    assert_eq!(s.manager.mark_unreadable(&path).as_deref(), Some("test-model"));
+    release.set();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
+    // A download that puts new files in their place takes it off whenever it was found.
+    fs::write(&path, vec![b'x'; CONTENT.len()]).unwrap();
+    start(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert!(unreadable(&s.manager).is_empty());
+}
+
+#[test]
+fn a_finding_counts_from_when_it_was_last_found() {
+    let mut marks = Marks::default();
+    assert!(marks.mark("a"));
+    assert!(marks.mark("b"));
+    let asked = marks.next;
+    // Found again after the job was asked for: not newly listed, but newer than the job.
+    assert!(!marks.mark("a"));
+    marks.clear("a", Some(asked));
+    marks.clear("b", Some(asked));
+    assert_eq!(marks.ids.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["a"]);
+    // New files: every finding of the entry goes.
+    marks.clear("a", None);
+    assert!(marks.ids.is_empty());
 }
 
 #[test]
