@@ -125,24 +125,33 @@ fn startup_log_path(executable_path: &Path) -> PathBuf {
     backend_host::state_dir(executable_path).join("logs").join("startup.log")
 }
 
+/// Writes one line to the start-up log. A log that cannot be written never stops the app.
 pub(crate) fn startup_log(message: &str) {
-    let Ok(executable_path) = std::env::current_exe() else {
-        return;
-    };
-    let log_path = startup_log_path(&executable_path);
-    let Some(log_directory) = log_path.parent() else {
-        return;
-    };
-    if create_dir_all(log_directory).is_err() {
-        return;
+    let log_path = std::env::current_exe().map(|executable_path| startup_log_path(&executable_path));
+    log_or_echo(log_path, message, &mut std::io::stderr());
+}
+
+/// Appends `message` to the log at `log_path`, or, when that fails at any step, writes it once to
+/// `fallback` (the standard error) so that a settings folder the app cannot write to still leaves
+/// the line somewhere. The standard error reaches a terminal or the desktop's journal on Linux and
+/// in debug builds; a Windows release has no console (`windows_subsystem`), so the line is lost
+/// there. The fallback's own failure is ignored as well, where `eprintln!` would panic.
+fn log_or_echo(log_path: std::io::Result<PathBuf>, message: &str, fallback: &mut impl Write) {
+    if log_path.and_then(|log_path| append_line(&log_path, message)).is_err() {
+        let _ = writeln!(fallback, "[startup] {message}");
     }
-    let Ok(mut log_file) = OpenOptions::new().create(true).append(true).open(log_path) else {
-        return;
-    };
+}
+
+/// One line with the time in seconds, in a log whose folder is made first.
+fn append_line(log_path: &Path, message: &str) -> std::io::Result<()> {
+    if let Some(log_directory) = log_path.parent() {
+        create_dir_all(log_directory)?;
+    }
+    let mut log_file = OpenOptions::new().create(true).append(true).open(log_path)?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
-    let _ = writeln!(log_file, "[{timestamp}] {message}");
+    writeln!(log_file, "[{timestamp}] {message}")
 }
 
 /// The argument the Windows uninstaller starts the installed binary with, before it removes the
@@ -490,7 +499,10 @@ async fn get_font_list() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER};
+    use super::{
+        log_or_echo, restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER,
+    };
+    use std::io::Write;
     use std::path::Path;
 
     #[test]
@@ -614,5 +626,52 @@ mod tests {
             startup_log_path(Path::new(r"C:\VRCT\VRCT.exe")),
             Path::new(r"C:\VRCT\logs\startup.log")
         );
+    }
+
+    #[test]
+    fn a_line_the_log_takes_does_not_go_to_the_standard_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let log_path = folder.path().join("logs").join("startup.log");
+        let mut fallback = Vec::new();
+        log_or_echo(Ok(log_path.clone()), "Main window is ready", &mut fallback);
+        log_or_echo(Ok(log_path.clone()), "ASTAROT event loop ended", &mut fallback);
+        let written = std::fs::read_to_string(&log_path).unwrap();
+        let lines: Vec<&str> = written.lines().collect();
+        assert_eq!(lines.len(), 2, "{written:?}");
+        assert!(lines[0].starts_with('[') && lines[0].ends_with("] Main window is ready"), "{written:?}");
+        assert!(lines[1].ends_with("] ASTAROT event loop ended"), "{written:?}");
+        assert!(fallback.is_empty(), "{:?}", String::from_utf8_lossy(&fallback));
+    }
+
+    /// A settings folder the app cannot write to: here a file stands where the logs folder goes.
+    #[test]
+    fn a_line_the_log_cannot_take_goes_once_to_the_standard_error() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("logs"), "").unwrap();
+        let mut fallback = Vec::new();
+        log_or_echo(Ok(folder.path().join("logs").join("startup.log")), "Tray icon could not be made", &mut fallback);
+        assert_eq!(String::from_utf8(fallback).unwrap(), "[startup] Tray icon could not be made\n");
+    }
+
+    #[test]
+    fn without_the_binarys_path_the_line_goes_to_the_standard_error() {
+        let mut fallback = Vec::new();
+        log_or_echo(Err(std::io::Error::other("no path")), "ASTAROT startup began", &mut fallback);
+        assert_eq!(String::from_utf8(fallback).unwrap(), "[startup] ASTAROT startup began\n");
+    }
+
+    /// A closed pipe, for one: `eprintln!` would panic here.
+    #[test]
+    fn a_standard_error_that_fails_too_is_ignored() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        log_or_echo(Err(std::io::Error::other("no path")), "ASTAROT startup began", &mut Broken);
     }
 }
