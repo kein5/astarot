@@ -39,8 +39,8 @@ const QUIET_SOUND_MS: u32 = 300;
 const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
-const ASR_START_FAILURES: [&str; 5] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
-    "speech_server_device_failed", astarot_speech_server::codes::BUNDLE];
+const ASR_START_FAILURES: [&str; 6] = ["speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_vulkan_missing",
+    "speech_server_device_failed", astarot_speech_server::codes::BUNDLE, astarot_speech_server::codes::MODEL_UNREADABLE];
 
 /// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in
@@ -881,6 +881,11 @@ impl Core {
                 let beside = self.speech_servers().state()[Profile::Asr.name()]["state"] == "ready";
                 if profile == Profile::AsrListening && code == astarot_speech_server::codes::OUT_OF_MEMORY && beside {
                     return Some("realtime_asr_models_do_not_fit".into());
+                }
+                // A model file speech.cpp could not read (#517): its download is marked before the
+                // refusal, so the fix that follows finds it to download again.
+                if code == astarot_speech_server::codes::MODEL_UNREADABLE {
+                    self.unreadable_download(profile, run);
                 }
                 return Some(if ASR_START_FAILURES.contains(&code) { code } else { "speech_server_start_failed" }.into());
             }
@@ -1790,7 +1795,7 @@ mod tests {
             romaji: false,
             send_only_translated: false,
             overlay_only_translated: only_translated,
-            format_parts: Value::Null,
+            format_parts: crate::config::SettingValue::from_stored(&Value::Null),
             multi_target,
             history_generation: 0,
         }

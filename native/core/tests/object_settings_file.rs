@@ -340,3 +340,339 @@ fn speech_settings_only_a_newer_version_reads_stay_as_they_were_and_an_older_one
     run(dir.path(), Some(&older.to_string()), |_| {});
     assert_eq!(entry(dir.path(), "VOICE_SETTINGS"), VOICE_DEFAULT);
 }
+
+// The objects the store endpoints keep: the experimental features, the avatar link's parameters,
+// the message formats and the proxy conversation's names and options.
+
+const EXPERIMENTAL_DEFAULT: &str = r#"    "EXPERIMENTAL_FEATURES": {
+        "saved_phrases": false,
+        "talk_ai_proxy": false,
+        "avatar_parameters": false
+    },"#;
+
+const AVATAR_DEFAULT: &str = r#"    "AVATAR_PARAMETERS": {
+        "state": true,
+        "controls": true,
+        "proxy": true,
+        "names": {
+            "speaking": "ASTAROT/Speaking",
+            "translating": "ASTAROT/Translating",
+            "rvc": "ASTAROT/RVC",
+            "toggle_translation": "ASTAROT/Toggle/Translation",
+            "toggle_tts": "ASTAROT/Toggle/TTS",
+            "toggle_captions": "ASTAROT/Toggle/Captions",
+            "your_language": "ASTAROT/Lang/Mine",
+            "target_language": "ASTAROT/Lang/Theirs",
+            "proxy": "ASTAROT/Proxy"
+        }
+    },"#;
+
+const PROXY_NAMES_DEFAULT: &str = r#"    "TALK_AI_PROXY_NAMES": [],"#;
+
+const PROXY_OPTIONS_DEFAULT: &str = r#"    "TALK_AI_PROXY_OPTIONS": {
+        "resume_seconds": 20,
+        "per_minute": 6,
+        "per_ten_minutes": 30,
+        "auto_stop_minutes": 60,
+        "quiet_greeting": false,
+        "chatbox": false
+    },"#;
+
+/// The message format of a new install, under `key`.
+fn format_default(key: &str) -> String {
+    format!(
+        r#"    "{key}": {{
+        "message": {{
+            "prefix": "",
+            "suffix": ""
+        }},
+        "separator": "\n",
+        "translation": {{
+            "prefix": "",
+            "separator": "\n",
+            "suffix": ""
+        }},
+        "translation_first": false
+    }},"#
+    )
+}
+
+#[test]
+fn a_new_install_saves_the_default_objects_of_the_store_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), None, |_| {});
+    assert_eq!(entry(dir.path(), "EXPERIMENTAL_FEATURES"), EXPERIMENTAL_DEFAULT);
+    assert_eq!(entry(dir.path(), "AVATAR_PARAMETERS"), AVATAR_DEFAULT);
+    assert_eq!(entry(dir.path(), "SEND_MESSAGE_FORMAT_PARTS"), format_default("SEND_MESSAGE_FORMAT_PARTS"));
+    assert_eq!(entry(dir.path(), "RECEIVED_MESSAGE_FORMAT_PARTS"), format_default("RECEIVED_MESSAGE_FORMAT_PARTS"));
+    assert_eq!(entry(dir.path(), "TALK_AI_PROXY_NAMES"), PROXY_NAMES_DEFAULT);
+    assert_eq!(entry(dir.path(), "TALK_AI_PROXY_OPTIONS"), PROXY_OPTIONS_DEFAULT);
+}
+
+#[test]
+fn saved_objects_of_the_store_endpoints_keep_their_checks_form_and_a_change_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // Saved by an earlier version: features that graduated or retired, a part of the avatar link
+    // with a name two parts share, a format in another order, and options out of their range.
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": { "avatar_parameters": true, "tray_companion": true, "talk_ai": true },
+        "AVATAR_PARAMETERS": {
+            "names": { "rvc": "Avatar/Voice", "translating": "Avatar/Voice", "speaking": "bad name", "glow": "Avatar/Glow" },
+            "controls": false,
+            "glow": true,
+        },
+        "SEND_MESSAGE_FORMAT_PARTS": {
+            "translation_first": true,
+            "translation": { "suffix": "]", "separator": " / ", "prefix": "[" },
+            "separator": " ",
+            "message": { "suffix": "", "prefix": "" },
+        },
+        "RECEIVED_MESSAGE_FORMAT_PARTS": { "message": { "prefix": "", "suffix": "" }, "separator": "\n" },
+        "TALK_AI_PROXY_NAMES": ["みお", "Mio"],
+        "TALK_AI_PROXY_OPTIONS": { "chatbox": true, "per_minute": 50, "resume_seconds": 45, "budget": 3 },
+    });
+    run(dir.path(), Some(&saved.to_string()), |_| {});
+    assert_eq!(
+        entry(dir.path(), "EXPERIMENTAL_FEATURES"),
+        r#"    "EXPERIMENTAL_FEATURES": {
+        "saved_phrases": false,
+        "talk_ai_proxy": false,
+        "avatar_parameters": true
+    },"#
+    );
+    assert_eq!(
+        entry(dir.path(), "AVATAR_PARAMETERS"),
+        r#"    "AVATAR_PARAMETERS": {
+        "state": true,
+        "controls": false,
+        "proxy": true,
+        "names": {
+            "speaking": "ASTAROT/Speaking",
+            "translating": "Avatar/Voice",
+            "rvc": "",
+            "toggle_translation": "ASTAROT/Toggle/Translation",
+            "toggle_tts": "ASTAROT/Toggle/TTS",
+            "toggle_captions": "ASTAROT/Toggle/Captions",
+            "your_language": "ASTAROT/Lang/Mine",
+            "target_language": "ASTAROT/Lang/Theirs",
+            "proxy": "ASTAROT/Proxy"
+        }
+    },"#
+    );
+    // A format is kept as it was given, in its own order.
+    assert_eq!(
+        entry(dir.path(), "SEND_MESSAGE_FORMAT_PARTS"),
+        r#"    "SEND_MESSAGE_FORMAT_PARTS": {
+        "translation_first": true,
+        "translation": {
+            "suffix": "]",
+            "separator": " / ",
+            "prefix": "["
+        },
+        "separator": " ",
+        "message": {
+            "suffix": "",
+            "prefix": ""
+        }
+    },"#
+    );
+    // A part of a format is refused, and the default is saved.
+    assert_eq!(entry(dir.path(), "RECEIVED_MESSAGE_FORMAT_PARTS"), format_default("RECEIVED_MESSAGE_FORMAT_PARTS"));
+    assert_eq!(
+        entry(dir.path(), "TALK_AI_PROXY_NAMES"),
+        r#"    "TALK_AI_PROXY_NAMES": [
+        "みお",
+        "Mio"
+    ],"#
+    );
+    assert_eq!(
+        entry(dir.path(), "TALK_AI_PROXY_OPTIONS"),
+        r#"    "TALK_AI_PROXY_OPTIONS": {
+        "resume_seconds": 45,
+        "per_minute": 6,
+        "per_ten_minutes": 30,
+        "auto_stop_minutes": 60,
+        "quiet_greeting": false,
+        "chatbox": true
+    },"#
+    );
+
+    // The pages send what they change; a format comes whole, in the order the page gives it.
+    run(dir.path(), None, |ui| {
+        let features = ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": true })));
+        assert_eq!(features, json!({ "saved_phrases": false, "talk_ai_proxy": true, "avatar_parameters": true }));
+        let avatar = ui.ok("/set/data/avatar_parameters", Some(json!({ "names": { "rvc": "Avatar/RVC" }, "proxy": false })));
+        assert_eq!((avatar["proxy"].clone(), avatar["names"]["rvc"].clone()), (json!(false), json!("Avatar/RVC")));
+        let send = json!({
+            "message": { "prefix": "", "suffix": "" },
+            "separator": " | ",
+            "translation": { "prefix": "(", "separator": ", ", "suffix": ")" },
+            "translation_first": false,
+        });
+        assert_eq!(ui.ok("/set/data/send_message_format_parts", Some(send.clone())), send);
+        let received = json!({
+            "separator": " - ",
+            "translation_first": true,
+            "message": { "suffix": "", "prefix": ">" },
+            "translation": { "separator": "/", "suffix": "", "prefix": "" },
+        });
+        assert_eq!(ui.ok("/set/data/received_message_format_parts", Some(received.clone())), received);
+        assert_eq!(ui.ok("/set/data/talk_ai_proxy_names", Some(json!(["Mio", "みお", "ミオ"]))), json!(["Mio", "みお", "ミオ"]));
+        let options = ui.ok("/set/data/talk_ai_proxy_options", Some(json!({ "quiet_greeting": true, "auto_stop_minutes": 0 })));
+        assert_eq!(options["resume_seconds"], 45, "a field not sent keeps its value");
+    });
+    assert_eq!(
+        entry(dir.path(), "EXPERIMENTAL_FEATURES"),
+        r#"    "EXPERIMENTAL_FEATURES": {
+        "saved_phrases": false,
+        "talk_ai_proxy": true,
+        "avatar_parameters": true
+    },"#
+    );
+    assert_eq!(
+        entry(dir.path(), "AVATAR_PARAMETERS"),
+        r#"    "AVATAR_PARAMETERS": {
+        "state": true,
+        "controls": false,
+        "proxy": false,
+        "names": {
+            "speaking": "ASTAROT/Speaking",
+            "translating": "Avatar/Voice",
+            "rvc": "Avatar/RVC",
+            "toggle_translation": "ASTAROT/Toggle/Translation",
+            "toggle_tts": "ASTAROT/Toggle/TTS",
+            "toggle_captions": "ASTAROT/Toggle/Captions",
+            "your_language": "ASTAROT/Lang/Mine",
+            "target_language": "ASTAROT/Lang/Theirs",
+            "proxy": "ASTAROT/Proxy"
+        }
+    },"#
+    );
+    assert_eq!(
+        entry(dir.path(), "SEND_MESSAGE_FORMAT_PARTS"),
+        r#"    "SEND_MESSAGE_FORMAT_PARTS": {
+        "message": {
+            "prefix": "",
+            "suffix": ""
+        },
+        "separator": " | ",
+        "translation": {
+            "prefix": "(",
+            "separator": ", ",
+            "suffix": ")"
+        },
+        "translation_first": false
+    },"#
+    );
+    assert_eq!(
+        entry(dir.path(), "RECEIVED_MESSAGE_FORMAT_PARTS"),
+        r#"    "RECEIVED_MESSAGE_FORMAT_PARTS": {
+        "separator": " - ",
+        "translation_first": true,
+        "message": {
+            "suffix": "",
+            "prefix": ">"
+        },
+        "translation": {
+            "separator": "/",
+            "suffix": "",
+            "prefix": ""
+        }
+    },"#
+    );
+    assert_eq!(
+        entry(dir.path(), "TALK_AI_PROXY_NAMES"),
+        r#"    "TALK_AI_PROXY_NAMES": [
+        "Mio",
+        "みお",
+        "ミオ"
+    ],"#
+    );
+    assert_eq!(
+        entry(dir.path(), "TALK_AI_PROXY_OPTIONS"),
+        r#"    "TALK_AI_PROXY_OPTIONS": {
+        "resume_seconds": 45,
+        "per_minute": 6,
+        "per_ten_minutes": 30,
+        "auto_stop_minutes": 0,
+        "quiet_greeting": true,
+        "chatbox": true
+    },"#
+    );
+}
+
+#[test]
+fn objects_of_the_store_endpoints_only_a_newer_version_reads_stay_as_they_were_and_an_older_ones_are_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = astarot_core::config::NEWEST_SAVING_VERSION;
+    // Values this version's checks refuse, as a newer version might save them (#560).
+    let values = json!({
+        "EXPERIMENTAL_FEATURES": { "saved_phrases": "beta" },
+        "AVATAR_PARAMETERS": ["speaking", "rvc"],
+        "SEND_MESSAGE_FORMAT_PARTS": {
+            "message": { "prefix": "", "suffix": "" },
+            "separator": "\n",
+            "translation": { "prefix": "", "separator": "\n", "suffix": "" },
+            "translation_first": false,
+            "emoji": true,
+        },
+        "TALK_AI_PROXY_NAMES": ["a", "b", "c", "d", "e", "f"],
+        "TALK_AI_PROXY_OPTIONS": "relaxed",
+    });
+    let mut newer = values.clone();
+    newer[mark] = json!("99.0.0");
+    run(dir.path(), Some(&newer.to_string()), |ui| {
+        assert_eq!(ui.ok("/get/data/experimental_features", None)["saved_phrases"], false, "this version uses its default");
+        assert_eq!(ui.ok("/get/data/talk_ai_proxy_names", None), json!([]));
+    });
+    assert_eq!(
+        entry(dir.path(), "EXPERIMENTAL_FEATURES"),
+        r#"    "EXPERIMENTAL_FEATURES": {
+        "saved_phrases": "beta"
+    },"#
+    );
+    assert_eq!(
+        entry(dir.path(), "AVATAR_PARAMETERS"),
+        r#"    "AVATAR_PARAMETERS": [
+        "speaking",
+        "rvc"
+    ],"#
+    );
+    assert_eq!(
+        entry(dir.path(), "SEND_MESSAGE_FORMAT_PARTS"),
+        r#"    "SEND_MESSAGE_FORMAT_PARTS": {
+        "message": {
+            "prefix": "",
+            "suffix": ""
+        },
+        "separator": "\n",
+        "translation": {
+            "prefix": "",
+            "separator": "\n",
+            "suffix": ""
+        },
+        "translation_first": false,
+        "emoji": true
+    },"#
+    );
+    assert_eq!(
+        entry(dir.path(), "TALK_AI_PROXY_NAMES"),
+        r#"    "TALK_AI_PROXY_NAMES": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f"
+    ],"#
+    );
+    assert_eq!(entry(dir.path(), "TALK_AI_PROXY_OPTIONS"), r#"    "TALK_AI_PROXY_OPTIONS": "relaxed","#);
+
+    // The same values saved by this version or an older one are refused, and the defaults are saved.
+    run(dir.path(), Some(&values.to_string()), |_| {});
+    assert_eq!(entry(dir.path(), "EXPERIMENTAL_FEATURES"), EXPERIMENTAL_DEFAULT);
+    assert_eq!(entry(dir.path(), "AVATAR_PARAMETERS"), AVATAR_DEFAULT);
+    assert_eq!(entry(dir.path(), "SEND_MESSAGE_FORMAT_PARTS"), format_default("SEND_MESSAGE_FORMAT_PARTS"));
+    assert_eq!(entry(dir.path(), "TALK_AI_PROXY_NAMES"), PROXY_NAMES_DEFAULT);
+    assert_eq!(entry(dir.path(), "TALK_AI_PROXY_OPTIONS"), PROXY_OPTIONS_DEFAULT);
+}

@@ -945,6 +945,9 @@ pub fn keys() -> Vec<Key> {
         key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_voice))),
         key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
+        // Whether the user's own server takes pictures of the screen (#388): off until the user says
+        // its model takes images, as Qwen3-Omni does.
+        key("TALK_AI_LOCAL_VISION", b()),
         // Proxy conversation (#1563, the experimental feature `talk_ai_proxy`): the user's call
         // names, their note about their situation, the engine and its model, and the limits.
         key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| crate::controller::talk_ai::valid_proxy_names(v))),
@@ -1266,6 +1269,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TALK_AI_SCREEN_LONG_EDGE", json!(1024)),
         ("TALK_AI_SCREEN_DETAIL", json!("auto")),
         ("TALK_AI_LOCAL_URL", json!("ws://127.0.0.1:8000/v1/realtime")),
+        ("TALK_AI_LOCAL_VISION", json!(false)),
         ("TALK_AI_GEMINI_MODEL", json!("")),
         ("TALK_AI_VOICE", json!("")),
         ("TALK_AI_INSTRUCTIONS", json!("")),

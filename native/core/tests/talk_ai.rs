@@ -318,6 +318,122 @@ fn screen_requires_separate_consent_and_keeps_only_the_latest_jpeg() {
     ui.stop();
 }
 
+/// The user's own server sees the screen only once the user says its model takes images (#388):
+/// until then the catalog says "voice only" and a share is refused. Saying so ends the conversation
+/// in progress, as the other settings a conversation starts with do. The next conversation sends
+/// the JPEG as OpenAI Realtime's `input_image`, which vLLM-Omni passes on to the model, without the
+/// detail that only OpenAI reads.
+#[test]
+fn the_local_server_sees_the_screen_once_the_user_says_its_model_takes_images() {
+    use astarot_core::controller::talk_ai::{BgrImage, ScreenReader};
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        sync::{Arc, mpsc},
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    struct Monitor;
+    impl ScreenReader for Monitor {
+        fn frame(&mut self) -> Result<Option<BgrImage>, &'static str> {
+            Ok(Some(BgrImage::filled(640, 360, 87)))
+        }
+    }
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (sent, picture) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let read = |socket: &mut tungstenite::WebSocket<_>| {
+            let message = socket.read().unwrap();
+            serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()
+        };
+        // Two conversations: the first ends when the user turns the screen on for the server.
+        for conversation in 0..2 {
+            let stream = listen.accept().unwrap().0;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut socket = tungstenite::accept(stream).unwrap();
+            socket
+                .send(Message::text(r#"{"type":"session.created","session":{}}"#))
+                .unwrap();
+            assert_eq!(read(&mut socket)["type"], "session.update");
+            socket
+                .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
+                .unwrap();
+            if conversation == 1 {
+                let event = read(&mut socket);
+                assert_eq!(event["type"], "conversation.item.create");
+                sent.send(event["item"]["content"][0].clone()).unwrap();
+            }
+            while let Ok(message) = socket.read() {
+                if message.is_close() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut setup = Setup::default();
+    setup.services.talk_ai.screen = Arc::new(|_, _| Ok(Box::new(Monitor)));
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    assert_eq!(ui.ok("/get/data/talk_ai_local_vision", None), false);
+    assert_eq!(ui.ok("/get/data/talk_ai_catalog", None)[1]["vision"], false);
+    let start = || {
+        let started = ui.ok(
+            "/set/enable/talk_ai",
+            Some(json!({
+                "provider": "vllm_omni", "destination": address, "consent": {"audio": true}
+            })),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        json!({
+            "session_id": started["session_id"], "destination": address, "source": "monitor",
+            "consent": {"screen": true}, "indicator_visible": true
+        })
+    };
+
+    let share = start();
+    assert_eq!(
+        ui.request("/set/enable/talk_ai_screen", Some(share))["result"]["error_code"],
+        "talk_vision_unavailable"
+    );
+    assert_eq!(ui.ok("/set/enable/talk_ai_local_vision", None), true);
+    assert_eq!(
+        ui.ok("/get/data/talk_ai_status", None)["phase"],
+        "idle",
+        "the conversation started without the screen ends"
+    );
+    assert_eq!(ui.ok("/get/data/talk_ai_catalog", None)[1]["vision"], true);
+
+    let share = start();
+    ui.ok("/set/enable/talk_ai_screen", Some(share));
+    let content = picture.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(content["type"], "input_image");
+    assert!(
+        content["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/jpeg;base64,")
+    );
+    assert_eq!(content.get("detail"), None, "only OpenAI reads the detail");
+    ui.ok("/set/disable/talk_ai", None);
+    assert_eq!(ui.ok("/set/disable/talk_ai_local_vision", None), false);
+    assert_eq!(ui.ok("/get/data/talk_ai_catalog", None)[1]["vision"], false);
+    server.join().unwrap();
+    ui.stop();
+}
+
 /// The status says when the answer goes into the virtual microphone, where others hear it, so every
 /// window can say so on its band (#1498, #1499).
 #[test]

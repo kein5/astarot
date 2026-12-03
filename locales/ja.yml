@@ -1970,6 +1970,8 @@ realtime_toggle:
   realtime_asr_model_missing: "同梱ASRサーバーに認識モデルがありません。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでQwen3-ASR（30言語）かHaas-ja（日本語）を取得して適用し、もう一度オンにしてください。"
   realtime_vad_model_missing: "同梱ASRサーバーにVADモデルがありません。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでSilero VADを取得して適用し、もう一度オンにしてください。"
   speech_server_model_invalid: "同梱ASRサーバーのモデルファイルが見つからないか、GGUFではありません。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルとVADのパスを確認してください。"
+  # #517: speech.cpp could not read a model file (not GGUF, or cut short).
+  speech_server_model_unreadable: "同梱ASRサーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。モデルをもう一度取得するか、設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別のファイルを選んでください。"
   speech_server_busy: "ASRサーバーが停止処理中です。少し待ってからもう一度オンにしてください。"
   speech_server_start_failed: "同梱ASRサーバーを起動できませんでした。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルファイルと推論デバイスを確認し、もう一度オンにしてください。"
   speech_server_exited: "同梱ASRサーバーが予期せず停止しました。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルファイルと推論デバイスを確認し、もう一度オンにしてください。"
@@ -2012,6 +2014,10 @@ recognition_fix:
   bundle_body: "同梱の音声認識サーバー（speech.cpp）が見つからないか壊れているので、起動できません。ASTAROTを入れ直すと元に戻ります。"
   open_install_guide: "入れ直す手順を開く"
   model_ready: "新しい音声認識モデルを設定しました。"
+  # #517: a model file the server could not use, downloaded again in the same place.
+  damaged_heading: "モデルをもう一度取得する"
+  damaged_body: "このモデルのファイルはお使いのPCにありますが、サーバーが読めませんでした。壊れているか、途中までしかない可能性があります。確認の画面で大きさとライセンスを示してから取得します。元に戻ると、{{name}}がオンになります。"
+  model_back: "音声認識モデルをもう一度取得しました。"
   # #1242: 聞き取りのモデルがマイク入力のモデルと一緒に収まらない。両方で1つのモデルに。
   share_body: "聞き取りの音声認識モデルが、マイク入力のモデルと一緒にはGPUのメモリに収まりません。聞き取りにもマイク入力のモデルを使うか、マイク入力をオフにしてから聞き取りをもう一度オンにしてください。"
   use_shared: "聞き取りにも{{model}}を使ってオンにする"
@@ -2083,6 +2089,7 @@ speech_servers:
         speech_server_start_timeout: "モデルの読み込みに時間がかかりすぎました。小さいモデルか別の「推論デバイス」を選んでから、もう一度試してください。"
         speech_server_readiness: "サーバーが起動しましたが、応答を確認できませんでした。もう一度試してください。"
         speech_server_model_tasks: "このモデルはこのサーバーの用途（読み上げ・認識）に合いません。モデルファイルを確認してください。"
+        speech_server_model_unreadable: "サーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。モデルのカードからもう一度取得するか、別のファイルを選んでください。"
         speech_server_protocol: "サーバーから想定外の応答がありました。もう一度試してください。"
         speech_server_low_latency_requires_gpu_irodori: "「低遅延待機」にはGPUで動くIrodori-TTSのモデルが必要です。低遅延待機を外すか、推論デバイスをGPUにしてください。"
         speech_server_cleanup_unconfirmed: "前回のサーバーの停止を確認できません。ASTAROTを再起動してください。"
@@ -2299,6 +2306,8 @@ voice_ui:
         tts_output_missing: "TTSの出力先が未選択です。設定の「テキスト読み上げ（TTS）」で「出力デバイス」を選んでください。Linuxでは設定の「デバイス」→「音声経路」で「管理対象の仮想マイク」も選べます。"
         speech_server_not_ready: "読み上げる言語のTTSサーバーが応答しません。外部サーバーを使う場合は、サーバーが動いていることと設定の「テキスト読み上げ（TTS）」のURLを確認してから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_model_invalid: "この言語の同梱TTSサーバーに使えるモデルがありません。設定の「テキスト読み上げ（TTS）」で「日本語TTS」または「多言語TTS」に既存のGGUFモデルファイルを指定し、「テキスト読み上げ（TTS）」をオンにしてください。"
+        # #517: speech.cpp could not read a model file (not GGUF, or cut short).
+        speech_server_model_unreadable: "同梱TTSサーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。設定の「テキスト読み上げ（TTS）」のモデルのカードからもう一度取得するか、別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_start_failed: "同梱TTSサーバーを起動できませんでした。設定の「テキスト読み上げ（TTS）」でモデルファイルと「推論デバイス」を確認してから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_out_of_memory: "TTSモデルを読み込むメモリが不足しています。他のGPUアプリを停止するか、設定の「テキスト読み上げ（TTS）」でCPUを選び、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_vulkan_missing: "GPUドライバーのVulkanライブラリ（vulkan-1.dll）が見つかりません。GPUドライバーを入れるか更新してから「テキスト読み上げ（TTS）」をオンにしてください。"
@@ -2718,6 +2727,9 @@ recommended:
         language: "speech.cppが{{language}}に勧めているモデルです。"
         detects_one: "聞いた言語を判断できます（{{count}}言語）。前もって言語の分からない話し声に向きます。"
         detects_other: "{{count}}の言語から、聞いた言語を判断できます。前もって言語の分からない話し声に向きます。"
+        # #517: measured more accurate than the model speech.cpp suggests, on its model card.
+        accuracy: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なかったモデルです。"
+        accuracy_gpu: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なく、お使いのGPUのメモリに収まるモデルです。"
         built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
         setup: "初期設定が用意する組み合わせです。お使いのPCで動き、APIキーは要りません。"
     advice: "目安です。どれだけ快適に動くかは、お使いのPCによります。"
@@ -2802,6 +2814,10 @@ model_catalog:
         in_use_both: "使用中（マイク入力と聞き取り）"
         working: "取得中"
         ready: "検証済み・未適用"
+        # #517: on your PC, but a server could not use its file.
+        unreadable: "読み込み失敗"
+    # #517: a server could not use this model's file; its download puts it back in the same place.
+    unreadable: "サーバーがこのモデルのファイルを読めませんでした。壊れているか、途中までしかない可能性があります。もう一度取得してください。確認の画面で大きさとライセンスを示してから取得し、新しいファイルを同じ場所に置きます。"
     # #1308 ★1: a speech recognition model is chosen for each input above its catalog.
     choose_above: "お使いのPCにあります。上の「マイク入力のモデル」か「聞き取りのモデル」で選びます。"
     # A recognition model's card chooses it for an input too: its "Use this model" opens a menu of
@@ -3705,6 +3721,10 @@ talk_ai:
     local_url:
         label: "サーバーのアドレス"
         desc: "vLLM-Omniの受け口（/v1/realtime）のアドレスです。「ws://」か「wss://」で始め、お使いのPCかLANの中のアドレスにします。「wss://」のときはIPアドレスで書きます。"
+    # 利用者のサーバーに画面を見せるか（#388）。モデルが画像を受けると利用者が言うまでオフ。
+    local_vision:
+        label: "このサーバーに画面を見せる"
+        desc: "サーバーで動かしているモデルが画像を受けるとき（Qwen3-Omniなど）にオンにします。オンにすると、「画面の共有」でこのサーバーに画面の絵を送れます。送るのは、そのたびに同意したあとだけです。"
     conversation:
         title: "対話"
     # 「対話を始める」の横に出す、選んだ相手（#1540）。相手は下の「対話の相手」の折りたたみで選ぶ。
@@ -3794,6 +3814,8 @@ talk_ai:
         sent_value: "{{seconds}}秒に1枚、長辺 {{px}} pxのJPEG。新しい絵を送ると、前の絵は対話の履歴から消します。"
         stop_value: "画面の共有をやめると、対話も終わります。"
         monitor: "モニター全体を送ります。ほかのアプリの画面や通知も写ります。"
+        # ほかの機械の利用者のサーバーに「ws://」でつなぐとき（#388）。
+        unencrypted: "アドレスが「ws://」なので、画面の絵は暗号化されずにネットワークを通ります。そのネットワークをのぞける人には、絵が見えます。"
         agree: "同意して共有する"
     indicator:
         title: "おしゃべりAI"
@@ -3840,10 +3862,17 @@ talk_ai:
         names:
             label: "呼び名"
             desc: "VRChatで呼ばれる名前を、読点かカンマで区切って入れます。表示名、あだ名、その読みなど、5つまでです。どれかが言われたときだけ答えます。"
-            more: "最初の5つだけを残しました。"
+            errors:
+                over_limit: "呼び名は5つまでです。いまは{{count}}個なので、減らしてください。"
+                # Also the core's refusal of a name (proxy.rs valid_names).
+                talk_settings_invalid: "呼び名は1つ32文字までで、文字か数字を含めてください。タブなどの制御文字は使えません。"
         instructions:
             label: "あなたの状況"
             desc: "状況と話し方の短いメモです。たとえば「10分ほど離席中。日本語でくだけた口調で」。代理が伝えるのは、ここに書いたことだけです。1,000文字までです。"
+            errors:
+                too_long: "あなたの状況は1,000文字までです。いまは{{count}}文字なので、短くしてください。"
+                # Also the core's refusal of the note (proxy.rs valid_note).
+                talk_settings_invalid: "あなたの状況は1,000文字までです。タブなどの制御文字は使えません。"
         engine:
             title: "答えを決めるサービス"
             desc: "聞いたことから、答えるかどうかと何を言うかを決めるサービスです。"
@@ -3857,9 +3886,15 @@ talk_ai:
             label: "モデル"
             desc: "サービスの一覧にあるモデルの名前です。たとえば「gpt-4.1-mini」や「qwen3:8b」。入れるまで代理会話は始められません。"
             none: "モデルが未入力"
+            errors:
+                # Also the core's refusal of the model (proxy.rs valid_model).
+                talk_settings_invalid: "モデルの名前を、サービスの一覧にあるとおりに入力してください（例: qwen3:8b）。英数字と「.」「-」「_」「:」「/」で128文字まで、空白は使えません。"
         local_url:
             label: "ローカルのサーバーのアドレス"
             desc: "サーバーのOpenAI互換のアドレスで、/v1で終わり、PCかLANにあるものです。Ollamaは http://127.0.0.1:11434/v1、LM Studioは http://127.0.0.1:1234/v1 です。"
+            errors:
+                # Also the core's refusal of the address, such as one outside the PC and the LAN (proxy.rs valid_local_url).
+                talk_settings_invalid: "お使いのPCかLANにあるサーバーのアドレスを、http://かhttps://から始めて入力してください（例: http://127.0.0.1:11434/v1）。空白と「?」「#」「@」は使えません。"
         # The values in use, on the line of the limits' "More settings" fold.
         summary: "再開まで{{resume}}秒・1分に{{per_minute}}回まで・自動で終える：{{auto_stop}}"
         count_value: "{{count}}回"
@@ -3899,6 +3934,10 @@ talk_ai:
                 muted: "ミュートで止めた"
                 blocked: "確認を通らず話さなかった"
             silent: "{{count}}回黙りました。そのとき言われたことは残していません。"
+            # The bubbles of three dots that end the transcript, said to screen readers (decided on 2026-12-03).
+            typing:
+                heard: "誰かが話しています"
+                proxy: "答えを考えています"
             copy: "コピー"
             clear: "消去"
         consent:

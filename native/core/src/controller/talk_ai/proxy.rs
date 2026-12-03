@@ -21,8 +21,10 @@
 //!   phrase shorter than 0.3 s, and its messages come without a length.
 //! - **The user stepping in (★5 (a)).** A final or a partial of the microphone's recognition, any
 //!   typed text the user sends (`/run/send_message_box`: the input box, Quick Chat and the saved
-//!   phrases) and "Stop the answer" yield at once. While nothing recognises the microphone, the
-//!   session listens to it itself for a rise in its level, and sends nothing of it anywhere.
+//!   phrases) and "Stop the answer" yield at once. So does a rise in the microphone's level, which
+//!   the session hears through the capture of the voice conversion while one runs (#1563, the
+//!   design's 4.5), and otherwise, while nothing recognises the microphone, through a capture of
+//!   its own. It never claims the microphone from anything, and sends nothing of it anywhere.
 //! - **Answers.** An answer is spoken through the speech the user set up (`SpeechBus`), as typed
 //!   chat is, so that it goes into the virtual microphone in the user's voice, and through voice
 //!   conversion when that runs (ADR-007). "Stop speech" (CT-21) cuts it and keeps the session.
@@ -195,22 +197,76 @@ pub(crate) fn options(value: &Value, current: &Value, loading: bool) -> Option<V
     Some(Value::Object(options))
 }
 
+/// `TALK_AI_PROXY_OPTIONS` as its check ([`options`]) keeps it (#1477): the fields of
+/// [`INT_OPTIONS`], then those of [`BOOL_OPTIONS`]. A number that is missing reads as its default,
+/// and a switch is on only for a `true`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProxyOptions {
+    /// How long after the user's last step-in the proxy listens again, in seconds.
+    pub resume_seconds: i64,
+    /// The budget: the answers in a minute, and in ten minutes.
+    pub per_minute: i64,
+    pub per_ten_minutes: i64,
+    /// How long a session stays open with no step-in, in minutes; 0 keeps it open.
+    pub auto_stop_minutes: i64,
+    /// The proxy answers a greeting from a lone speaker in a quiet room, without the user's name.
+    pub quiet_greeting: bool,
+    /// The answers also go to VRChat's chatbox, after `[AI Proxy]`.
+    pub chatbox: bool,
+}
+
+impl ProxyOptions {
+    /// How long after the user's last step-in the proxy listens again, in milliseconds.
+    pub fn resume_after_ms(&self) -> u64 {
+        self.resume_seconds as u64 * 1000
+    }
+
+    /// How long a session stays open with no step-in, in milliseconds; `None` keeps it open.
+    pub fn unattended_ms(&self) -> Option<u64> {
+        (self.auto_stop_minutes > 0).then(|| self.auto_stop_minutes as u64 * 60_000)
+    }
+}
+
+impl crate::config::SettingValue for ProxyOptions {
+    fn from_stored(value: &Value) -> Self {
+        let int = |name: &str| value[name].as_i64().unwrap_or_else(|| INT_OPTIONS.iter().find(|(n, ..)| *n == name).map_or(0, |o| o.1));
+        Self {
+            resume_seconds: int("resume_seconds"),
+            per_minute: int("per_minute"),
+            per_ten_minutes: int("per_ten_minutes"),
+            auto_stop_minutes: int("auto_stop_minutes"),
+            quiet_greeting: value["quiet_greeting"] == true,
+            chatbox: value["chatbox"] == true,
+        }
+    }
+    fn to_stored(&self) -> Value {
+        json!({
+            "resume_seconds": self.resume_seconds,
+            "per_minute": self.per_minute,
+            "per_ten_minutes": self.per_ten_minutes,
+            "auto_stop_minutes": self.auto_stop_minutes,
+            "quiet_greeting": self.quiet_greeting,
+            "chatbox": self.chatbox,
+        })
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
+}
+
 /// The machine's settings from the saved ones, as the session starts.
 fn settings(core: &Core) -> Settings {
     let config = core.config();
-    let options = config.read_json(keys::TALK_AI_PROXY_OPTIONS);
-    let int = |name: &str| options[name].as_i64().unwrap_or_else(|| INT_OPTIONS.iter().find(|(n, ..)| *n == name).map_or(0, |o| o.1));
-    let strings = |value: &Value| -> Vec<String> { value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect() };
+    let options = config.read(keys::TALK_AI_PROXY_OPTIONS);
     let vocabulary = config.read_json(keys::REALTIME_ASR_SETTINGS)["vocabulary"].clone();
-    let minutes = int("auto_stop_minutes");
     Settings {
-        names: strings(&config.read_json(keys::TALK_AI_PROXY_NAMES)),
-        quiet_greeting: options["quiet_greeting"] == true,
-        resume_after_ms: int("resume_seconds") as u64 * 1000,
-        per_minute: int("per_minute") as u32,
-        per_ten_minutes: int("per_ten_minutes") as u32,
-        unattended_ms: (minutes > 0).then(|| minutes as u64 * 60_000),
-        blocked_words: strings(&config.read_json(keys::MIC_WORD_FILTER)),
+        names: config.read(keys::TALK_AI_PROXY_NAMES),
+        quiet_greeting: options.quiet_greeting,
+        resume_after_ms: options.resume_after_ms(),
+        per_minute: options.per_minute as u32,
+        per_ten_minutes: options.per_ten_minutes as u32,
+        unattended_ms: options.unattended_ms(),
+        blocked_words: config.read(keys::MIC_WORD_FILTER),
         hint: speechcpp::prompt_text(&speechcpp::merged_terms(&vocabulary)),
     }
 }
@@ -398,7 +454,7 @@ impl Core {
     fn proxy_missing(&self) -> Vec<&'static str> {
         let config = self.config();
         let mut missing = Vec::new();
-        if config.read_json(keys::TALK_AI_PROXY_NAMES).as_array().is_none_or(Vec::is_empty) {
+        if config.read(keys::TALK_AI_PROXY_NAMES).is_empty() {
             missing.push("talk_proxy_names_required");
         }
         if config.read(keys::TALK_AI_PROXY_MODEL).is_empty() {
@@ -501,7 +557,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         note: core.config().read(keys::TALK_AI_PROXY_INSTRUCTIONS),
         transport: Arc::clone(&core.services().translation.transport),
     };
-    let chatbox = core.config().read_json(keys::TALK_AI_PROXY_OPTIONS)["chatbox"] == true;
+    let chatbox = core.config().read(keys::TALK_AI_PROXY_OPTIONS).chatbox;
     let (sender, inputs) = mpsc::channel();
     let started_wall_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let runtime = Arc::new(Runtime {
@@ -564,8 +620,8 @@ fn store<T>(core: &Core, key: crate::config::Setting<T>, data: &Value) -> Reply 
 pub(super) fn add(b: &mut super::super::routes::Builder<'_>) {
     use super::super::routes::OPEN;
     for (name, key) in [
-        ("names", keys::TALK_AI_PROXY_NAMES),
-        ("options", keys::TALK_AI_PROXY_OPTIONS),
+        ("names", keys::TALK_AI_PROXY_NAMES.as_json()),
+        ("options", keys::TALK_AI_PROXY_OPTIONS.as_json()),
     ] {
         b.get(&format!("/get/data/talk_ai_proxy_{name}"), OPEN, key);
         b.with(&format!("/set/data/talk_ai_proxy_{name}"), OPEN, move |core, data| store(core, key, data));
@@ -633,15 +689,61 @@ struct Speech {
     at: Instant,
 }
 
-/// The session's own watch of the microphone's level, while nothing recognises it.
-struct MicWatch {
-    capture: Box<dyn astarot_transcription::capture::Capture>,
+/// The user's voice in the microphone's level: as loud as the threshold for [`MIC_SPEECH_MS`],
+/// told at most once each [`MIC_REPEAT_MS`].
+struct Onset {
+    threshold: u32,
+    /// How long it has been loud, in samples at `rate`: pieces of any length add up exactly.
+    loud: u64,
+    rate: u32,
+    told: Option<Instant>,
+}
+
+impl Onset {
+    fn new(threshold: u32) -> Onset {
+        Onset { threshold, loud: 0, rate: 0, told: None }
+    }
+
+    /// Whether the user speaks, as `mono` at `rate` heard at `now` says.
+    fn hear(&mut self, mono: &[i16], rate: u32, now: Instant) -> bool {
+        if rate == 0 || mono.is_empty() {
+            return false;
+        }
+        if rate != self.rate {
+            // Another rate counts anew.
+            (self.loud, self.rate) = (0, rate);
+        }
+        if pcm::rms(mono) >= self.threshold {
+            self.loud += mono.len() as u64;
+        } else {
+            self.loud = 0;
+        }
+        let long_enough = self.loud * 1000 >= MIC_SPEECH_MS * u64::from(rate);
+        if !long_enough || self.told.is_some_and(|at| now.duration_since(at) < Duration::from_millis(MIC_REPEAT_MS)) {
+            return false;
+        }
+        self.told = Some(now);
+        true
+    }
+}
+
+/// How the session hears the microphone's level.
+enum MicWatch {
+    /// A capture of the session's own, while nothing recognises the microphone.
+    Capture(Box<dyn astarot_transcription::capture::Capture>),
+    /// The capture of the voice conversion that runs on it (#1563): no second capture.
+    Conversion(super::super::voice::MicrophoneHold),
 }
 
 impl MicWatch {
-    fn stop(mut self) {
-        self.capture.request_stop();
-        let _ = self.capture.stop();
+    fn stop(self) {
+        match self {
+            MicWatch::Capture(mut capture) => {
+                capture.request_stop();
+                let _ = capture.stop();
+            }
+            MicWatch::Conversion(hold) => drop(hold),
+        }
     }
 }
 
@@ -726,16 +828,32 @@ impl Worker {
         inputs
     }
 
-    /// Opens the session's own watch of the microphone while nothing recognises it, and closes it
-    /// once something does.
+    /// Hears the microphone's level: through the voice conversion's capture while a conversion
+    /// runs on it, which costs no second capture, also while the microphone is recognised (the
+    /// classic recorder tells only its finals); otherwise through a capture of the session's own,
+    /// only while nothing recognises the microphone. A change is followed at the next check.
     fn watch_microphone(&mut self, core: &Arc<Core>) {
-        if core.mic_recognised() {
-            if let Some(mic) = self.mic.take() {
-                mic.stop();
-            }
+        let conversion = core.voice().filter(|voice| voice.conversion_hears_microphone()).cloned();
+        let own = conversion.is_none() && !core.mic_recognised();
+        match &self.mic {
+            Some(MicWatch::Conversion(_)) if conversion.is_some() => return,
+            Some(MicWatch::Capture(_)) if own => return,
+            _ => self.stop_watching(),
+        }
+        if conversion.is_none() && !own {
             return;
         }
-        if self.mic.is_some() {
+        let threshold = core.config().read(keys::MIC_THRESHOLD).max(1) as u32;
+        if let Some(voice) = conversion {
+            let onset = Mutex::new(Onset::new(threshold));
+            let sender = self.sender.clone();
+            let hold = voice.hear_microphone(Arc::new(move |bytes: &[u8]| {
+                let spoke = onset.lock().unwrap_or_else(std::sync::PoisonError::into_inner).hear(&pcm::samples(bytes), astarot_voice_conversion::protocol::RATE, Instant::now());
+                if spoke {
+                    let _ = sender.send(Input::UserSpoke);
+                }
+            }));
+            self.mic = Some(MicWatch::Conversion(hold));
             return;
         }
         let capture = (core.services().transcription.capture)(core.config().environment());
@@ -748,28 +866,27 @@ impl Worker {
         else {
             return;
         };
-        let threshold = core.config().read(keys::MIC_THRESHOLD).max(1) as u32;
         let sender = self.sender.clone();
-        let (mut loud_ms, mut last_report) = (0_u64, None::<Instant>);
+        let mut onset = Onset::new(threshold);
         let on_audio = Box::new(move |samples: &[i16], rate: u32, channels: u16, _: Option<Duration>| -> bool {
-            if rate == 0 || channels == 0 || samples.is_empty() {
+            if channels == 0 {
                 return true;
             }
             let mono = pcm::to_mono(samples, channels.into());
-            let ms = mono.len() as u64 * 1000 / u64::from(rate);
-            if pcm::rms(&mono) >= threshold {
-                loud_ms += ms;
-            } else {
-                loud_ms = 0;
-            }
-            if loud_ms >= MIC_SPEECH_MS && last_report.is_none_or(|at| at.elapsed().as_millis() as u64 >= MIC_REPEAT_MS) {
-                last_report = Some(Instant::now());
+            if onset.hear(&mono, rate, Instant::now()) {
                 return sender.send(Input::UserSpoke).is_ok();
             }
             true
         });
         if let Ok(capture) = capture.open(Source::Mic, &target, Duration::from_secs(5), on_audio, Box::new(|_| {})) {
-            self.mic = Some(MicWatch { capture });
+            self.mic = Some(MicWatch::Capture(capture));
+        }
+    }
+
+    /// Lets go of the microphone, however the session heard it.
+    fn stop_watching(&mut self) {
+        if let Some(mic) = self.mic.take() {
+            mic.stop();
         }
     }
 
@@ -871,9 +988,7 @@ impl Worker {
         {
             voice.cancel_chat_speech();
         }
-        if let Some(mic) = self.mic.take() {
-            mic.stop();
-        }
+        self.stop_watching();
     }
 }
 
@@ -904,6 +1019,47 @@ mod tests {
     }
 
     #[test]
+    fn the_user_speaks_after_200_ms_as_loud_as_the_threshold_told_at_most_twice_a_second() {
+        // 20 ms at 48 kHz, at a level.
+        let part = |level: i16| vec![level; 960];
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut onset = Onset::new(300);
+        // Nine parts as loud as the threshold are 180 ms: not yet; the tenth is 200 ms.
+        for n in 0..9 {
+            assert!(!onset.hear(&part(300), 48000, at(n * 20)), "part {n}");
+        }
+        assert!(onset.hear(&part(300), 48000, at(180)));
+        // Still speaking: told again only 500 ms after it was told.
+        assert!(!onset.hear(&part(300), 48000, at(200)));
+        assert!(!onset.hear(&part(300), 48000, at(679)));
+        assert!(onset.hear(&part(300), 48000, at(680)));
+        // A quieter part starts the count again.
+        assert!(!onset.hear(&part(299), 48000, at(1200)));
+        for n in 0..9 {
+            assert!(!onset.hear(&part(-1000), 48000, at(1220 + n * 20)), "part {n} after the pause");
+        }
+        assert!(onset.hear(&part(-1000), 48000, at(1400)));
+        // The rate tells the length: 200 ms at 16 kHz is one piece of 3,200 samples.
+        assert!(Onset::new(300).hear(&vec![400; 3200], 16000, start));
+        assert!(!Onset::new(300).hear(&vec![400; 3199], 16000, start));
+        // Pieces that are no whole number of milliseconds add up exactly: 75 pieces of 128
+        // samples at 48 kHz (2.67 ms each) are 200 ms.
+        let mut onset = Onset::new(300);
+        for n in 0..74 {
+            assert!(!onset.hear(&[400; 128], 48000, start), "piece {n}");
+        }
+        assert!(onset.hear(&[400; 128], 48000, start));
+        // Another rate counts anew: 190 ms at 48 kHz, then 10 ms at 16 kHz, is not 200 ms.
+        let mut onset = Onset::new(300);
+        assert!(!onset.hear(&vec![400; 9120], 48000, start));
+        assert!(!onset.hear(&[400; 160], 16000, start));
+        // Nothing, or no rate, is never speech.
+        assert!(!Onset::new(1).hear(&[], 48000, start));
+        assert!(!Onset::new(1).hear(&part(1000), 0, start));
+    }
+
+    #[test]
     fn the_options_change_one_field_at_a_time_within_their_ranges() {
         let current = options_default();
         assert_eq!(current["resume_seconds"], 20);
@@ -918,5 +1074,35 @@ mod tests {
         let loaded = options(&json!({ "per_minute": 99, "unknown": 1, "chatbox": true }), &current, true).unwrap();
         assert_eq!((loaded["per_minute"].clone(), loaded["chatbox"].clone()), (json!(6), json!(true)));
         assert!(loaded.get("unknown").is_none());
+    }
+
+    #[test]
+    fn the_options_read_as_their_type_and_write_the_form_their_check_keeps() {
+        use crate::config::SettingValue;
+        let default = options_default();
+        let options = ProxyOptions::from_stored(&default);
+        assert_eq!(options, ProxyOptions { resume_seconds: 20, per_minute: 6, per_ten_minutes: 30, auto_stop_minutes: 60, quiet_greeting: false, chatbox: false });
+        // The fields in the order of the check's form.
+        assert_eq!(options.to_stored().to_string(), default.to_string());
+        assert!(ProxyOptions::holds(&default));
+        let changed = super::options(&json!({ "auto_stop_minutes": 0, "chatbox": true }), &default, false).unwrap();
+        let read = ProxyOptions::from_stored(&changed);
+        assert_eq!((read.auto_stop_minutes, read.chatbox, read.quiet_greeting), (0, true, false));
+        assert_eq!(super::options(&read.to_stored(), &default, false), Some(read.to_stored()), "the check keeps the type's form");
+        // A number that is missing reads as its default, and a switch is on only for a true.
+        let part = ProxyOptions::from_stored(&json!({ "per_minute": 3, "chatbox": "true" }));
+        assert_eq!((part.per_minute, part.per_ten_minutes, part.chatbox), (3, 30, false));
+        assert!(!ProxyOptions::holds(&json!({ "per_minute": 3 })), "a part of the options");
+        assert!(!ProxyOptions::holds(&json!([])));
+    }
+
+    #[test]
+    fn the_session_gets_the_options_times_in_milliseconds() {
+        use crate::config::SettingValue;
+        let options = ProxyOptions::from_stored(&options_default());
+        assert_eq!((options.resume_after_ms(), options.unattended_ms()), (20_000, Some(3_600_000)));
+        let changed = ProxyOptions { resume_seconds: 45, auto_stop_minutes: 1, ..options };
+        assert_eq!((changed.resume_after_ms(), changed.unattended_ms()), (45_000, Some(60_000)));
+        assert_eq!(ProxyOptions { auto_stop_minutes: 0, ..options }.unattended_ms(), None, "0 keeps the session open");
     }
 }

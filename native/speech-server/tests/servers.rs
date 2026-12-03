@@ -501,6 +501,55 @@ fn an_engine_failure_is_named_without_what_the_engine_printed() {
     }
 }
 
+// #517: a model file speech.cpp cannot read is told apart from other exits, and the field that
+// holds it is named, never its path.
+#[test]
+fn a_model_file_the_engine_cannot_read_is_named_by_its_field() {
+    let folder = Folder::new();
+    let place = folder.0.to_string_lossy().into_owned();
+    let failed = |profile: Profile, options: StartOptions| {
+        let server = server(profile, options);
+        server.start().unwrap();
+        assert_eq!(settled(&server), State::Failed);
+        let health = server.health();
+        assert!(!format!("{health:?}").contains(&place), "{health:?}");
+        assert!(server.close(SECOND));
+        (health.error_code, health.unreadable)
+    };
+    assert_eq!(failed(Profile::Asr, options(&folder, "unreadable", Profile::Asr, None)), (Some(codes::MODEL_UNREADABLE), Some("model")));
+    let mut cut = options(&folder, "asr", Profile::Asr, None);
+    cut.vad_model = folder.gguf("vad_cut");
+    assert_eq!(failed(Profile::Asr, cut), (Some(codes::MODEL_UNREADABLE), Some("vad_model")));
+    // Listening's own model is the `model` of its server's options.
+    let listening = options(&folder, "unreadable", Profile::AsrListening, None);
+    assert_eq!(failed(Profile::AsrListening, listening), (Some(codes::MODEL_UNREADABLE), Some("model")));
+    // Another exit names no file.
+    assert_eq!(failed(Profile::Asr, options(&folder, "crash", Profile::Asr, None)), (Some(codes::EXITED), None));
+}
+
+// #517: the hub hands the owner the file of the failed run's own options, and of that run only.
+#[test]
+fn the_hub_gives_the_failed_runs_file_and_no_other_runs() {
+    let folder = Folder::new();
+    let hub = SpeechServers::new(launch(SECOND), None);
+    let damaged = options(&folder, "unreadable", Profile::Asr, None);
+    let path = damaged.model.clone();
+    hub.start(Profile::Asr, damaged, hub.profile_state(Profile::Asr).generation).unwrap();
+    let run = hub.current_run(Profile::Asr).unwrap();
+    wait_for(|| hub.profile_state(Profile::Asr).health.state == State::Failed);
+    assert_eq!(hub.unreadable_file(Profile::Asr, run), Some(path));
+    assert_eq!(hub.unreadable_file(Profile::Asr, run + 1), None, "another run");
+    assert_eq!(hub.unreadable_file(Profile::Japanese, run), None, "another profile");
+    // A newer run with other files: the failed run's file is no longer the profile's.
+    // The failed run's end is told after its state shows it: start again once the hub takes it.
+    let crash = options(&folder, "crash", Profile::Asr, None);
+    wait_for(|| hub.start(Profile::Asr, crash.clone(), hub.profile_state(Profile::Asr).generation).is_ok());
+    wait_for(|| hub.current_run(Profile::Asr) != Some(run) && hub.profile_state(Profile::Asr).health.state == State::Failed);
+    assert_eq!(hub.unreadable_file(Profile::Asr, run), None);
+    assert_eq!(hub.unreadable_file(Profile::Asr, hub.current_run(Profile::Asr).unwrap()), None, "it did not fail so");
+    assert!(hub.close(SECOND));
+}
+
 #[test]
 fn the_hub_rejects_a_stale_start_and_never_reuses_a_stopped_endpoint() {
     let folder = Folder::new();
