@@ -16,6 +16,7 @@
 use super::translation::{LocalError, LocalSetup, LocalTranslation, Placement};
 use super::translation_registry::{LocalRuntime, LocalTranslationBackend};
 use crate::config::Environment;
+use crate::errors::UiErrorCode;
 use serde_json::{Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -28,10 +29,6 @@ use astarot_translation::providers::Error as ProviderError;
 use astarot_translation::translategemma;
 use astarot_voice_conversion::runtime::{llama_server, Target};
 
-/// The file is not a GGUF file of Gemma 3's architecture (TranslateGemma's).
-pub const GGUF_INVALID: &str = "translation_catalog_gguf_invalid";
-/// None of the language codes the entry names is one TranslateGemma's template knows.
-pub const LANGUAGES_UNKNOWN: &str = "translation_languages_unknown";
 /// TranslateGemma's architecture in its GGUF files.
 const ARCHITECTURE: &str = "gemma3";
 /// The fixed description sent with a GPU memory failure (`TRANSLATION_VRAM_*`).
@@ -130,16 +127,18 @@ fn model_of(row: &Value) -> Result<LlamaModel, &'static str> {
         return Err(translation_catalog::codes::FILE_MISSING);
     }
     if gguf_architecture(&file).as_deref() != Some(ARCHITECTURE) {
-        return Err(GGUF_INVALID);
+        // Not a GGUF file of Gemma 3's architecture (TranslateGemma's).
+        return Err(UiErrorCode::TranslationCatalogGgufInvalid.as_str());
     }
     let named: Vec<String> = row["languages"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
     let known: Vec<String> = named.iter().filter(|code| translategemma::language_name(code).is_some()).cloned().collect();
     if !named.is_empty() && known.is_empty() {
-        return Err(LANGUAGES_UNKNOWN);
+        // None of the language codes the entry names is one TranslateGemma's template knows.
+        return Err(UiErrorCode::TranslationLanguagesUnknown.as_str());
     }
     let languages = translategemma::language_table(&known);
     if languages["source"].as_object().is_none_or(Map::is_empty) {
-        return Err(LANGUAGES_UNKNOWN);
+        return Err(UiErrorCode::TranslationLanguagesUnknown.as_str());
     }
     Ok(LlamaModel {
         weight: format!("user:{}", row["id"].as_str().unwrap_or_default()),
@@ -429,9 +428,9 @@ mod tests {
         assert_eq!((model.weight.as_str(), model.device.as_str()), ("user:tr-1", "cpu"));
         assert_eq!(model.languages["source"], serde_json::json!({ "English": "en", "Japanese": "ja" }));
         assert_eq!(model_of(&row(serde_json::json!([]))).unwrap().languages["target"].as_object().unwrap().len(), translategemma::APP_LANGUAGES.len());
-        assert_eq!(model_of(&row(serde_json::json!(["jpn_Jpan"]))).unwrap_err(), LANGUAGES_UNKNOWN);
+        assert_eq!(model_of(&row(serde_json::json!(["jpn_Jpan"]))).unwrap_err(), UiErrorCode::TranslationLanguagesUnknown.as_str());
         std::fs::write(&file, gguf(&[("general.architecture", "llama")])).unwrap();
-        assert_eq!(model_of(&row(serde_json::json!([]))).unwrap_err(), GGUF_INVALID);
+        assert_eq!(model_of(&row(serde_json::json!([]))).unwrap_err(), UiErrorCode::TranslationCatalogGgufInvalid.as_str());
         std::fs::remove_file(&file).unwrap();
         assert_eq!(model_of(&row(serde_json::json!([]))).unwrap_err(), translation_catalog::codes::FILE_MISSING);
     }

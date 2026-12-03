@@ -103,7 +103,7 @@ As of 2026-12-03, these parts still hold codes as strings (#1796):
   - Realtime recognition: `controller/realtime_asr.rs`, the reasons `voice_settings.rs` refuses saved settings for, and the vocabulary's export in `controller/files.rs`.
   - The voice controller: `controller/voice/` (the audition's `voice_audition_*`, `direct_voice_stop_required`, the recording of a saved phrase and VOICEVOX) and `controller/saved_phrases.rs`. Direct voice's `speak` carries its caller's codes as strings (`SpeakFailure::Caller` in `native/voice-conversion/src/process.rs`).
   - Talk AI: `controller/talk_ai.rs`, `controller/talk_ai/` and `controller/microphone.rs`.
-  - The model downloads and the catalogs: `controller/downloads.rs`, `controller/translation_catalog.rs`, `controller/transcription_catalog.rs` and local translation's `controller/translation*.rs`.
+  - The catalogs' warnings in a successful answer: `translation_catalog_model_not_listed` in `controller/translation_catalog.rs` and `transcription_catalog_model_not_listed` in `controller/transcription_catalog.rs`.
   - The GPU check and the GPU's memory: `controller/gpu_check.rs` and `gpu_memory/`.
   - The rest: the virtual microphone in `controller/audio_devices.rs`, `controller/speakers.rs`, `controller/telemetry.rs`, the VR UI in `dispatch.rs`, and `net_policy.rs`.
 - The `Result<_, String>` at the boundaries of `src-tauri` and `astarot-transcription` (the capture's open and its endpoints, the server VAD).
@@ -214,7 +214,7 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
   - リアルタイム認識：`controller/realtime_asr.rs`、`voice_settings.rs`が保存された設定を断る理由、`controller/files.rs`の語彙の書き出し。
   - 音声の制御：`controller/voice/`（試聴の`voice_audition_*`、`direct_voice_stop_required`、定型文の録音、VOICEVOX）と`controller/saved_phrases.rs`。直接音声の`speak`は、呼び手のコードを文字列で運ぶ（`native/voice-conversion/src/process.rs`の`SpeakFailure::Caller`）。
   - おしゃべりAI：`controller/talk_ai.rs`、`controller/talk_ai/`、`controller/microphone.rs`。
-  - モデルの取得とカタログ：`controller/downloads.rs`、`controller/translation_catalog.rs`、`controller/transcription_catalog.rs`、ローカル翻訳の`controller/translation*.rs`。
+  - 成功の答えに載せるカタログの警告：`controller/translation_catalog.rs`の`translation_catalog_model_not_listed`と、`controller/transcription_catalog.rs`の`transcription_catalog_model_not_listed`。
   - GPUの確認とGPUのメモリ：`controller/gpu_check.rs`と`gpu_memory/`。
   - そのほか：`controller/audio_devices.rs`の仮想マイク、`controller/speakers.rs`、`controller/telemetry.rs`、`dispatch.rs`のVR UI、`net_policy.rs`。
 - `src-tauri`と`astarot-transcription`の境界の`Result<_, String>`（録音を開くところと録音の端点、サーバーのVAD）。
