@@ -1064,8 +1064,13 @@ mod tests {
         assert_eq!((slot.language.as_str(), slot.country.as_str(), slot.enable), ("French", "France", false));
         assert_eq!(odd.tab("2").to_value()["3"].to_string(), r#"{"enable":false,"country":"France","language":"French"}"#);
         assert_eq!(odd.tab("2").to_value()["1"].to_string(), r#"{"country":"United States","language":"English","enable":true}"#);
-        // Two slots that hold the same are equal whatever the order of their fields.
-        assert_eq!(*odd.tab("2").get("1").unwrap(), LanguageChoice::new("English", "United States", true));
+        // Two slots that hold the same are equal whatever the order of their fields, and differ
+        // when any field does.
+        let english = LanguageChoice::new("English", "United States", true);
+        assert_eq!(*odd.tab("2").get("1").unwrap(), english);
+        for other in [("German", "United States", true), ("English", "United Kingdom", true), ("English", "United States", false)] {
+            assert_ne!(LanguageChoice::new(other.0, other.1, other.2), english, "{other:?}");
+        }
         assert!(!TargetLanguages::holds(&json!({ "1": {} })), "a part of the tabs");
         let mut extra = config.read_json(keys::SELECTED_YOUR_LANGUAGES);
         extra["1"]["1"]["voice"] = json!("ono_anna");
