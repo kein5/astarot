@@ -798,7 +798,7 @@ impl Inner {
             }
         }
         if let Some(ending) = later {
-            self.check_end_later(ending, cleanup + self.launch.end_check_limit);
+            causes.extend(self.check_end_later(ending, cleanup + self.launch.end_check_limit));
         }
         self.done.finish();
         // The child goes before the causes are written, so that a thread a `close` leaves to end
@@ -816,20 +816,31 @@ impl Inner {
     }
 
     /// Looks for the child on a thread of its own until it is gone or `limit` has passed, and
-    /// settles the end then (#1786). Without that thread the end is not confirmed.
-    fn check_end_later(self: &Arc<Self>, ending: Ending, limit: Instant) {
+    /// settles the end then (#1786). Without that thread the end is not confirmed, and why is
+    /// returned for the run to write with its own causes.
+    fn check_end_later(self: &Arc<Self>, ending: Ending, limit: Instant) -> Option<Failure> {
         let inner = self.clone();
         let name = format!("astarot-speech-end-{}", self.profile.name());
-        let checking = std::thread::Builder::new().name(name).spawn(move || inner.settle_end(ending.gone_by(limit)));
-        if checking.is_err() {
-            self.settle_end(false);
+        let checking = std::thread::Builder::new().name(name).spawn(move || {
+            let unconfirmed = inner.settle_end(ending.gone_by(limit));
+            // The child goes before the cause is written, as at the end of a run; the thread's
+            // last step is the write, once the end was told.
+            drop(ending);
+            if let Some(failure) = unconfirmed {
+                failure.report();
+            }
+        });
+        match checking {
+            Ok(_) => None,
+            Err(_) => self.settle_end(false),
         }
     }
 
     /// The end of a child looked for after the stop's waits: a stop that found it `gone` has
     /// stopped, and a failure stays as it said. A child still there at the limit fails the server
-    /// as an end that cannot be confirmed, until the app restarts.
-    fn settle_end(&self, gone: bool) {
+    /// as an end that cannot be confirmed, until the app restarts; why is returned for the
+    /// diagnostic log.
+    fn settle_end(&self, gone: bool) -> Option<Failure> {
         {
             let mut shared = self.shared.lock().unwrap();
             shared.cleanup_ok = gone;
@@ -844,6 +855,7 @@ impl Inner {
             let unconfirmed = Code::SpeechServerCleanupUnconfirmed;
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(unconfirmed)));
         }
+        (!gone).then_some(Failure::new(Code::SpeechServerCleanupUnconfirmed, CLEANUP, "child_not_gone_by_limit"))
     }
 }
 

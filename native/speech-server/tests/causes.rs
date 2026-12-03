@@ -7,7 +7,7 @@
 //! those of its own servers.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -315,6 +315,45 @@ fn a_standby_whose_write_stalls_still_ends_with_its_server() {
     assert_eq!((server.health().state, server.health().error_code), (State::Stopped, None));
     lines().hold(false);
     assert_eq!(written_soon(1), ["speech_server_low_latency_failed: speech_server.standby: request_failed (io TimedOut)"]);
+}
+
+/// A stand-in whose process is still reported there after its cleanup ended it while `held` is
+/// true, as a process slow to go on a loaded PC (#1786), looked for until `limit` has passed.
+fn slow_to_go(held: &Arc<AtomicBool>, limit: Duration) -> Launch {
+    let mut launch = launch(FAKE, SECOND);
+    launch.slow_end = Some(held.clone());
+    launch.end_check_limit = limit;
+    launch
+}
+
+#[test]
+fn a_process_still_there_at_the_checks_limit_is_logged_by_the_check() {
+    let _turn = turn();
+    let folder = Folder::new();
+    let held = Arc::new(AtomicBool::new(true));
+    let server = server(folder.options("tts", false), slow_to_go(&held, Duration::from_millis(500)), Hooks::default());
+    wait_for(|| server.health().state == State::Ready);
+    // The stop's waits leave the process to be looked for later, and say nothing of it.
+    assert!(!server.close(SECOND));
+    wait_for(|| server.health().state == State::Failed);
+    // The check gives up at its limit and says why, once: not the stop's `child_not_ended`.
+    assert_eq!(written_soon(1), ["speech_server_cleanup_unconfirmed: speech_server.cleanup: child_not_gone_by_limit"]);
+    held.store(false, Ordering::SeqCst);
+}
+
+#[test]
+fn a_process_found_gone_by_the_check_writes_nothing() {
+    let _turn = turn();
+    let folder = Folder::new();
+    let held = Arc::new(AtomicBool::new(true));
+    let server = server(folder.options("tts", false), slow_to_go(&held, Duration::from_secs(600)), Hooks::default());
+    wait_for(|| server.health().state == State::Ready);
+    assert!(!server.close(SECOND));
+    assert_eq!(server.health().state, State::Stopping);
+    held.store(false, Ordering::SeqCst);
+    wait_for(|| server.health().state == State::Stopped);
+    assert!(server.close(Duration::ZERO));
+    assert_eq!(written(), Vec::<String>::new());
 }
 
 #[test]
