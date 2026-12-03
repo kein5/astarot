@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
+import { codesNamedIn } from "../test/coreCodes.ts";
 import { companionReport } from "../companion/status.ts";
 import {
     GEMINI_MODEL_MAX_CHARS, IDLE_STATUS, INSTRUCTIONS_MAX_CHARS, INTERVAL_CHOICES_MS, isProxy, LONG_EDGE_CHOICES, MANAGED_TTS, TALK_REFUSALS, VOICE_MAX_CHARS,
@@ -173,11 +174,9 @@ test("a code without words of its own gets the general sentence", () => {
 test("every code the core and the connection send has words in both languages", async () => {
     const { load } = await import("js-yaml");
     const sources = ["native/core/src/controller/talk_ai.rs", "native/core/src/controller/talk_ai/audio.rs", "native/core/src/controller/talk_ai/screen.rs",
-        ...["connection", "conversation", "gemini", "openai", "session"].map(name => `native/talk-ai/src/${name}.rs`)]
-        .map(path => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")).join("\n");
-    const codes = new Set([...sources.matchAll(/"(talk_[a-z_]+)"/g)].map(match => match[1])
-        .filter(code => !code.startsWith("talk_ai") && code !== "talk_settings_invalid"));
-    assert.ok(codes.size > 20, String(codes.size));
+        ...["connection", "conversation", "gemini", "openai", "session"].map(name => `native/talk-ai/src/${name}.rs`)];
+    const codes = [...codesNamedIn(sources, /talk_[a-z_]+/)].filter(code => !code.startsWith("talk_ai") && code !== "talk_settings_invalid");
+    assert.ok(codes.length > 20, String(codes.length));
     for (const language of ["en", "ja"]) {
         const texts = load(readFileSync(new URL(`../../../locales/${language}.yml`, import.meta.url), "utf8")) as { talk_ai: { errors: Record<string, string> } };
         for (const code of codes) assert.ok(code in texts.talk_ai.errors, `${language}: ${code}`);

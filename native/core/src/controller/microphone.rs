@@ -17,11 +17,12 @@
 //! The arbiter's lock is taken last and held only for a read or a write: never across a wait,
 //! and no other lock is taken under it.
 
+use crate::errors::UiErrorCode;
 use astarot_transcription::capture::Source;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The error code of a start refused because Talk AI holds the microphone.
-pub(crate) const IN_USE: &str = "talk_microphone_in_use";
+pub(crate) const IN_USE: UiErrorCode = UiErrorCode::TalkMicrophoneInUse;
 
 /// Who has the microphone now.
 #[derive(Default)]

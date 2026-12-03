@@ -3,6 +3,7 @@
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::Kept;
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use astarot_talk_ai::{
     Closed, Event, Key, Network, OpenError, Options, Service, SessionSettings, Talk, Turns, Update, connection, gemini, openai,
@@ -221,10 +222,10 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
     // still gates a conversation is the user's consent to the destination below, every time. While
     // the app is closing, none starts.
     if core.shutdown_requested() {
-        return Reply::conflict("talk_disabled");
+        return Reply::conflict(UiErrorCode::TalkDisabled.as_str());
     }
     if session.open() || core.talk_proxy_open() {
-        return Reply::conflict("talk_already_running");
+        return Reply::conflict(UiErrorCode::TalkAlreadyRunning.as_str());
     }
 
     let provider = core.config().read_json(keys::TALK_AI_PROVIDER);
@@ -242,19 +243,19 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
         || data["destination"] != url
         || data["consent"]["audio"].as_bool() != Some(true)
     {
-        return invalid("talk_consent_required");
+        return invalid(UiErrorCode::TalkConsentRequired.as_str());
     }
     let model = core.config().read(keys::TALK_AI_GEMINI_MODEL);
     if is_gemini && model.is_empty() {
-        return Reply::conflict("talk_model_required");
+        return Reply::conflict(UiErrorCode::TalkModelRequired.as_str());
     }
     let key = if local {
         None
     } else {
         match core.config().secret(if is_gemini { GEMINI_SECRET } else { SECRET }) {
             Ok(Some(key)) => Some(Key::new(key)),
-            Ok(None) => return Reply::conflict("talk_key_required"),
-            Err(_) => return Reply::conflict("talk_credential_unavailable"),
+            Ok(None) => return Reply::conflict(UiErrorCode::TalkKeyRequired.as_str()),
+            Err(_) => return Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
         }
     };
     session.stop();
@@ -352,7 +353,7 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
 /// The answer names the address it checked, so the page shows it for that address only.
 fn check_local(core: &Core) -> Reply {
     if core.talk_ai.lock().unwrap().open() {
-        return Reply::conflict("talk_already_running");
+        return Reply::conflict(UiErrorCode::TalkAlreadyRunning.as_str());
     }
     let url = core.config().read(keys::TALK_AI_LOCAL_URL);
     let local = Service { url: url.clone(), model: None, key: None };
@@ -367,7 +368,7 @@ fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
             session.stop();
             ok(value)
         }
-        Err(_) => invalid("talk_settings_invalid"),
+        Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
     }
 }
 
@@ -385,7 +386,7 @@ fn set_key(core: &Core, slot: &str, data: &Value) -> Reply {
     let Some(key) = data.as_str().map(str::trim).filter(|key| {
         !key.is_empty() && key.len() <= 4096 && key.bytes().all(|byte| byte.is_ascii_graphic())
     }) else {
-        return invalid("talk_key_invalid");
+        return invalid(UiErrorCode::TalkKeyInvalid.as_str());
     };
     session.stop();
     let kept = core.config().keep_secret(slot, key, Box::new(|| {}));
@@ -430,7 +431,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     });
     b.with("/get/data/talk_ai_gemini_auth_key", OPEN, |core, _| match core.config().secret(GEMINI_SECRET) {
         Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(GEMINI_SECRET) })),
-        Err(_) => Reply::conflict("talk_credential_unavailable"),
+        Err(_) => Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
     });
     b.with("/set/data/talk_ai_gemini_auth_key", OPEN, |core, data| {
         set_key(core, GEMINI_SECRET, data)
@@ -447,7 +448,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     });
     b.with("/get/data/talk_ai_auth_key", OPEN, |core, _| match core.config().secret(SECRET) {
         Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(SECRET) })),
-        Err(_) => Reply::conflict("talk_credential_unavailable"),
+        Err(_) => Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
     });
     b.with("/set/data/talk_ai_auth_key", OPEN, |core, data| {
         set_key(core, SECRET, data)
