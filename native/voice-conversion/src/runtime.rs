@@ -1435,7 +1435,7 @@ impl Shared {
             Err(_) if cancelled => json!({ "phase": "cancelled" }),
             Err(error) => {
                 let code = error.code(step);
-                astarot_audio_routing::report::reporter().diagnostic(code.as_str(), &error.cause());
+                astarot_error_codes::report_cause(code.as_str(), &error.cause());
                 json!({ "phase": "failed", "error_code": code.as_str() })
             }
         };

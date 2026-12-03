@@ -10,7 +10,9 @@
 //! - Its [`DiagnosticCause`]: why it happened, for the diagnostic log only, made of fixed names
 //!   and numbers so that nothing private can reach a log through it.
 //!
-//! A crate with codes of its own makes its table with [`code_table!`].
+//! A crate with codes of its own makes its table with [`code_table!`]. A crate that sees a
+//! failure on a thread of its own writes the cause through the process-wide sink
+//! ([`report_cause`]), which the host points at its log ([`set_cause_sink`]).
 //!
 //! No dependencies: every crate of the app may depend on this one.
 
@@ -20,8 +22,10 @@
 mod cause;
 pub mod codes;
 mod metadata;
+mod sink;
 mod table;
 
 pub use cause::{Detail, DiagnosticCause, MAX_NAME, UNNAMED, is_name};
 pub use codes::UiErrorCode;
 pub use metadata::{Area, Body, Category, Family, Metadata, Severity, StatusClass};
+pub use sink::{CauseSink, StderrSink, report_cause, set_cause_sink};

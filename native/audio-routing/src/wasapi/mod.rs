@@ -215,7 +215,7 @@ impl DeviceBackend for WasapiBackend {
     fn enumerate(&self) -> RawLists {
         self.lists().unwrap_or_else(|error| {
             match error.cause() {
-                Some(cause) => self.reporter.diagnostic(error.code(), cause),
+                Some(cause) => astarot_error_codes::report_cause(error.code(), cause),
                 None => self.reporter.error(error.code()),
             }
             RawLists::none()

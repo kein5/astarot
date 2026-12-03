@@ -326,15 +326,6 @@ reason = "The unit tests' route refuses every bind, so no session on it gets as 
 
 [[exclusions]]
 crate = "native/voice-conversion"
-file = "src/error.rs"
-function = "Lines::log"
-lines = "167"
-fingerprint = "19b07442573a"
-kind = "unreachable"
-reason = "The reporter the unit tests install records diagnostic lines. Nothing they run writes a plain line: this crate, and the audio route's code it calls, report through `diagnostic`."
-
-[[exclusions]]
-crate = "native/voice-conversion"
 file = "src/runtime.rs"
 function = "RuntimeSetup::cancel"
 lines = "991"
