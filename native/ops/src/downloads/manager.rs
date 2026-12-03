@@ -52,9 +52,35 @@ impl Default for Options {
 /// A role and the path of its verified file, in catalog order.
 pub type Paths = Vec<(String, String)>;
 
+/// What a job does with its entry. A download fetches the files the user consented to; a check
+/// verifies the files on the PC before they are applied (#1263); a verification only verifies them,
+/// on the user's press, and ends `verified` with nothing to apply (#517). Only a download reaches
+/// the network: the others leave files that do not match as they are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Download,
+    Check,
+    Verify,
+}
+
+impl Action {
+    fn name(self) -> &'static str {
+        match self {
+            Action::Download => "download",
+            Action::Check => "check",
+            Action::Verify => "verify",
+        }
+    }
+
+    fn fetches(self) -> bool {
+        self == Action::Download
+    }
+}
+
 #[derive(Clone)]
 struct Job {
     job_id: String,
+    action: Action,
     phase: &'static str,
     received_bytes: u64,
     total_bytes: u64,
@@ -67,6 +93,7 @@ impl Job {
         let paths = self.paths.iter().fold(Object::new(), |o, (role, path)| o.with(role.as_str(), path.as_str()));
         Object::new()
             .with("job_id", self.job_id.as_str())
+            .with("action", self.action.name())
             .with("phase", self.phase)
             .with("received_bytes", self.received_bytes)
             .with("total_bytes", self.total_bytes)
@@ -160,7 +187,8 @@ type SyncHook = Box<dyn Fn(&File) -> io::Result<()> + Send + Sync>;
 #[derive(Default)]
 pub(crate) struct TestHooks {
     pub sync: Option<SyncHook>,
-    pub before_lease_close: Option<Box<dyn Fn() + Send + Sync>>,
+    /// Called without the hooks' lock, so a hook that waits does not hold up a request meanwhile.
+    pub before_lease_close: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The download's thread cannot be started, as when the system has no thread left to give.
     pub thread_unavailable: bool,
 }
@@ -304,8 +332,9 @@ impl Downloads {
         Object::new().with("catalog_version", CATALOG_VERSION).with("models", models).with("kinds", kinds()).into()
     }
 
-    /// `{observation_id, jobs: {id: {job_id, phase, received_bytes, total_bytes, paths, error_code}},
-    /// downloaded: {id: {role: path}}}`. A start, a check, a cancel and an apply answer the same.
+    /// `{observation_id, jobs: {id: {job_id, action, phase, received_bytes, total_bytes, paths,
+    /// error_code}}, downloaded: {id: {role: path}}}`. A start, a check, a verification, a cancel and
+    /// an apply answer the same.
     pub fn state(&self) -> Json {
         self.inner.answer(&self.inner.state.lock().unwrap())
     }
@@ -320,8 +349,8 @@ impl Downloads {
 
     /// Records that a speech server cannot use `file` (#517) when it is a file this manager
     /// publishes for an entry: speech.cpp could not read it, or it is gone or does not begin as
-    /// GGUF. The answers then list the entry's id in `unreadable` until a download or a check of
-    /// the entry has verified its files again. Its files stay where they are: getting them again
+    /// GGUF. The answers then list the entry's id in `unreadable` until a download, a check or a
+    /// verification of the entry has verified its files again. Its files stay where they are: getting them again
     /// is a download, which asks for the consent, and that download replaces a damaged folder of
     /// the app's own ([`Downloads::start`]). A file of no entry (a model of one's own) marks
     /// nothing. Returns the entry's id when this call recorded it, None when it was recorded
@@ -371,7 +400,7 @@ impl Downloads {
         if restrictions.iter().any(|kind| !acknowledged.contains(kind)) {
             return Err(Error::Code("model_download_restriction_unacknowledged"));
         }
-        self.begin(entry, true)
+        self.begin(entry, Action::Download)
     }
 
     /// Checks an entry whose files are on the PC (#1263): their sizes and SHA-256, as a download
@@ -385,6 +414,24 @@ impl Downloads {
     /// missing or not of its size), `downloads_closed`, `download_busy`. A refused request writes
     /// nothing.
     pub fn check(&self, request: &serde_json::Value) -> Result<Json, Error> {
+        let entry = self.on_the_pc(request)?;
+        self.begin(entry, Action::Check)
+    }
+
+    /// Verifies the files of an entry on the PC when the user asks (#517): their sizes and SHA-256,
+    /// as [`check`](Self::check) does, for a file whose bytes changed while its size did not, which
+    /// the state's quick look at the sizes cannot see. It never reaches the network and leaves the
+    /// files as they are. A job whose files match ends `verified`, which nothing applies; one whose
+    /// files do not fails with `model_files_changed`, and getting them again is a download, which
+    /// asks for the consent. The request and the refusals are the check's.
+    pub fn verify(&self, request: &serde_json::Value) -> Result<Json, Error> {
+        let entry = self.on_the_pc(request)?;
+        self.begin(entry, Action::Verify)
+    }
+
+    /// The entry a check or a verification names: the request is exactly `{id, catalog_version}`,
+    /// and its files are on the PC at their sizes.
+    fn on_the_pc(&self, request: &serde_json::Value) -> Result<Model, Error> {
         const REQUIRED: [&str; 2] = ["id", "catalog_version"];
         let fields = request.as_object().filter(|o| o.len() == REQUIRED.len() && REQUIRED.iter().all(|k| o.contains_key(*k)));
         let Some(fields) = fields else { return Err(Error::Code("download_request_invalid")) };
@@ -396,11 +443,11 @@ impl Downloads {
         if self.inner.present(&entry).is_none() {
             return Err(Error::Code("model_not_downloaded"));
         }
-        self.begin(entry, false)
+        Ok(entry)
     }
 
-    /// Starts the job of an entry: a download when `fetch`, else a check of its files on the PC.
-    fn begin(&self, entry: Model, fetch: bool) -> Result<Json, Error> {
+    /// Starts the job of an entry: a download, or a check or verification of its files on the PC.
+    fn begin(&self, entry: Model, action: Action) -> Result<Json, Error> {
         let mut state = self.inner.state.lock().unwrap();
         if state.closed || self.inner.closing.load(Ordering::SeqCst) {
             return Err(Error::Code("downloads_closed"));
@@ -408,7 +455,7 @@ impl Downloads {
         if state.busy() {
             return Err(Error::Code("download_busy"));
         }
-        let job = Job { job_id: uuid::Uuid::new_v4().simple().to_string(), phase: "queued", received_bytes: 0, total_bytes: entry.total_bytes(), paths: Vec::new(), error_code: None };
+        let job = Job { job_id: uuid::Uuid::new_v4().simple().to_string(), action, phase: "queued", received_bytes: 0, total_bytes: entry.total_bytes(), paths: Vec::new(), error_code: None };
         let job_id = job.job_id.clone();
         let id = entry.id.clone();
         // What the new job replaces, put back if its thread cannot be started.
@@ -430,7 +477,7 @@ impl Downloads {
         let finished = done.clone();
         let started = self.spawn_worker(move || {
             let previous = handed.lock().unwrap().take();
-            inner.run(entry, job_id, cancel, previous, fetch);
+            inner.run(entry, job_id, cancel, previous, action);
             finished.set();
         });
         match started {
@@ -665,7 +712,19 @@ impl Inner {
     }
 
     fn verify(&self, path: &Path, size: u64, sha256: &str, cancel: &AtomicBool) -> Result<(), Stop> {
-        verify_file_chunked(path, size, sha256, &mut || self.checkpoint(cancel), CHUNK)
+        verify_file_chunked(path, size, sha256, &mut || self.checkpoint(cancel), &mut |_| {}, CHUNK)
+    }
+
+    /// [`verify`](Self::verify) for a job, which counts the bytes hashed as received: a long hash of
+    /// published files shows how far it has come.
+    fn verify_counted(&self, path: &Path, size: u64, sha256: &str, cancel: &AtomicBool, job_id: &str, id: &str) -> Result<(), Stop> {
+        verify_file_chunked(path, size, sha256, &mut || self.checkpoint(cancel), &mut |n| self.add_received(job_id, id, n), CHUNK)
+    }
+
+    fn add_received(&self, job_id: &str, id: &str, n: u64) {
+        if let Some(job) = self.state.lock().unwrap().job(id).filter(|j| j.job_id == job_id) {
+            job.received_bytes += n;
+        }
     }
 
     fn set_phase(&self, job_id: &str, id: &str, phase: &'static str) {
@@ -682,14 +741,14 @@ impl Inner {
         file.sync_all()
     }
 
-    fn run(&self, entry: Model, job_id: String, cancel: Arc<AtomicBool>, previous: Option<Worker>, fetch: bool) {
+    fn run(&self, entry: Model, job_id: String, cancel: Arc<AtomicBool>, previous: Option<Worker>, action: Action) {
         // A finished job is reported before its worker releases the root lease.
         if let Some(previous) = previous {
             let _ = previous.handle.join();
         }
         let mut staging = None;
         let mut lease = RootLease::new(&self.root);
-        let outcome = self.download(&entry, &job_id, &cancel, &mut staging, &mut lease, fetch);
+        let outcome = self.download(&entry, &job_id, &cancel, &mut staging, &mut lease, action);
         let cancelled = cancel.load(Ordering::SeqCst);
         let mut terminal: Option<(&'static str, Option<&'static str>)> = match outcome {
             Ok(()) => None,
@@ -703,8 +762,11 @@ impl Inner {
             }
         }
         #[cfg(test)]
-        if let Some(hook) = &self.hooks.lock().unwrap().before_lease_close {
-            hook();
+        {
+            let hook = self.hooks.lock().unwrap().before_lease_close.clone();
+            if let Some(hook) = hook {
+                hook();
+            }
         }
         lease.close();
         let mut state = self.state.lock().unwrap();
@@ -720,9 +782,10 @@ impl Inner {
         }
     }
 
-    /// The job of an entry. `fetch` false: a check of the files on the PC, which never downloads
-    /// and leaves files that do not match as they are (`Downloads::check`).
-    fn download(&self, entry: &Model, job_id: &str, cancel: &AtomicBool, staging: &mut Option<PathBuf>, lease: &mut RootLease, fetch: bool) -> Result<(), Stop> {
+    /// The job of an entry. A check or a verification of the files on the PC never downloads and
+    /// leaves files that do not match as they are (`Downloads::check`, `Downloads::verify`).
+    fn download(&self, entry: &Model, job_id: &str, cancel: &AtomicBool, staging: &mut Option<PathBuf>, lease: &mut RootLease, action: Action) -> Result<(), Stop> {
+        let fetch = action.fetches();
         directory(&self.root.join(&entry.id))?;
         lease.acquire()?;
         recover_owned(&self.root, &self.entries, &[])?;
@@ -735,7 +798,7 @@ impl Inner {
         if published {
             directory(&destination)?;
             self.set_phase(job_id, &entry.id, "verifying");
-            let checked = entry.artifacts.iter().try_for_each(|artifact| self.verify(&destination.join(&artifact.filename), artifact.size, &artifact.sha256, cancel));
+            let checked = entry.artifacts.iter().try_for_each(|artifact| self.verify_counted(&destination.join(&artifact.filename), artifact.size, &artifact.sha256, cancel, job_id, &entry.id));
             match checked {
                 Ok(()) => {}
                 // A check only says so: getting them again is a download, with its consent.
@@ -747,6 +810,10 @@ impl Inner {
                         return Err(Stop::Failed(error));
                     }
                     published = false;
+                    // The download counts its own bytes, not those the check hashed.
+                    if let Some(job) = self.state.lock().unwrap().job(&entry.id).filter(|j| j.job_id == job_id) {
+                        job.received_bytes = 0;
+                    }
                 }
                 Err(stop) => return Err(stop),
             }
@@ -820,9 +887,14 @@ impl Inner {
         // Its files are verified again: a server's failure to use them no longer stands.
         self.unreadable.lock().unwrap().retain(|id| *id != entry.id);
         if let Some(job) = state.job(&entry.id).filter(|j| j.job_id == job_id) {
-            job.phase = "ready";
             job.received_bytes = job.total_bytes;
-            job.paths = entry.artifacts.iter().map(|a| (a.role.clone(), destination.join(&a.filename).to_string_lossy().into_owned())).collect();
+            if action == Action::Verify {
+                // Only said: the files match, and nothing waits to be applied.
+                job.phase = "verified";
+            } else {
+                job.phase = "ready";
+                job.paths = entry.artifacts.iter().map(|a| (a.role.clone(), destination.join(&a.filename).to_string_lossy().into_owned())).collect();
+            }
         }
         Ok(())
     }
