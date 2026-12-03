@@ -24,6 +24,7 @@
 use super::translation::{LocalError, LocalSetup, LocalTranslation, Placement};
 use super::translation_registry::{LocalRuntime, LocalTranslationBackend};
 use crate::config::{ComputeDevice, Environment};
+use crate::errors::UiErrorCode;
 use crate::languages::{self, TRANSLATION_WEIGHTS};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -33,9 +34,6 @@ use astarot_ops::downloads::translation_catalog::{self, TranslationCatalog};
 use astarot_translate_onnx::accelerate::{self, compute_types};
 use astarot_translate_onnx::{codes, runtime, Accelerator, Bundle, Fallback, Manifest, Provider, Translator, Variant};
 
-/// A model whose languages the app cannot name (no `language_names`, and none of its codes in
-/// the table of its architecture).
-pub const LANGUAGES_UNKNOWN: &str = "translation_languages_unknown";
 /// The fixed description sent with a GPU memory failure (`TRANSLATION_VRAM_*`).
 const OUT_OF_MEMORY: &str = "The device ran out of memory while translating";
 
@@ -187,12 +185,14 @@ fn offered_table(manifest: &Manifest, entry: &Value) -> Value {
 
 /// Whether a folder holds a model the `onnx` runtime can run with at least one language the
 /// entry offers: the check made before an engine entry is added. The error is a fixed code
-/// (`astarot_translate_onnx::codes`, [`LANGUAGES_UNKNOWN`]). Sizes are checked; hashes when it loads.
+/// (`astarot_translate_onnx::codes`, or `translation_languages_unknown` for a model whose languages
+/// the app cannot name: no `language_names`, and none of its codes in the table of its
+/// architecture). Sizes are checked; hashes when it loads.
 pub fn inspect(folder: &Path, entry: &Value) -> Result<(), &'static str> {
     let bundle = Bundle::open(folder).map_err(|error| error.code)?;
     let table = offered_table(bundle.manifest(), entry);
     if table["source"].as_object().is_none_or(Map::is_empty) {
-        return Err(LANGUAGES_UNKNOWN);
+        return Err(UiErrorCode::TranslationLanguagesUnknown.as_str());
     }
     Ok(())
 }
@@ -219,7 +219,7 @@ pub fn registered(env: &Environment) -> (Vec<CustomModel>, Vec<(String, &'static
         };
         let languages = offered_table(bundle.manifest(), row);
         if languages["source"].as_object().is_none_or(Map::is_empty) {
-            refused.push((id.to_string(), LANGUAGES_UNKNOWN));
+            refused.push((id.to_string(), UiErrorCode::TranslationLanguagesUnknown.as_str()));
             continue;
         }
         models.push(CustomModel { id: entry_weight(id), bundle, languages });
