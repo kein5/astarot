@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -144,7 +144,7 @@ fn notice_fails(_: Profile) {
 }
 
 /// A server whose cleanup waits on `hold`; with `fail_notice`, its owner's notice of the end fails.
-fn held_server(options: StartOptions, hold: &Arc<Hold>, fail_notice: bool) -> SpeechServer {
+fn held_server(options: StartOptions, launch: Launch, hold: &Arc<Hold>, fail_notice: bool) -> SpeechServer {
     let held = hold.clone();
     let hooks = Hooks {
         on_listener: Some(Box::new(move |listener| {
@@ -155,13 +155,13 @@ fn held_server(options: StartOptions, hold: &Arc<Hold>, fail_notice: bool) -> Sp
         on_end: fail_notice.then(|| Box::new(notice_fails) as Box<dyn Fn(Profile) + Send + Sync>),
         ..Hooks::default()
     };
-    SpeechServer::new(PROFILE, options, launch(), hooks)
+    SpeechServer::new(PROFILE, options, launch, hooks)
 }
 
 /// A server held in Stopping after a stop from `from` (Preparing or Ready).
-fn stopping(folder: &Folder, from: &str, hold: &Arc<Hold>, fail_notice: bool) -> SpeechServer {
+fn stopping(folder: &Folder, from: &str, launch: Launch, hold: &Arc<Hold>, fail_notice: bool) -> SpeechServer {
     let model = if from == "Ready" { "tts" } else { "wait" };
-    let server = held_server(folder.options(model), hold, fail_notice);
+    let server = held_server(folder.options(model), launch, hold, fail_notice);
     server.start().unwrap();
     if from == "Ready" {
         assert_eq!(settled(&server), "Ready");
@@ -235,7 +235,7 @@ fn start_failed(_: &str) -> (String, String) {
 fn stop(from: &str) -> (String, String) {
     let folder = Folder::new();
     let hold = Arc::new(Hold::default());
-    let server = stopping(&folder, from, &hold, false);
+    let server = stopping(&folder, from, launch(), &hold, false);
     let after = state(&server);
     assert_eq!(server.health().base_url, None);
     hold.release();
@@ -256,31 +256,33 @@ fn exited(_: &str) -> (String, String) {
     seen(before, after)
 }
 
-/// A ready server stopped with a process that is still reported there `slow` after its cleanup
-/// began (#1786), looked for until `limit`. It is left in Stopping, after the stop's waits.
-fn stopped_slowly(folder: &Folder, slow: Duration, limit: Duration) -> SpeechServer {
+/// A launch whose process is still reported there after the cleanup ended it while `held` is true
+/// (#1786), looked for until `limit`.
+fn slow_launch(held: &Arc<AtomicBool>, limit: Duration) -> Launch {
     let mut launch = launch();
-    launch.slow_end = Some(slow);
+    launch.slow_end = Some(held.clone());
     launch.end_check_limit = limit;
-    let server = SpeechServer::new(PROFILE, folder.options("tts"), launch, Hooks::default());
-    server.start().unwrap();
-    assert_eq!(settled(&server), "Ready");
-    server.stop();
-    assert!(!server.close(LONG), "the end was confirmed before the process was gone");
-    server
+    launch
 }
 
 /// Both ways: the stop's waits find the process gone, or it is found gone later (#1786).
 fn stopped(_: &str) -> (String, String) {
     let folder = Folder::new();
     let hold = Arc::new(Hold::default());
-    let server = stopping(&folder, "Ready", &hold, false);
+    let server = stopping(&folder, "Ready", launch(), &hold, false);
     let before = state(&server);
     hold.release();
     assert!(server.close(LONG));
     let at_once = seen(before, state(&server));
-    let slow = stopped_slowly(&folder, Duration::from_millis(800), LONG);
+    // A process held until it is let go, looked for with no limit a test reaches.
+    let process = Arc::new(AtomicBool::new(true));
+    let slow = SpeechServer::new(PROFILE, folder.options("tts"), slow_launch(&process, LONG * 100), Hooks::default());
+    slow.start().unwrap();
+    assert_eq!(settled(&slow), "Ready");
+    slow.stop();
+    assert!(!slow.close(LONG), "the end was confirmed while the process was there");
     let before = state(&slow);
+    process.store(false, Ordering::SeqCst);
     wait_for(|| slow.health().state != State::Stopping);
     assert!(slow.close(Duration::ZERO));
     assert_eq!(seen(before, state(&slow)), at_once, "the end found later");
@@ -291,13 +293,19 @@ fn stopped(_: &str) -> (String, String) {
 /// notice of the end fails.
 fn stop_unconfirmed(_: &str) -> (String, String) {
     let folder = Folder::new();
-    let slow = stopped_slowly(&folder, Duration::from_secs(60), Duration::from_millis(500));
+    // Held in Stopping before its process is ended, and never let go, with a limit that has passed
+    // by the time the hold is released.
+    let hold = Arc::new(Hold::default());
+    let never = Arc::new(AtomicBool::new(true));
+    let slow = stopping(&folder, "Ready", slow_launch(&never, Duration::ZERO), &hold, false);
     let before = state(&slow);
+    hold.release();
     wait_for(|| slow.health().state != State::Stopping);
     assert_eq!(slow.health().error_code, Some(Code::SpeechServerCleanupUnconfirmed));
+    assert!(!slow.close(LONG));
     let not_found = seen(before, state(&slow));
     let hold = Arc::new(Hold::default());
-    let server = stopping(&folder, "Ready", &hold, true);
+    let server = stopping(&folder, "Ready", launch(), &hold, true);
     let before = state(&server);
     hold.release();
     server.close(LONG);

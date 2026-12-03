@@ -116,10 +116,10 @@ pub struct Launch {
     /// How long a process whose end the stop's waits could not confirm may take to go
     /// ([`END_CHECK_LIMIT`]); tests shorten it.
     pub end_check_limit: Duration,
-    /// For tests: the server's process is still reported there this long after its cleanup began,
-    /// as a process that is slow to end on a loaded PC (#1786). The process itself ends as any
-    /// other. None in the app.
-    pub slow_end: Option<Duration>,
+    /// For tests: while it is true, the server's process is still reported there after its cleanup
+    /// ended it, as a process that is slow to end on a loaded PC (#1786). The process itself ends
+    /// as any other. None in the app.
+    pub slow_end: Option<Arc<AtomicBool>>,
 }
 
 impl Launch {
@@ -715,7 +715,7 @@ impl Inner {
             }
         }
         let standby_closed = standby.is_none_or(|standby| standby.close(Duration::from_secs(1)));
-        let ending = child.map(|child| Ending::new(child, self.launch.slow_end, cleanup));
+        let ending = child.map(|child| Ending { child, held: self.launch.slow_end.clone() });
         let ended = ending.as_ref().is_none_or(|ending| ending.end(Duration::from_secs(1)));
         drop(lines);
         // Only the child is left: it is looked for after the stop's waits instead of making them
@@ -789,15 +789,11 @@ impl Inner {
 /// The child of a server at the end of its run (#1786).
 struct Ending {
     child: Arc<OwnedChild>,
-    /// [`Launch::slow_end`]: until then the child is reported there.
-    shown_until: Option<Instant>,
+    /// [`Launch::slow_end`]: while it is true, the child is reported there.
+    held: Option<Arc<AtomicBool>>,
 }
 
 impl Ending {
-    fn new(child: Arc<OwnedChild>, slow: Option<Duration>, from: Instant) -> Ending {
-        Ending { child, shown_until: slow.map(|slow| from + slow) }
-    }
-
     /// Ends the child within the stop's waits ([`OwnedChild::end`]). False while it is not known
     /// to be gone.
     fn end(&self, grace: Duration) -> bool {
@@ -806,7 +802,8 @@ impl Ending {
 
     /// Whether the child has ended and been reaped.
     fn gone(&self) -> bool {
-        matches!(self.child.try_wait(), Ok(Some(_))) && self.shown_until.is_none_or(|until| Instant::now() >= until)
+        let held = self.held.as_ref().is_some_and(|held| held.load(Ordering::SeqCst));
+        !held && matches!(self.child.try_wait(), Ok(Some(_)))
     }
 
     /// Looks for the child every [`END_CHECK_EVERY`] until it is gone or `limit` has passed. A

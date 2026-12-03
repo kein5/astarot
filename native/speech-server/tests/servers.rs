@@ -1,7 +1,7 @@
 //! Owned fake HTTP children exercise real process lifetime; no models or GPU.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -396,15 +396,23 @@ fn a_stop_during_the_warm_up_ends_its_request_at_once() {
     assert!(gone(pid));
 }
 
-/// A stand-in whose process is still reported there `slow` after its cleanup began, as a process
-/// that is slow to end on a loaded Windows PC (#1786), looked for until `limit` has passed. The
-/// stand-in itself ends at once.
-fn slow_launch(slow: Duration, limit: Duration) -> Launch {
+/// A stand-in whose process is still reported there after its cleanup ended it while `held` is
+/// true, as a process that is slow to end on a loaded Windows PC (#1786), looked for until `limit`
+/// has passed. The stand-in itself ends at once.
+fn slow_launch(held: &Arc<AtomicBool>, limit: Duration) -> Launch {
     let mut launch = launch(SECOND);
-    launch.slow_end = Some(slow);
+    launch.slow_end = Some(held.clone());
     launch.end_check_limit = limit;
     launch
 }
+
+/// A process held until the test lets it go.
+fn held_process() -> Arc<AtomicBool> {
+    Arc::new(AtomicBool::new(true))
+}
+
+/// Far beyond any test: the check never gives up while a test looks at a held process.
+const NEVER: Duration = Duration::from_secs(600);
 
 /// The codes `hooks` tells the server failed with, in order.
 fn failures() -> (Hooks, Arc<Mutex<Vec<Code>>>) {
@@ -420,44 +428,43 @@ fn failures() -> (Hooks, Arc<Mutex<Vec<Code>>>) {
 #[test]
 fn a_stop_whose_process_is_slow_to_go_is_confirmed_later() {
     let folder = Folder::new();
-    let slow = Duration::from_millis(1500);
+    let process = held_process();
     let (hooks, failed) = failures();
     let opts = options(&folder, "tts", Profile::Japanese, None);
-    let server = SpeechServer::new(Profile::Japanese, opts, slow_launch(slow, SECOND), hooks);
+    let server = SpeechServer::new(Profile::Japanese, opts, slow_launch(&process, NEVER), hooks);
     server.start().unwrap();
     assert_eq!(settled(&server), State::Ready);
     let began = Instant::now();
     server.stop();
-    // The stop's own waits are over before the process goes, and the stop does not wait for it.
-    assert!(!server.close(SECOND), "the end was confirmed before the process was gone");
+    // The stop's own waits end while the process is still there, and the stop does not wait for it.
+    assert!(!server.close(SECOND), "the end was confirmed while the process was there");
     let took = began.elapsed();
-    assert!(took < slow, "the stop waited {took:?} for the process");
+    assert!(took < SECOND, "the stop waited {took:?}, its whole time limit, for the process");
     let health = server.health();
     assert_eq!((health.state, health.error_code, health.base_url.clone()), (State::Stopping, None, None), "{health:?}");
+    process.store(false, Ordering::SeqCst);
     wait_for(|| server.health().state != State::Stopping);
-    let confirmed = began.elapsed();
     let health = server.health();
     assert_eq!((health.state, health.error_code), (State::Stopped, None), "{health:?}");
-    assert!(confirmed >= slow, "the end was confirmed after {confirmed:?}, before the process was gone");
     assert!(server.close(Duration::ZERO));
     assert_eq!(*failed.lock().unwrap(), []);
 }
 
 /// #1786: a process still there when the check's limit has passed leaves the end unconfirmed, as
-/// before: the server fails with `speech_server_cleanup_unconfirmed`, told once.
+/// before: the server fails with `speech_server_cleanup_unconfirmed`, told once. It does not fail
+/// before the limit has passed.
 #[test]
 fn a_process_still_there_at_the_checks_limit_leaves_the_end_unconfirmed() {
     let folder = Folder::new();
     let limit = Duration::from_millis(800);
     let (hooks, failed) = failures();
     let opts = options(&folder, "tts", Profile::Japanese, None);
-    let server = SpeechServer::new(Profile::Japanese, opts, slow_launch(Duration::from_secs(60), limit), hooks);
+    let server = SpeechServer::new(Profile::Japanese, opts, slow_launch(&held_process(), limit), hooks);
     server.start().unwrap();
     assert_eq!(settled(&server), State::Ready);
     let began = Instant::now();
     server.stop();
     assert!(!server.close(SECOND));
-    assert_eq!(server.health().state, State::Stopping);
     wait_for(|| server.health().state != State::Stopping);
     let given_up = began.elapsed();
     let health = server.health();
@@ -476,7 +483,8 @@ fn a_process_still_there_at_the_checks_limit_leaves_the_end_unconfirmed() {
 fn a_new_start_waits_until_the_last_process_is_found_gone() {
     let folder = Folder::new();
     let profile = Profile::Japanese;
-    let hub = SpeechServers::new(slow_launch(Duration::from_millis(1500), SECOND), None);
+    let process = held_process();
+    let hub = SpeechServers::new(slow_launch(&process, NEVER), None);
     let opts = options(&folder, "tts", profile, None);
     let generation = |hub: &SpeechServers| hub.profile_state(profile).generation;
     hub.start(profile, opts.clone(), generation(&hub)).unwrap();
@@ -487,12 +495,11 @@ fn a_new_start_waits_until_the_last_process_is_found_gone() {
     wait_for(|| generation(&hub) == running + 2);
     assert_eq!(hub.profile_state(profile).health.state, State::Stopping);
     assert_eq!(hub.start(profile, opts.clone(), generation(&hub)).err(), Some(Code::SpeechServerBusy));
+    process.store(false, Ordering::SeqCst);
     wait_for(|| hub.profile_state(profile).health.state == State::Stopped);
     hub.start(profile, opts, generation(&hub)).unwrap();
     wait_for(|| hub.profile_state(profile).health.state == State::Ready);
-    // The new server's process is as slow to go: the hub's close does not wait for it either.
-    assert!(!hub.close(SECOND));
-    wait_for(|| hub.profile_state(profile).health.state == State::Stopped);
+    assert!(hub.close(SECOND));
 }
 
 /// #1786: a start that fails while its process runs says its failure at once, as when the end is
@@ -500,13 +507,17 @@ fn a_new_start_waits_until_the_last_process_is_found_gone() {
 #[test]
 fn a_failed_start_says_its_failure_while_the_end_of_its_process_is_checked() {
     let folder = Folder::new();
+    let process = held_process();
     let (hooks, failed) = failures();
     let opts = options(&folder, "wrong", Profile::Japanese, None);
-    let server = SpeechServer::new(Profile::Japanese, opts, slow_launch(Duration::from_millis(1500), SECOND), hooks);
+    let server = SpeechServer::new(Profile::Japanese, opts, slow_launch(&process, NEVER), hooks);
     server.start().unwrap();
     assert_eq!(settled(&server), State::Failed);
     assert_eq!(server.health().error_code, Some(Code::SpeechServerModelTasks));
-    assert!(!server.close(Duration::ZERO), "the end was confirmed before the process was gone");
+    // The run has ended and told its failure; only its process is still looked for.
+    wait_for(|| !failed.lock().unwrap().is_empty());
+    assert!(!server.close(SECOND), "the end was confirmed while the process was there");
+    process.store(false, Ordering::SeqCst);
     wait_for(|| server.close(Duration::ZERO));
     let health = server.health();
     assert_eq!((health.state, health.error_code), (State::Failed, Some(Code::SpeechServerModelTasks)), "{health:?}");
