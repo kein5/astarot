@@ -115,6 +115,44 @@ fn an_invalid_manifest_or_a_missing_file_is_refused_with_its_reason() {
 }
 
 #[test]
+fn only_a_plain_file_of_a_manifests_size_is_read_as_the_manifest() {
+    let folder = Folder::new();
+    std::fs::create_dir(folder.0.join("manifest.json")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::MANIFEST_MISSING);
+    // Over 1 MiB is not a manifest, even one that would parse.
+    let folder = Folder::new();
+    write(&folder, &manifest());
+    let padded = format!("{}{}", manifest(), " ".repeat(1024 * 1024));
+    std::fs::write(folder.0.join("manifest.json"), padded).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::BUNDLE_INVALID);
+}
+
+#[test]
+fn a_listed_file_that_is_a_folder_is_missing() {
+    let folder = Folder::new();
+    write(&folder, &manifest());
+    std::fs::remove_file(folder.0.join("decoder.onnx")).unwrap();
+    std::fs::create_dir(folder.0.join("decoder.onnx")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::FILE_MISSING);
+}
+
+/// A link may point outside the folder: neither the manifest nor a file it lists may be one.
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_a_plain_file() {
+    let folder = Folder::new();
+    write(&folder, &manifest());
+    let elsewhere = Folder::new();
+    write(&elsewhere, &manifest());
+    std::fs::remove_file(folder.0.join("decoder.onnx")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.0.join("decoder.onnx"), folder.0.join("decoder.onnx")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::FILE_MISSING);
+    std::fs::remove_file(folder.0.join("manifest.json")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.0.join("manifest.json"), folder.0.join("manifest.json")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::MANIFEST_MISSING);
+}
+
+#[test]
 fn schema_1_is_int8_and_schema_2_names_its_variant_and_language_names() {
     let folder = Folder::new();
     write(&folder, &manifest());

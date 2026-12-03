@@ -292,4 +292,19 @@ mod tests {
         assert!((best.score - 0.6f32.ln() / 3.0).abs() < 1e-4);
         assert_eq!(model.calls.len(), 4);
     }
+
+    #[test]
+    fn a_hypothesis_that_ends_later_wins_when_its_score_per_token_is_higher() {
+        // After [LANG, 3] the end and 5 are as likely, and [LANG, 3, 5] surely ends next.
+        let mut model = Table::new(6, |beam| match beam {
+            [START] => vec![1.0; 6],
+            [START, LANG] => one_hot(6, 3),
+            [START, LANG, 3] => vec![0.0, 0.5, 0.0, 0.0, 0.0, 0.5],
+            _ => one_hot(6, END as usize),
+        });
+        let best = search(&mut model, &settings(2, 16)).unwrap();
+        // ln(0.5)/4 = -0.173 against ln(0.5)/3 = -0.231 for [LANG, 3, END], which ended first.
+        assert_eq!(best.tokens, [LANG, 3, 5, END]);
+        assert!((best.score - 0.5f32.ln() / 4.0).abs() < 1e-4, "{}", best.score);
+    }
 }
