@@ -38,6 +38,7 @@ export const ANSWER_CODECS: Readonly<Record<string, Codec<unknown>>> = {
     "/get/data/model_download_state": modelDownloadState,
     "/run/start_model_download": modelDownloadState,
     "/run/check_model_download": modelDownloadState,
+    "/run/verify_model_download": modelDownloadState,
     "/run/cancel_model_download": modelDownloadState,
     "/run/apply_model_download": modelDownloadState,
     "/get/data/model_download_hardware": modelDownloadHardware,

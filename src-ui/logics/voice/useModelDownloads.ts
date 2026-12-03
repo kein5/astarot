@@ -53,9 +53,12 @@ export interface ModelDownloadCatalog {
 
 // One download (native/ops/src/downloads/manager.rs): phase is "queued", "downloading",
 // "verifying", "cancelling", "ready", "failed" and so on. paths: where an applied download put its files.
+// action: what the job does, "download", "check" (the files on the PC before they are applied,
+// #1263) or "verify" (the files on the PC alone, on the user's press, ending "verified", #517).
 // The fields the first-run setup reads too (DownloadJob in setup/firstRunSetup.ts).
 export interface ModelDownloadJob {
     readonly job_id: string;
+    readonly action?: string;
     readonly phase: string;
     readonly error_code?: string | null;
     readonly received_bytes: number;
@@ -177,7 +180,7 @@ const reset = () => modelDownloads.reset();
 const STATE = "/get/data/model_download_state", HARDWARE = "/get/data/model_download_hardware", USER_MODELS = "/get/data/user_models";
 // What a command reads again when the core failed it (500): it may have been done in part.
 const READ_AFTER_FAILURE: Readonly<Record<string, string>> = {
-    "/run/start_model_download": STATE, "/run/check_model_download": STATE, "/run/cancel_model_download": STATE,
+    "/run/start_model_download": STATE, "/run/check_model_download": STATE, "/run/verify_model_download": STATE, "/run/cancel_model_download": STATE,
     "/run/apply_model_download": STATE, "/run/refresh_model_download_hardware": HARDWARE,
     "/run/register_user_model": USER_MODELS, "/run/remove_user_model": USER_MODELS, "/run/apply_user_model": USER_MODELS,
 };
@@ -234,6 +237,8 @@ modelDownloads.receive({
     "/run/start_model_download": acknowledge,
     // A model already on the PC, checked instead of downloaded (#1263).
     "/run/check_model_download": acknowledge,
+    // Its files verified on the user's press, with nothing applied after (#517).
+    "/run/verify_model_download": acknowledge,
     "/run/cancel_model_download": acknowledge,
     "/run/apply_model_download": acknowledge,
     // Models the user registers under a name (#403).

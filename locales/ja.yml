@@ -2699,6 +2699,18 @@ model_downloads:
     phase_failed: "ダウンロードに失敗しました。"
     phase_ready: "取得と検証が完了しました。"
     phase_applied: "モデルパスを適用しました。"
+    # #517: the files of a model on your PC, checked on the user's press alone. It downloads
+    # nothing, so it says its phases and its failure in its own words; any other phase is said as a
+    # download's.
+    verify:
+        phase_queued: "ファイルの確認を待っています。"
+        phase_cancelling: "ファイルの確認を止めています…"
+        phase_cancelled: "ファイルの確認を止めました。"
+        phase_failed: "ファイルが確認に通りませんでした。"
+        phase_verified: "ファイルは一覧と一致しています。"
+        errors:
+            model_files_changed: "お使いのPCにあるこのモデルのファイルが一覧と一致しません。壊れている可能性があります。取得内容を確認して、もう一度ダウンロードしてください。"
+            download_failed: "ファイルを最後まで読めませんでした。もう一度「ファイルを確かめる」を押してください。"
     errors:
         download_failed: "取得を完了できませんでした。設定は変更していません。接続を確認して再試行してください。"
         hash_mismatch: "ファイルの検証に失敗しました。設定は変更していません。"
@@ -2889,6 +2901,11 @@ model_catalog:
     use_named: "このモデルを使う（{{name}}）"
     review_named: "取得内容を確認（{{name}}）"
     use_hint: "お使いのPCに取得済みです。使うときはファイルを確かめて適用し、何もダウンロードしません。"
+    # #517: the files of a model on your PC are checked on the user's press alone, for a file
+    # damaged without its size changing. Nothing is downloaded, changed or applied.
+    verify: "ファイルを確かめる"
+    verify_named: "ファイルを確かめる（{{name}}）"
+    verify_tooltip: "お使いのPCにあるこのモデルのファイルをすべて読み、一覧のチェックサムと比べます。大きさが変わらないまま壊れたファイルを見つけるためです。大きなモデルは時間がかかります。何もダウンロードせず、変更も適用もしません。"
     engine:
         terms_notice: "エンジンと声（音声ライブラリ）の利用条件は、それぞれの公式サイトの規約に従います。声によってはクレジットの表記が必要です。使う前に規約を確認してください。"
         languages: "日本語"
