@@ -76,8 +76,14 @@ export type BackendSend = (endpoint: string) => unknown;
 
 export interface PendingRequestRecovery {
     register: RegisterPendingControl;
+    // Whether a control is held pending by a line to the endpoint: the line is then a request in
+    // flight (inFlightRequests.ts), whatever its caller reads.
+    holds(endpoint: string): boolean;
     beginSend(endpoint: string): number | undefined;
     failSend(endpoint: string, value: unknown, version: number | undefined): boolean;
+    // A write of version `version` got no answer within its wait: its control is read again, when it
+    // has a read and no newer write was sent since. Whether a read was sent.
+    unanswered(endpoint: string, version: number | undefined, send: BackendSend): boolean;
     acceptResponse(endpoint: string): boolean;
     receive(response: BackendResponse, send: BackendSend): void;
     stop(): void;
@@ -130,6 +136,16 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         try { Promise.resolve(send(read)).then(sent => { if (sent === false) failed(); }, failed); }
         catch { failed(); }
     };
+    // The value the write left is not known: the core is asked for it, and the read's answer releases
+    // the control (acceptResponse), as after a failure (500). Nothing is put back on a guess, and a
+    // read that got no answer, or a control without a read (a main switch), stays held until an
+    // answer comes or the session stops.
+    const unanswered = (endpoint: string, version: number | undefined, send: BackendSend) => {
+        const control = controls.get(endpoint);
+        if (!control?.read || endpoint === control.read || control.version !== version) return false;
+        resync(control, control.read, send);
+        return true;
+    };
     const acceptResponse = (endpoint: string) => {
         const reading = reads.get(endpoint);
         if (!reading) return true;
@@ -150,7 +166,7 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
             resync(control, control.read, send);
         }
     };
-    return { register, beginSend, failSend, acceptResponse, receive, stop: () => {
+    return { register, holds: endpoint => controls.has(endpoint), beginSend, failSend, unanswered, acceptResponse, receive, stop: () => {
         reads.clear();
         restorers.forEach(restore => { restore(); });
     } };

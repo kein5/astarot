@@ -1,12 +1,16 @@
-// The requests whose answer a caller waits for (requestCommand in ipcClient.ts, #1327). Each one
-// names itself on the wire with a request_id, which the core repeats in its answer
-// (docs/spec/ipc-protocol.md), so an answer settles exactly the request that asked: a read of the
-// same setting, a later write or the other window's write never settles it.
+// The requests in flight: every line something in the UI waits on (ipcClient.ts, #1327). That is a
+// request whose caller reads its answer (requestCommand), a language write, and a line that holds
+// a control pending (pendingRequestRecovery.ts). Each one names itself on the wire with a
+// request_id, which the core repeats in its answer (docs/spec/ipc-protocol.md), so an answer
+// settles exactly the request that asked: a read of the same setting, a later write or the other
+// window's write never settles it.
 //
-// One rule for every waiting request: it ends with its answer, when its wait runs out, or when the
-// session stops (the core's run ended or restarts), whichever comes first. It ends once; anything
-// later for the same request_id is not for anyone, and the receive routes handle the line as any
-// other.
+// One rule for every request in flight: it ends with its answer, when its send fails, when its wait
+// runs out, or when the session stops (the core's run ended or restarts), whichever comes first. It
+// ends once; anything later for the same request_id is not for anyone, and the receive routes
+// handle the line as any other. This tracker is the only clock of a request's wait: what the UI
+// holds for a request hears that its wait ran out from here (`unanswered`), not from a timer of its
+// own.
 
 import type { BackendResponse } from "./pendingRequestRecovery.ts";
 
@@ -48,6 +52,10 @@ export const lineOf = (reply: IpcReply): Answer =>
 // silent: the notice is not shown, and the caller says nothing either.
 export type ErrorPolicy = "notify" | "inline" | "silent";
 
+// The policy a request is tracked with: null for a line no caller reads (sendCommand), whose answer
+// the receive routes handle as one that answers no caller.
+export type TrackedPolicy = ErrorPolicy | null;
+
 export interface InFlightRequest {
     requestId: string;
     reply: Promise<IpcReply>;
@@ -57,9 +65,11 @@ export interface InFlightRequest {
 }
 
 export interface InFlightRequests {
-    begin(requestId: string, endpoint: string, timeoutMs?: number, errorPolicy?: ErrorPolicy): InFlightRequest;
+    // `unanswered` runs when the wait runs out, and only then: not after an answer, a failed send or
+    // the session's stop.
+    begin(requestId: string, endpoint: string, timeoutMs?: number, errorPolicy?: TrackedPolicy, unanswered?: () => void): InFlightRequest;
     // The error policy of the waiting request the line answered, which it then settles; null when
-    // it answered none.
+    // it answered none, or a request no caller reads.
     receive(line: ReplyLine): ErrorPolicy | null;
     // The session stopped: every waiting request ends as "stopped".
     stop(): void;
@@ -80,8 +90,9 @@ const browserTimers: Timers = {
 const answers = (status: number) => status === 200 || (status >= 400 && status < 600);
 
 export function createInFlightRequests(timers: Timers = browserTimers): InFlightRequests {
-    const requests = new Map<string, { endpoint: string; errorPolicy: ErrorPolicy; settle: (reply: IpcReply) => void }>();
-    const begin = (requestId: string, endpoint: string, timeoutMs = REQUEST_REPLY_WAIT_MS, errorPolicy: ErrorPolicy = "notify"): InFlightRequest => {
+    const requests = new Map<string, { endpoint: string; errorPolicy: TrackedPolicy; settle: (reply: IpcReply) => void }>();
+    const begin = (requestId: string, endpoint: string, timeoutMs = REQUEST_REPLY_WAIT_MS, errorPolicy: TrackedPolicy = "notify",
+        unanswered?: () => void): InFlightRequest => {
         // The executor runs at once, so resolve is set before anything can call it.
         let resolve!: (reply: IpcReply) => void;
         const reply = new Promise<IpcReply>(done => { resolve = done; });
@@ -92,7 +103,10 @@ export function createInFlightRequests(timers: Timers = browserTimers): InFlight
             if (requests.get(requestId)?.settle === settle) requests.delete(requestId);
             resolve(answer);
         };
-        const timer = timers.setTimeout(() => { settle({ ok: false, reason: "unconfirmed" }); }, timeoutMs);
+        const timer = timers.setTimeout(() => {
+            settle({ ok: false, reason: "unconfirmed" });
+            unanswered?.();
+        }, timeoutMs);
         requests.set(requestId, { endpoint, errorPolicy, settle });
         return { requestId, reply, end: reason => { settle({ ok: false, reason }); } };
     };
