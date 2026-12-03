@@ -302,3 +302,15 @@ test("settings routes update state without raising the saved notice (only explic
     }
     assert.equal(saveNotices, 0);
 });
+
+// #1327: the session's stop ends every request in flight from the routes, the caller's and a command
+// something waits on alike; none of them waits on for its wait to run out.
+test("a stopped session ends every request in flight", async () => {
+    const s = await loadBridgeRoutes();
+    const asked = s.requests.begin("asked", "/set/data/hotkeys", undefined, "notify");
+    const held = s.requests.begin("held", "/set/data/osc_port", undefined, null);
+    assert.equal(s.requests.waiting(), 2);
+    s.backendStopped();
+    assert.equal(s.requests.waiting(), 0);
+    assert.deepEqual(await Promise.all([asked.reply, held.reply]), [{ ok: false, reason: "stopped" }, { ok: false, reason: "stopped" }]);
+});
