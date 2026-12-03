@@ -819,7 +819,12 @@ impl Inner {
         let fetch = action.fetches();
         directory(&self.root.join(&entry.id))?;
         lease.acquire()?;
-        recover_owned(&self.root, &self.entries, &[])?;
+        // What an interrupted owner left is reclaimed before a job writes anything. A verification
+        // writes nothing and only reads its own entry's files, so it leaves the rest of the root
+        // as it is, and a failure to clean up another entry's leftovers does not stop it.
+        if action != Action::Verify {
+            recover_owned(&self.root, &self.entries, &[])?;
+        }
         let destination = self.destination(entry);
         let mut published = fs::symlink_metadata(&destination).is_ok();
         // Gone since the check was asked for.

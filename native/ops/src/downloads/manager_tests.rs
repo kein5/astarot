@@ -1201,6 +1201,24 @@ fn a_finding_counts_from_when_it_was_last_found() {
 }
 
 #[test]
+fn a_verification_leaves_what_other_downloads_left_behind() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    finish(&s.manager);
+    // What a killed owner leaves: a marked staging directory, which a download or a check reclaims.
+    let partial = s.root.join(format!(".partial-{}", "2".repeat(32)));
+    fs::create_dir(&partial).unwrap();
+    mark_owned(&partial, &entry()).unwrap();
+    fs::write(partial.join("model.gguf"), b"GGU").unwrap();
+    verify(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "verified");
+    assert!(partial.is_dir(), "a verification only reads its own files");
+    check(&s.manager).unwrap();
+    assert_eq!(phase(&finish(&s.manager)), "ready");
+    assert!(!partial.exists(), "a check reclaims it as before");
+}
+
+#[test]
 fn a_download_that_replaces_damaged_files_counts_only_the_bytes_it_receives() {
     let s = setup();
     start(&s.manager).unwrap();
