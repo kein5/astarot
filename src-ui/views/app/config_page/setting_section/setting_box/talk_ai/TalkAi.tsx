@@ -23,11 +23,11 @@ import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import type { EnvReadoutProgress, EnvReadoutTone } from "../_components/env_readout/EnvReadout";
 import { SetupSection } from "../_components/setup_section/SetupSection";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
-import { EntryWithSaveButtonContainer, SwitchContainer } from "../_templates/Templates";
+import { EntryWithSaveButtonContainer } from "../_templates/Templates";
 import { CatalogFacts, CatalogList, CatalogState, useCatalogLayout } from "../advanced_settings/catalogLayout";
 import type { CatalogLayout } from "../advanced_settings/catalogLayout";
 import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
-import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, TextField } from "astarot-segal";
+import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, Switch, TextField } from "astarot-segal";
 import { TalkAiConsentDialog, TalkAiScreenDialog } from "./TalkAiDialogs";
 import { TalkAiProxy } from "./TalkAiProxy";
 import * as styles from "./TalkAi.css.ts";
@@ -311,20 +311,25 @@ const LocalUrlRow = () => {
         leaveFunction={leaveFunction}
         onRevert={revert}
         error={error}
+        remove_border_bottom={true}
     />;
 };
 
 // Whether the user's own server is shown the screen (#388). vLLM-Omni passes a picture on to the
 // model it serves, and only the user knows whether that model takes images, as Qwen3-Omni does: it
 // is off until they say so, and the card's badges follow it. Like the address, it waits while a
-// conversation runs (the core ends one when it changes).
+// conversation runs (the core ends one when it changes). The kit's switch in a form row, as the proxy's
+// switches are: the forms' rule for labels (VoiceSettings.css.ts) would lay out a settings switch's
+// own label as a row of two columns here.
 const LocalVisionRow = () => {
     const { t } = useI18n();
     const { view } = useTalkAiSession();
     const { currentTalkAiLocalVision, toggleTalkAiLocalVision } = useTalkAi();
-    const locked = useLocked(view);
-    return <SwitchContainer setting_id="talk_ai.local_vision" label={t("talk_ai.local_vision.label")} desc={t("talk_ai.local_vision.desc")}
-        variable={currentTalkAiLocalVision} is_available={!locked} toggleFunction={toggleTalkAiLocalVision} remove_border_bottom={true} />;
+    const busy = useLocked(view) || currentTalkAiLocalVision.state === "pending";
+    return <div data-setting-id="talk_ai_local_vision"><FormRow label={t("talk_ai.local_vision.label")} description={t("talk_ai.local_vision.desc")}>
+        <Switch checked={currentTalkAiLocalVision.data === true} disabled={busy} aria-label={t("talk_ai.local_vision.label")}
+            onCheckedChange={() => toggleTalkAiLocalVision()} />
+    </FormRow></div>;
 };
 
 // Gemini Live's model, by Google's name for it (#1504). The app ships none: the user names one from

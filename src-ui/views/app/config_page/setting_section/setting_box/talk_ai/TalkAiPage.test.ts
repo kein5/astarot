@@ -79,7 +79,7 @@ async function talkPage(context: TestContext, view: Partial<TalkView> = {}, chos
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
-        "../_templates/Templates": { EntryWithSaveButtonContainer: "entry", SwitchContainer: "switch" },
+        "../_templates/Templates": { EntryWithSaveButtonContainer: "entry" },
         "../advanced_settings/catalogLayout": { CatalogFacts: "catalog-facts", CatalogList: "ul", CatalogState: "catalog-state",
             useCatalogLayout: () => options.layout ?? "list" },
         "./TalkAiDialogs": { TalkAiConsentDialog: "consent-dialog", TalkAiScreenDialog: "screen-dialog" },
@@ -201,7 +201,7 @@ test("the conversation and the screen come first, and the partners' fold opens w
     const order = (nodes: TreeNode[]) => nodes.map(node => node.props?.["data-setting-id"]).filter(id => typeof id === "string" && id.startsWith("talk_ai"));
     const page = await talkPage(context);
     const nodes = page.tree();
-    assert.deepEqual(order(nodes), ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers", "talk_ai_key", "talk_ai_behavior"]);
+    assert.deepEqual(order(nodes), ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers", "talk_ai_local_vision", "talk_ai_key", "talk_ai_behavior"]);
     const fold = nodes.find(node => node.type === "setup");
     assert.ok(fold);
     assert.deepEqual([fold.props.title, fold.props.needed, fold.props.status], ["talk_ai.providers.title", true, "talk_ai.providers.status"]);
@@ -669,28 +669,27 @@ test("the voice and instructions line says what is in use, and every saved setti
 });
 
 // #388: only the user knows whether the model on their own server takes images, so the switch that
-// shows it the screen is theirs, under the server's address and as the group's last row. Pressing it
-// asks the core; while a conversation runs it waits, as the address does.
+// shows it the screen is theirs, in a form row under the server's address. Pressing it asks the
+// core; while a conversation runs, or while its change waits for the core, it waits, as the address does.
 test("a server of one's own is shown the screen only once the user turns it on under its address, and the switch waits while a conversation runs", async context => {
     const switchIn = (nodes: TreeNode[]) => {
-        const found = nodes.filter(node => node.type === "switch");
+        const found = nodes.filter(node => node.type === kitStandIns.Switch);
         assert.equal(found.length, 1, "one switch on the page");
         return found[0];
     };
     const page = await talkPage(context, {}, "omni", { local_vision: true });
     const nodes = page.tree();
+    const row = partNamed(nodes, "LocalVisionRow");
+    const form = findIn(page.draw(row), node => node.type === "row", "the form row");
+    assert.deepEqual([form.props.label, form.props.description], ["talk_ai.local_vision.label", "talk_ai.local_vision.desc"]);
     const vision = switchIn(nodes);
-    assert.deepEqual([vision.props.setting_id, vision.props.label, vision.props.desc],
-        ["talk_ai.local_vision", "talk_ai.local_vision.label", "talk_ai.local_vision.desc"]);
-    assert.deepEqual(vision.props.variable, { state: "ok", data: true });
-    assert.equal(vision.props.is_available, true);
-    assert.equal(vision.props.remove_border_bottom, true, "the group's last row");
-    const address = nodes.find(node => node.type === "entry" && node.props.setting_id === "talk_ai.local_url");
-    assert.equal(address?.props.remove_border_bottom, undefined, "the address is no longer the last row");
-    vision.props.toggleFunction();
+    assert.deepEqual([vision.props.checked, vision.props.disabled, vision.props["aria-label"]], [true, false, "talk_ai.local_vision.label"]);
+    vision.props.onCheckedChange(false);
     assert.deepEqual(page.calls, [["toggleTalkAiLocalVision"]]);
+    const off = await talkPage(context, {}, "omni");
+    assert.equal(switchIn(off.tree()).props.checked, false, "off until the user says so");
     const running = await talkPage(context, { key: KEPT, status: open() });
-    assert.equal(switchIn(running.tree()).props.is_available, false);
+    assert.equal(switchIn(running.tree()).props.disabled, true);
 });
 
 // The screen has a consent of its own (talkAi.ts): offered once a conversation with a partner that
