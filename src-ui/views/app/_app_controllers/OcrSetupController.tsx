@@ -58,7 +58,9 @@ export const OcrSetupController = () => {
     // Every model started here is on the PC: chat reading is turned on, and the dialog, done, closes.
     // A download started here that failed or was cancelled ends the wait; its card says why. Only
     // the job the core accepted for the dialog's start counts (ocrWaitOutcome, #1332, #1820). A
-    // start whose answer never came ends the wait too: nothing is turned on by itself.
+    // start whose answer never came ends the wait too, and closes the dialog: nothing is turned on
+    // by itself, and the notice says to turn chat reading on (below), so a later start does not
+    // carry on without a new press of the switch.
     const outcome = ocrWaitOutcome(waiting, downloads, missing);
     useEffect(() => {
         const { setWaiting, close, setOpen, setOcrCapture, showNotification_Success, t } = latest.current;
@@ -68,7 +70,11 @@ export const OcrSetupController = () => {
             setOpen(false);
             showNotification_Success(t("ocr_setup.models_ready"), { category_id: "ocr_setup_ready" });
             setOcrCapture(true);
-        } else if (outcome === "unanswered" || outcome === "abandoned") {
+        } else if (outcome === "unanswered") {
+            setWaiting(null);
+            close();
+            setOpen(false);
+        } else if (outcome === "abandoned") {
             setWaiting(null);
         }
     }, [outcome]);

@@ -404,7 +404,11 @@ test("a start whose answer never came ends the wait and says how to go on; chat 
     await s.start("korean", Promise.resolve({ ok: false, reason: "unconfirmed" }));
     s.render();
     assert.equal(s.waiting(), null);
-    assert.deepEqual(s.events, [["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+    // The dialog closes: the notice says to turn chat reading on, and a start made from it after
+    // this would carry on without a new press of the switch.
+    assert.deepEqual(s.events.filter(event => event[0] !== "readiness").sort(),
+        [["close"], ["warning", "ocr_setup.start_unanswered", "ocr_setup_unanswered"]]);
+    assert.equal(s.render(), null);
     s.state.jobs = { base: { job_id: "1", phase: "ready" }, korean: { job_id: "2", phase: "ready" } };
     s.render(); s.render();
     assert.equal(s.events.some(event => event[0] === "chat reading"), false);
