@@ -1,8 +1,12 @@
 """tools/ci_failures.py: the weekly count of CI failures per workflow and job."""
+from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta, timezone
+import io
+import os
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -135,6 +139,26 @@ class CountTests(unittest.TestCase):
         api = FakeApi([created(0) for _ in range(ci_failures.API_LIMIT + 1)])
         with self.assertRaises(RuntimeError):
             ci_failures.runs_created(DAY, DAY + timedelta(seconds=1), "o/r", api.fetch)
+
+
+class MainTests(unittest.TestCase):
+    def test_the_days_end_yesterday_so_that_the_weekly_runs_meet(self):
+        asked = []
+
+        def runs_created(start, end):
+            asked.append((start, end))
+            return []
+
+        class Monday(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 7, 0, 17, tzinfo=timezone.utc)
+
+        with mock.patch.object(ci_failures, "runs_created", runs_created), mock.patch.object(ci_failures, "datetime", Monday), \
+                mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(ci_failures.main([]), 0)
+        self.assertEqual(asked, [(datetime(2026, 11, 30, tzinfo=timezone.utc), datetime(2026, 12, 7, tzinfo=timezone.utc))])
+        self.assertIn("## CI failures from 2026-11-30 to 2026-12-06", out.getvalue())
 
 
 if __name__ == "__main__":

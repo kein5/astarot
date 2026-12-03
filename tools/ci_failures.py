@@ -7,7 +7,8 @@ days into windows small enough for the API to give every run), and for each run 
 run again, the jobs of every try. It writes a Markdown table to stdout and to the job summary
 ($GITHUB_STEP_SUMMARY): per workflow and job, how many tries failed, and how many of those passed
 when the same run was run again (a sign of a flaky test or a passing outage, not of a broken
-change). It reads no logs; what failed inside a job is in its own log.
+change). The days are the whole days up to yesterday (UTC), so the weekly runs meet without a gap.
+It reads no logs; what failed inside a job is in its own log.
 """
 import argparse
 from collections import Counter
@@ -110,7 +111,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--days", type=int, default=7)
     args = parser.parse_args(argv)
-    until = datetime.now(timezone.utc).date()
+    until = datetime.now(timezone.utc).date() - timedelta(days=1)
     since = until - timedelta(days=args.days - 1)
     runs = [run for run in runs_created(midnight(since), midnight(until + timedelta(days=1))) if counted(run)]
 
