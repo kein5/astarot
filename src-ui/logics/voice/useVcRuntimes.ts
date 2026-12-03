@@ -75,12 +75,16 @@ const send = async (endpoint: string, data?: unknown): Promise<void> => {
     }
     const reply = await requestCommand(endpoint, data, SAYS_REFUSAL);
     const refusal = refusalOf(reply);
-    if (refusal) {
+    if (refusal && !command) {
+        // A read's refusal is said, and leaves a command that waits for its own answer waiting: the
+        // read after a failed command may come after the next command was sent.
+        vcRuntimes.set("error", refusal.code || "vc_runtime_failed");
+    } else if (refusal) {
         updateError(refusal.code || "vc_runtime_failed");
         // A command the core failed (500), or answered in another shape (logics/ipc/codecs, #1334),
         // may have been done: the state is read again, so that a setup it started is followed and
         // can be cancelled.
-        if (command && refusal.status === 500) void send(STATE);
+        if (refusal.status === 500) void send(STATE);
     } else if (!wasSent(reply) && command) updateError("backend_unavailable");
 };
 const reset = () => vcRuntimes.reset();

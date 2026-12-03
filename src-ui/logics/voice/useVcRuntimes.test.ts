@@ -86,6 +86,20 @@ test("a setup request the core failed reads the setups again", async () => {
     assert.deepEqual(s.sent, ["/run/start_vc_runtime_setup"]);
 });
 
+// The read after a failed command may come after the next command was sent: its refusal is said,
+// and the next command still waits for its own answer, one at a time.
+test("a refused read leaves a command that waits for its answer waiting", async () => {
+    const s = await setup();
+    s.answer(true);
+    await s.runtimes().send("/run/cancel_vc_runtime_setup", { id: "rvc", job_id: "setup" });
+    assert.equal(s.runtimes().pending, true);
+    s.answer({ status: 500, result: null });
+    await s.runtimes().send("/get/data/vc_runtime_state");
+    assert.deepEqual([s.runtimes().pending, s.runtimes().error], [true, "vc_runtime_failed"]);
+    await s.runtimes().send("/run/start_vc_runtime_setup", { id: "rvc" });
+    assert.deepEqual(s.sent, ["/run/cancel_vc_runtime_setup", "/get/data/vc_runtime_state"], "the next command waits");
+});
+
 test("a stopped core fails only the setups under way", async () => {
     const s = await setup();
     s.receive("/get/data/vc_runtime_state", { observation_id: "3", installed: { "onnxruntime-cuda": "C:/runtimes/onnxruntime-cuda" },
