@@ -44,14 +44,14 @@ From the time the first beta (`X.Y.0-beta.1`) of a series (`X.Y`) is cut onto `r
 - The fixes that count are fixes for bugs found while checking the betas or in telemetry, fixes to building or packaging the release files, and corrections to known issues or wording.
 - Work on new features, improvements and refactoring for later versions continues to merge into `main` as usual; it is not cherry-picked to `release/X.Y`.
 - After a fix lands on `main`, cherry-pick it onto `release/X.Y` via a pull request and publish the next beta (`X.Y.0-beta.(N+1)`) when needed.
-- Once `X.Y.0` is published, `release/X.Y` stays on the same rule for any patches (`X.Y.Z`) until the next minor series is cut.
+- Once `X.Y.0` is published, `release/X.Y` stays on the same rule for any patches (`X.Y.Z`) until the next minor series' stable release ships.
 
 ### Urgent fixes to a published version
 
 When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already hold work for the next minor series. Because `release/X.Y` stays at the published series, patches ship from `release/X.Y` without pulling in newer features from `main` (before ADR-020, 0.5.2 used a `release/X.Y.Z` branch cut from `main` in #617).
 
 1. Merge the fix into `main` through a PR as usual.
-2. Cut a working branch from `origin/release/X.Y`.
+2. Cut a working branch from `origin/release/X.Y`. For the already-shipped `0.8` series (which pre-dates `release/X.Y`), if a patch is needed before `0.9.0` ships, first create `release/0.8` on demand from the `v0.8.0` tag (`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`) and leave `release/0.8.0` untouched.
 3. Bring in only the fix and any changes needed to build on `release/X.Y`. Take the commits of the `main` PRs with `git cherry-pick -x`, leaving out merge commits. Check with `git diff` that the files brought in match the result merged on `main`, and write the PRs brought in and the reasons in the PR into `release/X.Y`.
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
@@ -370,7 +370,9 @@ Stop delivery in this order.
 
 3. At the top of the faulty version's release notes, add what the problem is, that delivery has been pointed back at the previous version, and guidance for users who already updated (workarounds and plans for the fix). Published releases are not deleted, so the faulty version stays in the GitHub Releases list and in the app's list of versions (`/get/data/available_releases`). The deb and rpm are managed by the package manager and do not use in-app updates. Tell their users through the release notes.
 
-4. After the fix (or a revert of the change that caused the problem) is in `main`, cherry-pick it onto `release/X.Y` and release a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing the new version moves `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, and users who had already updated to the faulty version also get the fix through in-app updates.
+4. After the fix (or a revert of the change that caused the problem) is in `main`, cherry-pick it onto `release/X.Y` and release a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version):
+   - **When no newer minor beta is published:** publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users who had already updated to the faulty version also get the fix through in-app updates.
+   - **When a newer minor beta (`X'.Y'.0-beta.N`) is already published:** `releases/latest` moves to `X.Y.(Z+1)` for stable users, while `beta/latest.json` stays on the newer beta series (`X'.Y'.0-beta.N`). Cherry-pick the fix onto `release/X'.Y'` as well and publish the next beta (`X'.Y'.0-beta.(N+1)`) so beta-channel users also receive the fix.
 
 ## WebView2 on Windows and network access during installation
 
@@ -458,14 +460,14 @@ flowchart TD
 - 対象に含める修正は、ベータ版の動作確認やテレメトリで見つかった不具合の修正、配布物のビルドやパッケージの修正、既知の問題や文言の訂正です。
 - 次の版に向けた新機能や改善、リファクタリングは通常どおり`main`へ統合し続け、`release/X.Y`へはcherry-pickしません。
 - 修正を`main`へ統合したら、PRで`release/X.Y`へcherry-pickし、必要に応じて次のベータ版（`X.Y.0-beta.(N+1)`）を公開します。
-- `X.Y.0`を公開したあとも、次のマイナー系統を切るまでのパッチ（`X.Y.Z`）は同じ規則で`release/X.Y`へ入れます。
+- `X.Y.0`を公開したあとも、次のマイナー系統の正式版を公開するまでのパッチ（`X.Y.Z`）は同じ規則で`release/X.Y`へ入れます。
 
 ### 公開済みの版を急いで直す
 
 公開済みの版（`X.Y.Z`）に急いで直す不具合があり、`main`にはすでに次のマイナー系統の作業が入っているときの手順です。`release/X.Y`が公開済み系統を保持しているため、`main`の新しい変更を混ぜずに`release/X.Y`からパッチを出せます（ADR-020以前は0.5.2を`main`から切った`release/X.Y.Z`で準備しました。#617）。
 
 1. 修正は通常どおり`main`へのPRでマージします。
-2. `origin/release/X.Y`から作業ブランチを切ります。
+2. `origin/release/X.Y`から作業ブランチを切ります。移行前に公開した`0.8`系統に`0.9.0`公開前のパッチが必要になった場合は、`release/0.8.0`には触れず、必要になった時点で`v0.8.0`タグから`release/0.8`を作成してから（`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`）作業ブランチを切ります。
 3. 取り込むのは、その修正と、`release/X.Y`の状態でビルドするのに要る変更だけです。`main`のPRのコミットを`git cherry-pick -x`で取り込み、マージコミットは除きます。取り込んだファイルが`main`でマージした結果と同じかを`git diff`で確かめ、`release/X.Y`へのPRに取り込んだPRと理由を書きます。
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
@@ -784,7 +786,9 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 3. 問題のある版のリリースノートの先頭に、見つかった問題の内容、配信を前版へ戻していること、すでに更新した利用者向けの案内（回避策や修正版の予定）を書き足します。公開済みのリリースは消さないため、GitHub Releasesの一覧とアプリ内のバージョン一覧（`/get/data/available_releases`）には問題のある版が残ります。debとrpmはパッケージマネージャー管理のためアプリ内更新を使いません。案内はリリースノートで知らせます。
 
-4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、`release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。新しい版を公開すると`releases/latest`と`updater-channels`の`beta/latest.json`が修正版へ進み、すでに問題のある版へ更新していた利用者もアプリ内更新で修正版を受け取れます。
+4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、`release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。
+   - **新しいマイナー系統のベータ版が公開されていない場合:** `X.Y.(Z+1)`を公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していた利用者もアプリ内更新で修正版を受け取れます。
+   - **新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されている場合:** 安定版向けの`releases/latest`は`X.Y.(Z+1)`へ進みますが、`beta/latest.json`はより新しいベータ系統（`X'.Y'.0-beta.N`）に留まります。ベータチャンネルの利用者にも修正を届けるため、新しい`release/X'.Y'`にも修正をcherry-pickして次のベータ版（`X'.Y'.0-beta.(N+1)`）を公開します。
 
 ## WindowsのWebView2とインストール時の通信
 
