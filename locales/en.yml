@@ -1752,6 +1752,34 @@ vr_panel:
     paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
     overlay_small_log: "Captions (single line)"
     overlay_large_log: "Captions (multiple lines)"
+    # #1077: the route window. Each route is its output's row under its input; the small switch
+    # before the output is its translation.
+    routes:
+        window: "Routes"
+        stop_all: "Stop all"
+        presets: "Presets"
+        send: "Send"
+        receive: "Receive"
+        pair_name: "{{side}} languages: {{from}} to {{to}}. Press to change them"
+        inputs:
+            voice: "Your voice"
+            chat: "Your chat"
+            others_voice: "Others' voice"
+            others_chat: "Others' chatbox"
+        steps:
+            voice: "speech recognition"
+            others_voice: "speech recognition"
+            others_chat: "text recognition"
+        outputs:
+            rvc: "RVC"
+            chatbox: "Chatbox"
+            tts: "Read aloud"
+            caption: "Captions"
+        path: "{{input}} → {{output}}"
+        path_recognized: "{{input}} → {{step}} → {{output}}"
+        translate_name: "Translation of {{route}}"
+        # Reading the others' voice and chatbox aloud: the core does not read them yet.
+        unavailable: "Not yet"
     tooltip:
         translate: "Translate"
         microphone: "Mic input"

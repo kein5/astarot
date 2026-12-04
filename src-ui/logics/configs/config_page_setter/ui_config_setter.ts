@@ -6,6 +6,7 @@ import { settingPendingControl } from "../../common/pendingRequestRecovery.ts";
 import vr_layout from "../../../views/vr/vr_layout.json";
 import { DEFAULT_AVATAR_PARAMETERS } from "../../avatarParameters/avatarParameters.ts";
 import { EMPTY_SAVED_PHRASES } from "../../savedPhrases/savedPhrases.ts";
+import { DEFAULT_CORE_ROUTES } from "../../routes/routeSwitches.ts";
 
 import {
     ctranslate2_weight_type_status,
@@ -1748,6 +1749,17 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "usage_environment",
     },
+    // The VR panel's route switches (#1077, logics/routes/routeSwitches.ts): whether the voice's and
+    // typed chat's chatbox, and the other party's subtitles, take their input, and with the
+    // translation or not. A set names the routes it changes.
+    {
+        Category: "Routes",
+        Base_Name: "RouteSwitches",
+        default_value: DEFAULT_CORE_ROUTES,
+        ui_template_id: "object",
+        logics_template_id: "get_set",
+        base_endpoint_name: "route_switches",
+    },
 
 ] satisfies readonly AnySettingDefinition[];
 
@@ -1817,6 +1829,20 @@ const otherAnswers: Partial<Record<SettingCategory, Readonly<Record<string, Sett
 };
 for (const [category, handlers] of categoryAnswers) {
     registerReceivers(getDefaultStore(), `${category.charAt(0).toLowerCase()}${category.slice(1)}`, { ...otherAnswers[category], ...handlers });
+}
+
+// A setting's atom, for logic that reads it outside React (the route switches, #1077). Only the
+// setting's hooks and its answers write it.
+export const settingAtomOf = <N extends SettingName>(baseName: N): Atom<AtomState<SettingValues[N]>> => {
+    const found = settingAtoms.get(baseName);
+    if (!found) throw new TypeError(`No setting is named ${baseName}`);
+    return asSettingAtom<SettingValues[N]>(found);
+};
+// The registry keeps every atom as Atom<unknown>; the atom of a name holds that setting's value
+// (the overload states it, as useSettingValue's does).
+function asSettingAtom<T>(found: Atom<unknown>): Atom<AtomState<T>>;
+function asSettingAtom(found: Atom<unknown>): Atom<unknown> {
+    return found;
 }
 
 // Read-only views subscribe to the setting they display, rather than every

@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (179)
+## Keys saved in config.json (180)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -122,6 +122,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `OVERLAY_FONT_FAMILY` | str, custom validation | `""` | batched after 2 seconds |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | bool | `false` | batched after 2 seconds |
 | `SEND_MESSAGE_TO_VRC` | bool | `true` | batched after 2 seconds |
+| `ROUTE_SWITCHES` | validated by `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | batched after 2 seconds |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | bool | `false` | batched after 2 seconds |
 | `LOGGER_FEATURE` | bool | `false` | batched after 2 seconds |
 | `VRC_MIC_MUTE_SYNC` | bool | `false` | batched after 2 seconds |
@@ -260,7 +261,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（179件）
+## config.jsonに保存するキー（180件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -371,6 +372,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `OVERLAY_FONT_FAMILY` | str、独自の検証 | `""` | 2秒後にまとめて |
 | `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES` | bool | `false` | 2秒後にまとめて |
 | `SEND_MESSAGE_TO_VRC` | bool | `true` | 2秒後にまとめて |
+| `ROUTE_SWITCHES` | 検証 `route_switches` | `{"mic_chatbox": {"on": true, "translate": true}, "chat_chatbox": {"on": true, "translate": true}, "speaker_caption": {"on": true, "translate": true}, "ocr_caption": {"on": true, "translate": true}}` | 2秒後にまとめて |
 | `SEND_RECEIVED_MESSAGE_TO_VRC` | bool | `false` | 2秒後にまとめて |
 | `LOGGER_FEATURE` | bool | `false` | 2秒後にまとめて |
 | `VRC_MIC_MUTE_SYNC` | bool | `false` | 2秒後にまとめて |

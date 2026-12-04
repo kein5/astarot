@@ -23,7 +23,9 @@ pub use persistence::{
     Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, RETIRED_KEYS, SaveFailed, SaveRecovered, SecretFailed, SecretStored,
     to_python_json, version_newer,
 };
-pub use objects::{AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, TranslationAffixes};
+pub use objects::{
+    AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+};
 pub use translation::{
     AuthKeys, ComputeDevice, KEY_SERVICES, LOCAL_ENGINE, LanguageChoice, OWN_SLOT, Own, SlotsOfTab, TABS, TARGET_SLOTS, TabEngines,
     TabLanguages, TabSlots, TargetLanguages, Targets, YourLanguages,

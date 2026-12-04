@@ -900,16 +900,31 @@ impl Subtitles {
     /// (`clearRealtimeCaptionOverlay`). Nothing is drawn when none was pending: a session that
     /// ended after its last final changes nothing on screen (#861).
     pub fn discard_captions(&self, source: &str, namespace: &str, publish: Publish) {
+        self.discard_pending(|id| id.0 == source && id.1 == namespace, true, publish);
+    }
+
+    /// Takes the pending captions of a source off the picture in every namespace, and offers the
+    /// picture: the other party's subtitles whose route was turned off (#1077). Unlike
+    /// [`Self::discard_captions`], their utterances do not end: with the route on again, a newer
+    /// update of one (its final) is drawn as usual. Nothing is drawn when none was pending.
+    pub fn discard_source_captions(&self, source: &str, publish: Publish) {
+        self.discard_pending(|id| id.0 == source, false, publish);
+    }
+
+    /// `ended`: the captions' utterances end there, and no later update of them is drawn.
+    fn discard_pending(&self, matches: impl Fn(&CaptionId) -> bool, ended: bool, publish: Publish) {
         let mut guard = self.state.lock().unwrap();
         let (log, counter) = &mut *guard;
-        let gone: Vec<CaptionId> = log.pending.iter().filter(|(k, _)| k.0 == source && k.1 == namespace).map(|(k, _)| k.clone()).collect();
+        let gone: Vec<CaptionId> = log.pending.iter().filter(|(k, _)| matches(k)).map(|(k, _)| k.clone()).collect();
         if gone.is_empty() {
             return;
         }
         for id in gone {
             log.pending.retain(|(k, _)| *k != id);
-            let last = log.latest(&id).map_or(0, |v| v.0);
-            log.remember(id, last, CaptionState::Discarded);
+            if ended {
+                let last = log.latest(&id).map_or(0, |v| v.0);
+                log.remember(id, last, CaptionState::Discarded);
+            }
         }
         if let Ok(picture) = self.render(log, counter) {
             publish(&picture);
@@ -1134,6 +1149,27 @@ mod tests {
         });
         assert_eq!(sizes.last(), Some(&(1, 1)));
         assert_eq!(held(&subtitles), (strings(&[]), strings(&[])));
+    }
+
+    #[test]
+    fn discarding_a_source_drops_its_pending_captions_in_every_namespace() {
+        // #1077: the other party's subtitles whose route was turned off.
+        let subtitles = renderer();
+        let mut show = |_: &LargePicture| true;
+        for (id, text) in [(caption("speaker", "n1", "a"), "a"), (caption("speaker", "n2", "b"), "b"), (caption("mic", "n1", "c"), "c")] {
+            subtitles.publish_caption(id, CaptionState::Partial, 1, Direction::Receive, said(text), &mut show).unwrap();
+        }
+        let mut drawn = 0;
+        subtitles.discard_source_captions("speaker", &mut |_| {
+            drawn += 1;
+            true
+        });
+        assert_eq!((drawn, held(&subtitles).1), (1, strings(&["c"])), "both of the source's sessions go, the other source stays");
+        subtitles.discard_source_captions("speaker", &mut |_| panic!("nothing was pending"));
+        // The utterances did not end: with the route on again, a newer update of one is drawn.
+        let final_ = subtitles.publish_caption(caption("speaker", "n1", "a"), CaptionState::Final, 2, Direction::Receive, said("a!"), &mut show);
+        assert_eq!(final_, Ok(Some(true)));
+        assert_eq!(held(&subtitles).0, strings(&["a!"]));
     }
 
     #[test]

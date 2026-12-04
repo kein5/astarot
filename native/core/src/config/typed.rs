@@ -37,8 +37,8 @@
 //! JSON, shaped by their checks.
 
 use super::{
-    AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, TabEngines, TargetLanguages,
-    YourLanguages,
+    AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, RouteSwitches, TabEngines,
+    TargetLanguages, YourLanguages,
 };
 use crate::controller::talk_ai::ProxyOptions;
 use crate::voice_settings::DirectSettings;
@@ -296,8 +296,8 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting,
-                SpeechServerSettings, TabEngines, TargetLanguages, VoiceSettings, YourLanguages,
+                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions, RouteSwitches,
+                Setting, SpeechServerSettings, TabEngines, TargetLanguages, VoiceSettings, YourLanguages,
             };
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
@@ -500,6 +500,9 @@ groups! {
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
         send_received_to_vrc: bool = SEND_RECEIVED_MESSAGE_TO_VRC,
+        /// The VR panel's route switches (#1077): which outputs take their input, and whether with
+        /// the translation.
+        routes: RouteSwitches = ROUTE_SWITCHES,
         /// The conversation log.
         logger: bool = LOGGER_FEATURE,
         /// Where the conversation log goes; none for the default folder.

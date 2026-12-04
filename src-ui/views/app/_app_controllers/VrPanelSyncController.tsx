@@ -5,7 +5,7 @@ import type { Atom } from "jotai";
 
 import { dynamicStoreAtoms, useStore_IsOpenedSettingsWindow } from "@store";
 import { sendCommand } from "../../../logics/common/ipcClient.ts";
-import { useIsOpenedConfigPage, useNotificationStatus } from "@logics_common";
+import { useIsOpenedConfigPage, useIsSoftwareUpdating, useNotificationStatus } from "@logics_common";
 import { useI18n } from "@useI18n";
 import { useVr } from "@logics_configs";
 import { SETTINGS_ARRAY } from "../../../logics/configs/config_page_setter/ui_config_setter";
@@ -19,6 +19,7 @@ import { vrPanelRequest } from "../../../logics/ipc/codecs/index.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings.ts";
 import { closeSettingsWindow, settingsHaveAWindow } from "../../../logics/common/settingsWindow.ts";
 import { runVrVoiceAction } from "../../../logics/voice/useVoiceControls.ts";
+import { runVrRouteAction } from "../../../logics/routes/useRouteControls.ts";
 import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
 // VRパネル (vr_panel ウィンドウ) にこのウィンドウの状態を写す。
@@ -90,6 +91,7 @@ const emitState = (entries: readonly NamedAtom[], full = false) => {
 
 export const VrPanelSyncController = () => {
     const { currentIsOpenedConfigPage, setIsOpenedConfigPage } = useIsOpenedConfigPage();
+    const { currentIsSoftwareUpdating } = useIsSoftwareUpdating();
     // The settings window (#1236): nothing pauses while it is open, but the VR panel's settings
     // follow it, as they followed the settings page.
     const { currentIsOpenedSettingsWindow } = useStore_IsOpenedSettingsWindow();
@@ -203,6 +205,14 @@ export const VrPanelSyncController = () => {
     useTauriListener<unknown>("vr-panel-voice", ({ payload }) => {
         if (payload === "toggle_tts" && configPageOpen) return;
         runVrVoiceAction(payload);
+    }, listening);
+    // The route window's presses (#1077) turn the main window's own switches and settings, with the
+    // same checks and notices. While the settings page pauses the main features, and while the app
+    // updates itself (the routes' state is not followed then, MainRuntimeControllers), only "stop
+    // all" is taken; the panel is sent its state again, so that nothing stays drawn as pressed.
+    const updating = currentIsSoftwareUpdating.data === true;
+    useTauriListener<unknown>("vr-panel-route", ({ payload }) => {
+        if (!runVrRouteAction(payload, configPageOpen || updating)) emitState(atomEntries());
     }, listening);
 
     return null;

@@ -1750,6 +1750,33 @@ vr_panel:
     paused_while_settings: "設定中は翻訳と文字起こしを止めています。設定を閉じると再開します。"
     overlay_small_log: "字幕（一行）"
     overlay_large_log: "字幕（複数行）"
+    # #1077: 経路のウィンドウ。経路は入力の見出しの下に出力の行として並び、出力の前の小さなスイッチが翻訳
+    routes:
+        window: "経路"
+        stop_all: "全部止める"
+        presets: "プリセット"
+        send: "送る"
+        receive: "受け取る"
+        pair_name: "{{side}}言語は{{from}}から{{to}}。押すと言語を変えます"
+        inputs:
+            voice: "自分の声"
+            chat: "自分のチャット"
+            others_voice: "周りの声"
+            others_chat: "周りのチャットボックス"
+        steps:
+            voice: "音声認識"
+            others_voice: "音声認識"
+            others_chat: "画像認識"
+        outputs:
+            rvc: "RVC"
+            chatbox: "チャット表示"
+            tts: "読み上げ"
+            caption: "字幕"
+        path: "{{input}} → {{output}}"
+        path_recognized: "{{input}} → {{step}} → {{output}}"
+        translate_name: "{{route}}の翻訳"
+        # 周りの声とチャットボックスの読み上げ。コアがまだ読み上げない
+        unavailable: "未対応"
     tooltip:
         translate: "翻訳"
         microphone: "マイク入力"

@@ -3,12 +3,13 @@ import { windowContext, sessionRegistry } from "@store";
 import type { AtomPayload, AtomState, UpdateOptions } from "@store";
 
 import {
+    Atom_IsOpenedConfigPage,
     Atom_SwitchStates,
     SWITCH_STATES,
     updateStore_ForegroundStatus,
     useStore_ForegroundStatus,
 } from "@store";
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand, sendCommand } from "../common/ipcClient.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
 import type { ToggledFeature, ToggledSwitchId } from "../catalog/index.ts";
@@ -42,11 +43,37 @@ const windowOf = (appWindow: typeof windowContext.appWindow) => {
     return appWindow;
 };
 
+// The switches turned off while their start was not answered yet (setMainSwitch, #1077). The core
+// gives up an off that waits about 20 seconds for the start (423) while a speech server may take
+// longer to be ready, so a start that still answers "on" afterwards is turned off then.
+const offAfterStart = new Set<ToggledSwitchId>();
+// The switches asked on while they stopped (a VR preset after "stop all", #1077): turned on once the
+// stop answers "off", unless what asked says it is paused then (the app updating itself: the main
+// window knows it, the VR panel, which shares this module, is not told).
+const onAfterStop = new Map<ToggledSwitchId, () => boolean>();
+
 // What takes a switch's answers: its atom's update, named after the atom as the IPC reference names
 // it (updateTranslationStatus and the others).
 const receiverOf = (feature: ToggledFeature) => {
     const name = `update${feature.toggle.state}`;
-    return { [name]: (enabled: boolean) => { SWITCH_STATES[feature.id].update(enabled); } }[name];
+    const [, disable] = toggleEndpoints(feature.toggle);
+    return { [name]: (enabled: boolean, endpoint: string) => {
+        SWITCH_STATES[feature.id].update(enabled);
+        const store = getDefaultStore();
+        const startAnsweredOn = offAfterStart.delete(feature.id) && enabled === true;
+        // An on asked while it stopped waits for the stop's own answer, not a start's: the core
+        // stamps a recognition's start as it arrives, and a stop still waiting moves that stamp on
+        // (realtime_stale_start), so the on is sent only once the stop is done. It is not made while
+        // the settings pause the main features (they bring back what they paused when they close),
+        // nor while what asked is paused.
+        const askerPaused = endpoint === disable ? onAfterStop.get(feature.id) : undefined;
+        if (askerPaused) onAfterStop.delete(feature.id);
+        const paused = store.get(Atom_IsOpenedConfigPage).data === true || askerPaused?.() === true;
+        const wanted = startAnsweredOn ? false : askerPaused && enabled === false && !paused ? true : null;
+        if (wanted === null) return;
+        const current = store.get(Atom_SwitchStates)[feature.id];
+        mainSwitch(feature, current, sendCommand).set(wanted);
+    } }[name];
 };
 
 // The window kept on top, registered with the main switches (domainReceivers.ts, #1326).
@@ -110,6 +137,42 @@ const mainSwitch = (feature: ToggledFeature, current: AtomState<boolean>, send: 
         }
     };
     return { current, toggle, set, update, pending };
+};
+
+// Turns a main switch the core turns on or off from outside React (the VR panel's route switches,
+// #1077), with its state of the moment: nothing when it already is so. A change on its way waits,
+// but for one exception: a switch that is off and on its way on (a start not answered yet) is
+// turned off at once, so that "Stop all" leaves it off however the start ends. The core takes the
+// requests in order, as it does a second press of the main window's switch while it starts.
+// `paused` says, when a stop answers, whether an on asked meanwhile is to wait for what paused it.
+export const setMainSwitch = (id: ToggledSwitchId, on: boolean, paused: () => boolean = () => false): void => {
+    const feature = TOGGLED_SWITCHES.find(candidate => candidate.id === id);
+    if (!feature) return;
+    const current = getDefaultStore().get(Atom_SwitchStates)[id];
+    const pending = current.state === "pending";
+    const startingOn = pending && current.data !== true;
+    // Whether an off was already sent while this start waits ("stop all" during a start).
+    const offSent = offAfterStart.has(id);
+    // The latest wish wins: an off after an on still waiting cancels it, and the other way round.
+    if (on) offAfterStart.delete(id);
+    else onAfterStop.delete(id);
+    // On while it stops, or after that off: the stop goes on, and the switch is turned on once the
+    // stop answers. An on sent before would reach the core while the stop waits, and a
+    // recognition's start would then be stale (realtime_stale_start).
+    if (on && pending && (!startingOn || offSent)) {
+        onAfterStop.set(id, paused);
+        return;
+    }
+    if (pending ? !(startingOn && !on) : current.data === on) return;
+    // A start that answers "on" after this off is turned off again when it does.
+    if (startingOn) offAfterStart.add(id);
+    // An off the core refused (it gives up an off that waits for a start, 423) is never answered
+    // "off": an on asked after it is let go then, so that it does not turn on a later off. The
+    // start, which goes on, answers the switch.
+    const sendOff = (endpoint: string, intent?: SwitchIntent) => {
+        void requestCommand(endpoint, intent).then(reply => { if (!reply.ok) onAfterStop.delete(id); });
+    };
+    mainSwitch(feature, current, on ? sendCommand : sendOff).set(on);
 };
 
 export const useMainFunction = () => {

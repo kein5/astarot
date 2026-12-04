@@ -17,6 +17,7 @@ import { AppUpdateController } from "./AppUpdateController";
 import { TalkAiController } from "./TalkAiController";
 import { MicCaptureWaitController } from "./MicCaptureWaitController";
 import { VrVoiceControlsController } from "./VrVoiceControlsController";
+import { VrRoutesController } from "./VrRoutesController";
 import { VoiceSwitchNoticesController } from "./VoiceSwitchNoticesController";
 
 // What runs the app, and only in the main window (#1335), apart from the shell every window shares
@@ -29,7 +30,8 @@ import { VoiceSwitchNoticesController } from "./VoiceSwitchNoticesController";
 //   which a hotkey or the tray may press while the pages are not drawn (#1329);
 // - once the engine has sent its settings (locked false): Talk AI's status;
 // - and while the pages are shown, not while the app updates itself: what follows the main
-//   switches (the microphone waiting to open, the VR panel's text to speech and stop), as it did
+//   switches (the microphone waiting to open, the VR panel's text to speech and stop, and its
+//   route switches, #1077), as it did
 //   when it was drawn with the pages. Why a switch cannot be turned on is the core's answer
 //   (main/useSwitchBlocks.ts, #1333), taken with the core's other answers.
 export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
@@ -57,6 +59,7 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             {!locked && pagesShown && <>
                 <MicCaptureWaitController />
                 <VrVoiceControlsController />
+                <VrRoutesController />
             </>}
         </>
     );
