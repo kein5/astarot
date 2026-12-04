@@ -1757,7 +1757,14 @@ vr_panel:
     routes:
         window: "Routes"
         stop_all: "Stop all"
-        presets: "Presets"
+        # The presets turn the routes (#1077, decision 6 (b)): named apart from the usage presets
+        # (#554), which only choose what is shown.
+        presets: "Switch all routes"
+        preset_names:
+            translation: "Translation routes"
+            nonverbal: "Silent routes"
+            voice_changer: "Voice changer route"
+            accessibility: "Caption routes"
         send: "Send"
         receive: "Receive"
         pair_name: "{{side}} languages: {{from}} to {{to}}. Press to change them"

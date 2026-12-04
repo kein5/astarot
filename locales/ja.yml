@@ -1754,7 +1754,14 @@ vr_panel:
     routes:
         window: "経路"
         stop_all: "全部止める"
-        presets: "プリセット"
+        # The presets turn the routes (#1077, decision 6 (b)): named apart from the usage presets
+        # (#554), which only choose what is shown.
+        presets: "経路をまとめて切り替え"
+        preset_names:
+            translation: "翻訳の経路"
+            nonverbal: "無言の経路"
+            voice_changer: "ボイチェンの経路"
+            accessibility: "字幕の経路"
         send: "送る"
         receive: "受け取る"
         pair_name: "{{side}}言語は{{from}}から{{to}}。押すと言語を変えます"
