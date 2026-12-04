@@ -7,7 +7,7 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { FILE_REASONS, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
+import { FILE_REASONS, damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
     from "../../../logics/transcription/recognitionFix";
 import { followedJob } from "../../../logics/voice/acceptedJob.ts";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
@@ -29,6 +29,10 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot
 const MODELS_SETTING_ID = "speechcpp_section";
 // The switch's name, in the dialog's title and in the notices of its wait.
 const SWITCH_NAMES = { mic: "main_page.transcription_send", speaker: "main_page.transcription_receive" } as const;
+// How often, and how far apart, a dialog for a model file the server could not use reads the
+// downloads' state again while it has nothing to offer yet (#517).
+export const FILE_STATE_READS = 10;
+export const FILE_STATE_READ_MS = 1000;
 
 // Turning Mic transcription or Listening on without what speech recognition needs used to end in a
 // notice that named a settings page (#1225). This says what is missing where the user is and
@@ -76,6 +80,24 @@ export const RecognitionFixController = () => {
     const fileFailed = !!request && request.kind === "server" && FILE_REASONS.includes(request.reason);
     useEffect(() => { if ((offersModel || fileFailed) && !catalog) void sendDownload("/get/data/model_download_catalog"); }, [offersModel, fileFailed, !!catalog]);
     useEffect(() => { if (fileFailed) void sendDownload("/get/data/model_download_state"); }, [request]);
+    const asr = speech?.profiles?.asr;
+    const damaged = request ? damagedModels(request, catalog, downloads.unreadable, asr, downloads.downloaded) : [];
+    // That read is all the dialog has: the downloads' state is polled only while a download runs or
+    // a request waits for its answer. On a real PC the offer came about a minute late once, after a
+    // file was removed, though the core had listed it at once (#517): until something else read the
+    // state, nothing brought it. So while the dialog has nothing to offer for such a failure, it reads
+    // the state again every second for a while. A file of one's own is never listed: its setting is
+    // the fix, and the reads stop.
+    const offered = damaged.length > 0;
+    useEffect(() => {
+        if (!fileFailed || offered) return;
+        let left = FILE_STATE_READS;
+        const timer = setInterval(() => {
+            if (left-- > 0) void sendDownload("/get/data/model_download_state");
+            else clearInterval(timer);
+        }, FILE_STATE_READ_MS);
+        return () => clearInterval(timer);
+    }, [request, fileFailed, offered, sendDownload]);
 
     // The language is saved: the switch is turned on again, as the user asked for it.
     useEffect(() => {
@@ -90,7 +112,6 @@ export const RecognitionFixController = () => {
     // through. For Listening it is Listening's own model (#1242): Mic input keeps its model.
     // Only the job the core accepted for the start is this download (#517): another download of
     // the same model, started elsewhere, is neither applied nor taken for it.
-    const asr = speech?.profiles?.asr;
     const savedFor = (source: RecognitionFix["source"] | undefined) => (source === "speaker" ? asr?.listening_model : asr?.model) ?? "";
     // The path the dialog's offer expects is its own input's: the wait of an earlier fix keeps its
     // own (waiting.expected), and may still be on while another fix is shown.
@@ -148,12 +169,17 @@ export const RecognitionFixController = () => {
             showNotification_Warning(t("recognition_fix.start_unanswered", { name: t(SWITCH_NAMES[fix.source]) }), { category_id: "recognition_fix_unanswered" });
         } else if (arrived) {
             setWaiting(null);
-            showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
             // A model downloaded again turns the switch on only while the captions still use the
             // bundled server and it still loads that file: the input may have been given another
             // model, or another server, meanwhile.
             const used = realtime?.server === "bundled" && !!waiting.field && stillLoads(fix.source, waiting.field, waiting.expected, asr);
-            if (!waiting.again || used) turnOn(fix);
+            const turns = !waiting.again || used;
+            // The fix is done (#517): its dialog closes, so that the notice and the switch show. So does
+            // a newer refusal of the same switch, which the switch turned on answers; another
+            // switch's stays.
+            if (request && (request === fix || (turns && request.source === fix.source))) { chosen.current = null; close(); setRequest(null); }
+            showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
+            if (turns) turnOn(fix);
         } else if (abandoned) {
             setWaiting(null);
         } else if (refused) {
@@ -195,7 +221,6 @@ export const RecognitionFixController = () => {
         void sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
     } : undefined;
     const detecting = offersModel ? detectingAsr(catalog) : null;
-    const damaged = damagedModels(fix, catalog, downloads.unreadable, asr);
     // The name of Mic input's model, for the offer to share it: its catalog entry's, if it is one.
     const micName = (() => {
         const id = Object.entries(downloads.downloaded ?? {}).find(([, paths]) => !!asr?.model && paths?.model === asr.model)?.[0];
@@ -245,7 +270,7 @@ export const RecognitionFixController = () => {
                 shows the size and license before it is downloaded again, in the same place. */}
             {damaged.length > 0 && <section data-recognition-fix-damaged aria-label={t("recognition_fix.damaged_heading")}>
                 <h3>{t("recognition_fix.damaged_heading")}</h3>
-                <p>{t("recognition_fix.damaged_body", { name })}</p>
+                <p>{t(damagedBody(damaged), { name })}</p>
                 {damaged.map(model => <ModelDownloads key={model.entry.id} targets={[model.entry.target]} only={[model.entry.id]}
                     expected={{ [model.entry.target]: { model: model.expected } }} applySource={model.source}
                     onStart={(id, started) => follow({ fix, model: id, job: null, expected: model.expected, again: true,
