@@ -118,8 +118,9 @@ interface PendingControl {
     read: string | undefined;
     restore: PendingRestore;
     version: number;
-    // A read held back for a newer write, which a failure before that write asked for: sent when that
-    // write ends without telling the value (its send fails, or it is refused without a read).
+    // A read a failure before the newest write asked for (a read held back for that write, or an older
+    // write's 500): sent when that write ends without telling the value (its send fails, or it is
+    // refused without a read).
     owed?: ReadAgain;
     // How the newest write that ended went: its version, and whether its end told the value (its
     // answer, or a read that follows it).
@@ -185,6 +186,13 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         }
         return restored;
     };
+    // A read the control needs once its newest write has ended: sent now if that write ended without
+    // telling the value, nothing more if it told it, and owed until it ends otherwise.
+    const owe = (control: PendingControl, read: string, send: ReadAgain) => {
+        const { ended } = control;
+        if (ended?.version !== control.version) control.owed = send;
+        else if (!ended.told) resync(control, read, send);
+    };
     // The control's read, sent again after a failure. Its answer is known by its request_id alone:
     // another read of the same setting that answers first is not taken for it (#1327).
     const resync = (control: PendingControl, read: string, send: ReadAgain) => {
@@ -198,11 +206,8 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
             // owed until it does.
             const version = control.version;
             previous.again = () => {
-                const { ended } = control;
                 if (control.version === version) resync(control, read, send);
-                // The newer write ended already: the read is sent unless its end told the value.
-                else if (ended?.version === control.version) { if (!ended.told) resync(control, read, send); }
-                else control.owed = send;
+                else owe(control, read, send);
             };
             return;
         }
@@ -295,6 +300,9 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
             // Never retry a write, nor recursively retry a failed recovery GET.
             if (status === 500 && control.read && control.read !== endpoint) resync(control, control.read, send);
         }
+        // An older write of this window's failed (500): it may have changed the core in part. The newer
+        // write keeps its wait, and a read is owed until that write tells the value.
+        else if (control?.read && own && status === 500 && own.endpoint !== control.read) owe(control, control.read, send);
         if (owedRead && control?.read) resync(control, control.read, owedRead);
         return true;
     };

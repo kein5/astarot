@@ -745,6 +745,43 @@ test("a 500 to the newest write reads the control once, also with a read owed", 
     assert.equal(subject.reads.length, 2);
 });
 
+// CodeRabbit on #1842: an older write's 500 does not put back a newer write (decision 1 of #1842), but
+// the older write may have changed the core in part. A read is owed for it: sent when the newer write
+// ends without telling the value, whichever ends first, and not when the newer write succeeds.
+test("an older write's 500 owes a read that the newer write's own end settles", () => {
+    const refuse = (subject: ReturnType<typeof setup>, status: number, request_id: string) =>
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status, result: 9001, request_id }, subject.send);
+    const orders: [string, (subject: ReturnType<typeof setup>) => void, number][] = [
+        ["the newer write refused after", subject => { refuse(subject, 500, "older"); refuse(subject, 423, "newer"); }, 1],
+        ["the newer write's 400 after", subject => { refuse(subject, 500, "older"); refuse(subject, 400, "newer"); }, 1],
+        ["the newer write answered after", subject => { refuse(subject, 500, "older"); refuse(subject, 200, "newer"); }, 0],
+        ["the newer write refused first", subject => { refuse(subject, 423, "newer"); refuse(subject, 500, "older"); }, 1],
+        ["the newer write answered first", subject => { refuse(subject, 200, "newer"); refuse(subject, 500, "older"); }, 0],
+        ["the newer write's 500 after, read once", subject => { refuse(subject, 500, "older"); refuse(subject, 500, "newer"); }, 1],
+    ];
+    for (const [order, ending, reads] of orders) {
+        const subject = setup();
+        subject.line("/set/data/osc_port", "older");
+        subject.line("/set/data/osc_port", "newer");
+        ending(subject);
+        assert.equal(subject.reads.length, reads, order);
+    }
+    // While the newer write waits, the older 500 reads nothing yet.
+    const waiting = setup();
+    waiting.line("/set/data/osc_port", "older");
+    waiting.line("/set/data/osc_port", "newer");
+    refuse(waiting, 500, "older");
+    assert.equal(waiting.value.state, "pending");
+    assert.deepEqual(waiting.reads, []);
+    // An older read's 500 changed nothing in the core: no read is owed for it.
+    const read = setup();
+    read.line("/get/data/osc_port", "older-read");
+    read.line("/set/data/osc_port", "newer");
+    read.recovery.receive({ endpoint: "/get/data/osc_port", status: 500, request_id: "older-read" }, read.send);
+    refuse(read, 423, "newer");
+    assert.deepEqual(read.reads, []);
+});
+
 // CodeRabbit on #1842: a write's late 500, after its control was read again for its lost answer, asks
 // for a newer read. Once that read is sent, the older read's late answer does not overwrite it.
 test("the late answer of a read sent again does not overwrite a read sent after it", async () => {
