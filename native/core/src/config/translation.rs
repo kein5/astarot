@@ -1,7 +1,8 @@
 //! The translation settings as Rust types (#1477): each tab's engine
 //! (`SELECTED_TRANSLATION_ENGINES`), its own and its target languages (`SELECTED_YOUR_LANGUAGES`,
-//! `SELECTED_TARGET_LANGUAGES`), the translation services' keys (`AUTH_KEYS`) and the device the
-//! local translation runs on (`SELECTED_TRANSLATION_COMPUTE_DEVICE`).
+//! `SELECTED_TARGET_LANGUAGES`) and the device the local translation runs on
+//! (`SELECTED_TRANSLATION_COMPUTE_DEVICE`). The translation services' keys (`AUTH_KEYS`) are an
+//! [`AuthKeys`](super::AuthKeys), of the same type as the recognition services' keys.
 //!
 //! Each setting's check in [`schema`](super::schema) keeps the rules: which engines, languages and
 //! devices there are, what a request may change and what the value keeps of a saved file. A type
@@ -26,19 +27,6 @@ pub const OWN_SLOT: &str = "1";
 
 /// The engine of a tab by default: the local translation (CTranslate2, now ONNX).
 pub const LOCAL_ENGINE: &str = "CTranslate2";
-
-/// The translation services that take a key (`AUTH_KEYS`), in the order of the setting.
-pub const KEY_SERVICES: [&str; 9] = [
-    "DeepL_API",
-    "Plamo_API",
-    "Gemini_API",
-    "OpenAI_API",
-    "OpenAI_Compatible",
-    "Groq_API",
-    "OpenRouter_API",
-    "Google_Cloud_API",
-    "Papago_API",
-];
 
 /// The compute types of the CPU (`Environment::cpu_device`).
 const CPU_COMPUTE_TYPES: [&str; 4] = ["auto", "float32", "int8", "int8_float32"];
@@ -309,60 +297,6 @@ impl<S: SlotsOfTab> SettingValue for TabLanguages<S> {
     }
     fn to_stored(&self) -> Value {
         Value::Object(self.tabs().map(|(tab, slots)| (tab.to_owned(), slots.to_value())).collect())
-    }
-    fn holds(value: &Value) -> bool {
-        Self::from_stored(value).to_stored() == *value
-    }
-}
-
-// ------------------------------------------------------------------------- the keys
-
-/// `AUTH_KEYS`: the key of each translation service of [`KEY_SERVICES`], or none. The key store
-/// keeps them (`secrets`); in memory the setting holds them all. Its `Debug` names the services
-/// that have a key, never a key.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct AuthKeys {
-    /// In the order of [`KEY_SERVICES`].
-    keys: [Option<String>; KEY_SERVICES.len()],
-}
-
-impl AuthKeys {
-    fn index(service: &str) -> Option<usize> {
-        KEY_SERVICES.iter().position(|known| *known == service)
-    }
-
-    /// The key saved for `service`: none if there is none, or if the service takes no key here.
-    pub fn get(&self, service: &str) -> Option<&str> {
-        Self::index(service).and_then(|index| self.keys[index].as_deref())
-    }
-
-    /// Whether a key that is not empty is saved for `service`.
-    pub fn has(&self, service: &str) -> bool {
-        self.get(service).is_some_and(|key| !key.is_empty())
-    }
-
-    /// Sets the key of `service`, or removes it. `false`, and nothing changed, for a service that
-    /// takes no key here.
-    pub fn set(&mut self, service: &str, key: Option<&str>) -> bool {
-        let Some(index) = Self::index(service) else { return false };
-        self.keys[index] = key.map(str::to_owned);
-        true
-    }
-}
-
-impl std::fmt::Debug for AuthKeys {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let kept: Vec<&str> = KEY_SERVICES.iter().zip(&self.keys).filter(|(_, key)| key.is_some()).map(|(service, _)| *service).collect();
-        f.debug_struct("AuthKeys").field("kept", &kept).finish()
-    }
-}
-
-impl SettingValue for AuthKeys {
-    fn from_stored(value: &Value) -> Self {
-        Self { keys: KEY_SERVICES.map(|service| value.get(service).and_then(Value::as_str).map(str::to_owned)) }
-    }
-    fn to_stored(&self) -> Value {
-        Value::Object(KEY_SERVICES.iter().zip(&self.keys).map(|(service, key)| ((*service).to_owned(), json!(key))).collect())
     }
     fn holds(value: &Value) -> bool {
         Self::from_stored(value).to_stored() == *value

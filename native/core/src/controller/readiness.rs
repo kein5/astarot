@@ -14,7 +14,7 @@
 
 use super::Core;
 use crate::config::keys;
-use crate::voice_settings::{DirectMode, DirectSettings};
+use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::{ProfileSettings, Settings as SpeechServerSettings};
 use astarot_tts::settings::VoiceSettings;
@@ -311,7 +311,7 @@ impl Core {
             translation: self.local_translation_readiness(),
             recognition_models_missing: recognition_models_missing(
                 &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
-                &config.read_json(keys::REALTIME_ASR_SETTINGS),
+                &config.read(keys::REALTIME_ASR_SETTINGS),
                 speech_servers.profile(Profile::Asr),
             ),
             chat_reading: Some(self.chat_reading_readiness()),
@@ -360,8 +360,8 @@ impl Core {
 
 /// The local speech recognition on the bundled server needs the asr profile's model and its voice
 /// activity model. Unknown realtime settings ask for nothing.
-fn recognition_models_missing(engine: &Value, realtime: &Value, asr: &ProfileSettings) -> bool {
-    if engine.as_str() != Some(crate::languages::LOCAL_SPEECH_ENGINE) || realtime.get("server") != Some(&json!("bundled")) {
+fn recognition_models_missing(engine: &Value, realtime: &RealtimeAsrSettings, asr: &ProfileSettings) -> bool {
+    if engine.as_str() != Some(crate::languages::LOCAL_SPEECH_ENGINE) || !realtime.bundled() {
         return false;
     }
     !filled(&asr.model) || !filled(&asr.vad_model)
@@ -499,6 +499,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SettingValue;
 
     fn reasons(inputs: &Inputs) -> Vec<(&'static str, Reason)> {
         blocks(inputs).into_iter().map(|(feature, block)| (feature.id(), block.reason)).collect()
@@ -590,14 +591,15 @@ mod tests {
     #[test]
     fn recognition_needs_both_models_of_the_bundled_server_only() {
         let asr = |model: &str, vad: &str| servers(json!({ "asr": { "model": model, "vad_model": vad } })).profile(Profile::Asr).clone();
-        let bundled = json!({ "server": "bundled" });
+        let realtime = |value: Value| RealtimeAsrSettings::from_stored(&value);
+        let bundled = realtime(json!({ "server": "bundled" }));
         let engine = json!("SpeechCpp");
         assert!(!recognition_models_missing(&engine, &bundled, &asr("a.bin", "v.bin")));
         assert!(recognition_models_missing(&engine, &bundled, &asr("", "v.bin")));
         assert!(recognition_models_missing(&engine, &bundled, &asr("a.bin", "  ")));
-        assert!(!recognition_models_missing(&engine, &json!({ "server": "external" }), &asr("", "")));
+        assert!(!recognition_models_missing(&engine, &realtime(json!({ "server": "external" })), &asr("", "")));
         assert!(!recognition_models_missing(&json!("Whisper"), &bundled, &asr("", "")));
-        assert!(!recognition_models_missing(&engine, &json!(null), &asr("", "")), "unknown realtime settings ask for nothing");
+        assert!(!recognition_models_missing(&engine, &realtime(json!(null)), &asr("", "")), "unknown realtime settings ask for nothing");
     }
 
     /// The speech servers' settings with these profiles, as their check keeps them.

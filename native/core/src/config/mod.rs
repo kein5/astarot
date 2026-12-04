@@ -16,6 +16,7 @@ mod objects;
 mod persistence;
 pub mod schema;
 pub mod secrets;
+mod service_keys;
 mod translation;
 mod typed;
 
@@ -24,9 +25,12 @@ pub use persistence::{
     to_python_json, version_newer,
 };
 pub use objects::{AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, TranslationAffixes};
+pub use service_keys::{
+    AuthKeys, KEY_SERVICES, KeyServices, RecognitionServices, ServiceKeys, TRANSCRIPTION_KEY_SERVICES, TranscriptionKeys, TranslationServices,
+};
 pub use translation::{
-    AuthKeys, ComputeDevice, KEY_SERVICES, LOCAL_ENGINE, LanguageChoice, OWN_SLOT, Own, SlotsOfTab, TABS, TARGET_SLOTS, TabEngines,
-    TabLanguages, TabSlots, TargetLanguages, Targets, YourLanguages,
+    ComputeDevice, LOCAL_ENGINE, LanguageChoice, OWN_SLOT, Own, SlotsOfTab, TABS, TARGET_SLOTS, TabEngines, TabLanguages, TabSlots,
+    TargetLanguages, Targets, YourLanguages,
 };
 pub(crate) use persistence::{random_suffix, remove_leftover_temporaries, write_config};
 pub use typed::{
@@ -312,26 +316,15 @@ impl Config {
         stored
     }
 
-    /// Changes one translation service's key without overwriting another's (`updateCredential`).
-    pub fn update_translation_key(&self, service: &str, key: Option<&str>) -> Result<(), Invalid> {
-        let mut saved = self.read(keys::AUTH_KEYS);
+    /// Changes one service's key (`AUTH_KEYS` or `TRANSCRIPTION_AUTH_KEYS`) without overwriting
+    /// another's (`updateCredential`). A service that takes no key in `setting` is refused, and
+    /// nothing changes.
+    pub fn update_key<S: KeyServices>(&self, setting: Setting<ServiceKeys<S>>, service: &str, key: Option<&str>) -> Result<(), Invalid> {
+        let mut saved = self.read(setting);
         if !saved.set(service, key) {
-            return Err(Invalid { key: keys::AUTH_KEYS.name().to_string() });
+            return Err(Invalid { key: setting.name().to_string() });
         }
-        self.write(keys::AUTH_KEYS, saved).map(|_| ())
-    }
-
-    /// Changes one recognition service's key without overwriting another's (`updateCredential`).
-    /// The translation services' keys have a type of their own ([`Config::update_translation_key`]).
-    pub fn update_credential(&self, map: Setting<Value>, provider: &str, value: Option<&str>) -> Result<(), Invalid> {
-        let invalid = || Invalid { key: map.name().to_string() };
-        if map != keys::TRANSCRIPTION_AUTH_KEYS {
-            return Err(invalid());
-        }
-        let mut saved = self.read(map);
-        let entry = saved.get_mut(provider).ok_or_else(invalid)?;
-        *entry = value.map_or(Value::Null, |v| Value::String(v.to_string()));
-        self.write_json(map, saved).map(|_| ())
+        self.write(setting, saved).map(|_| ())
     }
 
     /// `revalidate_selected_models`: a saved model no longer offered moves to the first offered.

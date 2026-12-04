@@ -8,6 +8,7 @@
 //! [`models/voice_conversion/settings.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/settings.py
 
 use crate::config::SettingValue;
+use astarot_audio_routing::graph::Endpoint;
 use serde_json::{Map, Number, Value, json};
 
 pub const MAX_USER_TERMS: usize = 100;
@@ -254,6 +255,12 @@ pub fn vad_threshold_percent(value: &Value) -> Option<u8> {
         .filter(|percent| VAD_THRESHOLD_PERCENT.contains(percent))
 }
 
+/// The external server's address when none is saved.
+const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
+
+/// The sources of the realtime settings, in their order, and each one's language when none is saved.
+const SOURCE_LANGUAGES: [(&str, &str); 2] = [("mic", "ja"), ("speaker", "auto")];
+
 /// `realtime_settings.normalize_settings`, with `silence_duration_ms` of the core's own (#556).
 pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
     const INVALID: Invalid = Invalid::Settings;
@@ -280,7 +287,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
         return Err(INVALID);
     }
     let base_url = match object.get("base_url") {
-        None => "http://127.0.0.1:8080",
+        None => DEFAULT_BASE_URL,
         Some(Value::String(s)) => s,
         Some(_) => return Err(Invalid::BaseUrl),
     };
@@ -310,7 +317,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
             result.insert("vad_threshold".into(), json!(f64::from(percent) / 100.0));
         }
     }
-    for (source, default_language) in [("mic", "ja"), ("speaker", "auto")] {
+    for (source, default_language) in SOURCE_LANGUAGES {
         let empty = Map::new();
         let row = match object.get(source) {
             None => &empty,
@@ -354,6 +361,192 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
 /// `follow_devices`, or without it, whether no device is pinned here.
 pub fn follows_devices(row: &Value) -> bool {
     row.get("follow_devices").and_then(Value::as_bool).unwrap_or_else(|| row["endpoint"].is_null())
+}
+
+/// Which server realtime recognition listens through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RealtimeServer {
+    /// The user's own speech.cpp server on this computer, at `base_url`.
+    #[default]
+    External,
+    /// The bundled speech.cpp server the app starts (#1266).
+    Bundled,
+}
+
+impl RealtimeServer {
+    /// The server's name, as the settings save it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RealtimeServer::External => "external",
+            RealtimeServer::Bundled => "bundled",
+        }
+    }
+}
+
+/// The term dictionary of the realtime settings, as [`normalize_vocabulary`] keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Vocabulary {
+    /// Recognition uses the built-in VRChat terms too.
+    pub builtin: bool,
+    /// The user's terms (`written=reading,reading`), in their order.
+    pub terms: Vec<String>,
+    /// The built-in terms the user took out, by their written forms (#792).
+    pub removed: Vec<String>,
+}
+
+impl Default for Vocabulary {
+    fn default() -> Self {
+        Self::read(&Value::Null)
+    }
+}
+
+impl Vocabulary {
+    fn read(value: &Value) -> Self {
+        let texts = |key: &str| value.get(key).and_then(Value::as_array).map_or_else(Vec::new, |items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+        Self { builtin: value.get("builtin").and_then(Value::as_bool).unwrap_or(true), terms: texts("terms"), removed: texts("removed") }
+    }
+
+    /// The dictionary as the settings save it: `removed` only while it names a term.
+    pub fn to_value(&self) -> Value {
+        let mut saved = json!({ "builtin": self.builtin, "terms": self.terms });
+        if !self.removed.is_empty() {
+            saved["removed"] = json!(self.removed);
+        }
+        saved
+    }
+
+    /// Every term recognition uses, in the order it uses them
+    /// (`astarot_transcription::speechcpp::merged_terms`).
+    pub fn merged_terms(&self) -> Vec<String> {
+        astarot_transcription::speechcpp::merged_terms(&self.to_value())
+    }
+}
+
+/// A PipeWire endpoint as the settings save it ([`normalize_endpoint`]): its numbers as decimal text.
+fn endpoint_value(endpoint: &Endpoint) -> Value {
+    json!({ "cookie": endpoint.cookie.to_string(), "serial": endpoint.serial.to_string(), "name": endpoint.name, "media_class": endpoint.media_class })
+}
+
+/// An endpoint the settings saved, read back; `None` for anything else.
+fn read_endpoint(value: &Value) -> Option<Endpoint> {
+    Some(Endpoint {
+        cookie: value["cookie"].as_str()?.parse().ok()?,
+        serial: value["serial"].as_str()?.parse().ok()?,
+        name: value["name"].as_str()?.to_owned(),
+        media_class: value["media_class"].as_str()?.to_owned(),
+    })
+}
+
+/// What one source of realtime recognition (`mic`, `speaker`) listens to, and in which language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RealtimeInput {
+    /// A speech.cpp language code, or `auto`.
+    pub language: String,
+    /// The device chosen here, or none.
+    pub endpoint: Option<Endpoint>,
+    /// Without a device chosen here, the system's default device; with neither, a start is refused.
+    pub follow_default: bool,
+    /// The source listens to the Device page's choice instead (#1510): [`follows_devices`]. The
+    /// settings save it only where it says otherwise than whether no device is chosen here.
+    pub follow_devices: bool,
+}
+
+impl RealtimeInput {
+    fn read(row: &Value, default_language: &str) -> Self {
+        Self {
+            language: row.get("language").and_then(Value::as_str).unwrap_or(default_language).to_owned(),
+            endpoint: row.get("endpoint").and_then(read_endpoint),
+            follow_default: row.get("follow_default").and_then(Value::as_bool).unwrap_or(true),
+            follow_devices: follows_devices(row),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        let mut row = json!({ "language": self.language, "endpoint": self.endpoint.as_ref().map_or(Value::Null, endpoint_value), "follow_default": self.follow_default });
+        if self.follow_devices != self.endpoint.is_none() {
+            row["follow_devices"] = json!(self.follow_devices);
+        }
+        row
+    }
+}
+
+/// `REALTIME_ASR_SETTINGS` as its check ([`normalize_realtime`]) keeps it (#1477): the server, the
+/// model, the dictionary, the timing and each source's input. The check keeps the rules. This type
+/// reads the value the check left, field by field: a field that is missing or of another type,
+/// which no checked value has, reads as the field's default, the one a value without it is given
+/// (the external server, no model, the built-in terms). It writes the form the check keeps, in the
+/// check's order, so the check passes it as it is and `config.json` holds the same bytes.
+///
+/// A new install's settings use the bundled server (`schema`); these defaults are those of a value
+/// that chose nothing, as a file saved before #1266 is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RealtimeAsrSettings {
+    pub server: RealtimeServer,
+    /// The external server's address on this computer, as `astarot_tts::settings::local_url`
+    /// writes it.
+    pub base_url: String,
+    /// The model the settings page starts with; empty for none chosen.
+    pub model: String,
+    pub vocabulary: Vocabulary,
+    /// The silence that ends an utterance, in milliseconds, if the user chose one (#556): one of
+    /// [`SILENCE_DURATION_MS`].
+    pub silence_duration_ms: Option<u32>,
+    /// How sure the speech detection must be that it hears speech, in hundredths, if the user
+    /// chose it (#392): one of [`VAD_THRESHOLD_PERCENT`]. The settings save it as a fraction.
+    pub vad_threshold_percent: Option<u8>,
+    pub mic: RealtimeInput,
+    pub speaker: RealtimeInput,
+}
+
+impl Default for RealtimeAsrSettings {
+    fn default() -> Self {
+        Self::from_stored(&Value::Null)
+    }
+}
+
+impl RealtimeAsrSettings {
+    /// Whether recognition listens through the bundled server.
+    pub fn bundled(&self) -> bool {
+        self.server == RealtimeServer::Bundled
+    }
+}
+
+impl SettingValue for RealtimeAsrSettings {
+    fn from_stored(value: &Value) -> Self {
+        let text = |key: &str, default: &str| value.get(key).and_then(Value::as_str).unwrap_or(default).to_owned();
+        let [(mic, mic_language), (speaker, speaker_language)] = SOURCE_LANGUAGES;
+        Self {
+            server: if value.get("server").and_then(Value::as_str) == Some(RealtimeServer::Bundled.as_str()) { RealtimeServer::Bundled } else { RealtimeServer::External },
+            base_url: text("base_url", DEFAULT_BASE_URL),
+            model: text("model", ""),
+            vocabulary: Vocabulary::read(value.get("vocabulary").unwrap_or(&Value::Null)),
+            silence_duration_ms: value.get("silence_duration_ms").and_then(Value::as_u64).and_then(|ms| u32::try_from(ms).ok()),
+            vad_threshold_percent: value.get("vad_threshold").and_then(vad_threshold_percent),
+            mic: RealtimeInput::read(value.get(mic).unwrap_or(&Value::Null), mic_language),
+            speaker: RealtimeInput::read(value.get(speaker).unwrap_or(&Value::Null), speaker_language),
+        }
+    }
+    fn to_stored(&self) -> Value {
+        let mut result = Map::new();
+        result.insert("version".into(), 1.into());
+        result.insert("server".into(), self.server.as_str().into());
+        result.insert("base_url".into(), self.base_url.clone().into());
+        result.insert("model".into(), self.model.clone().into());
+        result.insert("vocabulary".into(), self.vocabulary.to_value());
+        if let Some(ms) = self.silence_duration_ms {
+            result.insert("silence_duration_ms".into(), u64::from(ms).into());
+        }
+        if let Some(percent) = self.vad_threshold_percent {
+            result.insert("vad_threshold".into(), json!(f64::from(percent) / 100.0));
+        }
+        let [(mic, _), (speaker, _)] = SOURCE_LANGUAGES;
+        result.insert(mic.into(), self.mic.to_value());
+        result.insert(speaker.into(), self.speaker.to_value());
+        Value::Object(result)
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
 }
 
 /// The engine Python ran and the core cannot: Seed-VC ended with the Python backend (decision 10).
@@ -939,12 +1132,16 @@ mod tests {
                 ]),
                 follow in any::<bool>(),
                 devices in prop::option::of(any::<bool>()),
+                threshold in prop::option::of(VAD_THRESHOLD_PERCENT),
             ) {
                 let mut value = json!({
                     "server": if bundled { "bundled" } else { "external" }, "start_server": start,
                     "base_url": format!("http://127.0.0.1:{port}"),
                     "mic": { "language": mic_language, "follow_default": follow },
                 });
+                if let Some(percent) = threshold {
+                    value["vad_threshold"] = json!(f64::from(percent) / 100.0);
+                }
                 if let Some(devices) = devices {
                     value["mic"]["follow_devices"] = json!(devices);
                 }
@@ -967,6 +1164,11 @@ mod tests {
                         prop_assert_eq!(follows_devices(&settings["mic"]), devices.unwrap_or(true));
                         prop_assert_eq!(settings["mic"].get("follow_devices"), (devices == Some(false)).then_some(&json!(false)));
                         prop_assert!(follows_devices(&settings["speaker"]) && settings["speaker"].get("follow_devices").is_none());
+                        // The type reads the form the check keeps and writes the same bytes (#1477).
+                        let typed = RealtimeAsrSettings::from_stored(&settings);
+                        prop_assert_eq!(typed.to_stored().to_string(), settings.to_string());
+                        prop_assert_eq!(typed.mic.follow_devices, devices.unwrap_or(true));
+                        prop_assert_eq!(typed.vad_threshold_percent, threshold);
                     }
                     Err(code) => prop_assert!(bad_silence || bad_language, "{code:?}"),
                 }

@@ -634,7 +634,7 @@ impl Core {
             return error(UiErrorCode::AuthDeeplFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_translation_key(engine, Some(&key)).is_err() {
+        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::DeepL, &connected);
@@ -657,7 +657,7 @@ impl Core {
             return error(UiErrorCode::AuthGoogleCloudFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_translation_key(engine, Some(&key)).is_err() {
+        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::GoogleCloud, &connected);
@@ -707,7 +707,7 @@ impl Core {
         if self.config().read(keys::PAPAGO_CLIENT_ID) != client_id {
             return error(UiErrorCode::AuthPapagoFailed, current());
         }
-        if self.config().update_translation_key(engine, Some(&secret)).is_err() {
+        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&secret)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(Provider::Papago, &connected);
@@ -737,7 +737,7 @@ impl Core {
         if self.config().read_json(spec.selected) != previous {
             return error(spec.failed, current());
         }
-        if self.config().update_translation_key(engine, Some(&key)).is_err() {
+        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.translation.commit(spec.provider, &connected);
@@ -781,7 +781,7 @@ impl Core {
         {
             return error(UiErrorCode::AuthOpenaiCompatibleFailed, current());
         }
-        if self.config().update_translation_key(engine, Some(&key)).is_err() {
+        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
             return Reply::status(500, "Internal error");
         }
         self.commit_compatible(&connected);
@@ -855,7 +855,7 @@ impl Core {
                 return Reply::status(500, "Internal error");
             }
             if let (Some(key), Some(connected)) = (&key, &connected) {
-                if self.config().update_translation_key(engine, Some(key)).is_err() {
+                if self.config().update_key(keys::AUTH_KEYS, engine, Some(key)).is_err() {
                     return Reply::status(500, "Internal error");
                 }
                 self.commit_compatible(connected);

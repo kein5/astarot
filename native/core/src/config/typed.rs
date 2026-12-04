@@ -28,20 +28,22 @@
 //! [`objects`](super::objects): the experimental features, the avatar link's parameters and the
 //! message formats. The proxy conversation's options are [`ProxyOptions`], beside their check in
 //! the talk AI's controller, and its names a list of names. The direct voice settings are
-//! [`DirectSettings`], beside their check in `voice_settings`. The translation settings of
-//! [`translation`](super::translation) are each tab's engine and languages ([`TabEngines`],
-//! [`YourLanguages`], [`TargetLanguages`]), the services' keys ([`AuthKeys`]) and the local
-//! translation's device ([`ComputeDevice`]). Such a type reads the value with the
+//! [`DirectSettings`] and the realtime recognition settings [`RealtimeAsrSettings`], each beside
+//! its check in `voice_settings`. The translation settings of [`translation`](super::translation)
+//! are each tab's engine and languages ([`TabEngines`], [`YourLanguages`], [`TargetLanguages`]) and
+//! the local translation's device ([`ComputeDevice`]). The services' keys, translation's
+//! ([`AuthKeys`]) and recognition's ([`TranscriptionKeys`]), are of one type
+//! ([`ServiceKeys`](super::ServiceKeys)). Such a type reads the value with the
 //! setting's own normalization, or field by field where the check alone keeps the rules, and
 //! writes the form its check keeps, so `config.json` holds the same bytes. The other objects stay
 //! JSON, shaped by their checks.
 
 use super::{
     AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, TabEngines, TargetLanguages,
-    YourLanguages,
+    TranscriptionKeys, YourLanguages,
 };
 use crate::controller::talk_ai::ProxyOptions;
-use crate::voice_settings::DirectSettings;
+use crate::voice_settings::{DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_tts::settings::VoiceSettings;
 use serde_json::{Map, Value, json};
@@ -296,8 +298,9 @@ macro_rules! groups {
         /// Every key of the settings, with the type of its value.
         pub mod keys {
             use super::{
-                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions, Setting,
-                SpeechServerSettings, TabEngines, TargetLanguages, VoiceSettings, YourLanguages,
+                AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions,
+                RealtimeAsrSettings, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys, VoiceSettings,
+                YourLanguages,
             };
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
@@ -440,14 +443,14 @@ groups! {
         /// One of `SELECTABLE_TRANSCRIPTION_ENGINE_LIST`, or none chosen.
         engine: Option<String> = SELECTED_TRANSCRIPTION_ENGINE,
         /// The recognition services' keys, by service.
-        auth_keys: Value = TRANSCRIPTION_AUTH_KEYS,
+        auth_keys: TranscriptionKeys = TRANSCRIPTION_AUTH_KEYS,
         custom_url: String = TRANSCRIPTION_CUSTOM_URL,
         groq_whisper_model: Option<String> = SELECTED_GROQ_WHISPER_MODEL,
         openai_whisper_model: Option<String> = SELECTED_OPENAI_WHISPER_MODEL,
         custom_whisper_model: Option<String> = SELECTED_CUSTOM_WHISPER_MODEL,
         deepgram_model: Option<String> = SELECTED_DEEPGRAM_MODEL,
-        /// Realtime recognition: the server, the models and the timing.
-        realtime: Value = REALTIME_ASR_SETTINGS,
+        /// Realtime recognition: the server, the model, the dictionary, the timing and the inputs.
+        realtime: RealtimeAsrSettings = REALTIME_ASR_SETTINGS,
         /// Written for 0.5 and earlier (`LOCAL_ASR_MIGRATION_LATEST`).
         local_asr_migration: i64 = LOCAL_ASR_MIGRATION,
     }
@@ -826,7 +829,9 @@ mod tests {
         assert_eq!(YourLanguages::from_stored(&json!("Japanese")), YourLanguages::default());
         assert_eq!(TargetLanguages::from_stored(&json!([])), TargetLanguages::default());
         assert_eq!(AuthKeys::from_stored(&json!("key")), AuthKeys::default());
+        assert_eq!(TranscriptionKeys::from_stored(&json!("key")), TranscriptionKeys::default());
         assert_eq!(ComputeDevice::from_stored(&json!("cuda")), ComputeDevice::cpu());
+        assert_eq!(RealtimeAsrSettings::from_stored(&json!("bundled")), RealtimeAsrSettings::default());
     }
 
     #[test]
@@ -1120,13 +1125,113 @@ mod tests {
         assert!(!shown.contains("deepl-secret") && shown.contains("DeepL_API"), "{shown}");
         assert!(!AuthKeys::holds(&json!({ "DeepL_API": null })), "a part of the services");
 
-        assert_eq!(config.update_translation_key("Gemini_API", Some("gemini-secret")), Ok(()));
+        assert_eq!(config.update_key(keys::AUTH_KEYS, "Gemini_API", Some("gemini-secret")), Ok(()));
         assert_eq!(config.read_json(keys::AUTH_KEYS)["Gemini_API"], "gemini-secret");
         assert_eq!(config.read(keys::AUTH_KEYS).get("Gemini_API"), Some("gemini-secret"));
-        assert_eq!(config.update_translation_key("Gemini_API", None), Ok(()));
+        assert_eq!(config.update_key(keys::AUTH_KEYS, "Gemini_API", None), Ok(()));
         assert_eq!(config.translation().auth_keys, AuthKeys::default());
-        assert!(config.update_translation_key("Unknown_API", Some("x")).is_err(), "a service that takes no key here");
-        assert!(config.update_credential(keys::AUTH_KEYS.as_json(), "DeepL_API", Some("x")).is_err(), "the translation keys have their own");
+        assert!(config.update_key(keys::AUTH_KEYS, "Unknown_API", Some("x")).is_err(), "a service that takes no key here");
+        assert!(config.update_key(keys::AUTH_KEYS, "Deepgram", Some("x")).is_err(), "a recognition service");
+        assert_eq!(config.read(keys::TRANSCRIPTION_AUTH_KEYS), TranscriptionKeys::default(), "nothing changed");
+        config.close();
+    }
+
+    #[test]
+    fn the_recognition_keys_read_by_service_and_never_show_in_debug() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+
+        let stored = config.read_json(keys::TRANSCRIPTION_AUTH_KEYS);
+        assert!(TranscriptionKeys::holds(&stored));
+        assert_eq!(stored.to_string(), r#"{"Groq_Whisper":null,"OpenAI_Whisper":null,"Custom_Whisper":null,"Deepgram":null}"#);
+        let keys = TranscriptionKeys::from_stored(&json!({ "Deepgram": "dg-secret", "Custom_Whisper": "", "Groq_Whisper": 1, "DeepL_API": "x" }));
+        assert_eq!((keys.get("Deepgram"), keys.get("Custom_Whisper"), keys.get("Groq_Whisper"), keys.get("DeepL_API")), (Some("dg-secret"), Some(""), None, None));
+        assert!(keys.has("Deepgram") && !keys.has("Custom_Whisper") && !keys.has("Groq_Whisper"), "an empty key is no key");
+        let shown = format!("{keys:?}");
+        assert_eq!(shown, r#"TranscriptionKeys { kept: ["Custom_Whisper", "Deepgram"] }"#);
+        assert!(!TranscriptionKeys::holds(&json!({ "Deepgram": null })), "a part of the services");
+        // The services in their order, whatever order they were read in.
+        assert_eq!(keys.to_stored().to_string(), r#"{"Groq_Whisper":null,"OpenAI_Whisper":null,"Custom_Whisper":"","Deepgram":"dg-secret"}"#);
+
+        assert_eq!(config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "OpenAI_Whisper", Some("sk-secret")), Ok(()));
+        assert_eq!(config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)["OpenAI_Whisper"], "sk-secret");
+        assert!(config.transcription().auth_keys.has("OpenAI_Whisper"));
+        assert_eq!(config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "OpenAI_Whisper", None), Ok(()));
+        assert_eq!(config.read(keys::TRANSCRIPTION_AUTH_KEYS), TranscriptionKeys::default());
+        assert!(config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "DeepL_API", Some("x")).is_err(), "a translation service");
+        assert_eq!(config.read(keys::AUTH_KEYS), AuthKeys::default(), "nothing changed");
+        config.close();
+    }
+
+    #[test]
+    fn the_realtime_settings_read_field_by_field_and_write_the_form_their_check_keeps() {
+        use crate::voice_settings::{RealtimeServer, normalize_realtime};
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+
+        // A new install's: the bundled server, nothing chosen.
+        let stored = config.read_json(keys::REALTIME_ASR_SETTINGS);
+        assert!(RealtimeAsrSettings::holds(&stored));
+        let settings = config.read(keys::REALTIME_ASR_SETTINGS);
+        assert_eq!(settings.to_stored().to_string(), stored.to_string());
+        assert!(settings.bundled());
+        assert_eq!((settings.mic.language.as_str(), settings.speaker.language.as_str()), ("ja", "auto"));
+        assert!(settings.mic.follow_devices && settings.mic.endpoint.is_none() && settings.vocabulary.builtin);
+        // The defaults are those of a value that chose nothing, the external server among them.
+        assert_eq!(RealtimeAsrSettings::default().to_stored().to_string(), normalize_realtime(&json!({})).unwrap().to_string());
+        assert_eq!(RealtimeAsrSettings::default().server, RealtimeServer::External);
+        // A field that is missing or of another type reads as its default.
+        let odd = RealtimeAsrSettings::from_stored(&json!({
+            "server": "cloud", "model": 3, "silence_duration_ms": "600", "vad_threshold": 0.333,
+            "vocabulary": { "builtin": "no", "terms": ["猫丸", 1] }, "mic": { "endpoint": { "cookie": 1 }, "follow_default": "no" },
+        }));
+        assert_eq!((odd.server, odd.model.as_str(), odd.silence_duration_ms, odd.vad_threshold_percent), (RealtimeServer::External, "", None, None));
+        assert_eq!((odd.vocabulary.builtin, odd.vocabulary.terms.as_slice()), (true, ["猫丸".to_owned()].as_slice()));
+        assert_eq!((odd.mic.endpoint.as_ref(), odd.mic.follow_default), (None, true));
+
+        // The check's form of a value with every field chosen, and the type's, are the same bytes.
+        let chosen = normalize_realtime(&json!({
+            "server": "external", "base_url": "http://localhost:8081/", "model": "large v3",
+            "vocabulary": { "terms": ["Avatar Name=あ,い"], "removed": ["Friends+"], "builtin": false },
+            "silence_duration_ms": 600, "vad_threshold": 0.3,
+            "mic": { "language": "en", "follow_devices": false },
+            "speaker": { "endpoint": { "cookie": "42", "serial": "18446744073709551615", "name": "alsa_output.usb", "media_class": "Audio/Sink" }, "follow_default": false },
+        }))
+        .unwrap();
+        let kept = config.write_json(keys::REALTIME_ASR_SETTINGS, chosen.clone()).unwrap();
+        assert!(RealtimeAsrSettings::holds(&kept));
+        let settings = config.read(keys::REALTIME_ASR_SETTINGS);
+        assert_eq!(settings.to_stored().to_string(), chosen.to_string());
+        assert_eq!((settings.base_url.as_str(), settings.silence_duration_ms, settings.vad_threshold_percent), ("http://127.0.0.1:8081", Some(600), Some(30)));
+        assert_eq!((settings.vocabulary.terms.as_slice(), settings.vocabulary.removed.as_slice()), (["Avatar Name=あ,い".to_owned()].as_slice(), ["Friends+".to_owned()].as_slice()));
+        assert!(!settings.mic.follow_devices && settings.mic.follow_default);
+        let pinned = settings.speaker.endpoint.clone().unwrap();
+        assert_eq!((pinned.cookie, pinned.serial, pinned.media_class.as_str()), (42, u64::MAX, "Audio/Sink"));
+        assert!(!settings.speaker.follow_devices && !settings.speaker.follow_default);
+        // A part of the value, or a field it does not have, is not the form the check keeps.
+        assert!(!RealtimeAsrSettings::holds(&json!({ "server": "bundled" })));
+        let mut extra = kept.clone();
+        extra["start_server"] = json!(true);
+        assert!(!RealtimeAsrSettings::holds(&extra));
+
+        // Written through the type, the check keeps it as it is.
+        let mut changed = settings.clone();
+        changed.server = RealtimeServer::Bundled;
+        changed.vad_threshold_percent = Some(5);
+        changed.silence_duration_ms = None;
+        changed.vocabulary.removed.clear();
+        changed.speaker.follow_devices = true;
+        assert_eq!(config.write(keys::REALTIME_ASR_SETTINGS, changed.clone()), Ok(changed.clone()));
+        let written = config.read_json(keys::REALTIME_ASR_SETTINGS);
+        assert_eq!(written.to_string(), changed.to_stored().to_string());
+        assert_eq!((written["vad_threshold"].to_string(), written["vocabulary"].get("removed")), ("0.05".to_owned(), None));
+        assert_eq!(written["speaker"]["follow_devices"], true, "kept where it says otherwise than the pinned device");
+        assert_eq!(config.transcription().realtime, changed);
+        // A value the check refuses is not written.
+        let mut refused = changed.clone();
+        refused.silence_duration_ms = Some(50);
+        assert!(config.write(keys::REALTIME_ASR_SETTINGS, refused).is_err());
+        assert_eq!(config.read(keys::REALTIME_ASR_SETTINGS), changed);
         config.close();
     }
 

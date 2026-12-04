@@ -5,7 +5,9 @@
 //!
 //! [`src-python/config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
-use super::{AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, YourLanguages};
+use super::{
+    AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, TranscriptionKeys, YourLanguages,
+};
 use crate::languages;
 use crate::net_policy::valid_saved_api_url;
 use crate::voice_settings;
@@ -1323,7 +1325,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OLLAMA_URL", json!("http://localhost:11434")),
         ("PAPAGO_CLIENT_ID", json!("")),
         ("OPENAI_COMPATIBLE_URL", json!("https://api.openai.com/v1")),
-        ("TRANSCRIPTION_AUTH_KEYS", json!({ "Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null })),
+        // Every recognition service of `TRANSCRIPTION_KEY_SERVICES`, without a key.
+        ("TRANSCRIPTION_AUTH_KEYS", TranscriptionKeys::default().to_stored()),
         ("TRANSCRIPTION_CUSTOM_URL", json!("")),
         ("OVERLAY_SMALL_LOG_SETTINGS", overlay("HMD")),
         ("OVERLAY_LARGE_LOG_SETTINGS", overlay("LeftHand")),

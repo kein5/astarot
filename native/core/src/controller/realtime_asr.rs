@@ -33,13 +33,14 @@ use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
-use crate::config::{Setting, keys};
+use crate::config::{Setting, SettingValue, keys};
+use crate::voice_settings::{RealtimeAsrSettings, RealtimeInput, RealtimeServer};
 
 /// How long a microphone's utterance must sound as loud as the microphone threshold to be sent
 /// (#1516): the energy listener's `phrase_threshold`, 0.3 s.
 const QUIET_SOUND_MS: u32 = 300;
 
-const SETTINGS_KEY: Setting<Value> = keys::REALTIME_ASR_SETTINGS;
+const SETTINGS_KEY: Setting<RealtimeAsrSettings> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
 const ASR_START_FAILURES: [SpeechCode; 6] = [SpeechCode::SpeechServerOutOfMemory, SpeechCode::SpeechServerStartTimeout,
@@ -81,7 +82,7 @@ struct Owner {
 }
 
 struct State {
-    settings: Value,
+    settings: RealtimeAsrSettings,
     generation: [u64; 2],
     /// Ends the model list request of a start when its source's generation moves on
     /// ([`advance`]), so that a stop does not wait behind it (decision 81).
@@ -187,8 +188,7 @@ pub(crate) struct Realtime {
 
 impl Realtime {
     pub(crate) fn new(config: &crate::config::Config) -> Realtime {
-        let settings = crate::voice_settings::normalize_realtime(&config.read_json(SETTINGS_KEY))
-            .unwrap_or_else(|_| crate::voice_settings::normalize_realtime(&json!({})).unwrap_or_default());
+        let settings = config.read(SETTINGS_KEY);
         Realtime {
             state: Mutex::new(State {
                 settings,
@@ -239,26 +239,21 @@ fn spec(source: Source) -> &'static super::messages::Spec {
     }
 }
 
-/// An endpoint of the settings (`parse_endpoint`), already normalized.
-fn endpoint_of(value: &Value) -> Option<Endpoint> {
-    Some(Endpoint {
-        cookie: value["cookie"].as_str()?.parse().ok()?,
-        serial: value["serial"].as_str()?.parse().ok()?,
-        name: value["name"].as_str()?.to_string(),
-        media_class: value["media_class"].as_str()?.to_string(),
-    })
+/// The input of `source` in the realtime settings.
+fn input(settings: &RealtimeAsrSettings, source: Source) -> &RealtimeInput {
+    match source {
+        Source::Mic => &settings.mic,
+        Source::Speaker => &settings.speaker,
+    }
 }
 
 /// `realtime_endpoint`: the pinned endpoint, `Ok(None)` to resolve the system default.
-fn pinned_endpoint(settings: &Value, source: Source) -> Result<Option<Endpoint>, &'static str> {
-    let row = &settings[source.as_str()];
-    if row["endpoint"].is_null() {
-        if row["follow_default"] == false {
-            return Err(UiErrorCode::RealtimeEndpointRequired.as_str());
-        }
-        return Ok(None);
+fn pinned_endpoint(input: &RealtimeInput) -> Result<Option<Endpoint>, &'static str> {
+    match &input.endpoint {
+        Some(endpoint) => Ok(Some(endpoint.clone())),
+        None if input.follow_default => Ok(None),
+        None => Err(UiErrorCode::RealtimeEndpointRequired.as_str()),
     }
-    endpoint_of(&row["endpoint"]).map(Some).ok_or(UiErrorCode::RealtimeEndpointInvalid.as_str())
 }
 
 /// The endpoint of a Device page row among those realtime recognition lists (#1510): on Linux the
@@ -287,11 +282,6 @@ enum Starter {
     Page,
 }
 
-/// The saved silence that ends an utterance, if the user chose one.
-fn silence_duration(settings: &Value) -> Option<u32> {
-    settings.get("silence_duration_ms").and_then(Value::as_u64).and_then(|ms| u32::try_from(ms).ok())
-}
-
 impl Core {
     fn realtime(&self) -> &Realtime {
         &self.transcription().realtime
@@ -314,7 +304,7 @@ impl Core {
             return None;
         }
         let settings = self.vad_server_settings();
-        if settings["server"] == "bundled" {
+        if settings.bundled() {
             let servers = self.config().read(keys::SPEECH_SERVER_SETTINGS);
             let asr = servers.profile(Profile::Asr);
             return if asr.model.trim().is_empty() {
@@ -325,7 +315,7 @@ impl Core {
                 None
             };
         }
-        match settings["base_url"].as_str().and_then(speechcpp::local_url) {
+        match speechcpp::local_url(&settings.base_url) {
             Some(_) => None,
             None => Some(UiErrorCode::RealtimeBaseUrlInvalid.as_str()),
         }
@@ -339,12 +329,11 @@ impl Core {
             return None;
         }
         let settings = self.vad_server_settings();
-        if settings["server"] == "bundled" {
+        if settings.bundled() {
             return None;
         }
-        let reachable = settings["base_url"]
-            .as_str()
-            .and_then(|url| astarot_translation::http::Url::parse(url).ok())
+        let reachable = astarot_translation::http::Url::parse(&settings.base_url)
+            .ok()
             .and_then(|url| {
                 use std::net::ToSocketAddrs;
                 (url.host.trim_start_matches('[').trim_end_matches(']'), url.port).to_socket_addrs().ok()
@@ -405,7 +394,7 @@ impl Core {
     /// recording's thread.
     fn vad_server_url(&self, profile: Profile) -> Result<String, String> {
         let settings = self.vad_server_settings();
-        let base = if settings["server"] == "bundled" {
+        let base = if settings.bundled() {
             let row = self.speech_servers().state()[profile.name()].clone();
             let ready = row["state"] == "ready";
             if ready {
@@ -416,17 +405,15 @@ impl Core {
             }
             self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?
         } else {
-            settings["base_url"].as_str().unwrap_or("").to_string()
+            settings.base_url
         };
         speechcpp::local_url(&base).ok_or_else(|| UiErrorCode::RealtimeBaseUrlInvalid.to_string())
     }
 
-    /// The realtime settings as saved, normalized. Read from the settings, not the realtime
-    /// state, so that a recorder's lock is never held while the realtime lock is taken.
-    fn vad_server_settings(&self) -> Value {
-        crate::voice_settings::normalize_realtime(&self.config().read_json(SETTINGS_KEY))
-            .or_else(|_| crate::voice_settings::normalize_realtime(&json!({})))
-            .unwrap_or_default()
+    /// The realtime settings as saved. Read from the settings, not the realtime state, so that a
+    /// recorder's lock is never held while the realtime lock is taken.
+    fn vad_server_settings(&self) -> RealtimeAsrSettings {
+        self.config().read(SETTINGS_KEY)
     }
 
     fn vad_unavailable(&self, source: Source, reason: &str) {
@@ -453,10 +440,9 @@ impl Core {
     /// Language to prepare for microphone speech. Auto detection uses the tab's language
     /// until the recognizer reports the language of a final.
     pub(super) fn mic_speech_language(&self, fallback: Option<&str>) -> Option<String> {
-        let settings = self.config().read_json(SETTINGS_KEY);
-        match settings["mic"]["language"].as_str() {
-            Some(code) if code != "auto" => Self::realtime_language(code),
-            _ => fallback.map(str::to_owned),
+        match self.config().read(SETTINGS_KEY).mic.language.as_str() {
+            "auto" => fallback.map(str::to_owned),
+            code => Self::realtime_language(code),
         }
     }
 
@@ -498,7 +484,7 @@ impl Core {
             if !state.requested[index(source)] {
                 return None;
             }
-            state.settings.clone()
+            input(&state.settings, source).clone()
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
         self.capture_endpoint(&settings, source, platform.as_ref()).ok().map(|endpoint| endpoint.name)
@@ -507,7 +493,7 @@ impl Core {
     /// Whether a source listens on the bundled server (a download may not replace its model).
     pub(crate) fn realtime_uses_bundled_server(&self) -> bool {
         let state = self.realtime().state();
-        state.settings["server"] == "bundled" && state.requested.iter().any(|r| *r)
+        state.settings.bundled() && state.requested.iter().any(|r| *r)
     }
 
     /// `_invalidateRealtimeLocked`.
@@ -586,7 +572,7 @@ impl Core {
     }
 
     fn get_realtime_settings(&self) -> Reply {
-        ok(self.realtime().state().settings.clone())
+        ok(self.realtime().state().settings.to_stored())
     }
 
     /// `setRealtimeASRSettings`.
@@ -594,25 +580,30 @@ impl Core {
         let Some(RealtimeSettings(settings)) = settings else {
             return refused(400, UiErrorCode::RealtimeSettingsInvalid.as_str());
         };
+        let settings = RealtimeAsrSettings::from_stored(&settings);
         let vad = self.vad_available();
         {
             let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
             {
                 let mut state = self.realtime().state();
-                let old = state.settings.clone();
+                let old = &state.settings;
                 // The silence and the threshold are sent when a session starts, so a change starts
                 // both again.
-                let shared = ["server", "base_url", "model", "vocabulary", "silence_duration_ms", "vad_threshold"]
-                    .iter()
-                    .any(|key| settings[*key] != old[*key]);
-                for source in [Source::Mic, Source::Speaker] {
-                    if shared || settings[source.as_str()] != old[source.as_str()] {
+                let shared = settings.server != old.server
+                    || settings.base_url != old.base_url
+                    || settings.model != old.model
+                    || settings.vocabulary != old.vocabulary
+                    || settings.silence_duration_ms != old.silence_duration_ms
+                    || settings.vad_threshold_percent != old.vad_threshold_percent;
+                let changed = [Source::Mic, Source::Speaker].map(|source| (source, shared || input(&settings, source) != input(old, source)));
+                for (source, changed) in changed {
+                    if changed {
                         self.invalidate_locked(&mut state, source);
                     }
                 }
                 state.settings = settings.clone();
             }
-            let _ = self.config().write_json(SETTINGS_KEY, settings);
+            let _ = self.config().write(SETTINGS_KEY, settings);
         }
         self.vad_available_since(vad);
         for source in [Source::Mic, Source::Speaker] {
@@ -646,16 +637,19 @@ impl Core {
     fn realtime_models(&self, source: Option<ModelsSource>) -> Reply {
         let Some(ModelsSource(source)) = source else { return refused(400, UiErrorCode::RealtimeSourceInvalid.as_str()) };
         let profile = self.recognition_profile(source);
-        let settings = self.realtime().state().settings.clone();
+        let (server, base_url) = {
+            let state = self.realtime().state();
+            (state.settings.server, state.settings.base_url.clone())
+        };
         let mut result = json!({
-            "server": settings["server"],
-            "configured_url": settings["base_url"],
-            "base_url": settings["base_url"],
+            "server": server.as_str(),
+            "configured_url": base_url,
+            "base_url": base_url,
             "server_generation": null,
             "models": [],
             "error_code": null,
         });
-        if settings["server"] == "bundled" {
+        if server == RealtimeServer::Bundled {
             result["server_generation"] = self.speech_servers().state()[profile.name()]["generation"].clone();
             match self.speech_servers().hub().binding(profile) {
                 Ok(url) => result["base_url"] = json!(url),
@@ -733,7 +727,7 @@ impl Core {
     /// does not start it again.
     fn refuse_resume_after_asr_stop(&self) {
         let mut state = self.realtime().state();
-        if state.settings["server"] != "bundled" {
+        if !state.settings.bundled() {
             return;
         }
         for i in 0..2 {
@@ -960,7 +954,7 @@ impl Core {
     /// The bundled ASR servers the launch starts before any switch ([`launch_servers`]), from
     /// the saved settings.
     pub(crate) fn asr_servers_at_launch(&self) -> Vec<Profile> {
-        let bundled = self.vad_server_settings()["server"] == "bundled";
+        let bundled = self.vad_server_settings().bundled();
         let config = self.config();
         let vad = [config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)];
         let profiles = [Source::Mic, Source::Speaker].map(|source| self.recognition_profile(source));
@@ -979,9 +973,9 @@ impl Core {
     /// none for the source (a speaker on Linux). Otherwise the input chosen in the realtime
     /// settings. It asks the system for its lists: never called under the state's lock. A failure
     /// is the start's reason (`details.reason`): the capture's own code, or the core's.
-    fn capture_endpoint(&self, settings: &Value, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
+    fn capture_endpoint(&self, input: &RealtimeInput, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
         let reason = |error: CaptureError| error.code().to_owned();
-        if crate::voice_settings::follows_devices(&settings[source.as_str()]) {
+        if input.follow_devices {
             let devices = self.audio_devices();
             if devices.saved(source).auto {
                 return platform.default_endpoint(source).map_err(reason);
@@ -992,7 +986,7 @@ impl Core {
                 _ => platform.default_endpoint(source).map_err(reason),
             };
         }
-        match pinned_endpoint(settings, source) {
+        match pinned_endpoint(input) {
             Ok(Some(endpoint)) => Ok(endpoint),
             Ok(None) => platform.default_endpoint(source).map_err(reason),
             Err(code) => Err(code.into()),
@@ -1018,18 +1012,18 @@ impl Core {
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
         // Fail before loading a model for a missing device.
-        let endpoint = self.capture_endpoint(&settings, source, platform.as_ref())?;
+        let endpoint = self.capture_endpoint(input(&settings, source), source, platform.as_ref())?;
         if self.carries_own_voice(&endpoint.name) {
             return Err(UiErrorCode::RealtimeEndpointFeedback.as_str().into());
         }
-        let wanted = settings["model"].as_str().unwrap_or("");
+        let wanted = settings.model.as_str();
         if starter == Starter::Page && wanted.trim().is_empty() {
             return Err(UiErrorCode::RealtimeModelInvalid.as_str().into());
         }
         if !self.realtime_start_current(source, expected) {
             return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
-        let bundled = settings["server"] == "bundled";
+        let bundled = settings.bundled();
         // Each switch starts the server it uses (#1242): Listening's own, or Mic input's.
         let profile = self.recognition_profile(source);
         let base_url = if bundled {
@@ -1040,7 +1034,7 @@ impl Core {
             }
             self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?
         } else {
-            settings["base_url"].as_str().unwrap_or("").to_string()
+            settings.base_url.clone()
         };
         let Some(base) = speechcpp::local_url(&base_url) else {
             return Err(if starter == Starter::Page { UiErrorCode::RealtimeBaseUrlInvalid.as_str() } else { UiErrorCode::RealtimeModelsUnavailable.as_str() }.into());
@@ -1069,7 +1063,7 @@ impl Core {
         let Some(chosen) = chosen else {
             return Err(if wanted.is_empty() { UiErrorCode::RealtimeModelRequired.as_str() } else { UiErrorCode::RealtimeModelUnavailable.as_str() }.into());
         };
-        let language = settings[source.as_str()]["language"].as_str().unwrap_or("auto").to_string();
+        let language = input(&settings, source).language.clone();
         if !speechcpp::language_supported(&chosen, &language) {
             // The model's languages go with the answer, so the switch can offer them (#1225).
             let code = if language == "auto" { Code::RealtimeLanguageAutoUnsupported } else { Code::RealtimeLanguageUnsupported };
@@ -1079,9 +1073,9 @@ impl Core {
             base_url,
             model: chosen,
             language,
-            vocabulary: speechcpp::merged_terms(&settings["vocabulary"]),
-            silence_duration_ms: silence_duration(&settings),
-            vad_threshold_percent: settings.get("vad_threshold").and_then(crate::voice_settings::vad_threshold_percent),
+            vocabulary: settings.vocabulary.merged_terms(),
+            silence_duration_ms: settings.silence_duration_ms,
+            vad_threshold_percent: settings.vad_threshold_percent,
             diarizes,
             limits: limits.session,
             diagnostics: Some(self.transcription().diagnostics.clone()),
@@ -1177,9 +1171,9 @@ impl Core {
                 return;
             }
             let Some(owner) = &state.owners[i] else { return };
-            (state.settings.clone(), owner.endpoint.clone())
+            (input(&state.settings, source).clone(), owner.endpoint.clone())
         };
-        if !crate::voice_settings::follows_devices(&settings[source.as_str()]) {
+        if !settings.follow_devices {
             return;
         }
         let platform = (self.services().transcription.capture)(self.config().environment());
@@ -1286,14 +1280,14 @@ impl Core {
         let settings = {
             let state = self.realtime().state();
             precheck(&state)?;
-            state.settings.clone()
+            input(&state.settings, source).clone()
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
         let looked_up = self.capture_endpoint(&settings, source, platform.as_ref())?;
         let (generation, options, endpoint, detect, language) = {
             let mut state = self.realtime().state();
             precheck(&state)?;
-            if state.settings[source.as_str()] != settings[source.as_str()] {
+            if *input(&state.settings, source) != settings {
                 return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
             let endpoint = looked_up;
@@ -1302,7 +1296,7 @@ impl Core {
             }
             let mut options = prepared;
             let mut server_run = None;
-            if state.settings["server"] == "bundled" {
+            if state.settings.bundled() {
                 let hub = self.speech_servers().hub();
                 let run = hub.current_run(profile);
                 options.base_url = hub.binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;

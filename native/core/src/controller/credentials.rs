@@ -103,7 +103,7 @@ impl Core {
     /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models).
     pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_translation_key(engine, None).is_err() {
+        if self.config().update_key(keys::AUTH_KEYS, engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
         if let Some((list, selected)) = models {
@@ -117,7 +117,7 @@ impl Core {
     /// `delGroqWhisperAuthKey` and the other recognition services.
     fn delete_transcription_key(&self, service: &Transcription) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential(keys::TRANSCRIPTION_AUTH_KEYS, service.engine, None).is_err() {
+        if self.config().update_key(keys::TRANSCRIPTION_AUTH_KEYS, service.engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
         if service.engine == "Deepgram" {
@@ -211,8 +211,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.with(&format!("/delete/data/{name}_auth_key"), OPEN, move |core, _| core.delete_transcription_key(&service));
     }
     b.with("/set/data/custom_whisper_url", OPEN, |core, data| {
-        let key_saved =
-            |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS)["Custom_Whisper"].as_str().is_some_and(|key| !key.is_empty());
+        let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
         core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, data)
     });
 }

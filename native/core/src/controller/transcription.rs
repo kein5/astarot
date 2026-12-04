@@ -428,7 +428,7 @@ impl Core {
         let engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
         let Some(engine) = engine.as_str() else { return Err(UiErrorCode::TranscriptionEngineNotSelected) };
         let endpoints = &self.services().transcription.endpoints;
-        let key = |name: &str| config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)[name].as_str().unwrap_or("").to_string();
+        let key = |name: &str| config.read(keys::TRANSCRIPTION_AUTH_KEYS).get(name).unwrap_or_default().to_owned();
         let selected = |name: Setting<Option<String>>| config.read(name).unwrap_or_default();
         let built = match engine {
             "Groq_Whisper" | "OpenAI_Whisper" | "Custom_Whisper" => {
@@ -937,7 +937,7 @@ impl Core {
     fn commit_transcription_key(&self, engine: &str, key: &str, models: &[String], selected: &str, languages: Option<Map<String, Value>>) {
         let config = self.config();
         let Some((list, selected_key)) = model_keys(engine) else { return };
-        if config.update_credential(keys::TRANSCRIPTION_AUTH_KEYS, engine, Some(key)).is_err() {
+        if config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, engine, Some(key)).is_err() {
             return;
         }
         config.store_json(list, json!(models));
@@ -982,7 +982,7 @@ impl Core {
             let _guard = self.credential_lock.lock().unwrap();
             (
                 config.read_json(keys::TRANSCRIPTION_CUSTOM_URL),
-                config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)["Custom_Whisper"].clone(),
+                config.read(keys::TRANSCRIPTION_AUTH_KEYS).get("Custom_Whisper").map(str::to_owned),
                 config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL),
             )
         };
@@ -1002,7 +1002,7 @@ impl Core {
         let _guard = self.credential_lock.lock().unwrap();
         let now = (
             config.read_json(keys::TRANSCRIPTION_CUSTOM_URL),
-            config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)["Custom_Whisper"].clone(),
+            config.read(keys::TRANSCRIPTION_AUTH_KEYS).get("Custom_Whisper").map(str::to_owned),
             config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL),
         );
         if now != previous {
@@ -1015,7 +1015,7 @@ impl Core {
             (Some(key), Some((models, selected))) => self.commit_transcription_key("Custom_Whisper", key, &models, &selected, None),
             _ => {
                 // `delCustomWhisperAuthKey` (the lock is already held).
-                let _ = config.update_credential(keys::TRANSCRIPTION_AUTH_KEYS, "Custom_Whisper", None);
+                let _ = config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "Custom_Whisper", None);
                 config.store_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST, json!([]));
                 config.store_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, Value::Null);
                 self.notify("selectable_custom_whisper_model_list", json!([]));
@@ -1073,7 +1073,7 @@ impl Core {
     /// Asks one engine's service for its models with the saved key.
     fn check_transcription_engine(&self, engine: &str) -> TranscriptionCheck {
         let config = self.config();
-        let key = config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)[engine].as_str().unwrap_or("").to_string();
+        let key = config.read(keys::TRANSCRIPTION_AUTH_KEYS).get(engine).unwrap_or_default().to_owned();
         let transport = &self.services().transcription.transport;
         let endpoints = &self.services().transcription.endpoints;
         let none = TranscriptionCheck::default();
@@ -1115,7 +1115,7 @@ impl Core {
     /// address) is saved.
     fn deferred_transcription_engine(&self, engine: &str) -> TranscriptionCheck {
         let config = self.config();
-        let key = config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)[engine].as_str().is_some_and(|k| !k.is_empty());
+        let key = config.read(keys::TRANSCRIPTION_AUTH_KEYS).has(engine);
         let available = match engine {
             "Groq_Whisper" | "OpenAI_Whisper" | "Deepgram" => key,
             "Custom_Whisper" => key && !config.read(keys::TRANSCRIPTION_CUSTOM_URL).is_empty(),
