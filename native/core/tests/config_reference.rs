@@ -112,7 +112,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // USAGE_PRESETS (#554) and USAGE_ENVIRONMENT (#1569) are also ones: the Python backend has no
 // usage presets. FIRST_RUN_SETUP_AUTO_OPEN (#1572) too: the Python backend's first-run setup did
 // not open by itself. RVC_BLOCK_MS
-// (#531) too: Python's RVC always cut 80 ms blocks.
+// (#531) too: Python's RVC always cut 80 ms blocks. TTS_OUTPUT_VOLUME and RVC_OUTPUT_VOLUME
+// (#1835) too: the Python backend played the speech and the converted voice as they were made.
 // OSC_QUERY (#559) too: the Python backend could not turn OSCQuery off. CATALOG_LAYOUT too: the
 // Python backend's UI had no layouts of the model catalogs. The AI translation's temperature and
 // instructions (#392) too: Python sent neither. RELEASE_CHANNEL_CHOSEN (#466) too: Python always
@@ -129,7 +130,7 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
 // it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches.
-const CORE_ONLY_KEYS: [&str; 46] = [
+const CORE_ONLY_KEYS: [&str; 48] = [
     "OLLAMA_URL",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
@@ -137,6 +138,8 @@ const CORE_ONLY_KEYS: [&str; 46] = [
     "USAGE_ENVIRONMENT",
     "FIRST_RUN_SETUP_AUTO_OPEN",
     "RVC_BLOCK_MS",
+    "TTS_OUTPUT_VOLUME",
+    "RVC_OUTPUT_VOLUME",
     "OSC_QUERY",
     "CATALOG_LAYOUT",
     "LLM_TRANSLATION_TEMPERATURE",

@@ -92,8 +92,9 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 
 - Trigger: The user turns on "Text to speech (TTS)".
 - Main flow: The server that matches the source of the speech (input box, microphone, original or translation) and the language generates the voice, and the app plays it to the selected output device (a virtual microphone or the like). If the settings use the bundled server, the app waits for it to start.
+- Volume: The speech plays at the volume of `TTS_OUTPUT_VOLUME`: 50, 100 or 200 percent, which can change while it speaks ([Output volume of speech and the converted voice](data-and-persistence.md#output-volume-of-speech-and-the-converted-voice)).
 - When it goes wrong: If no source is selected, translation is unavailable, no server supports the language or there is no output, text to speech does not turn on, and the reason is shown.
-- Related: `/run/enable_tts`, `/get/data/voice_status`.
+- Related: `/run/enable_tts`, `/get/data/voice_status`, `/set/data/tts_output_volume`.
 
 ## UC-07 Convert your own voice and send it to VRChat
 
@@ -101,8 +102,9 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - Main flow: The voice from the selected microphone is converted with RVC and sent to the virtual microphone (the output device on Windows). It runs independently of text to speech. On Windows and Linux (x86-64), the runtime can be downloaded from the RVC page.
 - Device and processing for conversion: Under "Device and processing" on the RVC page, the user can choose the device for conversion (`rvc_device`: `auto`, `cuda`, `directml`, `cpu`), the number of CPU threads (`rvc_threads`: 0 to 64, 0 for automatic) and the input high-pass filter (`rvc_highpass`). They are saved in `DIRECT_VOICE_SETTINGS` and sent at start as `device`, `threads` and `highpass` in `options` of `/run/start_direct_voice`. The worker gets them as `--device`, `--threads` (not passed when it is 0) and `--highpass on|off`. All 3 can be left out, and when they are, and with old settings, the worker's defaults apply (`auto`, automatic, on). Items left at their defaults are not written to `config.json`. Version 0.4 discards the whole `DIRECT_VOICE_SETTINGS` when it has an item that 0.4 does not know, so if nothing was changed, the model and index choices survive a return to 0.4. A version that does not know `directml` resets the whole `DIRECT_VOICE_SETTINGS` to its defaults when the saved settings contain `directml`.
 - DirectML (Windows): `directml` uses the DirectML build of ONNX Runtime and converts on the GPU that DirectML rates highest for performance (on a PC with both an integrated and a discrete GPU, the discrete one). The DirectML build of ONNX Runtime is the runtime "ONNX Runtime · DirectML" (`onnxruntime-directml`) shared with translation, and it can also be downloaded from "Models and runtime" on the RVC page. At every start, the core looks for that runtime and, if it is downloaded, passes it to the worker with `--directml <lib>`. A folder cannot be passed in the start `options`. `auto` converts with CUDA if the RVC runtime is the CUDA build and can be used, otherwise with DirectML if the DirectML runtime is present, and on the CPU if neither is available. However, when DirectML runs on an integrated GPU (`Discrete` is `0` in ONNX Runtime's device detection), `auto` does not use DirectML and converts on the CPU. This is because an integrated GPU cannot convert fast enough; choosing `directml`, and the check when the runtime is downloaded, also use the integrated GPU. If the chosen GPU cannot run the check graph, conversion runs on the CPU through the same library. If `directml` is chosen and the runtime is missing, conversion does not start, with `vc_directml_missing`, and if DirectML cannot use the GPU, the worker exits with `vc_directml_unavailable`.
+- Volume: The converted voice plays at the volume of `RVC_OUTPUT_VOLUME`: 50, 100 or 200 percent, which can change while conversion runs ([Output volume of speech and the converted voice](data-and-persistence.md#output-volume-of-speech-and-the-converted-voice)).
 - Conversion on the CPU: When converting on the CPU (when `cpu` is chosen, and when `auto` cannot use a GPU), the worker converts a 0.5-second block of test sound before `ready` and measures how long it takes. If the faster of the 2 runs after the first one takes as long as the block or longer, the CPU of this PC cannot convert fast enough, and conversion does not start, with `vc_cpu_too_slow`.
-- Related: `/run/start_direct_voice`, `/run/stop_direct_voice`, `native/rvc-runtime/README.md`.
+- Related: `/run/start_direct_voice`, `/run/stop_direct_voice`, `/set/data/rvc_output_volume`, `native/rvc-runtime/README.md`.
 
 ## UC-08 Stop the voice and text to speech at once
 
@@ -347,8 +349,9 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 
 - きっかけ: 「テキスト読み上げ（TTS）」をオンにする。
 - 主な流れ: 読み上げの元（入力欄、マイク、原文か訳か）と言語に合うサーバーで声を作り、選んだ出力デバイス（仮想マイクなど）へ流す。同梱サーバーを使う設定なら起動を待つ。
+- 音量: 読み上げは`TTS_OUTPUT_VOLUME`の音量（50、100、200%）で流す。話している最中にも変えられる（[読み上げと変換した声の出力の音量](data-and-persistence.md#読み上げと変換した声の出力の音量)）。
 - うまくいかないとき: 読み上げの元が選ばれていない、翻訳が使えない、言語に対応するサーバーがない、出力先がない、のどれかなら理由を示してオンにしない。
-- 関係: `/run/enable_tts`、`/get/data/voice_status`。
+- 関係: `/run/enable_tts`、`/get/data/voice_status`、`/set/data/tts_output_volume`。
 
 ## UC-07 自分の声を変換してVRChatに流す
 
@@ -356,8 +359,9 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - 主な流れ: 選んだマイクの声をRVCで変換し、仮想マイク（Windowsでは出力デバイス）へ流す。読み上げとは独立して動く。WindowsとLinux（x86-64）では、RVCのページから実行環境を取得できる。
 - 変換に使うデバイスと処理: RVCのページの「変換に使うデバイスと処理」で、変換に使うデバイス（`rvc_device`: `auto`、`cuda`、`directml`、`cpu`）、CPUのスレッド数（`rvc_threads`: 0〜64、0は自動）、入力のハイパスフィルター（`rvc_highpass`）を選べる。`DIRECT_VOICE_SETTINGS`に保存し、開始のときに`/run/start_direct_voice`の`options`の`device`、`threads`、`highpass`として送る。ワーカーには`--device`、`--threads`（0のときは渡さない）、`--highpass on|off`で渡す。3つとも省略でき、省略したときと古い設定はワーカーの既定（`auto`、自動、オン）になる。既定のままの項目は`config.json`に書かない。0.4は知らない項目があると`DIRECT_VOICE_SETTINGS`全体を捨てるので、変えていなければ0.4に戻してもモデルとインデックスの指定が残る。`directml`を保存した設定は、それを知らない版では`DIRECT_VOICE_SETTINGS`ごと既定に戻る。
 - DirectML（Windows）: `directml`はDirectML版のONNX Runtimeで、DirectMLが性能を最も高く見積もるGPU（内蔵と単体のGPUがあるPCでは単体のGPU）で変換する。DirectML版のONNX Runtimeは、翻訳と共用の実行環境「ONNX Runtime · DirectML」（`onnxruntime-directml`）で、RVCのページの「モデルと実行環境」からも取得できる。コアは開始のたびにその実行環境を探し、取得済みならワーカーに`--directml <lib>`で渡す。開始の`options`ではフォルダを渡せない。`auto`は、RVCの実行環境がCUDA版で使えればCUDA、そうでなくDirectMLの実行環境があればDirectML、どちらもなければCPUで変換する。ただしDirectMLが内蔵のGPUで動くとき（ONNX Runtimeの機器の検出で`Discrete`が`0`）は、`auto`ではDirectMLを使わずCPUで変換する。内蔵のGPUでは変換が間に合わないためで、`directml`を選んだときと実行環境の取得の確認では内蔵のGPUも使う。選んだGPUが確認のグラフを動かせないときは、同じライブラリのCPUで変換する。`directml`を選んで実行環境がないときは`vc_directml_missing`で開始せず、DirectMLでGPUを使えないときはワーカーが`vc_directml_unavailable`で終わる。
+- 音量: 変換した声は`RVC_OUTPUT_VOLUME`の音量（50、100、200%）で流す。変換の最中にも変えられる（[読み上げと変換した声の出力の音量](data-and-persistence.md#読み上げと変換した声の出力の音量)）。
 - CPUでの変換: CPUで変換するとき（`cpu`を選んだときと、`auto`でGPUを使えないとき）、ワーカーは`ready`の前に試しの音で0.5秒のブロックを変換し、かかった時間を測る。最初の1回のあとの2回のうち速いほうがブロックの長さ以上なら、そのPCのCPUでは変換が間に合わないので、`vc_cpu_too_slow`で開始しない。
-- 関係: `/run/start_direct_voice`、`/run/stop_direct_voice`、`native/rvc-runtime/README.md`。
+- 関係: `/run/start_direct_voice`、`/run/stop_direct_voice`、`/set/data/rvc_output_volume`、`native/rvc-runtime/README.md`。
 
 ## UC-08 声と読み上げをすぐ止める
 

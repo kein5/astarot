@@ -39,6 +39,7 @@ use astarot_audio_routing::monitor::{MonitorOptions, MonitorSpec, MonitorTee};
 use astarot_audio_routing::mute_state::MuteState;
 use astarot_audio_routing::router::{Output, PlaybackToken};
 use astarot_audio_routing::voice_route::{MuteBus, RouteOptions, VoiceRoute};
+use astarot_audio_routing::volume::{UNITY, VolumeLevel, VolumeStage};
 use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_tts::Code as TtsCode;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
@@ -46,14 +47,14 @@ use astarot_tts::engines::EngineClient;
 use astarot_tts::in_app_voicevox::InAppVoicevox;
 use astarot_tts::listener::{ListenerMonitor, ListenerMonitors, ProcessExit};
 use astarot_tts::message_hook::{TranscriptUpdate, TranslationTarget, chat_event, microphone_event, microphone_original_event};
-use astarot_tts::playback::{AudioRouter, FirstAudio, Monitor, OutputSink};
+use astarot_tts::playback::{AudioRouter, FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
 use astarot_tts::scheduler::{BusOptions, MonitorRequest, Synthesizer};
 use astarot_tts::settings::{self as tts_settings, VoiceSettings};
-use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
+use astarot_tts::{AudioFrame, CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions, SetupRequest};
 use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, MicrophoneTap, SpeakFailure, VcProcess, VcRoute};
-use crate::config::{Setting, SettingValue, keys};
+use crate::config::{Config, Setting, SettingValue, keys};
 use crate::protocol::input::{DirectStart, EngineVoicesQuery, RvcAudition, TtsModelQuery, TtsOn, VcRuntimeCancel, VoiceAudition};
 use crate::voice_settings::{DirectMode, DirectSettings};
 
@@ -311,6 +312,73 @@ impl Monitor for TeeMonitor {
     }
 }
 
+/// The volume `key` holds now (`TTS_OUTPUT_VOLUME` or `RVC_OUTPUT_VOLUME`, #1835): the voice
+/// reads it at each block, so a change is heard at once. 100 once the settings are gone.
+fn volume_of(config: &Arc<Config>, key: Setting<i64>) -> VolumeLevel {
+    let config = Arc::downgrade(config);
+    Arc::new(move || config.upgrade().and_then(|config| u16::try_from(config.read(key)).ok()).unwrap_or(UNITY))
+}
+
+/// The speech the TTS output plays, at the volume of `TTS_OUTPUT_VOLUME` (#1835, decision 2 (a) of
+/// 2026-12-04): the output and its monitor hear it at that volume, a saved phrase's audio too.
+/// Speech through the conversion does not come here: the conversion plays it at its own volume
+/// (`RVC_OUTPUT_VOLUME`).
+struct LeveledSpeech {
+    router: AudioRouter,
+    volume: VolumeLevel,
+}
+
+impl SpeechRouter for LeveledSpeech {
+    fn play(&self, frames: Frames, device: &str, token: &CancelToken, on_first_audio: FirstAudio<'_>, monitor: Option<Arc<dyn Monitor>>) -> Result<(), TtsError> {
+        self.router.play(Box::new(Leveled::new(frames, self.volume.clone())), device, token, on_first_audio, monitor)
+    }
+}
+
+/// `frames` cut into the 10 ms blocks the output writes, each at the volume read just before it is
+/// handed on, so that a change is heard within 10 ms also in a frame that holds a whole sentence or
+/// a saved phrase's whole audio. An empty frame goes on as it is.
+struct Leveled {
+    frames: Frames,
+    volume: VolumeLevel,
+    stage: Option<VolumeStage>,
+    /// The frame being cut, and how many of its bytes have gone on.
+    current: Option<(AudioFrame, usize)>,
+}
+
+impl Leveled {
+    fn new(frames: Frames, volume: VolumeLevel) -> Self {
+        Self { frames, volume, stage: None, current: None }
+    }
+}
+
+impl Iterator for Leveled {
+    type Item = Result<AudioFrame, SpeechError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some((frame, sent)) = &mut self.current {
+                let (rate, channels, pcm) = (frame.sample_rate(), frame.channels(), frame.pcm());
+                if *sent < pcm.len() {
+                    // As `AudioRouter` writes them: 10 ms, whole frames of samples.
+                    let block = (rate as usize / 100).max(1) * usize::from(channels) * 2;
+                    let end = (*sent + block).min(pcm.len());
+                    let stage = self.stage.get_or_insert_with(|| VolumeStage::new(rate));
+                    let leveled = stage.apply(&pcm[*sent..end], channels, (self.volume)()).into_owned();
+                    *sent = end;
+                    // Whole samples of the frame's own format, which it had passed.
+                    return Some(Ok(AudioFrame::new(leveled, rate, channels).expect("a part of a frame is a frame")));
+                }
+                self.current = None;
+            }
+            match self.frames.next()? {
+                Ok(frame) if frame.pcm().is_empty() => return Some(Ok(frame)),
+                Ok(frame) => self.current = Some((frame, 0)),
+                Err(error) => return Some(Err(error)),
+            }
+        }
+    }
+}
+
 /// Direct voice as the conversion speech goes through (ADR-007).
 struct Speaker(Arc<DirectVoice>);
 
@@ -372,6 +440,7 @@ impl Voice {
             let settings = weak.clone();
             let runtimes_root = env.state_dir.join("vc_runtimes");
             let taps = microphone_tap.clone();
+            let volume = volume_of(config, keys::RVC_OUTPUT_VOLUME);
             Arc::new(move |options, monitor, output| {
                 // Seed-VC ran on Python and ended with it; a start of it fails as one whose
                 // runtime is missing did.
@@ -395,6 +464,8 @@ impl Voice {
                 // may have been set up since the app started.
                 let directml = astarot_voice_conversion::runtime::directml_libraries(&runtimes_root).map(|found| found.lib);
                 let process = VcProcess::rvc(&options, &worker, directml.as_deref(), route, monitor)?;
+                // The converted voice at its own volume (#1835), speech through it too.
+                process.set_output_volume(volume.clone());
                 // Whoever holds the microphone's hearing now hears what this conversion captures.
                 let taps = taps.clone();
                 process.set_microphone_tap(Some(Arc::new(move |pcm: &[u8]| {
@@ -412,7 +483,8 @@ impl Voice {
         let factory = move |device: &str, rate: u32, channels: u16| -> Result<Box<dyn OutputSink>, TtsError> {
             Ok(Box::new(Sink(output_platform.speech_output(device, rate, channels).map_err(tts_error)?)))
         };
-        let mut options = BusOptions::new(Arc::new(AudioRouter::new(Arc::new(factory))));
+        let speech = LeveledSpeech { router: AudioRouter::new(Arc::new(factory)), volume: volume_of(config, keys::TTS_OUTPUT_VOLUME) };
+        let mut options = BusOptions::new(Arc::new(speech));
         let voicevox_places = VoicevoxPlaces {
             worker: platform.voicevox_worker(&app_dir),
             runtimes_root: env.state_dir.join("vc_runtimes"),
@@ -2305,6 +2377,31 @@ mod tests {
     /// A probe that must never run: an owned server's port is not probed.
     fn no_probe() -> Probe {
         Arc::new(|_: &Address, _: &Event| panic!("an owned server's port was probed"))
+    }
+
+    #[test]
+    fn a_volume_changed_in_the_middle_of_a_long_frame_is_heard_from_the_next_10_ms() {
+        // #1835 decision 2 (a): a saved phrase's audio comes as one frame. The speech is cut into
+        // the 10 ms blocks the output writes, and the volume is read for each.
+        use std::sync::atomic::AtomicU16;
+        let percent = Arc::new(AtomicU16::new(100));
+        let read = percent.clone();
+        let tone = |samples: &[i16]| -> Vec<u8> { samples.iter().flat_map(|s| s.to_le_bytes()).collect() };
+        // 25 ms at 8 kHz: two blocks of 80 samples and one of 40, then an empty frame.
+        let frames: Frames = Box::new(vec![Ok(AudioFrame::mono(tone(&[1000; 200]), 8000).unwrap()), Ok(AudioFrame::mono(Vec::new(), 8000).unwrap())].into_iter());
+        let mut leveled = Leveled::new(frames, Arc::new(move || read.load(Ordering::SeqCst)));
+        let mut block = || leveled.next().expect("a block").expect("no error").pcm().to_vec();
+        assert_eq!(block(), tone(&[1000; 80]), "the first 10 ms at 100");
+        percent.store(50, Ordering::SeqCst);
+        let turned = block();
+        assert_eq!((turned.len(), &turned[turned.len() - 2..]), (160, &500i16.to_le_bytes()[..]), "turned down over the next 10 ms");
+        assert_eq!(block(), tone(&[500; 40]));
+        assert!(block().is_empty(), "the empty frame goes on as it is");
+        assert!(leveled.next().is_none());
+        // A stereo frame is cut into 10 ms of both channels.
+        let stereo: Frames = Box::new(std::iter::once(Ok(AudioFrame::new(tone(&[1000; 200]), 8000, 2).unwrap())));
+        let lengths: Vec<usize> = Leveled::new(stereo, Arc::new(|| 100)).map(|block| block.unwrap().pcm().len()).collect();
+        assert_eq!(lengths, [320, 80]);
     }
 
     #[test]

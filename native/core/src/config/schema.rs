@@ -104,6 +104,15 @@ pub fn is_valid_rvc_block(ms: u32) -> bool {
     ms == astarot_voice_conversion::worker::AUTO_BLOCK_MS || astarot_voice_conversion::protocol::Block::from_ms(ms).is_some()
 }
 
+/// The output volumes of the speech and of the converted voice, in percent (#1835, decision 2 (a)
+/// of 2026-12-04): small, medium (the voice as it is made) and large, as the VR panel offers them.
+pub const OUTPUT_VOLUMES: [u16; 3] = [50, astarot_audio_routing::volume::UNITY, 200];
+
+/// `TTS_OUTPUT_VOLUME` and `RVC_OUTPUT_VOLUME`: one of [`OUTPUT_VOLUMES`].
+pub fn is_valid_output_volume(value: &Value) -> bool {
+    value.as_u64().filter(|_| value.is_u64()).and_then(|percent| u16::try_from(percent).ok()).is_some_and(|percent| OUTPUT_VOLUMES.contains(&percent))
+}
+
 pub fn is_valid_port(value: &Value) -> bool {
     value.as_i64().is_some_and(|port| value.is_i64() && (1..=65535).contains(&port))
 }
@@ -1080,6 +1089,13 @@ pub fn keys() -> Vec<Key> {
         // and converts. A key of its own: an older version that reads DIRECT_VOICE_SETTINGS
         // refuses a field it does not know, and would reset the model and index with it.
         key("RVC_BLOCK_MS", managed(Ty::Int, false, |v, _| is_valid_rvc_block_ms(v))),
+        // Core only (#1835, decision 2 (a) of 2026-12-04): the volume, in percent, of the speech
+        // the TTS output plays and of the voice the conversion plays (`OUTPUT_VOLUMES`). Keys of
+        // their own, as RVC_BLOCK_MS: an older version refuses VOICE_SETTINGS or
+        // DIRECT_VOICE_SETTINGS with a field it does not know, a change of VOICE_SETTINGS cuts the
+        // speech, and DIRECT_VOICE_SETTINGS waits for the conversion to stop.
+        key("TTS_OUTPUT_VOLUME", managed(Ty::Int, false, |v, _| is_valid_output_volume(v))),
+        key("RVC_OUTPUT_VOLUME", managed(Ty::Int, false, |v, _| is_valid_output_volume(v))),
         key("REALTIME_ASR_SETTINGS", validated(|v, _| voice_settings::normalize_realtime(v).ok())),
         key("SPEECH_SERVER_SETTINGS", validated(|v, _| astarot_speech_server::settings::normalize_settings(v).ok().map(|s| s.to_json()))),
         key("WEBSOCKET_SERVER", b()),
@@ -1378,6 +1394,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("VOICE_SETTINGS", voice),
         ("DIRECT_VOICE_SETTINGS", voice_settings::default_direct()),
         ("RVC_BLOCK_MS", json!(astarot_voice_conversion::worker::DEFAULT_BLOCK_MS)),
+        ("TTS_OUTPUT_VOLUME", json!(astarot_audio_routing::volume::UNITY)),
+        ("RVC_OUTPUT_VOLUME", json!(astarot_audio_routing::volume::UNITY)),
         ("REALTIME_ASR_SETTINGS", realtime),
         ("SPEECH_SERVER_SETTINGS", speech),
         ("WEBSOCKET_SERVER", json!(false)),

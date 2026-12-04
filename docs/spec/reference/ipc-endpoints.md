@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (593: get 261, set 150, delete 13, enable 53, disable 56, run 60)
+## Requests (597: get 263, set 152, delete 13, enable 53, disable 56, run 60)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -70,6 +70,10 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/voice_settings` | get | accepted | useVoice.updateSettings | masked in the log |
 | `/get/data/rvc_block_ms` | get | accepted | useAdvancedSettings.updateFromBackendRvcBlockMs |  |
 | `/set/data/rvc_block_ms` | set | accepted | useAdvancedSettings.setSuccessRvcBlockMs |  |
+| `/get/data/tts_output_volume` | get | accepted | — |  |
+| `/set/data/tts_output_volume` | set | accepted | — |  |
+| `/get/data/rvc_output_volume` | get | accepted | — |  |
+| `/set/data/rvc_output_volume` | set | accepted | — |  |
 | `/get/data/version` | get | accepted | useSoftwareVersion.updateSoftwareVersion |  |
 | `/get/data/transparency` | get | accepted | useAppearance.updateFromBackendTransparency |  |
 | `/set/data/transparency` | set | accepted | useAppearance.setSuccessTransparency |  |
@@ -714,10 +718,12 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
-## Endpoints with no receiver in the UI (16)
+## Endpoints with no receiver in the UI (20)
 
 If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
 
+- `/get/data/rvc_output_volume`
+- `/get/data/tts_output_volume`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -734,6 +740,8 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
+- `/set/data/rvc_output_volume`
+- `/set/data/tts_output_volume`
 
 ## Routes only in the UI (64)
 
@@ -816,7 +824,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（593件: 取得 261、設定 150、削除 13、有効化 53、無効化 56、実行 60）
+## 要求（597件: 取得 263、設定 152、削除 13、有効化 53、無効化 56、実行 60）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -874,6 +882,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/voice_settings` | 取得 | 可 | useVoice.updateSettings | ログで伏せる |
 | `/get/data/rvc_block_ms` | 取得 | 可 | useAdvancedSettings.updateFromBackendRvcBlockMs |  |
 | `/set/data/rvc_block_ms` | 設定 | 可 | useAdvancedSettings.setSuccessRvcBlockMs |  |
+| `/get/data/tts_output_volume` | 取得 | 可 | — |  |
+| `/set/data/tts_output_volume` | 設定 | 可 | — |  |
+| `/get/data/rvc_output_volume` | 取得 | 可 | — |  |
+| `/set/data/rvc_output_volume` | 設定 | 可 | — |  |
 | `/get/data/version` | 取得 | 可 | useSoftwareVersion.updateSoftwareVersion |  |
 | `/get/data/transparency` | 取得 | 可 | useAppearance.updateFromBackendTransparency |  |
 | `/set/data/transparency` | 設定 | 可 | useAppearance.setSuccessTransparency |  |
@@ -1518,10 +1530,12 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
-## UIに受信先がないエンドポイント（16件）
+## UIに受信先がないエンドポイント（20件）
 
 200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
+- `/get/data/rvc_output_volume`
+- `/get/data/tts_output_volume`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -1538,6 +1552,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
+- `/set/data/rvc_output_volume`
+- `/set/data/tts_output_volume`
 
 ## UIだけにあるルート（64件）
 
