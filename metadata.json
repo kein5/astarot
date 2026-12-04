@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-04T00:16:04Z",
-  "commit": "5ad917dcd259e5d09303b17d3f75b3d1808ff550",
-  "workflow_run_id": 47232648029,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47232648029",
+  "updated_at": "2026-12-04T00:18:43Z",
+  "commit": "d3bec41a7f465a8e70843ca3aaf1af33161b3787",
+  "workflow_run_id": 47232663824,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47232663824",
   "ui": {
     "lines": {
-      "covered": 18761,
-      "total": 18875,
-      "pct": 99.39
+      "covered": 19102,
+      "total": 19402,
+      "pct": 98.45
     },
     "unit": {
       "passed": true,
-      "files": 213,
-      "tests": 2255,
+      "files": 218,
+      "tests": 2275,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 246,
-      "tests": 2097,
+      "files": 247,
+      "tests": 2105,
       "failed": 0
     },
     "other": {
@@ -29,24 +29,24 @@
     }
   },
   "rust_coverage": {
-    "covered": 67875,
-    "count": 77721,
-    "pct": 87.33,
+    "covered": 68221,
+    "count": 78081,
+    "pct": 87.37,
     "measured_crates": 23
   },
   "status": {
     "unit_passed": false,
     "integration_passed": true,
     "jobs": {
-      "integration (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "integration (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
       "rust-coverage": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "integration (windows-latest)": "failure",
+      "integration (ubuntu-latest)": "success",
+      "crates (windows-latest)": "success",
+      "headless (windows-latest)": "success",
+      "core-integration (windows-latest)": "success",
       "headless (ubuntu-latest)": "success",
-      "headless (windows-latest)": "success"
+      "crates (ubuntu-latest)": "success"
     },
     "src_tauri_passed": false,
     "reasons": [
