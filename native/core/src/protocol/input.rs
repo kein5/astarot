@@ -949,9 +949,10 @@ impl FromRequest for Option<EnginesChoice> {
 }
 
 impl EnginesChoice {
-    /// The engines in the tabs' order. The saved engines are the setting's check's to keep.
-    pub fn to_value(&self) -> Value {
-        Value::Object(TABS.iter().zip(&self.engines).map(|(tab, engine)| ((*tab).to_owned(), json!(engine))).collect())
+    /// The engines in the tabs' order, moved into the value, not copied. The saved engines are the
+    /// setting's check's to keep.
+    pub fn into_value(self) -> Value {
+        Value::Object(TABS.iter().zip(self.engines).map(|(tab, engine)| ((*tab).to_owned(), Value::String(engine))).collect())
     }
 }
 
@@ -1599,7 +1600,7 @@ mod tests {
         let engines = |data: Value| Option::<EnginesChoice>::from_request(&data);
         let chosen = engines(json!({ "3": "Nope", "1": "DeepL_API", "2": "" })).expect("each tab names a string");
         // Whether an engine can be selected is the setting's check's, which keeps the saved one.
-        assert_eq!(chosen.to_value().to_string(), r#"{"1":"DeepL_API","2":"","3":"Nope"}"#);
+        assert_eq!(chosen.into_value().to_string(), r#"{"1":"DeepL_API","2":"","3":"Nope"}"#);
         for bad in [
             json!(null),
             json!("DeepL_API"),
