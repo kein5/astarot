@@ -88,6 +88,45 @@ test("an off while a start waits is sent at once, and again when the start answe
     runtime.store.set(stores.Atom_IsOpenedConfigPage, { state: "ok", data: true });
     receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
     assert.equal(sent.length, 4, "not turned on while the settings are open");
+    // Nor while what asked is paused by then (the VR routes, while the app updates itself).
+    runtime.store.set(stores.Atom_IsOpenedConfigPage, { state: "ok", data: false });
+    let updating = false;
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true, () => updating);
+    updating = true;
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.equal(sent.length, 4, "not turned on while the app updates itself");
+});
+
+// #1077: "stop all" while a start waits, then a preset that turns the same input on. The latest wish,
+// on, is what the core ends on, whether it answers the off or gives it up (423).
+test("an on after an off sent while a start waits is sent at once and lasts", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const sent: string[] = [];
+    const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
+    });
+    stores.sessionRegistry.backend_subprocess = unchecked({});
+    const mic = stores.SWITCH_STATES.transcription_send;
+    const answer = (endpoint: string, enabled: boolean) => receiverOf(runtime.store, endpoint)?.receive(enabled, endpoint);
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    subject.setMainSwitch("transcription_send", true);
+    assert.deepEqual(sent, ["/set/disable/transcription_send", "/set/enable/transcription_send"]);
+    // The core answers them in order: the start on, the off off, the on on. Nothing more is sent.
+    answer("/set/enable/transcription_send", true);
+    answer("/set/disable/transcription_send", false);
+    answer("/set/enable/transcription_send", true);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(runtime.store.get(mic.atomInstance), { state: "ok", data: true });
+    // The off given up (423) leaves no wish behind: a later off of the user's own stays off.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    subject.setMainSwitch("transcription_send", true);
+    answer("/set/enable/transcription_send", true);
+    answer("/set/enable/transcription_send", true);
+    answer("/set/disable/transcription_send", false);
+    assert.equal(sent.length, 4, "the user's own off is not turned on again");
 });
 
 // The VR language window asks for the language settings again when it opens.

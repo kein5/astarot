@@ -181,6 +181,20 @@ test("a preset that needs text to speech while it stops turns it on once it stop
     stopped.runVrRouteAction({ stop_all: true });
     stopped.setTts({ on: false, pending: false });
     assert.ok(!stopped.calls.some(call => call[0] === "toggleTts"), "stop all let the wish go");
+
+    // A switch whose stop is not answered yet still reads on: the same.
+    const stillOn = await setup({ tts: { on: true, pending: true }, voiceState: { ttsPending: { intent: false } } });
+    stillOn.runVrRouteAction({ preset: "nonverbal" });
+    await stillOn.settled();
+    assert.ok(!stillOn.calls.some(call => call[0] === "toggleTts"), "not pressed while it stops");
+    stillOn.setTts({ on: false, pending: false });
+    assert.deepEqual(stillOn.calls.filter(call => call[0] === "toggleTts"), [["toggleTts"]]);
+    const rvcStillOn = await setup({ rvc: { on: true, pending: true }, voiceState: { directPending: { intent: false }, directState: { stopping: true } } });
+    rvcStillOn.runVrRouteAction({ preset: "voice_changer" });
+    await rvcStillOn.settled();
+    assert.ok(!rvcStillOn.calls.some(call => call[0] === "toggleRvc"), "not pressed while it stops");
+    rvcStillOn.setRvc({ on: false, pending: false });
+    assert.deepEqual(rvcStillOn.calls.filter(call => call[0] === "toggleRvc"), [["toggleRvc"]]);
 });
 // The settings opened while text to speech or the voice changer still stopped: the preset's on is
 // let go, as the settings pause the route presses.

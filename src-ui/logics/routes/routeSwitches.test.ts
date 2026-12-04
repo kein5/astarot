@@ -107,6 +107,13 @@ test("turning a route on turns its input on, and turning it off leaves the input
     assert.deepEqual(routeChanges(sources(), "voice_rvc", "on", true), [{ kind: "switch", id: "rvc", on: true }]);
     assert.deepEqual(routeChanges(sources({ voice: { conversion: "on" } }, { rvc: on }), "voice_rvc", "on", false),
         [{ kind: "switch", id: "rvc", on: false }, { kind: "voice_settings", value: { conversion: "off" } }]);
+    // An input that is on but stopping ("stop all" just before) is asked on too: the main window
+    // turns it on once the stop answers (setMainSwitch).
+    const micChatboxOff = { ...DEFAULT_CORE_ROUTES, mic_chatbox: { on: false, translate: false } };
+    assert.deepEqual(routeChanges(sources({ routes: micChatboxOff }, { transcription_send: { on: true, pending: true } }), "voice_chatbox", "on", true), [
+        { kind: "switch", id: "transcription_send", on: true },
+        { kind: "route_switches", value: { mic_chatbox: { on: true } } },
+    ]);
     // A press that changes nothing, and a route that cannot be turned on, change nothing.
     assert.deepEqual(routeChanges(sources(), "voice_chatbox", "on", false), []);
     assert.deepEqual(routeChanges(sources(), "others_voice_tts", "on", true), []);

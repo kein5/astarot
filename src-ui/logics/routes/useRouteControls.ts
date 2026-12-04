@@ -95,8 +95,9 @@ const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" 
                     return;
                 }
                 if (!voiceSwitch.on && !voiceSwitch.pending) { toggle(); return; }
-                // On while it stops (a preset after "stop all"): pressed once the stop is done.
-                if (!voiceSwitch.on && !starting) {
+                // On while it stops (a preset after "stop all"): pressed once the stop is done. A
+                // switch may still read on while it stops (its stop not answered yet).
+                if (!starting && (!voiceSwitch.on || voiceSwitch.pending)) {
                     const stop = store.sub(target, () => {
                         const now = store.get(target);
                         if (now.pending) return;
@@ -109,7 +110,7 @@ const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" 
                 }
                 return;
             }
-            setMainSwitch(change.id, change.on);
+            setMainSwitch(change.id, change.on, routesPaused);
             return;
         }
         case "voice_settings":

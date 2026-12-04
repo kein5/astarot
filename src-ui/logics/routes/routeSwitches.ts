@@ -154,8 +154,10 @@ export type RouteChange =
     | { readonly kind: "route_switches"; readonly value: Readonly<Partial<Record<CoreRouteId, { on?: boolean; translate?: boolean }>>> }
     | { readonly kind: "stop_voice" };
 
+// An input that is on but changing may be stopping ("stop all" pressed just before): it is asked on
+// too, and the main window turns it on once the stop answers.
 const turnOn = (s: RouteSources, id: InputSwitchId | "translation"): RouteChange[] => {
-    const on = id === "translation" ? s.translation : s.switches[id].on;
+    const on = id === "translation" ? s.translation : s.switches[id].on && !s.switches[id].pending;
     return on ? [] : [{ kind: "switch", id, on: true }];
 };
 
