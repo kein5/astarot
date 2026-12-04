@@ -301,6 +301,7 @@ Stages 1 to 4 of [How to proceed](#how-to-proceed) have been implemented. Stage 
 
 - The fold's line shows not "the number of changed values" but main values chosen for each page (on or off, counts, seconds and so on). The UI does not hold the default values of many settings, so it cannot count the changes correctly.
 - The VR UI was not put in the `EXPERIMENTAL_FEATURES` dictionary. It is listed on the Experimental page with its existing saved value `OVERLAY_VR_PANEL`. The saved form does not change, so the value of users who had it on carries over as it is. Putting it in the dictionary needs a rewrite of the VR overlay processing and a check on real SteamVR hardware, so that is decided separately.
+- **Note** (2026-12-04): Q-05 was reversed with #1077 (decision 9 (a)). The VR UI is on the "Captions and VR" page again, and the Experimental page no longer lists it. Its saved value is still `OVERLAY_VR_PANEL`, so nothing is carried over.
 - The TTS page's "More settings" is inside the TTS settings form, so the save bar can save it together with the rest of the form. That puts it above "Models and servers".
 - The worker settings on the RVC page stay in their existing fold (inside the RVC form). "More settings" holds input forwarding.
 - On the "Captions and VR" page, turning on the VR captions became 2 checkboxes in view, single line and multiple lines, and "Enable" was removed from the position and look editing.
@@ -617,6 +618,7 @@ flowchart TD
 
 - 畳みの行には、「変えてある値の数」ではなく、ページごとに選んだ主な値（オン・オフ、件数、秒数など）を出します。既定値を UI が持っていない設定が多く、変えた数を正しく数えられないためです。
 - VR パネルは、`EXPERIMENTAL_FEATURES` の辞書には入れず、前からの保存値 `OVERLAY_VR_PANEL` のまま実験的機能のページに並べました。保存の形を変えないので、オンにしていた人の値はそのまま引き継がれます。辞書へ入れるには VR オーバーレイの処理の書き換えと SteamVR の実機での確認が要るため、別に決めます。
+- **注記**（2026-12-04）: Q-05 は #1077 の判断 9 (a) で戻しました。VR パネルは「字幕とVR」のページに戻り、実験的機能のページには並べません。保存値は `OVERLAY_VR_PANEL` のままなので、値を移す処理は要りません。
 - TTS のページの「詳細設定」は、保存バーで一緒に保存できるように、TTS の設定のフォームの中に置きました。そのため「モデルとサーバー」より上にあります。
 - RVC のページのワーカーの設定は、前からの畳み（RVC のフォームの中）のままにしました。「詳細設定」には入力音声の転送を入れています。
 - 「字幕とVR」のページでは、VR の字幕の有効化を一行と複数行の 2 つのチェックボックスにして表に出し、位置や見た目の編集から「有効にする」を外しました。

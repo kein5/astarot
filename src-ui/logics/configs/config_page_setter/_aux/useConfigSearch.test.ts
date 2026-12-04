@@ -113,7 +113,7 @@ const NOT_SETTINGS: ReadonlySet<string> = new Set([
     // What a device choice shows when nothing was found (#1266).
     "device.none_found",
     // What the buttons that open another page say is done there: the row they sit on is the
-    // result (PagePointer). The others are in their row's group (vr_panel_pointer, osc_pointer).
+    // result (PagePointer). The others are in their row's group (osc_pointer).
     "vrchat.tts_output_action", "device.mute_sync_action",
     // The sentence of a row that leads to another page; the row is found by its label.
     "vrchat.tts_output_pointer", "device.mute_sync_pointer",

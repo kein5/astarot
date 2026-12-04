@@ -1189,10 +1189,14 @@ config_page:
         desktop_overlay_opacity:
             label: "字幕の背景の濃さ"
             desc: "0%にすると背景の板が消えて、縁取りのある文字だけになります。"
-        vr_panel_pointer:
-            label: "VR UI（VRの中の操作パネル）"
-            desc: "手首のランチャーとウィンドウで、まだ試験中の機能です。"
-            action: "VR UIを設定"
+        # The VR UI (#1077, decision 9 (a)): on this page again, out of the experimental features.
+        section_label_vr_panel: "VR UI（VRの中の操作パネル）"
+        vr_panel:
+            label: "VR UIを表示する"
+            desc: "VRの中に手首のランチャーとウィンドウを出します。機能と経路の切り替えや、ログ・言語・設定の操作をVRの中でできます。字幕のオーバーレイとは別に使えます。"
+            reset_launcher:
+                label: "ランチャーの位置と大きさを初期に戻す"
+                desc: "VRの中でランチャーが見つからなくなったときに使います。左手の手首に初期の位置と大きさで戻ります。"
         voice_typing_mode:
             label: "音声タイピングモード"
             desc: "文字起こしされたテキストをアクティブな入力欄へと自動的に貼り付けます。\n※クリップボードを使います。LinuxではX11／XWaylandのウィンドウ（Protonで動くVRChatなど）に貼り付けます。入力デバイスの操作を許可するか、デスクトップが最初に確認することがあります。"
@@ -1560,12 +1564,6 @@ config_page:
                     slash: "名前の最初と最後に/は使えません。/を2つ続けることもできません。"
                     taken: "この名前はほかの値が使っています。値ごとに別の名前にしてください。"
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
-            vr_panel:
-                label: "VR UIを表示する"
-                desc: "VRの中に、機能のオン／オフやログ・言語・設定を操作できる手首のランチャーとウィンドウを表示します。字幕のオーバーレイとは別に使えます。試験中の機能です。"
-                reset_launcher:
-                    label: "ランチャーの位置と大きさを初期に戻す"
-                    desc: "VRの中でランチャーが見つからなくなったときに使います。左手の手首に初期の位置と大きさで戻ります。"
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
@@ -1754,7 +1752,14 @@ vr_panel:
     routes:
         window: "経路"
         stop_all: "全部止める"
-        presets: "プリセット"
+        # The presets turn the routes (#1077, decision 6 (b)): named apart from the usage presets
+        # (#554), which only choose what is shown.
+        presets: "経路をまとめて切り替え"
+        preset_names:
+            translation: "翻訳の経路"
+            nonverbal: "無言の経路"
+            voice_changer: "ボイチェンの経路"
+            accessibility: "字幕の経路"
         send: "送る"
         receive: "受け取る"
         pair_name: "{{side}}言語は{{from}}から{{to}}。押すと言語を変えます"

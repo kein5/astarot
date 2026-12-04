@@ -24,6 +24,9 @@ export interface TuckedPageSettings {
     readonly rvcBlockMs?: unknown; // RvcBlockMs, 0 (automatic) by default
     // Experimental (experimental_features)
     readonly experimentalFeatures?: unknown; // ExperimentalFeatures, every one off by default
+    // Captions and VR (vr), not behind 「ほかのページ」 but left out by the purposes without VR (the
+    // voice changer alone): the VR UI, which was on Experimental while it was on trial (#1077,
+    // decision 9 (a)), keeps its page in the menu while it is on, as Experimental did.
     readonly vrPanel?: unknown; // IsEnabledOverlayVrPanel, off by default
 }
 
@@ -40,17 +43,19 @@ const advancedSetUp = (settings: TuckedPageSettings) =>
     || changed(settings.oscIpAddress, OSC_DEFAULTS.ip) || changed(settings.oscPort, OSC_DEFAULTS.port)
     || settings.oscQuery === false || changed(settings.rvcBlockMs, 0);
 
-// Whether the user turned on something on Experimental: a feature on trial, or the VR UI.
+// Whether the user turned on a feature on trial on Experimental.
 const experimentalSetUp = (settings: TuckedPageSettings) => {
     const features = settings.experimentalFeatures;
-    const anyFeature = typeof features === "object" && features !== null && Object.values(features).some(isOn);
-    return anyFeature || isOn(settings.vrPanel);
+    return typeof features === "object" && features !== null && Object.values(features).some(isOn);
 };
 
-// The pages behind 「ほかのページ」 that hold a setting the user turned on or changed: they stay in
-// the menu whatever the purposes (★4). In the menu's order.
-export const surfacedPages = (settings: TuckedPageSettings): string[] => TUCKED_TABS.filter(tab =>
-    (tab === "advanced_settings" && advancedSetUp(settings)) || (tab === "experimental_features" && experimentalSetUp(settings)));
+// The pages that hold a setting the user turned on or changed: they stay in the menu whatever the
+// purposes (★4). The pages behind 「ほかのページ」, and the VR page while the VR UI is on. In the
+// menu's order (the VR page comes before the tucked ones).
+export const surfacedPages = (settings: TuckedPageSettings): string[] => [
+    ...(isOn(settings.vrPanel) ? ["vr"] : []),
+    ...TUCKED_TABS.filter(tab => (tab === "advanced_settings" && advancedSetUp(settings)) || (tab === "experimental_features" && experimentalSetUp(settings))),
+];
 
 // Whether a saved API key is there: the UI keeps "" or null for none (ui_config_setter.ts).
 export const hasSavedKey = (value: unknown): boolean => typeof value === "string" && value.trim() !== "";

@@ -115,7 +115,8 @@ export const SidebarSection = () => {
     );
 };
 
-// The pages behind 「ほかのページ」 that hold a setting the user turned on or changed (presetSurfaces.ts).
+// The pages that hold a setting the user turned on or changed (presetSurfaces.ts): those behind
+// 「ほかのページ」, and the VR page while the VR UI is on (#1077).
 const useSurfacedPages = (): string[] => {
     const websocket = useSettingValue("EnableWebsocket").data;
     const obsBrowserSource = useSettingValue("EnableObsBrowserSource").data;

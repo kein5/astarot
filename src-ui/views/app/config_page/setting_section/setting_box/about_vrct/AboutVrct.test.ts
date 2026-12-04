@@ -117,6 +117,7 @@ for (const language of ["en", "ja"]) {
             "./DesktopCaptionOverlay": { DesktopCaptionOverlay: "desktop" },
             "./OverlayFontFamily": { OverlayFontFamily: "font" },
             "./SteamVrAutoLaunch": { SteamVrAutoLaunch: "steamvr-auto-launch" },
+            "./VrPanelSettings": { VrPanelSettings: "vr-panel-settings" },
             "@logics_configs": { useVr: () => ({ currentOverlaySmallLogSettings: { data: settings }, currentOverlayLargeLogSettings: {} }) },
             "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: true } }) },
         });

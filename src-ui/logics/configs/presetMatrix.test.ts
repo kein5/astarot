@@ -76,8 +76,9 @@ test("a switch that is on, or a set-up page, is never hidden by any combination"
     for (const picked of COMBINATIONS) {
         for (const id of MAIN_SWITCHES) assert.ok(isSwitchShown(picked, id, true), `${label(picked)}: ${id}`);
     }
-    // What keeps a tucked page in sight does not depend on the purposes.
-    assert.deepEqual(surfacedPages({ websocket: true, vrPanel: true }), [...TUCKED_TABS]);
+    // What keeps a page in sight does not depend on the purposes: the tucked pages, and the VR page
+    // while the VR UI is on (#1077, decision 9 (a)).
+    assert.deepEqual(surfacedPages({ websocket: true, experimentalFeatures: { saved_phrases: true }, vrPanel: true }), ["vr", ...TUCKED_TABS]);
 });
 
 test("what the pages fold follows the switches each combination shows, and the environment", () => {
