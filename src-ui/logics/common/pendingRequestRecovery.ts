@@ -273,26 +273,29 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
             if (latest.get(endpoint) !== reading || reading.version !== reading.control.version) return false;
         }
         const control = controls.get(endpoint);
-        // How the newest write ended: its answer tells the value, and a refusal does not (a 500 reads
-        // the control again below, which takes the place of a read held back). A read's answer tells
-        // nothing of a write: a read it held back stays owed.
+        // A read of this window's that a newer write overtook: its answer is older than that write, and
+        // neither settles its wait nor replaces its value.
+        if (status === 200 && control && own && own.endpoint === control.read && !newest(control, own)) return false;
+        // How the newest write ended: only its success tells the value. A refusal of any status does
+        // not, and sends a read held back for it (a 500 reads the control again below in its place). A
+        // read's answer tells nothing of a write: a read it held back stays owed.
         const newestWrite = control && own && own.endpoint !== control.read && newest(control, own) ? control : undefined;
-        if (newestWrite && isAnswer(status)) {
-            const told = !RELEASING_STATUSES.includes(status);
+        const told = status === 200;
+        if (newestWrite) {
             newestWrite.ended = { version: newestWrite.version, told };
             if (told) newestWrite.owed = undefined;
         }
-        if (!RELEASING_STATUSES.includes(status)) return true;
+        const owedRead = newestWrite && !told && status !== 500 ? newestWrite.owed : undefined;
         // The refusal of a line this window sent puts its control back only while the line is the
         // control's newest: a write sent after it waits for its own answer. A refusal of a line this
         // window does not know (the other window's, or one without a request_id) is matched by its
         // endpoint.
-        if (!control || (own && !newest(control, own))) return true;
-        control.restore((result as { data?: unknown } | null | undefined)?.data, false, true);
-        // Never retry a write, nor recursively retry a failed recovery GET. A refusal that reads
-        // nothing again sends a read it held back.
-        const readWith = status === 500 && control.read !== endpoint ? send : control.owed;
-        if (control.read && readWith) resync(control, control.read, readWith);
+        if (control && RELEASING_STATUSES.includes(status) && !(own && !newest(control, own))) {
+            control.restore((result as { data?: unknown } | null | undefined)?.data, false, true);
+            // Never retry a write, nor recursively retry a failed recovery GET.
+            if (status === 500 && control.read && control.read !== endpoint) resync(control, control.read, send);
+        }
+        if (owedRead && control?.read) resync(control, control.read, owedRead);
         return true;
     };
     return { register, holds: endpoint => controls.has(endpoint), beginSend, failSend, unanswered, receive, stop: () => {

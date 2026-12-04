@@ -382,7 +382,8 @@ test("a read refused after a newer write was sent leaves that write waiting", ()
     const subject = setup();
     subject.line("/get/data/osc_port", "read");
     subject.line("/set/data/osc_port", "write");
-    subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 423, request_id: "read" }, subject.send);
+    // The routes still handle the refusal (its notice); only the control waits on.
+    assert.equal(subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 423, request_id: "read" }, subject.send), true);
     assert.equal(subject.value.state, "pending");
 });
 
@@ -629,6 +630,8 @@ test("a read held back for a newer write is sent when that write ends without te
     const ends: [string, (subject: ReturnType<typeof setup>, newer: HeldLine) => void, number][] = [
         ["failed send", (subject, newer) => { subject.recovery.failSend(newer, 9002, false); }, 2],
         ["refusal without a read", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 423, request_id: "newer" }, subject.send); }, 2],
+        // A 400 is the routes' error to handle, not a value the core confirmed.
+        ["400", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 400, result: { data: 9000 }, request_id: "newer" }, subject.send); }, 2],
         ["answer", subject => {
             subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9002, request_id: "newer" }, subject.send);
             subject.line("/set/data/osc_port", "next");
@@ -656,6 +659,7 @@ test("a held-back read is sent when the newer write ended first without telling 
     const ends: [string, (subject: ReturnType<typeof setup>, newer: HeldLine) => void, number][] = [
         ["failed send", (subject, newer) => { subject.recovery.failSend(newer, 9002, false); }, 2],
         ["refusal without a read", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 423, request_id: "newer" }, subject.send); }, 2],
+        ["400", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 400, result: { data: 9000 }, request_id: "newer" }, subject.send); }, 2],
         ["answer", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9002, request_id: "newer" }, subject.send); }, 1],
     ];
     for (const [end, ending, reads] of ends) {
@@ -688,6 +692,57 @@ test("an ordinary read's answer leaves a held-back read owed", () => {
     assert.equal(subject.reads.length, 1, "the owed read waits for the write");
     subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 423, request_id: "newer" }, subject.send);
     assert.equal(subject.reads.length, 2, "the owed read is sent");
+});
+
+// CodeRabbit on #1842: only the newest write's own end sends a read held back for it. A refusal of
+// another line of the setting, the other window's or one without a request_id, puts the control back
+// as before but leaves the read owed.
+test("a refusal of another line leaves a held-back read owed for the newest write", () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.line("/set/data/osc_port", "newer");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+    for (const request_id of [undefined, "other-window"])
+        subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 423, request_id }, subject.send);
+    assert.equal(subject.reads.length, 1, "the read stays owed");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 423, request_id: "newer" }, subject.send);
+    assert.equal(subject.reads.length, 2);
+});
+
+// CodeRabbit on #1842: a read this window sent before a newer write answers with what the control held
+// before that write. Its answer is passed over: it neither settles the write's wait nor replaces its
+// value. A read sent after the write is taken.
+test("a read of this window's that a newer write overtook is passed over", () => {
+    const subject = setup();
+    subject.line("/get/data/osc_port", "early");
+    subject.line("/set/data/osc_port", "write");
+    assert.equal(subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 200, result: 9000, request_id: "early" }, subject.send), false);
+    subject.line("/get/data/osc_port", "later");
+    assert.equal(subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 200, result: 9001, request_id: "later" }, subject.send), true);
+    // An older write's success still goes to the routes, as before: it is what the core did, and what
+    // it changed is read again from there. The newer write's answer then gives the last value.
+    subject.line("/set/data/osc_port", "older");
+    subject.line("/set/data/osc_port", "newer");
+    assert.equal(subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9001, request_id: "older" }, subject.send), true);
+});
+
+// A 500 to the newest write reads the control again once: that read takes the place of a read held
+// back for the write.
+test("a 500 to the newest write reads the control once, also with a read owed", () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.line("/set/data/osc_port", "newer");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500, request_id: "newer" }, subject.send);
+    assert.equal(subject.reads.length, 2);
+    assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true, "no read waits on it");
+    assert.equal(subject.reads.length, 2);
 });
 
 // CodeRabbit on #1842: a write's late 500, after its control was read again for its lost answer, asks
