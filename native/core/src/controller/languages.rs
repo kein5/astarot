@@ -367,10 +367,11 @@ impl Core {
 /// the saved value.
 pub fn set_languages<T>(core: &Core, key: Setting<T>, input: Option<impl ObjectSetting>) -> Reply {
     {
-        // The saved value is read and the new one written under the lock of the other writes.
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
-        if input.and_then(|input| config.write_json(key, input.setting(&config.read_json(key))).ok()).is_none() {
+        // The saved value is read as the new one is written: a slot the request leaves keeps what
+        // a write without the language lock (the recognition engine's fallback) stored meanwhile.
+        if input.and_then(|input| config.write_json_from(key, |saved| input.setting(saved)).ok()).is_none() {
             return super::error(UiErrorCode::ValidationConfigValueInvalid, config.read_json(key));
         }
     }

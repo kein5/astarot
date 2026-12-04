@@ -239,8 +239,16 @@ impl Config {
 
     /// Checks and stores a value, then schedules the save. Returns the value as stored.
     pub fn set(&self, name: &str, value: Value) -> Result<Value, Invalid> {
+        self.set_from(name, |_| value)
+    }
+
+    /// [`Config::set`] of what `change` makes of the value as it is now: under the lock a set
+    /// holds, so a value stored meanwhile is the one `change` reads, and an older one is never
+    /// written back over it. Returns the value as stored.
+    pub fn set_from(&self, name: &str, change: impl FnOnce(&Value) -> Value) -> Result<Value, Invalid> {
         let (immediate, serialize) = {
             let mut state = self.state.lock().unwrap();
+            let value = change(state.values.get(name).unwrap_or(&Value::Null));
             let stored = self.check(&state, name, &value)?;
             Self::store(&mut state, name, stored);
             state.file.newer.remove(name);
