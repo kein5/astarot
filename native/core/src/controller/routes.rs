@@ -13,7 +13,9 @@ use crate::config::Setting;
 use crate::errors::UiErrorCode;
 use crate::dispatch::Routes;
 use crate::protocol::Reply;
-use crate::protocol::input::{DesktopCaptions, DesktopPlacement, FromRequest, Int, IoFlowOverlay, Text};
+use crate::protocol::input::{
+    DesktopCaptions, DesktopPlacement, EnginesChoice, FromRequest, Int, IoFlowOverlay, TargetLanguagesChoice, Text, YourLanguagesChoice,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use crate::config::keys;
@@ -89,14 +91,14 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.with("/get/data/selectable_translation_engines", OPEN, |core, _| ok(json!(core.selectable_translation_engines())));
     b.with("/get/data/selectable_language_list", OPEN, |core, _| ok(json!(core.language_and_country_list())));
     b.get("/get/data/selected_translation_engines", WAIT, keys::SELECTED_TRANSLATION_ENGINES);
-    b.with("/set/data/selected_translation_engines", OPEN, |core, data| {
-        languages::set_languages(core, keys::SELECTED_TRANSLATION_ENGINES, data)
-    });
+    b.command("/set/data/selected_translation_engines", OPEN, |core, engines: Option<EnginesChoice>| languages::set_engines(core, engines));
     b.get("/get/data/selected_your_languages", OPEN, keys::SELECTED_YOUR_LANGUAGES);
-    b.with("/set/data/selected_your_languages", OPEN, |core, data| languages::set_languages(core, keys::SELECTED_YOUR_LANGUAGES, data));
+    b.command("/set/data/selected_your_languages", OPEN, |core, own: Option<YourLanguagesChoice>| {
+        languages::set_languages(core, keys::SELECTED_YOUR_LANGUAGES, own)
+    });
     b.get("/get/data/selected_target_languages", OPEN, keys::SELECTED_TARGET_LANGUAGES);
-    b.with("/set/data/selected_target_languages", OPEN, |core, data| {
-        languages::set_languages(core, keys::SELECTED_TARGET_LANGUAGES, data)
+    b.command("/set/data/selected_target_languages", OPEN, |core, targets: Option<TargetLanguagesChoice>| {
+        languages::set_languages(core, keys::SELECTED_TARGET_LANGUAGES, targets)
     });
     b.with("/get/data/selectable_transcription_engines", WAIT, |core, _| ok(json!(core.selectable_transcription_engines())));
     b.get("/get/data/selected_transcription_engine", WAIT, keys::SELECTED_TRANSCRIPTION_ENGINE);

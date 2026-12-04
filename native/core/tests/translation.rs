@@ -743,3 +743,148 @@ fn several_destinations_translate_at_the_same_time_and_keep_their_slots() {
     assert_eq!(answer["translations"], json!([]));
     ui.stop();
 }
+
+/// An answer as its status and the text of its result, so that the order of the fields counts too.
+fn answered(ui: &Ui, endpoint: &str, data: Option<Value>) -> (u64, String) {
+    let answer = ui.request(endpoint, data);
+    (answer["status"].as_u64().unwrap_or_default(), answer["result"].to_string())
+}
+
+/// A refusal of a setting's value, which answers with the saved value.
+fn refused_keeping(saved: &Value) -> (u64, String) {
+    let reply = r#""message":"The provided value was rejected","data":"#;
+    (400, format!(r#"{{"error_code":"VALIDATION_CONFIG_VALUE_INVALID",{reply}{saved},"details":{{}},"category":"validation","severity":"warning"}}"#))
+}
+
+/// The objects the tabs' engines and languages take (#1476): what each is answered and refused
+/// with, compared as text. DeepL, the engine a tab chooses besides the local one, is a stand-in
+/// on this PC.
+#[test]
+fn the_tab_engines_and_languages_are_answered_field_by_field() {
+    let fake = FakeProviders::start();
+    let key = format!("{}:fx", "d".repeat(36));
+    fake.key("/deepl-free", &key);
+    let (ui, _local) = start(&fake, json!({ "AUTH_KEYS": { "DeepL_API": key } }));
+    let send = |endpoint: &str, data: Option<Value>| answered(&ui, endpoint, data);
+    let accepted = |value: &Value| (200, value.to_string());
+
+    // The engines take exactly the three tabs, each a string, and answer in the tabs' order. An
+    // engine that cannot be selected now keeps the tab's saved engine.
+    let engines = "/set/data/selected_translation_engines";
+    let each = |one: &str, two: &str, three: &str| json!({ "1": one, "2": two, "3": three });
+    let local = each("CTranslate2", "CTranslate2", "CTranslate2");
+    assert_eq!(send(engines, Some(each("DeepL_API", "CTranslate2", "CTranslate2"))), accepted(&each("DeepL_API", "CTranslate2", "CTranslate2")));
+    assert_eq!(
+        send(engines, Some(json!({ "3": "DeepL_API", "1": "CTranslate2", "2": "DeepL_API" }))),
+        accepted(&each("CTranslate2", "DeepL_API", "DeepL_API"))
+    );
+    assert_eq!(send(engines, Some(each("Gemini_API", "Nope", ""))), accepted(&each("CTranslate2", "DeepL_API", "DeepL_API")));
+    assert_eq!(send(engines, Some(each("Google", "CTranslate2", "CTranslate2"))), accepted(&local));
+    for bad in [
+        None,
+        Some(json!("CTranslate2")),
+        Some(json!([])),
+        Some(json!({})),
+        Some(json!(null)),
+        Some(json!(1)),
+        Some(json!({ "1": "CTranslate2", "2": "CTranslate2" })),
+        Some(json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2", "4": "CTranslate2" })),
+        Some(json!({ "1": "CTranslate2", "2": "CTranslate2", "4": "CTranslate2" })),
+        Some(json!({ "1": 1, "2": "CTranslate2", "3": "CTranslate2" })),
+        Some(json!({ "1": null, "2": "CTranslate2", "3": "CTranslate2" })),
+        Some(json!({ "1": true, "2": "CTranslate2", "3": "CTranslate2" })),
+        Some(json!({ "1": ["DeepL_API"], "2": "CTranslate2", "3": "CTranslate2" })),
+        Some(json!({ "1": { "engine": "DeepL_API" }, "2": "CTranslate2", "3": "CTranslate2" })),
+    ] {
+        assert_eq!(send(engines, bad.clone()), refused_keeping(&local), "{bad:?}");
+    }
+
+    // A tab's own language takes exactly the three tabs, each with its one slot, and each slot
+    // exactly `language`, `country` and `enable`, in the order they came. A slot whose language
+    // and country are not a pair of the table, or whose `enable` is not a boolean, keeps the
+    // saved slot.
+    let slot = |language: &str, country: &str, enable: bool| json!({ "language": language, "country": country, "enable": enable });
+    let (ja, ko) = (slot("Japanese", "Japan", true), slot("Korean", "South Korea", true));
+    let french = json!({ "enable": true, "country": "France", "language": "French" });
+    let own = |one: &Value, two: &Value, three: &Value| json!({ "1": { "1": one }, "2": { "1": two }, "3": { "1": three } });
+    let your = "/set/data/selected_your_languages";
+    assert_eq!(send(your, Some(own(&ko, &ja, &ja))), accepted(&own(&ko, &ja, &ja)));
+    assert_eq!(
+        send(your, Some(json!({ "2": { "1": french }, "3": { "1": ja }, "1": { "1": ja } }))),
+        accepted(&own(&ja, &french, &ja))
+    );
+    let unknown = own(&slot("Klingon", "Japan", true), &slot("Japanese", "France", true), &json!({ "language": "Korean", "country": "South Korea", "enable": "yes" }));
+    assert_eq!(send(your, Some(unknown)), accepted(&own(&ja, &french, &ja)));
+    let mistyped = own(&json!({ "language": 5, "country": "Japan", "enable": true }), &json!({ "language": "Korean", "country": null, "enable": true }), &slot("Korean", "South Korea", false));
+    assert_eq!(send(your, Some(mistyped)), accepted(&own(&ja, &french, &slot("Korean", "South Korea", false))));
+    let saved = own(&ja, &ja, &ja);
+    assert_eq!(send(your, Some(saved.clone())), accepted(&saved));
+    let tabs = |three: Value| json!({ "1": { "1": ja }, "2": { "1": ja }, "3": three });
+    for bad in [
+        None,
+        Some(json!("Japanese")),
+        Some(json!([])),
+        Some(json!({})),
+        Some(json!(null)),
+        Some(json!({ "1": { "1": ja }, "2": { "1": ja } })),
+        Some(json!({ "1": { "1": ja }, "2": { "1": ja }, "3": { "1": ja }, "4": { "1": ja } })),
+        Some(tabs(json!("Japanese"))),
+        Some(tabs(json!(null))),
+        Some(tabs(json!({}))),
+        Some(tabs(json!([ja]))),
+        Some(tabs(json!({ "2": ja }))),
+        Some(tabs(json!({ "1": ja, "2": ja }))),
+        Some(tabs(json!({ "1": "Japanese" }))),
+        Some(tabs(json!({ "1": null }))),
+        Some(tabs(json!({ "1": [] }))),
+        Some(tabs(json!({ "1": { "language": "Japanese", "country": "Japan" } }))),
+        Some(tabs(json!({ "1": { "language": "Japanese", "country": "Japan", "on": true } }))),
+        Some(tabs(json!({ "1": { "language": "Japanese", "country": "Japan", "enable": true, "x": 1 } }))),
+    ] {
+        assert_eq!(send(your, bad.clone()), refused_keeping(&saved), "{bad:?}");
+    }
+
+    // A tab's targets are read the same way, with the tab's three slots, which answer in their
+    // order.
+    let (en, off) = (slot("English", "United States", true), slot("English", "United States", false));
+    let tab = json!({ "1": en, "2": off, "3": off });
+    let german = json!({ "country": "Germany", "enable": true, "language": "German" });
+    let target = "/set/data/selected_target_languages";
+    let first = json!({ "1": en, "2": ko, "3": slot("French", "France", false) });
+    assert_eq!(send(target, Some(json!({ "1": first, "2": tab, "3": tab }))), accepted(&json!({ "1": first, "2": tab, "3": tab })));
+    assert_eq!(
+        send(target, Some(json!({ "3": tab, "2": { "3": en, "1": german, "2": off }, "1": tab }))),
+        accepted(&json!({ "1": tab, "2": { "1": german, "2": off, "3": en }, "3": tab }))
+    );
+    let unknown = json!({
+        "1": slot("Klingon", "Japan", true),
+        "2": { "language": "Korean", "country": "South Korea", "enable": 1 },
+        "3": { "language": "French", "country": ["France"], "enable": true },
+    });
+    assert_eq!(
+        send(target, Some(json!({ "1": unknown, "2": { "1": german, "2": off, "3": en }, "3": tab }))),
+        accepted(&json!({ "1": tab, "2": { "1": german, "2": off, "3": en }, "3": tab }))
+    );
+    let saved = json!({ "1": tab, "2": tab, "3": tab });
+    assert_eq!(send(target, Some(saved.clone())), accepted(&saved));
+    let tabs = |three: Value| json!({ "1": tab, "2": tab, "3": three });
+    for bad in [
+        None,
+        Some(json!("English")),
+        Some(json!([])),
+        Some(json!({})),
+        Some(json!({ "1": tab, "2": tab })),
+        Some(json!({ "1": tab, "2": tab, "3": tab, "4": tab })),
+        Some(tabs(json!("English"))),
+        Some(tabs(json!([en, off, off]))),
+        Some(tabs(json!({ "1": en, "2": off }))),
+        Some(tabs(json!({ "1": en, "2": off, "3": off, "4": off }))),
+        Some(tabs(json!({ "1": en, "2": off, "4": off }))),
+        Some(tabs(json!({ "1": en, "2": off, "3": false }))),
+        Some(tabs(json!({ "1": en, "2": off, "3": { "language": "English", "country": "United States" } }))),
+        Some(tabs(json!({ "1": en, "2": off, "3": { "language": "English", "country": "United States", "enable": false, "x": 1 } }))),
+    ] {
+        assert_eq!(send(target, bad.clone()), refused_keeping(&saved), "{bad:?}");
+    }
+    ui.stop();
+}

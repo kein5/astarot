@@ -275,6 +275,12 @@ impl Config {
         self.set(setting.name, value)
     }
 
+    /// [`Config::write_json`] of what `change` makes of the saved value, read as the new one is
+    /// written ([`Config::set_from`]). Returns the value as stored.
+    pub fn write_json_from<T>(&self, setting: Setting<T>, change: impl FnOnce(&Value) -> Value) -> Result<Value, Invalid> {
+        self.set_from(setting.name, change)
+    }
+
     /// Stores a value the core worked out itself, without the check ([`Config::put`]).
     pub fn store_computed<T: SettingValue>(&self, setting: Setting<T>, value: T) {
         self.put(setting.name, value.to_stored());
@@ -1263,6 +1269,28 @@ mod tests {
         let loaded = ComputeDevice { restart_required: false, ..device };
         assert!(loaded.to_stored().get("restart_required").is_none());
         assert!(!ComputeDevice::holds(&json!({ "device": "cpu", "device_index": 0, "device_name": "cpu" })), "without its compute types");
+        config.close();
+    }
+
+    #[test]
+    fn a_write_from_the_saved_value_reads_the_value_as_it_is_and_goes_through_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = opened(dir.path());
+        // Another write first: the change reads it, and the slot it leaves keeps it.
+        let mut targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+        *targets.tab_mut("2").unwrap().first_mut().unwrap() = LanguageChoice::new("Korean", "South Korea", true);
+        config.write(keys::SELECTED_TARGET_LANGUAGES, targets).unwrap();
+        let stored = config.write_json_from(keys::SELECTED_TARGET_LANGUAGES, |saved| {
+            let mut value = saved.clone();
+            value["1"]["2"] = json!({ "language": "French", "country": "France", "enable": true });
+            value
+        });
+        let stored = stored.expect("a value the check passes");
+        assert_eq!((&stored["1"]["2"]["language"], &stored["2"]["1"]["language"]), (&json!("French"), &json!("Korean")));
+        assert_eq!(config.read_json(keys::SELECTED_TARGET_LANGUAGES), stored);
+        // A value the check refuses is not stored.
+        assert!(config.write_json_from(keys::SELECTED_TARGET_LANGUAGES, |_| json!("French")).is_err());
+        assert_eq!(config.read_json(keys::SELECTED_TARGET_LANGUAGES), stored);
         config.close();
     }
 }
