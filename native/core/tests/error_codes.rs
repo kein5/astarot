@@ -119,13 +119,11 @@ fn every_voice_areas_reported_failures_are_codes_their_crates_raise() {
             Area::Realtime => astarot_transcription::realtime::Code::from_wire(wire).is_some(),
         }
     };
-    // Reported as the voice changer's, but raised by no code since its Python worker.
-    const UNRAISED: [&str; 1] = ["vc_capture_invalid"];
     for area in Area::ALL {
         let own: Vec<UiErrorCode> = UiErrorCode::ALL.iter().copied().filter(|code| code.area() == Some(area) && Some(*code) != area.other()).collect();
         assert!(!own.is_empty(), "{area:?}");
         for code in own {
-            assert!(raised(area, code.as_str()) != UNRAISED.contains(&code.as_str()), "{area:?}: {code}");
+            assert!(raised(area, code.as_str()), "{area:?}: {code}");
         }
     }
 }
@@ -146,9 +144,11 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
             ],
             Some("speech_server_failed_other"),
         ),
+        // `vc_capture_invalid` was listed too. No code has raised it since the Python worker, and
+        // its row is gone (decided on 2026-12-04, #1796): should it arrive, it is the area's other.
         "voice_conversion" => (
             &[
-                "vc_capture_overrun", "vc_capture_invalid", "vc_capture_failed", "vc_worker_eof", "vc_worker_failed",
+                "vc_capture_overrun", "vc_capture_failed", "vc_worker_eof", "vc_worker_failed",
                 "vc_gpu_unavailable", "vc_sink_changed", "vc_output_failed", "source_bridge_output_failed",
                 "source_bridge_capture_failed",
             ],
@@ -177,7 +177,7 @@ fn listed_before(area: &str, code: &str) -> Option<&'static str> {
 #[test]
 fn the_table_reports_every_failure_as_the_lists_did() {
     let mut codes: Vec<&str> = UiErrorCode::ALL.iter().map(|code| code.as_str()).collect();
-    codes.extend(["", "free text", "vc_", "output_", "monitor_output_failed"]);
+    codes.extend(["", "free text", "vc_", "output_", "monitor_output_failed", "vc_capture_invalid"]);
     for area in Area::ALL {
         for code in &codes {
             assert_eq!(errors::reported_failure(area, code).map(UiErrorCode::as_str), listed_before(area.as_str(), code), "{} {code}", area.as_str());

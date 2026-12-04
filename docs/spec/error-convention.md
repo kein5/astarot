@@ -101,12 +101,6 @@ The core's log writes each of its two files on a thread of its own (#1797). A wr
 
 What the checks do not catch: where the core reads a code it got from another crate as a string, it looks the code up at run time (`UiErrorCode::from_wire`). A code without a row there does not fail the build. It is reported as its area's `…_failed_other` code, or answered with 400 as a refusal. Nor do the checks find a code of the core's own that is written as a string and is not a row of the table.
 
-## Parts that do not follow it yet
-
-As of 2026-12-04, one part does not follow it yet (#1796):
-
-- `vc_capture_invalid` is a row of the core's table that no code raises since the Python worker. Whether to remove the row is not decided.
-
 ---
 
 # エラーの規約（日本語版）
@@ -209,9 +203,3 @@ Rustのクレート（`native/`と`src-tauri`）が失敗をどう表すかを�
 - `native/speech-server/tests/causes.rs`と`native/llama-server/tests/causes.rs`：サーバーの実行の失敗ごとにその行を書くこと、speech.cppが失敗の行を出したときはspeech.cpp自身のコードを、終わったときは終了状態かシグナルを書くこと、検査に通らないバンドルはフォルダーごとに1行を書くこと、止めた実行は何も書かないこと、どの行にもサーバーが出した文が入らないこと。`native/speech-server/tests/builds.rs`は、バンドルのフォルダーの検査がそれぞれ自分の理由で、フォルダーの名前の下に通らないことを確かめる。
 
 検査が見つけないこと：中核がほかのクレートから文字列で受け取ったコードは、実行中に引き当てる（`UiErrorCode::from_wire`）。そこで行のないコードがあっても、ビルドは失敗しない。領域の`…_failed_other`のコードとして報告されるか、断りとして400で答える。中核自身のコードで、文字列で書かれ表の行でないものも、検査は見つけない。
-
-## まだ規約に沿っていない部分
-
-2026-12-04の時点で、次の1つがまだ規約に沿っていない（#1796）。
-
-- `vc_capture_invalid`は中核の表の行だが、Pythonのワーカーのあと、どのコードも出していない。行を消すかは決まっていない。
