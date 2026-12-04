@@ -130,8 +130,8 @@ For a beta, do not change the tables. When you check a beta on a real PC, add it
 
 Releases ship from `release/X.Y`, so there is no back-merge pull request into `develop`.
 
-1. Keep `release/X.Y` while `X.Y` is the latest supported series (for patches `X.Y.Z`).
-2. Delete the previous series' branch (`release/X.(Y-1)`) after the new series' branch is cut and no further patches are planned for it.
+1. Keep `release/X.Y` while `X.Y` is the latest published stable series (including while the next series is in beta) so patches (`X.Y.Z`) can ship from it.
+2. Delete the previous series' branch (`release/X.(Y-1)`) after the next series' stable release is published and no further patches are planned for it.
 3. If `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` were written on `release/X.Y`, bring those files back into `main` through a pull request (this can go together with step 7; see Decision D4 in Issue #1792).
 
 ## 9. Release notes
@@ -278,8 +278,8 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 リリースは`release/X.Y`から出すため、`develop`への戻しPRはありません。
 
-1. `X.Y`が最新の対応系統である間は、パッチ（`X.Y.Z`）のために`release/X.Y`を残します。
-2. 次の系統のブランチを切り、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
+1. `X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は、パッチ（`X.Y.Z`）のために`release/X.Y`を保持します。
+2. 次の系統の正式版を公開し、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
 3. `CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`を`release/X.Y`で書いた場合は、それらをPRで`main`へ取り込みます（手順7とまとめても構いません。Issue #1792の判断D4）。
 
 ## 9. リリースノート

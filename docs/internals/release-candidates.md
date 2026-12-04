@@ -35,7 +35,7 @@ When you change the release flow, update this diagram in the same PR. The diagra
 | `release/X.Y` | Stable | `X.Y.Z` (for example `0.9.0`, `0.9.1`) | A normal release, shown as the latest |
 | `release/X.Y` | Beta | `X.Y.Z-beta.N` (for example `0.9.0-beta.1`) | A pre-release, not made the latest |
 
-If the branch is not `release/X.Y`, or if the version's `X.Y` series does not match the branch, no draft is made. The channel is decided from the version format (`-beta.N` vs `X.Y.Z`), and the app decides its own channel the same way. `release/*` branches are protected and change only through pull requests that pass the required checks, including the Linux and Windows candidate builds. Running "Release: automatic draft" by hand on `release/X.Y` builds the candidates at the branch tip and prepares the draft ([Make the draft](#make-the-draft)). There is no back-merge pull request into `develop`. Each `release/X.Y` branch is kept while `X.Y` is the latest supported series and deleted after the next series' branch is cut ([After publishing](#after-publishing)).
+If the branch is not `release/X.Y`, or if the version's `X.Y` series does not match the branch, no draft is made. The channel is decided from the version format (`-beta.N` vs `X.Y.Z`), and the app decides its own channel the same way. `release/*` branches are protected and change only through pull requests that pass the required checks, including the Linux and Windows candidate builds. Running "Release: automatic draft" by hand on `release/X.Y` builds the candidates at the branch tip and prepares the draft ([Make the draft](#make-the-draft)). There is no back-merge pull request into `develop`. Each `release/X.Y` branch is kept while `X.Y` is the latest published stable series (including while the next series is in beta) and deleted after the next series' stable release is published ([After publishing](#after-publishing)).
 
 ### Change freeze during the beta period
 
@@ -336,8 +336,8 @@ When a beta is published, the user-facing pages do not change, because they show
 
 Because releases ship from `release/X.Y` branches under trunk-based development (ADR-020), there is no back-merge pull request from `main` into `develop`.
 
-- Keep `release/X.Y` while `X.Y` is the latest supported series so patches (`X.Y.Z`) can ship from it.
-- Delete the previous series' branch (`release/X.(Y-1)`) after the next series' branch is cut and no more patches are planned for it.
+- Keep `release/X.Y` while `X.Y` is the latest published stable series (including while the next series is in beta) so patches (`X.Y.Z`) can ship from it.
+- Delete the previous series' branch (`release/X.(Y-1)`) after the next series' stable release is published and no more patches are planned for it.
 - If `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` were written on `release/X.Y`, bring them back to `main` in a pull request (this can be combined with updating the support matrix above; see Decision D4 in Issue #1792).
 
 ## Stop delivery when a problem is found
@@ -449,7 +449,7 @@ flowchart TD
 | `release/X.Y` | 正式版 | `X.Y.Z`（例: `0.9.0`、`0.9.1`） | 通常のリリース。最新版として表示 |
 | `release/X.Y` | ベータ版 | `X.Y.Z-beta.N`（例: `0.9.0-beta.1`） | プレリリース。最新版にはしない |
 
-ブランチが`release/X.Y`でない場合や、版の`X.Y`系統がブランチと一致しない場合、下書きは作成しません。チャンネルは版の形式（`-beta.N`か`X.Y.Z`か）で判定し、アプリ内のチャンネル判定も同じ基準です。`release/*`ブランチは保護されており、LinuxとWindowsの候補ビルドを含む必須チェックに通ったPRでしか変更できません。`release/X.Y`で「Release: automatic draft」を手動実行すると、先頭コミットの候補を作成して下書きまで準備します（[下書きを作る](#下書きを作る)）。`develop`への戻しPRはありません。各`release/X.Y`ブランチは`X.Y`が最新の対応系統である間だけ残し、次の系統のブランチを切った後に削除します（[公開したあと](#公開したあと)）。
+ブランチが`release/X.Y`でない場合や、版の`X.Y`系統がブランチと一致しない場合、下書きは作成しません。チャンネルは版の形式（`-beta.N`か`X.Y.Z`か）で判定し、アプリ内のチャンネル判定も同じ基準です。`release/*`ブランチは保護されており、LinuxとWindowsの候補ビルドを含む必須チェックに通ったPRでしか変更できません。`release/X.Y`で「Release: automatic draft」を手動実行すると、先頭コミットの候補を作成して下書きまで準備します（[下書きを作る](#下書きを作る)）。`develop`への戻しPRはありません。各`release/X.Y`ブランチは`X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は保持し、次の系統の正式版を公開した後に削除します（[公開したあと](#公開したあと)）。
 
 ### ベータ期間の変更凍結
 
@@ -750,8 +750,8 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 トランクベース開発では`release/X.Y`ブランチからリリースを出すため（ADR-020）、`main`から`develop`への戻しPRはありません。
 
-- `X.Y`が最新の対応系統である間は、パッチ（`X.Y.Z`）を出せるよう`release/X.Y`を残します。
-- 次の系統のブランチを切り、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
+- `X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は、パッチ（`X.Y.Z`）を出せるよう`release/X.Y`を保持します。
+- 次の系統の正式版を公開し、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
 - `CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`を`release/X.Y`で書いた場合は、それらをPRで`main`へ取り込みます（上の対応環境の表の更新とまとめても構いません。Issue #1792の判断D4）。
 
 ## 問題が見つかったときに配信を止める
