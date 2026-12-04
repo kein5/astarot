@@ -2707,6 +2707,8 @@ model_downloads:
     asr_requirements: "The bundled ASR server needs a VAD model too. While none is set, one is downloaded together with a speech recognition model. A finished download does not start recognition."
     # A recognition model's review that takes the VAD with it (#1266).
     with_vad: "The bundled ASR server needs a VAD model too, so it is downloaded together with this one."
+    # #517: the VAD taken with a recognition model could not be started; its reason comes from model_downloads.errors.
+    with_vad_failed: "The VAD model was not downloaded with this one. {{reason}} Download it from its card under \"{{section}}\"."
     asr_choice: "The models are the ones speech.cpp offers. Each recognizes different languages, listed under the choice. If other players speak languages other than Japanese, choose one that recognizes them, such as Qwen3-ASR. Smaller file types (Q4_K and so on) take less space and memory and may make a few more mistakes; the default is the file speech.cpp itself fetches. Choose which model each input uses under \"Mic input's model\" and \"Listening's model\" above; two different models run on two servers and use more memory. While Mic input has no model, one downloaded here becomes its model."
     # A short plain description per catalog model (catalog row profile.summary).
     summary:
