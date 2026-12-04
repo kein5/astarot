@@ -240,7 +240,7 @@ test("the downloaded model is applied once, and the switch turns on once that ap
     s.render();
     s.render();
     s.render();
-    assert.deepEqual(s.events.slice(1), [["close"], ["success", "recognition_fix.model_ready"], ["receive", true]]);
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
     assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
 });
 
@@ -290,7 +290,7 @@ test("an apply the dialog did not send finishes the fix when the input holds the
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "new", phase: "applied", paths } };
     s.render();
     s.render();
-    assert.deepEqual(s.events, [["close"], ["success", "recognition_fix.model_ready"], ["receive", true]]);
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_ready"], ["receive", true]]);
     assert.equal(waitingOf(s), null);
 });
 
@@ -613,7 +613,7 @@ test("a damaged model the catalog downloaded is downloaded again, applied in pla
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events.slice(1), [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"], ["send", true]]);
     assert.equal(s.runtime.render(s.hook.useRecognitionFix).waiting, null);
 });
 
@@ -721,7 +721,7 @@ test("a download of the same model started elsewhere before the start's answer i
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events.slice(1), [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"], ["send", true]]);
     assert.equal(waitingOf(s), null);
 });
 
@@ -777,7 +777,7 @@ test("an apply the sender did not send while another request waited is sent once
     await settled();
     s.render();
     s.render();
-    assert.deepEqual(s.events.slice(2), [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.deepEqual(s.events.slice(2), [["success", "recognition_fix.model_back"], ["send", true]]);
     assert.equal(waitingOf(s), null);
 });
 
@@ -817,7 +817,7 @@ test("the language fix is done once its own apply went through, though a later j
     await settled();
     s.render();
     s.render();
-    assert.deepEqual(s.events.slice(1), [["close"], ["success", "recognition_fix.model_ready"], ["receive", true]]);
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_ready"], ["receive", true]]);
     assert.equal(waitingOf(s), null);
 });
 
@@ -844,7 +844,7 @@ test("an apply the job shows applied before its answer stays done though a later
     s.state.jobs = { "qwen3-asr-06b-q8": { job_id: "checked", phase: "verifying" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events, [["close"], ["success", "recognition_fix.model_ready"], ["receive", true]], "no notice that the result is not known");
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_ready"], ["receive", true]], "no notice that the result is not known");
     assert.equal(waitingOf(s), null);
 });
 
@@ -918,7 +918,7 @@ test("the download again waits for the start's answer, however late, and turns o
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events.slice(1), [["close"], ["success", "recognition_fix.model_back"]]);
+    assert.deepEqual(s.events.slice(1), [["success", "recognition_fix.model_back"]]);
     assert.equal(waitingOf(s), null);
 });
 
@@ -942,7 +942,7 @@ test("the download again waits out an apply without an answer, and turns nothing
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events, [["close"], ["success", "recognition_fix.model_back"]]);
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_back"]]);
     assert.equal(waitingOf(s), null);
 });
 
@@ -961,9 +961,24 @@ test("the dialog closes once the model is back, and a refusal of the other switc
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events, [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_back"], ["send", true]]);
     assert.equal(s.runtime.render(s.hook.useRecognitionFix).request, null);
     assert.equal(s.render(), null, "nothing is drawn over the switch and the notice");
+
+    // The dialog is taken away, not closed: a closed <dialog> says so a task later, and a refusal drawn
+    // in it by then, here Listening's, would take that for its own dismissal.
+    const drawn = await fixture(context);
+    damagedCard(drawn).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    drawn.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    drawn.render();
+    drawn.render();
+    drawn.events.length = 0;
+    drawn.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    drawn.render();
+    const tree = drawn.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["ja"] });
+    assert.equal(drawn.events.some(([event]) => event === "close"), false, "the dialog element is never closed by the repair");
+    assert.ok(find(tree, node => node.type === kitStandIns.Dialog), "Listening's refusal is shown");
 
     const other = await fixture(context);
     damagedCard(other).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
@@ -993,7 +1008,7 @@ test("the dialog closes once the model is back, and a refusal of the other switc
     again.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     again.render();
     again.render();
-    assert.deepEqual(again.events, [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.deepEqual(again.events, [["success", "recognition_fix.model_back"], ["send", true]]);
     assert.equal(again.render(), null);
 });
 
@@ -1007,8 +1022,7 @@ test("a repair done meanwhile leaves the other switch's language choice to turn 
     s.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["en", "ja"] });
     find(s.render(), node => node.type === "select")?.props.onChange({ target: { value: "en" } });
     s.click("use_language");
-    // The Mic input dialog, as drawn before the repair closed it: its close event comes a task later.
-    const dialog = find(s.open(SEND, { reason: "speech_server_busy" }), node => node.type === kitStandIns.Dialog);
+    s.open(SEND, { reason: "speech_server_busy" });
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
     s.render();
     s.render();
@@ -1016,9 +1030,8 @@ test("a repair done meanwhile leaves the other switch's language choice to turn 
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
     s.render();
     s.render();
-    assert.deepEqual(s.events, [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_back"], ["send", true]]);
     assert.equal(s.render(), null);
-    dialog?.props.onOpenChange(false);
     s.state.realtime = { server: "bundled", mic: { language: "ja" }, speaker: { language: "en" } };
     s.render();
     s.render();

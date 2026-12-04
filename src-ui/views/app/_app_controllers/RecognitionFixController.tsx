@@ -174,11 +174,13 @@ export const RecognitionFixController = () => {
             // model, or another server, meanwhile.
             const used = realtime?.server === "bundled" && !!waiting.field && stillLoads(fix.source, waiting.field, waiting.expected, asr);
             const turns = !waiting.again || used;
-            // The fix is done (#517): its dialog closes, so that the notice and the switch show. So does
+            // The fix is done (#517): its dialog goes, so that the notice and the switch show. So does
             // a newer refusal of the same switch, which the switch turned on answers; another
             // switch's stays. A language chosen meanwhile for a switch keeps its turn-on: its dialog
-            // closed when it was chosen.
-            if (request && (request === fix || (turns && request.source === fix.source))) { close(); setRequest(null); }
+            // closed when it was chosen. The dialog is not closed here: closed, it would say so a task
+            // later, and a refusal drawn by then in the same <dialog> would take that for its own
+            // dismissal. Taken away, it is closed out of the page (useConsentDialog).
+            if (request && (request === fix || (turns && request.source === fix.source))) setRequest(null);
             showNotification_Success(t(waiting.again ? "recognition_fix.model_back" : "recognition_fix.model_ready"), { category_id: "recognition_fix_ready" });
             if (turns) turnOn(fix);
         } else if (abandoned) {
