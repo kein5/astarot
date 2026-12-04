@@ -69,6 +69,27 @@ class MutationChangedTests(unittest.TestCase):
         tasks = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))["tasks"]
         self.assertEqual(tasks["mutation:changed"]["run"], "python tools/mutation_changed.py")
 
+    def test_default_base_follows_origin_head_with_fallback(self):
+        import subprocess
+
+        def fake_head(*args):
+            if args[:2] == ("symbolic-ref", "--quiet"):
+                return "origin/main\n"
+            raise AssertionError(args)
+
+        self.assertEqual(subject.default_base(fake_head), "origin/main")
+
+        def fake_no_head(*args):
+            if args[:2] == ("symbolic-ref", "--quiet"):
+                raise subprocess.CalledProcessError(1, args)
+            if args[-1] == "origin/main^{commit}":
+                raise subprocess.CalledProcessError(1, args)
+            if args[-1] == "origin/develop^{commit}":
+                return "deadbeef\n"
+            raise AssertionError(args)
+
+        self.assertEqual(subject.default_base(fake_no_head), "origin/develop")
+
 
 if __name__ == "__main__":
     unittest.main()

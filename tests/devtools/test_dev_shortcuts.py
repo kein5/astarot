@@ -42,11 +42,11 @@ class DevShortcutsTests(unittest.TestCase):
                 continue
             self.assertIn(scope, known, name)
             self.assertEqual(name, f"{command}:{scope}", run)
-            # A check of new commits compares them with develop as the clone fetched it; a later
-            # --base on the command line takes its place.
-            self.assertIn(rest, ("", " --base origin/develop"), name)
+            # A check of new commits compares them with origin's default branch (origin/HEAD); a
+            # later --base on the command line takes its place.
+            self.assertIn(rest, ("", " --base origin/HEAD"), name)
             if scope == "commits":
-                self.assertEqual(rest, " --base origin/develop", "the commit check needs a base")
+                self.assertEqual(rest, " --base origin/HEAD", "the commit check needs a base")
 
     def test_a_task_that_hands_over_to_npm_names_one_of_its_scripts(self):
         handed = {name: task["run"].split()[2] for name, task in self.tasks.items() if task["run"].startswith("npm run ")}

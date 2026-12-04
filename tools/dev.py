@@ -357,6 +357,16 @@ def commit_base(args, root, scope):
     if args.dry_run:
         return args.base
     base = probe(["git", "rev-parse", "--verify", "--end-of-options", args.base + "^{commit}"], root)
+    if base.returncode and args.base == "origin/HEAD":
+        candidates = []
+        for fallback in ("origin/main", "origin/develop"):
+            found = probe(["git", "rev-parse", "--verify", "--end-of-options", fallback + "^{commit}"], root)
+            if not found.returncode:
+                candidates.append(found)
+        if len(candidates) == 1:
+            base = candidates[0]
+        else:
+            raise DevError("Cannot resolve origin/HEAD locally. Run `git remote set-head origin -a` or pass --base <remote>/<branch>.")
     if base.returncode:
         raise DevError("Cannot resolve --base locally. Fetch the intended base explicitly before checking.")
     ancestor = probe(["git", "merge-base", base.stdout.strip(), "HEAD"], root)

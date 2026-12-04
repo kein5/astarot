@@ -296,8 +296,8 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(by_job[11]["date"], "2026-12-01")
         self.assertEqual(by_job[11]["workflow"], "voice-tests.yml")
 
-    def test_the_limit_counts_every_log_and_the_jobs_that_passed_again_and_develops_come_first(self):
-        runs = [run(1, branch="feature"), run(2, branch="develop"), run(3, "success", 2, branch="old")]
+    def test_the_limit_counts_every_log_and_the_jobs_that_passed_again_and_default_branch_come_first(self):
+        runs = [run(1, branch="feature"), run(2, branch="main"), run(3, "success", 2, branch="old")]
         jobs = {1: [job(11, "a", 1, "failure", "2026-12-02T00:00:00Z")],
                 2: [job(21, "a", 1, "failure", "2026-11-30T00:00:00Z")],
                 3: [job(31, "a", 1, "failure", "2026-11-29T00:00:00Z"), job(32, "a", 2, "success")]}
@@ -308,7 +308,7 @@ class RecordTests(unittest.TestCase):
             return None if j["id"] == 21 else FAILED if j["conclusion"] == "failure" else PASSED
 
         logs = flaky_tests.Logs(log_of, limit=3)
-        found = flaky_tests.records(runs, lambda r: jobs[r["id"]], logs)
+        found = flaky_tests.records(runs, lambda r: jobs[r["id"]], logs, branch="main")
         self.assertEqual(read, [31, 32, 21], "the try that passed is read with the failure it answers, and counts")
         self.assertEqual(logs.counts(), {"read": 3, "limit": 3, "unread": 2, "unconfirmed": 0, "errors": 0},
                          "one log gone, one over the limit")
@@ -540,9 +540,9 @@ class HistoryTests(unittest.TestCase):
                     "workflow_run": {"head_branch": branch, "repository_id": 42, "head_repository_id": head_repository}}
 
         # A full first page, then the rest: every page is read, and the order the API gives is not trusted.
-        pages = {1: [artifact(100 + i, "2026-09-01") for i in range(99)] + [artifact(4, "2026-11-30")],
-                 2: [artifact(1, "2026-12-07"), artifact(2, "2026-12-07", expired=True), artifact(3, "2026-12-07", "feature"),
-                     artifact(5, "2026-11-09"), artifact(6, "2026-12-07", head_repository=7)]}
+        pages = {1: [artifact(100 + i, "2026-09-01") for i in range(99)] + [artifact(4, "2026-11-30", branch="main")],
+                 2: [artifact(1, "2026-12-07", branch="main"), artifact(2, "2026-12-07", expired=True), artifact(3, "2026-12-07", "feature"),
+                     artifact(5, "2026-11-09", branch="develop"), artifact(6, "2026-12-07", branch="main", head_repository=7)]}
         bodies = {1: artifact_zip({"records": [record("a", "2026-12-01", job_id=1), record("a", "2026-11-09", job_id=2)],
                                    "flaky": [{"test": "a", "first": "2026-11-20", "state": "open"},
                                              {"test": "q", "first": "2026-11-01", "state": "quarantined (#1)"}]}),

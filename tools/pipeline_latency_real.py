@@ -271,8 +271,8 @@ def problems_of(measurement, bmf):
     problems = judge(measurement["summary"], measurement["platform"]) + check_bmf(bmf)
     if not measurement.get("clean"):
         problems.append("the checkout had changes that are not in the commit")
-    if not measurement.get("on_develop"):
-        problems.append(f"commit {measurement['commit'][:9]} is not on develop")
+    if not measurement.get("on_default_branch", measurement.get("on_develop")):
+        problems.append(f"commit {measurement['commit'][:9]} is not on the default branch")
     if measurement.get("sent_at"):
         problems.append(f"it was already sent at {measurement['sent_at']}")
     return problems
@@ -294,10 +294,18 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def on_develop(root, commit):
-    """Whether a remote's develop contains the commit (the remote may be named anything)."""
+def default_branch_names(root):
+    """Default branch names advertised by any remote's HEAD (for example {'main'} or {'develop'})."""
+    refs = git(root, "for-each-ref", "--format=%(symref:short)", "refs/remotes/*/HEAD").splitlines()
+    names = {ref.split("/", 1)[1] for ref in refs if "/" in ref}
+    return names or {"main"}
+
+
+def on_default_branch(root, commit):
+    """Whether any remote's default branch contains the commit (the remote may be named anything)."""
+    targets = default_branch_names(root)
     branches = git(root, "branch", "-r", "--contains", commit).split()
-    return any(branch.endswith("/develop") for branch in branches)
+    return any(any(branch.endswith(f"/{name}") for name in targets) for branch in branches)
 
 
 def bencher_version(bencher):
@@ -407,7 +415,7 @@ def measure(args, root=ROOT):
         raise ToolError(f"pipeline_latency failed (exit {code}); its output is in {out / 'pipeline_latency.log'}")
 
     measurement = {
-        "testbed": args.testbed, "commit": commit, "clean": clean, "on_develop": on_develop(root, commit),
+        "testbed": args.testbed, "commit": commit, "clean": clean, "on_default_branch": on_default_branch(root, commit),
         "platform": platform, "device": args.device, "device_description": device["description"],
         "runs": args.runs, "bencher_version": installed, "measured_at": stamp,
         "summary": read_summary(results),

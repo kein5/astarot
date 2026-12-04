@@ -296,7 +296,7 @@ class Logs:
                 "unconfirmed": self.unconfirmed, "errors": self.errors}
 
 
-def records(runs, jobs_of, logs, root=ROOT, skip=frozenset()):
+def records(runs, jobs_of, logs, root=ROOT, skip=frozenset(), branch="main"):
     """The failed tests of the runs' failed jobs, read through `logs` (a Logs).
 
     Each record: {test, detail, date, branch, workflow, job, job_id, run_id, attempt, url, again},
@@ -304,8 +304,8 @@ def records(runs, jobs_of, logs, root=ROOT, skip=frozenset()):
     A job can pass with a test failing in a step that may fail (`continue-on-error`), so that log
     is read too, and a test it names as failed again gets no link; nor does a test whose passed
     try's log cannot be read. Only the jobs of workflows that run tests are read, and not those in
-    `skip` (job IDs already recorded): first those that passed when run again, then develop's,
-    then the newest."""
+    `skip` (job IDs already recorded): first those that passed when run again, then the default
+    branch's, then the newest."""
     failed = []
     for run in runs:
         if run.get("path") in NO_TESTS or (run.get("conclusion") != "failure" and (run.get("run_attempt") or 1) == 1):
@@ -318,9 +318,9 @@ def records(runs, jobs_of, logs, root=ROOT, skip=frozenset()):
                      and other["run_attempt"] > job["run_attempt"] and other["conclusion"] == "success"]
             failed.append((run, job, later[0] if later else None))
     # Newest first, then (the sort keeps that order within each group) the jobs that passed when
-    # run again, then develop's.
+    # run again, then the default branch's.
     failed.sort(key=lambda item: item[1].get("created_at", ""), reverse=True)
-    failed.sort(key=lambda item: (not item[2], item[0].get("head_branch") != "develop"))
+    failed.sort(key=lambda item: (not item[2], item[0].get("head_branch") != branch))
     found = []
     for run, job, later in failed:
         text = logs.read(job)
@@ -566,17 +566,23 @@ def _own(run):
     return run.get("repository_id") is not None and run.get("head_repository_id") == run.get("repository_id")
 
 
-def _artifacts(api, repository, since=""):
-    """The unexpired artifacts that weekly runs on develop kept, created on `since` (YYYY-MM-DD) or
-    later, every page: the API does not say in which order it lists them.
+def artifact_branches(branch="main"):
+    """The branches whose weekly artifacts count: the default branch, plus develop during migration."""
+    return (branch,) if branch == "develop" else (branch, "develop")
 
-    Only runs of this repository's own branch count: a pull request from a fork whose branch is
-    also called develop could run a workflow of its own that keeps an artifact of the same name."""
+
+def _artifacts(api, repository, since="", branches=None):
+    """The unexpired artifacts that weekly runs on the default branch kept, created on `since`
+    (YYYY-MM-DD) or later, every page: the API does not say in which order it lists them.
+
+    Only runs of this repository's own branch count: a pull request from a fork whose branch has
+    the same name could run a workflow of its own that keeps an artifact of the same name."""
+    allowed = set(artifact_branches()) if branches is None else set(branches)
     found, page = [], 1
     while True:
         listed = api(f"repos/{repository}/actions/artifacts?name={ARTIFACT}&per_page=100&page={page}")["artifacts"]
         found += [artifact for artifact in listed if not artifact.get("expired")
-                  and (artifact.get("workflow_run") or {}).get("head_branch") == "develop"
+                  and (artifact.get("workflow_run") or {}).get("head_branch") in allowed
                   and _own(artifact.get("workflow_run") or {})
                   and artifact.get("created_at", "") >= since]
         if len(listed) < 100:
@@ -594,15 +600,15 @@ def _documents(artifact, key, repository):
         return [json.loads(archive.read(name)) for name in archive.namelist() if name.endswith(".json")]
 
 
-def history(api, key, until, repository=REPOSITORY):
-    """(records, runs, firsts): the records the earlier weekly runs on develop kept from HISTORY_DAYS
-    days before `until`, how many runs' artifacts were read, and for each test they listed as flaky
-    the set of first days they gave it (a fixed test's first day after its fix can differ from the
-    one before it)."""
+def history(api, key, until, repository=REPOSITORY, branch="main"):
+    """(records, runs, firsts): the records the earlier weekly runs on the default branch kept from
+    HISTORY_DAYS days before `until`, how many runs' artifacts were read, and for each test they
+    listed as flaky the set of first days they gave it (a fixed test's first day after its fix can
+    differ from the one before it)."""
     start = until - timedelta(days=HISTORY_DAYS - 1)
     # An artifact holds the week before the day it was made, so one made up to 7 days after `start`'s
     # week began can still hold records of the window.
-    kept = _artifacts(api, repository, (start - timedelta(days=7)).isoformat())
+    kept = _artifacts(api, repository, (start - timedelta(days=7)).isoformat(), branches=artifact_branches(branch))
     found, firsts = [], {}
     for artifact in kept:
         for data in _documents(artifact, key, repository):
@@ -639,11 +645,11 @@ def overdue(path):
     return 1 if rows or history.startswith("failed") or logs.get("errors") else 0
 
 
-def trend(api, key, repository=REPOSITORY):
-    """A table of the counts each weekly run on develop kept, newest first."""
+def trend(api, key, repository=REPOSITORY, branch="main"):
+    """A table of the counts each weekly run on the default branch kept, newest first."""
     lines = ["| Week | Flaky | New | Past the deadline | Quarantined | Failed jobs that passed again | On more than one branch |",
              "|---|---:|---:|---:|---:|---:|---:|"]
-    for artifact in _artifacts(api, repository):
+    for artifact in _artifacts(api, repository, branches=artifact_branches(branch)):
         for data in _documents(artifact, key, repository):
             counts = data["summary"]
             lines.append(f"| {data['since']} to {data['until']} | {counts['flaky']} | {counts['new']} | "
@@ -658,7 +664,7 @@ def main(argv=None):
     group.add_argument("--check", action="store_true", help="check the form of tools/flaky_tests.toml")
     group.add_argument("--log", metavar="FILE", help="list the failed tests a job's log names")
     group.add_argument("--overdue", metavar="FILE", help="fail when a test in a weekly run's list is past its deadline")
-    group.add_argument("--trend", action="store_true", help="the counts of the weekly runs on develop, for #550")
+    group.add_argument("--trend", action="store_true", help="the counts of the weekly runs on the default branch, for #550")
     args = parser.parse_args(argv)
     if args.check:
         found = problems()
@@ -673,8 +679,8 @@ def main(argv=None):
         return 0
     if args.overdue:
         return overdue(args.overdue)
-    from tools.ci_failures import api
-    print("\n".join(trend(api, token())))
+    from tools.ci_failures import api, default_branch
+    print("\n".join(trend(api, token(), branch=default_branch(api))))
     return 0
 
 

@@ -304,9 +304,16 @@ def _cmd_rust_coverage(args: argparse.Namespace) -> int:
     return 0
 
 
-def _latest_src_tauri_passed(github: GitHub, repository: str) -> bool | None:
+def _default_branch(github: GitHub, repository: str) -> str:
+    repo = github.api(f"repos/{repository}", missing_ok=True)
+    branch = repo.get("default_branch") if isinstance(repo, dict) else None
+    return branch if isinstance(branch, str) and branch else "main"
+
+
+def _latest_src_tauri_passed(github: GitHub, repository: str, branch: str | None = None) -> bool | None:
+    target = branch or _default_branch(github, repository)
     runs = github.api(
-        f"repos/{repository}/actions/workflows/app-tests-windows.yml/runs?branch=develop&status=completed&per_page=1",
+        f"repos/{repository}/actions/workflows/app-tests-windows.yml/runs?branch={target}&status=completed&per_page=1",
         missing_ok=True,
     )
     if not runs or not runs.get("workflow_runs"):

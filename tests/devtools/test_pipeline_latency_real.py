@@ -33,7 +33,7 @@ def full_bmf(value=1.0):
 
 
 def measurement(**changes):
-    kept = {"testbed": "cachyos-9950x3d-rtx4080super", "commit": "a" * 40, "clean": True, "on_develop": True,
+    kept = {"testbed": "cachyos-9950x3d-rtx4080super", "commit": "a" * 40, "clean": True, "on_default_branch": True,
             "platform": "linux", "device": "Vulkan0", "device_description": "GPU", "runs": 10,
             "bencher_version": "0.6.17", "measured_at": "20261203T000000Z", "summary": quiet_summary()}
     kept.update(changes)
@@ -200,8 +200,35 @@ class JudgeTests(unittest.TestCase):
     def test_a_changed_or_unmerged_or_sent_measurement_is_refused(self):
         self.assertEqual(real.problems_of(measurement(), full_bmf()), [])
         self.assertEqual(len(real.problems_of(measurement(clean=False), full_bmf())), 1)
-        self.assertEqual(len(real.problems_of(measurement(on_develop=False), full_bmf())), 1)
+        self.assertEqual(len(real.problems_of(measurement(on_default_branch=False), full_bmf())), 1)
+        legacy = measurement()
+        del legacy["on_default_branch"]
+        legacy["on_develop"] = True
+        self.assertEqual(real.problems_of(legacy, full_bmf()), [])
+        legacy["on_develop"] = False
+        self.assertEqual(len(real.problems_of(legacy, full_bmf())), 1)
         self.assertEqual(len(real.problems_of(measurement(sent_at="2026-12-03T00:00:00Z"), full_bmf())), 1)
+
+    def test_on_default_branch_follows_remote_head(self):
+        def fake_git(_root, *args):
+            if args[0] == "for-each-ref":
+                return "origin/main\n"
+            if args[:2] == ("branch", "-r"):
+                return "  origin/main\n  origin/feature\n"
+            raise AssertionError(args)
+
+        with mock.patch.object(real, "git", side_effect=fake_git):
+            self.assertTrue(real.on_default_branch(ROOT, "a" * 40))
+
+        def fake_git_other(_root, *args):
+            if args[0] == "for-each-ref":
+                return "astarot/develop\n"
+            if args[:2] == ("branch", "-r"):
+                return "  astarot/main\n"
+            raise AssertionError(args)
+
+        with mock.patch.object(real, "git", side_effect=fake_git_other):
+            self.assertFalse(real.on_default_branch(ROOT, "a" * 40))
 
 
 class SendTests(unittest.TestCase):
