@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { createPendingRequestRecovery, restorePendingValue, settingPendingControl, staticPendingControls, sendWithRecovery } from "./pendingRequestRecovery.ts";
-import type { PendingControlSpec, PendingRestore } from "./pendingRequestRecovery.ts";
+import type { BackendResponse, HeldLine, PendingControlSpec, PendingRestore, ReadAgain } from "./pendingRequestRecovery.ts";
 import type { SettingDefinition, SettingLogicsTemplateId } from "./initializationFields.ts";
 import { unchecked } from "../test/hookHarness.ts";
 
@@ -23,14 +23,28 @@ const setup = (spec: PendingControlSpec = settingPendingControl({ base_endpoint_
         value = next;
         return changed;
     } });
-    return { recovery, reads, get value() { return value; }, send: (endpoint: string) => { reads.push(endpoint); return Promise.resolve(true); } };
+    // The read the recovery sends again, sent under a request_id of its own: read-1, read-2 and so on.
+    const send: ReadAgain = endpoint => { reads.push(endpoint); return { requestId: `read-${reads.length}`, sent: Promise.resolve(true) }; };
+    // A line sent to the endpoint, as the transport begins it: it holds the control.
+    const line = (endpoint: string, requestId?: string): HeldLine => {
+        const held = recovery.beginSend(endpoint, requestId);
+        assert.ok(held, `${endpoint} holds no control`);
+        return held;
+    };
+    // The core's answer to the nth read sent again, which repeats its request_id.
+    const readAnswer = (n: number, status = 200): BackendResponse => ({ endpoint: reads[n - 1], status, result: 9000, request_id: `read-${n}` });
+    return { recovery, reads, send, line, readAnswer, get value() { return value; } };
 };
+
+// Reads that were not sent: the transport said false, threw, or its write was rejected.
+const UNSENT: readonly ReadAgain[] = [() => ({ requestId: "unsent", sent: Promise.resolve(false) }), () => { throw Error("sync"); },
+    () => ({ requestId: "rejected", sent: Promise.reject(Error("async")) })];
 
 for (const status of [404, 423, 500]) test(`${status} restores only the failed control; only 500 reads confirmed state`, () => {
     const subject = setup();
     let other = { state: "pending", data: true };
     subject.recovery.register({ endpoints: ["/set/disable/logger_feature"], restore: quietRestore(() => { other = restorePendingValue(other); }) });
-    subject.recovery.receive({ endpoint: "/set/data/osc_port", status }, subject.send);
+    assert.equal(subject.recovery.receive({ endpoint: "/set/data/osc_port", status }, subject.send), true);
     assert.deepEqual(subject.value, { state: "ok", data: 9000 });
     assert.equal(other.state, "pending");
     assert.deepEqual(subject.reads, status === 500 ? ["/get/data/osc_port"] : []);
@@ -44,7 +58,7 @@ test("success and feature-specific errors stay with their existing handlers", ()
 });
 
 test("500 on a read, or failed resync transport, cannot loop or re-lock the control", async () => {
-    for (const send of [() => false, () => { throw Error("sync"); }, () => Promise.reject(Error("async"))]) {
+    for (const send of UNSENT) {
         const subject = setup();
         subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, send);
         subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 500 }, subject.send);
@@ -92,9 +106,10 @@ test("transport false, sync throw and rejection restore, never resend", async ()
     for (const failure of [() => false, () => { throw Error("sync"); }, () => Promise.reject(Error("async"))]) {
         const subject = setup();
         let calls = 0, failures = 0;
+        const write = subject.line("/set/data/osc_port");
         assert.equal(await sendWithRecovery(() => { calls++; return failure(); }, () => {
             failures++;
-            subject.recovery.failSend("/set/data/osc_port", undefined, undefined);
+            subject.recovery.failSend(write, undefined);
         }), false);
         assert.deepEqual(subject.value, { state: "ok", data: 9000 });
         assert.equal(calls, 1);
@@ -160,33 +175,33 @@ test("all configured recovery reads exist in the backend mapping and have UI rou
 
 test("a late recovery GET cannot overwrite or release a newer write", () => {
     const subject = setup();
-    subject.recovery.beginSend("/set/data/osc_port");
+    subject.line("/set/data/osc_port");
     subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
-    subject.recovery.beginSend("/set/data/osc_port");
-    assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), false);
-    assert.equal(subject.recovery.acceptResponse("/set/data/osc_port"), true);
+    subject.line("/set/data/osc_port");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+    assert.equal(subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9001 }, subject.send), true);
 });
 
 test("two failing writes serialize recovery reads, then accept the current read", () => {
     const subject = setup();
     for (let i = 0; i < 2; i++) {
-        subject.recovery.beginSend("/set/data/osc_port");
+        subject.line("/set/data/osc_port");
         subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
     }
     assert.equal(subject.reads.length, 1);
-    assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), false);
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
     assert.equal(subject.reads.length, 2);
-    assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), true);
+    assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true);
     assert.ok(subject.reads.every(endpoint => endpoint.startsWith("/get/")));
 });
 
 test("late failed sends do not release a newer generic request", () => {
     const subject = setup();
-    const first = subject.recovery.beginSend("/set/data/osc_port");
-    const second = subject.recovery.beginSend("/set/data/osc_port");
-    assert.equal(subject.recovery.failSend("/set/data/osc_port", 8000, first), false);
+    const first = subject.line("/set/data/osc_port");
+    const second = subject.line("/set/data/osc_port");
+    assert.equal(subject.recovery.failSend(first, 8000), false);
     assert.equal(subject.value.state, "pending");
-    assert.equal(subject.recovery.failSend("/set/data/osc_port", 8001, second), true);
+    assert.equal(subject.recovery.failSend(second, 8001), true);
     assert.equal(subject.value.data, 9000);
 });
 
@@ -196,7 +211,9 @@ test("terminal failures republish confirmed atoms for a VR-only pending control"
         // On purpose: the restore answers with the publish flag it is given, which may be undefined.
         restore: unchecked<PendingRestore>((_request: unknown, _all: unknown, publish: unknown) => { publications.push(publish); return publish; }) });
     recovery.receive({ endpoint: "/set/enable/translation", status: 404 }, () => assert.fail("no read exists"));
-    assert.equal(recovery.failSend("/set/enable/translation", undefined, undefined), true);
+    const write = recovery.beginSend("/set/enable/translation");
+    assert.ok(write);
+    assert.equal(recovery.failSend(write, undefined), true);
     assert.deepEqual(publications, [true, true]);
 });
 
@@ -204,7 +221,8 @@ test("exit cancels queued recovery reads, including late send rejections", async
     const subject = setup();
     // Called before the read was sent, it stops with a TypeError, as calling undefined did.
     let reject: (reason: unknown) => void = () => { throw new TypeError("reject is not a function"); };
-    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, () => new Promise((_, fail) => { reject = fail; }));
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 },
+        () => ({ requestId: "queued", sent: new Promise((_, fail) => { reject = fail; }) }));
     subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
     subject.recovery.stop();
     reject(Error("sidecar exited"));
@@ -246,24 +264,27 @@ test("the fixed controls name endpoints the backend has", () => {
 
 test("the recovery read itself does not count as a newer request", () => {
     const subject = setup();
-    subject.recovery.beginSend("/set/data/osc_port");
+    subject.line("/set/data/osc_port");
     subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
     // The transport sends the read through beginSend like any other request.
-    subject.recovery.beginSend("/get/data/osc_port");
-    assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), true);
+    subject.line("/get/data/osc_port", "read-1");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), true);
 });
 
 test("a failed read is released without republishing; a failed write republishes", () => {
     const recovery = createPendingRequestRecovery(), calls: unknown[][] = [];
     recovery.register({ ...settingPendingControl({ base_endpoint_name: "osc_port", logics_template_id: "get_set" }),
         restore: (...args: unknown[]) => { calls.push(args); return true; } });
-    recovery.failSend("/get/data/osc_port", undefined, undefined);
-    recovery.failSend("/set/data/osc_port", 8000, undefined);
+    for (const [endpoint, value] of [["/get/data/osc_port", undefined], ["/set/data/osc_port", 8000]] as const) {
+        const line = recovery.beginSend(endpoint);
+        assert.ok(line);
+        recovery.failSend(line, value);
+    }
     assert.deepEqual(calls, [[undefined, false, false], [8000, false, true]]);
 });
 
 test("a recovery read that could not be sent leaves the next failure free to read again", async () => {
-    for (const unsent of [() => false, () => { throw Error("sync"); }, () => Promise.reject(Error("async"))]) {
+    for (const unsent of UNSENT) {
         const subject = setup();
         subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, unsent);
         await Promise.resolve();
@@ -275,12 +296,12 @@ test("a recovery read that could not be sent leaves the next failure free to rea
 
 test("a recovery read that was sent waits for its answer", async () => {
     const subject = setup();
-    subject.recovery.beginSend("/set/data/osc_port");
+    subject.line("/set/data/osc_port");
     subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
     await Promise.resolve();
     await Promise.resolve();
-    subject.recovery.beginSend("/set/data/osc_port");
-    assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), false, "a newer write keeps its own state");
+    subject.line("/set/data/osc_port");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false, "a newer write keeps its own state");
 });
 
 // #1327: a line to an endpoint whose control is held pending is a request in flight
@@ -300,24 +321,77 @@ test("a control is held by its reads and writes, and by no other endpoint", () =
 // releases the control; nothing is put back on a guess.
 test("a write that got no answer in time has its control read again, and nothing is put back", async () => {
     const subject = setup();
-    const version = subject.recovery.beginSend("/set/data/osc_port");
-    assert.equal(subject.recovery.unanswered("/set/data/osc_port", version, subject.send), true);
+    assert.equal(subject.recovery.unanswered(subject.line("/set/data/osc_port"), subject.send), true);
     assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
     assert.equal(subject.value.state, "pending");
     await Promise.resolve();
-    assert.equal(subject.recovery.acceptResponse("/get/data/osc_port"), true, "the read's answer is the control's");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), true, "the read's answer is the control's");
 });
 
 test("a read, a control without a read, an older write and an unknown endpoint are not read again", () => {
     const subject = setup(), runtime = setup(staticPendingControls.TranslationStatus);
-    const older = subject.recovery.beginSend("/set/data/osc_port");
-    const newer = subject.recovery.beginSend("/set/data/osc_port");
-    assert.equal(subject.recovery.unanswered("/set/data/osc_port", older, subject.send), false, "a newer write waits");
-    assert.equal(subject.recovery.unanswered("/get/data/osc_port", subject.recovery.beginSend("/get/data/osc_port"), subject.send), false, "a read");
-    assert.equal(subject.recovery.unanswered("/run/open_filepath_logs", undefined, subject.send), false, "no control");
-    const toggled = runtime.recovery.beginSend("/set/enable/translation");
-    assert.equal(runtime.recovery.unanswered("/set/enable/translation", toggled, runtime.send), false, "a main switch has no read");
+    const older = subject.line("/set/data/osc_port");
+    const newer = subject.line("/set/data/osc_port");
+    assert.equal(subject.recovery.unanswered(older, subject.send), false, "a newer write waits");
+    assert.equal(subject.recovery.unanswered(subject.line("/get/data/osc_port"), subject.send), false, "a read");
+    assert.equal(subject.recovery.beginSend("/run/open_filepath_logs", "command"), undefined, "no control");
+    assert.equal(subject.recovery.unanswered({ endpoint: "/run/open_filepath_logs", version: 0, requestId: "command" }, subject.send), false, "no control");
+    assert.equal(runtime.recovery.unanswered(runtime.line("/set/enable/translation"), runtime.send), false, "a main switch has no read");
     assert.deepEqual([...subject.reads, ...runtime.reads], []);
-    assert.equal(subject.recovery.unanswered("/set/data/osc_port", newer, subject.send), true);
+    assert.equal(subject.recovery.unanswered(newer, subject.send), true);
     assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+});
+
+// #1327: the read sent again is known by its request_id alone. Before, the first answer of the same
+// read took its place: an earlier read of the setting answered first and used it up, and the read's
+// own answer, coming after a newer write, then released that write with the older value.
+test("the answer of a read sent again is the one that repeats its request_id, not another read's", () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port", "write-1");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500, request_id: "write-1" }, subject.send);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+    // Another read of the setting, and an answer that names no request: each is taken as any read's.
+    assert.equal(subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 200, result: 9000, request_id: "page-read" }, subject.send), true);
+    assert.equal(subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 200, result: 9000 }, subject.send), true);
+    subject.line("/set/data/osc_port", "write-2");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false, "the newer write keeps its wait and value");
+    // The read's answer came: a later failure reads again at once.
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500, request_id: "write-2" }, subject.send);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port", "/get/data/osc_port"]);
+});
+
+// A read sent again that got no answer in its wait no longer holds the reads of the setting: a newer
+// failure waiting on it reads now, and its late answer is taken as any read's.
+test("a read sent again that got no answer in time lets a newer failure read now", () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    const lost = subject.line("/get/data/osc_port", "read-1");
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    assert.equal(subject.reads.length, 1, "the newer failure waits on the read under way");
+    assert.equal(subject.recovery.unanswered(lost, subject.send), true);
+    assert.equal(subject.reads.length, 2);
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), true, "a late answer, taken like another read's");
+    assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true);
+    // Without a failure waiting on it, nothing is read; the next failure reads at once.
+    const alone = setup();
+    alone.line("/set/data/osc_port");
+    alone.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, alone.send);
+    assert.equal(alone.recovery.unanswered(alone.line("/get/data/osc_port", "read-1"), alone.send), false);
+    alone.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, alone.send);
+    assert.equal(alone.reads.length, 2);
+});
+
+// The settings window sends no read again (the main window does, #1325): it holds none, and the main
+// window's read comes to it as any line.
+test("a window that sends no read again holds none", () => {
+    const subject = setup(), none: ReadAgain = () => null;
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, none);
+    assert.equal(subject.value.state, "ok");
+    subject.line("/set/data/osc_port");
+    assert.equal(subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 200, result: 9000, request_id: "main-window" }, none), true);
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"], "nothing is left to wait on");
 });

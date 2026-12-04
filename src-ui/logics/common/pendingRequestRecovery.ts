@@ -1,5 +1,6 @@
 import type { SettingDefinition } from "./initializationFields.ts";
 import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
+import { isAnswer } from "./inFlightRequests.ts";
 
 // An atom value of the store: "pending" while a request it waits for is unanswered.
 export interface PendingValue<T = unknown> {
@@ -71,21 +72,45 @@ export interface BackendResponse {
     request_id?: unknown;
 }
 
-// Sends a request to the backend; false (or a rejection) when it could not be sent.
-export type BackendSend = (endpoint: string) => unknown;
+// A read the recovery sends to learn a held control's value again (sendRead in ipcClient.ts): the
+// request_id its answer will repeat, by which alone that answer is known, and whether it was sent
+// (false, or a rejection, when it was not). null: this window sends no read, as the settings window,
+// for which the main window reads again (#1325).
+export interface SentRead {
+    requestId: string;
+    sent: PromiseLike<unknown>;
+}
+
+export type ReadAgain = (endpoint: string) => SentRead | null;
+
+// A line this window sent to an endpoint that holds a control (beginSend), under the request_id it
+// carries on the wire when it has one. What the line's end does to the control depends on whether
+// the line is still the control's newest: a write sent after it is newer, a read is not.
+export interface HeldLine {
+    readonly endpoint: string;
+    readonly version: number;
+    readonly requestId: string | undefined;
+}
 
 export interface PendingRequestRecovery {
     register: RegisterPendingControl;
     // Whether a control is held pending by a line to the endpoint: the line is then a request in
     // flight (inFlightRequests.ts), whatever its caller reads.
     holds(endpoint: string): boolean;
-    beginSend(endpoint: string): number | undefined;
-    failSend(endpoint: string, value: unknown, version: number | undefined): boolean;
-    // A write of version `version` got no answer within its wait: its control is read again, when it
-    // has a read and no newer write was sent since. Whether a read was sent.
-    unanswered(endpoint: string, version: number | undefined, send: BackendSend): boolean;
-    acceptResponse(endpoint: string): boolean;
-    receive(response: BackendResponse, send: BackendSend): void;
+    // A line to the endpoint is about to be sent: the control it holds takes it, under its
+    // request_id, as its newest line when it writes. Undefined when the endpoint holds no control.
+    beginSend(endpoint: string, requestId?: string): HeldLine | undefined;
+    // The line was not sent, or its write failed: its control goes back, unless a newer line was sent
+    // since. Whether the control changed or was published.
+    failSend(line: HeldLine, value: unknown): boolean;
+    // A write got no answer within its wait: its control is read again, when it has a read and no
+    // newer write was sent since. Whether a read was sent.
+    unanswered(line: HeldLine, send: ReadAgain): boolean;
+    // Every line from the core, before the receive routes take it: what it ends of the reads sent
+    // again, and the control a refusal puts back. Whether the routes go on with it: not with the
+    // answer of a read sent again that a newer write has overtaken, or that a newer failure asks
+    // again.
+    receive(response: BackendResponse, send: ReadAgain): boolean;
     stop(): void;
 }
 
@@ -98,8 +123,14 @@ interface PendingControl {
 interface PendingRead {
     control: PendingControl;
     version: number;
+    // The read's request_id: only the answer that repeats it is the read's.
+    requestId: string;
     again?: () => void;
 }
+
+// The failed answers that put a control back (docs/spec/ipc-protocol.md). 403: the core refused a
+// request relayed for the VR panel.
+const RELEASING_STATUSES: readonly number[] = [403, 404, 423, 500];
 
 export function createPendingRequestRecovery(): PendingRequestRecovery {
     const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>(), reads = new Map<string, PendingRead>();
@@ -112,61 +143,71 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         const control: PendingControl = { read, restore, version: 0 };
         for (const endpoint of endpoints) controls.set(endpoint, control);
     };
-    const beginSend = (endpoint: string) => {
+    const beginSend = (endpoint: string, requestId?: string) => {
         const control = controls.get(endpoint);
-        if (control && endpoint !== control.read) control.version++;
-        return control?.version;
+        if (!control) return undefined;
+        if (endpoint !== control.read) control.version++;
+        return { endpoint, version: control.version, requestId };
     };
-    const failSend = (endpoint: string, value: unknown, version: number | undefined) => {
-        const control = controls.get(endpoint);
-        if (!control || (version !== undefined && control.version !== version)) return false;
-        return control.restore(value, false, !endpoint.startsWith("/get/"));
+    // Whether the line is still its control's newest: no write was sent after it.
+    const newest = (control: PendingControl, line: HeldLine) => control.version === line.version;
+    const failSend = (line: HeldLine, value: unknown) => {
+        const control = controls.get(line.endpoint);
+        if (!control || !newest(control, line)) return false;
+        return control.restore(value, false, !line.endpoint.startsWith("/get/"));
     };
-    // The control's read, sent again after a failure.
-    const resync = (control: PendingControl, read: string, send: BackendSend) => {
+    // The control's read, sent again after a failure. Its answer is known by its request_id alone:
+    // another read of the same setting that answers first is not taken for it (#1327).
+    const resync = (control: PendingControl, read: string, send: ReadAgain) => {
         const previous = reads.get(read);
-        if (previous) { previous.again = () => resync(control, read, send); return; }
-        const reading: PendingRead = { control, version: control.version };
+        if (previous) { previous.again = () => { resync(control, read, send); }; return; }
+        let asked: SentRead | null;
+        try { asked = send(read); } catch { return; }
+        // This window sends no read: what the main window reads comes as any line.
+        if (asked === null) return;
+        const reading: PendingRead = { control, version: control.version, requestId: asked.requestId };
         reads.set(read, reading);
         const failed = () => {
             if (reads.get(read) !== reading) return;
             reads.delete(read);
             reading.again?.();
         };
-        try { Promise.resolve(send(read)).then(sent => { if (sent === false) failed(); }, failed); }
-        catch { failed(); }
+        Promise.resolve(asked.sent).then(sent => { if (sent === false) failed(); }, failed);
     };
     // The value the write left is not known: the core is asked for it, and the read's answer releases
-    // the control (acceptResponse), as after a failure (500). Nothing is put back on a guess, and a
-    // read that got no answer, or a control without a read (a main switch), stays held until an
-    // answer comes or the session stops.
-    const unanswered = (endpoint: string, version: number | undefined, send: BackendSend) => {
-        const control = controls.get(endpoint);
-        if (!control?.read || endpoint === control.read || control.version !== version) return false;
+    // the control, as after a failure (500). Nothing is put back on a guess, and a read that got no
+    // answer, or a control without a read (a main switch), stays held until an answer comes or the
+    // session stops. A read sent again that got no answer lets a newer failure waiting on it read now.
+    const unanswered = (line: HeldLine, send: ReadAgain) => {
+        const reading = reads.get(line.endpoint);
+        if (reading && reading.requestId === line.requestId) {
+            reads.delete(line.endpoint);
+            reading.again?.();
+            return reading.again !== undefined;
+        }
+        const control = controls.get(line.endpoint);
+        if (!control?.read || line.endpoint === control.read || !newest(control, line)) return false;
         resync(control, control.read, send);
         return true;
     };
-    const acceptResponse = (endpoint: string) => {
+    const receive = ({ endpoint, status, result, request_id }: BackendResponse, send: ReadAgain) => {
         const reading = reads.get(endpoint);
-        if (!reading) return true;
-        reads.delete(endpoint);
-        if (reading.again) { reading.again(); return false; }
-        // A recovery GET may overtake a later write. Do not clear that write's
-        // pending state or replace its value with the older read's result.
-        return reading.version === reading.control.version;
-    };
-    const receive = ({ endpoint, status, result }: BackendResponse, send: BackendSend) => {
-        // 403: the backend refused a request relayed for the VR panel (models/vr_panel_policy.py).
-        if (![403, 404, 423, 500].includes(status)) return;
+        if (reading && isAnswer(status) && request_id === reading.requestId) {
+            reads.delete(endpoint);
+            if (reading.again) { reading.again(); return false; }
+            // A read sent again may be overtaken by a later write. Do not clear that write's
+            // pending state or replace its value with the older read's result.
+            if (reading.version !== reading.control.version) return false;
+        }
+        if (!RELEASING_STATUSES.includes(status)) return true;
         const control = controls.get(endpoint);
-        if (!control) return;
+        if (!control) return true;
         control.restore((result as { data?: unknown } | null | undefined)?.data, false, true);
         // Never retry a write, nor recursively retry a failed recovery GET.
-        if (status === 500 && control.read && control.read !== endpoint) {
-            resync(control, control.read, send);
-        }
+        if (status === 500 && control.read && control.read !== endpoint) resync(control, control.read, send);
+        return true;
     };
-    return { register, holds: endpoint => controls.has(endpoint), beginSend, failSend, unanswered, acceptResponse, receive, stop: () => {
+    return { register, holds: endpoint => controls.has(endpoint), beginSend, failSend, unanswered, receive, stop: () => {
         reads.clear();
         restorers.forEach(restore => { restore(); });
     } };

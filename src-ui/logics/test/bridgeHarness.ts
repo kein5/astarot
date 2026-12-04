@@ -149,6 +149,10 @@ export const loadBridgeRoutes = async (
         ...await loadCommon(subject),
     });
     const send = async (endpoint: string) => { reads.push(endpoint); return true; };
+    // The read a control held pending asks again (pendingRequestRecovery.ts), kept with the reads and
+    // sent under a request_id of its own (bridge-read-1 and so on), which its answer repeats.
+    let readsAgain = 0;
+    const sendRead = (endpoint: string) => { reads.push(endpoint); return { requestId: `bridge-read-${++readsAgain}`, sent: Promise.resolve(true) }; };
     // The requests that wait for their answer (requestCommand, ipcClient.ts), which the routes settle
     // first. The domains' requests wait here under a request_id each, and are recorded with the reads
     // (and their data in `requested`); a test answers the oldest one of an endpoint with `answer`.
@@ -339,7 +343,7 @@ export const loadBridgeRoutes = async (
         "./common/pendingRequestRecovery.ts": recovery,
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
-        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send, stopRequests: requests.stop },
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: send, sendRead, stopRequests: requests.stop },
         "./main/languageMutations": { receiveLanguageMutation: noop, resetLanguageMutations: noop, isLanguageMutation: () => false },
     });
     // The route table the routes run with: the table's own routes, and the receivers the settings and

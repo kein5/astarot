@@ -60,7 +60,9 @@ test("a read that could not be sent, with nothing waiting, leaves the value as i
     const setting = stores.createAtomWithHook("ja", "StoreTestWord", { is_state_ok: true, pending_control: control });
     const read = "/get/data/store_test_word";
     const before = runtime.store.get(setting.atomInstance);
-    assert.equal(pendingRequestRecovery.failSend(read, undefined, pendingRequestRecovery.beginSend(read)), false);
+    const line = pendingRequestRecovery.beginSend(read);
+    assert.ok(line);
+    assert.equal(pendingRequestRecovery.failSend(line, undefined), false);
     assert.equal(runtime.store.get(setting.atomInstance), before, "not written");
 });
 
@@ -71,7 +73,7 @@ test("a weights' list read the core refused publishes the list again as it was",
     const weights = stores.createAtomWithHook(list, "StoreTestWeights", { is_state_ok: true, pending_control: control });
     const before = runtime.store.get(weights.atomInstance), reads: string[] = [];
     pendingRequestRecovery.receive({ endpoint: "/get/data/selectable_store_test_weight_type_dict", status: 404, result: { message: "Not found" } },
-        endpoint => { reads.push(endpoint); });
+        endpoint => { reads.push(endpoint); return null; });
     const after = runtime.store.get(weights.atomInstance);
     assert.notEqual(after, before, "published again");
     assert.deepEqual(after, before);

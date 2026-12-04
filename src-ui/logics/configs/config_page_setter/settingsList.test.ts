@@ -137,7 +137,7 @@ test("a request marks its setting as waiting, and a failed answer releases it", 
             fn(value);
             assert.equal(stateOf(s, setting).state, "pending", `${verb}${setting.Base_Name}`);
             assert.equal(s.sent.length, 1, `${verb}${setting.Base_Name}`);
-            s.recovery.receive({ endpoint: s.sent[0][0], status: 500, result: null }, () => true);
+            s.recovery.receive({ endpoint: s.sent[0][0], status: 500, result: null }, () => null);
             assert.equal(stateOf(s, setting).state, "ok", `a failed ${s.sent[0][0]} releases ${setting.Base_Name}`);
             assert.deepEqual(stateOf(s, setting).data, setting.default_value, setting.Base_Name);
         }

@@ -104,7 +104,8 @@ const browserTimers: Timers = {
 };
 
 // A success or an error answers a request; a log line (348) or anything else below 400 does not.
-const answers = (status: number) => status === 200 || (status >= 400 && status < 600);
+// The recovery of a control held pending ends its lines by the same rule (pendingRequestRecovery.ts).
+export const isAnswer = (status: number) => status === 200 || (status >= 400 && status < 600);
 
 export function createInFlightRequests(timers: Timers = browserTimers): InFlightRequests {
     const requests = new Map<string, { endpoint: string; errorPolicy: TrackedPolicy; settle: (reply: IpcReply) => void }>();
@@ -132,7 +133,7 @@ export function createInFlightRequests(timers: Timers = browserTimers): InFlight
         return { requestId, reply, end: reason => { settle({ ok: false, reason }); } };
     };
     const receive = ({ endpoint, status, result, request_id }: ReplyLine) => {
-        if (typeof request_id !== "string" || !answers(status)) return null;
+        if (typeof request_id !== "string" || !isAnswer(status)) return null;
         const request = requests.get(request_id);
         // The core repeats the endpoint with the request_id; a line that names another endpoint
         // answers something else.

@@ -66,10 +66,10 @@ import { receiveLanguageMutation, resetLanguageMutations, isLanguageMutation } f
 import { answerCodecs, decodeAnswer } from "./ipc/codecs/index.ts";
 import { applyInitializationFields, createInitializationValidators } from "./common/initializationFields.ts";
 import { isBackendUpdate, rejectExpectedExit } from "./common/sidecarExitExpectation.ts";
-import { receiveReply, sendCommand, stopRequests } from "./common/ipcClient.ts";
+import { receiveReply, sendCommand, sendRead, stopRequests } from "./common/ipcClient.ts";
 import { isSettingsWindow, noticesHere } from "./common/settingsWindow.ts";
 import { withNotices } from "./common/noticeScope.ts";
-import type { BackendResponse } from "./common/pendingRequestRecovery.ts";
+import type { BackendResponse, ReadAgain } from "./common/pendingRequestRecovery.ts";
 import type { InitializationRoutes } from "./common/initializationFields.ts";
 
 const INIT_FIELD_VALIDATORS = createInitializationValidators(SETTINGS_ARRAY);
@@ -208,6 +208,9 @@ export interface LineHandlingOptions {
 
 // What the settings window gives for a read that a line asks again: it asks nothing.
 const quiet = async (..._args: unknown[]): Promise<true> => true;
+// Nor does it send the read that the recovery of a control held pending asks again: the main window
+// sends it, and its answer comes to the settings window as any line.
+const noRead: ReadAgain = () => null;
 
 export const useLineHandling = ({ view }: LineHandlingOptions) => {
     const { showNotification_Error, showNotification_Warning, showNotification_Success, dismissNotification } = common.useNotificationStatus();
@@ -218,6 +221,8 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
     // What a line makes the UI ask again: the main window's alone. It hears every line, the settings
     // window's answers too, so the settings window asks nothing again (#1325).
     const readAgain = view ? quiet : sendCommand;
+    // The read a control held pending asks again (pendingRequestRecovery.ts), known by its request_id.
+    const recoveryRead: ReadAgain = view ? noRead : sendRead;
     const voiceRead: (endpoint: string) => unknown = view ? quiet : sendVoice;
     const speechRead: (endpoint: string) => unknown = view ? quiet : sendSpeech;
     const realtimeRead: (endpoint: string) => unknown = view ? quiet : sendRealtime;
@@ -318,8 +323,9 @@ export const useLineHandling = ({ view }: LineHandlingOptions) => {
             rejectExpectedExit(sessionRegistry.backend_session, endpoint);
             if (isBackendUpdate(endpoint)) updateIsSoftwareUpdating(false);
         }
-        if (!pendingRequestRecovery.acceptResponse(endpoint)) return;
-        pendingRequestRecovery.receive(parsed_data, readAgain);
+        // What the line ends of a control held pending (pendingRequestRecovery.ts): the answer of a
+        // read sent again that a newer write overtook goes no further.
+        if (!pendingRequestRecovery.receive(parsed_data, recoveryRead)) return;
         if (endpoint === "/run/send_message_box" && [400, 404, 423, 500].includes(status)) {
             // A typed message answered in another shape fails its own row when the answer names it,
             // and every typed message waiting for its answer when it does not.

@@ -146,16 +146,21 @@ test("a feature's refusal that answers none of its own requests here is said lik
         JSON.stringify(callsOf(r).map(({ name }) => name)));
 });
 
+// The read sent again is known by its request_id (#1327): another read of the setting that answers
+// meanwhile goes to its route, and the read's own answer, overtaken by a newer write, does not.
 test("an answer a newer write has overtaken is dropped, not handed to its route", async () => {
     const r = await loadRecordedRoutes();
     r.recovery.register({ endpoints: ["/set/data/voice_settings"], read: "/get/data/voice_settings", restore: () => true });
     r.receive("/set/data/voice_settings", 500, "Internal error");
-    r.recovery.beginSend("/set/data/voice_settings");
+    assert.deepEqual(r.argsOf("ipcClient.sendRead"), [["/get/data/voice_settings"]]);
     r.clear();
+    r.receive("/get/data/voice_settings", 200, { mode: "another read" });
+    r.recovery.beginSend("/set/data/voice_settings");
+    r.receiveRoutes({ endpoint: "/get/data/voice_settings", status: 200, result: { mode: "original" }, request_id: "read-again-1" });
+    assert.deepEqual(r.argsOf("useVoice.updateSettings"), [[{ mode: "another read" }, "/get/data/voice_settings"]]);
     r.receive("/get/data/voice_settings", 200, { mode: "original" });
-    assert.deepEqual(r.calls, []);
-    r.receive("/get/data/voice_settings", 200, { mode: "original" });
-    assert.deepEqual(r.argsOf("useVoice.updateSettings"), [[{ mode: "original" }, "/get/data/voice_settings"]]);
+    assert.deepEqual(r.argsOf("useVoice.updateSettings"), [[{ mode: "another read" }, "/get/data/voice_settings"],
+        [{ mode: "original" }, "/get/data/voice_settings"]]);
 });
 
 for (const status of [400, 404, 423, 500]) test(`a message the backend could not send (${status}) settles its row`, async () => {
@@ -407,7 +412,7 @@ test("an answer of another shape is a failed one to what waits for it", async ()
     r.recovery.register({ endpoints: ["/get/data/selected_tab_no", "/set/data/selected_tab_no"], read: "/get/data/selected_tab_no",
         restore: (...args) => { restored.push(args); return true; } });
     r.receive("/set/data/selected_tab_no", 200, { data: "3" });
-    assert.deepEqual(r.names(), ["ipcClient.sendCommand", "languageMutations.receiveLanguageMutation"]);
+    assert.deepEqual(r.names(), ["ipcClient.sendRead", "languageMutations.receiveLanguageMutation"]);
     assert.deepEqual(r.calls.map(({ args }) => args[0]), ["/get/data/selected_tab_no",
         { endpoint: "/set/data/selected_tab_no", status: 500, result: null }]);
     // Not the data of the answer it refused.
@@ -415,7 +420,7 @@ test("an answer of another shape is a failed one to what waits for it", async ()
     assert.deepEqual(errors.mock.calls, [["An answer of another shape was not applied", "/set/data/selected_tab_no", "answer is not a preset"]]);
     // The read refused as well lets go, and asks nothing again.
     r.clear();
-    r.receive("/get/data/selected_tab_no", 200, "4");
+    r.receiveRoutes({ endpoint: "/get/data/selected_tab_no", status: 200, result: "4", request_id: "read-again-1" });
     assert.deepEqual(r.names(), ["languageMutations.receiveLanguageMutation"]);
     assert.equal(restored.length, 2);
 });
