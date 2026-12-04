@@ -536,3 +536,22 @@ test("a VAD start the core took is followed though a later download of the recog
     s.jobs({ asr: { job_id: "a2", phase: "downloading" }, vad: { job_id: "v1", phase: "ready" } }, "32");
     assert.deepEqual(s.runs().at(-1), ["/run/apply_model_download", { id: "vad", job_id: "v1", expected: { model: "" } }]);
 });
+
+// The VAD's start waits for its answer past the requests' 10 s; meanwhile the VAD is downloaded from its
+// own card, which asks for its own step. The earlier start's answer, when it comes, does not take that
+// step's place: the later download is applied as its page asked.
+test("a late answer to the VAD's start leaves a later step of the VAD its own job", async t => {
+    const s = await setup(t);
+    let started!: (reply: IpcReply) => void;
+    s.replies[RUN_START] = [new Promise<IpcReply>(resolve => { started = resolve; })];
+    await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false, expected: { model: "" } } }, "a1");
+    s.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    s.store.set("pending", null);
+    await s.follow({ id: "vad", target: "vad", apply: { model: "/mine.gguf" } }, "v2", "40");
+    started(acceptedBy(RUN_START, "vad", "v1", "30"));
+    await settled();
+    assert.equal(s.workflow.downloadWorkflow.get("steps").vad?.job, "v2");
+    s.answered();
+    s.jobs({ asr: { job_id: "a1", phase: "ready" }, vad: { job_id: "v2", phase: "ready" } }, "41");
+    assert.deepEqual(s.runs().at(-1), ["/run/apply_model_download", { id: "vad", job_id: "v2", expected: { model: "/mine.gguf" } }]);
+});

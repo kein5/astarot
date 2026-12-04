@@ -144,33 +144,23 @@ const failureOf = (reply: IpcReply): string => refusalOf(reply)?.code
     || (reply.ok || reply.reason === "refused" ? "download_failed"
         : reply.reason === "unconfirmed" || reply.reason === "relayed" ? "request_unconfirmed" : "backend_unavailable");
 
-// The core's run the steps belong to: a stop or a new start of the core takes them away (reset), and
-// an answer of a request sent before it is not theirs.
-let run: object = {};
-
 // The VAD that was not started: the recognition model's step goes on without it, and its card says why.
 const missedBy = (current: DownloadStep, companion: CompanionModel, before: string | null, code: string) => {
     replace(only(current));
     downloadWorkflow.set("missed", missed => ({ ...missed, [current.id]: { id: companion.id, code, before } }));
 };
 
-// What the companion's start or check came to. A job: the VAD is followed, and applied when the review
-// named its saved paths, even when a later download of the recognition model took the step's place:
-// the review's consent covered it. Busy: the core still verified or downloaded something the state did
-// not show; the downloads are read again, and the start is sent again once that read shows nothing
-// under way, up to COMPANION_BUSY_TRIES. A read that failed does not show that: the card says why, as
-// for anything else. The step answers only while it is the one that sent.
-const companionAnswered = (id: string, companion: CompanionModel, before: string | null, reply: Sent, sent: object) => {
-    if (sent !== run) return;
+// What the companion's start or check came to, for the recognition model's step that sent it. The VAD's
+// own step, which follows the job and applies it, was asked for when the request was sent (step), and
+// takes the answer itself: so a later download of the recognition model taking this step's place does
+// not drop the VAD, and a later step of the VAD asked for meanwhile keeps its own job. A job: this step
+// is done. Busy: the core still verified or downloaded something the state did not show; the downloads
+// are read again, and the start is sent again once that read shows nothing under way, up to
+// COMPANION_BUSY_TRIES. A read that failed does not show that: the card says why, as for anything else.
+const companionAnswered = (id: string, companion: CompanionModel, before: string | null, reply: Sent) => {
     const current = downloadWorkflow.get("steps")[id];
-    const ours = !!current?.starting && current.companion === companion;
-    const job = acceptedJob(reply, companion.id);
-    if (typeof job === "object") {
-        if (ours) replace(only(current));
-        follow({ id: companion.id, job: null, target: "vad", ...(companion.expected && { apply: companion.expected }) }, Promise.resolve(reply));
-        return;
-    }
-    if (!ours) return;
+    if (!current?.starting || current.companion !== companion) return;
+    if (typeof acceptedJob(reply, companion.id) === "object") { replace(only(current)); return; }
     // Not sent, as another request waited for its answer: the downloads were busy. The step sends only
     // once none waits, so this is not expected.
     const code = reply ? failureOf(reply) : "download_busy", tries = (current.tries ?? 0) + 1;
@@ -221,8 +211,8 @@ const step = () => {
         const started = companion.onPc ? send("/run/check_model_download", { id: companion.id, catalog_version: companion.version })
             : send("/run/start_model_download", { id: companion.id, consent: true, catalog_version: companion.version });
         replace({ ...current, starting: true });
-        const sent = run;
-        void started.then(reply => companionAnswered(current.id, companion, before, reply, sent));
+        follow({ id: companion.id, job: null, target: "vad", ...(companion.expected && { apply: companion.expected }) }, started);
+        void started.then(reply => companionAnswered(current.id, companion, before, reply));
         return;
     }
 };
@@ -234,10 +224,7 @@ const advance = () => step();
 
 // The core stopped or started again: what was asked of its downloads is gone with them. A page's
 // hold stays: it is the page's, not the core's.
-const reset = () => {
-    run = {};
-    downloadWorkflow.reset(["steps", "paired", "missed"]);
-};
+const reset = () => downloadWorkflow.reset(["steps", "paired", "missed"]);
 downloadWorkflow.lifecycle({ backendStopped: reset, backendReady: reset });
 
 // The window's store, read when this module loads, as the domains' own registrations are.
