@@ -417,6 +417,21 @@ test("a control's read sent again is known by the request_id it carries on the w
     } finally { vi.useRealTimers(); }
 });
 
+// #1327: a refusal of a write this window sent puts its control back only while the write is the
+// control's newest; a write sent after it waits for its own answer.
+test("a refused write puts its control back only while no newer write was sent", async () => {
+    const subject = await setup(), writes: string[] = [];
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+    await subject.send("/set/data/osc_port", 9001);
+    await subject.send("/set/data/osc_port", 9002);
+    const [older, newer] = writes.map(line => subject.answer(line, 423, null));
+    assert.notEqual(older.request_id, newer.request_id);
+    pendingRequestRecovery.receive(older, () => assert.fail("a 423 reads nothing"));
+    assert.equal(subject.value.state, "pending");
+    pendingRequestRecovery.receive(newer, () => assert.fail("a 423 reads nothing"));
+    assert.equal(subject.value.state, "ok");
+});
+
 test("a control's write answered in time, or followed by a newer write, is not read again", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

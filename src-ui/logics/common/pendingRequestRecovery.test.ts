@@ -360,6 +360,78 @@ test("the answer of a read sent again is the one that repeats its request_id, no
     assert.deepEqual(subject.reads, ["/get/data/osc_port", "/get/data/osc_port"]);
 });
 
+// #1327: a refusal of a line this window sent puts the control back only while that line is the
+// control's newest. Before, any refusal of the endpoint did, and released a newer write still under
+// way; a 500 also read the control again, whose answer could show the value from before that write.
+for (const status of [403, 404, 423, 500]) test(`a ${status} to an older write leaves the newer write waiting for its own answer`, () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port", "older");
+    subject.line("/set/data/osc_port", "newer");
+    assert.equal(subject.recovery.receive({ endpoint: "/set/data/osc_port", status, request_id: "older" }, subject.send), true);
+    assert.equal(subject.value.state, "pending");
+    assert.deepEqual(subject.reads, []);
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status, request_id: "newer" }, subject.send);
+    assert.equal(subject.value.state, "ok");
+    assert.deepEqual(subject.reads, status === 500 ? ["/get/data/osc_port"] : []);
+});
+
+test("a read refused after a newer write was sent leaves that write waiting", () => {
+    const subject = setup();
+    subject.line("/get/data/osc_port", "read");
+    subject.line("/set/data/osc_port", "write");
+    subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 423, request_id: "read" }, subject.send);
+    assert.equal(subject.value.state, "pending");
+});
+
+// A write whose wait ran out is still known by its request_id: its late refusal does not release a
+// write sent after the control was read again.
+test("a late refusal of a write whose wait ran out leaves a newer write waiting", async () => {
+    const subject = setup();
+    assert.equal(subject.recovery.unanswered(subject.line("/set/data/osc_port", "lost"), subject.send), true);
+    await Promise.resolve();
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), true);
+    subject.line("/set/data/osc_port", "newer");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500, request_id: "lost" }, subject.send);
+    assert.equal(subject.value.state, "pending");
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+});
+
+// The other window's refusal, and one that names no request, are matched by their endpoint, as
+// before: the main window puts its control back and reads the setting again for both windows.
+test("a refusal of a line this window did not send is matched by its endpoint", () => {
+    for (const request_id of ["other-window", undefined]) {
+        const subject = setup();
+        subject.line("/set/data/osc_port", "own");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500, request_id }, subject.send);
+        assert.equal(subject.value.state, "ok", String(request_id));
+        assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+    }
+});
+
+// A line is known until its answer comes, its send fails or the session stops; after that, a line
+// that names it is matched by its endpoint. A request_id that answers another endpoint is not its.
+test("a line is known until its answer, its failed send or the session's stop", () => {
+    const ends: [string, (subject: ReturnType<typeof setup>, line: HeldLine) => void][] = [
+        ["answer", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9001, request_id: "first" }, subject.send); }],
+        ["failed send", (subject, line) => { subject.recovery.failSend(line, 9001); }],
+        ["stop", subject => { subject.recovery.stop(); }],
+    ];
+    for (const [end, ending] of ends) {
+        const subject = setup();
+        ending(subject, subject.line("/set/data/osc_port", "first"));
+        subject.line("/set/data/osc_port", "second");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 404, request_id: "first" }, subject.send);
+        assert.equal(subject.value.state, "ok", end);
+    }
+    const subject = setup();
+    subject.line("/set/data/osc_port", "first");
+    subject.line("/set/data/osc_port", "second");
+    // Another endpoint's answer under the same request_id answers something else, and forgets nothing.
+    subject.recovery.receive({ endpoint: "/get/data/osc_ip_address", status: 200, request_id: "first" }, subject.send);
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 404, request_id: "first" }, subject.send);
+    assert.equal(subject.value.state, "pending");
+});
+
 // A read sent again that got no answer in its wait no longer holds the reads of the setting: a newer
 // failure waiting on it reads now, and its late answer is taken as any read's.
 test("a read sent again that got no answer in time lets a newer failure read now", () => {

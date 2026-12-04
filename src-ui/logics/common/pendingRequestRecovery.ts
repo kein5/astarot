@@ -106,10 +106,9 @@ export interface PendingRequestRecovery {
     // A write got no answer within its wait: its control is read again, when it has a read and no
     // newer write was sent since. Whether a read was sent.
     unanswered(line: HeldLine, send: ReadAgain): boolean;
-    // Every line from the core, before the receive routes take it: what it ends of the reads sent
-    // again, and the control a refusal puts back. Whether the routes go on with it: not with the
-    // answer of a read sent again that a newer write has overtaken, or that a newer failure asks
-    // again.
+    // Every line from the core, before the receive routes take it: what it ends of the lines this
+    // window sent, and of the reads sent again. Whether the routes go on with it: not with the answer
+    // of a read sent again that a newer write has overtaken, or that a newer failure asks again.
     receive(response: BackendResponse, send: ReadAgain): boolean;
     stop(): void;
 }
@@ -134,6 +133,10 @@ const RELEASING_STATUSES: readonly number[] = [403, 404, 423, 500];
 
 export function createPendingRequestRecovery(): PendingRequestRecovery {
     const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>(), reads = new Map<string, PendingRead>();
+    // The lines this window sent to the controls, by request_id: each until its answer comes, its send
+    // fails or the session stops. A line whose wait ran out is kept, so its late answer is still
+    // known as its own.
+    const lines = new Map<string, HeldLine>();
     const register: RegisterPendingControl = (registration: PendingControlRegistration) => {
         // Only a registration with restore has endpoints, so a control without it is never stored.
         if (!("restore" in registration)) { restorers.add(registration.stop); return; }
@@ -147,11 +150,15 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         const control = controls.get(endpoint);
         if (!control) return undefined;
         if (endpoint !== control.read) control.version++;
-        return { endpoint, version: control.version, requestId };
+        const line: HeldLine = { endpoint, version: control.version, requestId };
+        if (requestId !== undefined) lines.set(requestId, line);
+        return line;
     };
     // Whether the line is still its control's newest: no write was sent after it.
     const newest = (control: PendingControl, line: HeldLine) => control.version === line.version;
     const failSend = (line: HeldLine, value: unknown) => {
+        // No answer is waited for: an answer that comes all the same is matched by its endpoint.
+        if (line.requestId !== undefined) lines.delete(line.requestId);
         const control = controls.get(line.endpoint);
         if (!control || !newest(control, line)) return false;
         return control.restore(value, false, !line.endpoint.startsWith("/get/"));
@@ -190,7 +197,18 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         resync(control, control.read, send);
         return true;
     };
-    const receive = ({ endpoint, status, result, request_id }: BackendResponse, send: ReadAgain) => {
+    // The line of this window the response answers, which ends with it. The core repeats the
+    // endpoint with the request_id: a response that names another endpoint answers something else.
+    const answered = ({ endpoint, status, request_id }: BackendResponse) => {
+        if (typeof request_id !== "string" || !isAnswer(status)) return undefined;
+        const line = lines.get(request_id);
+        if (line?.endpoint !== endpoint) return undefined;
+        lines.delete(request_id);
+        return line;
+    };
+    const receive = (response: BackendResponse, send: ReadAgain) => {
+        const { endpoint, status, result, request_id } = response;
+        const own = answered(response);
         const reading = reads.get(endpoint);
         if (reading && isAnswer(status) && request_id === reading.requestId) {
             reads.delete(endpoint);
@@ -201,7 +219,11 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         }
         if (!RELEASING_STATUSES.includes(status)) return true;
         const control = controls.get(endpoint);
-        if (!control) return true;
+        // The refusal of a line this window sent puts its control back only while the line is the
+        // control's newest: a write sent after it waits for its own answer. A refusal of a line this
+        // window does not know (the other window's, or one without a request_id) is matched by its
+        // endpoint.
+        if (!control || (own && !newest(control, own))) return true;
         control.restore((result as { data?: unknown } | null | undefined)?.data, false, true);
         // Never retry a write, nor recursively retry a failed recovery GET.
         if (status === 500 && control.read && control.read !== endpoint) resync(control, control.read, send);
@@ -209,6 +231,7 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     };
     return { register, holds: endpoint => controls.has(endpoint), beginSend, failSend, unanswered, receive, stop: () => {
         reads.clear();
+        lines.clear();
         restorers.forEach(restore => { restore(); });
     } };
 }
