@@ -33,7 +33,9 @@ const setup = (spec: PendingControlSpec = settingPendingControl({ base_endpoint_
     };
     // The core's answer to the nth read sent again, which repeats its request_id.
     const readAnswer = (n: number, status = 200): BackendResponse => ({ endpoint: reads[n - 1], status, result: 9000, request_id: `read-${n}` });
-    return { recovery, reads, send, line, readAnswer, get value() { return value; } };
+    // The control waits again, as after a newer press.
+    const pend = () => { value = { ...value, state: "pending" }; };
+    return { recovery, reads, send, line, readAnswer, pend, get value() { return value; } };
 };
 
 // Reads that were not sent: the transport said false, threw, or its write was rejected.
@@ -419,6 +421,7 @@ test("a line is known until its answer, its failed send or the session's stop", 
     for (const [end, ending] of ends) {
         const subject = setup();
         ending(subject, subject.line("/set/data/osc_port", "first"));
+        subject.pend();
         subject.line("/set/data/osc_port", "second");
         subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 404, request_id: "first" }, subject.send);
         assert.equal(subject.value.state, "ok", end);
@@ -446,6 +449,16 @@ test("a read sent again that got no answer in time lets a newer failure read now
     assert.equal(subject.reads.length, 2);
     assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), true, "a late answer, taken like another read's");
     assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true);
+    // Another read of the setting that got no answer is not the read sent again: the newer failure
+    // still waits on that one.
+    const other = setup();
+    other.line("/set/data/osc_port");
+    other.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, other.send);
+    const page = other.line("/get/data/osc_port", "page-read");
+    other.line("/set/data/osc_port");
+    other.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, other.send);
+    assert.equal(other.recovery.unanswered(page, other.send), false);
+    assert.equal(other.reads.length, 1);
     // Without a failure waiting on it, nothing is read; the next failure reads at once.
     const alone = setup();
     alone.line("/set/data/osc_port");

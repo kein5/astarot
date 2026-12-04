@@ -63,6 +63,10 @@
     "reason": "{ on: false } and {} read the same: on is not true, and path and language are nullish.",
     "where": "src-ui/logics/flow/flowGraph.ts:62:78 { on: false } -> {}"
   },
+  "15adr59z5n3": {
+    "reason": "Versions are only compared for equality; counting down tells requests apart the same way.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:152:40 control.version++ -> control.version--"
+  },
   "15bmfmvy5bv": {
     "reason": "Number.isFinite is false for every value that is not a number.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:38:55 typeof value === \"number\" -> true"
@@ -711,10 +715,6 @@
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:397:8 [] -> [\"Stryker was here!\"]"
   },
-  "7vs82sochd": {
-    "reason": "Versions are only compared for equality; counting down tells requests apart the same way.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:154:51 control.version++ -> control.version--"
-  },
   "89lc90xp9u": {
     "reason": "rejectExpectedExit removes only the expected exits of the answer's own endpoint, and expectBackendExit makes them only for shutdown and the updates, so another failed answer removes nothing.",
     "where": "src-ui/logics/useReceiveRoutes.ts:485:32 isBackendUpdate(endpoint) || endpoint === \"/run/shutdown\" -> true"
@@ -1030,6 +1030,10 @@
   "vb0q8etmm0": {
     "reason": "On the RVC page the conversion is always shown and always RVC, so the other half of the condition is already true.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/DirectVoiceSettings.tsx:160:10 variant === \"rvc\" -> false"
+  },
+  "vtasb58zdk": {
+    "reason": "The VR panel runs no receive routes, so nothing ever looks up a line it relayed in the recovery: keeping one changes only the memory the VR panel holds until the session stops, never what it shows.",
+    "where": "src-ui/logics/common/ipcClient.ts:163:65 windowContext.is_vr_panel -> false"
   },
   "vxrnxibex": {
     "reason": "For a null response reply is null either way, so reply?.status reads undefined in both.",

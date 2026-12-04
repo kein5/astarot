@@ -368,6 +368,8 @@ test("sendCommand says whether the line was sent, and names it only when somethi
     subject.store.backend_subprocess = null;
     vi.spyOn(console, "error").mockImplementation(() => {});
     assert.equal(await subject.client.sendCommand("/run/open_filepath_logs"), false);
+    // A line that holds no control puts nothing back, and says nothing: its caller says it.
+    assert.deepEqual(subject.notices, []);
 });
 
 // #1327: the tracker of the requests in flight is the only clock of their waits. A write whose
@@ -414,6 +416,29 @@ test("a control's read sent again is known by the request_id it carries on the w
         await subject.send("/set/data/osc_port", 9002);
         assert.equal(pendingRequestRecovery.receive(read, () => null), false, "the newer write keeps its wait");
         assert.equal(subject.client.receiveReply(read), null, "no caller reads the read's answer");
+    } finally { vi.useRealTimers(); }
+});
+
+// #1327: the read sent again is waited on like any request in flight. When its wait runs out, a
+// newer write's failure that waits on it reads the setting at once.
+test("a read sent again that gets no answer in time lets a newer write's control be read again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const subject = await setup(), writes: string[] = [];
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        const endpoints = () => writes.map(line => (JSON.parse(line) as { endpoint: string }).endpoint);
+        await subject.send("/set/data/osc_port", 9001);
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        await subject.send("/set/data/osc_port", 9002);
+        assert.deepEqual(endpoints(), ["/set/data/osc_port", "/get/data/osc_port", "/set/data/osc_port"]);
+        // The read and the newer write get no answer: the read's wait ends first, and then the
+        // newer write's control is read again at once.
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        assert.deepEqual(endpoints(), ["/set/data/osc_port", "/get/data/osc_port", "/set/data/osc_port", "/get/data/osc_port"]);
+        // The read's answer: the recovery waits on no read of the setting after this test.
+        assert.equal(pendingRequestRecovery.receive(subject.answer(writes[3], 200, 9002), () => null), true);
     } finally { vi.useRealTimers(); }
 });
 
