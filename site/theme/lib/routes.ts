@@ -37,6 +37,10 @@ export const routes: Record<string, Lane[]> = {
   'chat-reading': [
     { side: 'theirs', nodes: [node('相手のチャットボックス', "Others' chatbox"), node('チャット読み取り', 'Chat reading', true), node('翻訳', 'Translation'), node('ログ・字幕', 'Log and captions')] },
   ],
+  'talk-ai-proxy': [
+    { side: 'theirs', nodes: [node('相手の声', "Others' voice"), node('音声認識', 'Speech recognition'), node('代理会話', 'Proxy conversation', true)] },
+    { side: 'mine', nodes: [node('代理会話', 'Proxy conversation', true), node('読み上げ', 'Text to speech'), node('仮想マイク', 'Virtual microphone'), node('VRChat', 'VRChat')] },
+  ],
   'windows-audio': [
     { side: 'mine', nodes: [node('読み上げ・変えた声', 'Speech or changed voice'), node('仮想ケーブル', 'Virtual cable', true), node('VRChatのマイク', "VRChat's microphone")] },
   ],
