@@ -5,6 +5,7 @@ import { createPendingRequestRecovery, restorePendingValue, settingPendingContro
 import type { BackendResponse, HeldLine, PendingControlSpec, PendingRestore, ReadAgain } from "./pendingRequestRecovery.ts";
 import type { SettingDefinition, SettingLogicsTemplateId } from "./initializationFields.ts";
 import { unchecked } from "../test/hookHarness.ts";
+import { isThisWindowsRequest, newRequestId } from "./inFlightRequests.ts";
 
 // The templates a setting can name; the type checker keeps this list whole.
 const TEMPLATES = { get_only: true, get_list: true, get_set: true, get_set_delete: true, toggle_enable_disable: true,
@@ -111,7 +112,7 @@ test("transport false, sync throw and rejection restore, never resend", async ()
         const write = subject.line("/set/data/osc_port");
         assert.equal(await sendWithRecovery(() => { calls++; return failure(); }, () => {
             failures++;
-            subject.recovery.failSend(write, undefined);
+            subject.recovery.failSend(write, undefined, false);
         }), false);
         assert.deepEqual(subject.value, { state: "ok", data: 9000 });
         assert.equal(calls, 1);
@@ -201,9 +202,9 @@ test("late failed sends do not release a newer generic request", () => {
     const subject = setup();
     const first = subject.line("/set/data/osc_port");
     const second = subject.line("/set/data/osc_port");
-    assert.equal(subject.recovery.failSend(first, 8000), false);
+    assert.equal(subject.recovery.failSend(first, 8000, false), false);
     assert.equal(subject.value.state, "pending");
-    assert.equal(subject.recovery.failSend(second, 8001), true);
+    assert.equal(subject.recovery.failSend(second, 8001, false), true);
     assert.equal(subject.value.data, 9000);
 });
 
@@ -215,7 +216,7 @@ test("terminal failures republish confirmed atoms for a VR-only pending control"
     recovery.receive({ endpoint: "/set/enable/translation", status: 404 }, () => assert.fail("no read exists"));
     const write = recovery.beginSend("/set/enable/translation");
     assert.ok(write);
-    assert.equal(recovery.failSend(write, undefined), true);
+    assert.equal(recovery.failSend(write, undefined, false), true);
     assert.deepEqual(publications, [true, true]);
 });
 
@@ -280,7 +281,7 @@ test("a failed read is released without republishing; a failed write republishes
     for (const [endpoint, value] of [["/get/data/osc_port", undefined], ["/set/data/osc_port", 8000]] as const) {
         const line = recovery.beginSend(endpoint);
         assert.ok(line);
-        recovery.failSend(line, value);
+        recovery.failSend(line, value, false);
     }
     assert.deepEqual(calls, [[undefined, false, false], [8000, false, true]]);
 });
@@ -410,12 +411,13 @@ test("a refusal of a line this window did not send is matched by its endpoint", 
     }
 });
 
-// A line is known until its answer comes, its send fails or the session stops; after that, a line
-// that names it is matched by its endpoint. A request_id that answers another endpoint is not its.
-test("a line is known until its answer, its failed send or the session's stop", () => {
+// A line is known until its answer comes, it could not be sent or the session stops; after that, a
+// line that names it under another window's request_id is matched by its endpoint. A request_id that
+// answers another endpoint is not its.
+test("a line is known until its answer, a send that never left or the session's stop", () => {
     const ends: [string, (subject: ReturnType<typeof setup>, line: HeldLine) => void][] = [
         ["answer", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9001, request_id: "first" }, subject.send); }],
-        ["failed send", (subject, line) => { subject.recovery.failSend(line, 9001); }],
+        ["send that never left", (subject, line) => { subject.recovery.failSend(line, 9001, false); }],
         ["stop", subject => { subject.recovery.stop(); }],
     ];
     for (const [end, ending] of ends) {
@@ -499,6 +501,44 @@ test("a read held back for the one under way is not sent once a newer write was 
     // The newer write's failure reads at once: nothing is under way.
     subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
     assert.deepEqual(subject.reads, ["/get/data/osc_port", "/get/data/osc_port"]);
+});
+
+// CodeRabbit on #1842: a write whose send failed after it started may still have reached the core,
+// so its line stays known; its late refusal does not release a write sent after it. A line that never
+// left this window is forgotten at once.
+test("a line whose write failed after it started stays known; one that never left is forgotten", () => {
+    for (const written of [true, false]) {
+        const subject = setup();
+        assert.equal(subject.recovery.failSend(subject.line("/set/data/osc_port", "failed"), 9001, written), true);
+        subject.pend();
+        subject.line("/set/data/osc_port", "newer");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500, request_id: "failed" }, subject.send);
+        // A line forgotten is the other window's to this one: its refusal is matched by its endpoint.
+        assert.equal(subject.value.state, written ? "pending" : "ok", `written: ${written}`);
+        assert.deepEqual(subject.reads, written ? [] : ["/get/data/osc_port"]);
+    }
+});
+
+// CodeRabbit on #1842: the transport may deliver a line twice (see "Transport"). This window names its
+// requests under a mark of its own, so an answer it took already that comes again is passed over: it is
+// not taken for the other window's, and the routes do not take it twice.
+test("an answer this window took already that comes again is passed over", () => {
+    const subject = setup(), first = newRequestId(), second = newRequestId();
+    assert.ok(isThisWindowsRequest(first) && !isThisWindowsRequest("other-window"));
+    subject.line("/set/data/osc_port", first);
+    const refusal = { endpoint: "/set/data/osc_port", status: 500, request_id: first };
+    assert.equal(subject.recovery.receive(refusal, subject.send), true);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+    subject.pend();
+    subject.line("/set/data/osc_port", second);
+    assert.equal(subject.recovery.receive(refusal, subject.send), false);
+    assert.equal(subject.value.state, "pending");
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"]);
+    const answer = { endpoint: "/set/data/osc_port", status: 200, result: 9001, request_id: second };
+    assert.equal(subject.recovery.receive(answer, subject.send), true);
+    assert.equal(subject.recovery.receive(answer, subject.send), false, "a 200 is not taken twice either");
+    // An endpoint that holds no control is the routes' alone, whatever its request_id.
+    assert.equal(subject.recovery.receive({ endpoint: "/run/open_filepath_logs", status: 200, request_id: newRequestId() }, subject.send), true);
 });
 
 // The settings window sends no read again (the main window does, #1325): it holds none, and the main

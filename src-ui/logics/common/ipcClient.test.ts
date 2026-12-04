@@ -72,7 +72,9 @@ async function setup() {
         const { endpoint, request_id } = JSON.parse(line) as { endpoint: string; request_id?: string };
         return { endpoint, status, result, request_id };
     };
-    return { store, events, notices, languageRequests, client, answer, send: client.sendCommand, ask, get value() { return value; } };
+    // The control waits again, as after a newer press.
+    const pend = () => { value = { ...value, state: "pending" }; };
+    return { store, events, notices, languageRequests, client, answer, send: client.sendCommand, ask, pend, get value() { return value; } };
 }
 
 test("a settings write gives its own answer, never a matching read or another write's", async () => {
@@ -94,6 +96,8 @@ test("a settings write gives its own answer, never a matching read or another wr
     assert.deepEqual(await saving, { endpoint, status: 200, result: reply.result });
     assert.deepEqual(Object.keys(JSON.parse(writes[0])), ["endpoint", "data", "request_id"], "the line only adds its request_id");
     assert.equal(typeof request_id, "string");
+    // Named under this window's mark: its answer is known as this window's (pendingRequestRecovery.ts).
+    assert.ok(typeof request_id === "string" && inFlight.isThisWindowsRequest(request_id));
 });
 
 // SEC-02: a request relayed for the VR panel carries its origin, which the backend checks.
@@ -440,6 +444,21 @@ test("a read sent again that gets no answer in time lets a newer write's control
         // The read's answer: the recovery waits on no read of the setting after this test.
         assert.equal(pendingRequestRecovery.receive(subject.answer(writes[3], 200, 9002), () => null), true);
     } finally { vi.useRealTimers(); }
+});
+
+// CodeRabbit on #1842: a write that failed after it started may still have reached the core. Its line
+// stays known, so its late refusal does not release a write sent after it.
+test("a refusal that comes for a write that failed after it started leaves a newer write waiting", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const subject = await setup(), writes: string[] = [];
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); throw Error("unknown delivery"); } };
+    assert.equal(await subject.send("/set/data/osc_port", 9001), false);
+    assert.equal(subject.value.state, "ok");
+    subject.pend();
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+    await subject.send("/set/data/osc_port", 9002);
+    pendingRequestRecovery.receive(subject.answer(writes[0], 500, null), () => assert.fail("nothing is read again"));
+    assert.equal(subject.value.state, "pending");
 });
 
 // #1327: a refusal of a write this window sent puts its control back only while the write is the

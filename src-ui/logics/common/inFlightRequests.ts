@@ -103,6 +103,13 @@ const browserTimers: Timers = {
     clearTimeout: handle => { clearTimeout(handle as ReturnType<typeof setTimeout>); },
 };
 
+// This window names its requests under a mark of its own, so a line that answers one of them is
+// known as this window's even after its request has ended (pendingRequestRecovery.ts); the other
+// window names its own under another. The id stays well under the 128 bytes the core repeats.
+const WINDOW_MARK = crypto.randomUUID();
+export const newRequestId = () => `${WINDOW_MARK}/${crypto.randomUUID()}`;
+export const isThisWindowsRequest = (requestId: string) => requestId.startsWith(`${WINDOW_MARK}/`);
+
 // A success or an error answers a request; a log line (348) or anything else below 400 does not.
 // The recovery of a control held pending ends its lines by the same rule (pendingRequestRecovery.ts).
 export const isAnswer = (status: number) => status === 200 || (status >= 400 && status < 600);

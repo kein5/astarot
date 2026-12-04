@@ -62,7 +62,7 @@ test("a read that could not be sent, with nothing waiting, leaves the value as i
     const before = runtime.store.get(setting.atomInstance);
     const line = pendingRequestRecovery.beginSend(read);
     assert.ok(line);
-    assert.equal(pendingRequestRecovery.failSend(line, undefined), false);
+    assert.equal(pendingRequestRecovery.failSend(line, undefined, false), false);
     assert.equal(runtime.store.get(setting.atomInstance), before, "not written");
 });
 

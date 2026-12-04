@@ -1,6 +1,6 @@
 import type { SettingDefinition } from "./initializationFields.ts";
 import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
-import { isAnswer } from "./inFlightRequests.ts";
+import { isAnswer, isThisWindowsRequest } from "./inFlightRequests.ts";
 
 // An atom value of the store: "pending" while a request it waits for is unanswered.
 export interface PendingValue<T = unknown> {
@@ -101,8 +101,9 @@ export interface PendingRequestRecovery {
     // request_id, as its newest line when it writes. Undefined when the endpoint holds no control.
     beginSend(endpoint: string, requestId?: string): HeldLine | undefined;
     // The line was not sent, or its write failed: its control goes back, unless a newer line was sent
-    // since. Whether the control changed or was published.
-    failSend(line: HeldLine, value: unknown): boolean;
+    // since. `written`: the write started, so the line may have reached the core and its answer may
+    // still come. Whether the control changed or was published.
+    failSend(line: HeldLine, value: unknown, written: boolean): boolean;
     // A write got no answer within its wait: its control is read again, when it has a read and no
     // newer write was sent since. Whether a read was sent.
     unanswered(line: HeldLine, send: ReadAgain): boolean;
@@ -138,9 +139,9 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     // session stops, so that a late answer is still known as the read's. And the one under way for
     // each read endpoint, until its answer or the end of its wait: a newer failure waits on it.
     const readsAgain = new Map<string, PendingRead>(), underWay = new Map<string, PendingRead>();
-    // The lines this window sent to the controls, by request_id: each until its answer comes, its send
-    // fails or the session stops. A line whose wait ran out is kept, so its late answer is still
-    // known as its own.
+    // The lines this window sent to the controls, by request_id: each until its answer comes, it could
+    // not be sent or the session stops. A line whose wait ran out, or whose write failed after it
+    // started, is kept, so its late answer is still known as its own.
     const lines = new Map<string, HeldLine>();
     const register: RegisterPendingControl = (registration: PendingControlRegistration) => {
         // Only a registration with restore has endpoints, so a control without it is never stored.
@@ -161,9 +162,9 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     };
     // Whether the line is still its control's newest: no write was sent after it.
     const newest = (control: PendingControl, line: HeldLine) => control.version === line.version;
-    const failSend = (line: HeldLine, value: unknown) => {
-        // No answer is waited for: an answer that comes all the same is matched by its endpoint.
-        if (line.requestId !== undefined) lines.delete(line.requestId);
+    const failSend = (line: HeldLine, value: unknown, written: boolean) => {
+        // A line that never left this window gets no answer.
+        if (!written && line.requestId !== undefined) lines.delete(line.requestId);
         const control = controls.get(line.endpoint);
         if (!control || !newest(control, line)) return false;
         return control.restore(value, false, !line.endpoint.startsWith("/get/"));
@@ -214,18 +215,24 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         resync(control, control.read, send);
         return true;
     };
-    // The line of this window the response answers, which ends with it. The core repeats the
-    // endpoint with the request_id: a response that names another endpoint answers something else.
-    const answered = ({ endpoint, status, request_id }: BackendResponse) => {
-        if (typeof request_id !== "string" || !isAnswer(status)) return undefined;
+    // What the response answers of this window's lines to the controls: one of them, which ends with
+    // it, or one answered already: a request_id of this window's that names no line any more comes
+    // again (the transport may deliver a line twice). The core repeats the endpoint with the
+    // request_id: a response that names another endpoint answers something else.
+    const answered = ({ endpoint, status, request_id }: BackendResponse): HeldLine | "again" | undefined => {
+        if (typeof request_id !== "string" || !isAnswer(status) || !controls.has(endpoint)) return undefined;
         const line = lines.get(request_id);
-        if (line?.endpoint !== endpoint) return undefined;
+        if (!line) return isThisWindowsRequest(request_id) ? "again" : undefined;
+        if (line.endpoint !== endpoint) return undefined;
         lines.delete(request_id);
         return line;
     };
     const receive = (response: BackendResponse, send: ReadAgain) => {
         const { endpoint, status, result, request_id } = response;
         const own = answered(response);
+        // An answer this window took already, delivered again: nothing more comes of it, and it is not
+        // taken for the other window's.
+        if (own === "again") return false;
         const reading = typeof request_id === "string" && isAnswer(status) ? readsAgain.get(request_id) : undefined;
         if (reading?.read === endpoint) {
             readsAgain.delete(reading.requestId);

@@ -5,8 +5,8 @@ import { encode } from "js-base64";
 import { noticesQuiet } from "./noticeScope.ts";
 import { pendingRequestRecovery, sendWithRecovery, type HeldLine, type SentRead } from "./pendingRequestRecovery.ts";
 import { expectBackendExit, undoExpectedExit, type ExpectedExitToken } from "./sidecarExitExpectation.ts";
-import { createInFlightRequests, type ErrorPolicy, type InFlightRequest, type InFlightRequests, type IpcReply, type LateNotice,
-    type ReplyLine } from "./inFlightRequests.ts";
+import { createInFlightRequests, newRequestId, type ErrorPolicy, type InFlightRequest, type InFlightRequests, type IpcReply,
+    type LateNotice, type ReplyLine } from "./inFlightRequests.ts";
 import { sendToMain } from "./vrPanelSend.ts";
 import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
     failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed, languageMutationUnanswered } from "../main/languageMutations";
@@ -132,7 +132,7 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
                 if (writeAttempted) languageMutationWriteUnconfirmed(language.requestId);
                 else failLanguageMutationBeforeSend(language.requestId);
             } else failLanguageRead(endpoint);
-            const restored = held ? pendingRequestRecovery.failSend(held, value) : false;
+            const restored = held ? pendingRequestRecovery.failSend(held, value, writeAttempted) : false;
             if (restored && !sessionRegistry.backend_stopped) sayNotSent();
         });
         if (sent !== false) return relayed ? "relayed" : "sent";
@@ -206,7 +206,7 @@ const sayNotSent = () => {
     } });
 };
 
-export const ipcClient = createIpcClient({ requests: createInFlightRequests(), createRequestId: () => crypto.randomUUID(), sayNotSent });
+export const ipcClient = createIpcClient({ requests: createInFlightRequests(), createRequestId: newRequestId, sayNotSent });
 export const { sendCommand, requestCommand, sendRead, receiveReply, stopRequests } = ipcClient;
 
 // What a request whose caller reads its answer says of itself: AWAIT_ANSWER, or its error policy
