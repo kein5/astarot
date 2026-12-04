@@ -1782,6 +1782,17 @@ vr_panel:
         translate_name: "{{route}}の翻訳"
         # 周りの声とチャットボックスの読み上げ。コアがまだ読み上げない
         unavailable: "未対応"
+        # The output volumes of text to speech and the voice changer (#1837): small, medium, large.
+        volume:
+            title: "音量"
+            name: "{{output}}の音量"
+            outputs:
+                tts: "読み上げ"
+                rvc: "RVC"
+            levels:
+                small: "小"
+                medium: "中"
+                large: "大"
     tooltip:
         translate: "翻訳"
         microphone: "マイク入力"

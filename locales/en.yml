@@ -1785,6 +1785,17 @@ vr_panel:
         translate_name: "Translation of {{route}}"
         # Reading the others' voice and chatbox aloud: the core does not read them yet.
         unavailable: "Not yet"
+        # The output volumes of text to speech and the voice changer (#1837): small, medium, large.
+        volume:
+            title: "Volume"
+            name: "{{output}} volume"
+            outputs:
+                tts: "Read aloud"
+                rvc: "RVC"
+            levels:
+                small: "Low"
+                medium: "Mid"
+                large: "High"
     tooltip:
         translate: "Translate"
         microphone: "Mic input"

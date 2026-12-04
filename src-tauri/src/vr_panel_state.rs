@@ -70,10 +70,15 @@ pub const PANEL_ROUTES: [&str; 9] = [
 ];
 /// The route window's presets (#1077): the usage presets' ids (#554).
 pub const PANEL_ROUTE_PRESETS: [&str; 4] = ["translation", "nonverbal", "voice_changer", "accessibility"];
+/// The output volumes the route window sets (#1837): text to speech's and the converted voice's,
+/// each at one of its steps in percent (TTS_OUTPUT_VOLUME and RVC_OUTPUT_VOLUME of the core).
+pub const PANEL_OUTPUT_VOLUMES: [&str; 2] = ["tts", "rvc"];
+pub const PANEL_OUTPUT_VOLUME_STEPS: [u64; 3] = [50, 100, 200];
 
 /// What the route window asks of the main window (vr-panel-route): a route's switch or its
-/// translation (`{route, part, value}`), a preset (`{preset}`), or stopping everything
-/// (`{stop_all: true}`). Nothing else, and no other field.
+/// translation (`{route, part, value}`), a preset (`{preset}`), stopping everything
+/// (`{stop_all: true}`), or an output volume (`{volume, value}`, #1837: the main window sends it as
+/// its own request). Nothing else, and no other field.
 fn is_route_action(payload: &Value) -> bool {
     let Some(fields) = payload.as_object() else { return false };
     let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
@@ -86,6 +91,10 @@ fn is_route_action(payload: &Value) -> bool {
         }
         ["preset"] => fields["preset"].as_str().is_some_and(|preset| PANEL_ROUTE_PRESETS.contains(&preset)),
         ["stop_all"] => fields["stop_all"] == Value::Bool(true),
+        ["value", "volume"] => {
+            fields["volume"].as_str().is_some_and(|volume| PANEL_OUTPUT_VOLUMES.contains(&volume))
+                && fields["value"].as_u64().is_some_and(|value| PANEL_OUTPUT_VOLUME_STEPS.contains(&value))
+        }
         _ => false,
     }
 }
@@ -188,9 +197,10 @@ mod tests {
         assert_eq!(state.push(MAIN, serde_json::json!(2)), Ok(false));
     }
 
-    /// #1077: the route window's presses, only in their three shapes, with the known routes and presets.
+    /// #1077: the route window's presses, only in their four shapes, with the known routes, presets
+    /// and volume steps.
     #[test]
-    fn the_route_window_sends_a_route_a_preset_or_stop_all_and_nothing_else() {
+    fn the_route_window_sends_a_route_a_preset_stop_all_or_a_volume_and_nothing_else() {
         use serde_json::json;
         for route in PANEL_ROUTES {
             for part in ["on", "translate"] {
@@ -202,6 +212,12 @@ mod tests {
             assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &json!({ "preset": preset })), Ok(()), "{preset}");
         }
         assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &json!({ "stop_all": true })), Ok(()));
+        for volume in PANEL_OUTPUT_VOLUMES {
+            for value in PANEL_OUTPUT_VOLUME_STEPS {
+                let press = json!({ "volume": volume, "value": value });
+                assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &press), Ok(()), "{press}");
+            }
+        }
         assert_eq!(check_panel_event(MAIN, "vr-panel-route", &json!({ "stop_all": true })), Err(Code::VrPanelStateForbidden));
         for payload in [
             json!({ "route": "voice_rvc", "part": "on" }),
@@ -213,6 +229,12 @@ mod tests {
             json!({ "preset": 1 }),
             json!({ "stop_all": false }),
             json!({ "stop_all": true, "preset": "translation" }),
+            json!({ "volume": "tts", "value": 150 }),
+            json!({ "volume": "tts", "value": 100.0 }),
+            json!({ "volume": "tts", "value": "100" }),
+            json!({ "volume": "microphone", "value": 100 }),
+            json!({ "volume": "rvc" }),
+            json!({ "volume": "rvc", "value": 100, "path": "/set/data/rvc_output_volume" }),
             json!("stop_all"),
             Value::Null,
         ] {

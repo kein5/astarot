@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import {
-    DEFAULT_CORE_ROUTES, ROUTES, ROUTE_IDS, ROUTE_PRESETS, ROUTE_PRESET_IDS, UNAVAILABLE_ROUTES,
+    DEFAULT_CORE_ROUTES, INITIAL_VR_ROUTES, OUTPUT_VOLUMES, ROUTES, outputVolumeOf, ROUTE_IDS, ROUTE_PRESETS, ROUTE_PRESET_IDS, UNAVAILABLE_ROUTES,
     actionChanges, parseVrRouteAction, presetChanges, routeChanges, routeStates, stopAllChanges, vrRoutesOf,
 } from "./routeSwitches.ts";
 import type { InputSwitchId, RouteSources } from "./routeSwitches.ts";
@@ -15,7 +15,7 @@ const sources = (over: Partial<RouteSources> = {}, switches: Partial<Record<Inpu
     switches: { transcription_send: off, transcription_receive: off, ocr: off, tts: off, rvc: off, ...switches },
     sendToVrc: true, smallLog: false, largeLog: false,
     voice: { mode: "off", mic_mode: "off", conversion: "off", direct_policy: "suppress" },
-    routes: DEFAULT_CORE_ROUTES, blocks: {},
+    routes: DEFAULT_CORE_ROUTES, blocks: {}, volumes: { tts: 100, rvc: 100 },
     ...over,
 });
 
@@ -211,4 +211,20 @@ test("only a route's press, a preset or stop all is taken from the panel", () =>
         assert.equal(parseVrRouteAction(bad), null, JSON.stringify(bad));
     }
     assert.deepEqual(actionChanges(sources(), { stop_all: true }), [{ kind: "stop_voice" }]);
+});
+
+// #1837: the output volumes the route window sets, small, medium and large, as the core takes them.
+test("the route window offers the output volumes at the core's three steps, and shows the saved ones", () => {
+    assert.deepEqual([...OUTPUT_VOLUMES], [50, 100, 200]);
+    for (const value of [50, 100, 200]) assert.equal(outputVolumeOf(value), value);
+    // A value not known yet, or off the steps, reads as 100, as the core loads it.
+    for (const value of [undefined, null, 150, "200", 0]) assert.equal(outputVolumeOf(value), 100, String(value));
+    assert.deepEqual(vrRoutesOf(sources({ volumes: { tts: 200, rvc: 50 } })).volumes, { tts: 200, rvc: 50 });
+    assert.deepEqual(INITIAL_VR_ROUTES.volumes, { tts: 100, rvc: 100 });
+    for (const volume of ["tts", "rvc"]) {
+        for (const value of [50, 100, 200]) assert.deepEqual(parseVrRouteAction({ volume, value }), { volume, value });
+    }
+    for (const payload of [{ volume: "tts", value: 150 }, { volume: "tts", value: "100" }, { volume: "mic", value: 100 }, { volume: "tts" },
+        { volume: "tts", value: 100, preset: "translation" }]) assert.equal(parseVrRouteAction(payload), null, JSON.stringify(payload));
+    assert.deepEqual(actionChanges(sources(), { volume: "rvc", value: 200 }), [{ kind: "output_volume", id: "rvc", value: 200 }]);
 });

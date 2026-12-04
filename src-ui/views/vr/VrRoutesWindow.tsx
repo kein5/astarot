@@ -7,8 +7,8 @@ import { useLanguageSettings } from "@logics_main";
 import { useStore_VrRoutes } from "@store";
 import { createLanguageNames } from "../../logics/common/languageNames.ts";
 import { sendToMain } from "../../logics/common/vrPanelSend.ts";
-import { ROUTE_PRESETS, ROUTES } from "../../logics/routes/routeSwitches.ts";
-import type { RouteId, RouteInput, RouteOutput, RouteSide, RouteState, VrRouteAction } from "../../logics/routes/routeSwitches.ts";
+import { OUTPUT_VOLUME_IDS, OUTPUT_VOLUME_LEVELS, OUTPUT_VOLUMES, ROUTE_PRESETS, ROUTES } from "../../logics/routes/routeSwitches.ts";
+import type { OutputVolume, OutputVolumeId, RouteId, RouteInput, RouteOutput, RouteSide, RouteState, VrRouteAction, VrRoutes } from "../../logics/routes/routeSwitches.ts";
 import MicSvg from "@images/mic.svg?react";
 import KeyboardSvg from "@images/mui_keyboard_alt.svg?react";
 import HeadphonesSvg from "@images/headphones.svg?react";
@@ -27,6 +27,7 @@ type Svg = ComponentType<SVGProps<SVGSVGElement>>;
 
 const INPUT_ICONS: Readonly<Record<RouteInput, Svg>> = { voice: MicSvg, chat: KeyboardSvg, others_voice: HeadphonesSvg, others_chat: ChatTranscribeSvg };
 const OUTPUT_ICONS: Readonly<Record<RouteOutput, Svg>> = { rvc: VoiceConversionSvg, chatbox: SendMessageSvg, tts: TtsSpeakerSvg, caption: CopyThinSvg };
+const VOLUME_ICONS: Readonly<Record<OutputVolumeId, Svg>> = { tts: TtsSpeakerSvg, rvc: VoiceConversionSvg };
 
 // The routes of one side, grouped by their input, in the order of the catalog.
 const groupsOf = (side: RouteSide): { input: RouteInput; routes: (typeof ROUTES)[number][] }[] => {
@@ -50,8 +51,9 @@ const ask = (action: VrRouteAction) => { sendToMain("vr-panel-route", action).ca
 //
 // "Stop all" is the window's first and widest control, and is never locked: it has to work whenever
 // something runs (PRODUCT.md). The presets follow it on the same row, named for the routes they turn
-// (#1077, decision 6 (b)): the usage presets' names (#554) say what is shown, not what is turned. Each side's heading is its
-// language pair, and opens the language window.
+// (#1077, decision 6 (b)): the usage presets' names (#554) say what is shown, not what is turned.
+// Each side's heading is its language pair, and opens the language window. Under what the user
+// receives, where the column has room, the volumes of text to speech and of the voice changer (#1837).
 export const VrRoutesWindow = ({ onOpen, onClose }: { onOpen: (popup: VrPopup) => void; onClose: () => void }) => {
     const { t, i18n } = useI18n();
     const { currentVrRoutes } = useStore_VrRoutes();
@@ -90,30 +92,58 @@ export const VrRoutesWindow = ({ onOpen, onClose }: { onOpen: (popup: VrPopup) =
             {is_locked && <p className={styles.locked} role="status">{t("vr_panel.locked_by_config_page")}</p>}
             <div className={styles.sides}>
                 {SIDES.map(side => (
-                    <section key={side} className={styles.side} aria-label={t(`vr_panel.routes.${side}`)}>
-                        <button type="button" className={styles.pair} onClick={() => onOpen("language")}
-                            aria-label={t("vr_panel.routes.pair_name", { side: t(`vr_panel.routes.${side}`), from: pairs[side].from, to: pairs[side].to })}>
-                            <span className={styles.pair_side}>{t(`vr_panel.routes.${side}`)}</span>
-                            <span className={styles.pair_languages}>{pairs[side].from} → {pairs[side].to}</span>
-                        </button>
-                        {groupsOf(side).map(group => {
-                            const InputIcon = INPUT_ICONS[group.input];
-                            return <div key={group.input} className={styles.group} role="group" aria-label={t(`vr_panel.routes.inputs.${group.input}`)}>
-                                <p className={styles.input} aria-hidden="true">
-                                    <InputIcon className={styles.input_icon} />
-                                    {t(`vr_panel.routes.inputs.${group.input}`)}
-                                </p>
-                                {group.routes.map(route => (
-                                    <RouteRow key={route.id} id={route.id} input={route.input} output={route.output} recognized={route.recognized}
-                                        state={routes.routes[route.id]} is_locked={is_locked} />
-                                ))}
-                            </div>;
-                        })}
-                    </section>
+                    <div key={side} className={styles.column}>
+                        <section className={styles.side} aria-label={t(`vr_panel.routes.${side}`)}>
+                            <button type="button" className={styles.pair} onClick={() => onOpen("language")}
+                                aria-label={t("vr_panel.routes.pair_name", { side: t(`vr_panel.routes.${side}`), from: pairs[side].from, to: pairs[side].to })}>
+                                <span className={styles.pair_side}>{t(`vr_panel.routes.${side}`)}</span>
+                                <span className={styles.pair_languages}>{pairs[side].from} → {pairs[side].to}</span>
+                            </button>
+                            {groupsOf(side).map(group => {
+                                const InputIcon = INPUT_ICONS[group.input];
+                                return <div key={group.input} className={styles.group} role="group" aria-label={t(`vr_panel.routes.inputs.${group.input}`)}>
+                                    <p className={styles.input} aria-hidden="true">
+                                        <InputIcon className={styles.input_icon} />
+                                        {t(`vr_panel.routes.inputs.${group.input}`)}
+                                    </p>
+                                    {group.routes.map(route => (
+                                        <RouteRow key={route.id} id={route.id} input={route.input} output={route.output} recognized={route.recognized}
+                                            state={routes.routes[route.id]} is_locked={is_locked} />
+                                    ))}
+                                </div>;
+                            })}
+                        </section>
+                        {side === "receive" && <Volumes volumes={routes.volumes} />}
+                    </div>
                 ))}
             </div>
         </div>
     </VrWindow>;
+};
+
+// The output volumes (#1837): text to speech's and the voice changer's, side by side on one row at
+// the foot of what the user receives, each its output's mark (the same as on its routes) and small,
+// medium and large, the one in use pressed. One row keeps the window in its place also while the
+// settings' line is shown, so the outputs are named by their marks and, for screen readers, by their
+// groups. A volume starts nothing, so it is never locked: it works while the settings are open too.
+// The main window sends it as its own request (#1837, decision 5 (a)).
+const Volumes = ({ volumes }: { volumes: VrRoutes["volumes"] }) => {
+    const { t } = useI18n();
+    return <section className={styles.volumes} aria-label={t("vr_panel.routes.volume.title")}>
+        {OUTPUT_VOLUME_IDS.map(id => {
+            const Icon = VOLUME_ICONS[id];
+            return <div key={id} className={styles.volume} role="group" data-volume={id}
+                aria-label={t("vr_panel.routes.volume.name", { output: t(`vr_panel.routes.volume.outputs.${id}`) })}>
+                <Icon className={styles.volume_icon} aria-hidden="true" />
+                {OUTPUT_VOLUMES.map((value: OutputVolume) => (
+                    <button key={value} type="button" className={clsx(styles.level, { [styles.is_on]: volumes[id] === value })}
+                        aria-pressed={volumes[id] === value} onClick={() => ask({ volume: id, value })}>
+                        {t(`vr_panel.routes.volume.levels.${OUTPUT_VOLUME_LEVELS[value]}`)}
+                    </button>
+                ))}
+            </div>;
+        })}
+    </section>;
 };
 
 interface RouteRowProps {

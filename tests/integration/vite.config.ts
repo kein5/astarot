@@ -26,6 +26,8 @@ export default defineConfig(async env => {
                 main: path.resolve(here, "app/index.html"),
                 caption_overlay: path.resolve(here, "app/caption-overlay.html"),
                 vr_flow: path.resolve(here, "app/vr-flow.html"),
+                // The VR panel's route window in its tallest state (vrRoutesWindow.spec.ts, #1077).
+                vr_routes: path.resolve(here, "app/vr-routes.html"),
                 companion_handle: path.resolve(here, "app/companion-handle.html"),
                 // The AI's avatar drawing a VRM made in the page (avatarOverlay.spec.ts, #977).
                 avatar_overlay: path.resolve(here, "app/avatar-overlay.html"),

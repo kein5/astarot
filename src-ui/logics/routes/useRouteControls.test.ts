@@ -26,6 +26,7 @@ async function setup({ tts = { on: false, pending: false }, rvc = { on: false, p
     const settings: Record<string, Atom<unknown>> = {
         RouteSwitches: atom(ok(routes)), EnableSendMessageToVrc: atom(ok(sendToVrc)),
         IsEnabledOverlaySmallLog: atom(ok(listening)), IsEnabledOverlayLargeLog: atom(ok(false)),
+        TtsOutputVolume: atom(ok(100)), RvcOutputVolume: atom(ok(200)),
     };
     const { runVrRouteAction } = await loadModule<typeof import("./useRouteControls.ts")>(new URL("./useRouteControls.ts", import.meta.url), runtime, {
         "jotai/utils": { selectAtom },
@@ -235,4 +236,22 @@ test("a voice switch asked on while it stopped is not pressed once the app began
     rvc.startUpdate();
     rvc.setRvc({ on: false, pending: false });
     assert.ok(!rvc.calls.some(call => call[0] === "toggleRvc"));
+});
+
+// #1837 (decision 5 (a) of that PR): a volume of the route window is an event to the main window,
+// which sends the setting as its own request, at once, also while the settings page pauses the
+// routes. The panel reads the volumes from the routes the main window works out, which it does not
+// while the app updates itself: a volume is not taken then.
+test("a volume is sent as the main window's own request, also while the settings pause the routes, and not while the app updates", async () => {
+    const view = await setup();
+    assert.equal(view.runVrRouteAction({ volume: "tts", value: 200 }), true);
+    assert.equal(view.runVrRouteAction({ volume: "rvc", value: 50 }, true), true, "paused by the settings page: still taken");
+    view.startUpdate();
+    assert.equal(view.runVrRouteAction({ volume: "rvc", value: 100 }), false, "while the app updates itself: not taken");
+    await view.settled();
+    assert.deepEqual(view.calls, [["request", "/set/data/tts_output_volume", 200], ["request", "/set/data/rvc_output_volume", 50]]);
+    // Another step, or another output, is not taken.
+    for (const payload of [{ volume: "tts", value: 150 }, { volume: "mic", value: 100 }, { volume: "tts", value: "100" }]) {
+        assert.equal(view.runVrRouteAction(payload), false, JSON.stringify(payload));
+    }
 });

@@ -1760,6 +1760,25 @@ export const SETTINGS_ARRAY = [
         logics_template_id: "get_set",
         base_endpoint_name: "route_switches",
     },
+    // The volumes the core plays text to speech and the converted voice at (#1837): 50, 100 (the
+    // default) or 200 percent. The VR panel's route window changes them (#1077); no settings page
+    // shows them.
+    {
+        Category: "Routes",
+        Base_Name: "TtsOutputVolume",
+        default_value: 100,
+        ui_template_id: "input",
+        logics_template_id: "get_set",
+        base_endpoint_name: "tts_output_volume",
+    },
+    {
+        Category: "Routes",
+        Base_Name: "RvcOutputVolume",
+        default_value: 100,
+        ui_template_id: "input",
+        logics_template_id: "get_set",
+        base_endpoint_name: "rvc_output_volume",
+    },
 
 ] satisfies readonly AnySettingDefinition[];
 

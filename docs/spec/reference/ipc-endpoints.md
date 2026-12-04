@@ -70,10 +70,10 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/voice_settings` | get | accepted | useVoice.updateSettings | masked in the log |
 | `/get/data/rvc_block_ms` | get | accepted | useAdvancedSettings.updateFromBackendRvcBlockMs |  |
 | `/set/data/rvc_block_ms` | set | accepted | useAdvancedSettings.setSuccessRvcBlockMs |  |
-| `/get/data/tts_output_volume` | get | accepted | — |  |
-| `/set/data/tts_output_volume` | set | accepted | — |  |
-| `/get/data/rvc_output_volume` | get | accepted | — |  |
-| `/set/data/rvc_output_volume` | set | accepted | — |  |
+| `/get/data/tts_output_volume` | get | accepted | useRoutes.updateFromBackendTtsOutputVolume |  |
+| `/set/data/tts_output_volume` | set | accepted | useRoutes.setSuccessTtsOutputVolume |  |
+| `/get/data/rvc_output_volume` | get | accepted | useRoutes.updateFromBackendRvcOutputVolume |  |
+| `/set/data/rvc_output_volume` | set | accepted | useRoutes.setSuccessRvcOutputVolume |  |
 | `/get/data/version` | get | accepted | useSoftwareVersion.updateSoftwareVersion |  |
 | `/get/data/transparency` | get | accepted | useAppearance.updateFromBackendTransparency |  |
 | `/set/data/transparency` | set | accepted | useAppearance.setSuccessTransparency |  |
@@ -718,12 +718,10 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
-## Endpoints with no receiver in the UI (20)
+## Endpoints with no receiver in the UI (16)
 
 If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
 
-- `/get/data/rvc_output_volume`
-- `/get/data/tts_output_volume`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -740,8 +738,6 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
-- `/set/data/rvc_output_volume`
-- `/set/data/tts_output_volume`
 
 ## Routes only in the UI (64)
 
@@ -882,10 +878,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/voice_settings` | 取得 | 可 | useVoice.updateSettings | ログで伏せる |
 | `/get/data/rvc_block_ms` | 取得 | 可 | useAdvancedSettings.updateFromBackendRvcBlockMs |  |
 | `/set/data/rvc_block_ms` | 設定 | 可 | useAdvancedSettings.setSuccessRvcBlockMs |  |
-| `/get/data/tts_output_volume` | 取得 | 可 | — |  |
-| `/set/data/tts_output_volume` | 設定 | 可 | — |  |
-| `/get/data/rvc_output_volume` | 取得 | 可 | — |  |
-| `/set/data/rvc_output_volume` | 設定 | 可 | — |  |
+| `/get/data/tts_output_volume` | 取得 | 可 | useRoutes.updateFromBackendTtsOutputVolume |  |
+| `/set/data/tts_output_volume` | 設定 | 可 | useRoutes.setSuccessTtsOutputVolume |  |
+| `/get/data/rvc_output_volume` | 取得 | 可 | useRoutes.updateFromBackendRvcOutputVolume |  |
+| `/set/data/rvc_output_volume` | 設定 | 可 | useRoutes.setSuccessRvcOutputVolume |  |
 | `/get/data/version` | 取得 | 可 | useSoftwareVersion.updateSoftwareVersion |  |
 | `/get/data/transparency` | 取得 | 可 | useAppearance.updateFromBackendTransparency |  |
 | `/set/data/transparency` | 設定 | 可 | useAppearance.setSuccessTransparency |  |
@@ -1530,12 +1526,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
-## UIに受信先がないエンドポイント（20件）
+## UIに受信先がないエンドポイント（16件）
 
 200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
-- `/get/data/rvc_output_volume`
-- `/get/data/tts_output_volume`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -1552,8 +1546,6 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_language_unsupported`
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
-- `/set/data/rvc_output_volume`
-- `/set/data/tts_output_volume`
 
 ## UIだけにあるルート（64件）
 
