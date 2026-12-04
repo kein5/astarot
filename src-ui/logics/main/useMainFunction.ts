@@ -9,7 +9,7 @@ import {
     updateStore_ForegroundStatus,
     useStore_ForegroundStatus,
 } from "@store";
-import { sendCommand } from "../common/ipcClient.ts";
+import { requestCommand, sendCommand } from "../common/ipcClient.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 import { TOGGLED_SWITCHES, toggleEndpoints } from "../catalog/index.ts";
 import type { ToggledFeature, ToggledSwitchId } from "../catalog/index.ts";
@@ -56,15 +56,20 @@ const onAfterStop = new Map<ToggledSwitchId, () => boolean>();
 // it (updateTranslationStatus and the others).
 const receiverOf = (feature: ToggledFeature) => {
     const name = `update${feature.toggle.state}`;
-    return { [name]: (enabled: boolean) => {
+    const [, disable] = toggleEndpoints(feature.toggle);
+    return { [name]: (enabled: boolean, endpoint: string) => {
         SWITCH_STATES[feature.id].update(enabled);
         const store = getDefaultStore();
-        // An on asked while it stopped is not made while the settings pause the main features (the
-        // settings bring back what they paused when they close), nor while what asked is paused.
-        const askerPaused = onAfterStop.get(feature.id);
+        const startAnsweredOn = offAfterStart.delete(feature.id) && enabled === true;
+        // An on asked while it stopped waits for the stop's own answer, not a start's: the core
+        // stamps a recognition's start as it arrives, and a stop still waiting moves that stamp on
+        // (realtime_stale_start), so the on is sent only once the stop is done. It is not made while
+        // the settings pause the main features (they bring back what they paused when they close),
+        // nor while what asked is paused.
+        const askerPaused = endpoint === disable ? onAfterStop.get(feature.id) : undefined;
+        if (askerPaused) onAfterStop.delete(feature.id);
         const paused = store.get(Atom_IsOpenedConfigPage).data === true || askerPaused?.() === true;
-        const wanted = offAfterStart.delete(feature.id) && enabled === true ? false
-            : onAfterStop.delete(feature.id) && enabled === false && !paused ? true : null;
+        const wanted = startAnsweredOn ? false : askerPaused && enabled === false && !paused ? true : null;
         if (wanted === null) return;
         const current = store.get(Atom_SwitchStates)[feature.id];
         mainSwitch(feature, current, sendCommand).set(wanted);
@@ -151,22 +156,23 @@ export const setMainSwitch = (id: ToggledSwitchId, on: boolean, paused: () => bo
     // The latest wish wins: an off after an on still waiting cancels it, and the other way round.
     if (on) offAfterStart.delete(id);
     else onAfterStop.delete(id);
-    // On after that off: sent at once, so that the core, which takes them in order, ends on it
-    // whether it gave the off up (423) or not. A wish kept for the off's answer would outlive an off
-    // given up, and turn on a later off of the user's own.
-    if (on && startingOn && offSent) {
-        mainSwitch(feature, current, sendCommand).set(true);
-        return;
-    }
-    // On while it stops: the stop goes on, and the switch is turned on once it answers.
-    if (pending && !startingOn && on) {
+    // On while it stops, or after that off: the stop goes on, and the switch is turned on once the
+    // stop answers. An on sent before would reach the core while the stop waits, and a
+    // recognition's start would then be stale (realtime_stale_start).
+    if (on && pending && (!startingOn || offSent)) {
         onAfterStop.set(id, paused);
         return;
     }
     if (pending ? !(startingOn && !on) : current.data === on) return;
     // A start that answers "on" after this off is turned off again when it does.
     if (startingOn) offAfterStart.add(id);
-    mainSwitch(feature, current, sendCommand).set(on);
+    // An off the core refused (it gives up an off that waits for a start, 423) is never answered
+    // "off": an on asked after it is let go then, so that it does not turn on a later off. The
+    // start, which goes on, answers the switch.
+    const sendOff = (endpoint: string, intent?: SwitchIntent) => {
+        void requestCommand(endpoint, intent).then(reply => { if (!reply.ok) onAfterStop.delete(id); });
+    };
+    mainSwitch(feature, current, on ? sendCommand : sendOff).set(on);
 };
 
 export const useMainFunction = () => {

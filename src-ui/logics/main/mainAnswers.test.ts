@@ -47,7 +47,8 @@ test("an off while a start waits is sent at once, and again when the start answe
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
     const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
-        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); },
+            requestCommand: (endpoint: string) => { sent.push(endpoint); return new Promise(() => {}); } },
     });
     stores.sessionRegistry.backend_subprocess = unchecked({});
     const mic = stores.SWITCH_STATES.transcription_send;
@@ -98,13 +99,19 @@ test("an off while a start waits is sent at once, and again when the start answe
     assert.equal(sent.length, 4, "not turned on while the app updates itself");
 });
 
-// #1077: "stop all" while a start waits, then a preset that turns the same input on. The latest wish,
-// on, is what the core ends on, whether it answers the off or gives it up (423).
-test("an on after an off sent while a start waits is sent at once and lasts", async () => {
+// #1077: "stop all" while a start waits, then a preset that turns the same input on. The core stamps
+// a recognition's start as it arrives, and the off still waiting moves that stamp on, so the on is
+// sent only once the off answers. An off the core gives up (423) is never answered: the on is let go
+// then, and the start, which goes on, answers the switch.
+test("an on after an off sent while a start waits is sent once the off answers", async () => {
     const { runtime, stores } = await loadBridgeStore();
     const sent: string[] = [];
+    const replies: Array<(reply: { ok: boolean }) => void> = [];
     const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
-        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); } },
+        "@store": stores, "../common/ipcClient.ts": {
+            sendCommand: (endpoint: string) => { sent.push(endpoint); },
+            requestCommand: (endpoint: string) => { sent.push(endpoint); return new Promise(resolve => replies.push(resolve)); },
+        },
     });
     stores.sessionRegistry.backend_subprocess = unchecked({});
     const mic = stores.SWITCH_STATES.transcription_send;
@@ -112,21 +119,27 @@ test("an on after an off sent while a start waits is sent at once and lasts", as
     runtime.store.set(mic.atomInstance, { state: "pending", data: false });
     subject.setMainSwitch("transcription_send", false);
     subject.setMainSwitch("transcription_send", true);
-    assert.deepEqual(sent, ["/set/disable/transcription_send", "/set/enable/transcription_send"]);
-    // The core answers them in order: the start on, the off off, the on on. Nothing more is sent.
+    assert.deepEqual(sent, ["/set/disable/transcription_send"], "the on waits for the off");
+    // The start answers on first: the on still waits (it is not let go by the start's answer).
     answer("/set/enable/transcription_send", true);
+    assert.equal(sent.length, 1, "the start that answered on is not turned off: the latest wish is on");
     answer("/set/disable/transcription_send", false);
+    replies.shift()?.({ ok: true });
+    await flush();
+    assert.deepEqual(sent.slice(1), ["/set/enable/transcription_send"], "sent once the off answered");
     answer("/set/enable/transcription_send", true);
     assert.equal(sent.length, 2);
-    assert.deepEqual(runtime.store.get(mic.atomInstance), { state: "ok", data: true });
-    // The off given up (423) leaves no wish behind: a later off of the user's own stays off.
+
+    // The off given up (423): the on is let go, and a later off of the user's own stays off.
     runtime.store.set(mic.atomInstance, { state: "pending", data: false });
     subject.setMainSwitch("transcription_send", false);
     subject.setMainSwitch("transcription_send", true);
+    replies.shift()?.({ ok: false });
+    await flush();
     answer("/set/enable/transcription_send", true);
-    answer("/set/enable/transcription_send", true);
+    assert.deepEqual(runtime.store.get(mic.atomInstance), { state: "ok", data: true });
     answer("/set/disable/transcription_send", false);
-    assert.equal(sent.length, 4, "the user's own off is not turned on again");
+    assert.equal(sent.length, 3, "the user's own off is not turned on again");
 });
 
 // The VR language window asks for the language settings again when it opens.
