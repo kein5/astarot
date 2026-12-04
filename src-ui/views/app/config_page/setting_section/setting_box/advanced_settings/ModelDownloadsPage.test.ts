@@ -65,7 +65,8 @@ interface PageOptions { layout?: string; hints?: boolean; i18n?: { language?: st
 async function catalogPage(context: TestContext, given: Partial<Downloads> = {}, options: PageOptions = {}) {
     const sent: unknown[][] = [], opened: string[] = [], counts = { ensured: 0 };
     // The steps the page asked the workflow for, and the answers each was handed with them.
-    const workflow = { paired: {} as Record<string, string>, followed: [] as unknown[], started: [] as unknown[], holds: [] as unknown[][] };
+    const workflow = { paired: {} as Record<string, string>, missed: {} as Record<string, { id: string; code: string; before: string | null }>,
+        followed: [] as unknown[], started: [] as unknown[], holds: [] as unknown[][] };
     const consent = { asked: [] as { open: boolean; fallback: unknown }[], closed: 0 };
     // The jobs the core accepts for the checks and starts the page sends, in turn by model (#1820):
     // its answer names the job. Any other request is taken, with no state in its answer. `replies`:
@@ -100,7 +101,7 @@ async function catalogPage(context: TestContext, given: Partial<Downloads> = {},
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
         // What follows a download or a check is the workflow's (downloadWorkflow.test.ts): the page
         // asks for it, and holds its uses' Apply while it is blocked.
-        "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: workflow.paired,
+        "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: workflow.paired, missed: workflow.missed,
             follow: (step: unknown, started: unknown) => { workflow.followed.push(step); workflow.started.push(started); },
             holdApplies: (...args: unknown[]) => { workflow.holds.push(args); } }) },
         "../../../../../../logics/voice/modelHardwareAdvice": modelHardwareAdvice,
@@ -961,6 +962,28 @@ test("the VAD taken with a recognition model shows on its card while it runs, wa
     assert.ok(texts(cardNamed(p.draw(props), "ASR"), "p").includes("model_downloads.errors.disk_full"));
     p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v1", phase: "applied", paths: { model: "/vad.gguf" } } } };
     assert.deepEqual(vadLines(), []);
+});
+
+// #517 (on a real PC, 2026-12-04): the VAD's start was refused while the recognition model's Apply
+// verified its file, and nothing said so. The workflow tries again while the core is busy; a start
+// that made no job in the end is said on the recognition model's card, with why and where to get the
+// VAD, until the VAD has a job of its own or a VAD is set.
+test("the recognition model's card says when its VAD could not be started, until the VAD has a job or is set", async context => {
+    const p = await catalogPage(context, withVad());
+    const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
+    p.workflow.paired.asr = "vad";
+    p.workflow.missed.asr = { id: "vad", code: "download_busy", before: null };
+    const said = (drawn: object = props) => texts(cardNamed(p.draw(drawn), "ASR"), "p").filter(line => line.startsWith("model_downloads.with_vad_failed"));
+    assert.deepEqual(said(), [`model_downloads.with_vad_failed ${JSON.stringify({ reason: "model_downloads.errors.download_busy", section: "model_catalog.group.vad" })}`]);
+    assert.equal(findIn(cardNamed(p.draw(props), "ASR"), node => node.type === "p" && String(node.props.children).startsWith("model_downloads.with_vad_failed"))?.props.role, "alert");
+    // A field of spaces holds no VAD, and a page without the VAD's field says it too.
+    assert.equal(said({ ...props, expected: { ...props.expected, vad: { model: "  " } } }).length, 1);
+    assert.equal(said({ ...props, expected: { asr: { model: "" } } }).length, 1);
+    // A VAD set meanwhile, in its field or on its card: nothing is missing any more.
+    assert.deepEqual(said({ ...props, expected: { ...props.expected, vad: { model: "/vad.gguf" } } }), []);
+    // The VAD's download started from its own card: its job shows instead.
+    p.downloads.state = { ...p.downloads.state, jobs: { vad: { job_id: "v2", phase: "downloading", received_bytes: 1, total_bytes: 2 } } };
+    assert.deepEqual(said(), []);
 });
 
 test("a VAD on the PC is checked after the recognition model, and a set one is left alone", async context => {

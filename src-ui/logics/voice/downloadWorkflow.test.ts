@@ -30,7 +30,12 @@ async function setup(t: TestContext) {
     // answer names that job, in a state newer than every state the tests show before it ("20").
     // Any other request is taken, with no state in its answer.
     const accepts: Record<string, string> = {};
-    const answer = (endpoint: string, data?: Record<string, unknown>): IpcReply => {
+    // Answers a test gives instead, in turn, by endpoint: a reply, or a promise of one that comes
+    // when the test says.
+    const replies: Record<string, (IpcReply | Promise<IpcReply>)[]> = {};
+    const answer = (endpoint: string, data?: Record<string, unknown>): IpcReply | Promise<IpcReply> => {
+        const given = replies[endpoint]?.shift();
+        if (given) return given;
         const id = String(data?.id ?? ""), job = accepts[id];
         return (endpoint === RUN_START || endpoint === RUN_CHECK) && job ? acceptedBy(endpoint, id, job, "20") : replyOf(endpoint, true);
     };
@@ -56,7 +61,7 @@ async function setup(t: TestContext) {
         workflow.follow({ ...step, job: null }, Promise.resolve(typeof accepted === "string" ? acceptedBy(RUN_START, step.id, accepted, observation_id) : accepted));
         await settled();
     };
-    return { runtime, calls, runs, jobs, answered, store, workflow, follow, accepts };
+    return { runtime, calls, runs, jobs, answered, store, workflow, follow, accepts, replies };
 }
 
 test("a model is applied once the job its start made is ready, not on the job it had before", async t => {
@@ -127,6 +132,8 @@ test("a recognition model's VAD follows once its download is applied, with the r
     assert.deepEqual(s.runs(), [["/run/apply_model_download", { id: "asr", job_id: "a1", expected: { model: "" } }]]);
     s.answered();
     s.jobs({ asr: { job_id: "a1", phase: "applied" }, vad: { job_id: "v0", phase: "failed" } }, "9");
+    assert.equal(s.runs().length, 1, "the Apply's own answer is still on its way");
+    await settled();
     assert.deepEqual(s.runs().at(-1), ["/run/start_model_download", { id: "vad", consent: true, catalog_version: "7" }]);
     assert.equal(s.runs().length, 2);
     // The VAD's own old job is not its download; its new one is applied once ready.
@@ -276,4 +283,203 @@ test("the VAD the workflow starts follows the job the core accepted for it, and 
     assert.deepEqual(s.workflow.downloadWorkflow.get("steps"), {});
     s.jobs({ asr: { job_id: "a1", phase: "applied" }, vad: { job_id: "v1", phase: "ready" } });
     assert.equal(s.runs().length, 1, "the VAD is left for its card's Apply");
+});
+
+// #517 (on a real PC, 2026-12-04): the VAD's start went while the recognition model's Apply still
+// verified its file (about 11 s), and the core refused it as busy; it was never sent again, and
+// nothing said so. The requests stop waiting for their answer after 10 s, and the state did not show
+// the Apply. The VAD now waits for the Apply's own answer, is sent again when the core still finds a
+// download under way, and its card says why when it could not start.
+const busy: IpcReply = { ok: false, reason: "refused", endpoint: RUN_START, status: 409, result: { error_code: "download_busy" } };
+
+test("the VAD waits for the recognition model's Apply to answer, though the requests stopped waiting and the state shows it ready", async t => {
+    const s = await setup(t);
+    let applied!: (reply: IpcReply) => void;
+    s.replies["/run/apply_model_download"] = [new Promise<IpcReply>(resolve => { applied = resolve; })];
+    s.accepts.vad = "v1";
+    await s.follow({ id: "asr", target: "asr", apply: { model: "" }, companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    s.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    assert.deepEqual(s.runs(), [["/run/apply_model_download", { id: "asr", job_id: "a1", expected: { model: "" } }]]);
+    // No answer after 10 s: the requests stop waiting (useModelDownloads' expireUnconfirmed), and the
+    // state, which has not shown the Apply verifying, still shows the job ready.
+    s.store.set("pending", null);
+    s.jobs({ asr: { job_id: "a1", phase: "ready" } }, "12");
+    await settled();
+    assert.equal(s.runs().length, 1, "the core refuses any start while the Apply verifies");
+    applied({ ok: true, endpoint: "/run/apply_model_download", status: 200, result: { observation_id: "13", jobs: {} } });
+    await settled();
+    assert.deepEqual(s.runs().at(-1), [RUN_START, { id: "vad", consent: true, catalog_version: "7" }]);
+});
+
+test("a VAD start the core refuses as busy is sent again once a read made after it has its answer, and its card is told after the last", async t => {
+    // Refused once, then taken: the VAD is followed as it would have been.
+    const s = await setup(t);
+    s.replies[RUN_START] = [busy];
+    s.accepts.vad = "v1";
+    await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false, expected: { model: "" } } }, "a1");
+    s.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await settled();
+    await settled();
+    assert.deepEqual(s.calls.map(([endpoint]) => endpoint), [RUN_START, "/get/data/model_download_state", RUN_START],
+        "the downloads are read again, and the start sent again once that answer has come");
+    s.answered();
+    s.jobs({ asr: { job_id: "a1", phase: "ready" }, vad: { job_id: "v1", phase: "ready" } }, "21");
+    assert.deepEqual(s.runs().at(-1), ["/run/apply_model_download", { id: "vad", job_id: "v1", expected: { model: "" } }]);
+    assert.deepEqual(s.workflow.downloadWorkflow.get("missed"), {});
+
+    // Still busy when the read answers: it waits for the download under way, then goes.
+    const waits = await setup(t);
+    waits.replies[RUN_START] = [busy];
+    let read!: (reply: IpcReply) => void;
+    waits.replies["/get/data/model_download_state"] = [new Promise<IpcReply>(resolve => { read = resolve; })];
+    await waits.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    waits.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await settled();
+    waits.jobs({ asr: { job_id: "a1", phase: "ready" }, rvc: { job_id: "r1", phase: "downloading" } });
+    read({ ok: true, endpoint: "/get/data/model_download_state", status: 200, result: null });
+    await settled();
+    assert.equal(waits.runs().length, 1, "another download is under way");
+    waits.jobs({ asr: { job_id: "a1", phase: "ready" }, rvc: { job_id: "r1", phase: "ready" } });
+    assert.equal(waits.runs().length, 2);
+
+    // Busy every time: after the last try, the recognition model's card says why, with the VAD's job
+    // from before, until the VAD has one of its own.
+    const last = await setup(t);
+    last.replies[RUN_START] = Array.from({ length: last.workflow.COMPANION_BUSY_TRIES }, () => busy);
+    await last.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    last.jobs({ asr: { job_id: "a1", phase: "ready" }, vad: { job_id: "v0", phase: "failed" } });
+    for (let i = 0; i < last.workflow.COMPANION_BUSY_TRIES * 2; i++) await settled();
+    assert.equal(last.runs().length, last.workflow.COMPANION_BUSY_TRIES);
+    assert.deepEqual(last.workflow.downloadWorkflow.get("missed"), { asr: { id: "vad", code: "download_busy", before: "v0" } });
+    assert.deepEqual(last.workflow.downloadWorkflow.get("steps"), {});
+    // A new download of the recognition model with its VAD starts over.
+    await last.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a2", "30");
+    assert.deepEqual(last.workflow.downloadWorkflow.get("missed"), {});
+});
+
+test("a VAD start refused for another reason is not sent again, and its card is told why", async t => {
+    const s = await setup(t);
+    s.replies[RUN_START] = [{ ok: false, reason: "refused", endpoint: RUN_START, status: 409, result: { error_code: "insufficient_space" } }];
+    await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    s.jobs({ asr: { job_id: "a1", phase: "applied" } });
+    await settled();
+    await settled();
+    assert.equal(s.runs().length, 1);
+    assert.deepEqual(s.workflow.downloadWorkflow.get("missed"), { asr: { id: "vad", code: "insufficient_space", before: null } });
+    // The core stopped or started again: what was asked of it goes, and so does what it said.
+    stopDomains(s.runtime.store);
+    assert.deepEqual(s.workflow.downloadWorkflow.get("missed"), {});
+});
+
+test("an answer that comes once the step has gone or another took its place changes nothing", async t => {
+    // The VAD's start is answered after the core stopped: nothing is followed, and nothing is said.
+    const s = await setup(t);
+    let started!: (reply: IpcReply) => void;
+    s.replies[RUN_START] = [new Promise<IpcReply>(resolve => { started = resolve; })];
+    await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    s.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    stopDomains(s.runtime.store);
+    started(acceptedBy(RUN_START, "vad", "v1", "20"));
+    await settled();
+    assert.deepEqual([s.workflow.downloadWorkflow.get("steps"), s.workflow.downloadWorkflow.get("missed")], [{}, {}]);
+
+    // A new download of the recognition model took the step's place: the old start's refusal is not its.
+    const replaced = await setup(t);
+    let refused!: (reply: IpcReply) => void;
+    replaced.replies[RUN_START] = [new Promise<IpcReply>(resolve => { refused = resolve; })];
+    await replaced.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    replaced.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await replaced.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a2", "30");
+    refused({ ok: false, reason: "refused", endpoint: RUN_START, status: 409, result: { error_code: "insufficient_space" } });
+    await settled();
+    assert.deepEqual(replaced.workflow.downloadWorkflow.get("missed"), {});
+    assert.equal(replaced.workflow.downloadWorkflow.get("steps").asr?.job, "a2");
+
+    // The Apply's answer comes once the core stopped: the step it would free is gone.
+    const late = await setup(t);
+    let applied!: (reply: IpcReply) => void;
+    late.replies["/run/apply_model_download"] = [new Promise<IpcReply>(resolve => { applied = resolve; })];
+    await late.follow({ id: "asr", target: "asr", apply: { model: "" }, companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    late.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    stopDomains(late.runtime.store);
+    applied({ ok: true, endpoint: "/run/apply_model_download", status: 200, result: null });
+    await settled();
+    assert.deepEqual(late.workflow.downloadWorkflow.get("steps"), {});
+});
+
+test("why a VAD start made no job is said in the cards' words", async t => {
+    const cases: [string, IpcReply, string][] = [
+        ["refused without a code", { ok: false, reason: "refused", endpoint: RUN_START, status: 500, result: {} }, "download_failed"],
+        ["no answer", { ok: false, reason: "unconfirmed" }, "request_unconfirmed"],
+        ["handed to another window", { ok: false, reason: "relayed" }, "request_unconfirmed"],
+        ["not sent", { ok: false, reason: "not_sent" }, "backend_unavailable"],
+    ];
+    for (const [label, reply, code] of cases) {
+        const s = await setup(t);
+        s.replies[RUN_START] = [reply];
+        await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+        s.jobs({ asr: { job_id: "a1", phase: "applied" } });
+        await settled();
+        await settled();
+        assert.deepEqual(s.workflow.downloadWorkflow.get("missed"), { asr: { id: "vad", code, before: null } }, label);
+        assert.equal(s.runs().length, 1, label);
+    }
+});
+
+// Each answer is its own request's: an answer that comes once a later download of the model took the
+// step's place, with a request of its own on its way, leaves that one to its own answer.
+test("a later download of the model waits for its own answers, not the earlier one's", async t => {
+    const held = () => { let answer!: (reply: IpcReply) => void; const reply = new Promise<IpcReply>(resolve => { answer = resolve; }); return { reply, answer }; };
+    const later = async (s: Awaited<ReturnType<typeof setup>>, step: Omit<DownloadStep, "job" | "id" | "target">) => {
+        await s.follow({ id: "asr", target: "asr", ...step }, "a2", "30");
+        s.store.set("pending", null);
+        s.jobs({ asr: { job_id: "a2", phase: "ready" } }, "31");
+    };
+
+    // The earlier VAD start's refusal comes while the later one's start waits.
+    const starts = await setup(t);
+    const [first, second] = [held(), held()];
+    starts.replies[RUN_START] = [first.reply, second.reply];
+    await starts.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    starts.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await later(starts, { companion: { id: "vad", version: "7", onPc: false } });
+    assert.equal(starts.runs().length, 2);
+    first.answer({ ok: false, reason: "refused", endpoint: RUN_START, status: 409, result: { error_code: "insufficient_space" } });
+    await settled();
+    assert.deepEqual(starts.workflow.downloadWorkflow.get("missed"), {});
+    assert.equal(starts.workflow.downloadWorkflow.get("steps").asr?.starting, true);
+
+    // The earlier read after a busy refusal answers while the later one's read waits.
+    const reads = await setup(t);
+    const [read1, read2] = [held(), held()];
+    reads.replies[RUN_START] = [busy, busy];
+    reads.replies["/get/data/model_download_state"] = [read1.reply, read2.reply];
+    await reads.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    reads.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await settled();
+    await later(reads, { companion: { id: "vad", version: "7", onPc: false } });
+    await settled();
+    assert.equal(reads.runs().length, 2);
+    read1.answer({ ok: true, endpoint: "/get/data/model_download_state", status: 200, result: null });
+    await settled();
+    assert.equal(reads.runs().length, 2, "the later start waits for its own read");
+    read2.answer({ ok: true, endpoint: "/get/data/model_download_state", status: 200, result: null });
+    await settled();
+    assert.equal(reads.runs().length, 3);
+
+    // The earlier Apply answers, late, while the later one's Apply waits.
+    const applies = await setup(t);
+    const [apply1, apply2] = [held(), held()];
+    applies.replies["/run/apply_model_download"] = [apply1.reply, apply2.reply];
+    await applies.follow({ id: "asr", target: "asr", apply: { model: "" }, companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    applies.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await later(applies, { apply: { model: "" }, companion: { id: "vad", version: "7", onPc: false } });
+    assert.deepEqual(applies.runs().map(([, data]) => data?.job_id), ["a1", "a2"]);
+    applies.store.set("pending", null);
+    apply1.answer({ ok: true, endpoint: "/run/apply_model_download", status: 200, result: null });
+    await settled();
+    assert.equal(applies.runs().length, 2, "the VAD waits for the later model's own Apply");
+    apply2.answer({ ok: true, endpoint: "/run/apply_model_download", status: 200, result: null });
+    await settled();
+    assert.equal(applies.runs().at(-1)?.[0], RUN_START);
 });

@@ -1,5 +1,7 @@
 import { getDefaultStore } from "jotai";
 import { createDomainStore } from "../state/createDomainStore.ts";
+import { refusalOf } from "../errors/featureRefusal.ts";
+import type { IpcReply } from "../common/ipcClient.ts";
 import { isActiveDownload, modelDownloads, send } from "./useModelDownloads.ts";
 import type { ModelDownloadState, Sent } from "./useModelDownloads.ts";
 import { acceptedJob, bindJob, followedJob } from "./acceptedJob.ts";
@@ -17,6 +19,15 @@ import type { JobBinding } from "./acceptedJob.ts";
 // model started elsewhere, is never taken for this one. A request that made no job, or whose answer
 // never came (its job cannot be told from another's then), ends the step: nothing is applied or
 // taken with it by itself, and the model's card offers its Apply once it is ready.
+//
+// The VAD taken with a recognition model is started once the core is free (#517, seen on a real PC
+// on 2026-12-04, where its start came while the recognition model's Apply still verified the files
+// and the core refused it as busy, for good and without a word). The core refuses any start while an
+// Apply verifies, and the downloads' state may not show that Apply yet: the requests stop waiting for
+// an answer after 10 s, and an Apply of a large file takes longer. So the VAD waits for the answer of
+// the Apply this workflow sent, not only for the state. A start the core still refuses as busy is
+// sent again once a read made after that refusal shows nothing under way, a few times; a start that
+// made no job in the end is said on the recognition model's card (missed) until the VAD has a job.
 
 // The saved paths an Apply replaces (the core applies only while they are still saved).
 export interface AppliedPaths { readonly model?: string; readonly index?: string }
@@ -42,6 +53,23 @@ export interface DownloadStep extends JobBinding {
     readonly apply?: AppliedPaths;
     // Taken once this model is ready or applied, with the consent given in its review.
     readonly companion?: CompanionModel;
+    // The job whose Apply this step sent: the companion waits for that Apply's answer.
+    readonly applying?: string;
+    // The companion's start or check waits for its answer (starting), or the core refused it as busy
+    // and a read of the downloads made after that waits for its answer (rereading). tries: the busy
+    // refusals so far.
+    readonly starting?: boolean;
+    readonly rereading?: boolean;
+    readonly tries?: number;
+}
+
+// A VAD that was not started with its recognition model (#517): its id, the code of why, and the
+// job of the VAD before that start (null: none), so that the recognition model's card says it until
+// the VAD has a job of its own.
+export interface MissedCompanion {
+    readonly id: string;
+    readonly code: string;
+    readonly before: string | null;
 }
 
 export const downloadWorkflow = createDomainStore<{
@@ -52,7 +80,14 @@ export const downloadWorkflow = createDomainStore<{
     // The VAD taken with a recognition model, by the recognition model's id: its card shows the
     // VAD's download too.
     paired: Readonly<Record<string, string>>;
-}>("downloadWorkflow", { steps: {}, held: {}, paired: {} });
+    // The VAD that could not be started with a recognition model, by the recognition model's id.
+    missed: Readonly<Record<string, MissedCompanion>>;
+}>("downloadWorkflow", { steps: {}, held: {}, paired: {}, missed: {} });
+
+// How many times in all the VAD's start is sent while the core refuses it as busy, before its card
+// says so.
+export const COMPANION_BUSY_TRIES = 3;
+const STATE = "/get/data/model_download_state";
 
 const without = <T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> =>
     Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
@@ -66,7 +101,10 @@ export const follow = (step: DownloadStep, started: Promise<Sent>) => {
     if (!step.apply && !step.companion) return;
     downloadWorkflow.set("steps", steps => ({ ...steps, [step.id]: step }));
     const companion = step.companion;
-    if (companion) downloadWorkflow.set("paired", paired => ({ ...paired, [step.id]: companion.id }));
+    if (companion) {
+        downloadWorkflow.set("paired", paired => ({ ...paired, [step.id]: companion.id }));
+        downloadWorkflow.set("missed", missed => without(missed, step.id));
+    }
     void started.then(reply => {
         if (downloadWorkflow.get("steps")[step.id] !== step) return;
         const job = acceptedJob(reply, step.id);
@@ -97,6 +135,39 @@ const replace = (step: DownloadStep) => {
     else downloadWorkflow.set("steps", steps => without(steps, step.id));
 };
 const only = (step: DownloadStep): DownloadStep => ({ id: step.id, job: step.job, observed: step.observed, target: step.target });
+// The step of the model as it is now changed, when it is still there.
+const change = (id: string, update: (step: DownloadStep) => DownloadStep) =>
+    downloadWorkflow.set("steps", steps => steps[id] ? { ...steps, [id]: update(steps[id]) } : steps);
+
+// Why a request made no job, as the cards say it (model_downloads.errors).
+const failureOf = (reply: IpcReply): string => refusalOf(reply)?.code
+    || (reply.ok || reply.reason === "refused" ? "download_failed"
+        : reply.reason === "unconfirmed" || reply.reason === "relayed" ? "request_unconfirmed" : "backend_unavailable");
+
+// What the companion's start or check came to. A job: the VAD is followed, and applied when the review
+// named its saved paths. Busy: the core still verified or downloaded something the state did not show;
+// the downloads are read again, and the start is sent again once that read has its answer and nothing
+// is under way, up to COMPANION_BUSY_TRIES. Anything else is said on the recognition model's card.
+const companionAnswered = (id: string, companion: CompanionModel, before: string | null, reply: Sent) => {
+    const current = downloadWorkflow.get("steps")[id];
+    if (!current?.starting || current.companion !== companion) return;
+    const job = acceptedJob(reply, companion.id);
+    if (typeof job === "object") {
+        replace(only(current));
+        follow({ id: companion.id, job: null, target: "vad", ...(companion.expected && { apply: companion.expected }) }, Promise.resolve(reply));
+        return;
+    }
+    // Not sent, as another request waited for its answer: the downloads were busy. The step sends only
+    // once none waits, so this is not expected.
+    const code = reply ? failureOf(reply) : "download_busy", tries = (current.tries ?? 0) + 1;
+    if (code === "download_busy" && tries < COMPANION_BUSY_TRIES) {
+        replace({ ...current, starting: false, rereading: true, tries });
+        void send(STATE).then(() => change(id, step => step.companion === companion && step.rereading ? { ...step, rereading: false } : step));
+        return;
+    }
+    replace(only(current));
+    downloadWorkflow.set("missed", missed => ({ ...missed, [id]: { id: companion.id, code, before } }));
+};
 
 // Moves the first step that can move, by one. A step that sends sends first, so the request waits
 // (useModelDownloads' pending) before any other step looks.
@@ -114,7 +185,12 @@ const step = () => {
             // Ready: applied, unless the page holds it; it then offers its Apply, with the reason.
             if (job.phase === "ready" && !isHeld(current.target)) {
                 if (waiting) continue;
-                void send("/run/apply_model_download", { id: current.id, job_id: job.job_id, expected: apply });
+                const applied = send("/run/apply_model_download", { id: current.id, job_id: job.job_id, expected: apply });
+                // The VAD waits for this Apply's answer: the core refuses any start while it verifies.
+                // A step with no VAD to take goes.
+                replace({ ...rest, applying: job.job_id });
+                void applied.then(() => change(current.id, next => next.applying === job.job_id ? { ...next, applying: undefined } : next));
+                return;
             }
             replace(rest);
             return;
@@ -122,12 +198,15 @@ const step = () => {
         const companion = current.companion;
         // A download that failed or was stopped takes no VAD with it.
         if (!companion || !["ready", "applied"].includes(job.phase)) { replace(only(current)); return; }
+        // The model's Apply, the VAD's own request or the read after a busy refusal has no answer yet.
+        if (current.applying || current.starting || current.rereading) continue;
         // One download at a time: the VAD waits for every other, and for any request's answer.
         if (waiting || Object.values(jobs).some(other => !!other && isActiveDownload(other))) continue;
+        const before = jobs[companion.id]?.job_id ?? null;
         const started = companion.onPc ? send("/run/check_model_download", { id: companion.id, catalog_version: companion.version })
             : send("/run/start_model_download", { id: companion.id, consent: true, catalog_version: companion.version });
-        replace(only(current));
-        follow({ id: companion.id, job: null, target: "vad", ...(companion.expected && { apply: companion.expected }) }, started);
+        replace({ ...current, starting: true });
+        void started.then(reply => companionAnswered(current.id, companion, before, reply));
         return;
     }
 };
@@ -139,7 +218,7 @@ const advance = () => step();
 
 // The core stopped or started again: what was asked of its downloads is gone with them. A page's
 // hold stays: it is the page's, not the core's.
-const reset = () => downloadWorkflow.reset(["steps", "paired"]);
+const reset = () => downloadWorkflow.reset(["steps", "paired", "missed"]);
 downloadWorkflow.lifecycle({ backendStopped: reset, backendReady: reset });
 
 // The window's store, read when this module loads, as the domains' own registrations are.
@@ -147,4 +226,4 @@ const store = getDefaultStore();
 for (const watched of [modelDownloads.atoms.state, modelDownloads.atoms.pending, downloadWorkflow.atoms.steps, downloadWorkflow.atoms.held])
     store.sub(watched, advance);
 
-export const useDownloadWorkflow = () => ({ paired: downloadWorkflow.useValue("paired"), follow, holdApplies });
+export const useDownloadWorkflow = () => ({ paired: downloadWorkflow.useValue("paired"), missed: downloadWorkflow.useValue("missed"), follow, holdApplies });

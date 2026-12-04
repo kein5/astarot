@@ -204,8 +204,9 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // What follows a download or a check asked for here (downloadWorkflow.ts, #1332): a model on the
     // PC the user chose to use (#1263) and a download taken here (#1308 ★3) are applied once ready,
     // and a recognition model's VAD (#1266) follows its download, in the logic, whether this page
-    // stays open or not. `paired`: the VAD taken with a recognition model, whose progress its card shows.
-    const { paired, follow, holdApplies } = useDownloadWorkflow();
+    // stays open or not. `paired`: the VAD taken with a recognition model, whose progress its card shows;
+    // `missed`: the VAD that could not be started with it, which its card says (#517).
+    const { paired, missed, follow, holdApplies } = useDownloadWorkflow();
     // While the page holds them (a field an Apply writes is edited, the page is busy), a ready
     // download of its uses is not applied by itself: its card offers the Apply, with the reason.
     const owner = useId();
@@ -471,6 +472,12 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 const vadJob = vad && state.jobs[vad.id];
                 return vad && vadJob && (activePhases.includes(vadJob.phase) || vadJob.phase === "ready" || vadJob.phase === "failed") ? jobView(vad, false) : null;
             })()}
+            {/* The VAD that could not be started with this model (#517): why, and where to get it, while
+                no VAD is set and the VAD has no job of its own since. */}
+            {missed[current.id] && !String(expected?.vad?.model ?? "").trim()
+                && (state.jobs[missed[current.id].id]?.job_id ?? null) === missed[current.id].before
+                && <p role="alert">{t("model_downloads.with_vad_failed", { reason: resolveErrorText(t, missed[current.id].code, "model_download"),
+                    section: t("model_catalog.group.vad") })}</p>}
             <div className={styles.actions}>
                 {choosesInput ? <InputChoice name={label} id={current.id} used={usedFor} waiting={inputsWait} disabled={busy}
                     className={press} onChoose={source => assign(current, version, source)} />
