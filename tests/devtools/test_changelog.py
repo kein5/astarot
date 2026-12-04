@@ -323,14 +323,16 @@ class EnglishOnlyTest(unittest.TestCase):
 
     def test_changelog_md_is_the_header_its_sections_and_the_earlier_releases(self):
         text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertTrue(text.startswith(cl.HEADER + "\n## [0.7.0] - 2026-11-28\n"))
+        # The newest section changes at every stable release, so only its shape is held here.
+        self.assertRegex(text, r"\A" + re.escape(cl.HEADER) + r"\n## \[\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2}\n")
         self.assertTrue(text.endswith("\n" + cl.OLDER))
         self.assertNotIn("\n---\n", text)
         self.assertNotIn("日本語版", text)
         headings = re.findall(r"^#+ .*$", text, re.M)
         self.assertEqual([heading for heading in headings if re.search(KANA, heading)], [])
         versions = [name for name, _, _ in cl.sections(text)]
-        self.assertEqual((versions[0], versions[-1]), ("0.7.0", "0.2.0"))
+        self.assertRegex(versions[0], r"^\d+\.\d+\.\d+$")
+        self.assertEqual(versions[-1], "0.2.0")
 
 
 class ReleaseNotesTest(unittest.TestCase):
