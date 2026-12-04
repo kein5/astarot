@@ -39,8 +39,8 @@
 //! JSON, shaped by their checks.
 
 use super::{
-    AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, TabEngines, TargetLanguages,
-    TranscriptionKeys, YourLanguages,
+    AuthKeys, AvatarParameters, ComputeDevice, Config, ExperimentalFeatures, Invalid, MessageFormat, RouteSwitches, TabEngines,
+    TargetLanguages, TranscriptionKeys, YourLanguages,
 };
 use crate::controller::talk_ai::ProxyOptions;
 use crate::voice_settings::{DirectSettings, RealtimeAsrSettings};
@@ -299,8 +299,8 @@ macro_rules! groups {
         pub mod keys {
             use super::{
                 AuthKeys, AvatarParameters, ComputeDevice, DirectSettings, ExperimentalFeatures, MessageFormat, ProxyOptions,
-                RealtimeAsrSettings, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys, VoiceSettings,
-                YourLanguages,
+                RealtimeAsrSettings, RouteSwitches, Setting, SpeechServerSettings, TabEngines, TargetLanguages, TranscriptionKeys,
+                VoiceSettings, YourLanguages,
             };
             use serde_json::Value;
             $( $( $(#[$field_doc])* pub const $key: Setting<$ty> = Setting::new(stringify!($key)); )+ )+
@@ -503,6 +503,9 @@ groups! {
         send_only_translated: bool = SEND_ONLY_TRANSLATED_MESSAGES,
         send_to_vrc: bool = SEND_MESSAGE_TO_VRC,
         send_received_to_vrc: bool = SEND_RECEIVED_MESSAGE_TO_VRC,
+        /// The VR panel's route switches (#1077): which outputs take their input, and whether with
+        /// the translation.
+        routes: RouteSwitches = ROUTE_SWITCHES,
         /// The conversation log.
         logger: bool = LOGGER_FEATURE,
         /// Where the conversation log goes; none for the default folder.
@@ -559,6 +562,10 @@ groups! {
         /// The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's
         /// choice (#531).
         rvc_block_ms: i64 = RVC_BLOCK_MS,
+        /// The volume of the speech the TTS output plays, in percent (#1835).
+        tts_output_volume: i64 = TTS_OUTPUT_VOLUME,
+        /// The volume of the voice the conversion plays, in percent (#1835).
+        rvc_output_volume: i64 = RVC_OUTPUT_VOLUME,
     }
 
     /// The bundled speech.cpp servers.

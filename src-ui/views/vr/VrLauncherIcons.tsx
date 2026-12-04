@@ -12,6 +12,18 @@ export const WindowsSvg = (props: SVGProps<SVGSVGElement>) => (
     </svg>
 );
 
+// Routes (#1077): three lines from the left, each ending in a point on the right.
+export const RoutesSvg = (props: SVGProps<SVGSVGElement>) => (
+    <svg viewBox="0 0 24 24" {...props}>
+        <circle cx="4.5" cy="12" r="2.5" />
+        <path d="M6.5 11h4.2l3.1-5H18v2h-3.1l-2.5 4 2.5 4H18v2h-4.2l-3.1-5H6.5z" />
+        <circle cx="19.5" cy="7" r="2.5" />
+        <circle cx="19.5" cy="17" r="2.5" />
+        <rect x="11" y="11" width="7" height="2" />
+        <circle cx="19.5" cy="12" r="2.5" />
+    </svg>
+);
+
 // Stop: a square, as a player's stop.
 export const StopSvg = (props: SVGProps<SVGSVGElement>) => (
     <svg viewBox="0 0 24 24" {...props}>

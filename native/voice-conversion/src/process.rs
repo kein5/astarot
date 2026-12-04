@@ -13,6 +13,7 @@
 //! [`rvc_process.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/rvc_process.py
 //! [`isolated.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/isolated.py
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -27,6 +28,7 @@ use astarot_audio_routing::managed_vc::{self, ManagedVcDevices};
 use astarot_audio_routing::monitor::{MonitorFactory, MonitorOptions, MonitorSpec, MonitorTee};
 use astarot_audio_routing::router::{CancelToken, Output, PlaybackToken};
 use astarot_audio_routing::sync::monotonic_ns;
+use astarot_audio_routing::volume::{UNITY, VolumeLevel, VolumeStage};
 use astarot_audio_routing::windows_route::{Capture, CaptureCallbacks, RouteDevices, WindowsRoute};
 
 use crate::code::Code;
@@ -257,6 +259,8 @@ struct Shared {
     block: OnceLock<p::Block>,
     /// Who hears the microphone as it is captured ([`VcProcess::set_microphone_tap`]).
     tap: Mutex<Option<MicrophoneTap>>,
+    /// The converted voice's volume ([`VcProcess::set_output_volume`]).
+    volume: Mutex<Option<VolumeLevel>>,
 }
 
 impl Shared {
@@ -450,6 +454,7 @@ impl VcProcess {
                 session,
                 block: block.map(OnceLock::from).unwrap_or_default(),
                 tap: Mutex::new(None),
+                volume: Mutex::new(None),
             }),
         }
     }
@@ -542,6 +547,13 @@ impl VcProcess {
     /// microphone (#1563).
     pub fn set_microphone_tap(&self, tap: Option<MicrophoneTap>) {
         *lock(&self.shared.tap) = tap;
+    }
+
+    /// Where the converted voice's volume is read, once for each block (#1835, decision 2 (a) of
+    /// 2026-12-04). The output and its monitor hear the voice at it, speech through the
+    /// conversion too. Without it, the voice plays as the worker made it.
+    pub fn set_output_volume(&self, volume: VolumeLevel) {
+        *lock(&self.shared.volume) = Some(volume);
     }
 
     /// True while a conversion runs that speech can be sent through.
@@ -830,6 +842,19 @@ fn audible(shared: &Shared, converted: Vec<u8>, speech: bool) -> Vec<u8> {
     }
 }
 
+/// `audible` at the volume asked for now ([`VcProcess::set_output_volume`]): what the output and
+/// its monitor are given.
+fn leveled(shared: &Shared, stage: &mut VolumeStage, audible: Vec<u8>) -> Vec<u8> {
+    // Read outside the lock: the reader may take locks of its own.
+    let volume = lock(&shared.volume).clone();
+    let percent = volume.map_or(UNITY, |volume| volume());
+    let changed = match stage.apply(&audible, 1, percent) {
+        Cow::Owned(pcm) => Some(pcm),
+        Cow::Borrowed(_) => None,
+    };
+    changed.unwrap_or(audible)
+}
+
 fn offer_monitor(shared: &Arc<Shared>, converted: &[u8], start_ns: i64) {
     let mut monitor = lock(&shared.monitor);
     if monitor.muted || start_ns < monitor.after_ns {
@@ -1006,6 +1031,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         }
         Ok(())
     };
+    let mut volume = VolumeStage::new(p::RATE);
     loop {
         cancelled(shared)?;
         if worker.exited() {
@@ -1050,7 +1076,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
         }
         let converted_state = p::require_output(&result, &converted, &info, &pcm, monotonic_ns() as i64, route.max_age_ns(), shared.block())?;
         fresh()?;
-        let audible = audible(shared, converted, speech);
+        let audible = leveled(shared, &mut volume, audible(shared, converted, speech));
         output.write(&audible, &deadline).map_err(code_of)?;
         // Queue only, after the main write: the same block, no added wait.
         offer_monitor(shared, &audible, start_ns);
@@ -1067,7 +1093,7 @@ fn session(shared: &Arc<Shared>, source: &Endpoint, worker_slot: &mut Option<Wor
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -1535,6 +1561,30 @@ mod tests {
         assert_eq!(super::audible(&device.shared, converted(), true), converted());
         device.set_monitor_muted(true);
         assert_eq!(super::audible(&device.shared, converted(), true), silence, "mute silences speech too");
+    }
+
+    #[test]
+    fn each_block_plays_at_the_volume_read_for_it() {
+        // #1835, decision 2 (a) of 2026-12-04: the converted voice's volume is read for each
+        // block; a change is spread over the block it first applies to. Without a reader, the
+        // block is left as the worker made it.
+        use astarot_audio_routing::volume::VolumeStage;
+        let samples = |pcm: &[u8]| pcm.as_chunks::<2>().0.iter().map(|s| i16::from_le_bytes(*s)).collect::<Vec<_>>();
+        let block: Vec<u8> = [1000i16, -2000, 3].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let process = process(40);
+        let shared = &process.shared;
+        assert_eq!(super::leveled(shared, &mut VolumeStage::new(crate::protocol::RATE), block.clone()), block);
+        let percent = Arc::new(AtomicU16::new(200));
+        let read = percent.clone();
+        process.set_output_volume(Arc::new(move || read.load(Ordering::SeqCst)));
+        let mut stage = VolumeStage::new(crate::protocol::RATE);
+        assert_eq!(samples(&super::leveled(shared, &mut stage, block.clone())), [2000, -4000, 6], "a session starts at the volume");
+        percent.store(50, Ordering::SeqCst);
+        assert_eq!(samples(&super::leveled(shared, &mut stage, block.clone())), [1500, -2000, 2]);
+        assert_eq!(samples(&super::leveled(shared, &mut stage, block.clone())), [500, -1000, 2]);
+        percent.store(100, Ordering::SeqCst);
+        super::leveled(shared, &mut stage, block.clone());
+        assert_eq!(super::leveled(shared, &mut stage, block.clone()), block, "back at 100, as the worker made it");
     }
 
     #[test]

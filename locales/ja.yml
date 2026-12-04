@@ -1750,6 +1750,33 @@ vr_panel:
     paused_while_settings: "設定中は翻訳と文字起こしを止めています。設定を閉じると再開します。"
     overlay_small_log: "字幕（一行）"
     overlay_large_log: "字幕（複数行）"
+    # #1077: 経路のウィンドウ。経路は入力の見出しの下に出力の行として並び、出力の前の小さなスイッチが翻訳
+    routes:
+        window: "経路"
+        stop_all: "全部止める"
+        presets: "プリセット"
+        send: "送る"
+        receive: "受け取る"
+        pair_name: "{{side}}言語は{{from}}から{{to}}。押すと言語を変えます"
+        inputs:
+            voice: "自分の声"
+            chat: "自分のチャット"
+            others_voice: "周りの声"
+            others_chat: "周りのチャットボックス"
+        steps:
+            voice: "音声認識"
+            others_voice: "音声認識"
+            others_chat: "画像認識"
+        outputs:
+            rvc: "RVC"
+            chatbox: "チャット表示"
+            tts: "読み上げ"
+            caption: "字幕"
+        path: "{{input}} → {{output}}"
+        path_recognized: "{{input}} → {{step}} → {{output}}"
+        translate_name: "{{route}}の翻訳"
+        # 周りの声とチャットボックスの読み上げ。コアがまだ読み上げない
+        unavailable: "未対応"
     tooltip:
         translate: "翻訳"
         microphone: "マイク入力"
@@ -2049,6 +2076,10 @@ recognition_fix:
   # #517: a model file the server could not use, downloaded again in the same place.
   damaged_heading: "モデルをもう一度取得する"
   damaged_body: "このモデルのファイルはお使いのPCにありますが、サーバーが読めませんでした。壊れているか、途中までしかない可能性があります。確認の画面で大きさとライセンスを示してから取得します。元に戻ると、{{name}}がオンになります。"
+  # モデルのファイルが、取得したときの大きさでPCにない（消えた、途中で切れた）。
+  damaged_body_missing: "このモデルのファイルがお使いのPCに見つからないか、取得したときと大きさが違います。確認の画面で大きさとライセンスを示してから取得します。元に戻ると、{{name}}がオンになります。"
+  # 複数のモデルのうち、取得したときの大きさのファイルがPCにないものと、サーバーが読めなかったものがある。
+  damaged_body_mixed: "これらのモデルには、ファイルがお使いのPCに見つからないか取得したときと大きさが違うものと、サーバーが読めなかったものがあります。確認の画面でそれぞれの大きさとライセンスを示してから取得します。元に戻ると、{{name}}がオンになります。"
   model_back: "音声認識モデルをもう一度取得しました。"
   # #517（PR #1806 の判断 1）: 取得の開始に応答がなかったので、自動では適用もオンもしない。
   start_unanswered: "取得の応答がなかったので、{{name}}は自動ではオンになりません。もう一度取得したモデルは、取得が終わると元の場所に戻ります。そのあとで{{name}}をオンにしてください。言語を判定できるモデルは、取得が終わってから、設定 → 音声認識（ASR）の「マイク入力のモデル」か「聞き取りのモデル」で選んでください。"
@@ -2670,6 +2701,8 @@ model_downloads:
     asr_requirements: "同梱ASRサーバーにはVADのモデルも要ります。VADのモデルがまだなければ、音声認識のモデルと一緒に取ります。取得が終わっただけでは認識を始めません。"
     # A recognition model's review that takes the VAD with it (#1266).
     with_vad: "同梱ASRサーバーにはVADのモデルも要るので、一緒に取ります。"
+    # #517: 認識モデルと一緒に取るVADを始められなかった。理由は model_downloads.errors の文。
+    with_vad_failed: "VADのモデルは一緒に取得できませんでした。{{reason}}「{{section}}」のカードから取得してください。"
     asr_choice: "speech.cppが提供する認識モデルから選べます。認識できる言語はモデルごとに違い、選んだモデルの下に表示します。日本語以外を話すプレイヤーがいるなら、その言語を認識できるモデル（Qwen3-ASRなど）を選んでください。小さいファイルの種類（Q4_Kなど）は容量とメモリが少なく済みますが、誤りが少し増えることがあります。既定はspeech.cpp自身が取得するファイルです。マイク入力と聞き取りが使うモデルは、上の「マイク入力のモデル」と「聞き取りのモデル」で選びます。違うモデルを使うときはモデルごとにサーバーが動くので、メモリを多く使います。マイク入力のモデルがまだないときは、ここで取得したモデルがマイク入力のモデルになります。"
     # カタログの各モデルの短い説明（カタログの行の profile.summary）。
     summary:

@@ -51,7 +51,7 @@ async function fixture(context: TestContext, kind: Kind, openerState: OpenerStat
         "../../../../../../../logics/common/useConsentDialog": dialogHooks,
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
         // What follows a download is the workflow's (downloadWorkflow.test.ts).
-        "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, follow: () => {}, holdApplies: () => {} }) },
+        "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, missed: {}, follow: () => {}, holdApplies: () => {} }) },
         "../../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
         "../../../../../../logics/voice/modelHardwareAdvice": { modelAdvice: () => ({}) },
         "../../../../../../logics/voice/modelCatalog": modelCatalog,

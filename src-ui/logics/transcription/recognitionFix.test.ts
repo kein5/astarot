@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, recognitionFixOf, retriesServer, stillLoads, withLanguage } from "./recognitionFix.ts";
+import { damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, recognitionFixOf, retriesServer, stillLoads, withLanguage } from "./recognitionFix.ts";
 import type { ModelCatalogRow } from "../voice/useModelDownloads";
 import type { SetupCatalog } from "../setup/firstRunSetup.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -130,6 +130,26 @@ test("a damaged model the switch's server loads is offered to download again, an
     assert.deepEqual(ids(damagedModels(fix(SEND), catalog, ["win-a"], { ...asr, model: windows })), [["win-a", windows, null]]);
     const mixed = "C:/state\\downloaded_models\\win-a\\rev\\win-a.gguf";
     assert.deepEqual(ids(damagedModels(fix(SEND), catalog, ["win-a"], { ...asr, model: mixed })), [["win-a", mixed, null]]);
+});
+
+// #517 (on a real PC, 2026-12-04): with the model's file removed, the offer said the file was on the
+// PC, against the reason above it. Whether each file is there is the download state's `downloaded`
+// (its files at the catalog's sizes), and the offer's words follow it.
+test("the offer to download again says whether the files are on the PC", () => {
+    const row = (id: string, target: string) =>
+        unchecked<ModelCatalogRow>({ id, target, destination: `/models/${id}`, artifacts: [{ filename: `${id}.gguf`, size: 1 }] });
+    const catalog = { models: [row("asr-a", "asr"), row("vad-a", "vad")] };
+    const asr = { model: "/models/asr-a/asr-a.gguf", vad_model: "/models/vad-a/vad-a.gguf", listening_model: "" };
+    const fix = recognitionFixOf(SEND, { reason: "speech_server_model_invalid" });
+    assert.ok(fix);
+    const offer = (downloaded: Record<string, unknown> | undefined) => damagedModels(fix, catalog, ["asr-a", "vad-a"], asr, downloaded);
+    const both = { "asr-a": { model: asr.model }, "vad-a": { model: asr.vad_model } };
+    assert.deepEqual(offer(both).map(model => [model.entry.id, model.onPc]), [["asr-a", true], ["vad-a", true]]);
+    assert.equal(damagedBody(offer(both)), "recognition_fix.damaged_body");
+    // Removed, or not the size it was downloaded at: the state does not list it.
+    assert.deepEqual(offer({ "vad-a": both["vad-a"] }).map(model => [model.entry.id, model.onPc]), [["asr-a", false], ["vad-a", true]]);
+    assert.equal(damagedBody(offer({ "vad-a": both["vad-a"] })), "recognition_fix.damaged_body_mixed");
+    assert.equal(damagedBody(offer({})), "recognition_fix.damaged_body_missing");
 });
 
 // #517: the repair turns the switch on only while its server still loads the file it got again.

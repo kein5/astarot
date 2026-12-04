@@ -41,6 +41,107 @@ test("the window is not put back on top without its handle, and the switch puts 
     assert.deepEqual([onTop, sent, runtime.store.get(stores.Atom_ForegroundStatus)], [[true], ["/set/enable/foreground"], { state: "ok", data: true }]);
 });
 
+// #1077: the VR panel's "stop all" turns off a switch whose start is not answered yet. The core may
+// give that off up (423) while a slow start goes on, so a start that answers "on" is turned off then.
+test("an off while a start waits is sent at once, and again when the start answers on", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const sent: string[] = [];
+    const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
+        "@store": stores, "../common/ipcClient.ts": { sendCommand: (endpoint: string) => { sent.push(endpoint); },
+            requestCommand: (endpoint: string) => { sent.push(endpoint); return new Promise(() => {}); } },
+    });
+    stores.sessionRegistry.backend_subprocess = unchecked({});
+    const mic = stores.SWITCH_STATES.transcription_send;
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    assert.deepEqual(sent, ["/set/disable/transcription_send"]);
+    // The core gave that off up (423): an error, which never reaches the switch's receiver, so no
+    // "off" answers it. The start then answers "on".
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
+    assert.deepEqual(sent, ["/set/disable/transcription_send", "/set/disable/transcription_send"], "the start that answered on is turned off");
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
+    assert.equal(sent.length, 2, "a later on of the user's own stays on");
+    // A switch already off, or on, is not pressed; a start that fails needs nothing more.
+    subject.setMainSwitch("transcription_send", true);
+    assert.equal(sent.length, 2);
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(false, "/set/enable/transcription_send");
+    receiverOf(runtime.store, "/set/enable/transcription_send")?.receive(true, "/set/enable/transcription_send");
+    assert.equal(sent.length, 3);
+    // On while it stops (a preset after "stop all"): nothing is sent until the stop answers off.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true);
+    assert.equal(sent.length, 3);
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.deepEqual(sent.slice(3), ["/set/enable/transcription_send"]);
+    // An off asked after it wins.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true);
+    subject.setMainSwitch("transcription_send", false);
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.equal(sent.length, 4);
+    // The settings opened meanwhile pause the main features: the on waits for them, which bring
+    // back what they paused when they close.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true);
+    runtime.store.set(stores.Atom_IsOpenedConfigPage, { state: "ok", data: true });
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.equal(sent.length, 4, "not turned on while the settings are open");
+    // Nor while what asked is paused by then (the VR routes, while the app updates itself).
+    runtime.store.set(stores.Atom_IsOpenedConfigPage, { state: "ok", data: false });
+    let updating = false;
+    runtime.store.set(mic.atomInstance, { state: "pending", data: true });
+    subject.setMainSwitch("transcription_send", true, () => updating);
+    updating = true;
+    receiverOf(runtime.store, "/set/disable/transcription_send")?.receive(false, "/set/disable/transcription_send");
+    assert.equal(sent.length, 4, "not turned on while the app updates itself");
+});
+
+// #1077: "stop all" while a start waits, then a preset that turns the same input on. The core stamps
+// a recognition's start as it arrives, and the off still waiting moves that stamp on, so the on is
+// sent only once the off answers. An off the core gives up (423) is never answered: the on is let go
+// then, and the start, which goes on, answers the switch.
+test("an on after an off sent while a start waits is sent once the off answers", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const sent: string[] = [];
+    const replies: Array<(reply: { ok: boolean }) => void> = [];
+    const subject = await loadModule<typeof import("./useMainFunction.ts")>(new URL("./useMainFunction.ts", import.meta.url), runtime, {
+        "@store": stores, "../common/ipcClient.ts": {
+            sendCommand: (endpoint: string) => { sent.push(endpoint); },
+            requestCommand: (endpoint: string) => { sent.push(endpoint); return new Promise(resolve => replies.push(resolve)); },
+        },
+    });
+    stores.sessionRegistry.backend_subprocess = unchecked({});
+    const mic = stores.SWITCH_STATES.transcription_send;
+    const answer = (endpoint: string, enabled: boolean) => receiverOf(runtime.store, endpoint)?.receive(enabled, endpoint);
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    subject.setMainSwitch("transcription_send", true);
+    assert.deepEqual(sent, ["/set/disable/transcription_send"], "the on waits for the off");
+    // The start answers on first: the on still waits (it is not let go by the start's answer).
+    answer("/set/enable/transcription_send", true);
+    assert.equal(sent.length, 1, "the start that answered on is not turned off: the latest wish is on");
+    answer("/set/disable/transcription_send", false);
+    replies.shift()?.({ ok: true });
+    await flush();
+    assert.deepEqual(sent.slice(1), ["/set/enable/transcription_send"], "sent once the off answered");
+    answer("/set/enable/transcription_send", true);
+    assert.equal(sent.length, 2);
+
+    // The off given up (423): the on is let go, and a later off of the user's own stays off.
+    runtime.store.set(mic.atomInstance, { state: "pending", data: false });
+    subject.setMainSwitch("transcription_send", false);
+    subject.setMainSwitch("transcription_send", true);
+    replies.shift()?.({ ok: false });
+    await flush();
+    answer("/set/enable/transcription_send", true);
+    assert.deepEqual(runtime.store.get(mic.atomInstance), { state: "ok", data: true });
+    answer("/set/disable/transcription_send", false);
+    assert.equal(sent.length, 3, "the user's own off is not turned on again");
+});
+
 // The VR language window asks for the language settings again when it opens.
 test("a refresh asks again for the five language settings and marks each one as waiting", async () => {
     const { runtime, stores } = await loadBridgeStore();

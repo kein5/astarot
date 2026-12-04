@@ -638,10 +638,128 @@ fn a_sent_message_is_drawn_on_the_running_large_log() {
     ui.stop();
 }
 
+/// The game audio's realtime tests below take turns: each starts a speech server, a capture and
+/// the fonts, and the small log's test waits on timing that another one running beside it upset
+/// (#1077).
+static GAME_AUDIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn the_game_audio_s_captions_stay_off_the_large_log_while_their_route_is_off() {
+    // #1077: with the others' voice route to the subtitles off, a realtime utterance draws no
+    // caption on the large log: its partials are not drawn, and its final discards a partial a
+    // drawing might have left from before the route went off.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    use common::fake_asr::{FakeAsr, recognition_model};
+    use common::fake_capture::{FakeCapture, speech};
+    use astarot_transcription::capture::Source;
+
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, std::sync::atomic::Ordering::SeqCst);
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["ja"], false, &["keywords"])] });
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let fake = FakeVr::running();
+    common::warm_system_fonts();
+    let base = Setup::default();
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
+    let saved = json!({
+        "OVERLAY_LARGE_LOG": true,
+        "OSC_IP_ADDRESS": "127.0.0.2",
+        "ROUTE_SWITCHES": { "speaker_caption": { "on": false, "translate": true } },
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external", "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [] },
+        },
+    });
+    let ui = Ui::with(Setup { services, saved: Some(saved), platform: astarot_core::config::Platform::Linux, ..Setup::default() });
+    ui.ready();
+    wait("the overlays built", || fake.built());
+    let large = fake.handle("ASTAROT1").unwrap();
+    let heights = || -> Vec<u32> {
+        fake.calls_on(large, "raw")
+            .iter()
+            .filter_map(|call| call.rsplit(' ').next()?.split_once('x').map(|(_, h)| h.parse().unwrap()))
+            .filter(|&height| height > 1)
+            .collect()
+    };
+
+    let mark = ui.lines().len();
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    wait("the game audio is captured", || capture.opened() == vec![(Source::Speaker, "alsa.out".to_string())]);
+    asr.behaviour.realtime_announce.store(1, std::sync::atomic::Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(2000)]);
+    // The main window's log still gets the captions.
+    ui.wait_from(mark, "final", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "final");
+    let core = ui.backend.core().clone();
+    let queued = core.overlay_captions_queued();
+    wait("the captions handled", || core.overlay_captions_drawn(queued));
+    assert_eq!(heights(), Vec::<u32>::new(), "no caption drawn on the large log");
+    ui.stop();
+}
+
+#[test]
+fn turning_the_game_audio_s_route_off_takes_its_partial_off_the_large_log() {
+    // #1077: a partial of the others' voice drawn while their route to the subtitles was on goes
+    // as soon as the route is turned off, though its utterance never ends.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    use common::fake_asr::{FakeAsr, RealtimeFault, recognition_model};
+    use common::fake_capture::{FakeCapture, speech};
+    use astarot_transcription::capture::Source;
+
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, std::sync::atomic::Ordering::SeqCst);
+    *asr.behaviour.realtime_fault.lock().unwrap() = RealtimeFault::NeverFinish(0);
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["ja"], false, &["keywords"])] });
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let fake = FakeVr::running();
+    common::warm_system_fonts();
+    let base = Setup::default();
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
+    let saved = json!({
+        "OVERLAY_LARGE_LOG": true,
+        "OSC_IP_ADDRESS": "127.0.0.2",
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external", "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [] },
+        },
+    });
+    let ui = Ui::with(Setup { services, saved: Some(saved), platform: astarot_core::config::Platform::Linux, ..Setup::default() });
+    ui.ready();
+    wait("the overlays built", || fake.built());
+    let large = fake.handle("ASTAROT1").unwrap();
+    let last_height = || -> Option<u32> {
+        fake.calls_on(large, "raw").iter().rev().find_map(|call| call.rsplit(' ').next()?.split_once('x').map(|(_, h)| h.parse().unwrap()))
+    };
+
+    let mark = ui.lines().len();
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    wait("the game audio is captured", || capture.opened() == vec![(Source::Speaker, "alsa.out".to_string())]);
+    asr.behaviour.realtime_announce.store(1, std::sync::atomic::Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(2000)]);
+    ui.wait_from(mark, "a partial", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "partial");
+    wait("the partial drawn", || last_height().is_some_and(|height| height > 1));
+
+    ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "on": false } })));
+    wait("the partial taken off", || last_height() == Some(1));
+    ui.stop();
+}
+
 #[test]
 fn the_game_audio_s_realtime_finals_reach_the_small_log_under_who_spoke() {
     // #447: the small log shows a realtime final of the game audio as it shows a message, once
     // translated, with the voices the server told apart written above it.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     use common::fake_asr::{FakeAsr, diarization_model, recognition_model};
     use common::fake_capture::{FakeCapture, speech};
     use astarot_transcription::capture::Source;

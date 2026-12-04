@@ -116,13 +116,16 @@ export interface AsrFiles {
 
 // A catalog model to download again (#517): its row, the field of the asr row its file fills and
 // the path saved there, which its apply expects (the same path: the download puts the file back in
-// the same place), and "speaker" for Listening's own model.
+// the same place), and "speaker" for Listening's own model. onPc: its files are on the PC at the
+// sizes the catalog pins (the download state's `downloaded`), so the server could not read what is
+// there; otherwise a file is gone, or is not its size.
 export type AsrFileField = "model" | "listening_model" | "vad_model" | "diarization_model";
 export interface DamagedModel {
     readonly entry: ModelCatalogRow;
     readonly field: AsrFileField;
     readonly expected: string;
     readonly source?: "speaker";
+    readonly onPc: boolean;
 }
 
 // Whether the switch's server still loads `path` from `field`, as it did when the download again
@@ -152,9 +155,11 @@ const text = (value: unknown): string => typeof value === "string" ? value : "";
 // (#517): of the catalog's files the core found its servers cannot use (`unreadable`), those the
 // switch's server loads. Mic input's server loads `model`; Listening's its own `listening_model`
 // when it has one, else Mic input's. Both load the VAD and the diarization model. A model of one's
-// own is never one of them: its file is fixed in the settings.
+// own is never one of them: its file is fixed in the settings. `downloaded`: the download state's
+// models on the PC, which say whether each file is there.
 export const damagedModels = (fix: RecognitionFix, catalog: { readonly models: readonly ModelCatalogRow[] } | null | undefined,
-    unreadable: readonly string[] | undefined, asr: AsrFiles | null | undefined): DamagedModel[] => {
+    unreadable: readonly string[] | undefined, asr: AsrFiles | null | undefined,
+    downloaded?: Readonly<Record<string, unknown>>): DamagedModel[] => {
     if (fix.kind !== "server" || !FILE_REASONS.includes(fix.reason) || !catalog || !asr) return [];
     const own = fix.source === "speaker" && text(asr.listening_model) !== "";
     const fields: Readonly<Record<string, AsrFileField>> = { asr: own ? "listening_model" : "model", vad: "vad_model", diarization: "diarization_model" };
@@ -163,6 +168,11 @@ export const damagedModels = (fix: RecognitionFix, catalog: { readonly models: r
         const field = entry ? fields[entry.target] : undefined;
         const saved = field ? text(asr[field]) : "";
         if (!entry || !field || saved === "" || samePlace(saved) !== filePath(entry)) return [];
-        return [{ entry, field, expected: saved, ...(entry.target === "asr" && own && { source: "speaker" as const }) }];
+        return [{ entry, field, expected: saved, onPc: !!downloaded?.[entry.id], ...(entry.target === "asr" && own && { source: "speaker" as const }) }];
     });
 };
+
+// What the offer to download again says of the files (#517): each is on the PC and the server could
+// not read it, none is (removed, or cut short), or some are and some are not.
+export const damagedBody = (damaged: readonly DamagedModel[]): string => damaged.every(model => model.onPc) ? "recognition_fix.damaged_body"
+    : damaged.some(model => model.onPc) ? "recognition_fix.damaged_body_mixed" : "recognition_fix.damaged_body_missing";

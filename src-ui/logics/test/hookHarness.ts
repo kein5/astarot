@@ -28,6 +28,7 @@ import * as settingAnswersModule from "../configs/config_page_setter/settingAnsw
 import * as presetSurfacesModule from "../configs/presetSurfaces.ts";
 import { lineOf } from "../common/inFlightRequests.ts";
 import * as recommendedModelsModule from "../voice/recommendedModels.ts";
+import * as routeSwitchesModule from "../routes/routeSwitches.ts";
 import * as acceptedJobModule from "../voice/acceptedJob.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
@@ -417,6 +418,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // Which choice the app recommends, and why (#1514): pure, so every module a test loads uses the
     // real one.
     if (named(name, "recommendedModels")) return recommendedModelsModule;
+    // The VR panel's routes and what their presses change (#1077): pure, so every module a test
+    // loads uses the real ones.
+    if (named(name, "routeSwitches")) return routeSwitchesModule;
     // The job the core accepted for a download or a check, and the wait that follows it (#517, #1820):
     // pure, so every module a test loads follows jobs as the app's do.
     if (named(name, "acceptedJob")) return acceptedJobModule;

@@ -1553,9 +1553,14 @@ impl Core {
         if !valid() {
             return false;
         }
-        if self.config().read(keys::OVERLAY_LARGE_LOG) {
+        // The other party's subtitles follow their route's switch (#1077). While it is off, a
+        // partial is not drawn, and any other update of the utterance discards it, so that a
+        // partial drawn before the switch went off does not stay.
+        let route_on = snapshot.route_on(spec(source).caption_route());
+        let state = payload["state"].as_str().unwrap_or("").to_string();
+        if self.config().read(keys::OVERLAY_LARGE_LOG) && (route_on || state != "partial") {
+            let state = if route_on { state } else { "discarded".to_string() };
             let namespace = payload["namespace"].as_str().unwrap_or("").to_string();
-            let state = payload["state"].as_str().unwrap_or("").to_string();
             let item = payload["item_id"].as_str().unwrap_or("").to_string();
             let expires = payload["expires_ns"].as_u64().unwrap_or(0);
             let revision = payload["revision"].as_u64().unwrap_or(0);
@@ -1571,6 +1576,16 @@ impl Core {
                     // the end discarded the partials already. A final, a translation or a
                     // discard is drawn as it would have been at once, even when listening stopped
                     // meanwhile (the captions shown stay).
+                    // A partial whose route is off by the time its turn comes is not drawn: the
+                    // route's switch may have discarded the partials (`discard_overlay_source_captions`,
+                    // #1077) before this one was queued. The route is read once, here on the caption
+                    // thread, before the drawing starts; turned off after, its discard is queued
+                    // behind this drawing and takes the partial away again.
+                    if state == "partial"
+                        && !spec(source).caption_route().is_none_or(|id| core.config().read(keys::ROUTE_SWITCHES).get(id).on)
+                    {
+                        return;
+                    }
                     let still = || {
                         core.config().read(keys::OVERLAY_LARGE_LOG)
                             && (state != "partial" || (current() && admitted() && session.is_current(&namespace)))
@@ -1704,7 +1719,10 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 /// the caption's update arrived with, not from the settings when it is drawn (decision 80).
 /// The destinations are the targets for the microphone and the own languages for the speaker.
 fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot) -> super::overlay::OverlayMessage {
-    let rows = payload["translations"].as_array().cloned().unwrap_or_default();
+    // The other party's subtitles without their route's translation show the original alone (#1077).
+    let route = spec(source).caption_route();
+    let translated = !snapshot.route_drops_translation(route);
+    let rows = if translated { payload["translations"].as_array().cloned().unwrap_or_default() } else { Vec::new() };
     let original = payload.get("original").cloned().unwrap_or_else(|| json!({ "message": payload["text"], "transliteration": [] }));
     super::overlay::OverlayMessage {
         received: source == Source::Speaker,
@@ -1721,7 +1739,7 @@ fn caption_message(source: Source, payload: &Value, snapshot: &Snapshot) -> supe
             .map(|labels| labels.iter().filter_map(Value::as_str).map(str::to_string).collect())
             .unwrap_or_default(),
         session: payload["namespace"].as_str().map(str::to_string),
-        only_translated: snapshot.overlay_only_translated,
+        only_translated: snapshot.overlay_only_translated && translated,
     }
 }
 
@@ -1838,6 +1856,7 @@ mod tests {
             format_parts: crate::config::SettingValue::from_stored(&Value::Null),
             multi_target,
             history_generation: 0,
+            routes: crate::config::RouteSwitches::default(),
         }
     }
 

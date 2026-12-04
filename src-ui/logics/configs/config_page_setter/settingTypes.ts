@@ -14,11 +14,13 @@ import type { ThemeSetting } from "../../theme/themes.ts";
 import type { AvatarParameters } from "../../avatarParameters/avatarParameters.ts";
 import type { SavedPhrases } from "../../savedPhrases/savedPhrases.ts";
 import type { ProxyOptions } from "../../talk_ai/talkAiProxy.ts";
+import type { CoreRouteSwitches } from "../../routes/routeSwitches.ts";
 import type { OcrReadiness, OcrRegion, OcrRuntime } from "../ocrReadiness.ts";
 import type { SETTINGS_ARRAY } from "./ui_config_setter";
 
 export type SettingCategory = "Device" | "Appearance" | "Translation" | "Transcription" | "Ocr" | "Vr" | "Others"
-    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "UsageEnvironment" | "TalkAi" | "TrayCompanion" | "SavedPhrases";
+    | "AdvancedSettings" | "ExperimentalFeatures" | "UsagePresets" | "UsageEnvironment" | "TalkAi" | "TrayCompanion" | "SavedPhrases"
+    | "Routes";
 
 // The control the settings page shows for the setting.
 export type SettingUiTemplateId = "list" | "select" | "toggle" | "slider" | "input" | "custom" | "object";
@@ -331,6 +333,9 @@ export interface SettingValues {
 
     // SavedPhrases (#445): every slot's phrase, "" for a slot without one.
     SavedPhrases: SavedPhrases;
+
+    // RouteSwitches (#1077): the core's switches of the routes that had none.
+    RouteSwitches: CoreRouteSwitches;
 }
 
 export type SettingName = keyof SettingValues;

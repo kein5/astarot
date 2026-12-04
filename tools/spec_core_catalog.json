@@ -262,6 +262,26 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/tts_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tts_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/rvc_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/rvc_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/version",
       "wait_for_init": false,
       "immediate": false
@@ -533,6 +553,16 @@
     },
     {
       "endpoint": "/set/data/experimental_features",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/route_switches",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/route_switches",
       "wait_for_init": false,
       "immediate": false
     },
@@ -5166,6 +5196,16 @@
       "default": 0
     },
     {
+      "key": "TTS_OUTPUT_VOLUME",
+      "kind": "saved",
+      "default": 100
+    },
+    {
+      "key": "RVC_OUTPUT_VOLUME",
+      "kind": "saved",
+      "default": 100
+    },
+    {
       "key": "REALTIME_ASR_SETTINGS",
       "kind": "saved",
       "default": {
@@ -5329,6 +5369,28 @@
       "key": "SEND_MESSAGE_TO_VRC",
       "kind": "saved",
       "default": true
+    },
+    {
+      "key": "ROUTE_SWITCHES",
+      "kind": "saved",
+      "default": {
+        "mic_chatbox": {
+          "on": true,
+          "translate": true
+        },
+        "chat_chatbox": {
+          "on": true,
+          "translate": true
+        },
+        "speaker_caption": {
+          "on": true,
+          "translate": true
+        },
+        "ocr_caption": {
+          "on": true,
+          "translate": true
+        }
+      }
     },
     {
       "key": "SEND_RECEIVED_MESSAGE_TO_VRC",

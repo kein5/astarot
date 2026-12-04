@@ -24,7 +24,9 @@ pub use persistence::{
     Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, RETIRED_KEYS, SaveFailed, SaveRecovered, SecretFailed, SecretStored,
     to_python_json, version_newer,
 };
-pub use objects::{AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, TranslationAffixes};
+pub use objects::{
+    AvatarParameters, ExperimentalFeatures, MessageAffixes, MessageFormat, ROUTE_IDS, RouteSwitch, RouteSwitches, TranslationAffixes,
+};
 pub use service_keys::{
     AuthKeys, KEY_SERVICES, KeyServices, RecognitionServices, ServiceKeys, TRANSCRIPTION_KEY_SERVICES, TranscriptionKeys, TranslationServices,
 };
