@@ -997,6 +997,32 @@ test("the dialog closes once the model is back, and a refusal of the other switc
     assert.equal(again.render(), null);
 });
 
+// A language chosen for Listening closes its dialog and turns Listening on once the setting is saved.
+// A repair of Mic input's model that is done meanwhile, over a newer refusal of Mic input, closes
+// that refusal only: Listening still turns on once its language is saved.
+test("a repair done meanwhile leaves the other switch's language choice to turn it on", async context => {
+    const s = await fixture(context);
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    s.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["en", "ja"] });
+    find(s.render(), node => node.type === "select")?.props.onChange({ target: { value: "en" } });
+    s.click("use_language");
+    s.open(SEND, { reason: "speech_server_busy" });
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.render();
+    s.events.length = 0;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(s.render(), null);
+    s.state.realtime = { server: "bundled", mic: { language: "ja" }, speaker: { language: "en" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.filter(event => event[0] === "receive"), [["receive", true]]);
+});
+
 // #517 (on a real PC, 2026-12-04): with the model's file removed, the offer said it was on the PC,
 // against the reason above it. A file the download state does not list as on the PC is said to be
 // missing, or not its size.
