@@ -42,17 +42,43 @@ class DevShortcutsTests(unittest.TestCase):
                 continue
             self.assertIn(scope, known, name)
             self.assertEqual(name, f"{command}:{scope}", run)
-            # A check of new commits compares them with develop as the clone fetched it; a later
-            # --base on the command line takes its place.
-            self.assertIn(rest, ("", " --base origin/develop"), name)
+            # A check of new commits compares them with origin's default branch (origin/HEAD); a
+            # later --base on the command line takes its place.
+            self.assertIn(rest, ("", " --base origin/HEAD"), name)
             if scope == "commits":
-                self.assertEqual(rest, " --base origin/develop", "the commit check needs a base")
+                self.assertEqual(rest, " --base origin/HEAD", "the commit check needs a base")
 
     def test_a_task_that_hands_over_to_npm_names_one_of_its_scripts(self):
         handed = {name: task["run"].split()[2] for name, task in self.tasks.items() if task["run"].startswith("npm run ")}
         self.assertTrue(handed, "build:windows and dev:web hand over to npm")
         for name, script in handed.items():
             self.assertIn(script, self.scripts, name)
+
+    def test_commit_base_rejects_stale_origin_head_when_main_is_ahead_of_develop(self):
+        import types
+        from unittest import mock
+
+        class FakeProc:
+            def __init__(self, returncode=0, stdout=""):
+                self.returncode = returncode
+                self.stdout = stdout
+
+        def fake_probe(argv, _root):
+            if argv[:3] == ["git", "rev-parse", "--verify"] and argv[-1] == "origin/HEAD^{commit}":
+                return FakeProc(0, "1111111\n")
+            if argv[:3] == ["git", "symbolic-ref", "--quiet"]:
+                return FakeProc(0, "origin/develop\n")
+            if argv[:3] == ["git", "rev-parse", "--verify"] and argv[-1] == "origin/main^{commit}":
+                return FakeProc(0, "2222222\n")
+            if argv[:3] == ["git", "merge-base", "--is-ancestor"]:
+                return FakeProc(0, "")
+            raise AssertionError(argv)
+
+        args = types.SimpleNamespace(base="origin/HEAD", dry_run=False)
+        with mock.patch.object(self.dev, "probe", side_effect=fake_probe):
+            with self.assertRaises(self.dev.DevError) as ctx:
+                self.dev.commit_base(args, ROOT, "secrets")
+        self.assertIn("git remote set-head origin -a", str(ctx.exception))
 
 
 if __name__ == "__main__":

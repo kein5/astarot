@@ -1,7 +1,7 @@
 """Runs the mutation tests on what a branch changed (Issue #550, Phase 3).
 
-    python tools/mutation_changed.py                          # against origin/develop
-    python tools/mutation_changed.py --base astarot/develop   # the same branch under another remote
+    python tools/mutation_changed.py                          # against origin's default branch
+    python tools/mutation_changed.py --base astarot/main      # the same branch under another remote
     python tools/mutation_changed.py --dry-run                # say what would run
     python tools/mutation_changed.py --ui-only                # or --rust-only
 
@@ -106,6 +106,42 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
+def default_base(run_git=None) -> str:
+    """The remote default branch to compare against when --base is omitted."""
+    run_git = run_git or git
+    try:
+        ref = run_git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").strip()
+        if ref:
+            if ref == "origin/develop":
+                try:
+                    dev_sha = run_git("rev-parse", "--verify", "--quiet", "origin/develop^{commit}").strip()
+                    main_sha = run_git("rev-parse", "--verify", "--quiet", "origin/main^{commit}").strip()
+                    if dev_sha and main_sha and dev_sha != main_sha:
+                        run_git("merge-base", "--is-ancestor", dev_sha, main_sha)
+                        raise ValueError(
+                            "origin/HEAD still points to origin/develop while origin/main is ahead of it. "
+                            "Run `git remote set-head origin -a` or pass --base <remote>/<branch>."
+                        )
+                except subprocess.CalledProcessError:
+                    pass
+            return ref
+    except subprocess.CalledProcessError:
+        pass
+    candidates = []
+    for candidate in ("origin/main", "origin/develop"):
+        try:
+            run_git("rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}")
+            candidates.append(candidate)
+        except subprocess.CalledProcessError:
+            continue
+    if len(candidates) == 1:
+        return candidates[0]
+    raise ValueError(
+        "Cannot determine origin's default branch locally. "
+        "Run `git remote set-head origin -a` or pass --base <remote>/<branch>."
+    )
+
+
 def run(argv: list[str], cwd: Path, ran: tuple[int, ...]) -> bool:
     print(f"$ (cd {cwd.relative_to(ROOT).as_posix() or '.'}) {subprocess.list2cmdline(argv) if os.name == 'nt' else ' '.join(argv)}", flush=True)
     executable = shutil.which(argv[0])
@@ -121,7 +157,7 @@ def run(argv: list[str], cwd: Path, ran: tuple[int, ...]) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", default="origin/develop", help="the branch the change goes to (default: origin/develop)")
+    parser.add_argument("--base", default=None, help="the branch the change goes to (default: origin's default branch)")
     side = parser.add_mutually_exclusive_group()
     side.add_argument("--ui-only", action="store_true")
     side.add_argument("--rust-only", action="store_true")
@@ -129,15 +165,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print what would run")
     args = parser.parse_args(argv)
     try:
-        since = git("merge-base", args.base, "HEAD").strip()
+        base = args.base or default_base()
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    try:
+        since = git("merge-base", base, "HEAD").strip()
     except subprocess.CalledProcessError:
-        print(f"No merge base with {args.base}. Name the branch the change goes to: --base <remote>/develop.", file=sys.stderr)
+        print(f"No merge base with {base}. Name the branch the change goes to: --base <remote>/<branch>.", file=sys.stderr)
         return 1
     files = git("diff", "--name-only", "--diff-filter=ACMR", since).split()
     include, exclude = config_patterns(MUTATOR_CONFIG.read_text(encoding="utf-8"))
     ui = [] if args.rust_only else ui_sources(files, include, exclude)
     crates = [] if args.ui_only else rust_crates(files)
-    print(f"since {since[:12]} ({args.base}): {len(ui)} UI source(s), {len(crates)} Rust crate(s)")
+    print(f"since {since[:12]} ({base}): {len(ui)} UI source(s), {len(crates)} Rust crate(s)")
     for file in ui:
         print(f"  {file}")
     for crate in crates:

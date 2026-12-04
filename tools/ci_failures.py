@@ -2,7 +2,7 @@
 
     python3 -m tools.ci_failures --days 7
 
-It reads the workflow runs of develop's pushes and of pull requests through `gh api` (splitting the
+It reads the workflow runs of the default branch's pushes and of pull requests through `gh api` (splitting the
 days into windows small enough for the API to give every run), and for each run that failed or was
 run again, the jobs of every try. It writes Markdown to stdout and to the job summary
 ($GITHUB_STEP_SUMMARY): per workflow and job, how many tries failed, and how many of those passed
@@ -31,6 +31,7 @@ if __package__ in (None, ""):
 from tools import flaky_tests  # noqa: E402
 
 REPOSITORY = "kein5/astarot"
+DEFAULT_BRANCH = "main"
 # The most runs the API gives for one query filtered by `created`: the pages after the 1,000th run come
 # back empty. `total_count` stops at 2,500, so it tells only whether a window is over the limit.
 API_LIMIT = 1000
@@ -41,17 +42,26 @@ def api(path):
     return json.loads(result.stdout)
 
 
+def default_branch(fetch=None, repository=REPOSITORY):
+    """The repository's default branch from GitHub, falling back to DEFAULT_BRANCH."""
+    fetch = fetch or api
+    info = fetch(f"repos/{repository}")
+    branch = info.get("default_branch") if isinstance(info, dict) else None
+    return branch if isinstance(branch, str) and branch else DEFAULT_BRANCH
+
+
 def midnight(day):
     """The start of `day` (a date) in UTC."""
     return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
 
 
-def runs_created(start, end, repository=REPOSITORY, fetch=api):
+def runs_created(start, end, repository=REPOSITORY, fetch=None):
     """The runs created from `start` up to, not including, `end` (UTC datetimes in whole seconds), every page.
 
     A busy day has more runs than the API gives for one query (from 1,161 to 3,459 a day from
     2026-11-28 to 12-01), so a window over the limit is halved until each part fits in it. A single
     second over the limit cannot be split and is an error, not a count that leaves runs out."""
+    fetch = fetch or api
     last = end - timedelta(seconds=1)
     path = (f"repos/{repository}/actions/runs?created={start:%Y-%m-%dT%H:%M:%SZ}..{last:%Y-%m-%dT%H:%M:%SZ}"
             "&per_page=100")
@@ -86,9 +96,10 @@ def run_jobs(run_id, fetch=None, repository=REPOSITORY):
         page += 1
 
 
-def counted(run):
-    """develop's pushes and pull requests; not the scheduled, released or dispatched runs."""
-    return (run["event"] == "push" and run["head_branch"] == "develop") or run["event"] == "pull_request"
+def counted(run, branch=DEFAULT_BRANCH):
+    """Pushes to the default branch (or branches) and pull requests; not scheduled, released or dispatched runs."""
+    branches = {branch} if isinstance(branch, str) else set(branch)
+    return (run["event"] == "push" and run["head_branch"] in branches) or run["event"] == "pull_request"
 
 
 def tally(runs, jobs_of):
@@ -118,9 +129,9 @@ def tally(runs, jobs_of):
     return table, totals
 
 
-def markdown(table, totals, since, until):
+def markdown(table, totals, since, until, branch=DEFAULT_BRANCH):
     lines = [f"## CI failures from {since:%Y-%m-%d} to {until:%Y-%m-%d}", "",
-             f"develop's pushes and pull requests: {totals['runs']} runs, {totals['tries']} tries, "
+             f"{branch}'s pushes and pull requests: {totals['runs']} runs, {totals['tries']} tries, "
              f"{totals['failed_tries']} failed tries.", ""]
     if not table:
         return lines + ["No job failed.", ""]
@@ -142,7 +153,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     until = datetime.now(timezone.utc).date() - timedelta(days=1)
     since = until - timedelta(days=args.days - 1)
-    runs = [run for run in runs_created(midnight(since), midnight(until + timedelta(days=1))) if counted(run)]
+    branch = default_branch()
+    runs = [run for run in runs_created(midnight(since), midnight(until + timedelta(days=1))) if counted(run, branch)]
     asked = {}
 
     def jobs_of(run):
@@ -151,9 +163,9 @@ def main(argv=None):
         return asked[run["id"]]
 
     # The job table goes out first: it needs no log, and the list's work cannot take it away.
-    emit("\n".join(markdown(*tally(runs, jobs_of), since, until)) + "\n")
+    emit("\n".join(markdown(*tally(runs, jobs_of), since, until, branch=branch)) + "\n")
     if not args.no_logs:
-        emit(flaky(runs, jobs_of, since, until, args.max_logs, args.json))
+        emit(flaky(runs, jobs_of, since, until, args.max_logs, args.json, branch=branch))
     return 0
 
 
@@ -175,7 +187,7 @@ def emit(text):
             out.write(text)
 
 
-def flaky(runs, jobs_of, since, until, max_logs, keep):
+def flaky(runs, jobs_of, since, until, max_logs, keep, branch=DEFAULT_BRANCH):
     """The list of flaky tests, from this week's logs and the records of the earlier weekly runs.
 
     The deadlines are compared with the day the count runs (UTC), not with `until`, the last day
@@ -188,17 +200,18 @@ def flaky(runs, jobs_of, since, until, max_logs, keep):
         return flaky_tests.job_log(job, key)
 
     logs = flaky_tests.Logs(log_of, max_logs)
-    found = flaky_tests.records(runs, jobs_of, logs)
+    found = flaky_tests.records(runs, jobs_of, logs, branch=branch)
     updated, firsts = [], {}
     try:
-        earlier, kept, firsts = flaky_tests.history(api, key, until)
+        earlier, kept, firsts = flaky_tests.history(api, key, until, branch=branch)
         if earlier:
             start = since - timedelta(days=flaky_tests.RERUN_DAYS)
-            before = [run for run in runs_created(midnight(start), midnight(since)) if counted(run)]
+            history_branches = flaky_tests.artifact_branches(branch)
+            before = [run for run in runs_created(midnight(start), midnight(since)) if counted(run, history_branches)]
             updated = flaky_tests.rechecked(earlier, before, jobs_of, logs)
             # Failed jobs of later tries that the earlier run did not see, each once.
             retried = [run for run in before if (run.get("run_attempt") or 1) > 1]
-            updated += flaky_tests.records(retried, jobs_of, logs, skip={record["job_id"] for record in earlier})
+            updated += flaky_tests.records(retried, jobs_of, logs, skip={record["job_id"] for record in earlier}, branch=branch)
         history = "read" if kept else "none"
         note = (f"The list also reads the records that {kept} earlier weekly runs kept." if kept else
                 "No earlier weekly run's records were found, so the list covers this week only.")

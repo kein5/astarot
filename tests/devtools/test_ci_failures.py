@@ -59,11 +59,18 @@ class FakeApi:
 
 
 class CountTests(unittest.TestCase):
-    def test_only_develops_pushes_and_pull_requests_are_counted(self):
-        self.assertTrue(ci_failures.counted(run(1, "w", "push", "develop")))
+    def test_only_default_branch_pushes_and_pull_requests_are_counted(self):
+        self.assertTrue(ci_failures.counted(run(1, "w", "push", "main")))
+        self.assertTrue(ci_failures.counted(run(1, "w", "push", "develop"), branch="develop"))
+        self.assertFalse(ci_failures.counted(run(1, "w", "push", "develop"), branch="main"))
         self.assertTrue(ci_failures.counted(run(2, "w", "pull_request")))
         self.assertFalse(ci_failures.counted(run(3, "w", "push", "feature")))
-        self.assertFalse(ci_failures.counted(run(4, "w", "schedule", "develop")))
+        self.assertFalse(ci_failures.counted(run(4, "w", "schedule", "main")))
+
+    def test_default_branch_reads_repository_metadata(self):
+        self.assertEqual(ci_failures.default_branch(lambda path: {"default_branch": "develop"}, "o/r"), "develop")
+        self.assertEqual(ci_failures.default_branch(lambda path: {"default_branch": "main"}, "o/r"), "main")
+        self.assertEqual(ci_failures.default_branch(lambda path: {}, "o/r"), "main")
 
     def test_a_failure_that_passed_when_run_again_is_told_apart(self):
         runs = [
@@ -177,7 +184,7 @@ class MainTests(unittest.TestCase):
                          {"id": 12, "name": "crates", "run_attempt": 2, "conclusion": "success", "html_url": "https://x/12"}]}
         for patch in (mock.patch.object(ci_failures, "runs_created", runs_created),
                       mock.patch.object(ci_failures, "datetime", Monday),
-                      mock.patch.object(ci_failures, "api", lambda path: jobs),
+                      mock.patch.object(ci_failures, "api", lambda path: {"default_branch": "main"} if path == f"repos/{ci_failures.REPOSITORY}" else jobs),
                       mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -190,7 +197,7 @@ class MainTests(unittest.TestCase):
         self.assertNotIn("Flaky tests", out.getvalue())
 
     def test_the_job_table_goes_out_before_the_list_and_commands_in_names_are_not_read(self):
-        def broken(*args):
+        def broken(*args, **kwargs):
             raise RuntimeError("the list failed")
 
         with mock.patch.object(ci_failures, "flaky", broken), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
@@ -206,7 +213,7 @@ class MainTests(unittest.TestCase):
     def test_the_flaky_tests_are_listed_and_kept_when_the_earlier_runs_cannot_be_read(self):
         log = "\n".join(["##[group]Run cargo test --manifest-path native/a/Cargo.toml", "     Running tests/b.rs (x)", "test t ... FAILED"])
 
-        def history(*args):
+        def history(*args, **kwargs):
             raise urllib.error.URLError("no network")
 
         with tempfile.TemporaryDirectory() as folder, \
@@ -235,7 +242,7 @@ class MainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.object(ci_failures.flaky_tests, "token", lambda: "key"), \
                 mock.patch.object(ci_failures.flaky_tests, "job_log", lambda job, key: ""), \
-                mock.patch.object(ci_failures.flaky_tests, "history", lambda *args: ([before, overdue], 1, {})), \
+                mock.patch.object(ci_failures.flaky_tests, "history", lambda *args, **kwargs: ([before, overdue], 1, {})), \
                 mock.patch.object(ci_failures.flaky_tests, "load", lambda: {}), \
                 redirect_stdout(io.StringIO()):
             kept = Path(folder) / "flaky-tests.json"
@@ -248,6 +255,40 @@ class MainTests(unittest.TestCase):
         self.assertTrue(rows["native/y.rs::old"]["overdue"], "the run is on 2026-12-07, a day after the deadline")
         self.assertEqual(document["history"], "read")
         self.assertIn({**before, "again": "https://x/12"}, document["records"])
+
+
+    def test_default_branch_uses_patched_api_at_call_time(self):
+        seen = []
+        with mock.patch.object(ci_failures, "api", lambda path: seen.append(path) or {"default_branch": "develop"}):
+            self.assertEqual(ci_failures.default_branch(), "develop")
+        self.assertEqual(seen, [f"repos/{ci_failures.REPOSITORY}"])
+
+    def test_an_earlier_develop_push_rerun_is_rechecked_after_default_switches_to_main(self):
+        before_record = {
+            "test": "native/x.rs::dev_flaky", "detail": "", "date": "2026-11-29", "branch": "develop",
+            "workflow": "voice-tests.yml", "job": "crates", "job_id": 11, "run_id": 2, "attempt": 1,
+            "url": "https://x/11", "again": "",
+        }
+
+        def runs_created_with_dev_push(start, end):
+            self.asked.append((start, end))
+            return [
+                {"id": 2, "name": "CI: tests and checks", "event": "push", "head_branch": "develop",
+                 "conclusion": "success", "run_attempt": 2, "path": ".github/workflows/voice-tests.yml"},
+            ]
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(ci_failures, "runs_created", runs_created_with_dev_push), \
+                mock.patch.object(ci_failures.flaky_tests, "token", lambda: "key"), \
+                mock.patch.object(ci_failures.flaky_tests, "job_log", lambda job, key: ""), \
+                mock.patch.object(ci_failures.flaky_tests, "history", lambda *args, **kwargs: ([before_record], 1, {})), \
+                mock.patch.object(ci_failures.flaky_tests, "load", lambda: {}), \
+                redirect_stdout(io.StringIO()):
+            kept = Path(folder) / "flaky-tests.json"
+            self.assertEqual(ci_failures.main(["--json", str(kept)]), 0)
+            document = json.loads(kept.read_text(encoding="utf-8"))
+        self.assertIn({**before_record, "again": "https://x/12"}, document["records"])
+        self.assertEqual([row["test"] for row in document["flaky"]], ["native/x.rs::dev_flaky"])
 
 
 if __name__ == "__main__":

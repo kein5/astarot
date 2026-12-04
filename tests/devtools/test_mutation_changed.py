@@ -69,6 +69,53 @@ class MutationChangedTests(unittest.TestCase):
         tasks = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))["tasks"]
         self.assertEqual(tasks["mutation:changed"]["run"], "python tools/mutation_changed.py")
 
+    def test_default_base_follows_origin_head_with_fallback(self):
+        import subprocess
+
+        def fake_head(*args):
+            if args[:2] == ("symbolic-ref", "--quiet"):
+                return "origin/main\n"
+            raise AssertionError(args)
+
+        self.assertEqual(subject.default_base(fake_head), "origin/main")
+
+        def fake_no_head(*args):
+            if args[:2] == ("symbolic-ref", "--quiet"):
+                raise subprocess.CalledProcessError(1, args)
+            if args[-1] == "origin/main^{commit}":
+                raise subprocess.CalledProcessError(1, args)
+            if args[-1] == "origin/develop^{commit}":
+                return "deadbeef\n"
+            raise AssertionError(args)
+
+        self.assertEqual(subject.default_base(fake_no_head), "origin/develop")
+
+        def fake_both_exist(*args):
+            if args[:2] == ("symbolic-ref", "--quiet"):
+                raise subprocess.CalledProcessError(1, args)
+            if args[-1] in ("origin/main^{commit}", "origin/develop^{commit}"):
+                return "deadbeef\n"
+            raise AssertionError(args)
+
+        with self.assertRaises(ValueError) as ctx:
+            subject.default_base(fake_both_exist)
+        self.assertIn("git remote set-head origin -a", str(ctx.exception))
+
+        def fake_stale_head(*args):
+            if args[:2] == ("symbolic-ref", "--quiet"):
+                return "origin/develop\n"
+            if args[-1] == "origin/develop^{commit}":
+                return "1111111\n"
+            if args[-1] == "origin/main^{commit}":
+                return "2222222\n"
+            if args[:2] == ("merge-base", "--is-ancestor"):
+                return ""
+            raise AssertionError(args)
+
+        with self.assertRaises(ValueError) as ctx:
+            subject.default_base(fake_stale_head)
+        self.assertIn("git remote set-head origin -a", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
