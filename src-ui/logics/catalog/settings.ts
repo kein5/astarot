@@ -202,7 +202,10 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("desktop_overlay_reset_adjustment"),
         group("desktop_overlay_display_duration", { desc: null }),
         group("desktop_overlay_opacity"),
-        group("vr_panel_pointer"),
+        // The VR UI (#1077, decision 9 (a): on this page again, out of the experimental features).
+        text("section_label_vr_panel", { id: "overlay_vr_panel" }),
+        setting({ id: "overlay_vr_panel", label: "config_page.vr.vr_panel.label", desc: "config_page.vr.vr_panel.desc", texts: ["config_page.vr.vr_panel.label", "config_page.vr.vr_panel.desc"] }),
+        setting({ id: "overlay_vr_panel.reset_launcher", label: "config_page.vr.vr_panel.reset_launcher.label", desc: "config_page.vr.vr_panel.reset_launcher.desc", texts: ["config_page.vr.vr_panel.reset_launcher.label", "config_page.vr.vr_panel.reset_launcher.desc"], under: "overlay_vr_panel" }),
         group("voice_typing_mode"),
         group("overlay_font_family"),
     ]),
@@ -351,7 +354,5 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         setting({ id: "experimental_features.saved_phrases.page", label: "config_page.experimental_features.items.saved_phrases.page.label", desc: "config_page.experimental_features.items.saved_phrases.page.desc", texts: ["config_page.experimental_features.items.saved_phrases.page.label", "config_page.experimental_features.items.saved_phrases.page.desc"], under: "experimental_features.saved_phrases" }),
         setting({ id: "experimental_features.talk_ai_proxy", label: "config_page.experimental_features.items.talk_ai_proxy.label", desc: "config_page.experimental_features.items.talk_ai_proxy.desc", texts: ["config_page.experimental_features.items.talk_ai_proxy.label", "config_page.experimental_features.items.talk_ai_proxy.desc"] }),
         setting({ id: "experimental_features.avatar_parameters", label: "config_page.experimental_features.items.avatar_parameters.label", desc: "config_page.experimental_features.items.avatar_parameters.desc", texts: ["config_page.experimental_features.items.avatar_parameters.label", "config_page.experimental_features.items.avatar_parameters.desc"] }),
-        setting({ id: "experimental_features.vr_panel", label: "config_page.experimental_features.items.vr_panel.label", desc: "config_page.experimental_features.items.vr_panel.desc", texts: ["config_page.experimental_features.items.vr_panel.label", "config_page.experimental_features.items.vr_panel.desc"] }),
-        setting({ id: "experimental_features.vr_panel.reset_launcher", label: "config_page.experimental_features.items.vr_panel.reset_launcher.label", desc: "config_page.experimental_features.items.vr_panel.reset_launcher.desc", texts: ["config_page.experimental_features.items.vr_panel.reset_launcher.label", "config_page.experimental_features.items.vr_panel.reset_launcher.desc"], under: "experimental_features.vr_panel" }),
     ]),
 ]);

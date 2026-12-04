@@ -10,7 +10,6 @@ import {
     RadioButtonContainer,
     SwitchContainer,
 } from "../_templates/Templates";
-import { PagePointer } from "../_components/page_pointer/PagePointer";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { OutOfScope, OutOfScopeSection } from "../_components/preset_scope/PresetScope";
@@ -34,6 +33,7 @@ import { randomIntMinMax } from "@utils";
 import { DesktopCaptionOverlay } from "./DesktopCaptionOverlay";
 import { OverlayFontFamily } from "./OverlayFontFamily";
 import { SteamVrAutoLaunch } from "./SteamVrAutoLaunch";
+import { VrPanelSettings } from "./VrPanelSettings";
 import { StableWords } from "../../../../../common_components/stable_words/StableWords";
 import type { AtomState } from "@store";
 import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
@@ -75,6 +75,7 @@ export const Vr = () => {
         currentOverlayShowOnlyTranslatedMessages,
         currentVoiceTypingMode,
         currentSteamVrAutoLaunch,
+        currentIsEnabledOverlayVrPanel,
     } = useVr();
     const onOff = (current: AtomState<boolean>) => t(current?.data === true ? "config_page.advanced_status.on" : "config_page.advanced_status.off");
 
@@ -89,15 +90,14 @@ export const Vr = () => {
     // sit, how they look and what they show are set once, in 「詳細設定」 (#554). Reviewed against
     // #614: the rows' descriptions are their labels' hints.
     //
-    // Where the app is used (#1571, ★2): on the desktop, SteamVR's captions, its launch, the VR
-    // panel's pointer and VR's own settings are folded under one closed bar, unless a VR caption is
-    // on; in VR, the desktop captions' switch goes into 「詳細設定」 unless they are on. Captions and
+    // Where the app is used (#1571, ★2): on the desktop, SteamVR's captions, its launch, the VR UI
+    // and VR's own settings are folded under one closed bar, unless a VR caption is on; in VR, the desktop captions' switch goes into 「詳細設定」 unless they are on. Captions and
     // reading support takes the captions' look (size, opacity, how long they stay, the font) out of
     // 「詳細設定」 for the environments in use. "Everything" shows the page as it was.
     const scope = usePresetScope();
     const promoted = scope.accessibility;
-    // SteamVR's launch turned on keeps VR's switches in sight too: it was set up for VR.
-    const vrInSight = scope.vr || currentSteamVrAutoLaunch.data?.enabled === true;
+    // SteamVR's launch or the VR UI turned on keeps VR's switches in sight too: it was set up for VR.
+    const vrInSight = scope.vr || currentSteamVrAutoLaunch.data?.enabled === true || currentIsEnabledOverlayVrPanel.data === true;
     const vrSwitches = (
         <div>
             <SectionLabelComponent label={t("config_page.vr.section_label_overlay")} />
@@ -115,9 +115,6 @@ export const Vr = () => {
             />
         </div>
     );
-    // The VR panel (VR UI) is on trial: it moved to the experimental features (#554, Q-05).
-    const vrPanelPointer = <PagePointer label={t("config_page.vr.vr_panel_pointer.label")} description={t("config_page.vr.vr_panel_pointer.desc")}
-        tab="experimental_features" action={t("config_page.vr.vr_panel_pointer.action")} />;
     // The settings search leads here for the overlay's position, rotation, size and timing.
     const vrLook = (
         <div className={styles.overlay_section} data-setting-id="vr_overlay">
@@ -172,11 +169,13 @@ export const Vr = () => {
             {scope.desktop && <DesktopCaptionOverlay part="enable" />}
             {/* SteamVR starts ASTAROT with itself (#1384); only where SteamVR can start this build. */}
             {vrInSight && <SteamVrAutoLaunch />}
+            {/* The VR UI (#1077, decision 9 (a)): a setting of VR's own, out of the experimental features. */}
+            {vrInSight && <VrPanelSettings />}
             {!vrInSight && (
                 <OutOfScopeSection title={vrName} status={t("config_page.vr.vr_fold.status")}>
                     {vrSwitches}
                     <SteamVrAutoLaunch />
-                    {vrPanelPointer}
+                    <VrPanelSettings />
                 </OutOfScopeSection>
             )}
             {promoted && scope.vr && vrLook}
@@ -190,7 +189,6 @@ export const Vr = () => {
             <CommonSettingsContainer vr={scope.vr} font={!promoted} />
             {scope.vr ? restore : <OutOfScope name={vrName}>{restore}</OutOfScope>}
             </AdvancedSection>
-            {vrInSight && vrPanelPointer}
         </div>
         </HintDescriptions>
     );
