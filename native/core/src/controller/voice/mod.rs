@@ -28,7 +28,6 @@ use crate::protocol::Reply;
 use crate::protocol::input::{DirectVoiceSettings, ObjectSetting, VoiceSettingsChange};
 use flow::{FlowState, IoTrace, IoTraces};
 use serde_json::{Map, Value, json};
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -321,9 +320,9 @@ fn volume_of(config: &Arc<Config>, key: Setting<i64>) -> VolumeLevel {
 }
 
 /// The speech the TTS output plays, at the volume of `TTS_OUTPUT_VOLUME` (#1835, decision 2 (a) of
-/// 2026-12-04), read for each frame: the output and its monitor hear it at that volume, a saved
-/// phrase's audio too. Speech through the conversion does not come here: the conversion plays it
-/// at its own volume (`RVC_OUTPUT_VOLUME`).
+/// 2026-12-04): the output and its monitor hear it at that volume, a saved phrase's audio too.
+/// Speech through the conversion does not come here: the conversion plays it at its own volume
+/// (`RVC_OUTPUT_VOLUME`).
 struct LeveledSpeech {
     router: AudioRouter,
     volume: VolumeLevel,
@@ -331,23 +330,52 @@ struct LeveledSpeech {
 
 impl SpeechRouter for LeveledSpeech {
     fn play(&self, frames: Frames, device: &str, token: &CancelToken, on_first_audio: FirstAudio<'_>, monitor: Option<Arc<dyn Monitor>>) -> Result<(), TtsError> {
-        let volume = self.volume.clone();
-        let mut stage: Option<VolumeStage> = None;
-        let leveled = frames.map(move |frame| {
-            let frame = frame?;
-            let stage = stage.get_or_insert_with(|| VolumeStage::new(frame.sample_rate()));
-            let changed = match stage.apply(frame.pcm(), frame.channels(), volume()) {
-                Cow::Owned(pcm) => Some(pcm),
-                Cow::Borrowed(_) => None,
-            };
-            // The same length and format as the frame it came from, so never refused; were it,
-            // the frame would play as it came.
-            Ok(match changed {
-                Some(pcm) => AudioFrame::new(pcm, frame.sample_rate(), frame.channels()).unwrap_or(frame),
-                None => frame,
-            })
-        });
-        self.router.play(Box::new(leveled), device, token, on_first_audio, monitor)
+        self.router.play(Box::new(Leveled::new(frames, self.volume.clone())), device, token, on_first_audio, monitor)
+    }
+}
+
+/// `frames` cut into the 10 ms blocks the output writes, each at the volume read just before it is
+/// handed on, so that a change is heard within 10 ms also in a frame that holds a whole sentence or
+/// a saved phrase's whole audio. An empty frame goes on as it is.
+struct Leveled {
+    frames: Frames,
+    volume: VolumeLevel,
+    stage: Option<VolumeStage>,
+    /// The frame being cut, and how many of its bytes have gone on.
+    current: Option<(AudioFrame, usize)>,
+}
+
+impl Leveled {
+    fn new(frames: Frames, volume: VolumeLevel) -> Self {
+        Self { frames, volume, stage: None, current: None }
+    }
+}
+
+impl Iterator for Leveled {
+    type Item = Result<AudioFrame, SpeechError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some((frame, sent)) = &mut self.current {
+                let (rate, channels, pcm) = (frame.sample_rate(), frame.channels(), frame.pcm());
+                if *sent < pcm.len() {
+                    // As `AudioRouter` writes them: 10 ms, whole frames of samples.
+                    let block = (rate as usize / 100).max(1) * usize::from(channels) * 2;
+                    let end = (*sent + block).min(pcm.len());
+                    let stage = self.stage.get_or_insert_with(|| VolumeStage::new(rate));
+                    let leveled = stage.apply(&pcm[*sent..end], channels, (self.volume)()).into_owned();
+                    *sent = end;
+                    // Whole samples of the frame's own format, which it had passed.
+                    return Some(Ok(AudioFrame::new(leveled, rate, channels).expect("a part of a frame is a frame")));
+                }
+                self.current = None;
+            }
+            match self.frames.next()? {
+                Ok(frame) if frame.pcm().is_empty() => return Some(Ok(frame)),
+                Ok(frame) => self.current = Some((frame, 0)),
+                Err(error) => return Some(Err(error)),
+            }
+        }
     }
 }
 
@@ -2348,6 +2376,31 @@ mod tests {
     /// A probe that must never run: an owned server's port is not probed.
     fn no_probe() -> Probe {
         Arc::new(|_: &Address, _: &Event| panic!("an owned server's port was probed"))
+    }
+
+    #[test]
+    fn a_volume_changed_in_the_middle_of_a_long_frame_is_heard_from_the_next_10_ms() {
+        // #1835 decision 2 (a): a saved phrase's audio comes as one frame. The speech is cut into
+        // the 10 ms blocks the output writes, and the volume is read for each.
+        use std::sync::atomic::AtomicU16;
+        let percent = Arc::new(AtomicU16::new(100));
+        let read = percent.clone();
+        let tone = |samples: &[i16]| -> Vec<u8> { samples.iter().flat_map(|s| s.to_le_bytes()).collect() };
+        // 25 ms at 8 kHz: two blocks of 80 samples and one of 40, then an empty frame.
+        let frames: Frames = Box::new(vec![Ok(AudioFrame::mono(tone(&[1000; 200]), 8000).unwrap()), Ok(AudioFrame::mono(Vec::new(), 8000).unwrap())].into_iter());
+        let mut leveled = Leveled::new(frames, Arc::new(move || read.load(Ordering::SeqCst)));
+        let mut block = || leveled.next().expect("a block").expect("no error").pcm().to_vec();
+        assert_eq!(block(), tone(&[1000; 80]), "the first 10 ms at 100");
+        percent.store(50, Ordering::SeqCst);
+        let turned = block();
+        assert_eq!((turned.len(), &turned[turned.len() - 2..]), (160, &500i16.to_le_bytes()[..]), "turned down over the next 10 ms");
+        assert_eq!(block(), tone(&[500; 40]));
+        assert!(block().is_empty(), "the empty frame goes on as it is");
+        assert!(leveled.next().is_none());
+        // A stereo frame is cut into 10 ms of both channels.
+        let stereo: Frames = Box::new(std::iter::once(Ok(AudioFrame::new(tone(&[1000; 200]), 8000, 2).unwrap())));
+        let lengths: Vec<usize> = Leveled::new(stereo, Arc::new(|| 100)).map(|block| block.unwrap().pcm().len()).collect();
+        assert_eq!(lengths, [320, 80]);
     }
 
     #[test]
