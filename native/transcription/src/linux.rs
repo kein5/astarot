@@ -8,22 +8,22 @@
 //!
 //! [`capture_pipewire.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/capture_pipewire.py
 
-use crate::capture::{Capture, OnAudio, OnError, Source, media_class};
+use crate::capture::{Capture, CaptureError, Code, OnAudio, OnError, Source, media_class};
 use crate::endpoint_choice;
 use astarot_audio_routing::graph::Endpoint;
 
 #[cfg(feature = "pipewire")]
-fn read_graph() -> Result<std::sync::Arc<astarot_audio_routing::graph::Graph>, String> {
-    astarot_audio_routing::pipewire::read_graph_data(true, None).map_err(|_| "realtime_graph_unavailable".to_string())
+fn read_graph() -> Result<std::sync::Arc<astarot_audio_routing::graph::Graph>, Code> {
+    astarot_audio_routing::pipewire::read_graph_data(true, None).map_err(|_| Code::RealtimeGraphUnavailable)
 }
 
 #[cfg(not(feature = "pipewire"))]
-fn read_graph() -> Result<std::sync::Arc<astarot_audio_routing::graph::Graph>, String> {
-    Err("realtime_graph_unavailable".into())
+fn read_graph() -> Result<std::sync::Arc<astarot_audio_routing::graph::Graph>, Code> {
+    Err(Code::RealtimeGraphUnavailable)
 }
 
 /// `enumerate_endpoints`: explicit microphone sources or speaker sinks.
-pub fn endpoints(source: Source) -> Result<Vec<(Endpoint, String)>, String> {
+pub fn endpoints(source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
     let graph = read_graph()?;
     let mut rows = Vec::new();
     for item in astarot_audio_routing::graph::nodes(&graph) {
@@ -42,21 +42,21 @@ pub fn endpoints(source: Source) -> Result<Vec<(Endpoint, String)>, String> {
 
 /// `default_endpoint`: the session's default, or its configured one when the default is VRCT's
 /// (the choice is [`endpoint_choice::default_endpoint`]).
-pub fn default_endpoint(source: Source) -> Result<Endpoint, String> {
-    let graph = read_graph().map_err(|_| "realtime_default_endpoint_missing".to_string())?;
+pub fn default_endpoint(source: Source) -> Result<Endpoint, CaptureError> {
+    let graph = read_graph().map_err(|_| Code::RealtimeDefaultEndpointMissing)?;
     endpoint_choice::default_endpoint(&graph, source)
 }
 
 /// Opens `endpoint` for `source` once the graph confirms it is still the node it was chosen as,
 /// and waits for its first audio ([`crate::capture::start_until_audio`]). A microphone is read
 /// from its source node, a speaker from its sink's monitor.
-pub fn open(endpoint: &Endpoint, source: Source, on_audio: OnAudio, on_error: OnError) -> Result<Box<dyn Capture>, String> {
+pub fn open(endpoint: &Endpoint, source: Source, on_audio: OnAudio, on_error: OnError) -> Result<Box<dyn Capture>, CaptureError> {
     if endpoint.media_class != media_class(source) || endpoint_choice::refused_name(&endpoint.name) {
-        return Err("asr_capture_endpoint_invalid".into());
+        return Err(Code::AsrCaptureEndpointInvalid.into());
     }
-    let graph = read_graph().map_err(|_| "asr_capture_endpoint_changed".to_string())?;
+    let graph = read_graph().map_err(|_| Code::AsrCaptureEndpointChanged)?;
     if endpoint_choice::select(&graph, &endpoint.name, source).ok().as_ref() != Some(endpoint) {
-        return Err("asr_capture_endpoint_changed".into());
+        return Err(Code::AsrCaptureEndpointChanged.into());
     }
     #[cfg(feature = "pipewire")]
     {
@@ -72,6 +72,6 @@ pub fn open(endpoint: &Endpoint, source: Source, on_audio: OnAudio, on_error: On
     #[cfg(not(feature = "pipewire"))]
     {
         let _ = (on_audio, on_error);
-        Err("asr_capture_stream_create_failed".into())
+        Err(Code::AsrCaptureStreamCreateFailed.into())
     }
 }

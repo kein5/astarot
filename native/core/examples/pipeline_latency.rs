@@ -56,7 +56,7 @@ use astarot_audio_routing::router::{Output, PlaybackToken};
 use astarot_core::config::{Environment, Platform};
 use astarot_core::controller::voice::{NativeVoice, VoicePlatform};
 use astarot_core::{Backend, Options, Sink};
-use astarot_transcription::capture::{Capture, CapturePlatform, OnAudio, OnError, Source, Target};
+use astarot_transcription::capture::{Capture, CaptureError, CapturePlatform, Code, OnAudio, OnError, Source, Target};
 use astarot_tts::clock::monotonic_ns;
 
 #[path = "../tests/bmf/mod.rs"]
@@ -251,7 +251,7 @@ impl Capture for Running {
 }
 
 impl CapturePlatform for Mic {
-    fn open(&self, _: Source, _: &Target, _: Duration, mut on_audio: OnAudio, _: OnError) -> Result<Box<dyn Capture>, String> {
+    fn open(&self, _: Source, _: &Target, _: Duration, mut on_audio: OnAudio, _: OnError) -> Result<Box<dyn Capture>, CaptureError> {
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, mic) = (Arc::clone(&stop), self.clone());
         mic.running.store(true, Ordering::SeqCst);
@@ -292,17 +292,17 @@ impl CapturePlatform for Mic {
         Ok(Box::new(Running { stop, thread: Some(thread) }))
     }
 
-    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, String> {
+    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
         Ok(match source {
             Source::Mic => vec![(endpoint(), "Pipeline latency clips".into())],
             Source::Speaker => Vec::new(),
         })
     }
 
-    fn default_endpoint(&self, source: Source) -> Result<Endpoint, String> {
+    fn default_endpoint(&self, source: Source) -> Result<Endpoint, CaptureError> {
         match source {
             Source::Mic => Ok(endpoint()),
-            Source::Speaker => Err("realtime_default_endpoint_missing".into()),
+            Source::Speaker => Err(Code::RealtimeDefaultEndpointMissing.into()),
         }
     }
 }

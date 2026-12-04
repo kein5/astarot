@@ -16,7 +16,7 @@
 
 use super::code::Code;
 use super::events::{Events, Update};
-use crate::capture::{Capture, CapturePlatform, FrameBuilder, Source, Target};
+use crate::capture::{Capture, CaptureError, CapturePlatform, FrameBuilder, Source, Target};
 use crate::pcm::{self, Resampler};
 use crate::speechcpp;
 use crate::terms::Dictionary;
@@ -122,11 +122,12 @@ const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 /// unanswered or another of its questions is open (docs/internals/local-setup-windows.md): the
 /// first ends in [`NEVER_STARTED`], the second in `asr_capture_stream_create_failed`, and the screen
 /// has words for both. Any other failure stays `realtime_capture_failed`, with the capture's own
-/// code as its cause.
-fn open_failure(code: &str) -> Failure {
-    match Code::from_wire(code) {
+/// code as its cause. The two are rows of this table and of the capture's (and the audio
+/// route's), with the same wire string: the capture's code is read back against this table.
+fn open_failure(error: &CaptureError) -> Failure {
+    match Code::from_wire(error.code()) {
         Some(told @ (NEVER_STARTED | Code::AsrCaptureStreamCreateFailed)) => Failure::Failed(told, None),
-        _ => Failure::Failed(Code::RealtimeCaptureFailed, Some(capture_cause(code))),
+        _ => Failure::Failed(Code::RealtimeCaptureFailed, Some(capture_cause(error))),
     }
 }
 
@@ -135,13 +136,10 @@ fn open_failure(code: &str) -> Failure {
 const ORIGIN: &str = "transcription.realtime";
 const CAPTURE_ORIGIN: &str = "transcription.realtime.capture";
 
-/// A capture's failure, by its own code: a code of the audio route's table (a fixed name), else
-/// `unlisted_code`, so that nothing a capture says reaches the log but a name of the table.
-fn capture_cause(code: &str) -> DiagnosticCause {
-    DiagnosticCause::new(
-        CAPTURE_ORIGIN,
-        astarot_audio_routing::Code::from_wire(code).map_or("unlisted_code", astarot_audio_routing::Code::as_str),
-    )
+/// A capture's failure, by its own code ([`CaptureError::name`]): a name of the capture's or the
+/// audio route's table, so that nothing a capture says reaches the log but a name of a table.
+fn capture_cause(error: &CaptureError) -> DiagnosticCause {
+    DiagnosticCause::new(CAPTURE_ORIGIN, error.name())
 }
 
 /// Writes why a session failed to the diagnostic log (#1350): through the process-wide sink of
@@ -762,10 +760,10 @@ impl Session {
             true
         });
         let failing = self.clone();
-        let on_error = Box::new(move |code: &str| {
+        let on_error = Box::new(move |error: &CaptureError| {
             if !failing.stopped() {
                 // The capture's thread only keeps the cause: the session's writes it when it ends.
-                failing.fail_with(Code::RealtimeCaptureFailed, Some(capture_cause(code)));
+                failing.fail_with(Code::RealtimeCaptureFailed, Some(capture_cause(error)));
                 crate::report_failure(Area::Realtime, Code::RealtimeCaptureFailed.as_str());
             }
         });
@@ -774,7 +772,7 @@ impl Session {
             .inner
             .platform
             .open(self.inner.source, &Target::Endpoint(self.inner.endpoint.clone()), CAPTURE_OPEN_TIMEOUT, on_audio, on_error)
-            .map_err(|code| open_failure(&code));
+            .map_err(|error| open_failure(&error));
         self.status().opening = None;
         opened
     }
@@ -986,21 +984,26 @@ mod tests {
 
     #[test]
     fn a_failed_open_is_told_by_the_captures_own_code() {
-        assert_eq!(open_failure("asr_capture_start_timeout"), Failure::Failed(Code::AsrCaptureStartTimeout, None));
-        assert_eq!(
-            open_failure("asr_capture_stream_create_failed"),
-            Failure::Failed(Code::AsrCaptureStreamCreateFailed, None)
-        );
+        use crate::capture::Code as Capture;
+        use astarot_audio_routing::{Code as Route, Error as RouteError};
+        // Whichever table raised them: this crate's capture, or the audio route's (WASAPI).
+        for raised in [CaptureError::Own(Capture::AsrCaptureStartTimeout), CaptureError::Route(Route::AsrCaptureStartTimeout.into())] {
+            assert_eq!(open_failure(&raised), Failure::Failed(Code::AsrCaptureStartTimeout, None));
+        }
+        for raised in [CaptureError::Own(Capture::AsrCaptureStreamCreateFailed), CaptureError::Route(Route::AsrCaptureStreamCreateFailed.into())] {
+            assert_eq!(open_failure(&raised), Failure::Failed(Code::AsrCaptureStreamCreateFailed, None));
+        }
         // Anything else is a capture that stopped, with the capture's own code as its cause (#1350):
-        // a name of the audio route's table, never what the capture said.
-        for (code, reason) in [
-            ("asr_capture_endpoint_missing", "asr_capture_endpoint_missing"),
-            ("asr_capture_failed", "asr_capture_failed"),
-            ("anything", "unlisted_code"),
-            (r"C:\Users\taro\mic", "unlisted_code"),
+        // a name of the capture's or the audio route's table, never what the capture said.
+        for (raised, reason) in [
+            (CaptureError::Own(Capture::AsrCaptureEndpointMissing), "asr_capture_endpoint_missing"),
+            (CaptureError::Own(Capture::AsrCaptureEndpointInvalid), "asr_capture_endpoint_invalid"),
+            (CaptureError::Route(Route::AsrCaptureFailed.into()), "asr_capture_failed"),
+            (CaptureError::told(r"C:\Users\taro\mic"), "asr_capture_failed"),
+            (CaptureError::Route(RouteError::reported_speech("tts_failed")), "unlisted_code"),
         ] {
             let cause = DiagnosticCause::new(CAPTURE_ORIGIN, reason);
-            assert_eq!(open_failure(code), Failure::Failed(Code::RealtimeCaptureFailed, Some(cause)), "{code}");
+            assert_eq!(open_failure(&raised), Failure::Failed(Code::RealtimeCaptureFailed, Some(cause)), "{raised}");
         }
     }
 
@@ -1131,14 +1134,14 @@ mod tests {
     struct NoDevice;
 
     impl CapturePlatform for NoDevice {
-        fn open(&self, _: Source, _: &Target, _: Duration, _: crate::capture::OnAudio, _: crate::capture::OnError) -> Result<Box<dyn Capture>, String> {
-            Err("asr_capture_endpoint_missing".into())
+        fn open(&self, _: Source, _: &Target, _: Duration, _: crate::capture::OnAudio, _: crate::capture::OnError) -> Result<Box<dyn Capture>, CaptureError> {
+            Err(crate::capture::Code::AsrCaptureEndpointMissing.into())
         }
-        fn endpoints(&self, _: Source) -> Result<Vec<(Endpoint, String)>, String> {
+        fn endpoints(&self, _: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
             Ok(Vec::new())
         }
-        fn default_endpoint(&self, _: Source) -> Result<Endpoint, String> {
-            Err("realtime_default_endpoint_missing".into())
+        fn default_endpoint(&self, _: Source) -> Result<Endpoint, CaptureError> {
+            Err(crate::capture::Code::RealtimeDefaultEndpointMissing.into())
         }
     }
 
