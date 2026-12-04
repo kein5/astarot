@@ -1400,3 +1400,41 @@ fn shutdown_closes_running_sessions() {
     assert_eq!((state["mic"]["requested"].clone(), state["speaker"]["requested"].clone()), (json!(false), json!(false)));
     run.ui.stop();
 }
+
+#[test]
+fn a_settings_change_moves_on_the_sources_whose_session_it_changes() {
+    // What a session is started with (the server, its address, the model, the dictionary, the
+    // silence and the threshold) moves both sources on: a session of either is stale. A change of
+    // one source's input moves that source only, and the same settings move neither (#1477).
+    let run = start(Platform::Windows, json!({}), false);
+    let base = settings(&run.asr);
+    run.ui.ok("/set/data/realtime_asr_settings", Some(base.clone()));
+    let generations = || {
+        let state = run.ui.ok("/get/data/realtime_asr_state", None);
+        [state["mic"]["generation"].as_u64().unwrap(), state["speaker"]["generation"].as_u64().unwrap()]
+    };
+    let moved = |change: &dyn Fn(&mut Value)| {
+        let mut sent = base.clone();
+        change(&mut sent);
+        let before = generations();
+        run.ui.ok("/set/data/realtime_asr_settings", Some(sent));
+        let after = generations();
+        run.ui.ok("/set/data/realtime_asr_settings", Some(base.clone()));
+        [after[0] > before[0], after[1] > before[1]]
+    };
+    assert_eq!(moved(&|_| {}), [false, false], "the same settings");
+    let both: [(&str, Value); 6] = [
+        ("server", json!("bundled")),
+        ("base_url", json!(format!("http://127.0.0.1:{}", common::net::free_port()))),
+        ("model", json!("haas-en")),
+        ("vocabulary", json!({ "builtin": false, "terms": ["猫=ねこ"] })),
+        ("silence_duration_ms", json!(600)),
+        ("vad_threshold", json!(0.3)),
+    ];
+    for (field, value) in both {
+        assert_eq!(moved(&|sent| sent[field] = value.clone()), [true, true], "{field}");
+    }
+    assert_eq!(moved(&|sent| sent["mic"]["language"] = json!("en")), [true, false], "the microphone's language");
+    assert_eq!(moved(&|sent| sent["speaker"]["follow_default"] = json!(false)), [false, true], "the speaker's default");
+    run.ui.stop();
+}

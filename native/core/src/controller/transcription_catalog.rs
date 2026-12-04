@@ -55,7 +55,7 @@ impl Core {
         let state = self.transcription_catalog().state();
         let url = config.read(keys::TRANSCRIPTION_CUSTOM_URL);
         let model = config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL);
-        let keyed = config.read_json(keys::TRANSCRIPTION_AUTH_KEYS)[ENGINE].as_str().is_some_and(|k| !k.is_empty());
+        let keyed = config.read(keys::TRANSCRIPTION_AUTH_KEYS).has(ENGINE);
         let api: Vec<Value> = state["entries"]
             .as_array()
             .into_iter()
