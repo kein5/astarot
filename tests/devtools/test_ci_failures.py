@@ -257,5 +257,39 @@ class MainTests(unittest.TestCase):
         self.assertIn({**before, "again": "https://x/12"}, document["records"])
 
 
+    def test_default_branch_uses_patched_api_at_call_time(self):
+        seen = []
+        with mock.patch.object(ci_failures, "api", lambda path: seen.append(path) or {"default_branch": "develop"}):
+            self.assertEqual(ci_failures.default_branch(), "develop")
+        self.assertEqual(seen, [f"repos/{ci_failures.REPOSITORY}"])
+
+    def test_an_earlier_develop_push_rerun_is_rechecked_after_default_switches_to_main(self):
+        before_record = {
+            "test": "native/x.rs::dev_flaky", "detail": "", "date": "2026-11-29", "branch": "develop",
+            "workflow": "voice-tests.yml", "job": "crates", "job_id": 11, "run_id": 2, "attempt": 1,
+            "url": "https://x/11", "again": "",
+        }
+
+        def runs_created_with_dev_push(start, end):
+            self.asked.append((start, end))
+            return [
+                {"id": 2, "name": "CI: tests and checks", "event": "push", "head_branch": "develop",
+                 "conclusion": "success", "run_attempt": 2, "path": ".github/workflows/voice-tests.yml"},
+            ]
+
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(ci_failures, "runs_created", runs_created_with_dev_push), \
+                mock.patch.object(ci_failures.flaky_tests, "token", lambda: "key"), \
+                mock.patch.object(ci_failures.flaky_tests, "job_log", lambda job, key: ""), \
+                mock.patch.object(ci_failures.flaky_tests, "history", lambda *args, **kwargs: ([before_record], 1, {})), \
+                mock.patch.object(ci_failures.flaky_tests, "load", lambda: {}), \
+                redirect_stdout(io.StringIO()):
+            kept = Path(folder) / "flaky-tests.json"
+            self.assertEqual(ci_failures.main(["--json", str(kept)]), 0)
+            document = json.loads(kept.read_text(encoding="utf-8"))
+        self.assertIn({**before_record, "again": "https://x/12"}, document["records"])
+        self.assertEqual([row["test"] for row in document["flaky"]], ["native/x.rs::dev_flaky"])
+
+
 if __name__ == "__main__":
     unittest.main()

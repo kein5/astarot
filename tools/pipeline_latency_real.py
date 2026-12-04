@@ -294,18 +294,23 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def default_branch_names(root):
-    """Default branch names advertised by any remote's HEAD (for example {'main'} or {'develop'})."""
-    refs = git(root, "for-each-ref", "--format=%(symref:short)", "refs/remotes/*/HEAD").splitlines()
-    names = {ref.split("/", 1)[1] for ref in refs if "/" in ref}
-    return names or {"main"}
+def default_branch_refs(root):
+    """Full remote-tracking ref names advertised by any remote's HEAD (e.g. {'refs/remotes/origin/main'})."""
+    refs = git(root, "for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD").splitlines()
+    targets = {ref.strip() for ref in refs if ref.strip().startswith("refs/remotes/")}
+    if not targets:
+        raise ToolError(
+            "cannot determine the remote default branch from refs/remotes/*/HEAD; "
+            "run `git remote set-head origin -a` first"
+        )
+    return targets
 
 
 def on_default_branch(root, commit):
-    """Whether any remote's default branch contains the commit (the remote may be named anything)."""
-    targets = default_branch_names(root)
-    branches = git(root, "branch", "-r", "--contains", commit).split()
-    return any(any(branch.endswith(f"/{name}") for name in targets) for branch in branches)
+    """Whether any remote's default branch contains the commit (matching the full remote ref)."""
+    targets = default_branch_refs(root)
+    branches = {line.strip() for line in git(root, "branch", "-r", "--format=%(refname)", "--contains", commit).splitlines()}
+    return bool(targets & branches)
 
 
 def bencher_version(bencher):
@@ -372,6 +377,7 @@ def measure(args, root=ROOT):
         raise ToolError(f"the measurement runs on Linux and Windows, not {platform}")
     commit = git(root, "rev-parse", "HEAD")
     clean = git(root, "status", "--porcelain", "--untracked-files=no") == ""
+    default_branch_refs(root)
     if not clean and not args.allow_changes:
         raise ToolError("the checkout has changes: the measurement would not be of the commit it names "
                         "(--allow-changes measures anyway, and such a measurement is not sent)")

@@ -212,23 +212,33 @@ class JudgeTests(unittest.TestCase):
     def test_on_default_branch_follows_remote_head(self):
         def fake_git(_root, *args):
             if args[0] == "for-each-ref":
-                return "origin/main\n"
+                return "refs/remotes/origin/main\n"
             if args[:2] == ("branch", "-r"):
-                return "  origin/main\n  origin/feature\n"
+                return "refs/remotes/origin/main\nrefs/remotes/origin/feature\n"
             raise AssertionError(args)
 
         with mock.patch.object(real, "git", side_effect=fake_git):
             self.assertTrue(real.on_default_branch(ROOT, "a" * 40))
 
-        def fake_git_other(_root, *args):
+        def fake_git_nested_and_other_remote(_root, *args):
             if args[0] == "for-each-ref":
-                return "astarot/develop\n"
+                return "refs/remotes/origin/main\n"
             if args[:2] == ("branch", "-r"):
-                return "  astarot/main\n"
+                return "refs/remotes/origin/feature/main\nrefs/remotes/other/main\n"
             raise AssertionError(args)
 
-        with mock.patch.object(real, "git", side_effect=fake_git_other):
+        with mock.patch.object(real, "git", side_effect=fake_git_nested_and_other_remote):
             self.assertFalse(real.on_default_branch(ROOT, "a" * 40))
+
+        def fake_git_missing_head(_root, *args):
+            if args[0] == "for-each-ref":
+                return ""
+            raise AssertionError(args)
+
+        with mock.patch.object(real, "git", side_effect=fake_git_missing_head):
+            with self.assertRaises(real.ToolError) as ctx:
+                real.on_default_branch(ROOT, "a" * 40)
+            self.assertIn("git remote set-head origin -a", str(ctx.exception))
 
 
 class SendTests(unittest.TestCase):

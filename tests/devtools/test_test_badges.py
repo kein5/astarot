@@ -186,6 +186,11 @@ class TestBadgesTests(unittest.TestCase):
             calls[-1],
             "repos/o/r/actions/workflows/app-tests-windows.yml/runs?branch=develop&status=completed&per_page=1",
         )
+        self.assertIs(subject._latest_src_tauri_passed(StubGitHub("release&stable", "success"), "o/r"), True)
+        self.assertEqual(
+            calls[-1],
+            "repos/o/r/actions/workflows/app-tests-windows.yml/runs?branch=release%26stable&status=completed&per_page=1",
+        )
 
 
 if __name__ == "__main__":

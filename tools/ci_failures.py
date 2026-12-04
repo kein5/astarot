@@ -42,8 +42,9 @@ def api(path):
     return json.loads(result.stdout)
 
 
-def default_branch(fetch=api, repository=REPOSITORY):
+def default_branch(fetch=None, repository=REPOSITORY):
     """The repository's default branch from GitHub, falling back to DEFAULT_BRANCH."""
+    fetch = fetch or api
     info = fetch(f"repos/{repository}")
     branch = info.get("default_branch") if isinstance(info, dict) else None
     return branch if isinstance(branch, str) and branch else DEFAULT_BRANCH
@@ -54,12 +55,13 @@ def midnight(day):
     return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
 
 
-def runs_created(start, end, repository=REPOSITORY, fetch=api):
+def runs_created(start, end, repository=REPOSITORY, fetch=None):
     """The runs created from `start` up to, not including, `end` (UTC datetimes in whole seconds), every page.
 
     A busy day has more runs than the API gives for one query (from 1,161 to 3,459 a day from
     2026-11-28 to 12-01), so a window over the limit is halved until each part fits in it. A single
     second over the limit cannot be split and is an error, not a count that leaves runs out."""
+    fetch = fetch or api
     last = end - timedelta(seconds=1)
     path = (f"repos/{repository}/actions/runs?created={start:%Y-%m-%dT%H:%M:%SZ}..{last:%Y-%m-%dT%H:%M:%SZ}"
             "&per_page=100")
@@ -95,8 +97,9 @@ def run_jobs(run_id, fetch=None, repository=REPOSITORY):
 
 
 def counted(run, branch=DEFAULT_BRANCH):
-    """The default branch's pushes and pull requests; not the scheduled, released or dispatched runs."""
-    return (run["event"] == "push" and run["head_branch"] == branch) or run["event"] == "pull_request"
+    """Pushes to the default branch (or branches) and pull requests; not scheduled, released or dispatched runs."""
+    branches = {branch} if isinstance(branch, str) else set(branch)
+    return (run["event"] == "push" and run["head_branch"] in branches) or run["event"] == "pull_request"
 
 
 def tally(runs, jobs_of):
@@ -203,7 +206,8 @@ def flaky(runs, jobs_of, since, until, max_logs, keep, branch=DEFAULT_BRANCH):
         earlier, kept, firsts = flaky_tests.history(api, key, until, branch=branch)
         if earlier:
             start = since - timedelta(days=flaky_tests.RERUN_DAYS)
-            before = [run for run in runs_created(midnight(start), midnight(since)) if counted(run, branch)]
+            history_branches = flaky_tests.artifact_branches(branch)
+            before = [run for run in runs_created(midnight(start), midnight(since)) if counted(run, history_branches)]
             updated = flaky_tests.rechecked(earlier, before, jobs_of, logs)
             # Failed jobs of later tries that the earlier run did not see, each once.
             retried = [run for run in before if (run.get("run_attempt") or 1) > 1]

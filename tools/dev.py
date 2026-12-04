@@ -357,16 +357,28 @@ def commit_base(args, root, scope):
     if args.dry_run:
         return args.base
     base = probe(["git", "rev-parse", "--verify", "--end-of-options", args.base + "^{commit}"], root)
-    if base.returncode and args.base == "origin/HEAD":
-        candidates = []
-        for fallback in ("origin/main", "origin/develop"):
-            found = probe(["git", "rev-parse", "--verify", "--end-of-options", fallback + "^{commit}"], root)
-            if not found.returncode:
-                candidates.append(found)
-        if len(candidates) == 1:
-            base = candidates[0]
+    if args.base == "origin/HEAD":
+        if not base.returncode:
+            symref = probe(["git", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], root)
+            if not symref.returncode and symref.stdout.strip() == "origin/develop":
+                main_ref = probe(["git", "rev-parse", "--verify", "--end-of-options", "origin/main^{commit}"], root)
+                if not main_ref.returncode and main_ref.stdout.strip() != base.stdout.strip():
+                    ahead = probe(["git", "merge-base", "--is-ancestor", base.stdout.strip(), main_ref.stdout.strip()], root)
+                    if not ahead.returncode:
+                        raise DevError(
+                            "origin/HEAD still points to origin/develop while origin/main is ahead of it. "
+                            "Run `git remote set-head origin -a` or pass --base <remote>/<branch>."
+                        )
         else:
-            raise DevError("Cannot resolve origin/HEAD locally. Run `git remote set-head origin -a` or pass --base <remote>/<branch>.")
+            candidates = []
+            for fallback in ("origin/main", "origin/develop"):
+                found = probe(["git", "rev-parse", "--verify", "--end-of-options", fallback + "^{commit}"], root)
+                if not found.returncode:
+                    candidates.append(found)
+            if len(candidates) == 1:
+                base = candidates[0]
+            else:
+                raise DevError("Cannot resolve origin/HEAD locally. Run `git remote set-head origin -a` or pass --base <remote>/<branch>.")
     if base.returncode:
         raise DevError("Cannot resolve --base locally. Fetch the intended base explicitly before checking.")
     ancestor = probe(["git", "merge-base", base.stdout.strip(), "HEAD"], root)

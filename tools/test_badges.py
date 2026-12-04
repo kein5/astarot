@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import urllib.parse
 import xml.etree.ElementTree as ET
 
 from tools.release_candidate import REPOSITORY
@@ -312,8 +313,9 @@ def _default_branch(github: GitHub, repository: str) -> str:
 
 def _latest_src_tauri_passed(github: GitHub, repository: str, branch: str | None = None) -> bool | None:
     target = branch or _default_branch(github, repository)
+    query = urllib.parse.urlencode({"branch": target, "status": "completed", "per_page": 1})
     runs = github.api(
-        f"repos/{repository}/actions/workflows/app-tests-windows.yml/runs?branch={target}&status=completed&per_page=1",
+        f"repos/{repository}/actions/workflows/app-tests-windows.yml/runs?{query}",
         missing_ok=True,
     )
     if not runs or not runs.get("workflow_runs"):

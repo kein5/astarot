@@ -106,21 +106,40 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
-def default_base(run_git=git) -> str:
+def default_base(run_git=None) -> str:
     """The remote default branch to compare against when --base is omitted."""
+    run_git = run_git or git
     try:
         ref = run_git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").strip()
         if ref:
+            if ref == "origin/develop":
+                try:
+                    dev_sha = run_git("rev-parse", "--verify", "--quiet", "origin/develop^{commit}").strip()
+                    main_sha = run_git("rev-parse", "--verify", "--quiet", "origin/main^{commit}").strip()
+                    if dev_sha and main_sha and dev_sha != main_sha:
+                        run_git("merge-base", "--is-ancestor", dev_sha, main_sha)
+                        raise ValueError(
+                            "origin/HEAD still points to origin/develop while origin/main is ahead of it. "
+                            "Run `git remote set-head origin -a` or pass --base <remote>/<branch>."
+                        )
+                except subprocess.CalledProcessError:
+                    pass
             return ref
     except subprocess.CalledProcessError:
         pass
+    candidates = []
     for candidate in ("origin/main", "origin/develop"):
         try:
             run_git("rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}")
-            return candidate
+            candidates.append(candidate)
         except subprocess.CalledProcessError:
             continue
-    return "origin/main"
+    if len(candidates) == 1:
+        return candidates[0]
+    raise ValueError(
+        "Cannot determine origin's default branch locally. "
+        "Run `git remote set-head origin -a` or pass --base <remote>/<branch>."
+    )
 
 
 def run(argv: list[str], cwd: Path, ran: tuple[int, ...]) -> bool:
@@ -145,7 +164,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-j", "--jobs", type=int, help="parallel runs (mutator: half the CPUs; cargo-mutants: 4)")
     parser.add_argument("--dry-run", action="store_true", help="print what would run")
     args = parser.parse_args(argv)
-    base = args.base or default_base()
+    try:
+        base = args.base or default_base()
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     try:
         since = git("merge-base", base, "HEAD").strip()
     except subprocess.CalledProcessError:
