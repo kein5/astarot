@@ -20,7 +20,13 @@
 use std::collections::{HashSet, VecDeque};
 
 /// The least voice a transcript must come from, when the recognition says how much there was.
-pub const MIN_VOICED_MS: u64 = 350;
+///
+/// The shortest replies such as 「はい」, 「ええ」 and 「うん」 had 260 to 280 ms of voice when they
+/// played loud, and less when they played quieter. 350 ms (#1561) refused about one in ten of the
+/// replies that the speech detection passed (#1822). At 200 ms none of them was refused, and in
+/// the same evaluation the noise that reached the proxy grew by one run in 160 (a 「は」 with
+/// 320 ms of sound, which 300 ms takes too). A burst of noise shorter than 200 ms is still refused.
+pub const MIN_VOICED_MS: u64 = 200;
 /// The share of a transcript's words that, found in the vocabulary hint, makes it the hint.
 pub const HINT_OVERLAP: f64 = 0.40;
 /// How long after an answer stopped playing nothing heard is taken: the room's echo of it, and
@@ -215,6 +221,15 @@ mod tests {
         assert_eq!(screen("hello there", Some(MIN_VOICED_MS), ""), Ok(()));
         // Without a length from the recognition the text decides.
         assert_eq!(screen("hello there", None, ""), Ok(()));
+    }
+
+    #[test]
+    fn a_short_reply_has_enough_voice() {
+        // #1822: read by speech synthesis and measured as the core measures a listening final, the
+        // shortest 「はい」 and 「ええ」 had 280 ms of voice, and the shortest 「うん」 260 ms.
+        for (reply, voiced) in [("はい", 280), ("ええ", 280), ("うん", 260)] {
+            assert_eq!(screen(reply, Some(voiced), ""), Ok(()), "{reply}");
+        }
     }
 
     #[test]
