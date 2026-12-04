@@ -333,7 +333,9 @@ fn read_model(path: &str) -> Result<Vec<u8>, Code> {
     if path.is_empty() {
         return Err(Code::AvatarOverlayModelMissing);
     }
-    let metadata = std::fs::metadata(path).map_err(failed(Code::AvatarOverlayModelMissing, ORIGIN, "model_metadata"))?;
+    // A file that is gone or held open is the user's to fix, and its code says so: it is not written
+    // to the app's log, which the page could otherwise fill by asking again.
+    let metadata = std::fs::metadata(path).map_err(|_| Code::AvatarOverlayModelMissing)?;
     if !metadata.is_file() {
         return Err(Code::AvatarOverlayModelMissing);
     }
@@ -344,7 +346,7 @@ fn read_model(path: &str) -> Result<Vec<u8>, Code> {
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_MODEL_BYTES + 1), &mut bytes))
-        .map_err(failed(Code::AvatarOverlayModelUnreadable, ORIGIN, "model_read"))?;
+        .map_err(|_| Code::AvatarOverlayModelUnreadable)?;
     if bytes.len() as u64 > MAX_MODEL_BYTES {
         return Err(Code::AvatarOverlayModelTooLarge);
     }
