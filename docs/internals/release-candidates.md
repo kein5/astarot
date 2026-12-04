@@ -51,7 +51,7 @@ From the time the first beta (`X.Y.0-beta.1`) of a series (`X.Y`) is cut onto `r
 When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already hold work for the next minor series. Because `release/X.Y` stays at the published series, patches ship from `release/X.Y` without pulling in newer features from `main` (before ADR-020, 0.5.2 used a `release/X.Y.Z` branch cut from `main` in #617).
 
 1. Merge the fix into `main` through a PR as usual.
-2. Cut a working branch from `origin/release/X.Y`. For the already-shipped `0.8` series (which pre-dates `release/X.Y`), if a patch is needed before `0.9.0` ships, first create `release/0.8` on demand from the `v0.8.0` tag (`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`) and leave `release/0.8.0` untouched.
+2. Cut a working branch from `origin/release/X.Y`. For the already-shipped `0.8` series (which pre-dates `release/X.Y`), if a patch is needed before `0.9.0` ships, first create `release/0.8` on demand from the `v0.8.0` tag (`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`), leave `release/0.8.0` untouched, and cherry-pick the `release/*` workflow and release-tooling commits from `main` onto `release/0.8` (because `v0.8.0`'s workflows only allow `main` and `develop`).
 3. Bring in only the fix and any changes needed to build on `release/X.Y`. Take the commits of the `main` PRs with `git cherry-pick -x`, leaving out merge commits. Check with `git diff` that the files brought in match the result merged on `main`, and write the PRs brought in and the reasons in the PR into `release/X.Y`.
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
@@ -467,7 +467,7 @@ flowchart TD
 公開済みの版（`X.Y.Z`）に急いで直す不具合があり、`main`にはすでに次のマイナー系統の作業が入っているときの手順です。`release/X.Y`が公開済み系統を保持しているため、`main`の新しい変更を混ぜずに`release/X.Y`からパッチを出せます（ADR-020以前は0.5.2を`main`から切った`release/X.Y.Z`で準備しました。#617）。
 
 1. 修正は通常どおり`main`へのPRでマージします。
-2. `origin/release/X.Y`から作業ブランチを切ります。移行前に公開した`0.8`系統に`0.9.0`公開前のパッチが必要になった場合は、`release/0.8.0`には触れず、必要になった時点で`v0.8.0`タグから`release/0.8`を作成してから（`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`）作業ブランチを切ります。
+2. `origin/release/X.Y`から作業ブランチを切ります。移行前に公開した`0.8`系統に`0.9.0`公開前のパッチが必要になった場合は、`release/0.8.0`には触れず、必要になった時点で`v0.8.0`タグから`release/0.8`を作成し（`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`）、`v0.8.0`時点のワークフローが`main`と`develop`しか許可していないため`main`の`release/*`対応ワークフローおよびリリース用ツールのコミットも`release/0.8`へcherry-pickしてから作業ブランチを切ります。
 3. 取り込むのは、その修正と、`release/X.Y`の状態でビルドするのに要る変更だけです。`main`のPRのコミットを`git cherry-pick -x`で取り込み、マージコミットは除きます。取り込んだファイルが`main`でマージした結果と同じかを`git diff`で確かめ、`release/X.Y`へのPRに取り込んだPRと理由を書きます。
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
