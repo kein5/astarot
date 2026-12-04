@@ -2177,6 +2177,7 @@ impl Core {
             targets: enabled,
             speech_language: selected.filter(|target| target.enable).map_or(Value::Null, |target| json!(target.language)),
             send_to_vrc: config.read(keys::SEND_MESSAGE_TO_VRC),
+            routes: config.read(keys::ROUTE_SWITCHES),
             only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
             desktop: config.read(keys::OVERLAY_DESKTOP),
             large_log: config.read(keys::OVERLAY_LARGE_LOG),

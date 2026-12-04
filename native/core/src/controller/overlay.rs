@@ -774,6 +774,18 @@ impl Core {
         vr.subtitles.discard_captions(source, namespace, &mut |picture| self.publish_large(vr, picture, &|| true));
     }
 
+    /// Drops the other party's captions still being recognised, in every session, once their
+    /// route to the subtitles is off (#1077): a partial drawn before stays no longer. It runs on
+    /// the caption thread, after the captions queued before it.
+    pub(crate) fn discard_overlay_source_captions(self: &Arc<Self>, source: &'static str) {
+        let core = Arc::downgrade(self);
+        self.draw_after_captions(Box::new(move || {
+            let Some(core) = core.upgrade() else { return };
+            let Some(vr) = core.vr() else { return };
+            vr.subtitles.discard_source_captions(source, &mut |picture| core.publish_large(vr, picture, &|| true));
+        }));
+    }
+
     /// What the overlay's thread reports (`_onOverlayFailure`, `_onVrPanelLayout`,
     /// `_onVrPanelLogOutOfView`, `_onVrPanelLauncherIntro`, `_onOverlayPositionChanged`,
     /// `_onVrPanelPointer`).

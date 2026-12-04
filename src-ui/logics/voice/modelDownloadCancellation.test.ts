@@ -301,7 +301,7 @@ const loadCatalog = async (s: { render: () => object }, ui: HookRuntime, hints =
     "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { state: "ok", data: null } }) },
     "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: s.render },
     // What follows a download is the workflow's (downloadWorkflow.test.ts).
-    "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, follow: () => {}, holdApplies: () => {} }) },
+    "../../../../../../logics/voice/downloadWorkflow.ts": { useDownloadWorkflow: () => ({ paired: {}, missed: {}, follow: () => {}, holdApplies: () => {} }) },
     "../../../../../../logics/voice/modelHardwareAdvice": { modelAdvice: () => ({}) },
     "../../../../../../logics/voice/modelCatalog": modelCatalog,
     "../../../../../../logics/voice/modelHardwareWarning": modelHardwareWarning,

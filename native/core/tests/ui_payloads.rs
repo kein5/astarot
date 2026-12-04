@@ -92,6 +92,8 @@ pub const OBJECT_SETTINGS: &[(&str, Write)] = &[
     ("path_logs", Write::Field("path")),
     ("experimental_features", Write::Read),
     ("talk_ai_proxy_options", Write::Read),
+    // The VR panel's route switches (#1077).
+    ("route_switches", Write::Read),
 ];
 
 /// A request the UI decodes the answer of, with what the UI sends it, in the order they are sent

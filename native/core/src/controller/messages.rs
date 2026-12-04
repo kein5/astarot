@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
-use crate::config::{MessageFormat, Setting, TabSlots, keys};
+use crate::config::{MessageFormat, RouteSwitches, Setting, TabSlots, keys};
 
 // ------------------------------------------------------------------------- readings
 
@@ -183,6 +183,28 @@ pub const CHAT: Spec = Spec {
     push: None,
     ..MIC
 };
+
+impl Spec {
+    /// The route switch (#1077, `ROUTE_SWITCHES`) of this direction's own chatbox: the user's voice
+    /// and typed chat. The other party's speech sent on has none (`SEND_RECEIVED_MESSAGE_TO_VRC`).
+    pub(crate) fn chatbox_route(&self) -> Option<&'static str> {
+        match (self.kind, self.format) {
+            ("mic", "SEND") => Some("mic_chatbox"),
+            ("chat", "SEND") => Some("chat_chatbox"),
+            _ => None,
+        }
+    }
+
+    /// The route switch (#1077) of the other party's subtitles on the VR logs: their voice and their
+    /// chatbox. The user's own lines on the large log have none.
+    pub(crate) fn caption_route(&self) -> Option<&'static str> {
+        match self.kind {
+            "speaker" => Some("speaker_caption"),
+            "ocr" => Some("ocr_caption"),
+            _ => None,
+        }
+    }
+}
 
 /// Where recognised text came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +457,8 @@ pub(crate) struct Snapshot {
     pub format_parts: MessageFormat,
     pub multi_target: bool,
     pub history_generation: u64,
+    /// The route switches (#1077) as the message was admitted.
+    pub routes: RouteSwitches,
 }
 
 impl Snapshot {
@@ -470,7 +494,28 @@ impl Snapshot {
             format_parts: config.read(format_key),
             multi_target: spec.multi_target,
             history_generation: generation,
+            routes: config.read(keys::ROUTE_SWITCHES),
         }
+    }
+
+    /// Whether the output of route `route` takes the message (#1077); an output with no route
+    /// switch always does.
+    pub(crate) fn route_on(&self, route: Option<&str>) -> bool {
+        route.is_none_or(|id| self.routes.get(id).on)
+    }
+
+    /// Whether the output of route `route` takes the translation as well as the original (#1077):
+    /// translation is on, and the route's own translation switch is on.
+    pub(crate) fn route_translates(&self, route: Option<&str>) -> bool {
+        self.translation_enabled && route.is_none_or(|id| self.routes.get(id).translate)
+    }
+
+    /// Whether the route's own translation switch leaves out a translation that translation as a
+    /// whole gives (#1077): only then does an output show the original instead of the translation
+    /// alone. With translation off there is none to leave out, and "only the translations" keeps
+    /// hiding a message without one, as before.
+    pub(crate) fn route_drops_translation(&self, route: Option<&str>) -> bool {
+        self.translation_enabled && route.is_some_and(|id| !self.routes.get(id).translate)
     }
 
     fn destinations(&self) -> &TabSlots {
@@ -914,16 +959,26 @@ impl Core {
         if feature_enabled {
             // The chatbox
             if let (Some(gate), Some(sequence)) = (spec.chatbox, sequence) {
-                if !config.read(gate) {
+                // The route's own switch (#1077) turns its chatbox off as the setting does, and
+                // its translation switch sends the original alone.
+                let route = spec.chatbox_route();
+                if !config.read(gate) || !snapshot.route_on(route) {
                     Self::io_trace_chatbox(trace.as_ref(), None);
                     if spec.format == "SEND" {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
                 } else if current() {
-                    let original =
-                        if snapshot.send_only_translated && snapshot.translation_enabled { "" } else { message };
-                    let text = format_message(&snapshot.format_parts, &translations, original);
-                    let chatbox_current = || current() && self.config().read(gate);
+                    let translated = snapshot.route_translates(route);
+                    let original = if snapshot.send_only_translated && translated { "" } else { message };
+                    let sent: &[String] = if translated { &translations } else { &[] };
+                    let text = format_message(&snapshot.format_parts, sent, original);
+                    // Read again as it is sent, as sending to VRChat is: a route turned off while
+                    // the message was translated does not send it.
+                    let chatbox_current = || {
+                        current()
+                            && self.config().read(gate)
+                            && route.is_none_or(|id| self.config().read(keys::ROUTE_SWITCHES).get(id).on)
+                    };
                     let send = || self.messages().chatbox.lock().unwrap().send(sequence, || self.chatbox_send(&text, &chatbox_current));
                     // A realtime final that reached the chatbox is delivered even if it expires
                     // after (`output_progress`, decision 15).
@@ -994,7 +1049,18 @@ impl Core {
                     }
                 })
             });
-            let skip = snapshot.overlay_only_translated && translations.is_empty();
+            // The other party's subtitles follow their route's switches (#1077): off, neither log
+            // shows them; without its translation, the logs show the original alone.
+            let route = spec.caption_route();
+            let route_on = snapshot.route_on(route);
+            let translated = !snapshot.route_drops_translation(route);
+            let only_translated = snapshot.overlay_only_translated && translated;
+            let (shown, shown_readings) = if translated {
+                (translations.clone(), readings_translations.clone())
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let skip = !route_on || (only_translated && shown.is_empty());
             for (log, on) in [
                 (OverlayLog::Small, spec.small_log && config.read(keys::OVERLAY_SMALL_LOG)),
                 (OverlayLog::Large, spec.large_log && config.read(keys::OVERLAY_LARGE_LOG)),
@@ -1006,17 +1072,17 @@ impl Core {
                     log,
                     kind: spec.kind,
                     direction: spec.overlay_direction,
-                    message: (!snapshot.overlay_only_translated).then(|| message.to_string()),
-                    source_language: if snapshot.overlay_only_translated {
+                    message: (!only_translated).then(|| message.to_string()),
+                    source_language: if only_translated {
                         None
                     } else {
                         snapshot.source_language.clone()
                     },
-                    translations: translations.clone(),
+                    translations: shown.clone(),
                     languages: language_payload(snapshot.destinations()),
                     transliteration_message: readings_message.clone(),
-                    transliteration_translations: Value::Array(readings_translations.clone()),
-                    only_translated: snapshot.overlay_only_translated,
+                    transliteration_translations: Value::Array(shown_readings.clone()),
+                    only_translated,
                     speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
                     session: voices.map(|v| v.session.clone()),
                 };

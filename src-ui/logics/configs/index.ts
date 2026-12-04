@@ -15,6 +15,7 @@ export const useUsageEnvironment = createCategoryHook("UsageEnvironment");
 export const useTalkAi = createCategoryHook("TalkAi");
 export const useTrayCompanion = createCategoryHook("TrayCompanion");
 export const useSavedPhrases = createCategoryHook("SavedPhrases");
+export const useRoutes = createCategoryHook("Routes");
 
 // Exceptional exports that are not part of SETTINGS_ARRAY or have custom logic.
 export { useHotkeys } from "./config_page_setter/hotkeys/useHotkeys";

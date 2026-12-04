@@ -1752,6 +1752,34 @@ vr_panel:
     paused_while_settings: "Translation and transcription are paused while settings are open. They resume when the settings close."
     overlay_small_log: "Captions (single line)"
     overlay_large_log: "Captions (multiple lines)"
+    # #1077: the route window. Each route is its output's row under its input; the small switch
+    # before the output is its translation.
+    routes:
+        window: "Routes"
+        stop_all: "Stop all"
+        presets: "Presets"
+        send: "Send"
+        receive: "Receive"
+        pair_name: "{{side}} languages: {{from}} to {{to}}. Press to change them"
+        inputs:
+            voice: "Your voice"
+            chat: "Your chat"
+            others_voice: "Others' voice"
+            others_chat: "Others' chatbox"
+        steps:
+            voice: "speech recognition"
+            others_voice: "speech recognition"
+            others_chat: "text recognition"
+        outputs:
+            rvc: "RVC"
+            chatbox: "Chatbox"
+            tts: "Read aloud"
+            caption: "Captions"
+        path: "{{input}} → {{output}}"
+        path_recognized: "{{input}} → {{step}} → {{output}}"
+        translate_name: "Translation of {{route}}"
+        # Reading the others' voice and chatbox aloud: the core does not read them yet.
+        unavailable: "Not yet"
     tooltip:
         translate: "Translate"
         microphone: "Mic input"
@@ -2051,6 +2079,10 @@ recognition_fix:
   # #517: a model file the server could not use, downloaded again in the same place.
   damaged_heading: "Download the model again"
   damaged_body: "This model's file is on your PC, but the server could not read it. It may be damaged or incomplete. Its review shows the size and the license before anything is downloaded. Once it is back, {{name}} turns on."
+  # The model's file is not on the PC at the size it was downloaded at: removed, or cut short.
+  damaged_body_missing: "This model's file is missing from your PC, or its size is not the one it was downloaded at. Its review shows the size and the license before anything is downloaded. Once it is back, {{name}} turns on."
+  # Several models: the file of some is not on the PC at its size, and the server could not read the others.
+  damaged_body_mixed: "Some of these models' files are missing from your PC or are not the size they were downloaded at, and the server could not read the others. Each review shows the size and the license before anything is downloaded. Once they are back, {{name}} turns on."
   model_back: "The speech recognition model is downloaded again."
   # #517 (decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
   start_unanswered: "The download did not answer, so {{name}} does not turn on by itself. A model downloaded again is back in place once its download is done: then turn {{name}} on. A model that tells the language: once it is downloaded, choose it under Settings → Speech recognition (ASR) → \"Mic input's model\" or \"Listening's model\"."
@@ -2675,6 +2707,8 @@ model_downloads:
     asr_requirements: "The bundled ASR server needs a VAD model too. While none is set, one is downloaded together with a speech recognition model. A finished download does not start recognition."
     # A recognition model's review that takes the VAD with it (#1266).
     with_vad: "The bundled ASR server needs a VAD model too, so it is downloaded together with this one."
+    # #517: the VAD taken with a recognition model could not be started; its reason comes from model_downloads.errors.
+    with_vad_failed: "The VAD model was not downloaded with this one. {{reason}} Download it from its card under \"{{section}}\"."
     asr_choice: "The models are the ones speech.cpp offers. Each recognizes different languages, listed under the choice. If other players speak languages other than Japanese, choose one that recognizes them, such as Qwen3-ASR. Smaller file types (Q4_K and so on) take less space and memory and may make a few more mistakes; the default is the file speech.cpp itself fetches. Choose which model each input uses under \"Mic input's model\" and \"Listening's model\" above; two different models run on two servers and use more memory. While Mic input has no model, one downloaded here becomes its model."
     # A short plain description per catalog model (catalog row profile.summary).
     summary:

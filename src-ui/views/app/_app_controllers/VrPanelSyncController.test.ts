@@ -35,17 +35,18 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
     languageMutation = () => false, catalogStore = createStore(), windowed = false }: SyncSetup = {}) {
     const runtime = hooks(), lifecycle = hooks(), listeners = new Map<string, Listener>();
     // delivered: whether a panel received the state pushed; sent: what relaying a request answers.
-    const state = { enabled: true, configOpen: false, settingsWindowOpen: false, mic: true, delivered: true, sent: true as unknown };
+    const state = { enabled: true, configOpen: false, settingsWindowOpen: false, mic: true, delivered: true, sent: true as unknown, updating: false };
     // Who listens to each of the test's atoms, named by their value's key.
     const subscribers = new Map<string, Set<() => void>>();
     const actions: unknown[][] = [], requests: unknown[][] = [], windows: unknown[] = [], pushes: [string, InvokeArgs][] = [],
-        emitted: unknown[][] = [], notices: unknown[][] = [], settingsWindow: unknown[][] = [], voice: unknown[] = [];
+        emitted: unknown[][] = [], notices: unknown[][] = [], settingsWindow: unknown[][] = [], voice: unknown[] = [], routes: unknown[][] = [];
     let memory: MainFunctionsMemory = { translation: false, transcription_send: false, transcription_receive: false };
     const common = {
         useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: state.configOpen },
             setIsOpenedConfigPage: (value: boolean) => { state.configOpen = value; } }),
         useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }),
         useVolume: () => ({ currentMicThresholdCheckStatus: { data: false }, currentSpeakerThresholdCheckStatus: { data: false } }),
+        useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: state.updating } }),
     };
     const { VrPanelSyncController } = await loadModule<typeof import("./VrPanelSyncController.tsx")>(new URL("./VrPanelSyncController.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { invoke: async (name: string, args: InvokeArgs) => {
@@ -87,6 +88,12 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "../../../logics/main/languageMutations": { isLanguageMutation: languageMutation, rejectLanguageMutation: () => {} },
         "../../../logics/voice/useVoiceControls.ts": { runVrVoiceAction: (action: unknown) => { voice.push(action); return true; } },
+        // The route window's presses (#1077): noted with whether the settings paused them; one the
+        // stand-in refuses is one of another shape.
+        "../../../logics/routes/useRouteControls.ts": { runVrRouteAction: (action: unknown, paused: boolean) => {
+            routes.push([action, paused]);
+            return action !== "refused" && (!paused || (typeof action === "object" && action !== null && "stop_all" in action));
+        } },
         ...(windowed ? {
             "../../../logics/common/useOpenSettings.ts": { useOpenSettings: () => (place: unknown, options: unknown) => settingsWindow.push(["open", place, options]) },
             "../../../logics/common/settingsWindow.ts": { settingsHaveAWindow: () => true,
@@ -121,7 +128,7 @@ async function setup(context: TestContext, { registry = {}, values = {}, setting
         for (const notify of subscribers.get(atom) ?? []) notify();
     };
     render();
-    return { state, actions, requests, windows, pushes, emitted, notices, settingsWindow, voice, listeners, listener, runtime, render, config,
+    return { state, actions, requests, windows, pushes, emitted, notices, settingsWindow, voice, routes, listeners, listener, runtime, render, config,
         change };
 }
 
@@ -333,6 +340,35 @@ test("the launcher's text to speech switch and stop press the main window's own,
     view.render();
     await Promise.resolve();
     assert.equal(view.listeners.has("vr-panel-voice"), false);
+});
+
+// #1077: the route window's presses go to the main window's route controls, with whether the
+// settings page pauses the main features. One they do not take sends the panel its state again, so
+// that nothing stays drawn as pressed; nothing goes to the backend from here.
+test("the route window's presses reach the route controls, paused while the settings page is open", async context => {
+    const view = await setup(context);
+    const press = { route: "voice_chatbox", part: "on", value: true };
+    view.listener("vr-panel-route")({ payload: press });
+    view.listener("vr-panel-route")({ payload: { stop_all: true } });
+    assert.deepEqual(view.routes, [[press, false], [{ stop_all: true }, false]]);
+    assert.deepEqual(view.requests, []);
+    const pushed = view.pushes.length;
+    view.state.configOpen = true;
+    view.render();
+    view.listener("vr-panel-route")({ payload: press });
+    view.listener("vr-panel-route")({ payload: { stop_all: true } });
+    assert.deepEqual(view.routes.slice(2), [[press, true], [{ stop_all: true }, true]]);
+    assert.equal(view.pushes.length, pushed + 1, "the refused press sent the panel its state again");
+    // While the app updates itself, the presses are paused the same way.
+    view.state.configOpen = false;
+    view.state.updating = true;
+    view.render();
+    view.listener("vr-panel-route")({ payload: press });
+    assert.deepEqual(view.routes.at(-1), [press, true]);
+    view.state.enabled = false;
+    view.render();
+    await Promise.resolve();
+    assert.equal(view.listeners.has("vr-panel-route"), false);
 });
 
 // The conversation log can be long: the panel gets it in full once, then only the rows that

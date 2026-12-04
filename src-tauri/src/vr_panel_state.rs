@@ -58,10 +58,37 @@ impl VrPanelState {
 /// itself, so it cannot pass for Rust (`portal-shortcut`, `caption-overlay-moved` ...) or for
 /// another window: it calls `vr_panel_send`, which checks the sender, the name and the shape, and
 /// sends the event to the main window only.
-pub const PANEL_EVENTS: [&str; 4] = ["vr-panel-ready", "vr-panel-config-page", "vr-panel-stdout", "vr-panel-voice"];
+pub const PANEL_EVENTS: [&str; 5] = ["vr-panel-ready", "vr-panel-config-page", "vr-panel-stdout", "vr-panel-voice", "vr-panel-route"];
 /// What the launcher's text to speech buttons ask the main window to do (#1314, V-4). The main
 /// window does it as its own switch and stop do (useVoiceControls.ts); nothing goes to the backend.
 pub const PANEL_VOICE_ACTIONS: [&str; 2] = ["toggle_tts", "stop"];
+/// The routes of the route window (#1077, src-ui/logics/routes/routeSwitches.ts). The main window
+/// turns them with its own switches and checks, as it does the launcher's.
+pub const PANEL_ROUTES: [&str; 9] = [
+    "voice_rvc", "voice_chatbox", "voice_tts", "chat_tts", "chat_chatbox",
+    "others_voice_caption", "others_voice_tts", "others_chat_caption", "others_chat_tts",
+];
+/// The route window's presets (#1077): the usage presets' ids (#554).
+pub const PANEL_ROUTE_PRESETS: [&str; 4] = ["translation", "nonverbal", "voice_changer", "accessibility"];
+
+/// What the route window asks of the main window (vr-panel-route): a route's switch or its
+/// translation (`{route, part, value}`), a preset (`{preset}`), or stopping everything
+/// (`{stop_all: true}`). Nothing else, and no other field.
+fn is_route_action(payload: &Value) -> bool {
+    let Some(fields) = payload.as_object() else { return false };
+    let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    match keys.as_slice() {
+        ["part", "route", "value"] => {
+            fields["route"].as_str().is_some_and(|route| PANEL_ROUTES.contains(&route))
+                && matches!(fields["part"].as_str(), Some("on" | "translate"))
+                && fields["value"].is_boolean()
+        }
+        ["preset"] => fields["preset"].as_str().is_some_and(|preset| PANEL_ROUTE_PRESETS.contains(&preset)),
+        ["stop_all"] => fields["stop_all"] == Value::Bool(true),
+        _ => false,
+    }
+}
 
 pub fn check_panel_event(sender: &str, event: &str, payload: &Value) -> Result<(), Code> {
     if sender != VR_PANEL {
@@ -73,6 +100,7 @@ pub fn check_panel_event(sender: &str, event: &str, payload: &Value) -> Result<(
         // The main window checks the path against its relay list (vrPanelWire.ts).
         "vr-panel-stdout" => payload.get("path").is_some_and(Value::is_string),
         "vr-panel-voice" => payload.as_str().is_some_and(|action| PANEL_VOICE_ACTIONS.contains(&action)),
+        "vr-panel-route" => is_route_action(payload),
         _ => false,
     };
     if valid { Ok(()) } else { Err(Code::VrPanelEventInvalid) }
@@ -158,6 +186,38 @@ mod tests {
         assert_eq!(second_received.lock().unwrap().len(), 1);
         state.clear();
         assert_eq!(state.push(MAIN, serde_json::json!(2)), Ok(false));
+    }
+
+    /// #1077: the route window's presses, only in their three shapes, with the known routes and presets.
+    #[test]
+    fn the_route_window_sends_a_route_a_preset_or_stop_all_and_nothing_else() {
+        use serde_json::json;
+        for route in PANEL_ROUTES {
+            for part in ["on", "translate"] {
+                let press = json!({ "route": route, "part": part, "value": true });
+                assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &press), Ok(()), "{press}");
+            }
+        }
+        for preset in PANEL_ROUTE_PRESETS {
+            assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &json!({ "preset": preset })), Ok(()), "{preset}");
+        }
+        assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &json!({ "stop_all": true })), Ok(()));
+        assert_eq!(check_panel_event(MAIN, "vr-panel-route", &json!({ "stop_all": true })), Err(Code::VrPanelStateForbidden));
+        for payload in [
+            json!({ "route": "voice_rvc", "part": "on" }),
+            json!({ "route": "voice_rvc", "part": "on", "value": "yes" }),
+            json!({ "route": "voice_rvc", "part": "volume", "value": true }),
+            json!({ "route": "microphone", "part": "on", "value": true }),
+            json!({ "route": "voice_rvc", "part": "on", "value": true, "path": "/run/start_direct_voice" }),
+            json!({ "preset": "all" }),
+            json!({ "preset": 1 }),
+            json!({ "stop_all": false }),
+            json!({ "stop_all": true, "preset": "translation" }),
+            json!("stop_all"),
+            Value::Null,
+        ] {
+            assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &payload), Err(Code::VrPanelEventInvalid), "{payload}");
+        }
     }
 
     #[test]
