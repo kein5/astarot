@@ -503,80 +503,132 @@ fn turning_the_feature_off_ends_the_open_session() {
     ui.stop();
 }
 
+/// A proxy session that listens on the speaker through the real-time recognition (#1516, #1561),
+/// answering through an engine stand-in. The speech.cpp stand-in writes `text` for an utterance
+/// after `blocks` 20 ms blocks of sound and places it in the audio as speech.cpp places them, so
+/// the core can tell how long its sound lasted.
+struct ListeningRun {
+    ui: Ui,
+    capture: FakeCapture,
+    engine: Engine,
+    // What the run hears and speaks through, kept until it ends.
+    _asr: FakeAsr,
+    _voice: FakeVoice,
+    _tts: FakeTts,
+}
+
+impl ListeningRun {
+    fn start(text: &str, blocks: usize) -> ListeningRun {
+        let engine = Engine::start(r#"{"action":"reply","text":"みおは今、席を外しています。"}"#);
+        let asr = FakeAsr::start();
+        asr.behaviour.realtime_after.store(blocks, Ordering::SeqCst);
+        asr.behaviour.realtime_hears_sound.store(true, Ordering::SeqCst);
+        asr.behaviour.realtime_places.store(true, Ordering::SeqCst);
+        *asr.behaviour.text.lock().unwrap() = text.into();
+        let capture = FakeCapture::new();
+        capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+        capture.set_default(Source::Speaker, Some("alsa.out"));
+        // The fake's tone is at half the device's rate: at 16 kHz the rate conversions keep about a
+        // quarter of it (a hum of 600 arrives at about 150, speech of 3000 at about 780).
+        capture.set_format(Source::Speaker, 16000, 1);
+        let voice = FakeVoice::new();
+        let tts = FakeTts::speechcpp(0.3);
+        let saved = json!({
+            "EXPERIMENTAL_FEATURES": on(),
+            "REALTIME_ASR_SETTINGS": {
+                "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
+                "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+                "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            },
+            "TALK_AI_PROXY_NAMES": ["みお"],
+            "TALK_AI_PROXY_BACKEND": "local",
+            "TALK_AI_PROXY_LOCAL_URL": engine.base,
+            "TALK_AI_PROXY_MODEL": "stand-in",
+            "TALK_AI_PROXY_NOTICE_ACK": 1,
+        });
+        let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
+        setup.services.voice = voice.platform();
+        setup.services.transcription.capture = capture.factory();
+        let ui = Ui::with(setup);
+        ui.ready();
+        ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
+        let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
+        ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
+        ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
+        eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
+        let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
+        ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+        let run = ListeningRun { ui, capture, engine, _asr: asr, _voice: voice, _tts: tts };
+        eventually("the proxy listens", || run.status()["proxy_state"] == "listening");
+        run
+    }
+
+    fn status(&self) -> Value {
+        self.ui.ok("/get/data/talk_ai_status", None)
+    }
+
+    fn transcript(&self) -> Value {
+        self.ui.ok("/get/data/talk_ai_proxy_transcript", None)
+    }
+
+    /// Whether the engine has been asked about a turn.
+    fn asked(&self) -> bool {
+        !self.engine.bodies.lock().unwrap().is_empty()
+    }
+
+    fn stop(self) {
+        self.ui.ok("/set/disable/talk_ai_proxy", None);
+        self.ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+        self.ui.stop();
+    }
+}
+
 /// #1516, #1561: a hum on the listening device, louder than silence but never as loud as the
 /// listening threshold (300), is recognised as words now and then. The proxy does not take such
 /// a final, even one that says the user's name: the core tells it how long the final's sound
-/// lasted, and the proxy wants 350 ms of voice. The listening captions are not judged: the final
-/// is shown and processed as before. Speech after it is answered.
+/// lasted, and the proxy wants `MIN_VOICED_MS` of voice. The listening captions are not judged:
+/// the final is shown and processed as before. Speech after it is answered.
 #[test]
 fn noise_the_listening_recognition_wrote_words_for_does_not_reach_the_proxy() {
-    let engine = Engine::start(r#"{"action":"reply","text":"みおは今、席を外しています。"}"#);
-    let asr = FakeAsr::start();
-    // An utterance after 50 blocks of sound (1 s), placed in the audio as speech.cpp places them.
-    asr.behaviour.realtime_after.store(50, Ordering::SeqCst);
-    asr.behaviour.realtime_hears_sound.store(true, Ordering::SeqCst);
-    asr.behaviour.realtime_places.store(true, Ordering::SeqCst);
-    *asr.behaviour.text.lock().unwrap() = "みお、いる？".into();
-    let capture = FakeCapture::new();
-    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
-    capture.set_default(Source::Speaker, Some("alsa.out"));
-    // The fake's tone is at half the device's rate: at 16 kHz the rate conversions keep about a
-    // quarter of it (a hum of 600 arrives at about 150, speech of 3000 at about 780).
-    capture.set_format(Source::Speaker, 16000, 1);
-    let voice = FakeVoice::new();
-    let tts = FakeTts::speechcpp(0.3);
-    let saved = json!({
-        "EXPERIMENTAL_FEATURES": on(),
-        "REALTIME_ASR_SETTINGS": {
-            "version": 1, "server": "external", "start_server": true, "base_url": asr.base(), "model": "haas-ja",
-            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
-            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
-        },
-        "TALK_AI_PROXY_NAMES": ["みお"],
-        "TALK_AI_PROXY_BACKEND": "local",
-        "TALK_AI_PROXY_LOCAL_URL": engine.base,
-        "TALK_AI_PROXY_MODEL": "stand-in",
-        "TALK_AI_PROXY_NOTICE_ACK": 1,
-    });
-    let mut setup = Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() };
-    setup.services.voice = voice.platform();
-    setup.services.transcription.capture = capture.factory();
-    let ui = Ui::with(setup);
-    ui.ready();
-    ui.request("/set/data/voice_settings", Some(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": tts.url, "japanese_server": "external" })));
-    let generation = ui.ok("/get/data/voice_status", None)["tts_generation"].clone();
-    ui.ok("/run/enable_tts", Some(json!({ "generation": generation })));
-    ui.ok("/run/start_realtime_asr", Some(json!({ "source": "speaker" })));
-    eventually("the speaker is heard", || capture.running(Source::Speaker) == 1);
-    let consent = json!({ "backend": "local", "destination": engine.base, "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true });
-    ui.ok("/set/enable/talk_ai_proxy", Some(consent));
-    let status = || ui.ok("/get/data/talk_ai_status", None);
-    eventually("the proxy listens", || status()["proxy_state"] == "listening");
+    // An utterance after 50 blocks of sound (1 s).
+    let run = ListeningRun::start("みお、いる？", 50);
 
     // The hum's final is shown and settled as the captions settle any final: it is not judged.
-    let mark = ui.lines().len();
-    capture.hear(Source::Speaker, &[Sound { level: 600, duration: Duration::from_millis(1200) }]);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Speaker, &[Sound { level: 600, duration: Duration::from_millis(1200) }]);
     let caption = |state: &str| {
-        ui.wait_from(mark, state, |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == state)["result"].clone()
+        run.ui.wait_from(mark, state, |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == state)["result"].clone()
     };
     assert_eq!(caption("final")["text"], "みお、いる？", "the hum's final is shown");
     let outcome = caption("outcome");
     assert_ne!(outcome["reason"], "quiet", "the listening captions are not judged: {outcome}");
     // A final the proxy took would be asked about after its pause (1 s): nothing is.
     std::thread::sleep(Duration::from_secs(2));
-    assert!(engine.bodies.lock().unwrap().is_empty(), "the hum reached the engine");
-    let transcript = || ui.ok("/get/data/talk_ai_proxy_transcript", None);
-    assert_eq!((transcript()["entries"].clone(), transcript()["silent"].clone()), (json!([]), json!(0)), "the hum was taken as a turn");
-    assert_eq!(status()["proxy_state"], "listening");
+    assert!(!run.asked(), "the hum reached the engine");
+    let transcript = run.transcript();
+    assert_eq!((transcript["entries"].clone(), transcript["silent"].clone()), (json!([]), json!(0)), "the hum was taken as a turn");
+    assert_eq!(run.status()["proxy_state"], "listening");
 
     // Speech is heard and answered.
-    capture.hear(Source::Speaker, &[speech(1500)]);
-    eventually("the engine is asked", || !engine.bodies.lock().unwrap().is_empty());
-    eventually("the speech is in the transcript", || transcript()["entries"][0]["role"] == "heard");
-    assert!(transcript()["entries"][0]["text"].as_str().unwrap().contains("みお、いる？"));
-    ui.ok("/set/disable/talk_ai_proxy", None);
-    ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
-    ui.stop();
+    run.capture.hear(Source::Speaker, &[speech(1500)]);
+    eventually("the engine is asked", || run.asked());
+    eventually("the speech is in the transcript", || run.transcript()["entries"][0]["role"] == "heard");
+    assert!(run.transcript()["entries"][0]["text"].as_str().unwrap().contains("みお、いる？"));
+    run.stop();
+}
+
+/// #1822: a short reply, such as 「はい」 or 「ええ」, has about 0.3 s of voice. That was less than
+/// the 350 ms the proxy first wanted, so such a final never reached it. A final with 0.3 s of
+/// voice reaches the proxy, and one that says the user's name is answered.
+#[test]
+fn a_short_reply_reaches_the_proxy() {
+    // An utterance after 15 blocks of sound (0.3 s): speech of 0.3 s and nothing after it.
+    let run = ListeningRun::start("みお？", 15);
+    run.capture.hear(Source::Speaker, &[speech(300)]);
+    eventually("the engine is asked", || run.asked());
+    eventually("the reply is in the transcript", || run.transcript()["entries"][0]["role"] == "heard");
+    assert_eq!(run.transcript()["entries"][0]["text"], "みお？");
+    run.stop();
 }
 
 /// The headphones, then the cable, as the system's output on Windows.

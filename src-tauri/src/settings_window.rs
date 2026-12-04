@@ -22,6 +22,8 @@ use std::sync::Mutex;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow};
 
+use crate::code::{Code, failed};
+
 pub const LABEL: &str = "settings";
 /// What the main window hears when the settings window opens (true) or goes away (false).
 pub const CHANGED_EVENT: &str = "settings-window-changed";
@@ -35,6 +37,8 @@ const MIN_SIZE: (f64, f64) = (400.0, 200.0);
 // passed on to the page.
 const MAX_PAGE: usize = 64;
 const MAX_TARGET: usize = 256;
+/// Where the settings window fails, in the app's log.
+const ORIGIN: &str = "app.settings_window";
 
 /// Whether a command the settings pages use may come from this window: the main window, which
 /// showed the settings until #1236, or the settings window.
@@ -63,19 +67,19 @@ pub struct SettingsWindowState {
 
 /// A page and a setting as a request gives them, checked: a page id of lower-case letters, digits
 /// and `_`, and a setting of plain text.
-pub fn checked(page: Option<String>, target: Option<String>) -> Result<Navigation, String> {
+pub fn checked(page: Option<String>, target: Option<String>) -> Result<Navigation, Code> {
     let page = page.filter(|page| !page.is_empty());
     let target = target.filter(|target| !target.trim().is_empty());
     let page_ok = page.as_deref().is_none_or(|page| {
         page.len() <= MAX_PAGE && page.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
     });
     let target_ok = target.as_deref().is_none_or(|target| target.chars().count() <= MAX_TARGET && !target.chars().any(char::is_control));
-    if page_ok && target_ok { Ok(Navigation { page, target }) } else { Err("settings_window_invalid".into()) }
+    if page_ok && target_ok { Ok(Navigation { page, target }) } else { Err(Code::SettingsWindowInvalid) }
 }
 
 /// Opens the settings window, or brings it to the front, and sends it to `navigation`.
 /// `focus` false leaves the focus where it is (the VR panel's settings open it so).
-pub fn open(app: &AppHandle, navigation: Navigation, focus: bool) -> Result<(), String> {
+pub fn open(app: &AppHandle, navigation: Navigation, focus: bool) -> Result<(), Code> {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -83,7 +87,7 @@ pub fn open(app: &AppHandle, navigation: Navigation, focus: bool) -> Result<(), 
             let _ = window.set_focus();
         }
         if !navigation.is_empty() {
-            app.emit_to(LABEL, NAVIGATE_EVENT, navigation).map_err(|error| error.to_string())?;
+            app.emit_to(LABEL, NAVIGATE_EVENT, navigation).map_err(failed(Code::SettingsWindowUnavailable, ORIGIN, "navigate"))?;
         }
         return Ok(());
     }
@@ -100,10 +104,10 @@ pub fn open(app: &AppHandle, navigation: Navigation, focus: bool) -> Result<(), 
         .focused(focus)
         .visible(false)
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(failed(Code::SettingsWindowUnavailable, ORIGIN, "create_window"))?;
     let saved = crate::window_placement::saved_now(app, astarot_core::config::bootstrap::SavedWindow::Settings);
     crate::window_placement::apply_saved(&window, saved, main.as_ref().unwrap_or(&window));
-    window.show().map_err(|error| error.to_string())?;
+    window.show().map_err(failed(Code::SettingsWindowUnavailable, ORIGIN, "show"))?;
     if focus {
         let _ = window.set_focus();
     }
@@ -133,9 +137,9 @@ pub async fn settings_window_open(
     page: Option<String>,
     target: Option<String>,
     focus: Option<bool>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     if window.label() != "main" {
-        return Err("settings_window_forbidden".into());
+        return Err(Code::SettingsWindowForbidden);
     }
     let navigation = checked(page, target)?;
     open(&app, navigation, focus.unwrap_or(true))
@@ -143,30 +147,30 @@ pub async fn settings_window_open(
 
 /// The settings window takes where it was asked to go when it was made, once.
 #[tauri::command]
-pub fn settings_window_take_navigation(window: WebviewWindow, state: tauri::State<'_, SettingsWindowState>) -> Result<Option<Navigation>, String> {
+pub fn settings_window_take_navigation(window: WebviewWindow, state: tauri::State<'_, SettingsWindowState>) -> Result<Option<Navigation>, Code> {
     if window.label() != LABEL {
-        return Err("settings_window_forbidden".into());
+        return Err(Code::SettingsWindowForbidden);
     }
     Ok(state.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take())
 }
 
 /// Whether the settings window is open: the main window asks when it starts again (a reload).
 #[tauri::command]
-pub fn settings_window_is_open(window: WebviewWindow, app: AppHandle) -> Result<bool, String> {
+pub fn settings_window_is_open(window: WebviewWindow, app: AppHandle) -> Result<bool, Code> {
     if window.label() != "main" {
-        return Err("settings_window_forbidden".into());
+        return Err(Code::SettingsWindowForbidden);
     }
     Ok(app.get_webview_window(LABEL).is_some())
 }
 
 /// The main window closes the settings window: the VR panel's settings, which opened it, closed.
 #[tauri::command]
-pub async fn settings_window_close(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+pub async fn settings_window_close(window: WebviewWindow, app: AppHandle) -> Result<(), Code> {
     if window.label() != "main" {
-        return Err("settings_window_forbidden".into());
+        return Err(Code::SettingsWindowForbidden);
     }
     if let Some(settings) = app.get_webview_window(LABEL) {
-        settings.destroy().map_err(|error| error.to_string())?;
+        settings.destroy().map_err(failed(Code::SettingsWindowUnavailable, ORIGIN, "destroy"))?;
     }
     Ok(())
 }
@@ -190,9 +194,9 @@ pub async fn settings_view_open(
     window: WebviewWindow,
     app: AppHandle,
     updates: Channel<crate::ui_state::ViewMessage>,
-) -> Result<ViewOpened, String> {
+) -> Result<ViewOpened, Code> {
     if window.label() != LABEL {
-        return Err("settings_window_forbidden".into());
+        return Err(Code::SettingsWindowForbidden);
     }
     let session = app.state::<crate::ui_state::UiState>().open_view(Box::new(move |message| {
         let _ = updates.send(message);
@@ -200,7 +204,7 @@ pub async fn settings_view_open(
     let target = app.clone();
     let read = tauri::async_runtime::spawn_blocking(move || target.state::<crate::backend_host::BackendHost>().snapshot(true))
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(failed(Code::SettingsWindowUnavailable, ORIGIN, "read_snapshot"))?;
     Ok(match read {
         Some((run, snapshot)) => ViewOpened { session: Some(run), snapshot: Some(snapshot) },
         None => ViewOpened { session, snapshot: None },
@@ -214,19 +218,19 @@ pub const HAND_OVER_EVENT: &str = "settings-hand-over";
 const HAND_OVER: [&str; 3] = ["open_quick_chat", "pause_hotkeys", "resume_hotkeys"];
 
 #[tauri::command]
-pub async fn settings_window_hand_over(window: WebviewWindow, app: AppHandle, action: String) -> Result<(), String> {
+pub async fn settings_window_hand_over(window: WebviewWindow, app: AppHandle, action: String) -> Result<(), Code> {
     if window.label() != LABEL {
-        return Err("settings_window_forbidden".into());
+        return Err(Code::SettingsWindowForbidden);
     }
     if !HAND_OVER.contains(&action.as_str()) {
-        return Err("settings_window_invalid".into());
+        return Err(Code::SettingsWindowInvalid);
     }
-    app.emit_to("main", HAND_OVER_EVENT, action).map_err(|error| error.to_string())
+    app.emit_to("main", HAND_OVER_EVENT, action).map_err(failed(Code::SettingsWindowUnavailable, ORIGIN, "hand_over"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LABEL, Navigation, checked, main_or_settings};
+    use super::{Code, LABEL, Navigation, checked, main_or_settings};
 
     /// The commands of the settings pages answer the main window, which showed the settings until
     /// #1236, and the settings window; no other window, which may show a page of its own.
@@ -255,7 +259,7 @@ mod tests {
             (None, Some("line\\nbreak".replace("\\n", "\n"))),
             (None, Some("x".repeat(257))),
         ] {
-            assert_eq!(checked(page.clone(), target.clone()), Err("settings_window_invalid".into()), "{page:?} {target:?}");
+            assert_eq!(checked(page.clone(), target.clone()), Err(Code::SettingsWindowInvalid), "{page:?} {target:?}");
         }
         assert!(Navigation::default().is_empty());
         assert!(!Navigation { page: Some("vr".into()), target: None }.is_empty());

@@ -6,6 +6,8 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
+use crate::code::Code;
+
 const CANCEL_POLL: Duration = Duration::from_millis(25);
 const RETRY_MIN: Duration = Duration::from_millis(250);
 const RETRY_MAX: Duration = Duration::from_secs(2);
@@ -33,11 +35,11 @@ impl Operation {
         }
     }
 
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), Code> {
         if Instant::now() >= self.deadline {
-            Err("portal_timeout".into())
+            Err(Code::PortalTimeout)
         } else if self.cancelled.load(Ordering::Acquire) || self.latest.load(Ordering::Acquire) != self.generation {
-            Err("portal_cancelled".into())
+            Err(Code::PortalCancelled)
         } else {
             Ok(())
         }
@@ -47,7 +49,7 @@ impl Operation {
         self.cancelled.store(true, Ordering::Release);
     }
 
-    pub fn wait<F: Future>(&self, future: F) -> Result<F::Output, String> {
+    pub fn wait<F: Future>(&self, future: F) -> Result<F::Output, Code> {
         wait_until(self.deadline, || self.check(), future)
     }
 }
@@ -60,16 +62,16 @@ impl Wake for ThreadWake {
 
 /// Drive zbus's runtime-independent futures on the dedicated worker. Never
 /// block in a D-Bus iterator: cancellation is checked even without a signal.
-pub fn wait_until<F: Future>(deadline: Instant, check: impl Fn() -> Result<(), String>, future: F) -> Result<F::Output, String> {
+pub fn wait_until<F: Future>(deadline: Instant, check: impl Fn() -> Result<(), Code>, future: F) -> Result<F::Output, Code> {
     let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = Context::from_waker(&waker);
     let mut future = std::pin::pin!(future);
     loop {
         check()?;
-        if Instant::now() >= deadline { return Err("portal_timeout".into()); }
+        if Instant::now() >= deadline { return Err(Code::PortalTimeout); }
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
             check()?;
-            if Instant::now() >= deadline { return Err("portal_timeout".into()); }
+            if Instant::now() >= deadline { return Err(Code::PortalTimeout); }
             return Ok(value);
         }
         std::thread::park_timeout(CANCEL_POLL.min(deadline.saturating_duration_since(Instant::now())));
@@ -79,18 +81,18 @@ pub fn wait_until<F: Future>(deadline: Instant, check: impl Fn() -> Result<(), S
 pub struct Job<B, A> {
     pub binding: B,
     pub operation: Operation,
-    reply: mpsc::Sender<Result<A, String>>,
+    reply: mpsc::Sender<Result<A, Code>>,
 }
 
 /// Cancels on caller timeout or when the invoking task is dropped.
 pub struct Ticket<A> {
     pub operation: Operation,
-    result: mpsc::Receiver<Result<A, String>>,
+    result: mpsc::Receiver<Result<A, Code>>,
 }
 impl<A> Ticket<A> {
-    pub fn receive(&self) -> Result<A, String> {
+    pub fn receive(&self) -> Result<A, Code> {
         self.result.recv_timeout(self.operation.deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| "portal_timeout".to_owned())?
+            .map_err(|_| Code::PortalTimeout)?
     }
 }
 impl<A> Drop for Ticket<A> {
@@ -117,7 +119,7 @@ impl<B, A> Mailbox<B, A> {
             deadline: Instant::now() + timeout, timeout,
         };
         if let Some(old) = pending.replace(Job { binding, operation: operation.clone(), reply }) {
-            let _ = old.reply.send(Err("portal_cancelled".into()));
+            let _ = old.reply.send(Err(Code::PortalCancelled));
         }
         self.ready.notify_one();
         Ticket { operation, result }
@@ -136,7 +138,7 @@ pub trait Backend {
     type Binding: Clone + Eq;
     type Assigned: Clone;
     fn alive(&self) -> bool;
-    fn bind(&mut self, binding: &Self::Binding, operation: &Operation) -> Result<Self::Assigned, String>;
+    fn bind(&mut self, binding: &Self::Binding, operation: &Operation) -> Result<Self::Assigned, Code>;
     /// Close the current request/session and retire the connection/listener.
     fn close(&mut self);
 }
@@ -149,7 +151,7 @@ pub enum Restore {
     /// They are in force again.
     Restored,
     /// They could not be bound again either (the code): no key works until the next bind.
-    Failed(String),
+    Failed(Code),
 }
 
 /// What a processed bind came to. Its caller has had the bind's own result already.
@@ -162,7 +164,7 @@ pub enum Processed {
 pub struct Worker<P: Backend> {
     portal: Option<P>,
     bound: Option<(P::Binding, P::Assigned)>,
-    retry: Option<(Instant, String)>,
+    retry: Option<(Instant, Code)>,
     backoff: Duration,
 }
 impl<P: Backend> Default for Worker<P> {
@@ -176,7 +178,7 @@ impl<P: Backend> Worker<P> {
         if let Some(mut portal) = self.portal.take() { portal.close(); }
     }
 
-    pub fn process(&mut self, job: Job<P::Binding, P::Assigned>, open: impl Fn(&Operation) -> Result<P, String>) -> Processed {
+    pub fn process(&mut self, job: Job<P::Binding, P::Assigned>, open: impl Fn(&Operation) -> Result<P, Code>) -> Processed {
         let previous = self.bound.clone();
         let result = self.attempt(&job.binding, &job.operation, &open);
         let failed = result.is_err();
@@ -188,7 +190,7 @@ impl<P: Backend> Worker<P> {
         }
     }
 
-    fn attempt(&mut self, binding: &P::Binding, operation: &Operation, open: &impl Fn(&Operation) -> Result<P, String>) -> Result<P::Assigned, String> {
+    fn attempt(&mut self, binding: &P::Binding, operation: &Operation, open: &impl Fn(&Operation) -> Result<P, Code>) -> Result<P::Assigned, Code> {
         let result = self.bind(binding, operation, open);
         // Admission can change even after the adapter returns success.
         match operation.check() {
@@ -210,7 +212,7 @@ impl<P: Backend> Worker<P> {
     ///
     /// Answers whether the keys in force before are again, so that the user can be told when
     /// they are not (Issue #561): then no key works until the next bind.
-    fn restore(&mut self, previous: Option<(P::Binding, P::Assigned)>, failed: &Operation, open: &impl Fn(&Operation) -> Result<P, String>) -> Restore {
+    fn restore(&mut self, previous: Option<(P::Binding, P::Assigned)>, failed: &Operation, open: &impl Fn(&Operation) -> Result<P, Code>) -> Restore {
         let Some((binding, _)) = previous else { return Restore::NotNeeded };
         if failed.superseded() {
             return Restore::NotNeeded;
@@ -223,12 +225,12 @@ impl<P: Backend> Worker<P> {
         }
     }
 
-    fn bind(&mut self, binding: &P::Binding, operation: &Operation, open: &impl Fn(&Operation) -> Result<P, String>) -> Result<P::Assigned, String> {
+    fn bind(&mut self, binding: &P::Binding, operation: &Operation, open: &impl Fn(&Operation) -> Result<P, Code>) -> Result<P::Assigned, Code> {
         operation.check()?;
         if self.portal.as_ref().is_some_and(|portal| !portal.alive()) { self.invalidate(); }
         if self.portal.is_none() {
             if let Some((until, code)) = &self.retry {
-                if Instant::now() < *until { return Err(code.clone()); }
+                if Instant::now() < *until { return Err(*code); }
             }
             match open(operation) {
                 Ok(portal) => {
@@ -239,7 +241,7 @@ impl<P: Backend> Worker<P> {
                 Err(code) => {
                     // A later deliberate bind may reconnect; never retry on a timer.
                     if operation.check().is_ok() {
-                        self.retry = Some((Instant::now() + self.backoff, code.clone()));
+                        self.retry = Some((Instant::now() + self.backoff, code));
                         self.backoff = (self.backoff * 2).min(RETRY_MAX);
                     }
                     return Err(code);
@@ -260,7 +262,7 @@ impl<P: Backend> Worker<P> {
             }
             result => {
                 self.invalidate();
-                result.and(Err("portal_unavailable".into()))
+                result.and(Err(Code::PortalUnavailable))
             }
         }
     }
@@ -304,7 +306,7 @@ mod tests {
         type Binding = u32;
         type Assigned = u32;
         fn alive(&self) -> bool { self.state.alive.load(Ordering::Acquire) }
-        fn bind(&mut self, binding: &u32, operation: &Operation) -> Result<u32, String> {
+        fn bind(&mut self, binding: &u32, operation: &Operation) -> Result<u32, Code> {
             self.state.binds.fetch_add(1, Ordering::Relaxed);
             self.request = true;
             self.session = true;
@@ -329,7 +331,7 @@ mod tests {
             if self.state.refused.load(Ordering::Relaxed) == *binding || self.state.refuses_all.load(Ordering::Relaxed) {
                 // The adapter closed the old session first and closes the refused request itself.
                 self.request = false;
-                return Err("portal_cancelled".into());
+                return Err(Code::PortalCancelled);
             }
             self.request = false;
             self.state.applied.fetch_add(1, Ordering::Relaxed);
@@ -343,7 +345,7 @@ mod tests {
         }
     }
 
-    fn abandoned(response: Response, expected: &str) {
+    fn abandoned(response: Response, expected: Code) {
         let jobs = Mailbox::default();
         let ticket = jobs.submit(1, Duration::from_millis(20));
         let state = Arc::new(FakeState::default());
@@ -351,7 +353,7 @@ mod tests {
         let job = jobs.next();
         worker.process(job, |_| Ok(FakePortal::open(&state, response)));
         // Inspect the delivered result directly: the caller deadline has elapsed.
-        assert_eq!(ticket.result.try_recv().unwrap(), Err(expected.into()));
+        assert_eq!(ticket.result.try_recv().unwrap(), Err(expected));
         assert_eq!(state.closed_requests.load(Ordering::Relaxed), 1);
         assert_eq!(state.closed_sessions.load(Ordering::Relaxed), 1);
         assert_eq!(state.applied.load(Ordering::Relaxed), 0);
@@ -360,13 +362,13 @@ mod tests {
     }
 
     #[test]
-    fn deadline_closes_unanswered_request_and_session() { abandoned(Response::Pending, "portal_timeout"); }
+    fn deadline_closes_unanswered_request_and_session() { abandoned(Response::Pending, Code::PortalTimeout); }
     #[test]
-    fn caller_cancellation_closes_request_and_session() { abandoned(Response::Cancel, "portal_cancelled"); }
+    fn caller_cancellation_closes_request_and_session() { abandoned(Response::Cancel, Code::PortalCancelled); }
     #[test]
-    fn response_arriving_at_deadline_cannot_apply_binding() { abandoned(Response::Expire, "portal_timeout"); }
+    fn response_arriving_at_deadline_cannot_apply_binding() { abandoned(Response::Expire, Code::PortalTimeout); }
     #[test]
-    fn superseded_response_cannot_apply_binding() { abandoned(Response::Supersede, "portal_cancelled"); }
+    fn superseded_response_cannot_apply_binding() { abandoned(Response::Supersede, Code::PortalCancelled); }
 
     #[test]
     fn mailbox_keeps_only_newest_pending_job_and_cancels_active_generation() {
@@ -375,8 +377,8 @@ mod tests {
         let job = jobs.next();
         let second = jobs.submit(2, Duration::from_secs(1));
         let third = jobs.submit(3, Duration::from_secs(1));
-        assert_eq!(second.receive(), Err("portal_cancelled".into()));
-        assert_eq!(job.operation.check(), Err("portal_cancelled".into()));
+        assert_eq!(second.receive(), Err(Code::PortalCancelled));
+        assert_eq!(job.operation.check(), Err(Code::PortalCancelled));
         assert_eq!(jobs.next().binding, 3);
         assert!(jobs.pending.lock().unwrap().is_none());
         drop((active, third));
@@ -388,7 +390,7 @@ mod tests {
         let ticket = jobs.submit(1, Duration::ZERO);
         let mut worker = Worker::<FakePortal>::default();
         worker.process(jobs.next(), |_| panic!("expired generation must not open"));
-        assert_eq!(ticket.result.try_recv().unwrap(), Err("portal_timeout".into()));
+        assert_eq!(ticket.result.try_recv().unwrap(), Err(Code::PortalTimeout));
     }
 
     /// A job dropped without an answer (its worker thread ended) is not waited for until its
@@ -398,7 +400,7 @@ mod tests {
         let jobs = Mailbox::<u32, u32>::default();
         let ticket = jobs.submit(1, Duration::from_secs(60));
         drop(jobs.next());
-        assert_eq!(ticket.receive(), Err("portal_timeout".into()));
+        assert_eq!(ticket.receive(), Err(Code::PortalTimeout));
         assert!(Instant::now() < ticket.operation.deadline);
     }
 
@@ -431,10 +433,10 @@ mod tests {
         let abandoned = jobs.submit(1, Duration::from_secs(60));
         let processed = worker.process(jobs.next(), |operation| {
             operation.cancel();
-            Err::<FakePortal, _>("portal_unavailable".into())
+            Err::<FakePortal, _>(Code::PortalUnavailable)
         });
         assert_eq!(processed, Processed::Failed(Restore::NotNeeded));
-        assert_eq!(abandoned.receive(), Err("portal_cancelled".into()));
+        assert_eq!(abandoned.receive(), Err(Code::PortalCancelled));
         assert!(worker.retry.is_none());
         assert_eq!(worker.backoff, RETRY_MIN);
         let next = jobs.submit(2, Duration::from_secs(60));
@@ -459,7 +461,7 @@ mod tests {
         let changed = jobs.submit(2, Duration::from_secs(60));
         let processed = worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Supersede)));
         assert_eq!(processed, Processed::Failed(Restore::NotNeeded));
-        assert_eq!(changed.receive(), Err("portal_cancelled".into()));
+        assert_eq!(changed.receive(), Err(Code::PortalCancelled));
         assert!(worker.bound.is_none());
     }
 
@@ -472,14 +474,14 @@ mod tests {
             type Binding = u32;
             type Assigned = u32;
             fn alive(&self) -> bool { false }
-            fn bind(&mut self, binding: &u32, _: &Operation) -> Result<u32, String> { Ok(*binding) }
+            fn bind(&mut self, binding: &u32, _: &Operation) -> Result<u32, Code> { Ok(*binding) }
             fn close(&mut self) {}
         }
         let jobs = Mailbox::default();
         let mut worker = Worker::default();
         let ticket = jobs.submit(1, Duration::from_secs(60));
         assert_eq!(worker.process(jobs.next(), |_| Ok(LostPortal)), Processed::Failed(Restore::NotNeeded));
-        assert_eq!(ticket.receive(), Err("portal_unavailable".into()));
+        assert_eq!(ticket.receive(), Err(Code::PortalUnavailable));
         assert!(worker.bound.is_none());
         assert!(worker.portal.is_none());
     }
@@ -490,7 +492,7 @@ mod tests {
         let ticket = jobs.submit(1, Duration::from_secs(1));
         let job = jobs.next();
         drop(ticket);
-        assert_eq!(job.operation.check(), Err("portal_cancelled".into()));
+        assert_eq!(job.operation.check(), Err(Code::PortalCancelled));
     }
 
     #[test]
@@ -504,14 +506,14 @@ mod tests {
             waits.push(worker.backoff);
             worker.process(jobs.next(), |_| {
                 state.opens.fetch_add(1, Ordering::Relaxed);
-                Err::<FakePortal, _>("portal_unavailable".into())
+                Err::<FakePortal, _>(Code::PortalUnavailable)
             });
-            assert_eq!(ticket.receive(), Err("portal_unavailable".into()));
+            assert_eq!(ticket.receive(), Err(Code::PortalUnavailable));
             assert!(worker.portal.is_none());
             assert!(worker.backoff <= RETRY_MAX);
             let quick_retry = jobs.submit(1, Duration::from_secs(1));
             worker.process(jobs.next(), |_| panic!("cooldown must not reopen"));
-            assert_eq!(quick_retry.receive(), Err("portal_unavailable".into()));
+            assert_eq!(quick_retry.receive(), Err(Code::PortalUnavailable));
             // Move the clock boundary without a real retry timer or long sleep.
             worker.retry.as_mut().unwrap().0 = Instant::now();
         }
@@ -556,7 +558,7 @@ mod tests {
         state.refused.store(2, Ordering::Relaxed);
         let changed = jobs.submit(2, Duration::from_secs(1));
         assert_eq!(worker.process(jobs.next(), open), Processed::Failed(Restore::Restored));
-        assert_eq!(changed.receive(), Err("portal_cancelled".into()), "the caller still learns it failed");
+        assert_eq!(changed.receive(), Err(Code::PortalCancelled), "the caller still learns it failed");
         assert_eq!(state.binds.load(Ordering::Relaxed), 3, "the first set is bound again");
         assert_eq!(worker.bound.as_ref().map(|(binding, _)| *binding), Some(1));
         assert!(worker.portal.is_some());
@@ -579,7 +581,7 @@ mod tests {
         worker.portal.as_mut().unwrap().response = Response::Pending;
         let changed = jobs.submit(2, Duration::from_millis(200));
         assert_eq!(worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready))), Processed::Failed(Restore::Restored));
-        assert_eq!(changed.receive(), Err("portal_timeout".into()));
+        assert_eq!(changed.receive(), Err(Code::PortalTimeout));
         assert_eq!(state.opens.load(Ordering::Relaxed), 2, "a new connection binds the first set");
         assert_eq!(worker.bound.as_ref().map(|(binding, _)| *binding), Some(1));
     }
@@ -595,7 +597,7 @@ mod tests {
         worker.portal.as_mut().unwrap().response = Response::Supersede;
         let changed = jobs.submit(2, Duration::from_secs(1));
         assert_eq!(worker.process(jobs.next(), |_| Ok(FakePortal::open(&state, Response::Ready))), Processed::Failed(Restore::NotNeeded));
-        assert_eq!(changed.receive(), Err("portal_cancelled".into()));
+        assert_eq!(changed.receive(), Err(Code::PortalCancelled));
         // The newer bind does the work: the first set is not bound again in between.
         assert_eq!(state.binds.load(Ordering::Relaxed), 2);
         assert!(worker.bound.is_none());
@@ -614,8 +616,8 @@ mod tests {
         assert_eq!(first.receive(), Ok(1));
         state.refuses_all.store(true, Ordering::Relaxed);
         let changed = jobs.submit(2, Duration::from_secs(1));
-        assert_eq!(worker.process(jobs.next(), open), Processed::Failed(Restore::Failed("portal_cancelled".into())));
-        assert_eq!(changed.receive(), Err("portal_cancelled".into()));
+        assert_eq!(worker.process(jobs.next(), open), Processed::Failed(Restore::Failed(Code::PortalCancelled)));
+        assert_eq!(changed.receive(), Err(Code::PortalCancelled));
         assert_eq!(state.binds.load(Ordering::Relaxed), 3, "the first set was not tried again");
         assert!(worker.bound.is_none());
 
@@ -624,7 +626,7 @@ mod tests {
         let mut worker = Worker::default();
         let refused = jobs.submit(3, Duration::from_secs(1));
         assert_eq!(worker.process(jobs.next(), open), Processed::Failed(Restore::NotNeeded));
-        assert_eq!(refused.receive(), Err("portal_cancelled".into()));
+        assert_eq!(refused.receive(), Err(Code::PortalCancelled));
     }
 
     #[test]
@@ -634,7 +636,7 @@ mod tests {
             type Binding = u32;
             type Assigned = u32;
             fn alive(&self) -> bool { true }
-            fn bind(&mut self, binding: &u32, operation: &Operation) -> Result<u32, String> {
+            fn bind(&mut self, binding: &u32, operation: &Operation) -> Result<u32, Code> {
                 operation.cancel();
                 Ok(*binding)
             }
@@ -644,7 +646,7 @@ mod tests {
         let ticket = jobs.submit(1, Duration::from_secs(1));
         let mut worker = Worker::default();
         worker.process(jobs.next(), |_| Ok(LatePortal));
-        assert_eq!(ticket.receive(), Err("portal_cancelled".into()));
+        assert_eq!(ticket.receive(), Err(Code::PortalCancelled));
         assert!(worker.bound.is_none());
     }
 }

@@ -1709,6 +1709,14 @@ export const SETTINGS_ARRAY = [
     },
     // The version of the first-run notice the user acknowledged; 0 for none yet.
     { Category: "TalkAi", Base_Name: "TalkAiProxyNoticeAck", default_value: 0, ui_template_id: "input", logics_template_id: "get_set", base_endpoint_name: "talk_ai_proxy_notice_ack" },
+    // The AI's avatar on the screen (#977, AvatarOverlayController). None of these ends a conversation.
+    { Category: "TalkAi", Base_Name: "TalkAiAvatarOverlay", default_value: false, ui_template_id: "toggle", logics_template_id: "toggle_enable_disable", base_endpoint_name: "talk_ai_avatar_overlay" },
+    // The user's VRM file; empty for none yet.
+    { Category: "TalkAi", Base_Name: "TalkAiAvatarModel", ...TALK_AI_TEXT, logics_template_id: "get_set", base_endpoint_name: "talk_ai_avatar_model" },
+    // "bottom_right" or "bottom_left" of the monitor the main window is on.
+    { Category: "TalkAi", Base_Name: "TalkAiAvatarCorner", default_value: "bottom_right", ui_template_id: "select", logics_template_id: "get_set", base_endpoint_name: "talk_ai_avatar_corner" },
+    // The avatar's height, in percent of the screen's work area (20 to 80).
+    { Category: "TalkAi", Base_Name: "TalkAiAvatarSize", default_value: 40, ui_template_id: "select", logics_template_id: "get_set", base_endpoint_name: "talk_ai_avatar_size" },
 
     // The saved phrases (#445, logics/savedPhrases/savedPhrases.ts): eight slots, each sent from its
     // hotkey or the tray companion's control panel. A set names the slots it changes.

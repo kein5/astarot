@@ -26,10 +26,10 @@ use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::{Endpoint, SourceId};
 use astarot_audio_routing::identity::Device;
 use astarot_audio_routing::snapshot::LOOPBACK_SUFFIX;
-use astarot_transcription::capture::CapturePlatform;
+use astarot_transcription::capture::{CaptureError, CapturePlatform, Code as CaptureCode};
 use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_transcription::realtime::{Admission, Code, Delivery, Options, Session, Update};
-use astarot_transcription::server_vad::{self, ServerVad};
+use astarot_transcription::server_vad::{self, ServerVad, Unusable};
 use astarot_transcription::speechcpp;
 use astarot_transcription::vad::Vad;
 use astarot_translation::http::Cancel;
@@ -387,12 +387,13 @@ impl Core {
             let weak = weak.clone();
             move || {
                 let _holds = &user;
-                weak.upgrade().ok_or_else(|| UiErrorCode::RealtimeSessionFailed.to_string())?.vad_server_url(profile)
+                let core = weak.upgrade().ok_or(Unusable::Code(UiErrorCode::RealtimeSessionFailed))?;
+                core.vad_server_url(profile).map_err(|code| Unusable::from_code(&code))
             }
         });
-        let report: server_vad::Report = Arc::new(move |code: &str| {
+        let report: server_vad::Report = Arc::new(move |why: &Unusable| {
             if let Some(core) = weak.upgrade() {
-                core.vad_unavailable(source, code);
+                core.vad_unavailable(source, why.code());
             }
         });
         Some(Vad(Arc::new(ServerVad::new(resolve, report, server_vad::PYTHON))))
@@ -632,8 +633,8 @@ impl Core {
                     .collect();
                 ok(json!({ "source": source.as_str(), "endpoints": rows, "error_code": null }))
             }
-            Err(code) if code == UiErrorCode::RealtimePlatformUnsupported.as_str() => {
-                ok(json!({ "source": source.as_str(), "endpoints": [], "error_code": code }))
+            Err(error) if error == CaptureCode::RealtimePlatformUnsupported => {
+                ok(json!({ "source": source.as_str(), "endpoints": [], "error_code": UiErrorCode::RealtimePlatformUnsupported.as_str() }))
             }
             Err(_) => ok(json!({ "source": source.as_str(), "endpoints": [], "error_code": UiErrorCode::RealtimeGraphUnavailable.as_str() })),
         }
@@ -976,23 +977,24 @@ impl Core {
     /// the device the recorder opens there (`AudioDevices::target`): the system default while Auto
     /// Select follows it, else the chosen row's endpoint, or the system default when the page lists
     /// none for the source (a speaker on Linux). Otherwise the input chosen in the realtime
-    /// settings. It asks the system for its lists: never called under the state's lock.
+    /// settings. It asks the system for its lists: never called under the state's lock. A failure
+    /// is the start's reason (`details.reason`): the capture's own code, or the core's.
     fn capture_endpoint(&self, settings: &Value, source: Source, platform: &dyn CapturePlatform) -> Result<Endpoint, String> {
+        let reason = |error: CaptureError| error.code().to_owned();
         if crate::voice_settings::follows_devices(&settings[source.as_str()]) {
             let devices = self.audio_devices();
             if devices.saved(source).auto {
-                return platform.default_endpoint(source);
+                return platform.default_endpoint(source).map_err(reason);
             }
             return match devices.target(source, true) {
-                Some(device) if !device.is_no_device() => {
-                    endpoint_of_device(&platform.endpoints(source)?, &device).ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string())
-                }
-                _ => platform.default_endpoint(source),
+                Some(device) if !device.is_no_device() => endpoint_of_device(&platform.endpoints(source).map_err(reason)?, &device)
+                    .ok_or_else(|| UiErrorCode::RealtimeDeviceMissing.to_string()),
+                _ => platform.default_endpoint(source).map_err(reason),
             };
         }
         match pinned_endpoint(settings, source) {
             Ok(Some(endpoint)) => Ok(endpoint),
-            Ok(None) => platform.default_endpoint(source),
+            Ok(None) => platform.default_endpoint(source).map_err(reason),
             Err(code) => Err(code.into()),
         }
     }

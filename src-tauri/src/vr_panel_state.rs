@@ -10,9 +10,10 @@ use std::sync::Mutex;
 use serde_json::Value;
 use tauri::ipc::Channel;
 
+use crate::code::{Code, failed};
+
 pub const MAIN: &str = "main";
 pub const VR_PANEL: &str = "vr_panel";
-pub const FORBIDDEN: &str = "vr_panel_state_forbidden";
 
 #[derive(Default)]
 pub struct VrPanelState {
@@ -21,20 +22,20 @@ pub struct VrPanelState {
 
 impl VrPanelState {
     /// The VR panel's channel replaces any earlier one (a reopened panel subscribes again).
-    pub fn subscribe(&self, sender: &str, channel: Channel<Value>) -> Result<(), String> {
+    pub fn subscribe(&self, sender: &str, channel: Channel<Value>) -> Result<(), Code> {
         if sender != VR_PANEL {
-            return Err(FORBIDDEN.into());
+            return Err(Code::VrPanelStateForbidden);
         }
-        *self.channel.lock().map_err(|_| "vr_panel_state_unavailable".to_string())? = Some(channel);
+        *self.channel.lock().map_err(|_| Code::VrPanelStateUnavailable)? = Some(channel);
         Ok(())
     }
 
     /// Ok(false) when no VR panel listens; the panel asks for the full state when it subscribes.
-    pub fn push(&self, sender: &str, payload: Value) -> Result<bool, String> {
+    pub fn push(&self, sender: &str, payload: Value) -> Result<bool, Code> {
         if sender != MAIN {
-            return Err(FORBIDDEN.into());
+            return Err(Code::VrPanelStateForbidden);
         }
-        let mut slot = self.channel.lock().map_err(|_| "vr_panel_state_unavailable".to_string())?;
+        let mut slot = self.channel.lock().map_err(|_| Code::VrPanelStateUnavailable)?;
         let Some(channel) = slot.as_ref() else {
             return Ok(false);
         };
@@ -69,7 +70,6 @@ pub const PANEL_ROUTES: [&str; 9] = [
 ];
 /// The route window's presets (#1077): the usage presets' ids (#554).
 pub const PANEL_ROUTE_PRESETS: [&str; 4] = ["translation", "nonverbal", "voice_changer", "accessibility"];
-pub const EVENT_INVALID: &str = "vr_panel_event_invalid";
 
 /// What the route window asks of the main window (vr-panel-route): a route's switch or its
 /// translation (`{route, part, value}`), a preset (`{preset}`), or stopping everything
@@ -90,9 +90,9 @@ fn is_route_action(payload: &Value) -> bool {
     }
 }
 
-pub fn check_panel_event(sender: &str, event: &str, payload: &Value) -> Result<(), String> {
+pub fn check_panel_event(sender: &str, event: &str, payload: &Value) -> Result<(), Code> {
     if sender != VR_PANEL {
-        return Err(FORBIDDEN.into());
+        return Err(Code::VrPanelStateForbidden);
     }
     let valid = match event {
         "vr-panel-ready" => payload.is_null(),
@@ -103,14 +103,14 @@ pub fn check_panel_event(sender: &str, event: &str, payload: &Value) -> Result<(
         "vr-panel-route" => is_route_action(payload),
         _ => false,
     };
-    if valid { Ok(()) } else { Err(EVENT_INVALID.into()) }
+    if valid { Ok(()) } else { Err(Code::VrPanelEventInvalid) }
 }
 
 #[tauri::command]
-pub fn vr_panel_send(window: tauri::WebviewWindow, event: String, payload: Value) -> Result<(), String> {
+pub fn vr_panel_send(window: tauri::WebviewWindow, event: String, payload: Value) -> Result<(), Code> {
     use tauri::{Emitter, Manager};
     check_panel_event(window.label(), &event, &payload)?;
-    window.app_handle().emit_to(MAIN, &event, payload).map_err(|_| "vr_panel_state_unavailable".to_string())
+    window.app_handle().emit_to(MAIN, &event, payload).map_err(failed(Code::VrPanelStateUnavailable, "app.vr_panel", "send_event"))
 }
 
 #[tauri::command]
@@ -118,7 +118,7 @@ pub fn vr_panel_state_subscribe(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, VrPanelState>,
     channel: Channel<Value>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     state.subscribe(window.label(), channel)
 }
 
@@ -127,7 +127,7 @@ pub fn vr_panel_state_push(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, VrPanelState>,
     payload: Value,
-) -> Result<bool, String> {
+) -> Result<bool, Code> {
     state.push(window.label(), payload)
 }
 
@@ -156,7 +156,7 @@ mod tests {
         let state = VrPanelState::default();
         for label in [MAIN, "quick_chat", "caption_overlay", "unknown", ""] {
             let (channel, _) = recording();
-            assert_eq!(state.subscribe(label, channel), Err(FORBIDDEN.to_string()), "{label}");
+            assert_eq!(state.subscribe(label, channel), Err(Code::VrPanelStateForbidden), "{label}");
         }
         // Nothing subscribed, so nothing is delivered.
         assert_eq!(state.push(MAIN, serde_json::json!({"MessageLogs": []})), Ok(false));
@@ -168,7 +168,7 @@ mod tests {
         let (channel, received) = recording();
         state.subscribe(VR_PANEL, channel).unwrap();
         for label in [VR_PANEL, "quick_chat", "caption_overlay", "unknown"] {
-            assert_eq!(state.push(label, serde_json::json!({"forged": true})), Err(FORBIDDEN.to_string()), "{label}");
+            assert_eq!(state.push(label, serde_json::json!({"forged": true})), Err(Code::VrPanelStateForbidden), "{label}");
         }
         assert_eq!(state.push(MAIN, serde_json::json!({"TranslationStatus": true})), Ok(true));
         assert_eq!(received.lock().unwrap().as_slice(), [r#"{"TranslationStatus":true}"#]);
@@ -202,7 +202,7 @@ mod tests {
             assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &json!({ "preset": preset })), Ok(()), "{preset}");
         }
         assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &json!({ "stop_all": true })), Ok(()));
-        assert_eq!(check_panel_event(MAIN, "vr-panel-route", &json!({ "stop_all": true })), Err(FORBIDDEN.to_string()));
+        assert_eq!(check_panel_event(MAIN, "vr-panel-route", &json!({ "stop_all": true })), Err(Code::VrPanelStateForbidden));
         for payload in [
             json!({ "route": "voice_rvc", "part": "on" }),
             json!({ "route": "voice_rvc", "part": "on", "value": "yes" }),
@@ -216,7 +216,7 @@ mod tests {
             json!("stop_all"),
             Value::Null,
         ] {
-            assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &payload), Err(EVENT_INVALID.to_string()), "{payload}");
+            assert_eq!(check_panel_event(VR_PANEL, "vr-panel-route", &payload), Err(Code::VrPanelEventInvalid), "{payload}");
         }
     }
 
@@ -229,21 +229,21 @@ mod tests {
         for action in PANEL_VOICE_ACTIONS {
             assert_eq!(check_panel_event(VR_PANEL, "vr-panel-voice", &json!(action)), Ok(()), "{action}");
         }
-        assert_eq!(check_panel_event(MAIN, "vr-panel-voice", &json!("stop")), Err(FORBIDDEN.to_string()));
+        assert_eq!(check_panel_event(MAIN, "vr-panel-voice", &json!("stop")), Err(Code::VrPanelStateForbidden));
         for label in [MAIN, "quick_chat", "caption_overlay", "unknown", ""] {
-            assert_eq!(check_panel_event(label, "vr-panel-ready", &Value::Null), Err(FORBIDDEN.to_string()), "{label}");
+            assert_eq!(check_panel_event(label, "vr-panel-ready", &Value::Null), Err(Code::VrPanelStateForbidden), "{label}");
         }
         // The names Rust sends to the main window cannot be passed off as the panel's.
         for event in ["portal-shortcut", "portal-shortcuts-lost", "app-update-restarting", "caption-overlay-moved", "caption-overlay-font-step",
             "quick-chat-requested", "screencast-ended", "vr-panel-pointer", "vr-panel-state", ""] {
-            assert_eq!(check_panel_event(VR_PANEL, event, &Value::Null), Err(EVENT_INVALID.to_string()), "{event}");
+            assert_eq!(check_panel_event(VR_PANEL, event, &Value::Null), Err(Code::VrPanelEventInvalid), "{event}");
         }
         for (event, payload) in [("vr-panel-ready", json!(1)), ("vr-panel-config-page", json!("yes")),
             ("vr-panel-stdout", json!({ "path": 3 })), ("vr-panel-stdout", json!(null)),
             // Only the two actions: not the RVC switch, mute, or any request of the backend's.
             ("vr-panel-voice", json!("toggle_rvc")), ("vr-panel-voice", json!("toggle_mute")), ("vr-panel-voice", json!(null)),
             ("vr-panel-voice", json!({ "action": "stop" }))] {
-            assert_eq!(check_panel_event(VR_PANEL, event, &payload), Err(EVENT_INVALID.to_string()), "{event} {payload}");
+            assert_eq!(check_panel_event(VR_PANEL, event, &payload), Err(Code::VrPanelEventInvalid), "{event} {payload}");
         }
         assert!(PANEL_EVENTS.iter().all(|event| event.starts_with("vr-panel-")));
     }
@@ -262,8 +262,8 @@ mod tests {
         assert!(panicked.is_err());
         state.clear();
         let (channel, _) = recording();
-        assert_eq!(state.subscribe(VR_PANEL, channel), Err("vr_panel_state_unavailable".to_string()));
-        assert_eq!(state.push(MAIN, serde_json::json!(1)), Err("vr_panel_state_unavailable".to_string()));
+        assert_eq!(state.subscribe(VR_PANEL, channel), Err(Code::VrPanelStateUnavailable));
+        assert_eq!(state.push(MAIN, serde_json::json!(1)), Err(Code::VrPanelStateUnavailable));
     }
 
     #[test]

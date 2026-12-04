@@ -138,6 +138,7 @@ version = "0.7.0"
 dependencies = [
  "astarot-app-identity",
  "astarot-core",
+ "astarot-error-codes",
  "base64 0.23.1",
  "font-kit",
  "gdkx11",

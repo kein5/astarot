@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (176)
+## Keys saved in config.json (180)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -57,6 +57,10 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TALK_AI_PROXY_LOCAL_URL` | str, custom validation | `"http://127.0.0.1:11434/v1"` | batched after 2 seconds |
 | `TALK_AI_PROXY_OPTIONS` | validated by `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | batched after 2 seconds |
 | `TALK_AI_PROXY_NOTICE_ACK` | int (0 to 1_000) | `0` | batched after 2 seconds |
+| `TALK_AI_AVATAR_OVERLAY` | bool | `false` | batched after 2 seconds |
+| `TALK_AI_AVATAR_MODEL` | str, custom validation | `""` | batched after 2 seconds |
+| `TALK_AI_AVATAR_CORNER` | str, custom validation | `"bottom_right"` | batched after 2 seconds |
+| `TALK_AI_AVATAR_SIZE` | int (20 to 80) | `40` | batched after 2 seconds |
 | `USAGE_PRESETS` | validated by `usage_presets` | `["translation"]` | immediately |
 | `USAGE_ENVIRONMENT` | str, custom validation | `"both"` | immediately |
 | `CATALOG_LAYOUT` | str, custom validation | `"grid"` | batched after 2 seconds |
@@ -257,7 +261,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（176件）
+## config.jsonに保存するキー（180件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -303,6 +307,10 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TALK_AI_PROXY_LOCAL_URL` | str、独自の検証 | `"http://127.0.0.1:11434/v1"` | 2秒後にまとめて |
 | `TALK_AI_PROXY_OPTIONS` | 検証 `crate::controller::talk_ai::proxy_options` | `{"resume_seconds": 20, "per_minute": 6, "per_ten_minutes": 30, "auto_stop_minutes": 60, "quiet_greeting": false, "chatbox": false}` | 2秒後にまとめて |
 | `TALK_AI_PROXY_NOTICE_ACK` | int（0〜1_000） | `0` | 2秒後にまとめて |
+| `TALK_AI_AVATAR_OVERLAY` | bool | `false` | 2秒後にまとめて |
+| `TALK_AI_AVATAR_MODEL` | str、独自の検証 | `""` | 2秒後にまとめて |
+| `TALK_AI_AVATAR_CORNER` | str、独自の検証 | `"bottom_right"` | 2秒後にまとめて |
+| `TALK_AI_AVATAR_SIZE` | int（20〜80） | `40` | 2秒後にまとめて |
 | `USAGE_PRESETS` | 検証 `usage_presets` | `["translation"]` | 即時 |
 | `USAGE_ENVIRONMENT` | str、独自の検証 | `"both"` | 即時 |
 | `CATALOG_LAYOUT` | str、独自の検証 | `"grid"` | 2秒後にまとめて |

@@ -26,7 +26,7 @@ use astarot_core::config::Platform;
 use astarot_core::controller::{RealtimeLimits, Services};
 use astarot_core::vr_overlay::runtime::fake::FakeVr;
 use astarot_translation::fake::FakeProviders;
-use astarot_transcription::capture::Source;
+use astarot_transcription::capture::{CaptureError, Code as CaptureCode, Source};
 
 const TRANSLATE: &str = "/deepl-free/v2/translate";
 
@@ -194,6 +194,20 @@ fn endpoints_and_models_come_from_the_devices_and_the_server() {
     );
     let answer = run.ui.request("/get/data/realtime_asr_endpoints", Some(json!({ "source": "both" })));
     assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(400), "realtime_source_invalid"));
+
+    // A list the system cannot give says why beside no endpoints (#1796): a system without capture
+    // says so, and any other failure is a graph that could not be read, the route's own included.
+    let listed = |error: CaptureError| {
+        run.capture.fail_listing(Source::Mic, Some(error));
+        run.ui.ok("/get/data/realtime_asr_endpoints", Some(json!({ "source": "mic" })))
+    };
+    let unlisted = |code: &str| json!({ "source": "mic", "endpoints": [], "error_code": code });
+    assert_eq!(listed(CaptureCode::RealtimePlatformUnsupported.into()), unlisted("realtime_platform_unsupported"));
+    assert_eq!(listed(CaptureCode::RealtimeGraphUnavailable.into()), unlisted("realtime_graph_unavailable"));
+    let route = astarot_audio_routing::Error::new(astarot_audio_routing::Code::WasapiUnavailable);
+    assert_eq!(listed(route.into()), unlisted("realtime_graph_unavailable"));
+    run.capture.fail_listing(Source::Mic, None);
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_endpoints", Some(json!({ "source": "mic" }))), endpoints);
 
     let models = run.ui.ok("/get/data/realtime_asr_models", None);
     assert_eq!(models["error_code"], Value::Null);
@@ -1226,10 +1240,11 @@ fn a_microphone_whose_open_waits_is_reported_as_waiting() {
 
 #[test]
 fn a_microphone_windows_holds_or_refuses_is_told_as_such() {
-    // The reason Mic input's switch gives when its microphone's open fails with `code`.
-    let reason = |code: &str| {
+    // The reason Mic input's switch gives when its microphone's open fails with `code`, as
+    // WASAPI fails it: a code of the audio route's table.
+    let reason = |code: astarot_audio_routing::Code| {
         let run = start(Platform::Linux, json!({}), true);
-        run.capture.refuse_with("alsa.mic", code);
+        run.capture.refuse_with("alsa.mic", astarot_audio_routing::Error::new(code));
         let mark = run.ui.lines().len();
         assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
         let failed = run.ui.wait_from(mark, "the failure", |l| l["endpoint"] == "/set/enable/transcription_send" && l["status"] == 400);
@@ -1237,10 +1252,11 @@ fn a_microphone_windows_holds_or_refuses_is_told_as_such() {
         run.ui.stop();
         failed["result"]["details"]["reason"].as_str().unwrap_or_default().to_string()
     };
-    assert_eq!(reason("asr_capture_start_timeout"), "asr_capture_start_timeout");
-    assert_eq!(reason("asr_capture_stream_create_failed"), "asr_capture_stream_create_failed");
+    use astarot_audio_routing::Code as Route;
+    assert_eq!(reason(Route::AsrCaptureStartTimeout), "asr_capture_start_timeout");
+    assert_eq!(reason(Route::AsrCaptureStreamCreateFailed), "asr_capture_stream_create_failed");
     // Another failure to open is still a capture that stopped.
-    assert_eq!(reason("asr_capture_endpoint_missing"), "realtime_capture_failed");
+    assert_eq!(reason(Route::AsrCaptureEndpointMissing), "realtime_capture_failed");
 }
 
 #[test]

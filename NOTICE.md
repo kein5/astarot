@@ -197,7 +197,10 @@ the builds contain no Python: the Python packages in `pyproject.toml` (resolved
 in `uv.lock`) are used only by the development tools and the tests, and carry
 their own licenses.
 JavaScript dependencies are listed in `package.json`. Rust dependencies are
-covered in the next section.
+covered in the next section. The AI's avatar window (#977) bundles three.js
+(MIT, three.js authors) and @pixiv/three-vrm with its packages (MIT, pixiv
+Inc.) into its own page; no VRM model is bundled, and the window draws only a
+file the user chooses.
 
 ## Rust crates in VRCT-VOX builds
 

@@ -21,6 +21,7 @@ import * as routeState from "../voice/routeState.ts";
 import * as pendingVoiceRequest from "../voice/pendingVoiceRequest.ts";
 import * as realtimeCaptionState from "../transcription/realtimeCaptionState.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
+import * as avatarCueShapes from "../avatarOverlay/cues.ts";
 import { allReceivers, receiverName, registerReceivers } from "../state/domainReceivers.ts";
 import { allDomainLifecycles, registerDomainLifecycle } from "../state/domainLifecycle.ts";
 import type { ExitExpectingSession } from "../common/sidecarExitExpectation.ts";
@@ -144,6 +145,7 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
         "../transcription/realtimeCaptionState": {}, "./messageLogLimit": {} }],
     ["./common/useVolume", "../common/useVolume.ts", { "@store": {} }],
     ["./avatarParameters/useAvatarParameterControl", "../avatarParameters/useAvatarParameterControl.ts", { "./avatarParameters.ts": { avatarControlActions: {} } }],
+    ["./avatarOverlay/useTalkAiAvatar", "../avatarOverlay/useTalkAiAvatar.ts", { "./cues.ts": avatarCueShapes }],
     ["./main/useMainFunction", "../main/useMainFunction.ts", { "@store": {} }],
     ["./main/useSwitchBlocks", "../main/useSwitchBlocks.ts", { "@store": {}, "./switchBlocks.ts": switchBlocksModule,
         "../translation/useTranslationSetup": {}, "../ocr/useOcrSetup": {}, "../setup/useFirstRunSetup": {} }],

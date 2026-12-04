@@ -30,6 +30,9 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewWindow};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update};
+use astarot_error_codes::{Detail, DiagnosticCause};
+
+use crate::code::{Code, report};
 
 /// The owner of the project's releases. Their downloads are the only ones taken ([`project_download`]).
 const OWNER: &str = "kein5";
@@ -43,6 +46,8 @@ const STABLE_MANIFEST: &str = "https://vrct-vox-updates.kei9d09.workers.dev/late
 /// (`tools/update_channels.py`). The app no longer reads the release list for it.
 const BETA_MANIFEST: &str = "https://vrct-vox-updates.kei9d09.workers.dev/beta/latest.json";
 const RELEASES_API: &str = "https://api.github.com/repos/kein5/astarot/releases?per_page=30";
+/// Where an update fails, in the app's log.
+const ORIGIN: &str = "app.update";
 const MANIFEST_NAME: &str = "latest.json";
 
 /// How this copy of the app was installed, which decides what an update can do.
@@ -279,8 +284,12 @@ pub fn find_release(releases: &[GithubRelease], channel: &str, wanted: &str) -> 
         .find(|(version, _)| *version == wanted)
 }
 
-/// The project's releases from the GitHub API, newest 30, without authentication.
-async fn fetch_releases() -> Result<Vec<GithubRelease>, String> {
+/// The project's releases from the GitHub API, newest 30, without authentication. A failure is
+/// told by the step that failed and the status the API answered with (#1796).
+async fn fetch_releases() -> Result<Vec<GithubRelease>, DiagnosticCause> {
+    fn step<E>(reason: &'static str) -> impl FnOnce(E) -> DiagnosticCause {
+        move |_| DiagnosticCause::new(ORIGIN, reason)
+    }
     // The updater installs the same provider before its own requests.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -289,18 +298,18 @@ async fn fetch_releases() -> Result<Vec<GithubRelease>, String> {
         .user_agent("ASTAROT-updater")
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|error| error.to_string())?;
+        .map_err(step("release_list_client"))?;
     let response = client
         .get(RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(step("release_list_request"))?;
     if !response.status().is_success() {
-        return Err(format!("GitHub API answered {}", response.status()));
+        return Err(DiagnosticCause::new(ORIGIN, "release_list_status").with(Detail::HttpStatus(response.status().as_u16())));
     }
-    let body = response.bytes().await.map_err(|error| error.to_string())?;
-    let releases: Vec<GithubRelease> = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+    let body = response.bytes().await.map_err(step("release_list_body"))?;
+    let releases: Vec<GithubRelease> = serde_json::from_slice(&body).map_err(step("release_list_json"))?;
     for url in foreign_manifests(&releases) {
         crate::startup_log(&format!("Update: skipped a latest.json outside the project's downloads: {url}"));
     }
@@ -311,7 +320,7 @@ async fn fetch_releases() -> Result<Vec<GithubRelease>, String> {
 /// and the update page's check at start run at the same time; one request serves both.
 const CHECK_REUSE: Duration = Duration::from_secs(30);
 
-type LatestCheck = Result<Option<Update>, String>;
+type LatestCheck = Result<Option<Update>, Code>;
 
 /// What `app_update_install` installs: the update the check of the channel asked for last found
 /// (#1017). A check of another channel drops the update at once, also when it is refused
@@ -362,9 +371,9 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-fn acquire(state: &AppUpdateState) -> Result<BusyGuard<'_>, String> {
+fn acquire(state: &AppUpdateState) -> Result<BusyGuard<'_>, Code> {
     if state.busy.swap(true, Ordering::SeqCst) {
-        return Err("update_busy".into());
+        return Err(Code::UpdateBusy);
     }
     Ok(BusyGuard(&state.busy))
 }
@@ -400,14 +409,14 @@ fn build_updater<R: Runtime>(
     target: &str,
     endpoints: Vec<Url>,
     exactly: Option<semver::Version>,
-) -> Result<Updater, String> {
+) -> Result<Updater, Code> {
     // The Windows installer fetches its package again; there is no edition to name (#288).
     let mut builder = app
         .updater_builder()
         .target(target)
         .timeout(Duration::from_secs(30))
         .endpoints(endpoints)
-        .map_err(|error| error.to_string())?;
+        .map_err(|_| report(Code::UpdateCheckFailed, &DiagnosticCause::new(ORIGIN, "updater_endpoints")))?;
     if let Some(wanted) = exactly {
         builder = builder.version_comparator(move |_, release| release.version == wanted);
     }
@@ -425,46 +434,48 @@ fn build_updater<R: Runtime>(
     });
     builder.build().map_err(|error| {
         crate::startup_log(&format!("Update: updater unavailable: {error}"));
-        "update_check_failed".to_string()
+        Code::UpdateCheckFailed
     })
 }
 
-fn check_error_code(error: &tauri_plugin_updater::Error) -> &'static str {
+fn check_error_code(error: &tauri_plugin_updater::Error) -> Code {
     match error {
         // No latest.json (a release from before the updater) or no entry for this target.
         tauri_plugin_updater::Error::ReleaseNotFound
         | tauri_plugin_updater::Error::TargetNotFound(_)
-        | tauri_plugin_updater::Error::TargetsNotFound(_) => "update_metadata_missing",
-        _ => "update_check_failed",
+        | tauri_plugin_updater::Error::TargetsNotFound(_) => Code::UpdateMetadataMissing,
+        _ => Code::UpdateCheckFailed,
     }
 }
 
-fn download_error_code(error: &tauri_plugin_updater::Error) -> &'static str {
+fn download_error_code(error: &tauri_plugin_updater::Error) -> Code {
     match error {
         tauri_plugin_updater::Error::Minisign(_)
         | tauri_plugin_updater::Error::Base64(_)
         | tauri_plugin_updater::Error::SignatureUtf8(_)
         | tauri_plugin_updater::Error::SignedVersionMismatch { .. }
-        | tauri_plugin_updater::Error::MissingSignedVersion => "update_signature_invalid",
-        _ => "update_download_failed",
+        | tauri_plugin_updater::Error::MissingSignedVersion => Code::UpdateSignatureInvalid,
+        _ => Code::UpdateDownloadFailed,
     }
 }
 
 /// Asks for the newest release of `channel`. The updater offers only a version newer than the
 /// running one, so a stable channel on a beta build waits for the next stable release (#466).
 async fn check_channel<R: Runtime>(app: &AppHandle<R>, target: &str, channel: &'static str) -> LatestCheck {
-    let stable = Url::parse(STABLE_MANIFEST).map_err(|error| error.to_string())?;
+    // The two addresses are written in the code; a typo is the only way they fail to parse.
+    let manifest = |address, reason| Url::parse(address).map_err(|_| report(Code::UpdateCheckFailed, &DiagnosticCause::new(ORIGIN, reason)));
+    let stable = manifest(STABLE_MANIFEST, "stable_manifest_address")?;
     let mut endpoints = Vec::new();
     if channel == "beta" {
         // The Worker's beta channel first; the updater asks the next endpoint when one fails, so
         // the stable channel still answers while the beta one cannot (#466).
-        endpoints.push(Url::parse(BETA_MANIFEST).map_err(|error| error.to_string())?);
+        endpoints.push(manifest(BETA_MANIFEST, "beta_manifest_address")?);
     }
     endpoints.push(stable);
     let updater = build_updater(app, target, endpoints, None)?;
     updater.check().await.map_err(|error| {
         crate::startup_log(&format!("Update check failed: {error}"));
-        check_error_code(&error).to_string()
+        check_error_code(&error)
     })
 }
 
@@ -520,7 +531,7 @@ fn restart_if_core_stopped<R: Runtime>(app: &AppHandle<R>) -> bool {
 /// installer did not start) restarts the app through [`restart_if_core_stopped`]. A writable
 /// AppImage (`appimage`) is replaced here, in one rename ([`replace_appimage`]), not by the
 /// updater, which writes the new file over the current one.
-async fn download_and_install(update: &Update, appimage: Option<&Path>, mut progress: impl FnMut(InstallProgress)) -> Result<(), &'static str> {
+async fn download_and_install(update: &Update, appimage: Option<&Path>, mut progress: impl FnMut(InstallProgress)) -> Result<(), Code> {
     let mut downloaded = 0u64;
     let bytes = update
         .download(
@@ -541,17 +552,17 @@ async fn download_and_install(update: &Update, appimage: Option<&Path>, mut prog
         // The same check the updater's own install makes, then a replacement in one rename.
         update.verify(&bytes).map_err(|error| {
             crate::startup_log(&format!("Update verification failed: {error}"));
-            "update_signature_invalid"
+            Code::UpdateSignatureInvalid
         })?;
         return replace_appimage(appimage, &bytes).map_err(|error| {
             crate::startup_log(&format!("Update install failed: {}", error.kind()));
-            "update_install_failed"
+            Code::UpdateInstallFailed
         });
     }
     // Windows: starts the installer and exits.
     update.install(bytes).map_err(|error| {
         crate::startup_log(&format!("Update install failed: {error}"));
-        "update_install_failed"
+        Code::UpdateInstallFailed
     })
 }
 
@@ -635,8 +646,8 @@ pub fn clean_up_after_updates<R: Runtime>(app: &AppHandle<R>) {
 }
 
 // The main window, and the settings window whose Updater page asks (#1236).
-fn main_only<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
-    if crate::settings_window::main_or_settings(window.label()) { Ok(()) } else { Err("update_forbidden".into()) }
+fn main_only<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), Code> {
+    if crate::settings_window::main_or_settings(window.label()) { Ok(()) } else { Err(Code::UpdateForbidden) }
 }
 
 #[derive(Serialize)]
@@ -649,7 +660,7 @@ pub struct UpdateInfo {
 }
 
 #[tauri::command]
-pub fn app_update_info<R: Runtime>(window: WebviewWindow<R>, app: AppHandle<R>) -> Result<UpdateInfo, String> {
+pub fn app_update_info<R: Runtime>(window: WebviewWindow<R>, app: AppHandle<R>) -> Result<UpdateInfo, Code> {
     main_only(&window)?;
     let kind = install_kind(&app);
     let version = &app.package_info().version;
@@ -679,15 +690,15 @@ pub async fn app_update_check<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, AppUpdateState>,
     channel: Option<String>,
-) -> Result<CheckResult, String> {
+) -> Result<CheckResult, Code> {
     main_only(&window)?;
     let kind = install_kind(&app);
     let Some(target) = kind.checking_target() else {
-        return Err("update_unsupported".into());
+        return Err(Code::UpdateUnsupported);
     };
     // The update channel the settings name (#466); the build's without one.
     let channel = update_channel(channel.as_deref(), &app.package_info().version);
-    state.pending.lock().map_err(|_| "update_check_failed".to_string())?.ask(channel);
+    state.pending.lock().map_err(|_| Code::UpdateCheckFailed)?.ask(channel);
     let _busy = acquire(&state)?;
     let update = check_latest(&app, &state, target, channel).await?;
     let result = CheckResult {
@@ -700,7 +711,7 @@ pub async fn app_update_check<R: Runtime>(
     state
         .pending
         .lock()
-        .map_err(|_| "update_check_failed".to_string())?
+        .map_err(|_| Code::UpdateCheckFailed)?
         .found(channel, update.filter(|_| kind.mode() == "install"));
     Ok(result)
 }
@@ -722,32 +733,31 @@ pub async fn app_update_install<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, AppUpdateState>,
     on_progress: Channel<InstallProgress>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     main_only(&window)?;
     if install_kind(&app).mode() != "install" {
-        return Err("update_unsupported".into());
+        return Err(Code::UpdateUnsupported);
     }
     let _busy = acquire(&state)?;
     let update = state
         .pending
         .lock()
-        .map_err(|_| "update_install_failed".to_string())?
+        .map_err(|_| Code::UpdateInstallFailed)?
         .update
         .clone()
-        .ok_or_else(|| "update_not_checked".to_string())?;
+        .ok_or(Code::UpdateNotChecked)?;
     download_and_install(&update, replaced_appimage(&app).as_deref(), |progress| {
         let _ = on_progress.send(progress);
     })
     .await
-    .map_err(|code| {
+    .inspect_err(|_| {
         restart_if_core_stopped(&app);
-        code.to_string()
     })?;
     app.restart();
 }
 
 /// `/run/software_update_info` from a check: the version found, or none.
-fn update_info(found: Result<Option<&str>, &str>) -> Value {
+fn update_info(found: Result<Option<&str>, Code>) -> Value {
     match found {
         Ok(Some(version)) => json!({ "is_update_available": true, "new_version": version }),
         // Python's answer when the check failed or found nothing newer.
@@ -756,8 +766,8 @@ fn update_info(found: Result<Option<&str>, &str>) -> Value {
 }
 
 /// What the core reports for an `update_*` code of [`download_and_install`] or of the check.
-fn outcome_of(code: &str) -> UpdateOutcome {
-    if code == "update_signature_invalid" { UpdateOutcome::VerifyFailed } else { UpdateOutcome::DownloadFailed }
+fn outcome_of(code: Code) -> UpdateOutcome {
+    if code == Code::UpdateSignatureInvalid { UpdateOutcome::VerifyFailed } else { UpdateOutcome::DownloadFailed }
 }
 
 /// The updater behind the core's update endpoints (`docs/internals/core-integration.md`,
@@ -772,34 +782,30 @@ impl<R: Runtime> CoreUpdates<R> {
         Self { app }
     }
 
-    async fn install_async(&self, target_version: Option<&str>, channel: &'static str) -> Result<(), &'static str> {
+    async fn install_async(&self, target_version: Option<&str>, channel: &'static str) -> Result<(), Code> {
         let app = &self.app;
         let kind = install_kind(app);
         // A ZIP, a tar.gz, a read-only AppImage or a package is updated by the user or the
         // package manager; the update page says how.
         let target = match (kind.mode(), kind.target()) {
             ("install", Some(target)) => target,
-            _ => return Err("update_unsupported"),
+            _ => return Err(Code::UpdateUnsupported),
         };
         let state = app.state::<AppUpdateState>();
-        let _busy = acquire(&state).map_err(|_| "update_busy")?;
+        let _busy = acquire(&state)?;
         let update = match target_version {
-            None => check_latest(app, &state, target, channel).await.map_err(|_| "update_check_failed")?,
+            None => check_latest(app, &state, target, channel).await.map_err(|_| Code::UpdateCheckFailed)?,
             Some(wanted) => {
-                let releases = fetch_releases().await.map_err(|error| {
-                    crate::startup_log(&format!("Update: release list unavailable: {error}"));
-                    "update_check_failed"
-                })?;
-                let (version, manifest) = find_release(&releases, channel, wanted).ok_or("update_not_listed")?;
-                let updater = build_updater(app, target, vec![manifest], Some(version))
-                    .map_err(|_| "update_check_failed")?;
+                let releases = fetch_releases().await.map_err(|cause| report(Code::UpdateCheckFailed, &cause))?;
+                let (version, manifest) = find_release(&releases, channel, wanted).ok_or(Code::UpdateNotListed)?;
+                let updater = build_updater(app, target, vec![manifest], Some(version))?;
                 updater.check().await.map_err(|error| {
                     crate::startup_log(&format!("Update check failed: {error}"));
                     check_error_code(&error)
                 })?
             }
         };
-        let update = update.ok_or("update_not_found")?;
+        let update = update.ok_or(Code::UpdateNotFound)?;
         download_and_install(&update, replaced_appimage(app).as_deref(), |_| {}).await
     }
 }
@@ -813,7 +819,7 @@ impl<R: Runtime> SoftwareUpdates for CoreUpdates<R> {
         let state = self.app.state::<AppUpdateState>();
         let channel = update_channel(Some(channel), &self.app.package_info().version);
         let result = tauri::async_runtime::block_on(check_latest(&self.app, &state, target, channel));
-        update_info(result.as_ref().map(|update| update.as_ref().map(|update| update.version.as_str())).map_err(String::as_str))
+        update_info(result.as_ref().map(|update| update.as_ref().map(|update| update.version.as_str())).map_err(|code| *code))
     }
 
     fn releases(&self, channel: &str) -> Vec<Value> {
@@ -826,8 +832,8 @@ impl<R: Runtime> SoftwareUpdates for CoreUpdates<R> {
                 .into_iter()
                 .filter_map(|entry| serde_json::to_value(entry).ok())
                 .collect(),
-            Err(error) => {
-                crate::startup_log(&format!("Update: release list unavailable: {error}"));
+            Err(cause) => {
+                crate::startup_log(&format!("Update: release list unavailable: {cause}"));
                 Vec::new()
             }
         }
@@ -1076,10 +1082,10 @@ mod tests {
         assert_eq!(update_info(Ok(Some("0.6.0"))), serde_json::json!({ "is_update_available": true, "new_version": "0.6.0" }));
         let none = serde_json::json!({ "is_update_available": false, "new_version": "" });
         assert_eq!(update_info(Ok(None)), none);
-        assert_eq!(update_info(Err("update_check_failed")), none);
-        assert_eq!(outcome_of("update_signature_invalid"), UpdateOutcome::VerifyFailed);
-        for code in ["update_download_failed", "update_install_failed", "update_unsupported", "update_busy",
-            "update_not_listed", "update_not_found", "update_check_failed", "update_metadata_missing"] {
+        assert_eq!(update_info(Err(Code::UpdateCheckFailed)), none);
+        assert_eq!(outcome_of(Code::UpdateSignatureInvalid), UpdateOutcome::VerifyFailed);
+        for code in [Code::UpdateDownloadFailed, Code::UpdateInstallFailed, Code::UpdateUnsupported, Code::UpdateBusy,
+            Code::UpdateNotListed, Code::UpdateNotFound, Code::UpdateCheckFailed, Code::UpdateMetadataMissing] {
             assert_eq!(outcome_of(code), UpdateOutcome::DownloadFailed, "{code}");
         }
     }
@@ -1124,10 +1130,10 @@ mod tests {
     fn a_second_check_or_install_waits_for_the_first_to_end() {
         let state = AppUpdateState::default();
         let first = acquire(&state).unwrap();
-        assert_eq!(acquire(&state).err(), Some("update_busy".to_string()));
+        assert_eq!(acquire(&state).err(), Some(Code::UpdateBusy));
         drop(first);
         let second = acquire(&state).unwrap();
-        assert_eq!(acquire(&state).err(), Some("update_busy".to_string()));
+        assert_eq!(acquire(&state).err(), Some(Code::UpdateBusy));
         drop(second);
         assert!(acquire(&state).is_ok());
     }
@@ -1141,19 +1147,19 @@ mod tests {
         use tauri_plugin_updater::Error;
         for error in [Error::ReleaseNotFound, Error::TargetNotFound("linux-x86_64".into()),
             Error::TargetsNotFound(vec!["linux-x86_64".into(), "linux-x86_64-appimage".into()])] {
-            assert_eq!(check_error_code(&error), "update_metadata_missing", "{error}");
-            assert_eq!(download_error_code(&error), "update_download_failed", "{error}");
+            assert_eq!(check_error_code(&error), Code::UpdateMetadataMissing, "{error}");
+            assert_eq!(download_error_code(&error), Code::UpdateDownloadFailed, "{error}");
         }
         let not_base64 = base64::engine::general_purpose::STANDARD.decode("not base64!").unwrap_err();
         for error in [Error::Base64(not_base64), Error::SignatureUtf8("\u{fffd}".into()),
             Error::SignedVersionMismatch { signed: "0.6.0".into(), announced: "0.7.0".into() }, Error::MissingSignedVersion] {
-            assert_eq!(download_error_code(&error), "update_signature_invalid", "{error}");
-            assert_eq!(check_error_code(&error), "update_check_failed", "{error}");
+            assert_eq!(download_error_code(&error), Code::UpdateSignatureInvalid, "{error}");
+            assert_eq!(check_error_code(&error), Code::UpdateCheckFailed, "{error}");
         }
         for error in [Error::Network("connection reset".into()), Error::Io(std::io::Error::other("disk full")),
             Error::InsecureTransportProtocol, Error::InvalidUpdaterFormat] {
-            assert_eq!(check_error_code(&error), "update_check_failed", "{error}");
-            assert_eq!(download_error_code(&error), "update_download_failed", "{error}");
+            assert_eq!(check_error_code(&error), Code::UpdateCheckFailed, "{error}");
+            assert_eq!(download_error_code(&error), Code::UpdateDownloadFailed, "{error}");
         }
     }
 
@@ -1359,9 +1365,9 @@ mod tests {
             assert_eq!(info, json!({ "kind": "development", "mode": "disabled", "channel": "beta", "current_version": "0.8.0-beta.2",
                 "package_manager": null }), "{label}");
             let check = tauri::async_runtime::block_on(app_update_check(page.clone(), app.handle().clone(), app.state(), Some("stable".into())));
-            assert_eq!(check.err(), Some("update_unsupported".into()), "{label}");
+            assert_eq!(check.err(), Some(Code::UpdateUnsupported), "{label}");
             let install = tauri::async_runtime::block_on(app_update_install(page, app.handle().clone(), app.state(), Channel::new(|_| Ok(()))));
-            assert_eq!(install, Err("update_unsupported".into()), "{label}");
+            assert_eq!(install, Err(Code::UpdateUnsupported), "{label}");
         }
         assert!(untouched(&app));
         let stable = mock_app("0.8.0");
@@ -1377,11 +1383,11 @@ mod tests {
         let app = mock_app("0.8.0");
         for label in ["quick_chat", "companion_panel", "vr_panel", "caption_overlay", "Main"] {
             let other = window(&app, label);
-            assert_eq!(app_update_info(other.clone(), app.handle().clone()).err(), Some("update_forbidden".into()), "{label}");
+            assert_eq!(app_update_info(other.clone(), app.handle().clone()).err(), Some(Code::UpdateForbidden), "{label}");
             let check = tauri::async_runtime::block_on(app_update_check(other.clone(), app.handle().clone(), app.state(), None));
-            assert_eq!(check.err(), Some("update_forbidden".into()), "{label}");
+            assert_eq!(check.err(), Some(Code::UpdateForbidden), "{label}");
             let install = tauri::async_runtime::block_on(app_update_install(other, app.handle().clone(), app.state(), Channel::new(|_| Ok(()))));
-            assert_eq!(install, Err("update_forbidden".into()), "{label}");
+            assert_eq!(install, Err(Code::UpdateForbidden), "{label}");
         }
         assert!(untouched(&app));
     }

@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (584: get 257, set 147, delete 13, enable 52, disable 55, run 60)
+## Requests (593: get 261, set 150, delete 13, enable 53, disable 56, run 60)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -394,6 +394,15 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/disable/talk_ai_local_vision` | disable | accepted | useTalkAi.setSuccessTalkAiLocalVision |  |
 | `/get/data/talk_ai_auth_key` | get | accepted | useTalkAiSession.updateKey | masked in the log |
 | `/set/data/talk_ai_auth_key` | set | accepted | useTalkAiSession.answerKey | masked in the log |
+| `/get/data/talk_ai_avatar_overlay` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarOverlay |  |
+| `/set/enable/talk_ai_avatar_overlay` | enable | accepted | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
+| `/set/disable/talk_ai_avatar_overlay` | disable | accepted | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
+| `/get/data/talk_ai_avatar_model` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarModel |  |
+| `/set/data/talk_ai_avatar_model` | set | accepted | useTalkAi.setSuccessTalkAiAvatarModel |  |
+| `/get/data/talk_ai_avatar_corner` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarCorner |  |
+| `/set/data/talk_ai_avatar_corner` | set | accepted | useTalkAi.setSuccessTalkAiAvatarCorner |  |
+| `/get/data/talk_ai_avatar_size` | get | accepted | useTalkAi.updateFromBackendTalkAiAvatarSize |  |
+| `/set/data/talk_ai_avatar_size` | set | accepted | useTalkAi.setSuccessTalkAiAvatarSize |  |
 | `/get/data/talk_ai_status` | get | accepted | useTalkAiSession.updateStatus |  |
 | `/run/check_talk_ai_local_server` | run | accepted | useTalkAiSession.answerCheck |  |
 | `/get/data/talk_ai_screen_interval_ms` | get | accepted | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
@@ -603,7 +612,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/gpu_memory` | get | accepted | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
 
-## Notifications (core to UI, 94)
+## Notifications (core to UI, 95)
 
 Messages that the core sends on its own, apart from the answers to requests. The core sends one with `Core::notify(name, result)`, and `RUN_MAPPING` in `controller/mod.rs` turns the name into the endpoint. A name that is not in the table is stopped when it is sent (contract CT-02, `tests/run_mapping.rs`).
 
@@ -700,6 +709,7 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `secret_store_failed` | `/run/secret_store_failed` | (receive only) |
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
+| `talk_ai_avatar` | `/run/talk_ai_avatar` | useTalkAiAvatar.updateCue |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
@@ -725,7 +735,7 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (63)
+## Routes only in the UI (64)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
@@ -783,6 +793,7 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/speaker_vad_filter`
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
+- `/set/data/talk_ai_avatar_overlay`
 - `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`
@@ -805,7 +816,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（584件: 取得 257、設定 147、削除 13、有効化 52、無効化 55、実行 60）
+## 要求（593件: 取得 261、設定 150、削除 13、有効化 53、無効化 56、実行 60）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1187,6 +1198,15 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/disable/talk_ai_local_vision` | 無効化 | 可 | useTalkAi.setSuccessTalkAiLocalVision |  |
 | `/get/data/talk_ai_auth_key` | 取得 | 可 | useTalkAiSession.updateKey | ログで伏せる |
 | `/set/data/talk_ai_auth_key` | 設定 | 可 | useTalkAiSession.answerKey | ログで伏せる |
+| `/get/data/talk_ai_avatar_overlay` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarOverlay |  |
+| `/set/enable/talk_ai_avatar_overlay` | 有効化 | 可 | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
+| `/set/disable/talk_ai_avatar_overlay` | 無効化 | 可 | useTalkAi.setSuccessTalkAiAvatarOverlay |  |
+| `/get/data/talk_ai_avatar_model` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarModel |  |
+| `/set/data/talk_ai_avatar_model` | 設定 | 可 | useTalkAi.setSuccessTalkAiAvatarModel |  |
+| `/get/data/talk_ai_avatar_corner` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarCorner |  |
+| `/set/data/talk_ai_avatar_corner` | 設定 | 可 | useTalkAi.setSuccessTalkAiAvatarCorner |  |
+| `/get/data/talk_ai_avatar_size` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiAvatarSize |  |
+| `/set/data/talk_ai_avatar_size` | 設定 | 可 | useTalkAi.setSuccessTalkAiAvatarSize |  |
 | `/get/data/talk_ai_status` | 取得 | 可 | useTalkAiSession.updateStatus |  |
 | `/run/check_talk_ai_local_server` | 実行 | 可 | useTalkAiSession.answerCheck |  |
 | `/get/data/talk_ai_screen_interval_ms` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiScreenIntervalMs |  |
@@ -1396,7 +1416,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
-## 通知（中核からUIへ、94件）
+## 通知（中核からUIへ、95件）
 
 要求への応答とは別に、中核が自分から送るメッセージ。`Core::notify(名前, 結果)`で送り、名前は`controller/mod.rs`の`RUN_MAPPING`で終点に変わる。表にない名前は送る時点で止まる（契約のCT-02、`tests/run_mapping.rs`）。
 
@@ -1493,6 +1513,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `secret_store_failed` | `/run/secret_store_failed` | （受け取るだけ） |
 | `talk_ai_status` | `/run/talk_ai_status` | useTalkAiSession.updateStatus |
 | `talk_ai_proxy_transcript` | `/run/talk_ai_proxy_transcript` | useTalkAiProxy.updateTranscript |
+| `talk_ai_avatar` | `/run/talk_ai_avatar` | useTalkAiAvatar.updateCue |
 | `enable_osc_query` | `/run/enable_osc_query` | useHandleOscQuery.handleOscQuery |
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
@@ -1518,7 +1539,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（63件）
+## UIだけにあるルート（64件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -1576,6 +1597,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/speaker_vad_filter`
 - `/set/data/start_speech_servers_at_launch`
 - `/set/data/steamvr_auto_launch`
+- `/set/data/talk_ai_avatar_overlay`
 - `/set/data/talk_ai_local_vision`
 - `/set/data/telemetry`
 - `/set/data/tray_companion_hexagram`

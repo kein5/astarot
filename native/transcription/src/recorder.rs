@@ -15,7 +15,7 @@
 
 use astarot_error_codes::UiErrorCode;
 use crate::Transcript;
-use crate::capture::{Capture, CapturePlatform, Source, Target};
+use crate::capture::{Capture, CaptureError, CapturePlatform, Source, Target};
 use crate::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
 use crate::energy::EnergyListener;
 use crate::pcm;
@@ -199,7 +199,7 @@ impl Recorder {
                 }
             });
             let failing = Arc::clone(&shared);
-            let on_error = Box::new(move |_code: &str| failing.fail(Failure::READ));
+            let on_error = Box::new(move |_: &CaptureError| failing.fail(Failure::READ));
             if let Ok(capture) =
                 platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error)
             {

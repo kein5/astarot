@@ -1882,6 +1882,51 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/talk_ai_avatar_overlay",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/talk_ai_avatar_overlay",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/talk_ai_avatar_overlay",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_avatar_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_avatar_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_avatar_corner",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_avatar_corner",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_avatar_size",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_avatar_size",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/talk_ai_status",
       "wait_for_init": false,
       "immediate": false
@@ -3286,6 +3331,10 @@
     {
       "name": "talk_ai_proxy_transcript",
       "endpoint": "/run/talk_ai_proxy_transcript"
+    },
+    {
+      "name": "talk_ai_avatar",
+      "endpoint": "/run/talk_ai_avatar"
     },
     {
       "name": "enable_osc_query",
@@ -4741,6 +4790,26 @@
       "key": "TALK_AI_PROXY_NOTICE_ACK",
       "kind": "saved",
       "default": 0
+    },
+    {
+      "key": "TALK_AI_AVATAR_OVERLAY",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "TALK_AI_AVATAR_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_AVATAR_CORNER",
+      "kind": "saved",
+      "default": "bottom_right"
+    },
+    {
+      "key": "TALK_AI_AVATAR_SIZE",
+      "kind": "saved",
+      "default": 40
     },
     {
       "key": "USAGE_PRESETS",

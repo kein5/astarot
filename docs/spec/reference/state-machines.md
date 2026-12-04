@@ -101,7 +101,7 @@ stateDiagram-v2
 | (made) | new Conversation |  | `Opening` |  |
 | `Opening` | SessionOpened | The settings have not gone yet. | `Opening` | Sends the session's settings (`UpdateSession`). |
 | `Opening` | SessionReady |  | `Listening` | Tells the app it is ready. |
-| `Listening` | ResponseStarted or its audio |  | `Answering` | Starts counting a new answer. |
+| `Listening` | ResponseStarted or its audio |  | `Answering` | Starts counting a new answer. A ResponseStarted also tells the app the answer started (`AnswerStarted`, #977). |
 | `Answering` | another answer starts | A response with another ID starts, or its audio comes. | `Answering` | Stops the old answer where it was heard (`StopPlayback`, `Truncate`) and counts the new one. |
 | `Answering` | ResponseDone and played | The service finished the answer and the app played all of its audio. | `Listening` | Tells the app the answer is done. |
 | `Answering` | Interrupt or Interrupted | The app stops the answer (the user cut in or pressed stop), or the service stopped it itself. | `Listening` | Stops what plays and cuts the answer where it was heard (`StopPlayback`, `Truncate`); asks the service to stop an answer it still makes (`CancelResponse`) when the app stopped it. |
@@ -328,7 +328,7 @@ stateDiagram-v2
 | （作る） | `Conversation::new`で作る |  | `Opening` |  |
 | `Opening` | SessionOpened（サービスがつながった） | 設定をまだ送っていないとき。 | `Opening` | セッションの設定を送ります（`UpdateSession`）。 |
 | `Opening` | SessionReady（設定を受け付けられた） |  | `Listening` | 準備ができたことをアプリに伝えます。 |
-| `Listening` | ResponseStartedかその音声 |  | `Answering` | 新しい回答を数え始めます。 |
+| `Listening` | ResponseStartedかその音声 |  | `Answering` | 新しい回答を数え始めます。ResponseStartedのときは、回答が始まったこともアプリに伝えます（`AnswerStarted`、#977）。 |
 | `Answering` | 別の回答が始まった | 別のIDの応答が始まったか、その音声が届いたとき。 | `Answering` | 古い回答を聞こえたところで止め（`StopPlayback`、`Truncate`）、新しい回答を数えます。 |
 | `Answering` | ResponseDoneと再生の終わり | サービスが回答を送り終え、アプリがその音声をすべて再生したとき。 | `Listening` | 回答が終わったことをアプリに伝えます。 |
 | `Answering` | InterruptかInterrupted | アプリが回答を止めたか（利用者が話し始めたか、止めるボタンを押した）、サービスが自分で止めたとき。 | `Listening` | 再生を止め、聞こえたところで回答を切ります（`StopPlayback`、`Truncate`）。アプリが止めたときは、サービスがまだ作っている回答の中止も求めます（`CancelResponse`）。 |

@@ -6,6 +6,7 @@ import { QuickChatController } from "./QuickChatController";
 import { SavedPhrasesController } from "./SavedPhrasesController";
 import { AvatarParametersController } from "./AvatarParametersController";
 import { CaptionOverlayController } from "./CaptionOverlayController";
+import { AvatarOverlayController } from "./AvatarOverlayController";
 import { CompanionController } from "./CompanionController";
 import { IoFlowController } from "./IoFlowController";
 import { ConfigPageCloseTriggerController } from "./ConfigPageCloseTriggerController";
@@ -23,7 +24,7 @@ import { VoiceSwitchNoticesController } from "./VoiceSwitchNoticesController";
 // (WindowShell) and from what the window shows. None of it draws anything:
 // - from the first frame: the engine's process, the window's close, the hotkeys and the saved
 //   phrases they send, the other windows
-//   (Quick Chat, the captions, the tray companion, the VR panel, the settings window), the input
+//   (Quick Chat, the captions, the AI's avatar, the tray companion, the VR panel, the settings window), the input
 //   and output flow, the pause while the settings page is open, the window shared with chat
 //   reading, the update check and the notices of the text to speech and voice changer switches,
 //   which a hotkey or the tray may press while the pages are not drawn (#1329);
@@ -45,6 +46,7 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             <SavedPhrasesController />
             <AvatarParametersController />
             <CaptionOverlayController />
+            <AvatarOverlayController />
             <CompanionController />
             <IoFlowController />
             <ConfigPageCloseTriggerController />
