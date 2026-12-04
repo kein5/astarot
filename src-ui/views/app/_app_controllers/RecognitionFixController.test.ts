@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, kitStandIns, loadModule, find, nodesIn } from "../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../logics/test/hookHarness.ts";
@@ -56,7 +56,7 @@ async function fixture(context: TestContext) {
     };
     const hook = await loadModule<typeof import("../../../logics/transcription/useRecognitionFix.ts")>(new URL("../../../logics/transcription/useRecognitionFix.ts", import.meta.url), runtime,
         { "./recognitionFix": fixes });
-    const { RecognitionFixController } = await loadModule<typeof import("./RecognitionFixController.tsx")>(new URL("./RecognitionFixController.tsx", import.meta.url), runtime, {
+    const controller = await loadModule<typeof import("./RecognitionFixController.tsx")>(new URL("./RecognitionFixController.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: unknown) => { words.push([key, values]); return key; }, i18n: { language: "ja" } }) },
         "@logics_main": { useMainFunction: () => ({ switches: {
             transcription_send: { set: (value: unknown) => events.push(["send", value]) },
@@ -96,6 +96,7 @@ async function fixture(context: TestContext) {
         "@ui_configs": { generateLocalizedDocumentUrl: (language: string) => ({ vrct_document_install_url: `guide:${language}/install` }) },
     });
     context.onTestFinished(() => runtime.unmount());
+    const { RecognitionFixController } = controller;
     const render = () => runtime.render(RecognitionFixController);
     const open = (endpoint: string, details: unknown) => {
         const fix = fixes.recognitionFixOf(endpoint, details) as RecognitionFix;
@@ -109,7 +110,9 @@ async function fixture(context: TestContext) {
         assert.ok(button, key);
         button.props.onClick();
     };
-    return { runtime, hook, state, events, words, render, open, buttons, click };
+    // How often, and how far apart, a file failure with nothing to offer reads the downloads again.
+    const reread = { times: controller.FILE_STATE_READS, ms: controller.FILE_STATE_READ_MS };
+    return { runtime, hook, state, events, words, render, open, buttons, click, reread };
 }
 
 const RECEIVE = "/set/enable/transcription_receive", SEND = "/set/enable/transcription_send";
@@ -941,4 +944,166 @@ test("the download again waits out an apply without an answer, and turns nothing
     s.render();
     assert.deepEqual(s.events, [["success", "recognition_fix.model_back"]]);
     assert.equal(waitingOf(s), null);
+});
+
+// #517 (on a real PC, 2026-12-04): once the model was back, the switch turned on behind the dialog,
+// which stayed open with the reason it could not turn on, over the notice that it was back. The fix's
+// dialog closes once it is done; a refusal of the other switch shown meanwhile is that switch's, and
+// stays.
+test("the dialog closes once the model is back, and a refusal of the other switch shown meanwhile stays", async context => {
+    const s = await fixture(context);
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.render();
+    s.events.length = 0;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(s.runtime.render(s.hook.useRecognitionFix).request, null);
+    assert.equal(s.render(), null, "nothing is drawn over the switch and the notice");
+
+    // The dialog is taken away, not closed: a closed <dialog> says so a task later, and a refusal drawn
+    // in it by then, here Listening's, would take that for its own dismissal.
+    const drawn = await fixture(context);
+    damagedCard(drawn).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    drawn.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    drawn.render();
+    drawn.render();
+    drawn.events.length = 0;
+    drawn.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    drawn.render();
+    const tree = drawn.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["ja"] });
+    assert.equal(drawn.events.some(([event]) => event === "close"), false, "the dialog element is never closed by the repair");
+    assert.ok(find(tree, node => node.type === kitStandIns.Dialog), "Listening's refusal is shown");
+
+    const other = await fixture(context);
+    damagedCard(other).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    // Listening is refused meanwhile, for its language: its dialog takes the repair's place.
+    other.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["ja"] });
+    other.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    other.render();
+    other.render();
+    other.events.length = 0;
+    other.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    other.render();
+    other.render();
+    assert.deepEqual(other.events, [["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(other.runtime.render(other.hook.useRecognitionFix).request?.source, "speaker");
+    assert.ok(other.render(), "Listening's dialog stays");
+
+    // Mic input is refused again meanwhile, for its language: the switch turned on answers that too.
+    const again = await fixture(context);
+    damagedCard(again).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    again.open(SEND, { reason: "realtime_language_unsupported", languages: ["ja"] });
+    again.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    again.render();
+    again.render();
+    again.events.length = 0;
+    again.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    again.render();
+    again.render();
+    assert.deepEqual(again.events, [["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(again.render(), null);
+});
+
+// A language chosen for Listening closes its dialog and turns Listening on once the setting is saved.
+// A repair of Mic input's model that is done meanwhile, over a newer refusal of Mic input, closes
+// that refusal only: Listening still turns on once its language is saved.
+test("a repair done meanwhile leaves the other switch's language choice to turn it on", async context => {
+    const s = await fixture(context);
+    damagedCard(s).props.onStart("reazonspeech-v2-q8", accepted("reazonspeech-v2-q8", "new"));
+    await settled();
+    s.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["en", "ja"] });
+    find(s.render(), node => node.type === "select")?.props.onChange({ target: { value: "en" } });
+    s.click("use_language");
+    s.open(SEND, { reason: "speech_server_busy" });
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
+    s.render();
+    s.render();
+    s.events.length = 0;
+    s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "applied" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events, [["success", "recognition_fix.model_back"], ["send", true]]);
+    assert.equal(s.render(), null);
+    s.state.realtime = { server: "bundled", mic: { language: "ja" }, speaker: { language: "en" } };
+    s.render();
+    s.render();
+    assert.deepEqual(s.events.filter(event => event[0] === "receive"), [["receive", true]]);
+});
+
+// Dismissing a dialog of a switch drops a language choice of that switch, which would otherwise turn
+// it on once saved; a choice of the other switch is not this dialog's.
+test("dismissing a dialog drops a language choice of its own switch only", async context => {
+    for (const [label, endpoint, receive] of [["the other switch's", SEND, 1], ["its own switch's", RECEIVE, 0]] as const) {
+        const s = await fixture(context);
+        s.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["en", "ja"] });
+        find(s.render(), node => node.type === "select")?.props.onChange({ target: { value: "en" } });
+        s.click("use_language");
+        s.open(endpoint, { reason: "speech_server_busy" });
+        s.click("close");
+        assert.equal(s.render(), null, label);
+        s.state.realtime = { server: "bundled", mic: { language: "ja" }, speaker: { language: "en" } };
+        s.render();
+        s.render();
+        assert.equal(s.events.filter(event => event[0] === "receive").length, receive, label);
+    }
+});
+
+// #517 (on a real PC, 2026-12-04): with the model's file removed, the offer said it was on the PC,
+// against the reason above it. A file the download state does not list as on the PC is said to be
+// missing, or not its size.
+test("the offer for a file that is no longer on the PC says so", async context => {
+    for (const [label, downloaded, body] of [["on the PC", { "reazonspeech-v2-q8": { model: "/models/reazonspeech.gguf" } }, "recognition_fix.damaged_body"],
+        ["removed", {}, "recognition_fix.damaged_body_missing"]] as const) {
+        const s = await fixture(context);
+        s.state.catalog = { models: [QWEN, REAZON] };
+        s.state.unreadable = ["reazonspeech-v2-q8"];
+        s.state.downloaded = downloaded;
+        const section = find(s.open(SEND, { reason: "speech_server_model_invalid" }), node => !!node.props?.["data-recognition-fix-damaged"]);
+        assert.deepEqual(nodesIn(section).filter(node => node.type === "p").map(node => node.props.children), [body], label);
+        assert.deepEqual(s.words.find(([key]) => key === body), [body, { name: "main_page.transcription_send" }], label);
+    }
+});
+
+// #517 (on a real PC, 2026-12-04): after a file was removed, the offer came about a minute after the
+// dialog, though the core listed the download at once. The dialog read the downloads' state once,
+// when it opened, and nothing read it again until something else did. While it has nothing to offer
+// for a model file the server could not use, it reads the state again every second, ten times at
+// most, and stops once the offer shows. Other failures read nothing.
+test("a file failure with nothing to offer yet reads the downloads again every second, for a while", async context => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    context.onTestFinished(() => { vi.useRealTimers(); });
+    const reads = (s: Awaited<ReturnType<typeof fixture>>) => s.events.filter(([endpoint]) => endpoint === "/get/data/model_download_state").length;
+
+    const s = await fixture(context);
+    s.state.catalog = { models: [QWEN, REAZON] };
+    s.open(SEND, { reason: "speech_server_model_invalid" });
+    assert.equal(reads(s), 1, "read when it opens");
+    vi.advanceTimersByTime(s.reread.ms * 3);
+    assert.equal(reads(s), 4);
+    // The state lists the model now: the offer shows, and the reads stop.
+    s.state.unreadable = ["reazonspeech-v2-q8"];
+    assert.ok(find(s.render(), node => !!node.props?.["data-recognition-fix-damaged"]));
+    vi.advanceTimersByTime(s.reread.ms * 5);
+    assert.equal(reads(s), 4);
+
+    // A file of one's own is never listed: the reads end after a while.
+    const own = await fixture(context);
+    own.state.saved = "/mine/model.gguf";
+    own.open(SEND, { reason: "speech_server_model_invalid" });
+    vi.advanceTimersByTime(own.reread.ms * (own.reread.times + 5));
+    assert.equal(reads(own), 1 + own.reread.times);
+    assert.equal(vi.getTimerCount(), 0, "no timer is left running");
+
+    const other = await fixture(context);
+    other.open(SEND, { reason: "speech_server_out_of_memory" });
+    vi.advanceTimersByTime(other.reread.ms * 5);
+    assert.equal(reads(other), 0);
 });

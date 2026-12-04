@@ -2079,6 +2079,10 @@ recognition_fix:
   # #517: a model file the server could not use, downloaded again in the same place.
   damaged_heading: "Download the model again"
   damaged_body: "This model's file is on your PC, but the server could not read it. It may be damaged or incomplete. Its review shows the size and the license before anything is downloaded. Once it is back, {{name}} turns on."
+  # The model's file is not on the PC at the size it was downloaded at: removed, or cut short.
+  damaged_body_missing: "This model's file is missing from your PC, or its size is not the one it was downloaded at. Its review shows the size and the license before anything is downloaded. Once it is back, {{name}} turns on."
+  # Several models: the file of some is not on the PC at its size, and the server could not read the others.
+  damaged_body_mixed: "Some of these models' files are missing from your PC or are not the size they were downloaded at, and the server could not read the others. Each review shows the size and the license before anything is downloaded. Once they are back, {{name}} turns on."
   model_back: "The speech recognition model is downloaded again."
   # #517 (decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
   start_unanswered: "The download did not answer, so {{name}} does not turn on by itself. A model downloaded again is back in place once its download is done: then turn {{name}} on. A model that tells the language: once it is downloaded, choose it under Settings → Speech recognition (ASR) → \"Mic input's model\" or \"Listening's model\"."
