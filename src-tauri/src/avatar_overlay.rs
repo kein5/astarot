@@ -9,6 +9,7 @@
 //!
 //! The avatar page reads the VRM file through [`avatar_overlay_model`], which reads only the file
 //! the main window named, and only one that looks like a VRM (a glTF binary).
+use crate::code::{Code, failed};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -17,6 +18,7 @@ use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
 pub const LABEL: &str = "avatar_overlay";
 const TITLE: &str = "ASTAROT Avatar";
 const MAIN: &str = "main";
+const ORIGIN: &str = "app.avatar_overlay";
 /// The longest path of the model, as the core keeps it (`TALK_AI_AVATAR_MODEL`).
 const MAX_MODEL_PATH: usize = 1024;
 /// The largest VRM file the page is given. Avatars for VRChat are a few to some tens of MB.
@@ -55,8 +57,8 @@ fn unit(value: f32) -> bool {
     value.is_finite() && (0.0..=1.0).contains(&value)
 }
 
-fn validate_cue(cue: &Cue) -> Result<(), String> {
-    let invalid = || Err("avatar_overlay_invalid".to_string());
+fn validate_cue(cue: &Cue) -> Result<(), Code> {
+    let invalid = || Err(Code::AvatarOverlayInvalid);
     if !matches!(cue.state.as_str(), "idle" | "listening" | "thinking" | "speaking")
         || !cue.emotion.as_deref().is_none_or(|emotion| matches!(emotion, "happy" | "angry" | "sad" | "relaxed" | "surprised"))
         || !unit(cue.emotion_weight)
@@ -151,16 +153,16 @@ impl Inner {
     }
 }
 
-fn sender(label: &str, expected: &str) -> Result<(), String> {
-    if label == expected { Ok(()) } else { Err("avatar_overlay_forbidden".into()) }
+fn sender(label: &str, expected: &str) -> Result<(), Code> {
+    if label == expected { Ok(()) } else { Err(Code::AvatarOverlayForbidden) }
 }
 
-fn valid_corner(corner: &str) -> Result<(), String> {
-    if matches!(corner, "bottom_right" | "bottom_left") { Ok(()) } else { Err("avatar_overlay_invalid".into()) }
+fn valid_corner(corner: &str) -> Result<(), Code> {
+    if matches!(corner, "bottom_right" | "bottom_left") { Ok(()) } else { Err(Code::AvatarOverlayInvalid) }
 }
 
-fn valid_size(size: u8) -> Result<(), String> {
-    if (20..=80).contains(&size) { Ok(()) } else { Err("avatar_overlay_invalid".into()) }
+fn valid_size(size: u8) -> Result<(), Code> {
+    if (20..=80).contains(&size) { Ok(()) } else { Err(Code::AvatarOverlayInvalid) }
 }
 
 /// Where the window goes in a work area of `(x, y, width, height)` physical pixels: in `corner`,
@@ -193,34 +195,34 @@ pub async fn avatar_overlay_set(
     model: String,
     corner: String,
     size: u8,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     sender(window.label(), MAIN)?;
     valid_corner(&corner)?;
     valid_size(size)?;
     if !model.is_empty() && !valid_model_path(&model) {
-        return Err("avatar_overlay_invalid".into());
+        return Err(Code::AvatarOverlayInvalid);
     }
     let _guard = LOCK.lock().await;
     let existing = app.get_webview_window(LABEL);
     if !open {
-        state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.forget_cues();
+        state.0.lock().map_err(|_| Code::AvatarOverlayUnavailable)?.forget_cues();
         if let Some(overlay) = existing {
             // Hidden first, so the avatar leaves the screen even if the window cannot be destroyed.
             let hidden = overlay.hide();
             if let Err(error) = overlay.destroy() {
                 STALE.store(true, std::sync::atomic::Ordering::SeqCst);
-                return hidden.and(Err(error)).map_err(|error| error.to_string());
+                return hidden.and(Err(error)).map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "destroy"));
             }
         }
         STALE.store(false, std::sync::atomic::Ordering::SeqCst);
         return Ok(());
     }
     if !crate::caption_overlay::platform_supported() {
-        return Err("avatar_overlay_unsupported".into());
+        return Err(Code::AvatarOverlayUnsupported);
     }
     let existing = match existing {
         Some(overlay) if STALE.load(std::sync::atomic::Ordering::SeqCst) => {
-            overlay.destroy().map_err(|error| error.to_string())?;
+            overlay.destroy().map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "destroy_stale"))?;
             STALE.store(false, std::sync::atomic::Ordering::SeqCst);
             for _ in 0..40 {
                 if app.get_webview_window(LABEL).is_none() {
@@ -228,18 +230,18 @@ pub async fn avatar_overlay_set(
                 }
                 tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(50)))
                     .await
-                    .map_err(|error| error.to_string())?;
+                    .map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "wait_destroyed"))?;
             }
             app.get_webview_window(LABEL)
         }
         other => other,
     };
-    let changed = state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.set_model(&model);
+    let changed = state.0.lock().map_err(|_| Code::AvatarOverlayUnavailable)?.set_model(&model);
     let monitor = window
         .current_monitor()
-        .map_err(|error| error.to_string())?
-        .or(window.primary_monitor().map_err(|error| error.to_string())?)
-        .ok_or("avatar_overlay_no_monitor")?;
+        .map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "current_monitor"))?
+        .or(window.primary_monitor().map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "primary_monitor"))?)
+        .ok_or(Code::AvatarOverlayNoMonitor)?;
     let work = monitor.work_area();
     let (x, y, width, height) = placed((work.position.x, work.position.y, work.size.width, work.size.height), &corner, size);
     let overlay = match existing {
@@ -256,15 +258,15 @@ pub async fn avatar_overlay_set(
             .focusable(false)
             .visible(false)
             .build()
-            .map_err(|error| error.to_string())?,
+            .map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "create_window"))?,
     };
     #[cfg(target_os = "linux")]
     crate::caption_overlay::prepare(&overlay).await?;
     // The avatar is only looked at: clicks always go through to what is under it.
-    overlay.set_ignore_cursor_events(true).map_err(|error| error.to_string())?;
-    overlay.set_position(PhysicalPosition::new(x, y)).map_err(|error| error.to_string())?;
-    overlay.set_size(PhysicalSize::new(width, height)).map_err(|error| error.to_string())?;
-    overlay.set_always_on_top(true).map_err(|error| error.to_string())?;
+    overlay.set_ignore_cursor_events(true).map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "set_ignore_cursor_events"))?;
+    overlay.set_position(PhysicalPosition::new(x, y)).map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "set_position"))?;
+    overlay.set_size(PhysicalSize::new(width, height)).map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "set_size"))?;
+    overlay.set_always_on_top(true).map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "set_always_on_top"))?;
     if changed {
         let _ = app.emit_to(LABEL, "avatar-overlay-changed", ());
     }
@@ -280,10 +282,10 @@ pub async fn avatar_overlay_set(
 
 /// The main window hands over a cue of the core's.
 #[tauri::command]
-pub fn avatar_overlay_cue(window: WebviewWindow, state: State<AvatarOverlayState>, cue: Cue) -> Result<(), String> {
+pub fn avatar_overlay_cue(window: WebviewWindow, state: State<AvatarOverlayState>, cue: Cue) -> Result<(), Code> {
     sender(window.label(), MAIN)?;
     validate_cue(&cue)?;
-    state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.push(cue);
+    state.0.lock().map_err(|_| Code::AvatarOverlayUnavailable)?.push(cue);
     // No window yet is not an error: it reads the last state when it opens.
     let _ = window.app_handle().emit_to(LABEL, "avatar-overlay-changed", ());
     Ok(())
@@ -291,9 +293,9 @@ pub fn avatar_overlay_cue(window: WebviewWindow, state: State<AvatarOverlayState
 
 /// The avatar page reads the cues after the one it read last, and whether its model changed.
 #[tauri::command]
-pub fn avatar_overlay_snapshot(window: WebviewWindow, state: State<AvatarOverlayState>, after: u64) -> Result<Snapshot, String> {
+pub fn avatar_overlay_snapshot(window: WebviewWindow, state: State<AvatarOverlayState>, after: u64) -> Result<Snapshot, Code> {
     sender(window.label(), LABEL)?;
-    Ok(state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.since(after))
+    Ok(state.0.lock().map_err(|_| Code::AvatarOverlayUnavailable)?.since(after))
 }
 
 /// What the avatar page may report to the main window, which says it as a notice: the model could
@@ -309,16 +311,16 @@ const PROBLEMS: [&str; 8] = [
     "avatar_model_unreadable",
 ];
 
-fn valid_problem(code: &str) -> Result<(), String> {
-    if PROBLEMS.contains(&code) { Ok(()) } else { Err("avatar_overlay_invalid".into()) }
+fn valid_problem(code: &str) -> Result<(), Code> {
+    if PROBLEMS.contains(&code) { Ok(()) } else { Err(Code::AvatarOverlayInvalid) }
 }
 
 /// The avatar page could not show the model: the main window says why.
 #[tauri::command]
-pub fn avatar_overlay_report(window: WebviewWindow, code: String) -> Result<(), String> {
+pub fn avatar_overlay_report(window: WebviewWindow, code: String) -> Result<(), Code> {
     sender(window.label(), LABEL)?;
     valid_problem(&code)?;
-    window.app_handle().emit_to(MAIN, "avatar-overlay-problem", code).map_err(|error| error.to_string())
+    window.app_handle().emit_to(MAIN, "avatar-overlay-problem", code).map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "emit_problem"))
 }
 
 /// Whether `bytes` start as a glTF binary does, which every VRM file is.
@@ -327,36 +329,38 @@ fn is_glb(bytes: &[u8]) -> bool {
 }
 
 /// Reads the model the main window named, for the avatar page only.
-fn read_model(path: &str) -> Result<Vec<u8>, String> {
+fn read_model(path: &str) -> Result<Vec<u8>, Code> {
     if path.is_empty() {
-        return Err("avatar_overlay_model_missing".into());
+        return Err(Code::AvatarOverlayModelMissing);
     }
-    let metadata = std::fs::metadata(path).map_err(|_| "avatar_overlay_model_missing")?;
+    let metadata = std::fs::metadata(path).map_err(failed(Code::AvatarOverlayModelMissing, ORIGIN, "model_metadata"))?;
     if !metadata.is_file() {
-        return Err("avatar_overlay_model_missing".into());
+        return Err(Code::AvatarOverlayModelMissing);
     }
     if metadata.len() > MAX_MODEL_BYTES {
-        return Err("avatar_overlay_model_too_large".into());
+        return Err(Code::AvatarOverlayModelTooLarge);
     }
     // Read no more than the limit, also when the file grew after its size was looked at.
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, MAX_MODEL_BYTES + 1), &mut bytes))
-        .map_err(|_| "avatar_overlay_model_unreadable")?;
+        .map_err(failed(Code::AvatarOverlayModelUnreadable, ORIGIN, "model_read"))?;
     if bytes.len() as u64 > MAX_MODEL_BYTES {
-        return Err("avatar_overlay_model_too_large".into());
+        return Err(Code::AvatarOverlayModelTooLarge);
     }
     if !is_glb(&bytes) {
-        return Err("avatar_overlay_model_invalid".into());
+        return Err(Code::AvatarOverlayModelInvalid);
     }
     Ok(bytes)
 }
 
 #[tauri::command]
-pub async fn avatar_overlay_model(window: WebviewWindow, state: State<'_, AvatarOverlayState>) -> Result<tauri::ipc::Response, String> {
+pub async fn avatar_overlay_model(window: WebviewWindow, state: State<'_, AvatarOverlayState>) -> Result<tauri::ipc::Response, Code> {
     sender(window.label(), LABEL)?;
-    let path = state.0.lock().map_err(|_| "avatar_overlay_unavailable")?.model.clone();
-    let bytes = tauri::async_runtime::spawn_blocking(move || read_model(&path)).await.map_err(|error| error.to_string())??;
+    let path = state.0.lock().map_err(|_| Code::AvatarOverlayUnavailable)?.model.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_model(&path))
+        .await
+        .map_err(failed(Code::AvatarOverlayUnavailable, ORIGIN, "read_model"))??;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
@@ -376,10 +380,10 @@ mod tests {
     fn only_the_main_window_writes_and_only_the_avatar_reads() {
         assert!(sender(MAIN, MAIN).is_ok() && sender(LABEL, LABEL).is_ok());
         for label in [LABEL, "caption_overlay", "quick_chat", "settings", ""] {
-            assert_eq!(sender(label, MAIN), Err("avatar_overlay_forbidden".into()));
+            assert_eq!(sender(label, MAIN), Err(Code::AvatarOverlayForbidden));
         }
         for label in [MAIN, "caption_overlay", "settings"] {
-            assert_eq!(sender(label, LABEL), Err("avatar_overlay_forbidden".into()));
+            assert_eq!(sender(label, LABEL), Err(Code::AvatarOverlayForbidden));
         }
     }
 
@@ -409,7 +413,7 @@ mod tests {
         for change in cases {
             let mut value = cue("speaking");
             change(&mut value);
-            assert_eq!(validate_cue(&value), Err("avatar_overlay_invalid".into()), "{value:?}");
+            assert_eq!(validate_cue(&value), Err(Code::AvatarOverlayInvalid), "{value:?}");
         }
     }
 
@@ -457,7 +461,7 @@ mod tests {
             assert!(valid_problem(code).is_ok(), "{code}");
         }
         for code in ["", "anything", "avatar_overlay_forbidden", "<b>"] {
-            assert_eq!(valid_problem(code), Err("avatar_overlay_invalid".into()), "{code}");
+            assert_eq!(valid_problem(code), Err(Code::AvatarOverlayInvalid), "{code}");
         }
     }
 
@@ -483,10 +487,10 @@ mod tests {
         let text = dir.join("text.vrm");
         std::fs::write(&text, b"not a model at all").unwrap();
         assert_eq!(read_model(good.to_str().unwrap()), Ok(glb));
-        assert_eq!(read_model(text.to_str().unwrap()), Err("avatar_overlay_model_invalid".into()));
-        assert_eq!(read_model(dir.join("gone.vrm").to_str().unwrap()), Err("avatar_overlay_model_missing".into()));
-        assert_eq!(read_model(dir.to_str().unwrap()), Err("avatar_overlay_model_missing".into()));
-        assert_eq!(read_model(""), Err("avatar_overlay_model_missing".into()));
+        assert_eq!(read_model(text.to_str().unwrap()), Err(Code::AvatarOverlayModelInvalid));
+        assert_eq!(read_model(dir.join("gone.vrm").to_str().unwrap()), Err(Code::AvatarOverlayModelMissing));
+        assert_eq!(read_model(dir.to_str().unwrap()), Err(Code::AvatarOverlayModelMissing));
+        assert_eq!(read_model(""), Err(Code::AvatarOverlayModelMissing));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

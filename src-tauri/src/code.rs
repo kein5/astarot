@@ -59,6 +59,17 @@ astarot_error_codes::code_table! {
         CaptionOverlayUnsupported = "caption_overlay_unsupported";
         CaptionOverlayNoMonitor = "caption_overlay_no_monitor";
 
+        // The AI's avatar over the desktop: its window, its cues, and the VRM file it reads.
+        AvatarOverlayForbidden = "avatar_overlay_forbidden";
+        AvatarOverlayInvalid = "avatar_overlay_invalid";
+        AvatarOverlayUnavailable = "avatar_overlay_unavailable";
+        AvatarOverlayUnsupported = "avatar_overlay_unsupported";
+        AvatarOverlayNoMonitor = "avatar_overlay_no_monitor";
+        AvatarOverlayModelMissing = "avatar_overlay_model_missing";
+        AvatarOverlayModelTooLarge = "avatar_overlay_model_too_large";
+        AvatarOverlayModelUnreadable = "avatar_overlay_model_unreadable";
+        AvatarOverlayModelInvalid = "avatar_overlay_model_invalid";
+
         // The tray companion: its panel, its hexagram and the main window it shows.
         CompanionForbidden = "companion_forbidden";
         CompanionOff = "companion_off";
