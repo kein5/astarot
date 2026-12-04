@@ -1,8 +1,8 @@
 name: "CI: tests and checks"
 on:
   # Pushes run the jobs on develop and main only. A push to a pull request's branch would run the
-  # same commit a second time (Issue #773). develop's runs keep the Rust caches that pull requests
-  # read and the history pipeline-latency.yml sends to Bencher.
+  # same commit a second time (Issue #773). Pushes to the default branch keep the Rust caches that
+  # pull requests read and the history pipeline-latency.yml sends to Bencher.
   push:
     branches: [develop, main]
   pull_request:
@@ -44,7 +44,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: ${{ runner.os == 'Linux' && 'node python uv cocogitto biome rust' || 'node python uv cocogitto biome' }}
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # The test tools only (pyproject.toml's voice-test group) in .venv, as uv.lock pins them and
       # checked against its hashes. --locked stops when uv.lock no longer matches pyproject.toml,
       # and --no-build takes wheels only, so no package runs a build script. Every uv run below
@@ -91,18 +91,19 @@ jobs:
       - if: runner.os == 'Linux'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: The core's speech and conversion on the managed route of a private PipeWire graph
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path native/core/Cargo.toml --features pipewire --test spoken_route_live --test voice_managed_live -- --ignored
       - run: npm ci --ignore-scripts
       - run: uv run --locked --no-build --only-group voice-test python tools/dev.py check --scope ui
       # Measure UI line coverage and split Vitest results into logics (unit) vs views (integration)
-      # for the README badges (published by publish-badges.yml on develop pushes).
+      # for the README badges (published by publish-badges.yml on pushes to the default branch).
       - name: Measure UI coverage and test split for badges
         if: >-
           always() && runner.os == 'Linux' &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          ((github.event_name == 'push' &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
            github.event_name == 'workflow_dispatch')
         continue-on-error: true
         run: |
@@ -113,7 +114,8 @@ jobs:
             --out build/badges/ui
       - if: >-
           always() && runner.os == 'Linux' &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          ((github.event_name == 'push' &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
            github.event_name == 'workflow_dispatch')
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -140,10 +142,10 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust python cargo-nextest
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # The names the app goes by outside its code, and the VRCT-VOX ones they replace (ADR-014).
       - run: cargo test --locked --manifest-path native/app-identity/Cargo.toml
       # native/core's tests run under cargo-nextest's ci profile (.config/nextest.toml):
@@ -228,10 +230,10 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: cargo test --locked --manifest-path native/net-transport/Cargo.toml
       - run: cargo test --locked --manifest-path native/ops/Cargo.toml
       # What the speech.cpp servers and llama.cpp's server share: the loopback client, the start
@@ -266,25 +268,27 @@ jobs:
         with:
           version: 2026.11.8
           install_args: python rust cargo:cargo-llvm-cov
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: rustup component add llvm-tools
       - run: bash tools/ci/apt_install.sh pkg-config gcc g++ meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev libclang-dev
       - run: bash tools/ci/use_private_pipewire.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: Measure each crate's coverage
         run: python tools/rust_coverage.py --summary "$GITHUB_STEP_SUMMARY" --json build/badges/rust-coverage-raw.json
       - name: Build Rust line coverage badge JSON
         if: >-
           always() &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          ((github.event_name == 'push' &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
            github.event_name == 'workflow_dispatch')
         continue-on-error: true
         run: python -m tools.test_badges rust-coverage --input build/badges/rust-coverage-raw.json --out build/badges/rust
       - if: >-
           always() &&
-          ((github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+          ((github.event_name == 'push' &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
            github.event_name == 'workflow_dispatch')
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -311,10 +315,10 @@ jobs:
         with:
           version: 2026.11.8
           install_args: node python rust
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - run: npm ci --ignore-scripts
       # The host's Rust dependencies and Playwright's Chromium and WebKit; on Linux also the
       # system libraries they need.

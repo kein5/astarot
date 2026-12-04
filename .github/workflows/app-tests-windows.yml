@@ -1,11 +1,11 @@
 # The Tauri app's own unit tests (src-tauri) on Windows. Linux runs them in the Linux candidate
 # job (build-linux.yml, #881), which has the WebKitGTK the app builds against; on Windows they ran
 # in no workflow (the external review of develop 7a4b684). The paths are those of the app's code
-# in the Linux candidate's list. develop's pushes keep the Rust cache the pull requests read.
+# in the Linux candidate's list. Pushes to the default branch keep the Rust cache the pull requests read.
 name: "CI: app unit tests on Windows"
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
     paths: &paths
       - '.github/workflows/app-tests-windows.yml'
       - 'src-tauri/**'
@@ -40,14 +40,14 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust python
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # The root Cargo workspace (#1353) and its target/. The key is shared with
       # installer-update-tests.yml, which builds the same app in the debug profile but never runs on
-      # develop; only develop saves it.
+      # the default branch; only the default branch saves it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: windows-app-debug
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # tauri.conf.json bundles src-tauri/bin/_internal, and build.rs inspects it: the folder has
       # to exist. Nothing is built into build/ here, so it holds the repository's own files only.
       - run: python tools/dev.py setup --scope resources

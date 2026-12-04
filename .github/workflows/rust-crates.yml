@@ -32,7 +32,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust cargo-deny
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # cargo fetch --locked for the workspace; the check itself stays offline.
       - run: python3 tools/dev.py setup --scope rust
       - run: python3 tools/dev.py check --scope crates

@@ -29,7 +29,7 @@ runs:
         version: 2026.11.8
         install_args: node uv python rust
         cache: ${{ github.event_name == 'pull_request' }}
-        cache_save: ${{ github.ref == 'refs/heads/develop' }}
+        cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
 
     - name: Keep uv on mise's Python
       shell: pwsh

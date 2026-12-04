@@ -1,6 +1,6 @@
 name: "Publish: user documentation"
 # Builds site/ on pull requests that touch it. Deploys to GitHub Pages from
-# develop, on a push that touches site/ or by hand. Pages must be enabled once in
+# the default branch, on a push that touches site/ or by hand. Pages must be enabled once in
 # the repository settings with "GitHub Actions" as the source.
 on:
   pull_request:
@@ -14,7 +14,7 @@ on:
       - 'DESIGN.md'
       - '.github/workflows/pages.yml'
   push:
-    branches: [develop]
+    branches: [develop, main]
     paths:
       - 'site/**'
       - '.github/workflows/pages.yml'
@@ -38,7 +38,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: node
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # The colour tokens are what DESIGN.md and the light table make, and keep their hue, chroma
       # and contrast rules (no packages needed).
       - run: node tools/site_tokens.mjs --check
@@ -60,7 +60,7 @@ jobs:
         with:
           path: site/dist
   deploy:
-    if: github.repository == 'kein5/astarot' && github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+    if: github.repository == 'kein5/astarot' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
