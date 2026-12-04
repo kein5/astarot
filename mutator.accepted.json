@@ -63,6 +63,10 @@
     "reason": "{ on: false } and {} read the same: on is not true, and path and language are nullish.",
     "where": "src-ui/logics/flow/flowGraph.ts:62:78 { on: false } -> {}"
   },
+  "15adr59z5n3": {
+    "reason": "Versions are only compared for equality; counting down tells requests apart the same way.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:152:40 control.version++ -> control.version--"
+  },
   "15bmfmvy5bv": {
     "reason": "Number.isFinite is false for every value that is not a number.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:38:55 typeof value === \"number\" -> true"
@@ -227,6 +231,10 @@
     "reason": "others.common_convert_message_hiragana_romaji has descriptions and no label, so it is never a result and its pages are never read.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:66:54 [\"appearance\"] -> []"
   },
+  "1i5u63xk3oz": {
+    "reason": "A read sent again goes out through sendRead, whose line the recovery knows: an answer that comes again for it is passed over as one this window took already before this point, so the record is never looked up again; only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:240:13 readsAgain.delete(reading.requestId); -> ;"
+  },
   "1k9y12ngw01": {
     "reason": "The jump buttons are drawn only on the list of all languages, so groups worked out for another list are never shown.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:258:38 view.stage === 'list' -> true"
@@ -238,6 +246,10 @@
   "1l3qtflgmel": {
     "reason": "The effect's dependencies are a constant list either way, so it runs once, when the zone is first drawn.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/file_drop_zone/FileDropZone.tsx:57:8 [] -> [\"Stryker was here!\"]"
+  },
+  "1l60hy5457x": {
+    "reason": "The tracker times a read out only while it waits: a read sent again that is no longer under way was answered or failed to send, and either ends its wait first, so the read timed out is always the one under way.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:208:24 underWay.get(line.endpoint) === reading -> true"
   },
   "1lpzrhchutd": {
     "reason": "Every static route is an object with an endpoint, so the check never skips one.",
@@ -635,6 +647,10 @@
     "reason": "collectStrings of a missing text is empty.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:182:21 curVal -> true"
   },
+  "2gkhj0qyl94": {
+    "reason": "The reads of a stopped run are never answered: the next run's lines carry new request_ids, so a record kept after the stop is never looked up; only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:260:9 readsAgain.clear(); -> ;"
+  },
   "30x9yrqy0z": {
     "reason": "portalLostHandler is set only together with portalPaused = false for the current listener and clears itself when called, so a stale listener that calls it makes the one call the current listener would have made.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:122:21 portalListener === listener && !portalPaused -> true"
@@ -711,10 +727,6 @@
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:397:8 [] -> [\"Stryker was here!\"]"
   },
-  "7vs82sochd": {
-    "reason": "Versions are only compared for equality; counting down tells requests apart the same way.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:154:51 control.version++ -> control.version--"
-  },
   "89lc90xp9u": {
     "reason": "rejectExpectedExit removes only the expected exits of the answer's own endpoint, and expectBackendExit makes them only for shutdown and the updates, so another failed answer removes nothing.",
     "where": "src-ui/logics/useReceiveRoutes.ts:485:32 isBackendUpdate(endpoint) || endpoint === \"/run/shutdown\" -> true"
@@ -722,6 +734,10 @@
   "8dovv340ij": {
     "reason": "The tracker is made once for the form's life (useState), so the effect that disposes it runs once either way.",
     "where": "src-ui/logics/configs/useSaveMachine.ts:16:46 [tracker] -> []"
+  },
+  "8ezhgu5hau": {
+    "reason": "The reads of a stopped run are never answered, and the next run's first read sent again for the endpoint replaces the entry before any answer can name it: only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:285:9 latest.clear(); -> ;"
   },
   "9kvul0o75j": {
     "reason": "The bar draws a result's words only while the query has more than spaces, so only an empty label reaches this line, and an empty label draws nothing whether the part returns null, an empty string, true or false.",
@@ -1030,6 +1046,10 @@
   "vb0q8etmm0": {
     "reason": "On the RVC page the conversion is always shown and always RVC, so the other half of the condition is already true.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/DirectVoiceSettings.tsx:160:10 variant === \"rvc\" -> false"
+  },
+  "vtasb58zdk": {
+    "reason": "The VR panel runs no receive routes, so nothing ever looks up a line it relayed in the recovery: keeping one changes only the memory the VR panel holds until the session stops, never what it shows.",
+    "where": "src-ui/logics/common/ipcClient.ts:163:65 windowContext.is_vr_panel -> false"
   },
   "vxrnxibex": {
     "reason": "For a null response reply is null either way, so reply?.status reads undefined in both.",

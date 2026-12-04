@@ -72,7 +72,9 @@ async function setup() {
         const { endpoint, request_id } = JSON.parse(line) as { endpoint: string; request_id?: string };
         return { endpoint, status, result, request_id };
     };
-    return { store, events, notices, languageRequests, client, answer, send: client.sendCommand, ask, get value() { return value; } };
+    // The control waits again, as after a newer press.
+    const pend = () => { value = { ...value, state: "pending" }; };
+    return { store, events, notices, languageRequests, client, answer, send: client.sendCommand, ask, pend, get value() { return value; } };
 }
 
 test("a settings write gives its own answer, never a matching read or another write's", async () => {
@@ -94,6 +96,8 @@ test("a settings write gives its own answer, never a matching read or another wr
     assert.deepEqual(await saving, { endpoint, status: 200, result: reply.result });
     assert.deepEqual(Object.keys(JSON.parse(writes[0])), ["endpoint", "data", "request_id"], "the line only adds its request_id");
     assert.equal(typeof request_id, "string");
+    // Named under this window's mark: its answer is known as this window's (pendingRequestRecovery.ts).
+    assert.ok(typeof request_id === "string" && inFlight.isThisWindowsRequest(request_id));
 });
 
 // SEC-02: a request relayed for the VR panel carries its origin, which the backend checks.
@@ -114,7 +118,7 @@ test("a refused relayed write restores its pending value", async () => {
     const saving = subject.ask("/set/data/osc_port", 9001, { origin: "vr_panel" });
     await new Promise(resolve => setTimeout(resolve, 0));
     const refusal = subject.answer(writes[0], 403, { error_code: "vr_panel_request_refused" });
-    pendingRequestRecovery.receive(refusal, () => {});
+    pendingRequestRecovery.receive(refusal, () => null);
     subject.client.receiveReply(refusal);
     assert.deepEqual(await saving, { endpoint: "/set/data/osc_port", status: 403, result: refusal.result });
     assert.equal(subject.value.state, "ok");
@@ -368,6 +372,8 @@ test("sendCommand says whether the line was sent, and names it only when somethi
     subject.store.backend_subprocess = null;
     vi.spyOn(console, "error").mockImplementation(() => {});
     assert.equal(await subject.client.sendCommand("/run/open_filepath_logs"), false);
+    // A line that holds no control puts nothing back, and says nothing: its caller says it.
+    assert.deepEqual(subject.notices, []);
 });
 
 // #1327: the tracker of the requests in flight is the only clock of their waits. A write whose
@@ -390,9 +396,84 @@ test("a control's write that gets no answer in time has its control read again",
         await vi.advanceTimersByTimeAsync(0);
         assert.equal(writes.length, 2);
         assert.deepEqual(subject.notices, []);
-        // The read's answer releases the control; it is accepted as the latest write's (acceptResponse).
-        assert.equal(pendingRequestRecovery.acceptResponse("/get/data/osc_port"), true);
+        // Its late answer is still the read's: no write was sent after it, so it is the control's.
+        assert.equal(pendingRequestRecovery.receive(subject.answer(writes[1], 200, 9001), () => null), true);
     } finally { vi.useRealTimers(); }
+});
+
+// #1327: the read sent again goes under its own request_id, which the recovery knows before the
+// write returns; only the answer that repeats it is the read's. An answer of another read of the
+// setting does not take its place, so the read's own answer cannot release a write sent after it.
+test("a control's read sent again is known by the request_id it carries on the wire", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const subject = await setup(), writes: string[] = [];
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        await subject.send("/set/data/osc_port", 9001);
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        const read = subject.answer(writes[1], 200, 9001);
+        assert.equal(read.endpoint, "/get/data/osc_port");
+        assert.equal(typeof read.request_id, "string");
+        // Another read of the setting answers first: it is taken as any read's.
+        assert.equal(pendingRequestRecovery.receive({ ...read, request_id: "another-read" }, () => null), true);
+        await subject.send("/set/data/osc_port", 9002);
+        assert.equal(pendingRequestRecovery.receive(read, () => null), false, "the newer write keeps its wait");
+        assert.equal(subject.client.receiveReply(read), null, "no caller reads the read's answer");
+    } finally { vi.useRealTimers(); }
+});
+
+// #1327: the read sent again is waited on like any request in flight. When its wait runs out, a
+// newer write's failure that waits on it reads the setting at once.
+test("a read sent again that gets no answer in time lets a newer write's control be read again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const subject = await setup(), writes: string[] = [];
+        subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+        const endpoints = () => writes.map(line => (JSON.parse(line) as { endpoint: string }).endpoint);
+        await subject.send("/set/data/osc_port", 9001);
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        await subject.send("/set/data/osc_port", 9002);
+        assert.deepEqual(endpoints(), ["/set/data/osc_port", "/get/data/osc_port", "/set/data/osc_port"]);
+        // The read and the newer write get no answer: the read's wait ends first, and then the
+        // newer write's control is read again at once.
+        vi.advanceTimersByTime(inFlight.REQUEST_REPLY_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        assert.deepEqual(endpoints(), ["/set/data/osc_port", "/get/data/osc_port", "/set/data/osc_port", "/get/data/osc_port"]);
+        // The read's answer: the recovery waits on no read of the setting after this test.
+        assert.equal(pendingRequestRecovery.receive(subject.answer(writes[3], 200, 9002), () => null), true);
+    } finally { vi.useRealTimers(); }
+});
+
+// CodeRabbit on #1842: a write that failed after it started may still have reached the core. Its line
+// stays known, so its late refusal does not release a write sent after it.
+test("a refusal that comes for a write that failed after it started leaves a newer write waiting", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const subject = await setup(), writes: string[] = [];
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); throw Error("unknown delivery"); } };
+    assert.equal(await subject.send("/set/data/osc_port", 9001), false);
+    assert.equal(subject.value.state, "ok");
+    subject.pend();
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+    await subject.send("/set/data/osc_port", 9002);
+    pendingRequestRecovery.receive(subject.answer(writes[0], 500, null), () => assert.fail("nothing is read again"));
+    assert.equal(subject.value.state, "pending");
+});
+
+// #1327: a refusal of a write this window sent puts its control back only while the write is the
+// control's newest; a write sent after it waits for its own answer.
+test("a refused write puts its control back only while no newer write was sent", async () => {
+    const subject = await setup(), writes: string[] = [];
+    subject.store.backend_subprocess = { write: async (line: string) => { writes.push(line); return true; } };
+    await subject.send("/set/data/osc_port", 9001);
+    await subject.send("/set/data/osc_port", 9002);
+    const [older, newer] = writes.map(line => subject.answer(line, 423, null));
+    assert.notEqual(older.request_id, newer.request_id);
+    pendingRequestRecovery.receive(older, () => assert.fail("a 423 reads nothing"));
+    assert.equal(subject.value.state, "pending");
+    pendingRequestRecovery.receive(newer, () => assert.fail("a 423 reads nothing"));
+    assert.equal(subject.value.state, "ok");
 });
 
 test("a control's write answered in time, or followed by a newer write, is not read again", async () => {
@@ -409,6 +490,8 @@ test("a control's write answered in time, or followed by a newer write, is not r
         // Only the newest write's control is read again, once.
         assert.deepEqual(writes.map(line => (JSON.parse(line) as { endpoint: string }).endpoint),
             ["/set/data/osc_port", "/set/data/osc_port", "/set/data/osc_port", "/get/data/osc_port"]);
+        // The read's answer: the recovery waits on no read of the setting after this test.
+        assert.equal(pendingRequestRecovery.receive(subject.answer(writes[3], 200, 9003), () => null), true);
     } finally { vi.useRealTimers(); }
 });
 

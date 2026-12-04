@@ -3,10 +3,10 @@ import { getDefaultStore } from "jotai";
 import i18next from "i18next";
 import { encode } from "js-base64";
 import { noticesQuiet } from "./noticeScope.ts";
-import { pendingRequestRecovery, sendWithRecovery } from "./pendingRequestRecovery.ts";
+import { pendingRequestRecovery, sendWithRecovery, type HeldLine, type SentRead } from "./pendingRequestRecovery.ts";
 import { expectBackendExit, undoExpectedExit, type ExpectedExitToken } from "./sidecarExitExpectation.ts";
-import { createInFlightRequests, type ErrorPolicy, type InFlightRequest, type InFlightRequests, type IpcReply, type LateNotice,
-    type ReplyLine } from "./inFlightRequests.ts";
+import { createInFlightRequests, newRequestId, type ErrorPolicy, type InFlightRequest, type InFlightRequests, type IpcReply,
+    type LateNotice, type ReplyLine } from "./inFlightRequests.ts";
 import { sendToMain } from "./vrPanelSend.ts";
 import { isLanguageMutation, beginLanguageMutation, createLanguageRequestId, getLanguageSnapshot,
     failLanguageMutationBeforeSend, failLanguageRead, languageMutationWriteUnconfirmed, languageMutationUnanswered } from "../main/languageMutations";
@@ -26,11 +26,11 @@ export type { ErrorPolicy, IpcReply, LateNotice } from "./inFlightRequests.ts";
 // Whichever way it is sent, a line something in the UI waits on is a request in flight, tracked
 // under its request_id until it ends (inFlightRequests.ts): the caller's request, a language write
 // (languageMutationCoordinator.ts), and a line that holds a control pending
-// (pendingRequestRecovery.ts). Its end is the one rule for what it holds: an answer goes to the
-// receive routes, a failed send puts the control back here, a wait that runs out is handled here
-// (unanswered below), and the session's stop ends them all (stopRequests). A page that says sooner
-// that its answer is late gives that time with the request (RequestOptions.late), and hears it from
-// the same tracker.
+// (pendingRequestRecovery.ts), which knows the line by its request_id too. Its end is the one rule
+// for what it holds: an answer goes to the receive routes, a failed send puts the control back here,
+// a wait that runs out is handled here (unanswered below), and the session's stop ends them all
+// (stopRequests). A page that says sooner that its answer is late gives that time with the request
+// (RequestOptions.late), and hears it from the same tracker.
 
 // One line to the core: data is the value as base64 JSON.
 interface IpcLine {
@@ -64,6 +64,9 @@ export interface RequestOptions extends SendOptions {
 export interface IpcClient {
     sendCommand(endpoint: string, payload?: unknown, options?: SendOptions): Promise<boolean>;
     requestCommand(endpoint: string, payload?: unknown, options?: RequestOptions): Promise<IpcReply>;
+    // A read of a control held pending that its recovery sends again (pendingRequestRecovery.ts): a
+    // command whose request_id goes back with it, by which the recovery knows its answer.
+    sendRead(endpoint: string): SentRead;
     // Every line from the core goes here first: the error policy of the waiting request it
     // answered, or null when it answered none, or a request no caller reads.
     receiveReply(line: ReplyLine): ErrorPolicy | null;
@@ -83,6 +86,9 @@ export interface IpcClientDependencies {
 // failure that leaves it unknown whether it reached the core.
 type Transmitted = "sent" | "relayed" | "not_sent" | "unconfirmed";
 
+// What sendCommand says of a line: whether it left this window.
+const isSent = (how: Transmitted) => how === "sent" || how === "relayed";
+
 const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequest> | undefined): LanguageMutationWrite | undefined =>
     isLanguageMutation(endpoint) ? { ...known, endpoint,
         requestId: known?.requestId ?? createLanguageRequestId(),
@@ -91,7 +97,7 @@ const languageRequestOf = (endpoint: string, known: Partial<LanguageMutationRequ
 
 export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcClientDependencies): IpcClient {
     const transmit = async (endpoint: string, value: unknown, origin: string | undefined,
-        language: LanguageMutationWrite | undefined, requestId: string | undefined, pendingVersion: number | undefined): Promise<Transmitted> => {
+        language: LanguageMutationWrite | undefined, requestId: string | undefined, held: HeldLine | undefined): Promise<Transmitted> => {
         let writeAttempted = false, languageRejected = false, relayed = false;
         const session = sessionRegistry.backend_session;
         const backend_subprocess = sessionRegistry.backend_subprocess;
@@ -126,7 +132,7 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
                 if (writeAttempted) languageMutationWriteUnconfirmed(language.requestId);
                 else failLanguageMutationBeforeSend(language.requestId);
             } else failLanguageRead(endpoint);
-            const restored = pendingRequestRecovery.failSend(endpoint, value, pendingVersion);
+            const restored = held ? pendingRequestRecovery.failSend(held, value, writeAttempted) : false;
             if (restored && !sessionRegistry.backend_stopped) sayNotSent();
         });
         if (sent !== false) return relayed ? "relayed" : "sent";
@@ -137,9 +143,9 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
     // write is said to be unconfirmed and keeps its ownership until its answer; a write that holds
     // a control has the control read again, whose answer releases it. Nothing is resent or put
     // back on a guess.
-    const unanswered = (endpoint: string, language: LanguageMutationWrite | undefined, pendingVersion: number | undefined) => {
+    const unanswered = (language: LanguageMutationWrite | undefined, held: HeldLine | undefined) => {
         if (language) languageMutationUnanswered(language.requestId);
-        pendingRequestRecovery.unanswered(endpoint, pendingVersion, read => sendCommand(read));
+        if (held) pendingRequestRecovery.unanswered(held, sendRead);
     };
 
     // `track` begins the wait of a line something waits on (or gives null for a line nothing waits
@@ -148,11 +154,14 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
     const send = <W extends InFlightRequest | null>(endpoint: string, payload: unknown, { origin, language: known }: SendOptions,
         track: (language: LanguageMutationWrite | undefined, unanswered: () => void) => W) => {
         const language = languageRequestOf(endpoint, known);
-        const pendingVersion = pendingRequestRecovery.beginSend(endpoint);
         // The wait starts before the line goes, so an answer that comes before the write returns
-        // still finds it.
-        const waiting = track(language, () => { unanswered(endpoint, language, pendingVersion); });
-        const transmitted = transmit(endpoint, payload, origin, language, waiting?.requestId, pendingVersion).then(how => {
+        // still finds it. A wait that runs out reaches the control the line holds (held, below).
+        const waiting = track(language, () => { unanswered(language, held); });
+        // The control the line holds knows it by its request_id: a line to a held control is always
+        // tracked (sendCommand). The VR panel's lines are the main window's to name, which sends them
+        // under its own.
+        const held = pendingRequestRecovery.beginSend(endpoint, windowContext.is_vr_panel ? undefined : waiting?.requestId);
+        const transmitted = transmit(endpoint, payload, origin, language, waiting?.requestId, held).then(how => {
             if (how !== "sent") waiting?.end(how);
             return how;
         });
@@ -165,7 +174,15 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
     const sendCommand = async (endpoint: string, payload?: unknown, options: SendOptions = {}) => {
         const transmitted = await send(endpoint, payload, options, (language, unanswered) =>
             language || pendingRequestRecovery.holds(endpoint) ? requests.begin(requestIdOf(language), endpoint, undefined, null, { unanswered }) : null).transmitted;
-        return transmitted === "sent" || transmitted === "relayed";
+        return isSent(transmitted);
+    };
+
+    // The recovery waits on the read it sends again, whose answer it knows by the request_id given
+    // back here at once: the answer may come before the write returns. No caller reads the answer.
+    const sendRead = (endpoint: string): SentRead => {
+        const { waiting, transmitted } = send(endpoint, undefined, {}, (language, unanswered) =>
+            requests.begin(requestIdOf(language), endpoint, undefined, null, { unanswered }));
+        return { requestId: waiting.requestId, sent: transmitted.then(isSent) };
     };
 
     // The caller has the request's end as soon as it comes, also an answer that comes before the
@@ -177,7 +194,7 @@ export function createIpcClient({ requests, createRequestId, sayNotSent }: IpcCl
         return Promise.race([waiting.reply, transmitted.then(() => waiting.reply)]);
     };
 
-    return { sendCommand, requestCommand, receiveReply: line => requests.receive(line), stopRequests: () => { requests.stop(); } };
+    return { sendCommand, requestCommand, sendRead, receiveReply: line => requests.receive(line), stopRequests: () => { requests.stop(); } };
 }
 
 const sayNotSent = () => {
@@ -189,8 +206,8 @@ const sayNotSent = () => {
     } });
 };
 
-export const ipcClient = createIpcClient({ requests: createInFlightRequests(), createRequestId: () => crypto.randomUUID(), sayNotSent });
-export const { sendCommand, requestCommand, receiveReply, stopRequests } = ipcClient;
+export const ipcClient = createIpcClient({ requests: createInFlightRequests(), createRequestId: newRequestId, sayNotSent });
+export const { sendCommand, requestCommand, sendRead, receiveReply, stopRequests } = ipcClient;
 
 // What a request whose caller reads its answer says of itself: AWAIT_ANSWER, or its error policy
 // (#1328), and the form's shorter wait for the answer (`late`, a form's save, saveMachine.ts). A

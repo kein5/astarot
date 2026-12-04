@@ -454,16 +454,23 @@ test("the settings window asks nothing again that a line calls for; the main win
         { endpoint: "/run/use_transcription_catalog_entry", status: 200, result: coreAnswerOf("/run/use_transcription_catalog_entry"), origin: "settings" },
         { endpoint: "/set/data/speech_server_settings", status: 500, result: null, origin: "settings" },
         { endpoint: "/set/enable/obs_browser_source", status: 200, result: true, origin: "settings" },
+        // A control held pending reads its setting again after a 500 (pendingRequestRecovery.ts).
+        { endpoint: "/set/data/osc_port", status: 500, result: null, origin: "settings" },
     ];
+    const held = { endpoints: ["/get/data/osc_port", "/set/data/osc_port"], read: "/get/data/osc_port", restore: () => true };
     const main = await loadRecordedRoutes();
+    main.recovery.register(held);
     for (const line of lines) main.receiveRoutes(line);
     const asked = main.argsOf("ipcClient.sendCommand").map(args => args[0]);
     assert.ok(asked.includes("/get/data/transcription_catalog") || asked.includes("/get/data/selectable_transcription_engines"), String(asked));
     assert.ok(asked.includes("/get/data/websocket_server"), String(asked));
+    assert.deepEqual(main.argsOf("ipcClient.sendRead"), [["/get/data/osc_port"]]);
     asSettingsWindow(context);
     const view = await loadRecordedRoutes({ view: true });
+    view.recovery.register(held);
     for (const line of lines) view.receiveRoutes(line);
     assert.deepEqual(view.argsOf("ipcClient.sendCommand"), []);
+    assert.deepEqual(view.argsOf("ipcClient.sendRead"), []);
 });
 
 // The settings window draws its page once the narrow state is the one its width and UI size call

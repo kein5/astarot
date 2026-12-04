@@ -224,6 +224,13 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         backend_subprocess: null, backend_session: null,
     };
     const recovery = createPendingRequestRecovery(), requests = createInFlightRequests();
+    // The read a control held pending asks again (pendingRequestRecovery.ts): recorded, and sent
+    // under a request_id of its own (read-again-1, read-again-2 and so on), which its answer repeats.
+    let readsAgain = 0;
+    const sendRead = (endpoint: string) => {
+        calls.push({ name: "ipcClient.sendRead", args: [endpoint] });
+        return { requestId: `read-again-${++readsAgain}`, sent: Promise.resolve(true) };
+    };
     const exists = options.exists ?? (() => false);
     const module = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
         "@store": windowState(store),
@@ -236,7 +243,7 @@ export const loadRecordedRoutes = async (options: RecorderOptions = {}) => {
         "./common/initializationFields.ts": initialization,
         "./common/sidecarExitExpectation.ts": exitExpectation,
         // The reads the routes ask again: recorded, unless the test gave what they give (values.ipcClient).
-        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: recorder("ipcClient").sendCommand, stopRequests: requests.stop },
+        "./common/ipcClient.ts": { receiveReply: requests.receive, sendCommand: recorder("ipcClient").sendCommand, sendRead, stopRequests: requests.stop },
         "./main/languageMutations": {
             receiveLanguageMutation: record("languageMutations.receiveLanguageMutation"),
             resetLanguageMutations: record("languageMutations.resetLanguageMutations"),
