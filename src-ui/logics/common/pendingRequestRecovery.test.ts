@@ -650,6 +650,46 @@ test("a read held back for a newer write is sent when that write ends without te
     }
 });
 
+// CodeRabbit on #1842: the newer write may end before the read under way does. Its end is kept, so
+// the held-back read is sent once that read ends unless the write's answer told the value.
+test("a held-back read is sent when the newer write ended first without telling the value", () => {
+    const ends: [string, (subject: ReturnType<typeof setup>, newer: HeldLine) => void, number][] = [
+        ["failed send", (subject, newer) => { subject.recovery.failSend(newer, 9002, false); }, 2],
+        ["refusal without a read", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 423, request_id: "newer" }, subject.send); }, 2],
+        ["answer", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9002, request_id: "newer" }, subject.send); }, 1],
+    ];
+    for (const [end, ending, reads] of ends) {
+        const subject = setup();
+        subject.line("/set/data/osc_port");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+        subject.line("/set/data/osc_port");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+        ending(subject, subject.line("/set/data/osc_port", "newer"));
+        assert.equal(subject.reads.length, 1, `${end}: the read under way is still the only one`);
+        assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+        assert.equal(subject.reads.length, reads, end);
+    }
+});
+
+// CodeRabbit on #1842: a read's answer tells nothing of the newer write, so a read held back for that
+// write stays owed when an ordinary read of the setting answers meanwhile.
+test("an ordinary read's answer leaves a held-back read owed", () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.line("/set/data/osc_port", "newer");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+    subject.line("/get/data/osc_port", "page-read");
+    assert.equal(subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 200, result: 9000, request_id: "page-read" }, subject.send), true);
+    // A read that could not be sent ends no write either.
+    subject.recovery.failSend(subject.line("/get/data/osc_port", "unsent-read"), undefined, false);
+    assert.equal(subject.reads.length, 1, "the owed read waits for the write");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 423, request_id: "newer" }, subject.send);
+    assert.equal(subject.reads.length, 2, "the owed read is sent");
+});
+
 // CodeRabbit on #1842: a write's late 500, after its control was read again for its lost answer, asks
 // for a newer read. Once that read is sent, the older read's late answer does not overwrite it.
 test("the late answer of a read sent again does not overwrite a read sent after it", async () => {

@@ -121,6 +121,9 @@ interface PendingControl {
     // A read held back for a newer write, which a failure before that write asked for: sent when that
     // write ends without telling the value (its send fails, or it is refused without a read).
     owed?: ReadAgain;
+    // How the newest write that ended went: its version, and whether its end told the value (its
+    // answer, or a read that follows it).
+    ended?: { version: number; told: boolean };
 }
 
 interface PendingRead {
@@ -175,8 +178,11 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         const control = controls.get(line.endpoint);
         if (!control || !newest(control, line)) return false;
         const restored = control.restore(value, false, !line.endpoint.startsWith("/get/"));
-        // The write did not tell the value: a read it held back is sent now.
-        if (control.owed && control.read) resync(control, control.read, control.owed);
+        // A write that could not be sent told nothing of the value: a read it held back is sent now.
+        if (line.endpoint !== control.read) {
+            control.ended = { version: line.version, told: false };
+            if (control.owed && control.read) resync(control, control.read, control.owed);
+        }
         return restored;
     };
     // The control's read, sent again after a failure. Its answer is known by its request_id alone:
@@ -192,7 +198,10 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
             // owed until it does.
             const version = control.version;
             previous.again = () => {
+                const { ended } = control;
                 if (control.version === version) resync(control, read, send);
+                // The newer write ended already: the read is sent unless its end told the value.
+                else if (ended?.version === control.version) { if (!ended.told) resync(control, read, send); }
                 else control.owed = send;
             };
             return;
@@ -264,8 +273,15 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
             if (latest.get(endpoint) !== reading || reading.version !== reading.control.version) return false;
         }
         const control = controls.get(endpoint);
-        // The newest write's answer tells the value: a read it held back is owed no more.
-        if (status === 200 && control && own && newest(control, own)) control.owed = undefined;
+        // How the newest write ended: its answer tells the value, and a refusal does not (a 500 reads
+        // the control again below, which takes the place of a read held back). A read's answer tells
+        // nothing of a write: a read it held back stays owed.
+        const newestWrite = control && own && own.endpoint !== control.read && newest(control, own) ? control : undefined;
+        if (newestWrite && isAnswer(status)) {
+            const told = !RELEASING_STATUSES.includes(status);
+            newestWrite.ended = { version: newestWrite.version, told };
+            if (told) newestWrite.owed = undefined;
+        }
         if (!RELEASING_STATUSES.includes(status)) return true;
         // The refusal of a line this window sent puts its control back only while the line is the
         // control's newest: a write sent after it waits for its own answer. A refusal of a line this
