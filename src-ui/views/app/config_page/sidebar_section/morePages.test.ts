@@ -80,11 +80,17 @@ test("a tucked page stays in the menu while it is open or holds a setting the us
     tree = s.render();
     assert.deepEqual(s.appGroup(tree), ["updater", "advanced_settings", "experimental_features", "about_vrct"]);
     assert.equal(s.more(tree), undefined);
-    // The VR UI on keeps Experimental; Advanced at its defaults stays behind the button.
-    s = await load({ presets: ["accessibility"], values: { IsEnabledOverlayVrPanel: true, OscIpAddress: "127.0.0.1", OscPort: 9000, EnableOscQuery: true, RvcBlockMs: 0 } });
+    // The VR UI is on the VR page since it left the experimental features (#1077, decision 9 (a)):
+    // turned on, it keeps that page in the menu also for the voice changer alone, which leaves it
+    // out, and Experimental stays behind the button with Advanced at its defaults.
+    const conversation = (tree: unknown) => nodesIn(tree).find(node => node.props?.group?.id === "conversation")?.props.group.tabs as string[];
+    s = await load({ presets: ["voice_changer"], values: { OscIpAddress: "127.0.0.1", OscPort: 9000, EnableOscQuery: true, RvcBlockMs: 0 } });
+    assert.equal(conversation(s.render()).includes("vr"), false, "off: the voice changer alone leaves the VR page out");
+    s = await load({ presets: ["voice_changer"], values: { IsEnabledOverlayVrPanel: true, OscIpAddress: "127.0.0.1", OscPort: 9000, EnableOscQuery: true, RvcBlockMs: 0 } });
     tree = s.render();
-    assert.deepEqual(s.appGroup(tree), ["updater", "experimental_features", "about_vrct"]);
-    assert.equal(s.more(tree)?.props.count, 1);
+    assert.equal(conversation(tree).includes("vr"), true, "on: the VR page stays");
+    assert.deepEqual(s.appGroup(tree), ["updater", "about_vrct"]);
+    assert.equal(s.more(tree)?.props.count, 2);
 });
 
 test("「ほかのページ」 says what it does, keeps the icon rail's column, and has no tooltip in the icon rail", async () => {

@@ -50,9 +50,10 @@ const ask = (action: VrRouteAction) => { sendToMain("vr-panel-route", action).ca
 // mark (DESIGN.md, #614); a line under a name says only a state.
 //
 // "Stop all" is the window's first and widest control, and is never locked: it has to work whenever
-// something runs (PRODUCT.md). The presets follow it on the same row. Each side's heading is its
-// language pair, and opens the language window. Under what the user receives, where the column has
-// room, the volumes of text to speech and of the voice changer (#1837).
+// something runs (PRODUCT.md). The presets follow it on the same row, named for the routes they turn
+// (#1077, decision 6 (b)): the usage presets' names (#554) say what is shown, not what is turned.
+// Each side's heading is its language pair, and opens the language window. Under what the user
+// receives, where the column has room, the volumes of text to speech and of the voice changer (#1837).
 export const VrRoutesWindow = ({ onOpen, onClose }: { onOpen: (popup: VrPopup) => void; onClose: () => void }) => {
     const { t, i18n } = useI18n();
     const { currentVrRoutes } = useStore_VrRoutes();
@@ -83,7 +84,7 @@ export const VrRoutesWindow = ({ onOpen, onClose }: { onOpen: (popup: VrPopup) =
                         <button key={preset.id} type="button" className={clsx(styles.preset, { [styles.is_on]: routes.preset === preset.id })}
                             aria-pressed={routes.preset === preset.id} aria-disabled={is_locked || undefined}
                             onClick={() => { if (!is_locked) ask({ preset: preset.id }); }}>
-                            {t(`config_page.usage_presets.items.${preset.id}.label`)}
+                            {t(`vr_panel.routes.preset_names.${preset.id}`)}
                         </button>
                     ))}
                 </div>

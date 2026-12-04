@@ -148,14 +148,14 @@ const searchOver = async (language: string) => {
     };
 };
 
-test("the settings search finds the experimental features, the VR panel among them, and the pointers that lead there", async () => {
+test("the settings search finds the VR UI on the VR page, and the features that graduated where they went", async () => {
     const search = await searchOver("ja");
     const vrUi = search("VR UI");
-    assert.ok(vrUi.some(([tab, id]) => tab === "experimental_features" && id === "experimental_features.vr_panel"), JSON.stringify(vrUi));
-    assert.ok(vrUi.some(([tab, id]) => tab === "vr" && id === "vr_panel_pointer"), JSON.stringify(vrUi));
+    // The VR UI left the experimental features for the VR page (#1077, decision 9 (a)).
+    assert.ok(vrUi.some(([tab, id]) => tab === "vr" && id === "overlay_vr_panel"), JSON.stringify(vrUi));
+    assert.equal(vrUi.some(([tab]) => tab === "experimental_features"), false, JSON.stringify(vrUi));
     // A feature's own setting is shown while the feature is on; until then the search leads to its switch.
-    assert.deepEqual(search("ランチャーの位置").filter(([tab]) => tab === "experimental_features"),
-        [["experimental_features", "experimental_features.vr_panel.reset_launcher", "experimental_features.vr_panel"]]);
+    assert.deepEqual(search("ランチャーの位置"), [["vr", "overlay_vr_panel.reset_launcher", "overlay_vr_panel"]]);
     // The hexagram overlay graduated to the design page (#355); its edge and monitor show while it is on.
     const hexagram = search("六芒星");
     assert.ok(hexagram.some(([tab, id]) => tab === "appearance" && id === "tray_companion_hexagram"), JSON.stringify(hexagram));
@@ -165,7 +165,6 @@ test("the settings search finds the experimental features, the VR panel among th
     // words lead to the row it sits on when they are in that row's group.
     assert.deepEqual(search("試験中の機能です。どれも最初はオフ"), []);
     assert.deepEqual(search("ミュート同期を設定"), []);
-    assert.deepEqual(search("VR UIを設定"), [["vr", "vr_panel_pointer", null]]);
     assert.deepEqual(search("入力音声の転送"), [["rvc", "direct_voice_settings", null]]);
 });
 
@@ -364,8 +363,9 @@ test("captions and VR turns the captions on in sight; where they sit, how they l
     for (const part of [/\{!scope\.desktop && <DesktopCaptionOverlay part="enable" \/>\}/, /scope\.vr \? vrLook : <OutOfScope name=\{vrName\}>\{vrLook\}<\/OutOfScope>/,
         /<DesktopCaptionOverlay part="details" \/>/, /<CommonSettingsContainer vr=\{scope\.vr\} font=\{!promoted\} \/>/, /scope\.vr \? restore : <OutOfScope name=\{vrName\}>\{restore\}<\/OutOfScope>/])
         assert.match(fold, part);
-    assert.match(after, /\{vrInSight && vrPanelPointer\}/);
-    assert.match(before, /const vrPanelPointer = <PagePointer [^>]*tab="experimental_features"/);
+    // The VR UI is a setting of VR's own again (#1077, decision 9 (a)), above 「詳細設定」, with VR's switches.
+    assert.match(before, /\{vrInSight && <SteamVrAutoLaunch \/>\}[\s\S]*\{vrInSight && <VrPanelSettings \/>\}/);
+    assert.doesNotMatch(after, /VrPanel/);
     // The overlay editor no longer carries its own switch: it is the one in sight.
     assert.doesNotMatch(source.split("const OverlaySettingsContainer = (")[1].split("\n};")[0], /SwitchContainer/);
     const desktop = readFileSync(box("vr/DesktopCaptionOverlay.tsx"), "utf8");

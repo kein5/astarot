@@ -178,6 +178,7 @@ test("Captions and VR folds SteamVR's part on the desktop, the desktop captions'
             "./DesktopCaptionOverlay": { DesktopCaptionOverlay: "desktop-caption" },
             "./OverlayFontFamily": { OverlayFontFamily: "overlay-font" },
             "./SteamVrAutoLaunch": { SteamVrAutoLaunch: "steamvr-auto-launch" },
+            "./VrPanelSettings": { VrPanelSettings: "vr-panel-settings" },
             "../../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
             "astarot-segal": kitStandIns,
         });
@@ -191,23 +192,25 @@ test("Captions and VR folds SteamVR's part on the desktop, the desktop captions'
         return { top: top.map(name), inFold: inFold.map(name), folds: folded(page) };
     };
     const whole = await load(EVERYTHING_SCOPE);
-    assert.deepEqual(whole.top, ["div", "desktop-caption:enable", "steamvr-auto-launch", "advanced", "page-pointer"]);
+    assert.deepEqual(whole.top, ["div", "desktop-caption:enable", "steamvr-auto-launch", "vr-panel-settings", "advanced"]);
     assert.deepEqual(whole.inFold, ["vr_overlay", "desktop-caption:details", "CommonSettingsContainer", "restore_default_settings"]);
-    // The desktop: SteamVR's switches, its launch and the VR UI's pointer under one closed bar.
+    // The desktop: SteamVR's switches, its launch and the VR UI under one closed bar.
     const desktop = await load(scopeOf(["translation"], "desktop"));
     assert.deepEqual(desktop.top, ["desktop-caption:enable", "fold:config_page.vr.vr_fold.title", "advanced"]);
     assert.deepEqual(desktop.inFold, ["fold:config_page.vr.vr_fold.title", "desktop-caption:details", "CommonSettingsContainer", "fold:config_page.vr.vr_fold.title"]);
     // A VR caption that is on, or SteamVR's launch, keeps VR's part in sight on the desktop.
-    assert.deepEqual((await load(scopeOf(["translation"], "desktop", { smallLog: true }))).top, ["div", "desktop-caption:enable", "steamvr-auto-launch", "advanced", "page-pointer"]);
+    assert.deepEqual((await load(scopeOf(["translation"], "desktop", { smallLog: true }))).top, ["div", "desktop-caption:enable", "steamvr-auto-launch", "vr-panel-settings", "advanced"]);
     assert.deepEqual((await load(scopeOf(["translation"], "desktop"), { currentSteamVrAutoLaunch: ok({ available: true, enabled: true }) })).top[0], "div");
+    // The VR UI turned on keeps it too (#1077, decision 9 (a)): it was set up for VR.
+    assert.deepEqual((await load(scopeOf(["translation"], "desktop"), { currentIsEnabledOverlayVrPanel: ok(true) })).top, ["div", "desktop-caption:enable", "steamvr-auto-launch", "vr-panel-settings", "advanced"]);
     // VR: the desktop captions' switch is in 「詳細設定」, unless they are on.
     const vr = await load(scopeOf(["translation"], "vr"));
-    assert.deepEqual(vr.top, ["div", "steamvr-auto-launch", "advanced", "page-pointer"]);
+    assert.deepEqual(vr.top, ["div", "steamvr-auto-launch", "vr-panel-settings", "advanced"]);
     assert.deepEqual(vr.inFold[0], "desktop-caption:enable");
     assert.deepEqual((await load(scopeOf(["translation"], "vr", { desktop: true }))).top[1], "desktop-caption:enable");
     // Captions and reading support: the captions' look and font above 「詳細設定」 for the environments in use.
     const captions = await load(scopeOf(["accessibility"], "both"));
-    assert.deepEqual(captions.top, ["div", "desktop-caption:enable", "steamvr-auto-launch", "vr_overlay", "desktop-caption:details", "overlay-font", "advanced", "page-pointer"]);
+    assert.deepEqual(captions.top, ["div", "desktop-caption:enable", "steamvr-auto-launch", "vr-panel-settings", "vr_overlay", "desktop-caption:details", "overlay-font", "advanced"]);
     assert.deepEqual(captions.inFold, ["CommonSettingsContainer", "restore_default_settings"]);
     assert.deepEqual(captions.inFold.length, 2);
 });

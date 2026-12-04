@@ -44,12 +44,12 @@ test("every button that opens another settings page names that page, with what i
     // phrases' page from its experimental switch and from the Hotkeys page (#445). The row from Talk
     // AI's experimental switch to its page (#1266 K-4) went when it graduated (#388). The proxy
     // conversation's reasons lead to speech and to listening (#1564), and the model recommended for
-    // its listening to Listening's model (decided on 2026-12-04, PR #1800).
+    // its listening to Listening's model (decided on 2026-12-04, PR #1800). The VR page's row to the
+    // VR UI on Experimental went when the VR UI came back to the VR page (#1077, decision 9 (a)).
     assert.deepEqual(links.map(link => `${link.path.split("/").at(-1)}:${link.tab}`).sort(), [
         "Device.tsx:transcription", "Device.tsx:vrchat", "DirectVoiceSettings.tsx:advanced_settings",
         "DirectVoiceSettings.tsx:tts", "ExperimentalFeatures.tsx:saved_phrases", "Hotkeys.tsx:saved_phrases", "TalkAi.tsx:tts",
         "TalkAiProxy.tsx:transcription", "TalkAiProxy.tsx:tts", "TalkAiProxyListening.tsx:transcription", "VoiceRouteSettings.tsx:device",
-        "Vr.tsx:experimental_features",
         "Vrchat.tsx:advanced_settings", "Vrchat.tsx:ocr", "Vrchat.tsx:tts"]);
     for (const language of ["ja", "en"] as const) {
         const t = translator(language);
@@ -70,7 +70,7 @@ test("every button that opens another settings page names that page, with what i
 test("the words that said where a setting is are left to the button", () => {
     // The row's line says what the setting does; the button says where it is set (#614).
     for (const language of ["ja", "en"] as const) {
-        const keys = ["config_page.device.mute_sync_pointer", "config_page.vr.vr_panel_pointer.desc",
+        const keys = ["config_page.device.mute_sync_pointer",
             "config_page.vrchat.osc_pointer.desc", "config_page.vrchat.tts_output_pointer", "voice_ui.route_current"];
         for (const text of keys.map(key => lookup(language, key))) {
             assert.equal(typeof text, "string");

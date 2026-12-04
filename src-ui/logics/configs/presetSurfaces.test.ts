@@ -25,7 +25,7 @@ test("Advanced and Experimental are behind 「ほかのページ」 only while s
     }
 });
 
-test("a tucked page holding a setting the user turned on or changed stays in the menu", () => {
+test("a page holding a setting the user turned on or changed stays in the menu", () => {
     assert.deepEqual(surfacedPages({}), [], "nothing known: nothing set up");
     const defaults = { websocket: false, obsBrowserSource: false, autoExportLogs: false, oscIpAddress: "127.0.0.1", oscPort: 9000,
         oscQuery: true, rvcBlockMs: 0, experimentalFeatures: { saved_phrases: false }, vrPanel: false };
@@ -34,10 +34,13 @@ test("a tucked page holding a setting the user turned on or changed stays in the
         { oscPort: 9001 }, { oscQuery: false }, { rvcBlockMs: 60 }]) {
         assert.deepEqual(surfacedPages({ ...defaults, ...changed }), ["advanced_settings"], JSON.stringify(changed));
     }
-    for (const changed of [{ experimentalFeatures: { saved_phrases: true } }, { vrPanel: true }]) {
-        assert.deepEqual(surfacedPages({ ...defaults, ...changed }), ["experimental_features"], JSON.stringify(changed));
-    }
-    assert.deepEqual(surfacedPages({ ...defaults, websocket: true, vrPanel: true }), ["advanced_settings", "experimental_features"], "in the menu's order");
+    assert.deepEqual(surfacedPages({ ...defaults, experimentalFeatures: { saved_phrases: true } }), ["experimental_features"]);
+    // The VR UI is on the VR page since it left the experimental features (#1077, decision 9 (a)):
+    // turned on, it keeps that page in the menu, also for the purposes without VR.
+    assert.deepEqual(surfacedPages({ ...defaults, vrPanel: true }), ["vr"]);
+    assert.equal(isTabShown(["voice_changer"], "vr"), false, "the voice changer alone leaves the VR page out");
+    assert.deepEqual(surfacedPages({ ...defaults, websocket: true, vrPanel: true, experimentalFeatures: { saved_phrases: true } }),
+        ["vr", "advanced_settings", "experimental_features"], "in the menu's order");
     // A value that has not arrived (null, "") is not a change.
     assert.deepEqual(surfacedPages({ ...defaults, oscIpAddress: "", oscPort: null, rvcBlockMs: undefined }), []);
 });

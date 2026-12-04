@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
-import { hooks, loadModule, draw, drawWith } from "../../../../../../logics/test/hookHarness.ts";
+import { hooks, loadModule, draw } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as registry from "../../../../../../logics/configs/experimentalFeatures.ts";
 
@@ -25,28 +25,23 @@ const inside = (page: TreeNode): TreeNode => {
 async function load(context: TestContext, registryModule: typeof registry = registry) {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
-    const writes: unknown[] = [], vrPanelToggles: boolean[] = [], sent: string[] = [];
+    const writes: unknown[] = [];
     const current = { state: "ok", data: {} };
-    const vrPanel = { state: "ok", data: false };
     const module = await loadModule<typeof import("./ExperimentalFeatures.tsx")>(new URL("./ExperimentalFeatures.tsx", import.meta.url), runtime, {
         "@tauri-apps/api/core": { invoke: async () => [] },
         "@logics_configs": { useExperimentalFeatures: () => ({
             currentExperimentalFeatures: current,
             setExperimentalFeatures: (value: unknown) => { writes.push(value); },
-        }), useVr: () => ({
-            currentIsEnabledOverlayVrPanel: vrPanel,
-            toggleIsEnabledOverlayVrPanel: () => { vrPanelToggles.push(!vrPanel.data); },
         }) },
-        "../../../../../../logics/common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); } },
         [REGISTRY_PATH]: registryModule,
-        "../_templates/Templates": { SwitchContainer: "switch", ActionButtonContainer: "action" },
+        "../_templates/Templates": { SwitchContainer: "switch" },
         "../_components": { SectionLabelComponent: "heading" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
         "../_components/page_pointer/PagePointer": { PagePointer: "page-pointer" },
         "./AvatarParameters": { AvatarParametersSettings: "avatar-settings" },
     });
     const render = (props: ListProps): TreeNode => inside(runtime.render(module.ExperimentalFeatureList, props));
-    return { module, runtime, render, writes, current, vrPanel, vrPanelToggles, sent };
+    return { module, runtime, render, writes, current };
 }
 
 const flat = (tree: TreeNode | null): TreeNode[] => {
@@ -116,8 +111,8 @@ test("every listed feature has a name and a description in English and Japanese"
 });
 
 // #355 and #388: the tray companion and Talk AI graduated. The saved phrases (#445), the proxy
-// conversation (#1563) and the avatar link (#382) are the features on trial; the page keeps the VR
-// panel too.
+// conversation (#1563) and the avatar link (#382) are the features on trial. The VR UI, listed here
+// while it was on trial, is on the VR page again (#1077, decision 9 (a)).
 test("the saved phrases, the proxy conversation and the avatar link are listed and stay off until the user turns them on; the graduated features are not", async context => {
     const s = await load(context);
     assert.deepEqual(registry.EXPERIMENTAL_FEATURES, [{ id: "saved_phrases" }, { id: "talk_ai_proxy" }, { id: "avatar_parameters" }]);
@@ -133,8 +128,7 @@ test("the saved phrases, the proxy conversation and the avatar link are listed a
     switches[2].props.toggleFunction();
     // Each switch asks for its own feature only; the core keeps the others as they are.
     assert.deepEqual(s.writes, [{ saved_phrases: true }, { avatar_parameters: true }]);
-    const rows = flat(list).filter(node => typeof node.type === "function");
-    assert.equal(rows.length, 1, "the VR panel");
+    assert.equal(flat(list).some(node => typeof node.type === "function"), false, "no VR UI");
     assert.equal(children(list).some(item => item.type === "page-pointer"), false, "off: no row to a feature's page");
 });
 
@@ -168,36 +162,14 @@ test("while the saved phrases are on, a row under their switch opens their page"
     assert.equal(talk.some(item => item.type === "page-pointer"), false);
 });
 
-test("#554 (Q-05): the VR panel is listed with the features on trial and keeps its own saved switch", async context => {
+// #1077 (decision 9 (a)): the VR UI left the features on trial for the VR page, with its own saved
+// switch (vr/VrPanelSettings.test.ts).
+test("the VR UI is no longer on this page", async context => {
     const s = await load(context);
-    const tree = s.runtime.render(s.module.ExperimentalFeatures, {});
-    const list = inside(draw(tree));
-    const item = flat(list).find(node => typeof node.type === "function" && node.props.current === s.vrPanel);
-    assert.ok(item, "the page lists the VR panel");
-    const off = drawWith(s.runtime, item);
-    const [toggle, ...rest] = flat(off);
-    assert.equal(toggle.type, "switch");
-    assert.equal(toggle.props.setting_id, "experimental_features.vr_panel");
-    assert.equal(toggle.props.label, "config_page.experimental_features.items.vr_panel.label");
-    // The value is the VR panel's own (OVERLAY_VR_PANEL): whoever had it on keeps it on.
-    assert.equal(toggle.props.variable, s.vrPanel);
-    assert.deepEqual(rest, [], "the launcher's reset shows only while the panel is on");
-    toggle.props.toggleFunction();
-    assert.deepEqual(s.vrPanelToggles, [true]);
-    assert.deepEqual(s.writes, [], "the experimental features' dictionary is not written");
-
-    s.vrPanel.data = true;
-    const on = drawWith(s.runtime, item);
-    const action = flat(on).find(node => node.type === "action");
-    assert.ok(action);
-    assert.equal(action.props.label, "config_page.experimental_features.items.vr_panel.reset_launcher.label");
-    await action.props.onclickFunction();
-    assert.deepEqual(s.sent, ["/run/vr_launcher_reset"]);
-
-    // The VR page no longer carries the switch: it leads here.
-    const vr = readFileSync(new URL("../vr/Vr.tsx", import.meta.url), "utf8");
-    assert.doesNotMatch(vr, /IsEnabledOverlayVrPanel|vr_launcher_reset/);
-    assert.match(vr, /<PagePointer [^>]*tab="experimental_features"/);
+    const list = inside(draw(s.runtime.render(s.module.ExperimentalFeatures, {})));
+    assert.equal(children(list).some(item => String(item.props?.setting_id ?? "").includes("vr_panel")), false);
+    const source = readFileSync(new URL("./ExperimentalFeatures.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /IsEnabledOverlayVrPanel|vr_launcher_reset/);
 });
 
 // #1537: the update channel is no longer on trial here; it is on the Updater page.
@@ -208,13 +180,6 @@ test("the update channel is not on this page", async context => {
         ["experimental_features.saved_phrases", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
     const source = readFileSync(new URL("./ExperimentalFeatures.tsx", import.meta.url), "utf8");
     assert.doesNotMatch(source, /ReleaseChannel|release_channel/);
-});
-
-test("the page is not empty while the VR panel is listed", async context => {
-    const s = await load(context);
-    const vrPanel = { current: { state: "ok", data: false }, toggle: () => {}, resetLauncher: () => {} };
-    const list = s.render({ features: [], current: s.current, setValues: () => {}, vrPanel });
-    assert.equal(children(list).some(item => item.props?.children === "config_page.experimental_features.empty"), false);
 });
 
 // #614: the features' descriptions are their labels' hints. A feature that changes something beyond
@@ -237,13 +202,4 @@ test("the features' descriptions are left to become hints; the saved phrases, th
     assert.deepEqual(others.map(item => [typeof item.props.desc, item.props.lead, item.props.keep_desc]),
         [["string", undefined, undefined], ["string", undefined, undefined]]);
     for (const id of ["talk_ai", "tray_companion", ...FAKE_IDS]) assert.equal(registry.experimentalFeatureLeadKey(id), null, id);
-    // The VR panel and its launcher's reset: descriptions, and no keep.
-    const s = await load(context);
-    const list = s.render({ features: [], current: s.current, setValues: () => {},
-        vrPanel: { current: { state: "ok", data: true }, toggle: () => {}, resetLauncher: () => {} } });
-    const drawn = children(list).filter(item => typeof item.type === "function").flatMap(item => { s.runtime.remount(); return [drawWith(s.runtime, item)].flatMap(node => node.type === "div" ? flat(node) : [node]); });
-    assert.deepEqual(drawn.map(row => [row.props.setting_id, typeof row.props.desc, row.props.keep_desc]), [
-        ["experimental_features.vr_panel", "string", undefined],
-        ["experimental_features.vr_panel.reset_launcher", "string", undefined],
-    ]);
 });

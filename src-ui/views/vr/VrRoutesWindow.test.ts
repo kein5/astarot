@@ -99,14 +99,15 @@ test("a route's switch and its translation ask the main window, and a route that
 });
 
 // "Stop all" is never locked; the presets and the routes wait while the settings page pauses the
-// main features. The preset the routes are as is marked.
+// main features. The preset the routes are as is marked. The presets are named for the routes they
+// turn, apart from the usage presets, which only choose what is shown (#1077, decision 6 (b)).
 test("stop all always works, and the presets mark the one in use and wait while the settings are open", async () => {
     const view = await routeWindow({ preset: "voice_changer", running: true }, { configOpen: true });
     const stop = view.button("vr_panel.routes.stop_all");
     press(stop);
     const presets = findIn(view.body, node => node.props["aria-label"] === "vr_panel.routes.presets", "presets").props.children as TreeNode[];
     assert.deepEqual(presets.map(node => [node.props.children, node.props["aria-pressed"]]), routeSwitches.ROUTE_PRESET_IDS.map(id =>
-        [`config_page.usage_presets.items.${id}.label`, id === "voice_changer"]));
+        [`vr_panel.routes.preset_names.${id}`, id === "voice_changer"]));
     for (const preset of presets) press(preset);
     press(view.row("voice_chatbox").output);
     assert.deepEqual(view.sent, [["vr-panel-route", { stop_all: true }]]);

@@ -1189,10 +1189,14 @@ config_page:
         desktop_overlay_opacity:
             label: "Caption background darkness"
             desc: "At 0% the plate behind the words disappears and only the outlined text remains."
-        vr_panel_pointer:
-            label: "VR UI (control panel in VR)"
-            desc: "The wrist launcher and windows, still being tested."
-            action: "Set up the VR UI"
+        # The VR UI (#1077, decision 9 (a)): on this page again, out of the experimental features.
+        section_label_vr_panel: "VR UI (control panel in VR)"
+        vr_panel:
+            label: "Show the VR UI"
+            desc: "Shows a wrist launcher and windows in VR. From there you can turn features and routes on and off, read the log, and change languages and settings. Works independently of the caption overlays."
+            reset_launcher:
+                label: "Reset the launcher position and size"
+                desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
         voice_typing_mode:
             label: "Voice typing mode"
             desc: "Automatically pastes transcribed text into the active input field.\nUses the clipboard. On Linux it pastes into X11/XWayland windows (such as VRChat under Proton), and the desktop may ask once whether the app may control input devices."
@@ -1562,12 +1566,6 @@ config_page:
                     slash: "A name cannot start or end with /, or have two / in a row."
                     taken: "Another value already uses this name. Give each value a name of its own."
             # Not in experimentalFeatures.ts: the VR panel keeps its own switch (OVERLAY_VR_PANEL).
-            vr_panel:
-                label: "Show the VR UI"
-                desc: "Shows a wrist launcher and windows in VR for turning features on and off, reading the log, and changing languages and settings. Works independently of the caption overlays. This feature is still being tested."
-                reset_launcher:
-                    label: "Reset the launcher position and size"
-                    desc: "Use this if you lose the launcher in VR. It returns to your left wrist at its default position and size."
 
     # The Updater page (#466, #1537): its other texts are under app_update.
     updater:
@@ -1757,7 +1755,14 @@ vr_panel:
     routes:
         window: "Routes"
         stop_all: "Stop all"
-        presets: "Presets"
+        # The presets turn the routes (#1077, decision 6 (b)): named apart from the usage presets
+        # (#554), which only choose what is shown.
+        presets: "Switch all routes"
+        preset_names:
+            translation: "Translation routes"
+            nonverbal: "Silent routes"
+            voice_changer: "Voice changer route"
+            accessibility: "Caption routes"
         send: "Send"
         receive: "Receive"
         pair_name: "{{side}} languages: {{from}} to {{to}}. Press to change them"

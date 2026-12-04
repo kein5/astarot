@@ -271,9 +271,9 @@ export const routeChanges = (s: RouteSources, id: RouteId, part: "on" | "transla
 
 // --- Presets ---
 
-// The VR panel's presets turn the routes as one of the usage presets uses them (#554: the same ids
-// and names, usagePresets.ts). Unlike the usage presets, which only choose what is shown, a press
-// of one turns the routes: what each lists is turned on, with its translation or not, and every
+// The VR panel's presets turn the routes as one of the usage presets uses them (#554: the same ids,
+// usagePresets.ts). Unlike the usage presets, which only choose what is shown, a press of one turns
+// the routes, so they have names of their own (vr_panel.routes.preset_names, #1077, decision 6 (b)): what each lists is turned on, with its translation or not, and every
 // other route off. Typed chat to the chatbox stays as it is: it takes nothing until the user types.
 export interface RoutePreset {
     readonly id: string;
