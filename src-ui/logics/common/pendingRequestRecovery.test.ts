@@ -600,6 +600,69 @@ test("the session's stop leaves no read under way", () => {
     assert.deepEqual(subject.reads, ["/get/data/osc_port", "/get/data/osc_port"]);
 });
 
+// CodeRabbit on #1842: a read sent again whose send failed runs the read waiting on it once. Its late
+// answer does not run it again, and the read it ran is the one whose answer counts.
+test("a read sent again whose send failed runs the read waiting on it only once", async () => {
+    let fail: (sent: boolean) => void = () => {};
+    const subject = setup();
+    const failing: ReadAgain = endpoint => {
+        const asked = subject.send(endpoint);
+        return asked && { ...asked, sent: new Promise<boolean>(done => { fail = done; }) };
+    };
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, failing);
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    fail(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(subject.reads.length, 2);
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false, "the failed read's late answer");
+    assert.equal(subject.reads.length, 2, "and no read again for it");
+    assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true, "the read it ran counts");
+});
+
+// CodeRabbit on #1842: a read held back for a newer write is owed until that write tells the value.
+// When the write ends without telling it (its send fails, or it is refused without a read), the read
+// is sent then; its answer, or its 500 and the read that follows, tells the value instead.
+test("a read held back for a newer write is sent when that write ends without telling the value", () => {
+    const ends: [string, (subject: ReturnType<typeof setup>, newer: HeldLine) => void, number][] = [
+        ["failed send", (subject, newer) => { subject.recovery.failSend(newer, 9002, false); }, 2],
+        ["refusal without a read", subject => { subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 423, request_id: "newer" }, subject.send); }, 2],
+        ["answer", subject => {
+            subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 200, result: 9002, request_id: "newer" }, subject.send);
+            subject.line("/set/data/osc_port", "next");
+            subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 404, request_id: "next" }, subject.send);
+        }, 1],
+    ];
+    for (const [end, ending, reads] of ends) {
+        const subject = setup();
+        subject.line("/set/data/osc_port");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+        subject.line("/set/data/osc_port");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+        subject.pend();
+        const newer = subject.line("/set/data/osc_port", "newer");
+        assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+        assert.equal(subject.reads.length, 1, end);
+        ending(subject, newer);
+        assert.equal(subject.reads.length, reads, end);
+    }
+});
+
+// CodeRabbit on #1842: a write's late 500, after its control was read again for its lost answer, asks
+// for a newer read. Once that read is sent, the older read's late answer does not overwrite it.
+test("the late answer of a read sent again does not overwrite a read sent after it", async () => {
+    const subject = setup();
+    const lost = subject.line("/set/data/osc_port", "lost");
+    assert.equal(subject.recovery.unanswered(lost, subject.send), true);
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500, request_id: "lost" }, subject.send);
+    assert.equal(subject.recovery.unanswered(subject.line("/get/data/osc_port", "read-1"), subject.send), true);
+    assert.equal(subject.reads.length, 2);
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false, "older than the read after it");
+    assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true);
+});
+
 // The settings window sends no read again (the main window does, #1325): it holds none, and the main
 // window's read comes to it as any line.
 test("a window that sends no read again holds none", () => {

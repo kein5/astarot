@@ -735,6 +735,10 @@
     "reason": "The tracker is made once for the form's life (useState), so the effect that disposes it runs once either way.",
     "where": "src-ui/logics/configs/useSaveMachine.ts:16:46 [tracker] -> []"
   },
+  "8ezhgu5hau": {
+    "reason": "The reads of a stopped run are never answered, and the next run's first read sent again for the endpoint replaces the entry before any answer can name it: only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:285:9 latest.clear(); -> ;"
+  },
   "9kvul0o75j": {
     "reason": "The bar draws a result's words only while the query has more than spaces, so only an empty label reaches this line, and an empty label draws nothing whether the part returns null, an empty string, true or false.",
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:23:9 !text || !query -> (!text && !query)"

@@ -118,6 +118,9 @@ interface PendingControl {
     read: string | undefined;
     restore: PendingRestore;
     version: number;
+    // A read held back for a newer write, which a failure before that write asked for: sent when that
+    // write ends without telling the value (its send fails, or it is refused without a read).
+    owed?: ReadAgain;
 }
 
 interface PendingRead {
@@ -140,6 +143,9 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     // And the one under way for each read endpoint, until its answer, its failed send or the end of
     // its wait: a newer failure waits on it.
     const readsAgain = new Map<string, PendingRead>(), underWay = new Map<string, PendingRead>();
+    // The read sent again last for each read endpoint: an older one's late answer does not overwrite
+    // what a later one tells.
+    const latest = new Map<string, PendingRead>();
     // The lines this window sent to the controls, by request_id: each until its answer comes, it could
     // not be sent or the session stops. A line whose wait ran out, or whose write failed after it
     // started, is kept, so its late answer is still known as its own.
@@ -168,18 +174,27 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         if (!written && line.requestId !== undefined) lines.delete(line.requestId);
         const control = controls.get(line.endpoint);
         if (!control || !newest(control, line)) return false;
-        return control.restore(value, false, !line.endpoint.startsWith("/get/"));
+        const restored = control.restore(value, false, !line.endpoint.startsWith("/get/"));
+        // The write did not tell the value: a read it held back is sent now.
+        if (control.owed && control.read) resync(control, control.read, control.owed);
+        return restored;
     };
     // The control's read, sent again after a failure. Its answer is known by its request_id alone:
     // another read of the same setting that answers first is not taken for it (#1327).
     const resync = (control: PendingControl, read: string, send: ReadAgain) => {
+        // This read, or the one it waits on, reads what a read held back was owed.
+        control.owed = undefined;
         const previous = underWay.get(read);
         if (previous) {
-            // Sent once the read under way ends, unless a newer write was sent meanwhile: that
-            // write's own end settles the control, and a read sent after it could still give the
-            // value from before it (the core reads and writes a setting under different locks).
+            // Sent once the read under way ends, unless a newer write was sent meanwhile: a read sent
+            // after it could still give the value from before it (the core reads and writes a setting
+            // under different locks). That write's own end then settles the control, and the read is
+            // owed until it does.
             const version = control.version;
-            previous.again = () => { if (control.version === version) resync(control, read, send); };
+            previous.again = () => {
+                if (control.version === version) resync(control, read, send);
+                else control.owed = send;
+            };
             return;
         }
         let asked: SentRead | null;
@@ -189,12 +204,15 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         const reading: PendingRead = { control, read, requestId: asked.requestId, version: control.version };
         readsAgain.set(reading.requestId, reading);
         underWay.set(read, reading);
+        latest.set(read, reading);
         // The read may still have reached the core, so its answer stays known; a newer failure
-        // waiting on it reads now.
+        // waiting on it reads now, and only now.
         const failed = () => {
             if (underWay.get(read) !== reading) return;
             underWay.delete(read);
-            reading.again?.();
+            const { again } = reading;
+            reading.again = undefined;
+            again?.();
         };
         Promise.resolve(asked.sent).then(sent => { if (sent === false) failed(); }, failed);
     };
@@ -240,26 +258,33 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
             readsAgain.delete(reading.requestId);
             if (underWay.get(endpoint) === reading) underWay.delete(endpoint);
             if (reading.again) { reading.again(); return false; }
-            // A read sent again may be overtaken by a later write, also after its wait ran out. Do
-            // not clear that write's pending state or replace its value with the older read's result.
-            if (reading.version !== reading.control.version) return false;
+            // A read sent again may be overtaken by a later write, also after its wait ran out, or by
+            // a later read sent again. Do not clear that write's pending state or replace its value,
+            // or the later read's, with the older read's result.
+            if (latest.get(endpoint) !== reading || reading.version !== reading.control.version) return false;
         }
-        if (!RELEASING_STATUSES.includes(status)) return true;
         const control = controls.get(endpoint);
+        // The newest write's answer tells the value: a read it held back is owed no more.
+        if (status === 200 && control && own && newest(control, own)) control.owed = undefined;
+        if (!RELEASING_STATUSES.includes(status)) return true;
         // The refusal of a line this window sent puts its control back only while the line is the
         // control's newest: a write sent after it waits for its own answer. A refusal of a line this
         // window does not know (the other window's, or one without a request_id) is matched by its
         // endpoint.
         if (!control || (own && !newest(control, own))) return true;
         control.restore((result as { data?: unknown } | null | undefined)?.data, false, true);
-        // Never retry a write, nor recursively retry a failed recovery GET.
-        if (status === 500 && control.read && control.read !== endpoint) resync(control, control.read, send);
+        // Never retry a write, nor recursively retry a failed recovery GET. A refusal that reads
+        // nothing again sends a read it held back.
+        const readWith = status === 500 && control.read !== endpoint ? send : control.owed;
+        if (control.read && readWith) resync(control, control.read, readWith);
         return true;
     };
     return { register, holds: endpoint => controls.has(endpoint), beginSend, failSend, unanswered, receive, stop: () => {
         readsAgain.clear();
         underWay.clear();
+        latest.clear();
         lines.clear();
+        for (const control of controls.values()) control.owed = undefined;
         restorers.forEach(restore => { restore(); });
     } };
 }
