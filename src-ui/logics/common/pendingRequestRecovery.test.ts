@@ -431,8 +431,10 @@ test("a line is known until its answer, a send that never left or the session's 
     const subject = setup();
     subject.line("/set/data/osc_port", "first");
     subject.line("/set/data/osc_port", "second");
-    // Another endpoint's answer under the same request_id answers something else, and forgets nothing.
+    // Another endpoint's answer under the same request_id answers something else, and forgets nothing,
+    // also the control's own read.
     subject.recovery.receive({ endpoint: "/get/data/osc_ip_address", status: 200, request_id: "first" }, subject.send);
+    subject.recovery.receive({ endpoint: "/get/data/osc_port", status: 200, result: 9000, request_id: "first" }, subject.send);
     subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 404, request_id: "first" }, subject.send);
     assert.equal(subject.value.state, "pending");
 });
@@ -451,7 +453,13 @@ test("a read sent again that got no answer in time lets a newer failure read now
     assert.equal(subject.recovery.unanswered(lost, subject.send), true);
     assert.equal(subject.reads.length, 2);
     assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false, "a late answer, older than the newer write");
-    assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true);
+    // The late answer leaves the newer read under way: a failure after it waits on that read.
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    assert.equal(subject.reads.length, 2);
+    assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), false, "a newer failure asks again");
+    assert.equal(subject.reads.length, 3);
+    assert.equal(subject.recovery.receive(subject.readAnswer(3), subject.send), true);
     // Another read of the setting that got no answer is not the read sent again: the newer failure
     // still waits on that one.
     const other = setup();
@@ -539,6 +547,57 @@ test("an answer this window took already that comes again is passed over", () =>
     assert.equal(subject.recovery.receive(answer, subject.send), false, "a 200 is not taken twice either");
     // An endpoint that holds no control is the routes' alone, whatever its request_id.
     assert.equal(subject.recovery.receive({ endpoint: "/run/open_filepath_logs", status: 200, request_id: newRequestId() }, subject.send), true);
+});
+
+// A read sent again whose write failed after it started may still have reached the core: its late
+// answer is still the read's. A send that fails after the read's wait ran out leaves the newer read
+// under way alone.
+test("a read sent again that failed to send stays known, and leaves a newer read under way", async () => {
+    let fail: (sent: boolean) => void = () => {};
+    const failing: ReadAgain = endpoint => {
+        const asked = subject.send(endpoint);
+        return asked && { ...asked, sent: new Promise<boolean>(done => { fail = done; }) };
+    };
+    const subject = setup();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, failing);
+    const first = subject.line("/get/data/osc_port", "read-1");
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    assert.equal(subject.recovery.unanswered(first, subject.send), true);
+    assert.equal(subject.reads.length, 2);
+    fail(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    // The newer read is still under way: a failure after it waits on it.
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    assert.equal(subject.reads.length, 2);
+    // The first read's late answer is still its own: older than the newer writes, it is passed over.
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+});
+
+test("a read sent again whose send failed lets its late answer be checked as the read's", async () => {
+    const subject = setup();
+    const unconfirmed: ReadAgain = endpoint => { const asked = subject.send(endpoint); return asked && { ...asked, sent: Promise.resolve(false) }; };
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, unconfirmed);
+    await Promise.resolve();
+    await Promise.resolve();
+    subject.line("/set/data/osc_port");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false, "older than the newer write");
+});
+
+// The session's stop leaves no read under way: after it, a failure reads at once.
+test("the session's stop leaves no read under way", () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.recovery.stop();
+    subject.pend();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port", "/get/data/osc_port"]);
 });
 
 // The settings window sends no read again (the main window does, #1325): it holds none, and the main

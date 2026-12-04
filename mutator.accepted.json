@@ -231,6 +231,10 @@
     "reason": "others.common_convert_message_hiragana_romaji has descriptions and no label, so it is never a result and its pages are never read.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:66:54 [\"appearance\"] -> []"
   },
+  "1i5u63xk3oz": {
+    "reason": "A read sent again goes out through sendRead, whose line the recovery knows: an answer that comes again for it is passed over as one this window took already before this point, so the record is never looked up again; only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:240:13 readsAgain.delete(reading.requestId); -> ;"
+  },
   "1k9y12ngw01": {
     "reason": "The jump buttons are drawn only on the list of all languages, so groups worked out for another list are never shown.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:258:38 view.stage === 'list' -> true"
@@ -242,6 +246,10 @@
   "1l3qtflgmel": {
     "reason": "The effect's dependencies are a constant list either way, so it runs once, when the zone is first drawn.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/file_drop_zone/FileDropZone.tsx:57:8 [] -> [\"Stryker was here!\"]"
+  },
+  "1l60hy5457x": {
+    "reason": "The tracker times a read out only while it waits: a read sent again that is no longer under way was answered or failed to send, and either ends its wait first, so the read timed out is always the one under way.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:208:24 underWay.get(line.endpoint) === reading -> true"
   },
   "1lpzrhchutd": {
     "reason": "Every static route is an object with an endpoint, so the check never skips one.",
@@ -638,6 +646,10 @@
   "2fora0h3ru0": {
     "reason": "collectStrings of a missing text is empty.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:182:21 curVal -> true"
+  },
+  "2gkhj0qyl94": {
+    "reason": "The reads of a stopped run are never answered: the next run's lines carry new request_ids, so a record kept after the stop is never looked up; only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:260:9 readsAgain.clear(); -> ;"
   },
   "30x9yrqy0z": {
     "reason": "portalLostHandler is set only together with portalPaused = false for the current listener and clears itself when called, so a stale listener that calls it makes the one call the current listener would have made.",

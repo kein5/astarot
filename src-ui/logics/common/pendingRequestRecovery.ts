@@ -135,9 +135,10 @@ const RELEASING_STATUSES: readonly number[] = [403, 404, 423, 500];
 
 export function createPendingRequestRecovery(): PendingRequestRecovery {
     const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>();
-    // The reads sent again, by request_id: each until its answer comes, it could not be sent or the
-    // session stops, so that a late answer is still known as the read's. And the one under way for
-    // each read endpoint, until its answer or the end of its wait: a newer failure waits on it.
+    // The reads sent again, by request_id: each until its answer comes or the session stops, so that a
+    // late answer is still known as the read's, also of a read whose write failed after it started.
+    // And the one under way for each read endpoint, until its answer, its failed send or the end of
+    // its wait: a newer failure waits on it.
     const readsAgain = new Map<string, PendingRead>(), underWay = new Map<string, PendingRead>();
     // The lines this window sent to the controls, by request_id: each until its answer comes, it could
     // not be sent or the session stops. A line whose wait ran out, or whose write failed after it
@@ -188,10 +189,11 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         const reading: PendingRead = { control, read, requestId: asked.requestId, version: control.version };
         readsAgain.set(reading.requestId, reading);
         underWay.set(read, reading);
+        // The read may still have reached the core, so its answer stays known; a newer failure
+        // waiting on it reads now.
         const failed = () => {
-            if (readsAgain.get(reading.requestId) !== reading) return;
-            readsAgain.delete(reading.requestId);
-            if (underWay.get(read) === reading) underWay.delete(read);
+            if (underWay.get(read) !== reading) return;
+            underWay.delete(read);
             reading.again?.();
         };
         Promise.resolve(asked.sent).then(sent => { if (sent === false) failed(); }, failed);
