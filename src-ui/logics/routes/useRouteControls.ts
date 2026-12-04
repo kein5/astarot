@@ -144,10 +144,12 @@ const routesPaused = (): boolean => {
 export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
     const action = parseVrRouteAction(payload);
     if (!action || (paused && !("stop_all" in action) && !("volume" in action))) return false;
-    // A volume starts nothing and waits for no route: it is sent at once, also while the settings or
-    // an update pause the routes, and the core's answer is the setting's (the main window's own
-    // request, #1837 decision 5 (a)).
+    // A volume starts nothing and waits for no route: it is sent at once, also while the settings
+    // pause the routes, and the core's answer is the setting's (the main window's own request, #1837
+    // decision 5 (a)). Not while the app updates itself: what shows the panel the volume in use
+    // (VrRoutesController) does not run then, so the panel would keep the level it had.
     if ("volume" in action) {
+        if (getDefaultStore().get(Atom_IsSoftwareUpdating).data === true) return false;
         void run({ kind: "output_volume", id: action.volume, value: action.value }).catch(console.error);
         return true;
     }
