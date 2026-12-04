@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-04T02:11:47Z",
-  "commit": "8c9ad61992e3ebaa720a28da29da57c6b1c387c8",
-  "workflow_run_id": 47247887183,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47247887183",
+  "updated_at": "2026-12-04T02:33:08Z",
+  "commit": "4576079a382610e4d63d2992e2d227a69babe502",
+  "workflow_run_id": 47250441685,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47250441685",
   "ui": {
     "lines": {
-      "covered": 19102,
-      "total": 19402,
-      "pct": 98.45
+      "covered": 19455,
+      "total": 19768,
+      "pct": 98.41
     },
     "unit": {
       "passed": true,
-      "files": 218,
-      "tests": 2275,
+      "files": 220,
+      "tests": 2295,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 247,
-      "tests": 2105,
+      "files": 248,
+      "tests": 2114,
       "failed": 0
     },
     "other": {
@@ -29,24 +29,24 @@
     }
   },
   "rust_coverage": {
-    "covered": 68360,
-    "count": 78210,
-    "pct": 87.41,
+    "covered": 68521,
+    "count": 78375,
+    "pct": 87.43,
     "measured_crates": 23
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
-      "integration (ubuntu-latest)": "success",
-      "headless (windows-latest)": "success",
+      "core-integration (windows-latest)": "success",
       "rust-coverage": "success",
-      "integration (windows-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
-      "crates (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
       "headless (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success"
+      "crates (ubuntu-latest)": "success",
+      "integration (ubuntu-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "headless (windows-latest)": "success",
+      "integration (windows-latest)": "success",
+      "crates (windows-latest)": "success"
     },
     "src_tauri_passed": true,
     "reasons": []
