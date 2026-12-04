@@ -948,9 +948,9 @@ impl FromRequest for Option<EnginesChoice> {
     }
 }
 
-impl ObjectSetting for EnginesChoice {
+impl EnginesChoice {
     /// The engines in the tabs' order. The saved engines are the setting's check's to keep.
-    fn setting(&self, _saved: &Value) -> Value {
+    pub fn to_value(&self) -> Value {
         Value::Object(TABS.iter().zip(&self.engines).map(|(tab, engine)| ((*tab).to_owned(), json!(engine))).collect())
     }
 }
@@ -1599,7 +1599,7 @@ mod tests {
         let engines = |data: Value| Option::<EnginesChoice>::from_request(&data);
         let chosen = engines(json!({ "3": "Nope", "1": "DeepL_API", "2": "" })).expect("each tab names a string");
         // Whether an engine can be selected is the setting's check's, which keeps the saved one.
-        assert_eq!(chosen.setting(&json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2" })).to_string(), r#"{"1":"DeepL_API","2":"","3":"Nope"}"#);
+        assert_eq!(chosen.to_value().to_string(), r#"{"1":"DeepL_API","2":"","3":"Nope"}"#);
         for bad in [
             json!(null),
             json!("DeepL_API"),

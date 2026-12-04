@@ -13,10 +13,10 @@ use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{self, transcription};
 use crate::protocol::Reply;
-use crate::protocol::input::ObjectSetting;
+use crate::protocol::input::{EnginesChoice, LanguagesChoice, ObjectSetting};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
-use crate::config::{LanguageChoice, Setting, SettingValue, TABS, TabSlots, keys};
+use crate::config::{Config, LanguageChoice, Setting, SettingValue, SlotsOfTab, TABS, TabSlots, keys};
 
 pub use crate::config::LOCAL_ENGINE;
 
@@ -361,17 +361,33 @@ impl Core {
     }
 }
 
-/// The tabs' engines or languages from the UI, from their typed input ([`ObjectSetting`]): the
-/// value the input makes of the saved one, stored through the key's check; then the engine follows.
-/// A refused input, or a value the check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with
-/// the saved value.
-pub fn set_languages<T>(core: &Core, key: Setting<T>, input: Option<impl ObjectSetting>) -> Reply {
+/// The tabs' engines from the UI ([`EnginesChoice`]), stored through the key's check, which keeps
+/// the saved engine of a tab whose engine cannot be selected; then each is checked and the engine
+/// follows. A refused input, or a value the check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID`
+/// with the saved value.
+pub fn set_engines(core: &Core, engines: Option<EnginesChoice>) -> Reply {
+    let key = keys::SELECTED_TRANSLATION_ENGINES;
+    // The value does not read the saved one, so it is made before the write.
+    let value = engines.map(|engines| engines.to_value());
+    language_write(core, key, |config| value.and_then(|value| config.write_json(key, value).ok()))
+}
+
+/// The tabs' own or target languages from the UI ([`LanguagesChoice`]): the value the input makes
+/// of the saved one, stored through the key's check; then the engine follows. A refused input, or
+/// a value the check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with the saved value.
+pub fn set_languages<T, S: SlotsOfTab>(core: &Core, key: Setting<T>, languages: Option<LanguagesChoice<S>>) -> Reply {
+    // The saved value is read as the new one is written: a slot the request leaves keeps what a
+    // write without the language lock (the recognition engine's fallback) stored meanwhile.
+    language_write(core, key, |config| languages.and_then(|languages| config.write_json_from(key, |saved| languages.setting(saved)).ok()))
+}
+
+/// A write of the tabs' engines or languages under the language lock (`write` gives the value
+/// stored, or `None` for a refusal), then what follows it.
+fn language_write<T>(core: &Core, key: Setting<T>, write: impl FnOnce(&Config) -> Option<Value>) -> Reply {
     {
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
-        // The saved value is read as the new one is written: a slot the request leaves keeps what
-        // a write without the language lock (the recognition engine's fallback) stored meanwhile.
-        if input.and_then(|input| config.write_json_from(key, |saved| input.setting(saved)).ok()).is_none() {
+        if write(&config).is_none() {
             return super::error(UiErrorCode::ValidationConfigValueInvalid, config.read_json(key));
         }
     }

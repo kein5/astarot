@@ -91,9 +91,7 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     b.with("/get/data/selectable_translation_engines", OPEN, |core, _| ok(json!(core.selectable_translation_engines())));
     b.with("/get/data/selectable_language_list", OPEN, |core, _| ok(json!(core.language_and_country_list())));
     b.get("/get/data/selected_translation_engines", WAIT, keys::SELECTED_TRANSLATION_ENGINES);
-    b.command("/set/data/selected_translation_engines", OPEN, |core, engines: Option<EnginesChoice>| {
-        languages::set_languages(core, keys::SELECTED_TRANSLATION_ENGINES, engines)
-    });
+    b.command("/set/data/selected_translation_engines", OPEN, |core, engines: Option<EnginesChoice>| languages::set_engines(core, engines));
     b.get("/get/data/selected_your_languages", OPEN, keys::SELECTED_YOUR_LANGUAGES);
     b.command("/set/data/selected_your_languages", OPEN, |core, own: Option<YourLanguagesChoice>| {
         languages::set_languages(core, keys::SELECTED_YOUR_LANGUAGES, own)
