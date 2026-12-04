@@ -8,26 +8,23 @@ Building release candidates and publishing them are separate steps. The first pu
 
 ```mermaid
 flowchart TD
-    topic["Topic branch"] -->|"PR and required checks"| develop[("develop")]
+    topic["Topic branch"] -->|"PR and required checks"| main[("main")]
 
-    develop -->|"Set the version to X.Y.Z-beta.N"| betaBuild["Build the candidates<br>Linux and Windows"]
+    main -->|"Cut at the first beta"| release["release/X.Y"]
+    main -.->|"Fixes and patches<br>git cherry-pick -x via PR"| release
+    release -->|"Set version to X.Y.Z-beta.N<br>PR with candidate checks"| betaBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     betaBuild --> betaDraft["Prepare the draft<br>Release: verified draft"]
     betaDraft --> betaPublish["A person checks and publishes<br>pre-release vX.Y.Z-beta.N"]
-    betaPublish -->|"Change freeze during the beta period<br>only fixes for problems found"| develop
+    betaPublish -->|"Change freeze on release/X.Y only<br>main stays open"| release
 
-    develop -->|"After checking telemetry<br>cut release/X.Y.Z"| release["release/X.Y.Z"]
-    main[("main")] -.->|"Urgent fixes only<br>cut from the published version"| release
-    release -->|"PR and required checks<br>including the candidate builds"| main
-    main -->|"Merge commit"| stableBuild["Build the candidates<br>Linux and Windows"]
+    release -->|"After checking telemetry<br>set version to X.Y.Z via PR"| stableBuild["Run Release: automatic draft<br>Linux and Windows candidates"]
     stableBuild --> stableDraft["Prepare the draft<br>Release: verified draft"]
     stableDraft --> stablePublish["A person checks and publishes<br>stable release vX.Y.Z"]
-    stablePublish --> back["PR that merges main back into develop"]
-    back --> develop
-    stablePublish --> matrix["Update the support matrix and the verification records<br>PR into develop"]
-    matrix --> develop
+    stablePublish --> matrix["Update the support matrix and records<br>PR into main"]
+    matrix --> main
 ```
 
-Betas are built from `develop`. From the time the first beta of a version is published as a pre-release until the stable release is published, the only changes that may be merged into `develop` are fixes for problems found in the betas ([Change freeze during the beta period](#change-freeze-during-the-beta-period)). A stable release is built from the merge commit of `release/X.Y.Z`, a branch cut from `develop` and merged into `main` through a PR. `release/X.Y.Z` is cut from `main` only to fix a published version urgently ([Urgent fixes to a published version](#urgent-fixes-to-a-published-version)). For betas and stable releases alike, a person checks the tag name, the release notes and the behavior on a real PC before publishing. For a stable release, they also check that the beta period's telemetry shows no notable rise in errors ([Check the beta period's telemetry before publishing](#check-the-beta-periods-telemetry-before-publishing)). The steps for each stage are in the sections below.
+Betas, stable releases and patches all ship from short-lived `release/X.Y` branches cut from `main` at the first beta of each minor series (ADR-020). Fixes land on `main` first and are cherry-picked to `release/X.Y` through a pull request. The beta change freeze applies only to `release/X.Y`, so `main` stays open for ongoing work ([Change freeze during the beta period](#change-freeze-during-the-beta-period)). Patches to a published version use the same `release/X.Y` branch ([Urgent fixes to a published version](#urgent-fixes-to-a-published-version)). For betas and stable releases alike, a person checks the tag name, the release notes and the behavior on a real PC before publishing. For a stable release, they also check that the beta period's telemetry shows no notable rise in errors ([Check the beta period's telemetry before publishing](#check-the-beta-periods-telemetry-before-publishing)). The steps for each stage are in the sections below.
 
 When you change the release flow, update this diagram in the same PR. The diagram of the contribution flow is in [CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests).
 
@@ -35,39 +32,39 @@ When you change the release flow, update this diagram in the same PR. The diagra
 
 | Branch | Channel | Version format | GitHub Releases |
 |---|---|---|---|
-| `main` | Stable | `X.Y.Z` (for example `0.1.0`) | A normal release, shown as the latest |
-| `develop` | Beta | `X.Y.Z-beta.N` (for example `0.2.0-beta.1`) | A pre-release, not made the latest |
+| `release/X.Y` | Stable | `X.Y.Z` (for example `0.9.0`, `0.9.1`) | A normal release, shown as the latest |
+| `release/X.Y` | Beta | `X.Y.Z-beta.N` (for example `0.9.0-beta.1`) | A pre-release, not made the latest |
 
-If the branch and the version format do not match, no draft is made. The app also decides its release channel from the `-beta` in the version. A stable release is made by cutting a `release/X.Y.Z` branch from develop, changing only the version to `X.Y.Z` (`tools/update_version.py`) and merging it into main through a PR. The main branch is protected and changes only through a PR that passes the required checks. Merging the PR into main starts building the candidates and preparing the draft automatically ([Make the draft](#make-the-draft)). Publishing opens a PR that merges main back into develop automatically ([After publishing](#after-publishing)). After merging that PR, move develop on to the next `-beta.N`. To fix a published version urgently, cut the branch from main as the next section describes.
+If the branch is not `release/X.Y`, or if the version's `X.Y` series does not match the branch, no draft is made. The channel is decided from the version format (`-beta.N` vs `X.Y.Z`), and the app decides its own channel the same way. `release/*` branches are protected and change only through pull requests that pass the required checks, including the Linux and Windows candidate builds. Running "Release: automatic draft" by hand on `release/X.Y` builds the candidates at the branch tip and prepares the draft ([Make the draft](#make-the-draft)). There is no back-merge pull request into `develop`. Each `release/X.Y` branch is kept while `X.Y` is the latest supported series and deleted after the next series' branch is cut ([After publishing](#after-publishing)).
 
 ### Change freeze during the beta period
 
-From the time the first beta (`X.Y.Z-beta.1`) of a version (`X.Y.Z`) is published as a pre-release until that stable release (`X.Y.Z`) is published, the only changes that may be merged into `develop` are fixes for problems found in the betas. The rule keeps the difference between what the betas checked and the stable release small, and keeps unverified changes out of the stable release.
+From the time the first beta (`X.Y.0-beta.1`) of a series (`X.Y`) is cut onto `release/X.Y` until the stable release (`X.Y.0`) is published, the only changes that may merge into `release/X.Y` are fixes for problems found in the betas. The rule keeps the difference between what the betas checked and the stable release small, while leaving `main` open for ongoing development.
 
 - The fixes that count are fixes for bugs found while checking the betas or in telemetry, fixes to building or packaging the release files, and corrections to known issues or wording.
-- Work on new features, and on improvements and refactoring unrelated to that stable release, may go on in topic branches and PRs. Their merge into `develop` waits until the stable release is published and the PR that merges `main` back into `develop` is merged.
-- After a fix goes in, publish the next beta (`X.Y.Z-beta.(N+1)`) to check it when needed.
-- The freeze ends when the stable release is published, [the PR that merges main back into develop](#after-publishing) is merged and `develop` moves on to the next version's `-beta.1`.
+- Work on new features, improvements and refactoring for later versions continues to merge into `main` as usual; it is not cherry-picked to `release/X.Y`.
+- After a fix lands on `main`, cherry-pick it onto `release/X.Y` via a pull request and publish the next beta (`X.Y.0-beta.(N+1)`) when needed.
+- Once `X.Y.0` is published, `release/X.Y` stays on the same rule for any patches (`X.Y.Z`) until the next minor series is cut.
 
 ### Urgent fixes to a published version
 
-These are the steps for when a published version has a bug to fix urgently and develop already holds work for the next version. Cutting `release/X.Y.Z` from develop would bring in the next version's changes as well, so cut it from `main` at the published version. 0.5.2 was prepared with these steps (#617).
+When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already hold work for the next minor series. Because `release/X.Y` stays at the published series, patches ship from `release/X.Y` without pulling in newer features from `main` (before ADR-020, 0.5.2 used a `release/X.Y.Z` branch cut from `main` in #617).
 
-1. Merge the fix into develop through a PR as usual.
-2. Cut `release/X.Y.Z` from `main` at the published version.
-3. Bring in only the fix and the changes needed to build from the state of `main`. Take the commits of the develop PRs with `git cherry-pick -x`, leaving out the merges that brought develop into the PR branches. For 0.5.2, ONNX Runtime's downloads from GitHub could no longer be fetched, and building the release files from `main` as it was failed at the download step. So besides the fix for #610 (#613), #609, which switched the ONNX Runtime download source to NuGet, was brought in. Check with `git diff` that the files brought in match the result merged on develop, and write the PRs brought in and the reasons in the release PR.
-4. The version bump and the release notes are the same as for a normal stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). The `CHANGELOG.md` section is made from the commits since the previous stable release's tag, so only the commits brought in appear. If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
-5. Merge the PR into `main` with a merge commit. The `CHANGELOG.md` section links to the commits on `release/X.Y.Z`, so with a squash or rebase merge the link targets do not end up in `main`.
-6. You may build candidates on `release/X.Y.Z` to check them. Only candidates from `main` and `develop` can become a draft ([Make the draft](#make-the-draft)), so the real candidates are built on `main` after the merge. The merge starts building the candidates on `main` and preparing the draft automatically.
-7. Publishing opens a PR that merges `main` back into develop automatically ([After publishing](#after-publishing)). develop already holds the same fix as a different commit, so the same change appears twice in the history. If develop's version is still the published version, the merge sets develop's version to the version these steps released (`X.Y.Z`). Then move develop on to the next `-beta.N`. If develop had already moved on to the next `-beta.N`, the version lines conflict; keep develop's version.
+1. Merge the fix into `main` through a PR as usual.
+2. Cut a working branch from `origin/release/X.Y`.
+3. Bring in only the fix and any changes needed to build on `release/X.Y`. Take the commits of the `main` PRs with `git cherry-pick -x`, leaving out merge commits. Check with `git diff` that the files brought in match the result merged on `main`, and write the PRs brought in and the reasons in the PR into `release/X.Y`.
+4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
+5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
+6. Run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` to build the candidates and prepare the draft ([Make the draft](#make-the-draft)).
+7. After publishing, update the support matrix and bring `CHANGELOG.md` and the release notes back to `main` if they were written on `release/X.Y` ([After publishing](#after-publishing)).
 
 ## Build the candidates
 
-1. Set the version in `package.json` to the format of the branch you release from, and run `npm run update-version` to carry it into `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `Cargo.lock`, `package-lock.json`, `pyproject.toml` and `uv.lock`. The same command regenerates the spec list that shows the version (`docs/spec/reference/config-keys.md`).
-   For a stable release only, then run `npm run changelog` to write this version's section in `CHANGELOG.md`. Commit it together with the version change as `chore(release): version X.Y.Z`. The grouping and the steps are in [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases).
-   For a stable release, merging the `release/X.Y.Z` PR into `main` runs steps 2 to 4 below and [Make the draft](#make-the-draft) automatically. For a beta, or when the automatic run stopped and you continue by hand, go on from step 2.
-2. Run "Release: Linux candidate" in GitHub Actions by hand on `main` (stable) or `develop` (beta). From 0.5.0 it builds one candidate that holds both the CPU and the Vulkan builds of speech.cpp, so there is nothing to choose. The file names are `ASTAROT-<version>-linux-x64-release` followed by `.tar.gz`, `.AppImage`, `.deb` or `.rpm` (`VRCT-VOX-<version>-…` up to 0.6.x, and `linux-x64-vulkan` or `linux-x64-cpu` up to 0.4).
-3. Run "Release: Windows candidate" by hand on the same commit to build the Windows candidate. This workflow also runs on PRs into main, but only the result of a manual run can be used for a draft.
+1. On a PR branch targeting `release/X.Y`, set the version in `package.json` to `X.Y.Z-beta.N` (beta) or `X.Y.Z` (stable or patch), and run `npm run update-version` to carry it into `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `Cargo.lock`, `package-lock.json`, `pyproject.toml` and `uv.lock`. The same command regenerates the spec list that shows the version (`docs/spec/reference/config-keys.md`).
+   For a stable release or patch only, run `npm run changelog` to write this version's section in `CHANGELOG.md`. Commit it together with the version change as `chore(release): version X.Y.Z`. The grouping and the steps are in [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases). Merge the PR into `release/X.Y` with a merge commit.
+   Then run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` (`gh workflow run release-draft-auto.yml --ref release/X.Y`) to run steps 2 to 4 and [Make the draft](#make-the-draft) in one go. To build candidates by hand instead, go on from step 2.
+2. Run "Release: Linux candidate" in GitHub Actions by hand on `release/X.Y`. From 0.5.0 it builds one candidate that holds both the CPU and the Vulkan builds of speech.cpp, so there is nothing to choose. The file names are `ASTAROT-<version>-linux-x64-release` followed by `.tar.gz`, `.AppImage`, `.deb` or `.rpm` (`VRCT-VOX-<version>-…` up to 0.6.x, and `linux-x64-vulkan` or `linux-x64-cpu` up to 0.4).
+3. Run "Release: Windows candidate" by hand on the same commit of `release/X.Y` to build the Windows candidate. This workflow also runs on PRs into `release/*`, but only the result of a manual run can be used for a draft.
 4. When both runs succeed, note their run IDs. Candidates are kept for 7 days.
 
 A candidate is stored only after its checks pass: on Linux, the GUI tests of the relocated archive and of the AppImage; on Windows, the check for files that must not be distributed inside the ZIP and the NSIS installer. The Linux candidate has four files: tar.gz, AppImage, deb and rpm (eight for 0.7.x, with their copies under the names used up to 0.6.x; see "Copies under the old names" below). The deb and rpm put the same files as the tar.gz under `/opt/astarot` (`tools/linux_packages.py`). They are checked by installing each with its own package manager, without recommended packages, into Ubuntu 24.04, Debian 13 and Fedora 44 containers pinned by digest (`tools/ci/check_linux_package.sh`). The check confirms that the main executable's libraries resolve, that the bundled speech engine starts and that removal leaves nothing behind. From 0.5.0 the backend is inside the main executable, and nothing else is started separately. Whether the window displays is not checked. Each candidate's `candidate-manifest.json` records the repository, commit, version, file names, sizes and SHA-256. `SHA256SUMS` lists every release file; an individual `.sha256` sidecar is kept only for Windows ZIP packages (`ASTAROT.zip`, and `VRCT-VOX.zip` while legacy copies are carried), saved as 64 ASCII characters with no newline for the NSIS installer.
@@ -82,7 +79,7 @@ A successful candidate build does not mean that everything about the release fil
 
 ### Handling candidates
 
-- Candidates are not published files. Only candidates built by a manual run can become a draft. The result of "Release: Windows candidate" run on a PR into main cannot be used ([Build the candidates](#build-the-candidates)).
+- Candidates are not published files. Only candidates built by a manual run can become a draft. The result of "Release: Windows candidate" run on a PR into `release/*` cannot be used ([Build the candidates](#build-the-candidates)).
 - Candidates are kept for 7 days. After that, build them again.
 - The Linux and Windows candidates are built from the same commit on the same branch. If the branch moves to a new commit, build both again ([Make the draft](#make-the-draft)).
 - The candidate build neither downloads nor bundles speech.cpp or RVC models. If OCR weights or Mia2026 material are in the release files, the checks stop the build. The Linux check looks at paths and file types, so it cannot recognize weights under a changed name ([Linux build](linux-build-pipeline.md#acceptance-and-exclusions), [AppImage](appimage.md#acceptance-and-limits)).
@@ -120,16 +117,16 @@ A successful candidate build does not mean that everything about the release fil
 
 ## Make the draft
 
-For a stable release, merging the `release/X.Y.Z` PR into `main` makes "Release: automatic draft" (`release-draft-auto.yml`, `tools/release_automation.py`) do the following in order.
+Running "Release: automatic draft" (`release-draft-auto.yml`, `tools/release_automation.py`) by hand on a `release/X.Y` branch does the following in order, for betas, stable releases and patches alike.
 
-1. For Linux and for Windows, it looks for a successful candidate from a manual run at the merge commit. If there is a successful run made within the last 6 days, it uses it; if one is in progress, it waits for it to finish. If there is neither, it starts the candidate workflow on `main` in the same way as a manual run. Because it is the same as a manual run, the candidates get build provenance.
+1. For Linux and for Windows, it looks for a successful candidate from a manual run at the tip commit of `release/X.Y`. If there is a successful run made within the last 6 days, it uses it; if one is in progress, it waits for it to finish. If there is neither, it starts the candidate workflow on `release/X.Y` in the same way as a manual run. Because it is the same as a manual run, the candidates get build provenance.
 2. When both candidates succeed, it starts "Release: verified draft" with their run IDs and waits for it to finish.
 
-The verification stays in "Release: verified draft" as before (described in the second half of this section). If any candidate fails or does not finish within 5 hours, it stops there and makes no draft. If `main` has moved past the merge commit before the candidates start, it starts nothing, because the candidates would be for a different commit. If preparing the draft has already succeeded for the same commit, it does not make a second one. The progress and links to each run appear in the job summary (Summary).
+The verification stays in "Release: verified draft" as before (described in the second half of this section). If any candidate fails or does not finish within 5 hours, it stops there and makes no draft. If `release/X.Y` has moved past the target commit before the candidates start, it starts nothing, because the candidates would be for a different commit. If preparing the draft has already succeeded for the same commit, it does not make a second one. The progress and links to each run appear in the job summary (Summary).
 
-If the automatic run stops, fix the cause and run "Release: automatic draft" by hand on `main`. It repeats the same steps and reuses the candidates that succeeded. A beta's draft can be prepared with the same steps by running this workflow by hand on `develop`.
+If the run stops, fix the cause on `release/X.Y` and run "Release: automatic draft" by hand on `release/X.Y` again. It repeats the same steps and reuses the candidates that succeeded at the same commit.
 
-To go on by hand, run "Release: verified draft" by hand on the same commit of the same branch and give it the Linux and Windows run IDs. If the branch has moved to another commit, build the candidates again at that commit.
+To go on by hand, run "Release: verified draft" by hand on the same commit of `release/X.Y` and give it the Linux and Windows run IDs. If the branch has moved to another commit, build the candidates again at that commit.
 
 This workflow accepts only successful manual builds, and checks the source repository, workflow, branch and commit, and that the branch matches the version format. For the downloaded candidates it also compares the version, the set of files, the sizes and SHA-256, and exits on any difference. It then checks the provenance of every file with `gh attestation verify`: that the signer is that platform's candidate workflow, that the commit and branch are the draft's, and that the files were built on a GitHub runner. If any of these cannot be confirmed, it makes no draft. It does not run any downloaded code.
 
@@ -156,7 +153,7 @@ Keep immutable releases turned on. A release published while the setting is off 
 
 So "Release: verified draft" checks the setting before anything else, and makes no draft while it is off (`python -m tools.prepare_release immutable-releases`, decided on 2026-11-25 in #1156). Reading the setting needs admin read access to the repository, which a workflow's `GITHUB_TOKEN` cannot be given. The check therefore reads it with its own token, the repository secret `IMMUTABLE_RELEASES_READ_TOKEN`, and only that step gets the secret (`tests/voice/test_security_regressions.py` checks this).
 
-- The token is a fine-grained personal access token limited to this repository ("Only select repositories": `kein5/astarot`). Its only repository permission is "Administration": read; "Metadata": read comes with it. It is the secret `IMMUTABLE_RELEASES_READ_TOKEN` of the environment `release`, which only `main` and `develop` may use.
+- The token is a fine-grained personal access token limited to this repository ("Only select repositories": `kein5/astarot`). Its only repository permission is "Administration": read; "Metadata": read comes with it. It is the secret `IMMUTABLE_RELEASES_READ_TOKEN` of the environment `release`, which only `release/*` branches may use.
 - When the token is missing or has expired, or the setting is off, the step stops with a message that names the secret, and no draft is made. The API answers 404 both when the setting is off and when the token cannot read it, so check both.
 - Make a new token before the old one expires and replace the secret's value. The maintainer makes the token; it is never made in a session.
 
@@ -164,7 +161,7 @@ So "Release: verified draft" checks the setting before anything else, and makes 
 
 For in-app updates (#330, [App updates](../spec/external-interfaces.md#アプリの更新)), the job that makes the draft adds Tauri updater signatures to the `ASTAROT_setup.exe` and AppImage verified above (not to the copies under the old names). This signature is separate from code signing and is verified with the public key built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, key ID `1178836E5C9F510B`).
 
-- The private key is the secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) of the environment `release`, which only `main` and `develop` may use, and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` there (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
+- The private key is the secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) of the environment `release`, which only `release/*` branches may use, and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` there (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
 - The signature is made with `tauri signer sign --app-version <version>`, which puts the version in the signature. The app does not install an update whose signed version differs from the version in `latest.json` (`requireSignedVersion`).
 - `tools/updater_manifest.py` checks each signature's key ID and version, verifies the Ed25519 signature with `cryptography`, and then adds `latest.json` to the draft. The `.sig` files go into `latest.json`, so they are not left in the draft. If `TAURI_SIGNING_PRIVATE_KEY` is not set, or does not match the app's public key, no draft is made.
 - The stable channel reads `latest.json` from the "latest" release. The beta channel reads `beta/latest.json` on the `updater-channels` branch, through the Worker's `/beta/latest.json`. Neither is read until the draft is published.
@@ -321,7 +318,7 @@ After publishing, check these four points.
 
 ## Update the support matrix after publishing
 
-After publishing a stable release, bring the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)), and the [platform verification records](platform-verification.md) behind them, up to the published version (#516). The same goes for hotfix versions. The guide site is published from develop, so make the update a PR into develop and merge it after the version is published. Merging it before publishing would show users the contents of a version that is not out yet.
+After publishing a stable release, bring the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)), and the [platform verification records](platform-verification.md) behind them, up to the published version (#516). The same goes for patch versions. The guide site is published from `main`, so make the update a PR into `main` and merge it after the version is published. Merging it before publishing would show users the contents of a version that is not out yet.
 
 1. Add this version's record to "Records on real PCs" in the evidence list. Write what you noted in the pre-release checks on [Windows](#start-the-windows-package-before-publishing) and [Linux](#check-on-a-linux-desktop-before-publishing) in the columns for the version, the OS and its version, the package, what was checked and what was not, and link to the source of the record (a PR or issue comment). Do not write anything that identifies the PC's owner. For a version not checked on a real PC, say so.
 2. Compare "What CI checks" in the evidence list with this version's workflows. If the jobs, the runners or what they check have changed, update it.
@@ -337,13 +334,11 @@ When a beta is published, the user-facing pages do not change, because they show
 
 ## After publishing
 
-When a stable release is published, "Release: back-merge pull request" (`release-back-merge.yml`, `tools/release_automation.py`) opens a PR that merges `main` back into `develop`. It creates the branch `chore/merge-main-back-X.Y.Z` at the commit of the release tag and opens a PR from it into `develop` titled `chore(release): merge main (X.Y.Z) back into develop`. When a beta is published, it does nothing. It also does nothing when `develop` already contains that commit or the same PR is already open. If a branch with the same name exists, it uses it as it is instead of creating it again.
+Because releases ship from `release/X.Y` branches under trunk-based development (ADR-020), there is no back-merge pull request from `main` into `develop`.
 
-It does not merge automatically. If there is a conflict, resolve it on that branch and merge with a merge commit. After merging, move develop on to the next `-beta.N`.
-
-This PR is opened with the GitHub Actions token, so the PR workflows do not start on it automatically. To run the required checks, close the PR and reopen it, or push the commit that resolves the conflict. Starting the checks automatically as well would need other credentials, such as a GitHub App token. Only the draft signing step reads secrets ([Updater signatures and latest.json](#updater-signatures-and-latestjson)), so this mechanism does not use them.
-
-If "Allow GitHub Actions to create and approve pull requests" (Settings → Actions → General → Workflow permissions) is off in the repository settings, the job cannot open the PR. It then fails after creating the branch and puts a link for opening the PR in the job summary. When a person opens the PR from that link, the checks start too.
+- Keep `release/X.Y` while `X.Y` is the latest supported series so patches (`X.Y.Z`) can ship from it.
+- Delete the previous series' branch (`release/X.(Y-1)`) after the next series' branch is cut and no more patches are planned for it.
+- If `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` were written on `release/X.Y`, bring them back to `main` in a pull request (this can be combined with updating the support matrix above; see Decision D4 in Issue #1792).
 
 ## Stop delivery when a problem is found
 
@@ -375,7 +370,7 @@ Stop delivery in this order.
 
 3. At the top of the faulty version's release notes, add what the problem is, that delivery has been pointed back at the previous version, and guidance for users who already updated (workarounds and plans for the fix). Published releases are not deleted, so the faulty version stays in the GitHub Releases list and in the app's list of versions (`/get/data/available_releases`). The deb and rpm are managed by the package manager and do not use in-app updates. Tell their users through the release notes.
 
-4. After the fix (or a revert of the change that caused the problem) is in `develop`, release a new patch version (`X.Y.(Z+1)`) from `main` with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version) and publish it. Publishing the new version moves `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, and users who had already updated to the faulty version also get the fix through in-app updates.
+4. After the fix (or a revert of the change that caused the problem) is in `main`, cherry-pick it onto `release/X.Y` and release a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing the new version moves `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, and users who had already updated to the faulty version also get the fix through in-app updates.
 
 ## WebView2 on Windows and network access during installation
 
@@ -427,26 +422,23 @@ This hash check confirms that the recorded candidate did not change in transfer.
 
 ```mermaid
 flowchart TD
-    topic["トピックブランチ"] -->|"PR・必須のチェック"| develop[("develop")]
+    topic["トピックブランチ"] -->|"PR・必須のチェック"| main[("main")]
 
-    develop -->|"版を X.Y.Z-beta.N にする"| betaBuild["候補をビルド<br>Linux・Windows"]
+    main -->|"最初のベータで切る"| release["release/X.Y"]
+    main -.->|"修正とパッチ<br>git cherry-pick -x を PR で"| release
+    release -->|"版を X.Y.Z-beta.N に<br>候補チェック付き PR"| betaBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     betaBuild --> betaDraft["下書きを準備<br>Release: verified draft"]
     betaDraft --> betaPublish["人が確かめて公開<br>プレリリース vX.Y.Z-beta.N"]
-    betaPublish -->|"ベータ期間の変更凍結<br>見つかった問題の修正だけを入れる"| develop
+    betaPublish -->|"変更凍結は release/X.Y だけ<br>main は止めない"| release
 
-    develop -->|"テレメトリを確認してから<br>release/X.Y.Z を切る"| release["release/X.Y.Z"]
-    main[("main")] -.->|"急ぎの修正だけ<br>公開済みの版から切る"| release
-    release -->|"PR・必須のチェック<br>候補のビルドを含む"| main
-    main -->|"マージのコミット"| stableBuild["候補をビルド<br>Linux・Windows"]
+    release -->|"テレメトリ確認後に<br>版を X.Y.Z へ PR"| stableBuild["Release: automatic draft を手動実行<br>Linux・Windows 候補"]
     stableBuild --> stableDraft["下書きを準備<br>Release: verified draft"]
     stableDraft --> stablePublish["人が確かめて公開<br>正式版 vX.Y.Z"]
-    stablePublish --> back["main を develop へ戻す PR"]
-    back --> develop
-    stablePublish --> matrix["対応環境の表と検証の記録を更新<br>develop への PR"]
-    matrix --> develop
+    stablePublish --> matrix["対応環境の表と検証の記録を更新<br>main への PR"]
+    matrix --> main
 ```
 
-ベータ版は`develop`から作ります。ある版の最初のベータをプレリリースとして公開してから正式版を公開するまでのあいだ、`develop`へマージしてよいのはベータ版で見つかった問題の修正だけです（[ベータ期間の変更凍結](#ベータ期間の変更凍結)）。正式版は`develop`から切った`release/X.Y.Z`をPRで`main`へ統合し、そのマージのコミットから作ります。公開済みの版を急いで直すときだけ、`release/X.Y.Z`を`main`から切ります（[公開済みの版を急いで直す](#公開済みの版を急いで直す)）。ベータ版も正式版も、公開の前にタグ名、リリースノート、実機での動きを人が確かめます。正式版ではこれに加えて、ベータ期間のテレメトリに目立ったエラーの増加がないことも確かめます（[公開前にベータ期間のテレメトリを確かめる](#公開前にベータ期間のテレメトリを確かめる)）。各段の手順はこの下の節にあります。
+ベータ版、正式版、パッチ版はいずれも、各マイナー版の最初のベータで`main`から切る短命の`release/X.Y`ブランチから出します（ADR-020）。修正はまず`main`へ入れ、PRで`release/X.Y`へcherry-pickします。ベータ期間の変更凍結は`release/X.Y`だけに適用するため、`main`の開発は止まりません（[ベータ期間の変更凍結](#ベータ期間の変更凍結)）。公開済みの版へのパッチも同じ`release/X.Y`ブランチから出します（[公開済みの版を急いで直す](#公開済みの版を急いで直す)）。ベータ版も正式版も、公開の前にタグ名、リリースノート、実機での動きを人が確かめます。正式版ではこれに加えて、ベータ期間のテレメトリに目立ったエラーの増加がないことも確かめます（[公開前にベータ期間のテレメトリを確かめる](#公開前にベータ期間のテレメトリを確かめる)）。各段の手順はこの下の節にあります。
 
 リリースの流れを変えたときは、この図も同じPRで直します。参加の流れの図は[CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests)にあります。
 
@@ -454,39 +446,39 @@ flowchart TD
 
 | ブランチ | チャンネル | 版の形式 | GitHub Releases |
 |---|---|---|---|
-| `main` | 正式版 | `X.Y.Z`（例: `0.1.0`） | 通常のリリース。最新版として表示 |
-| `develop` | ベータ版 | `X.Y.Z-beta.N`（例: `0.2.0-beta.1`） | プレリリース。最新版にはしない |
+| `release/X.Y` | 正式版 | `X.Y.Z`（例: `0.9.0`、`0.9.1`） | 通常のリリース。最新版として表示 |
+| `release/X.Y` | ベータ版 | `X.Y.Z-beta.N`（例: `0.9.0-beta.1`） | プレリリース。最新版にはしない |
 
-ブランチと版の形式が一致しない場合、下書きは作成しません。アプリ内のリリースチャンネル判定も版の`-beta`で行います。正式版は、developから`release/X.Y.Z`ブランチを切って版だけを`X.Y.Z`に変え（`tools/update_version.py`）、mainへのPRで統合してから作成します。mainは保護されていて、必須チェックに通ったPRでしか変更できません。PRをmainへマージすると、候補の作成と下書きの準備が自動で始まります（[下書きを作る](#下書きを作る)）。公開すると、mainをdevelopへ戻すPRが自動で開きます（[公開したあと](#公開したあと)）。そのPRをマージしてから、developを次の`-beta.N`へ進めます。公開済みの版を急いで直すときは、次の節のとおりmainから切ります。
+ブランチが`release/X.Y`でない場合や、版の`X.Y`系統がブランチと一致しない場合、下書きは作成しません。チャンネルは版の形式（`-beta.N`か`X.Y.Z`か）で判定し、アプリ内のチャンネル判定も同じ基準です。`release/*`ブランチは保護されており、LinuxとWindowsの候補ビルドを含む必須チェックに通ったPRでしか変更できません。`release/X.Y`で「Release: automatic draft」を手動実行すると、先頭コミットの候補を作成して下書きまで準備します（[下書きを作る](#下書きを作る)）。`develop`への戻しPRはありません。各`release/X.Y`ブランチは`X.Y`が最新の対応系統である間だけ残し、次の系統のブランチを切った後に削除します（[公開したあと](#公開したあと)）。
 
 ### ベータ期間の変更凍結
 
-ある版（`X.Y.Z`）の最初のベータ版（`X.Y.Z-beta.1`）をプレリリースとして公開してから、その正式版（`X.Y.Z`）を公開するまでのあいだ、`develop`へマージしてよいのはベータ版で見つかった問題の修正だけです。ベータ版で確かめた中身と正式版の差を小さく保ち、検証していない変更が正式版へ混ざるのを防ぐための決まりです。
+ある系統（`X.Y`）の最初のベータ版（`X.Y.0-beta.1`）で`release/X.Y`を切ってから正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y`へマージしてよいのはベータ版で見つかった問題の修正だけです。ベータ版で確かめた中身と正式版の差を小さく保ちつつ、`main`の開発は止めないための決まりです。
 
 - 対象に含める修正は、ベータ版の動作確認やテレメトリで見つかった不具合の修正、配布物のビルドやパッケージの修正、既知の問題や文言の訂正です。
-- 新しい機能や、その正式版に関係のない改善とリファクタリングは、トピックブランチでの作業やPRの作成を進めて構いません。ただし`develop`へのマージは、正式版を公開して`main`を`develop`へ戻すPRを統合するまで待ちます。
-- 修正を入れたときは、必要に応じて次のベータ版（`X.Y.Z-beta.(N+1)`）を出して確かめます。
-- 凍結は、正式版を公開して[mainをdevelopへ戻すPR](#公開したあと)を統合し、`develop`を次の版の`-beta.1`へ進めた時点で解きます。
+- 次の版に向けた新機能や改善、リファクタリングは通常どおり`main`へ統合し続け、`release/X.Y`へはcherry-pickしません。
+- 修正を`main`へ統合したら、PRで`release/X.Y`へcherry-pickし、必要に応じて次のベータ版（`X.Y.0-beta.(N+1)`）を公開します。
+- `X.Y.0`を公開したあとも、次のマイナー系統を切るまでのパッチ（`X.Y.Z`）は同じ規則で`release/X.Y`へ入れます。
 
 ### 公開済みの版を急いで直す
 
-公開済みの版に急いで直す不具合があり、developにはすでに次の版の作業が入っているときの手順です。developから`release/X.Y.Z`を切ると次の版の変更まで入るので、公開済みの版の`main`から切ります。0.5.2はこの手順で準備しました（#617）。
+公開済みの版（`X.Y.Z`）に急いで直す不具合があり、`main`にはすでに次のマイナー系統の作業が入っているときの手順です。`release/X.Y`が公開済み系統を保持しているため、`main`の新しい変更を混ぜずに`release/X.Y`からパッチを出せます（ADR-020以前は0.5.2を`main`から切った`release/X.Y.Z`で準備しました。#617）。
 
-1. 修正は通常どおりdevelopへのPRでマージします。
-2. 公開済みの版の`main`から`release/X.Y.Z`を切ります。
-3. 取り込むのは、その修正と、`main`の状態でビルドするのに要る変更だけです。developのPRのコミットを`git cherry-pick -x`で取り込み、PRのブランチにdevelopを取り込んだマージは除きます。0.5.2では、ONNX RuntimeのGitHubの配布が取得できなくなって`main`のままでは配布物のビルドが取得の段で失敗したため、#610の修正（#613）のほかに、ONNX Runtimeの取得元をNuGetに切り替えた#609を取り込みました。取り込んだファイルがdevelopでマージした結果と同じかを`git diff`で確かめ、取り込んだPRと理由をリリースのPRに書きます。
-4. 版上げとリリースノートは通常の正式版と同じです（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。`CHANGELOG.md`の節は前の正式版のタグからのコミットで作るので、取り込んだコミットだけが載ります。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
-5. `main`へのPRはマージコミットで統合します。`CHANGELOG.md`の節は`release/X.Y.Z`のコミットにリンクしているので、squashやrebaseで統合するとリンク先が`main`に入りません。
-6. 候補は検証のために`release/X.Y.Z`で作って構いません。下書きを作れるのは`main`と`develop`の候補だけなので（[下書きを作る](#下書きを作る)）、正式な候補はマージしたあとに`main`で作ります。マージすると`main`での候補の作成と下書きの準備が自動で始まります。
-7. 公開すると、`main`をdevelopへ戻すPRが自動で開きます（[公開したあと](#公開したあと)）。developにも同じ修正が別のコミットとして入っているので、履歴には同じ変更が2回出ます。developの版が公開済みの版のままなら、統合でdevelopの版はこの手順で出した版（`X.Y.Z`）になります。そのあとdevelopを次の`-beta.N`へ進めます。developを先に次の`-beta.N`へ進めていたときは版の行が衝突するので、developの版を残します。
+1. 修正は通常どおり`main`へのPRでマージします。
+2. `origin/release/X.Y`から作業ブランチを切ります。
+3. 取り込むのは、その修正と、`release/X.Y`の状態でビルドするのに要る変更だけです。`main`のPRのコミットを`git cherry-pick -x`で取り込み、マージコミットは除きます。取り込んだファイルが`main`でマージした結果と同じかを`git diff`で確かめ、`release/X.Y`へのPRに取り込んだPRと理由を書きます。
+4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
+5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
+6. `release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行し、候補の作成と下書きの準備を進めます（[下書きを作る](#下書きを作る)）。
+7. 公開後に対応環境の表を更新し、`CHANGELOG.md`とリリースノートを`release/X.Y`で書いた場合は`main`へ戻します（[公開したあと](#公開したあと)）。
 
 ## 候補を作る
 
-1. `package.json`の版をリリースするブランチの形式にし、`npm run update-version`で`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`Cargo.lock`、`package-lock.json`、`pyproject.toml`、`uv.lock`へ反映します。版が載る仕様の一覧（`docs/spec/reference/config-keys.md`）も同じコマンドで作り直します。
-   正式版のときだけ、続けて`npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。版の変更と一緒に`chore(release): version X.Y.Z`でコミットします。分類と手順は[CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases)にあります。
-   正式版では`release/X.Y.Z`のPRを`main`へマージすると、次の2〜4と[下書きを作る](#下書きを作る)が自動で進みます。ベータ版のときと、自動の実行が止まって手で続けるときは、2から進めます。
-2. GitHub Actionsの「Release: Linux candidate」を`main`（正式版）または`develop`（ベータ版）で手動実行します。0.5.0からはspeech.cppのCPU版とVulkan版を両方入れた候補を1つ作るので、選ぶものはありません。ファイル名は`ASTAROT-<version>-linux-x64-release`に`.tar.gz`、`.AppImage`、`.deb`、`.rpm`を付けたものです（0.6.xまでは`VRCT-VOX-<version>-…`、0.4までは`linux-x64-vulkan`か`linux-x64-cpu`）。
-3. 「Release: Windows candidate」を同じコミットで手動実行し、Windows候補を作ります。このワークフローはmain宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
+1. `release/X.Y`宛てのPRブランチで`package.json`の版を`X.Y.Z-beta.N`（ベータ）または`X.Y.Z`（正式版・パッチ）にし、`npm run update-version`で`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`Cargo.lock`、`package-lock.json`、`pyproject.toml`、`uv.lock`へ反映します。版が載る仕様の一覧（`docs/spec/reference/config-keys.md`）も同じコマンドで作り直します。
+   正式版とパッチのときだけ、続けて`npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。版の変更と一緒に`chore(release): version X.Y.Z`でコミットします。分類と手順は[CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases)にあります。PRをマージコミットで`release/X.Y`へ統合します。
+   その後、`release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行すると（`gh workflow run release-draft-auto.yml --ref release/X.Y`）、次の2〜4と[下書きを作る](#下書きを作る)をまとめて進めます。候補を手動で1つずつ作る場合は2から進めます。
+2. GitHub Actionsの「Release: Linux candidate」を`release/X.Y`で手動実行します。0.5.0からはspeech.cppのCPU版とVulkan版を両方入れた候補を1つ作るので、選ぶものはありません。ファイル名は`ASTAROT-<version>-linux-x64-release`に`.tar.gz`、`.AppImage`、`.deb`、`.rpm`を付けたものです（0.6.xまでは`VRCT-VOX-<version>-…`、0.4までは`linux-x64-vulkan`か`linux-x64-cpu`）。
+3. 「Release: Windows candidate」を`release/X.Y`の同じコミットで手動実行し、Windows候補を作ります。このワークフローは`release/*`宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
 4. 両方の実行が成功したら、run IDを控えます。候補の保存期間は7日です。
 
 Linuxでは再配置したアーカイブとAppImageのGUI試験、WindowsではZIP・NSIS内の配布禁止ファイル検査が成功した後に、候補を保存します。Linuxの候補は、tar.gz、AppImage、deb、rpmの4つです（0.7.xは、その0.6.xまでの名前の写しを合わせて8つ。下の「旧名の写し」）。debとrpmはtar.gzと同じファイルを`/opt/astarot`に入れるもので（`tools/linux_packages.py`）、ダイジェストで固定したUbuntu 24.04、Debian 13、Fedora 44のコンテナに、それぞれのパッケージマネージャーで推奨パッケージなしに入れて確かめます（`tools/ci/check_linux_package.sh`）。確かめるのは、メインの実行ファイルのライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で何も残らないことです。0.5.0からバックエンドはメインの実行ファイルの中にあり、別に起動するものはありません。画面の表示は確かめません。各候補の`candidate-manifest.json`にはリポジトリ、コミット、版、ファイル名、容量、SHA-256を記録します。`SHA256SUMS`に全配布物を載せ、個別の`.sha256`ファイルはWindowsのZIP（`ASTAROT.zip`、旧名の写しがある間は`VRCT-VOX.zip`も）だけに同梱し、NSISインストーラー向けに改行なしの64 ASCII文字で保存します。
@@ -501,7 +493,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ### 候補の扱い
 
-- 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。main宛てのPRで動いた「Release: Windows candidate」の結果は使えません（[候補を作る](#候補を作る)）。
+- 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。`release/*`宛てのPRで動いた「Release: Windows candidate」の結果は使えません（[候補を作る](#候補を作る)）。
 - 候補の保存期間は7日です。過ぎたら作り直します。
 - LinuxとWindowsの候補は、同じブランチの同じコミットから作ります。コミットが進んだら、両方を作り直します（[下書きを作る](#下書きを作る)）。
 - 候補のビルドはspeech.cppとRVCのモデルを取得も同梱もしません。OCRの重みとMia2026の素材は、配布物に入っていると検査で止まります。Linuxの検査はパスとファイルの種類で調べるもので、名前を変えた重みは見分けられません（[Linuxのビルド](linux-build-pipeline.md#acceptance-and-exclusions)、[AppImage](appimage.md#acceptance-and-limits)）。
@@ -539,16 +531,16 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ## 下書きを作る
 
-正式版では`release/X.Y.Z`のPRを`main`へマージすると、「Release: automatic draft」（`release-draft-auto.yml`、`tools/release_automation.py`）が次を順に進めます。
+ベータ版、正式版、パッチ版のいずれも、`release/X.Y`ブランチで「Release: automatic draft」（`release-draft-auto.yml`、`tools/release_automation.py`）を手動実行すると次を順に進めます。
 
-1. マージのコミットで成功した手動実行の候補を、LinuxとWindowsのそれぞれで探します。作成から6日以内の成功した実行があればそれを使い、実行中のものがあれば終わるまで待ちます。どちらもなければ、候補のワークフローを`main`で手動実行と同じ形で始めます。手動実行と同じなので、候補にはビルドの来歴が付きます。
+1. `release/X.Y`の先頭コミットで成功した手動実行の候補を、LinuxとWindowsのそれぞれで探します。作成から6日以内の成功した実行があればそれを使い、実行中のものがあれば終わるまで待ちます。どちらもなければ、候補のワークフローを`release/X.Y`で手動実行と同じ形で始めます。手動実行と同じなので、候補にはビルドの来歴が付きます。
 2. 両方の候補が成功したら、そのrun IDで「Release: verified draft」を始め、終わるまで待ちます。
 
-照合はこれまでどおり「Release: verified draft」の側で行います（中身はこの節の後半）。候補が1つでも失敗するか、5時間で終わらなければ、そこで止まって下書きを作りません。候補を始める前に`main`がマージのコミットから進んでいたら、別のコミットの候補ができてしまうので何も始めません。同じコミットで下書きの準備がすでに成功していれば、二重には作りません。経過と各実行へのリンクはジョブの概要（Summary）に出ます。
+照合はこれまでどおり「Release: verified draft」の側で行います（中身はこの節の後半）。候補が1つでも失敗するか、5時間で終わらなければ、そこで止まって下書きを作りません。候補を始める前に`release/X.Y`が対象コミットから進んでいたら、別のコミットの候補ができてしまうので何も始めません。同じコミットで下書きの準備がすでに成功していれば、二重には作りません。経過と各実行へのリンクはジョブの概要（Summary）に出ます。
 
-自動の実行が止まったときは、原因を直してから「Release: automatic draft」を`main`で手動実行します。同じ手順をやり直し、成功した候補はそのまま使います。ベータ版の下書きもこのワークフローを`develop`で手動実行すれば同じ手順で準備できます。
+実行が止まったときは、`release/X.Y`で原因を直してから「Release: automatic draft」を`release/X.Y`で手動実行し直します。同じ手順をやり直し、同じコミットで成功した候補はそのまま使います。
 
-手で進めるときは、「Release: verified draft」を同じブランチの同じコミットで手動実行し、Linux・Windowsのrun IDを指定します。別のコミットへ進んだ場合は、そのコミットで候補を作り直してください。
+手で進めるときは、「Release: verified draft」を`release/X.Y`の同じコミットで手動実行し、Linux・Windowsのrun IDを指定します。別のコミットへ進んだ場合は、そのコミットで候補を作り直してください。
 
 この処理は成功した手動ビルドだけを受け付け、元のリポジトリ、ワークフロー、ブランチ、コミット、ブランチと版の形式の対応を確認します。取得した候補についても版・ファイル集合・容量・SHA-256を照合し、差異があれば終了します。続けて全ファイルの来歴を`gh attestation verify`で確かめます。署名したのがそのプラットフォームの候補のワークフローであること、コミットとブランチが下書きのものと同じこと、GitHubのランナーで作ったことです。1つでも確かめられなければ下書きを作りません。ダウンロードしたコードは実行しません。
 
@@ -575,7 +567,7 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 そのため「Release: verified draft」は、最初にこの設定を確かめ、無効なら下書きを作りません（`python -m tools.prepare_release immutable-releases`。2026-11-25に#1156で決定）。設定を読むにはリポジトリのadminの読み取りの権限が要り、ワークフローの`GITHUB_TOKEN`にはその権限を付けられません。そこでこの確認は専用のtokenで読みます。tokenはリポジトリのSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に置き、この手順だけに渡します（`tests/voice/test_security_regressions.py`が確かめます）。
 
-- tokenは、このリポジトリだけに絞ったfine-grained personal access tokenです（「Only select repositories」で`kein5/astarot`）。リポジトリの権限は「Administration」の読み取りだけで、「Metadata」の読み取りは自動で付きます。`main`と`develop`だけが使えるenvironment`release`のSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に入れます。
+- tokenは、このリポジトリだけに絞ったfine-grained personal access tokenです（「Only select repositories」で`kein5/astarot`）。リポジトリの権限は「Administration」の読み取りだけで、「Metadata」の読み取りは自動で付きます。`release/*`ブランチだけが使えるenvironment`release`のSecretsの`IMMUTABLE_RELEASES_READ_TOKEN`に入れます。
 - tokenがないとき、期限が切れたとき、設定が無効なときは、Secretsの名前を挙げて止まり、下書きを作りません。APIは、設定が無効なときもtokenが設定を読めないときも404を返すので、両方を確かめます。
 - 期限が切れる前に新しいtokenを作り、Secretsの値を差し替えます。tokenは保守担当者が作り、セッションでは作りません。
 
@@ -583,7 +575,7 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 アプリ内の更新（#330、[アプリの更新](../spec/external-interfaces.md#アプリの更新)）のために、下書きを作るジョブは、上で検証した`ASTAROT_setup.exe`とAppImageに、Tauriのupdaterの署名を付けます（旧名の写しには付けません）。この署名はコードサイニングとは別のもので、アプリに組み込んだ公開鍵（`src-tauri/tauri.conf.json`の`plugins.updater.pubkey`、鍵ID `1178836E5C9F510B`）で検証します。
 
-- 秘密鍵は、`main`と`develop`だけが使えるenvironment`release`のSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは同じ場所の`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
+- 秘密鍵は、`release/*`ブランチだけが使えるenvironment`release`のSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは同じ場所の`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
 - 署名は`tauri signer sign --app-version <version>`で作り、署名に版を含めます。アプリは署名の版と`latest.json`の版が一致しないものを入れません（`requireSignedVersion`）。
 - `tools/updater_manifest.py`が、各署名の鍵IDと版を確かめ、`cryptography`でEd25519の署名を検証してから、`latest.json`を下書きに加えます。`.sig`ファイルは`latest.json`に入るので、下書きには残しません。`TAURI_SIGNING_PRIVATE_KEY`が設定されていないとき、またはアプリの公開鍵と合わないときは、下書きを作りません。
 - 安定版のチャンネルは「latest」のリリースの`latest.json`を読みます。ベータ版のチャンネルは、Workerの`/beta/latest.json`から、ブランチ`updater-channels`の`beta/latest.json`を読みます。どちらも、下書きを公開するまでは読まれません。
@@ -740,7 +732,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 ## 公開したあとに対応環境の表を更新する
 
-正式版を公開したら、利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）と、その根拠の[対応環境の検証の記録](platform-verification.md)を、公開した版に合わせて更新します（#516）。ホットフィックスの版も同じです。ガイドのサイトはdevelopから公開されるので、更新はdevelopへのPRにし、版を公開したあとにマージします。公開の前にマージすると、まだ出していない版の内容を利用者に見せることになります。
+正式版を公開したら、利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）と、その根拠の[対応環境の検証の記録](platform-verification.md)を、公開した版に合わせて更新します（#516）。パッチ版も同じです。ガイドのサイトは`main`から公開されるので、更新は`main`へのPRにし、版を公開したあとにマージします。公開の前にマージすると、まだ出していない版の内容を利用者に見せることになります。
 
 1. 根拠の一覧の「実機の記録」に、この版の記録を足します。[Windows](#公開前にwindowsのパッケージを起動して確かめる)と[Linux](#公開前にlinuxのデスクトップで確かめる)の公開前の確認で控えたことを、版、OSとその版、配布形式、確かめたこと、確かめなかったことの列に書き、記録の出典（PRやIssueのコメント）へリンクします。PCの持ち主が分かる情報は書きません。実機で確かめなかった版では、そのことを書きます。
 2. 根拠の一覧の「CIが確かめていること」を、この版のワークフローと見比べます。ジョブ、ランナー、確かめることが変わっていれば直します。
@@ -756,13 +748,11 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 ## 公開したあと
 
-正式版のリリースを公開すると、「Release: back-merge pull request」（`release-back-merge.yml`、`tools/release_automation.py`）が`main`を`develop`へ戻すPRを開きます。リリースのタグのコミットに`chore/merge-main-back-X.Y.Z`のブランチを作り、そこから`develop`へのPRを`chore(release): merge main (X.Y.Z) back into develop`の題で開きます。ベータ版を公開したときは何もしません。`develop`がすでにそのコミットを含むときと、同じPRがすでに開いているときも、何もしません。同じ名前のブランチがあれば、作り直さずにそのまま使います。
+トランクベース開発では`release/X.Y`ブランチからリリースを出すため（ADR-020）、`main`から`develop`への戻しPRはありません。
 
-自動ではマージしません。競合したらそのブランチの上で解き、マージコミットで統合します。マージしたら、developを次の`-beta.N`へ進めます。
-
-このPRはGitHub Actionsのトークンで開くので、PRに対するワークフローは自動では始まりません。必須のチェックを動かすには、PRを一度閉じて開き直すか、競合を解いたコミットをpushします。チェックまで自動で始めるには、GitHub Appのトークンのような別の認証が要ります。Secretsを読むのは下書きの署名の手順だけにしているので（[updaterの署名とlatest.json](#updaterの署名とlatestjson)）、この仕組みには入れていません。
-
-リポジトリの設定で「Allow GitHub Actions to create and approve pull requests」（Settings → Actions → General → Workflow permissions）がオフのときは、ジョブがPRを開けません。そのときはブランチを作ったところで失敗し、PRを開くためのリンクをジョブの概要に出します。そのリンクから人がPRを開けば、チェックも始まります。
+- `X.Y`が最新の対応系統である間は、パッチ（`X.Y.Z`）を出せるよう`release/X.Y`を残します。
+- 次の系統のブランチを切り、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
+- `CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`を`release/X.Y`で書いた場合は、それらをPRで`main`へ取り込みます（上の対応環境の表の更新とまとめても構いません。Issue #1792の判断D4）。
 
 ## 問題が見つかったときに配信を止める
 
@@ -794,7 +784,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 3. 問題のある版のリリースノートの先頭に、見つかった問題の内容、配信を前版へ戻していること、すでに更新した利用者向けの案内（回避策や修正版の予定）を書き足します。公開済みのリリースは消さないため、GitHub Releasesの一覧とアプリ内のバージョン一覧（`/get/data/available_releases`）には問題のある版が残ります。debとrpmはパッケージマネージャー管理のためアプリ内更新を使いません。案内はリリースノートで知らせます。
 
-4. 修正（または問題となった変更の取り消し）を`develop`へ入れたあと、[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を`main`から出して公開します。新しい版を公開すると`releases/latest`と`updater-channels`の`beta/latest.json`が修正版へ進み、すでに問題のある版へ更新していた利用者もアプリ内更新で修正版を受け取れます。
+4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、`release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。新しい版を公開すると`releases/latest`と`updater-channels`の`beta/latest.json`が修正版へ進み、すでに問題のある版へ更新していた利用者もアプリ内更新で修正版を受け取れます。
 
 ## WindowsのWebView2とインストール時の通信
 

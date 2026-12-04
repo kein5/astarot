@@ -1,6 +1,7 @@
 """The checks the branch rulesets require, by the names GitHub gives the jobs. A job renamed
-without its ruleset leaves every pull request waiting for a check that never comes. develop
-requires the first four; main requires all six (decision 7 of #1541 named the Linux candidate)."""
+without its ruleset leaves every pull request waiting for a check that never comes. The trunk
+requires the first four; release/* branches also require the two candidates (decision 7 of #1541
+named the Linux candidate; ADR-020)."""
 from pathlib import Path
 
 import yaml
