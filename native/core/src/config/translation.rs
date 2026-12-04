@@ -162,8 +162,19 @@ impl LanguageChoice {
         }
     }
 
+    /// The slot with its fields in the order of `names`, as a request wrote them: `None` unless
+    /// `names` are `language`, `country` and `enable`, each once.
+    pub fn ordered_as<'a>(mut self, names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        let order: Vec<Field> = names.into_iter().map(Field::from_name).collect::<Option<_>>()?;
+        if !Field::ALL.iter().all(|field| order.contains(field)) {
+            return None;
+        }
+        self.order = order.try_into().ok()?;
+        Some(self)
+    }
+
     /// The slot as the setting stores it, its fields in their order.
-    fn to_value(&self) -> Value {
+    pub fn to_value(&self) -> Value {
         let field = |field: Field| match field {
             Field::Language => json!(self.language),
             Field::Country => json!(self.country),

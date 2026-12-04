@@ -29,8 +29,16 @@
 //! and the generation the queue stamps on it, and in-app VOICEVOX's check does not read its URL.
 //! A runtime's setup keeps its consent and its runtime for the setup to refuse with their own
 //! codes.
+//!
+//! The tabs' engines and languages are read tab by tab and slot by slot: a missing or an unknown
+//! tab, slot or field refuses the object, and so does an engine that is not a string. A slot whose
+//! language and country are not a pair of the recognition table, or whose `enable` is not a
+//! boolean, keeps the saved slot, and the setting's check keeps the saved engine of a tab whose
+//! engine cannot be selected now.
 
 use super::coerce::{python_float, python_int, python_str, truthy};
+use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
+use crate::languages::known_language;
 use crate::voice_settings::{DirectMode, RETIRED_ENGINE, normalize_direct, normalize_realtime};
 use astarot_audio_routing::graph::{Endpoint, parse_source};
 use astarot_audio_routing::selection::Source;
@@ -39,6 +47,7 @@ use astarot_speech_server::settings::{Settings as SpeechServerSettings, normaliz
 use astarot_tts::settings::{VOICEVOX_CORE, VoiceSettings};
 use astarot_voice_conversion::runtime::SetupRequest;
 use serde_json::{Map, Number, Value, json};
+use std::marker::PhantomData;
 
 /// How an endpoint reads the value its request carries.
 pub trait FromRequest: Sized {
@@ -920,6 +929,96 @@ impl FromRequest for Option<VcRuntimeCancel> {
     }
 }
 
+/// The engine each tab asks for (`/set/data/selected_translation_engines`): an object with exactly
+/// the tabs of [`TABS`], each a string. Anything else is `None`, which the endpoint refuses. Which
+/// engines a tab can select depends on the keys and the engines' checks at the time, so the
+/// setting's check keeps the saved engine of a tab whose engine it cannot select.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnginesChoice {
+    /// In the order of [`TABS`].
+    engines: [String; TABS.len()],
+}
+
+impl FromRequest for Option<EnginesChoice> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &TABS)?;
+        // Every tab's engine is read before any is copied.
+        let names: [&str; TABS.len()] = TABS.iter().map(|tab| object[*tab].as_str()).collect::<Option<Vec<_>>>()?.try_into().ok()?;
+        Some(EnginesChoice { engines: names.map(str::to_owned) })
+    }
+}
+
+impl ObjectSetting for EnginesChoice {
+    /// The engines in the tabs' order. The saved engines are the setting's check's to keep.
+    fn setting(&self, _saved: &Value) -> Value {
+        Value::Object(TABS.iter().zip(&self.engines).map(|(tab, engine)| ((*tab).to_owned(), json!(engine))).collect())
+    }
+}
+
+/// The fields of a language slot, in the order of a new slot.
+const LANGUAGE_SLOT_FIELDS: [&str; 3] = ["language", "country", "enable"];
+
+/// A tab's languages as the UI sends them: each tab's own language
+/// (`/set/data/selected_your_languages`, [`Own`]) or its targets
+/// (`/set/data/selected_target_languages`, [`Targets`]). The value is refused (`None`) unless it is
+/// an object with exactly the tabs of [`TABS`], each an object with exactly the slots of `S`, each
+/// an object with exactly `language`, `country` and `enable`. A slot whose language and country are
+/// not a pair of the recognition table ([`known_language`]), or whose `enable` is not a boolean, is
+/// `None` here and keeps the saved slot. A slot keeps the order its fields came in, as the
+/// setting's check does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanguagesChoice<S> {
+    /// In the order of [`TABS`], each with the slots of `S` in their order.
+    tabs: [Vec<Option<LanguageChoice>>; TABS.len()],
+    side: PhantomData<fn() -> S>,
+}
+
+/// `/set/data/selected_your_languages`.
+pub type YourLanguagesChoice = LanguagesChoice<Own>;
+/// `/set/data/selected_target_languages`.
+pub type TargetLanguagesChoice = LanguagesChoice<Targets>;
+
+/// A language slot as a request gives it: `None` when it is not an object with exactly
+/// [`LANGUAGE_SLOT_FIELDS`], which refuses the request, and `Some(None)` when it keeps the saved
+/// slot.
+fn language_slot(value: &Value) -> Option<Option<LanguageChoice>> {
+    let fields = exactly(value, &LANGUAGE_SLOT_FIELDS)?;
+    Some(match (fields["language"].as_str(), fields["country"].as_str(), fields["enable"].as_bool()) {
+        (Some(language), Some(country), Some(enable)) if known_language(language, country) => {
+            LanguageChoice::new(language, country, enable).ordered_as(fields.keys().map(String::as_str))
+        }
+        _ => None,
+    })
+}
+
+impl<S: SlotsOfTab> FromRequest for Option<LanguagesChoice<S>> {
+    fn from_request(data: &Value) -> Self {
+        let object = exactly(data, &TABS)?;
+        let mut tabs = Vec::with_capacity(TABS.len());
+        for tab in TABS {
+            let slots = exactly(&object[tab], S::SLOTS)?;
+            tabs.push(S::SLOTS.iter().map(|slot| language_slot(&slots[*slot])).collect::<Option<Vec<_>>>()?);
+        }
+        Some(LanguagesChoice { tabs: tabs.try_into().ok()?, side: PhantomData })
+    }
+}
+
+impl<S: SlotsOfTab> ObjectSetting for LanguagesChoice<S> {
+    /// The saved slots with the request's in their place; the order of the tabs and the slots
+    /// stays.
+    fn setting(&self, saved: &Value) -> Value {
+        let mut value = saved.clone();
+        for (tab, slots) in TABS.iter().zip(&self.tabs) {
+            for (slot, given) in S::SLOTS.iter().zip(slots) {
+                if let (Some(given), Some(place)) = (given, value.get_mut(tab).and_then(|slots| slots.get_mut(slot))) {
+                    *place = given.to_value();
+                }
+            }
+        }
+        value
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -979,6 +1078,14 @@ mod tests {
         assert_eq!(fields("OVERLAY_DESKTOP_SETTINGS"), DesktopCaptions::FIELDS);
         assert_eq!(fields("OVERLAY_DESKTOP_PLACEMENT"), DesktopPlacement::FIELDS);
         assert_eq!(fields("IO_FLOW_OVERLAY_SETTINGS"), IoFlowOverlay::FIELDS);
+        // The tabs' engines and languages, each slot of a tab and the fields of a slot.
+        let slots = |key: &str| defaults[key]["1"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        for key in ["SELECTED_TRANSLATION_ENGINES", "SELECTED_YOUR_LANGUAGES", "SELECTED_TARGET_LANGUAGES"] {
+            assert_eq!(fields(key), TABS, "{key}");
+        }
+        assert_eq!(slots("SELECTED_YOUR_LANGUAGES"), Own::SLOTS);
+        assert_eq!(slots("SELECTED_TARGET_LANGUAGES"), Targets::SLOTS);
+        assert_eq!(defaults["SELECTED_TARGET_LANGUAGES"]["1"]["1"].as_object().unwrap().keys().collect::<Vec<_>>(), LANGUAGE_SLOT_FIELDS);
     }
 
     fn log_window() -> Value {
@@ -1484,6 +1591,107 @@ mod tests {
         assert_eq!(cancel(json!({ "job_id": "job", "id": "rvc" })), Some(VcRuntimeCancel { id: "rvc".into(), job_id: "job".into() }));
         for bad in [json!(null), json!({ "id": "rvc" }), json!({ "id": "", "job_id": "job" }), json!({ "id": "rvc", "job_id": 5 }), json!({ "id": "rvc", "job_id": "job", "more": 1 })] {
             assert_eq!(cancel(bad.clone()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_tabs_engines_are_a_string_for_each_tab_in_the_tabs_order() {
+        let engines = |data: Value| Option::<EnginesChoice>::from_request(&data);
+        let chosen = engines(json!({ "3": "Nope", "1": "DeepL_API", "2": "" })).expect("each tab names a string");
+        // Whether an engine can be selected is the setting's check's, which keeps the saved one.
+        assert_eq!(chosen.setting(&json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2" })).to_string(), r#"{"1":"DeepL_API","2":"","3":"Nope"}"#);
+        for bad in [
+            json!(null),
+            json!("DeepL_API"),
+            json!(["DeepL_API", "DeepL_API", "DeepL_API"]),
+            json!({}),
+            json!({ "1": "DeepL_API", "2": "DeepL_API" }),
+            json!({ "1": "DeepL_API", "2": "DeepL_API", "3": "DeepL_API", "4": "DeepL_API" }),
+            json!({ "0": "DeepL_API", "1": "DeepL_API", "2": "DeepL_API" }),
+            json!({ "1": "DeepL_API", "2": "DeepL_API", "3": 1 }),
+            json!({ "1": null, "2": "DeepL_API", "3": "DeepL_API" }),
+            json!({ "1": "DeepL_API", "2": { "engine": "DeepL_API" }, "3": "DeepL_API" }),
+        ] {
+            assert_eq!(engines(bad.clone()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_tabs_languages_need_every_tab_slot_and_field_and_keep_the_saved_slot_of_a_wrong_one() {
+        let own = |data: &Value| Option::<YourLanguagesChoice>::from_request(data);
+        let targets = |data: &Value| Option::<TargetLanguagesChoice>::from_request(data);
+        let slot = |language: &str, country: &str, enable: bool| json!({ "language": language, "country": country, "enable": enable });
+        let (ja, en, off) = (slot("Japanese", "Japan", true), slot("English", "United States", true), slot("English", "United States", false));
+        let each = |one: &Value, two: &Value, three: &Value| json!({ "1": { "1": one }, "2": { "1": two }, "3": { "1": three } });
+        let saved = each(&ja, &ja, &ja);
+
+        // A slot of the table takes its place in the order its fields came; the tabs and the slots
+        // keep theirs.
+        let korean = json!({ "enable": false, "language": "Korean", "country": "South Korea" });
+        let chosen = own(&json!({ "3": { "1": korean }, "1": { "1": en }, "2": { "1": ja } })).expect("every tab, slot and field");
+        assert_eq!(chosen.setting(&saved).to_string(), each(&en, &ja, &korean).to_string());
+        // A language and a country that are not a pair of the table, or a field of another type,
+        // keep the saved slot.
+        for kept in [
+            slot("Klingon", "Japan", true),
+            slot("Japanese", "France", true),
+            json!({ "language": 5, "country": "Japan", "enable": true }),
+            json!({ "language": "Japanese", "country": null, "enable": true }),
+            json!({ "language": "Korean", "country": "South Korea", "enable": "yes" }),
+            json!({ "language": "Korean", "country": "South Korea", "enable": 1 }),
+        ] {
+            let chosen = own(&each(&en, &kept, &en)).expect("every tab, slot and field");
+            assert_eq!(chosen.setting(&saved), each(&en, &ja, &en), "{kept}");
+        }
+
+        let tab = json!({ "1": en, "2": off, "3": off });
+        let three = json!({ "1": tab, "2": tab, "3": tab });
+        let german = json!({ "country": "Germany", "language": "German", "enable": true });
+        let chosen = targets(&json!({ "1": tab, "2": { "3": german, "1": en, "2": slot("Klingon", "Japan", true) }, "3": tab })).expect("three slots in each tab");
+        assert_eq!(chosen.setting(&three).to_string(), json!({ "1": tab, "2": { "1": en, "2": off, "3": german }, "3": tab }).to_string());
+        // A saved value that is not of the setting's shape is left for the key's check to refuse.
+        assert_eq!(chosen.setting(&json!(null)), json!(null));
+
+        let with_tab = |third: Value| json!({ "1": { "1": ja }, "2": { "1": ja }, "3": third });
+        for bad in [
+            json!(null),
+            json!("Japanese"),
+            json!([]),
+            json!({}),
+            json!({ "1": { "1": ja }, "2": { "1": ja } }),
+            json!({ "1": { "1": ja }, "2": { "1": ja }, "3": { "1": ja }, "4": { "1": ja } }),
+            with_tab(json!("Japanese")),
+            with_tab(json!([ja])),
+            with_tab(json!({})),
+            with_tab(json!({ "2": ja })),
+            with_tab(json!({ "1": ja, "2": ja })),
+            with_tab(json!({ "1": null })),
+            with_tab(json!({ "1": ["Japanese", "Japan", true] })),
+            with_tab(json!({ "1": { "language": "Japanese", "country": "Japan" } })),
+            with_tab(json!({ "1": { "language": "Japanese", "country": "Japan", "on": true } })),
+            with_tab(json!({ "1": { "language": "Japanese", "country": "Japan", "enable": true, "x": 1 } })),
+        ] {
+            assert_eq!(own(&bad), None, "{bad}");
+        }
+        // Each side has its own slots.
+        assert_eq!(targets(&saved), None);
+        assert_eq!(own(&three), None);
+    }
+
+    #[test]
+    fn a_language_slot_keeps_the_order_of_its_three_fields_only() {
+        let slot = || LanguageChoice::new("Japanese", "Japan", true);
+        let ordered = slot().ordered_as(["enable", "language", "country"]).expect("the three fields");
+        assert_eq!(ordered.to_value().to_string(), r#"{"enable":true,"language":"Japanese","country":"Japan"}"#);
+        assert_eq!(ordered, slot(), "the order is not what the slot holds");
+        for names in [
+            vec![],
+            vec!["language", "country"],
+            vec!["language", "language", "enable"],
+            vec!["language", "country", "enabled"],
+            vec!["language", "country", "enable", "enable"],
+        ] {
+            assert_eq!(slot().ordered_as(names.iter().copied()), None, "{names:?}");
         }
     }
 }

@@ -13,6 +13,7 @@ use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{self, transcription};
 use crate::protocol::Reply;
+use crate::protocol::input::ObjectSetting;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use crate::config::{LanguageChoice, Setting, SettingValue, TABS, TabSlots, keys};
@@ -360,12 +361,17 @@ impl Core {
     }
 }
 
-/// A language map written by the UI: stored if valid, then the engine follows.
-pub fn set_languages<T>(core: &Core, key: Setting<T>, value: &Value) -> Reply {
+/// The tabs' engines or languages from the UI, from their typed input ([`ObjectSetting`]): the
+/// value the input makes of the saved one, stored through the key's check; then the engine follows.
+/// A refused input, or a value the check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with
+/// the saved value.
+pub fn set_languages<T>(core: &Core, key: Setting<T>, input: Option<impl ObjectSetting>) -> Reply {
     {
+        // The saved value is read and the new one written under the lock of the other writes.
         let _guard = core.language_lock.lock().unwrap();
-        if core.config().write_json(key, value.clone()).is_err() {
-            return super::error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(key));
+        let config = core.config();
+        if input.and_then(|input| config.write_json(key, input.setting(&config.read_json(key))).ok()).is_none() {
+            return super::error(UiErrorCode::ValidationConfigValueInvalid, config.read_json(key));
         }
     }
     core.cancel_mic_voice();
