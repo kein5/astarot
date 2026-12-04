@@ -34,13 +34,17 @@ use zbus::export::futures_core::Stream;
 use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
+use crate::code::{Code, failed};
 use crate::portal_shortcuts::worker::wait_until;
+use astarot_error_codes::UiErrorCode;
 use crate::portal_shortcuts::{backends_with, ensure_desktop_file, failure, next, portal_owner_lost, APP_ID, BACKENDS, DESKTOP,
     DESTINATION, HOLDERS_TIMEOUT};
 
 const INTERFACE: &str = "org.freedesktop.portal.ScreenCast";
 const IMPL_INTERFACE: &str = "org.freedesktop.impl.portal.ScreenCast";
 const HELPER: &str = "astarot-screen-capture";
+/// Where window sharing fails, in the app's log.
+const ORIGIN: &str = "app.screencast";
 /// The folder, private to this process and the helper it starts, where the helper writes the
 /// newest frame and chat reading reads it (`$XDG_RUNTIME_DIR/astarot/vr-panel-<pid>`). It held the
 /// VR panel's frames too until #1491 handed those over in the process; the names stay.
@@ -154,23 +158,23 @@ fn text(results: &HashMap<String, OwnedVariant>, key: &str) -> Option<String> {
 }
 
 /// The session a `CreateSession` response names.
-fn session_handle(results: &HashMap<String, OwnedVariant>) -> Result<OwnedObjectPath, String> {
+fn session_handle(results: &HashMap<String, OwnedVariant>) -> Result<OwnedObjectPath, Code> {
     let handle = match results.get("session_handle").map(|value| &**value) {
         Some(Variant::Str(path)) => path.as_str().to_owned(),
         Some(Variant::ObjectPath(path)) => path.as_str().to_owned(),
-        _ => return Err("portal_request_failed".into()),
+        _ => return Err(Code::PortalRequestFailed),
     };
-    OwnedObjectPath::try_from(handle).map_err(|_| "portal_request_failed".into())
+    OwnedObjectPath::try_from(handle).map_err(|_| Code::PortalRequestFailed)
 }
 
 /// The PipeWire node of the shared window and the token for next time, from a `Start` response.
-fn started(results: &HashMap<String, OwnedVariant>) -> Result<(u32, Started), String> {
+fn started(results: &HashMap<String, OwnedVariant>) -> Result<(u32, Started), Code> {
     let streams = results.get("streams")
         .and_then(|value| value.try_clone().ok())
         .and_then(|value| Vec::<(u32, HashMap<String, OwnedVariant>)>::try_from(value).ok())
-        .ok_or("portal_request_failed")?;
+        .ok_or(Code::PortalRequestFailed)?;
     // One window was asked for (`multiple` is false).
-    let (node, _) = streams.first().ok_or("portal_request_failed")?;
+    let (node, _) = streams.first().ok_or(Code::PortalRequestFailed)?;
     let restore_token = text(results, "restore_token").filter(|token| usable_token(Some(token)).is_some());
     Ok((*node, Started { restore_token }))
 }
@@ -285,7 +289,7 @@ struct Helper {
 }
 
 impl Helper {
-    fn start(program: &Path, remote: OwnedFd, node: u32, frame: &Path) -> Result<Self, String> {
+    fn start(program: &Path, remote: OwnedFd, node: u32, frame: &Path) -> Result<Self, Code> {
         let mut command = Command::new(program);
         command.arg(std::process::id().to_string())
             .arg(node.to_string())
@@ -298,7 +302,7 @@ impl Helper {
         // Inside the AppImage the app runs with its bundled libraries first; the helper loads the
         // host's PipeWire, with the rest of the host's environment (#924, item 22).
         astarot_app_identity::appimage::restore_host_environment(&mut command);
-        let mut child = command.spawn().map_err(|_| "screencast_helper_failed")?;
+        let mut child = command.spawn().map_err(failed(Code::ScreencastHelperFailed, ORIGIN, "start_helper"))?;
         let lifeline = child.stdout.take();
         let (sender, lines) = mpsc::channel();
         if let Some(stderr) = child.stderr.take() {
@@ -313,30 +317,30 @@ impl Helper {
                     }
                 }
             });
-            if reader.is_err() {
+            if let Err(error) = reader {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("screencast_helper_failed".into());
+                return Err(failed(Code::ScreencastHelperFailed, ORIGIN, "helper_log_thread")(error));
             }
         }
         Ok(Self { child, lifeline, lines, frame: frame.to_owned() })
     }
 
     /// Waits until frames can flow.
-    fn wait_streaming(&mut self, check: impl Fn() -> Result<(), String>) -> Result<(), String> {
+    fn wait_streaming(&mut self, check: impl Fn() -> Result<(), Code>) -> Result<(), Code> {
         let deadline = Instant::now() + STREAM_TIMEOUT;
         loop {
             check()?;
             match self.lines.recv_timeout(Duration::from_millis(50)) {
                 Ok(HelperLine::Streaming) => return Ok(()),
-                Ok(HelperLine::Failed(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return Err("screencast_helper_failed".into()),
+                Ok(HelperLine::Failed(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Code::ScreencastHelperFailed),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if matches!(self.child.try_wait(), Ok(Some(_)) | Err(_)) {
-                return Err("screencast_helper_failed".into());
+                return Err(Code::ScreencastHelperFailed);
             }
             if Instant::now() >= deadline {
-                return Err("screencast_stream_timeout".into());
+                return Err(Code::ScreencastStreamTimeout);
             }
         }
     }
@@ -412,11 +416,11 @@ fn owner_changes() -> zbus::match_rule::Builder<'static> {
 
 impl Portal {
     /// A connection of its own: the app id has to be registered before any other portal call on it.
-    fn open(check: &dyn Fn() -> Result<(), String>) -> Result<Self, String> {
+    fn open(check: &dyn Fn() -> Result<(), Code>) -> Result<Self, Code> {
         check()?;
         ensure_desktop_file()?;
         let deadline = Instant::now() + SETUP_TIMEOUT;
-        let connection = wait_until(deadline, check, Connection::session())?.map_err(failure("portal_unavailable"))?;
+        let connection = wait_until(deadline, check, Connection::session())?.map_err(failure(Code::PortalUnavailable, ORIGIN, "session_bus"))?;
         // Without the registration (an older portal) the request still works; the desktop then
         // shows no app name in its dialog and remembers the choice for an unnamed app.
         let registered = wait_until(deadline, check, connection.call_method(
@@ -427,28 +431,28 @@ impl Portal {
             crate::startup_log("Window sharing: the portal did not accept the app id");
         }
         // Watch owner changes before resolving the owner, so a replacement is not missed.
-        let owners = owner_changes().add_arg(DESTINATION).build().map_err(failure("portal_unavailable"))?;
+        let owners = owner_changes().add_arg(DESTINATION).build().map_err(failure(Code::PortalUnavailable, ORIGIN, "owner_rule"))?;
         let owners = wait_until(deadline, check, MessageStream::for_match_rule(owners, &connection, NonZeroUsize::new(8)))?
-            .map_err(failure("portal_unavailable"))?;
-        let backends = owner_changes().arg0ns(BACKENDS).build().map_err(failure("portal_unavailable"))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "owner_stream"))?;
+        let backends = owner_changes().arg0ns(BACKENDS).build().map_err(failure(Code::PortalUnavailable, ORIGIN, "backend_rule"))?;
         let backends = wait_until(deadline, check, MessageStream::for_match_rule(backends, &connection, NonZeroUsize::new(8)))?
-            .map_err(failure("portal_unavailable"))?;
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "backend_stream"))?;
         let reply = wait_until(deadline, check, connection.call_method(
             Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetNameOwner", &(DESTINATION,),
-        ))?.map_err(failure("portal_unavailable"))?;
-        let destination: String = reply.body().deserialize().map_err(failure("portal_unavailable"))?;
+        ))?.map_err(failure(Code::PortalUnavailable, ORIGIN, "name_owner"))?;
+        let destination: String = reply.body().deserialize().map_err(failure(Code::PortalUnavailable, ORIGIN, "name_owner_answer"))?;
         let rule = MatchRule::builder().msg_type(zbus::message::Type::Signal)
             .sender(destination.as_str())
             .interface("org.freedesktop.portal.Session")
-            .member("Closed").build().map_err(failure("portal_unavailable"))?.to_owned();
+            .member("Closed").build().map_err(failure(Code::PortalUnavailable, ORIGIN, "closed_rule"))?.to_owned();
         let signals = wait_until(deadline, check, MessageStream::for_match_rule(rule, &connection, NonZeroUsize::new(8)))?
-            .map_err(failure("portal_unavailable"))?;
-        let sender = connection.unique_name().ok_or("portal_unavailable")?.trim_start_matches(':').replace('.', "_");
+            .map_err(failure(Code::PortalUnavailable, ORIGIN, "closed_stream"))?;
+        let sender = connection.unique_name().ok_or(Code::PortalUnavailable)?.trim_start_matches(':').replace('.', "_");
         Ok(Self { connection, destination, sender, counter: 0, request_path: None, session: None, signals, owners, backends,
             holders: Vec::new() })
     }
 
-    fn property(&self, deadline: Instant, check: &dyn Fn() -> Result<(), String>, name: &str) -> Result<Option<u32>, String> {
+    fn property(&self, deadline: Instant, check: &dyn Fn() -> Result<(), Code>, name: &str) -> Result<Option<u32>, Code> {
         Ok(wait_until(deadline, check, async {
             Proxy::new(&self.connection, self.destination.as_str(), DESKTOP, INTERFACE).await?.get_property::<u32>(name).await
         })?.ok())
@@ -461,29 +465,29 @@ impl Portal {
 
     /// Calls a request-returning method and waits for its `Response`, subscribing first so a
     /// fast response cannot be missed.
-    fn request<B>(&mut self, deadline: Instant, check: &dyn Fn() -> Result<(), String>, method: &str, token: &str, body: &B)
-        -> Result<HashMap<String, OwnedVariant>, String>
+    fn request<B>(&mut self, deadline: Instant, check: &dyn Fn() -> Result<(), Code>, method: &str, token: &str, body: &B)
+        -> Result<HashMap<String, OwnedVariant>, Code>
     where
         B: serde::Serialize + zbus::zvariant::DynamicType,
     {
         check()?;
         let path = format!("{DESKTOP}/request/{}/{token}", self.sender);
         self.request_path = Some(path.clone());
-        let results: Result<HashMap<String, OwnedVariant>, String> = wait_until(deadline, check, async {
+        let results: Result<HashMap<String, OwnedVariant>, Code> = wait_until(deadline, check, async {
             let request = Proxy::new(&self.connection, self.destination.as_str(), path.as_str(), "org.freedesktop.portal.Request")
-                .await.map_err(failure("portal_unavailable"))?;
-            let mut responses = request.receive_signal("Response").await.map_err(failure("portal_unavailable"))?;
+                .await.map_err(failure(Code::PortalUnavailable, ORIGIN, "request_proxy"))?;
+            let mut responses = request.receive_signal("Response").await.map_err(failure(Code::PortalUnavailable, ORIGIN, "response_signal"))?;
             let portal = Proxy::new(&self.connection, self.destination.as_str(), DESKTOP, INTERFACE)
-                .await.map_err(failure("portal_unavailable"))?;
+                .await.map_err(failure(Code::PortalUnavailable, ORIGIN, "portal_proxy"))?;
             check()?;
-            let _: OwnedObjectPath = portal.call(method, body).await.map_err(failure("portal_request_failed"))?;
-            let message = next(&mut responses).await.ok_or("portal_request_failed")?;
+            let _: OwnedObjectPath = portal.call(method, body).await.map_err(failure(Code::PortalRequestFailed, ORIGIN, "request_call"))?;
+            let message = next(&mut responses).await.ok_or(Code::PortalRequestFailed)?;
             let (code, results): (u32, HashMap<String, OwnedVariant>) =
-                message.body().deserialize().map_err(failure("portal_request_failed"))?;
+                message.body().deserialize().map_err(failure(Code::PortalRequestFailed, ORIGIN, "response_body"))?;
             match code {
                 0 => Ok(results),
-                1 => Err("portal_cancelled".into()),
-                _ => Err("portal_request_failed".into()),
+                1 => Err(Code::PortalCancelled),
+                _ => Err(Code::PortalRequestFailed),
             }
         })?;
         let results = results?;
@@ -493,12 +497,12 @@ impl Portal {
 
     /// Asks the user for a window (or restores the remembered one) and returns its PipeWire node,
     /// the connection to read it with, and the token for next time.
-    fn share(&mut self, check: &dyn Fn() -> Result<(), String>, selection: Selection<'_>) -> Result<(u32, OwnedFd, Started), String> {
+    fn share(&mut self, check: &dyn Fn() -> Result<(), Code>, selection: Selection<'_>) -> Result<(u32, OwnedFd, Started), Code> {
         let setup = Instant::now() + SETUP_TIMEOUT;
-        let version = self.property(setup, check, "version")?.ok_or("screencast_unsupported")?;
+        let version = self.property(setup, check, "version")?.ok_or(Code::ScreencastUnsupported)?;
         let sources = self.property(setup, check, "AvailableSourceTypes")?.unwrap_or(0);
         if version < 1 || sources & selection.source() == 0 {
-            return Err("screencast_unsupported".into());
+            return Err(Code::ScreencastUnsupported);
         }
         let cursor_modes = if version >= 2 { self.property(setup, check, "AvailableCursorModes")?.unwrap_or(0) } else { 0 };
 
@@ -506,7 +510,7 @@ impl Portal {
         // Record the predictable handle before sending CreateSession, so cleanup also covers a
         // session whose Response has not arrived yet.
         self.session = Some(OwnedObjectPath::try_from(format!("{DESKTOP}/session/{}/{session_token}", self.sender))
-            .map_err(|_| "portal_request_failed")?);
+            .map_err(|_| Code::PortalRequestFailed)?);
         let options = HashMap::from([
             ("handle_token", Variant::from(token.as_str())),
             ("session_handle_token", Variant::from(session_token.as_str())),
@@ -526,8 +530,8 @@ impl Portal {
         let reply = wait_until(Instant::now() + SETUP_TIMEOUT, check, self.connection.call_method(
             Some(self.destination.as_str()), DESKTOP, Some(INTERFACE), "OpenPipeWireRemote",
             &(&session, HashMap::<&str, Variant>::new()),
-        ))?.map_err(failure("portal_request_failed"))?;
-        let remote: zbus::OwnedFd = reply.body().deserialize().map_err(failure("portal_request_failed"))?;
+        ))?.map_err(failure(Code::PortalRequestFailed, ORIGIN, "pipewire_remote"))?;
+        let remote: zbus::OwnedFd = reply.body().deserialize().map_err(failure(Code::PortalRequestFailed, ORIGIN, "pipewire_remote_answer"))?;
         // The backend that shares the window is running now; a slow answer leaves every backend counting.
         self.holders = wait_until(Instant::now() + HOLDERS_TIMEOUT, || Ok(()), backends_with(&self.connection, IMPL_INTERFACE))
             .unwrap_or_default();
@@ -585,8 +589,8 @@ impl Drop for Portal {
 /// One sharing, from the request to its end. Runs on its own thread, which is also the parent the
 /// helper is tied to: when this thread ends, the kernel ends the helper.
 fn run(app: AppHandle, program: PathBuf, frame: PathBuf, restore_token: Option<String>, stop: Arc<AtomicBool>,
-    reply: mpsc::Sender<Result<Started, String>>) {
-    let check = || if stop.load(Ordering::Acquire) { Err("portal_cancelled".to_owned()) } else { Ok(()) };
+    reply: mpsc::Sender<Result<Started, Code>>) {
+    let check = || if stop.load(Ordering::Acquire) { Err(Code::PortalCancelled) } else { Ok(()) };
     let opened = Portal::open(&check).and_then(|mut portal| {
         let (node, remote, started) = portal.share(&check, Selection::OcrWindow(restore_token.as_deref()))?;
         // Declared after the portal, so the helper stops first when both go away.
@@ -657,18 +661,18 @@ pub(crate) fn open_talk_screen(source: &str, stop: &AtomicBool) -> Result<Box<dy
         "window" if crate::quick_chat::wayland_session() => Selection::TalkWindow,
         _ => return open_native_screen(source, stop),
     };
-    let error = if matches!(kind, Selection::TalkMonitor) { "talk_monitor_unavailable" } else { "talk_window_unavailable" };
+    let error = if matches!(kind, Selection::TalkMonitor) { UiErrorCode::TalkMonitorUnavailable } else { UiErrorCode::TalkWindowUnavailable }.as_str();
     static NEXT_FRAME: AtomicU64 = AtomicU64::new(0);
     let name = format!("talk-screen-{}", NEXT_FRAME.fetch_add(1, Ordering::Relaxed));
     let frame = frame_path().ok_or(error)?.with_file_name(name);
     let program = helper_path().ok_or(error)?;
-    let check = || if stop.load(Ordering::Acquire) { Err("portal_cancelled".into()) } else { Ok(()) };
+    let check = || if stop.load(Ordering::Acquire) { Err(Code::PortalCancelled) } else { Ok(()) };
     let open = || {
         let mut portal = Portal::open(&check)?;
         let (node, remote, _) = portal.share(&check, kind)?;
         let mut helper = Helper::start(&program, remote, node, &frame)?;
         helper.wait_streaming(check)?;
-        Ok::<_, String>(TalkScreen { reader: SharedWindowCapture::new(Some(frame)), helper, portal, error })
+        Ok::<_, Code>(TalkScreen { reader: SharedWindowCapture::new(Some(frame)), helper, portal, error })
     };
     open().map(|monitor| Box::new(monitor) as Box<dyn astarot_core::controller::talk_ai::ScreenReader>)
         .map_err(|_| error)
@@ -683,9 +687,9 @@ async fn finish(state: &Screencast) {
 
 /// Whether the button for sharing a window belongs on this desktop, and whether a window is shared now.
 #[tauri::command]
-pub fn screencast_support(window: WebviewWindow, state: State<'_, Screencast>) -> Result<Support, String> {
+pub fn screencast_support(window: WebviewWindow, state: State<'_, Screencast>) -> Result<Support, Code> {
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("screencast_forbidden".into());
+        return Err(Code::ScreencastForbidden);
     }
     Ok(Support { supported: crate::quick_chat::wayland_session(), active: state.active() })
 }
@@ -695,15 +699,15 @@ pub fn screencast_support(window: WebviewWindow, state: State<'_, Screencast>) -
 /// A sharing that is already running is replaced.
 #[tauri::command]
 pub async fn screencast_start(window: WebviewWindow, app: AppHandle, state: State<'_, Screencast>, restore_token: Option<String>)
-    -> Result<Started, String> {
+    -> Result<Started, Code> {
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("screencast_forbidden".into());
+        return Err(Code::ScreencastForbidden);
     }
     if !crate::quick_chat::wayland_session() {
-        return Err("screencast_unavailable".into());
+        return Err(Code::ScreencastUnavailable);
     }
-    let frame = frame_path().ok_or("screencast_unavailable")?;
-    let program = helper_path().ok_or("screencast_helper_missing")?;
+    let frame = frame_path().ok_or(Code::ScreencastUnavailable)?;
+    let program = helper_path().ok_or(Code::ScreencastHelperMissing)?;
     // A request that is still waiting for its dialog gives way to this one.
     state.cancel();
     let _serial = SERIAL.lock().await;
@@ -715,9 +719,9 @@ pub async fn screencast_start(window: WebviewWindow, app: AppHandle, state: Stat
         let stop = stop.clone();
         std::thread::Builder::new().name("astarot-portal-screencast".into())
             .spawn(move || run(app, program, frame, restore_token, stop, reply))
-            .map_err(|_| "screencast_unavailable")?
+            .map_err(failed(Code::ScreencastUnavailable, ORIGIN, "share_thread"))?
     };
-    *state.0.lock().map_err(|_| "screencast_unavailable")? = Some(Running { stop: stop.clone(), thread });
+    *state.0.lock().map_err(|_| Code::ScreencastUnavailable)? = Some(Running { stop: stop.clone(), thread });
     // Kept in the command future: when the caller goes away before the answer, the request and
     // anything it has started are given up.
     struct StopOnDrop(Arc<AtomicBool>, bool);
@@ -730,17 +734,19 @@ pub async fn screencast_start(window: WebviewWindow, app: AppHandle, state: Stat
     }
     let mut guard = StopOnDrop(stop, false);
     let limit = SETUP_TIMEOUT * 4 + DIALOG_TIMEOUT + STREAM_TIMEOUT;
-    let answer = tauri::async_runtime::spawn_blocking(move || result.recv_timeout(limit)).await.map_err(|_| "portal_unavailable")?;
-    let started = answer.map_err(|_| "portal_timeout".to_owned())??;
+    let answer = tauri::async_runtime::spawn_blocking(move || result.recv_timeout(limit))
+        .await
+        .map_err(failed(Code::PortalUnavailable, ORIGIN, "wait_share"))?;
+    let started = answer.map_err(|_| Code::PortalTimeout)??;
     guard.1 = true;
     Ok(started)
 }
 
 /// Ends the sharing: the helper stops and the desktop is told the session is over.
 #[tauri::command]
-pub async fn screencast_stop(window: WebviewWindow, state: State<'_, Screencast>) -> Result<(), String> {
+pub async fn screencast_stop(window: WebviewWindow, state: State<'_, Screencast>) -> Result<(), Code> {
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("screencast_forbidden".into());
+        return Err(Code::ScreencastForbidden);
     }
     state.cancel();
     let _serial = SERIAL.lock().await;
@@ -849,9 +855,9 @@ mod tests {
 
     #[test]
     fn a_start_response_without_a_stream_is_a_failure() {
-        assert_eq!(started(&results(vec![])), Err("portal_request_failed".into()));
-        assert_eq!(started(&results(vec![("streams", streams(&[]))])), Err("portal_request_failed".into()));
-        assert_eq!(started(&results(vec![("streams", Variant::from("57"))])), Err("portal_request_failed".into()));
+        assert_eq!(started(&results(vec![])), Err(Code::PortalRequestFailed));
+        assert_eq!(started(&results(vec![("streams", streams(&[]))])), Err(Code::PortalRequestFailed));
+        assert_eq!(started(&results(vec![("streams", Variant::from("57"))])), Err(Code::PortalRequestFailed));
     }
 
     #[test]

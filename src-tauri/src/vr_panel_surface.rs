@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use astarot_core::vr_overlay::surface::{Frame, PageCommand, PageHandoff, PointerInput, WHEEL_UNITS_PER_GDK_DELTA};
+use crate::code::{Code, failed};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
 use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
@@ -24,6 +25,8 @@ use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 const DEFAULT_SIZE: (i32, i32) =
     (astarot_core::vr_overlay::layout::DEFAULT.atlas.0 as i32, astarot_core::vr_overlay::layout::DEFAULT.atlas.1 as i32);
 const MAX_SIDE: i32 = 8192;
+/// Where the page's hand-over fails, in the app's log.
+const ORIGIN: &str = "app.vr_panel";
 /// Copying a frame costs a few MB; the overlay does not show more than this.
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
 
@@ -244,7 +247,7 @@ impl Panel {
 
 /// Moves the VR page of `window` off the desktop and starts handing it to the core
 /// through `handoff`. The window itself must stay hidden.
-pub async fn attach(window: &tauri::WebviewWindow, handoff: Arc<PageHandoff>) -> Result<(), String> {
+pub async fn attach(window: &tauri::WebviewWindow, handoff: Arc<PageHandoff>) -> Result<(), Code> {
     let (sender, receiver) = std::sync::mpsc::channel();
     window.with_webview(move |webview| {
         PANEL.with(|panel| {
@@ -254,11 +257,11 @@ pub async fn attach(window: &tauri::WebviewWindow, handoff: Arc<PageHandoff>) ->
             *panel.borrow_mut() = Some(Panel::open(webview.inner(), handoff));
         });
         let _ = sender.send(());
-    }).map_err(|error| error.to_string())?;
+    }).map_err(failed(Code::VrPanelUnavailable, ORIGIN, "with_webview"))?;
     tauri::async_runtime::spawn_blocking(move || receiver.recv_timeout(Duration::from_secs(5)))
         .await
-        .map_err(|error| error.to_string())?
-        .map_err(|_| "vr_panel_surface_timeout".to_owned())
+        .map_err(failed(Code::VrPanelUnavailable, ORIGIN, "wait_attached"))?
+        .map_err(|_| Code::VrPanelSurfaceTimeout)
 }
 
 /// Stops handing the page over. Call before its window is destroyed.

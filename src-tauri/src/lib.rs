@@ -5,10 +5,12 @@ use std::fs::{create_dir_all, OpenOptions};
 use std::io::{Error, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use code::{Code, failed};
 mod backend_host;
 mod app_update;
 mod avatar_overlay;
 mod caption_overlay;
+mod code;
 mod companion;
 mod path_picker;
 mod settings_window;
@@ -43,11 +45,11 @@ mod portal_screencast {
         serde_json::json!({ "supported": false, "active": false })
     }
     #[tauri::command]
-    pub fn screencast_start() -> Result<(), String> {
-        Err("screencast_unavailable".into())
+    pub fn screencast_start() -> Result<(), crate::Code> {
+        Err(crate::Code::ScreencastUnavailable)
     }
     #[tauri::command]
-    pub fn screencast_stop() -> Result<(), String> {
+    pub fn screencast_stop() -> Result<(), crate::Code> {
         Ok(())
     }
     pub fn shutdown<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {}
@@ -58,8 +60,8 @@ mod portal_shortcuts {
     #[derive(Default)]
     pub struct PortalShortcuts;
     #[tauri::command]
-    pub fn portal_shortcuts_bind() -> Result<(), String> {
-        Err("portal_shortcuts_unsupported".into())
+    pub fn portal_shortcuts_bind() -> Result<(), crate::Code> {
+        Err(crate::Code::PortalShortcutsUnsupported)
     }
 }
 
@@ -382,6 +384,8 @@ pub fn run() {
             // The shared window's last frame (it can show the conversation) must not outlive the app.
             #[cfg(target_os = "linux")]
             portal_screencast::cleanup();
+            // The causes still waiting to be written (code.rs), before the process ends.
+            code::flush(std::time::Duration::from_secs(1));
             startup_log("ASTAROT event loop ended");
         }
     });
@@ -399,9 +403,9 @@ fn restart_allowed(label: &str) -> bool {
 /// single-instance lock before the new process starts, so the new one is not taken for a second
 /// copy.
 #[tauri::command]
-fn app_restart(window: tauri::WebviewWindow) -> Result<(), String> {
+fn app_restart(window: tauri::WebviewWindow) -> Result<(), Code> {
     if !restart_allowed(window.label()) {
-        return Err("app_restart_forbidden".into());
+        return Err(Code::AppRestartForbidden);
     }
     startup_log("ASTAROT restarts: a setting applies from the next start");
     window.app_handle().request_restart();
@@ -413,12 +417,12 @@ fn app_restart(window: tauri::WebviewWindow) -> Result<(), String> {
 /// On native Wayland a client cannot raise itself without an activation token, and
 /// the portal that reports the hotkey gives none; KWin can do it on the user's behalf.
 #[tauri::command]
-async fn main_window_restore(window: tauri::WebviewWindow) -> Result<(), String> {
+async fn main_window_restore(window: tauri::WebviewWindow) -> Result<(), Code> {
     if window.label() != "main" {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
-    window.unminimize().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
+    window.unminimize().map_err(failed(Code::MainWindowUnavailable, MAIN_ORIGIN, "unminimize"))?;
+    window.set_focus().map_err(failed(Code::MainWindowUnavailable, MAIN_ORIGIN, "set_focus"))?;
     #[cfg(target_os = "linux")]
     if quick_chat::native_wayland() {
         portal_shortcuts::raise_with_kwin(MAIN_TITLE);
@@ -427,6 +431,9 @@ async fn main_window_restore(window: tauri::WebviewWindow) -> Result<(), String>
 }
 #[cfg(target_os = "linux")]
 const MAIN_TITLE: &str = "ASTAROT";
+/// Where the main window's and the VR panel's failures happen, in the app's log.
+const MAIN_ORIGIN: &str = "app.main_window";
+const VR_PANEL_ORIGIN: &str = "app.vr_panel";
 
 // VR UI の ON/OFF に合わせて、VR画面のウィンドウを作る・消す (メイン画面が設定に合わせて呼ぶ)。
 // ウィンドウを作るので async にする (同期コマンドから作ると Windows で固まることがある)
@@ -437,17 +444,14 @@ const MAIN_TITLE: &str = "ASTAROT";
 static VR_PANEL_LOCK: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
 #[tauri::command]
-async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle, open: bool) -> Result<(), String> {
+async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle, open: bool) -> Result<(), Code> {
     if window.label() != "main" {
-        return Err("vr_panel_forbidden".into());
+        return Err(Code::VrPanelForbidden);
     }
     let _guard = VR_PANEL_LOCK.lock().await;
     match (open, app.get_webview_window("vr_panel")) {
         (true, None) => {
-            let created = create_vr_panel_window(&app).map_err(|error| {
-                startup_log(&format!("VR panel window creation failed: {error}"));
-                error.to_string()
-            })?;
+            let created = create_vr_panel_window(&app).map_err(failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "create_window"))?;
             #[cfg(target_os = "linux")]
             if let Err(error) = vr_panel_surface::attach(&created, std::sync::Arc::clone(&app.state::<VrPanelPage>().0)).await {
                 startup_log(&format!("VR panel surface failed: {error}"));
@@ -459,9 +463,9 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
             match created.hwnd() {
                 Ok(window) => app.state::<VrPanelPage>().0.attach(window.0 as usize as u64),
                 Err(error) => {
-                    startup_log(&format!("VR panel surface failed: {error}"));
+                    let code = failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "window_handle")(error);
                     let _ = created.destroy();
-                    return Err(error.to_string());
+                    return Err(code);
                 }
             }
             #[cfg(not(any(target_os = "linux", windows)))]
@@ -477,7 +481,7 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
             if let Ok(handle) = window.hwnd() {
                 app.state::<VrPanelPage>().0.detach(handle.0 as usize as u64);
             }
-            window.destroy().map_err(|error| error.to_string())?;
+            window.destroy().map_err(failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "destroy"))?;
             // 消えるのを待つ (最大2秒)。待たずに戻ると、次の ON がまだ残っているウィンドウを見てしまう
             for _ in 0..40 {
                 if app.get_webview_window("vr_panel").is_none() {
@@ -485,7 +489,7 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
                 }
                 tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(50)))
                     .await
-                    .map_err(|error| error.to_string())?;
+                    .map_err(failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "wait_destroyed"))?;
             }
             Ok(())
         }

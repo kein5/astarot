@@ -12,10 +12,13 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
+use crate::code::{Code, failed};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow};
 
 pub const LABEL: &str = "caption_overlay";
 const TITLE: &str = "ASTAROT Captions";
+/// Where the captions' window fails, in the app's log.
+const ORIGIN: &str = "app.caption_overlay";
 const MAX_LINES: usize = 8;
 const MAX_TEXT: usize = 2000;
 const MAX_TRANSLATIONS: usize = 3;
@@ -189,24 +192,24 @@ impl Default for Snapshot {
 #[derive(Default)]
 pub struct CaptionOverlayState(Mutex<Snapshot>);
 
-fn sender(label: &str, expected: &str) -> Result<(), String> {
+fn sender(label: &str, expected: &str) -> Result<(), Code> {
     if label == expected {
         Ok(())
     } else {
-        Err("caption_overlay_forbidden".into())
+        Err(Code::CaptionOverlayForbidden)
     }
 }
 
-fn valid_position(position: &str) -> Result<(), String> {
+fn valid_position(position: &str) -> Result<(), Code> {
     if matches!(position, "bottom" | "top") {
         Ok(())
     } else {
-        Err("caption_overlay_invalid".into())
+        Err(Code::CaptionOverlayInvalid)
     }
 }
 
-fn validate(snapshot: &Snapshot) -> Result<(), String> {
-    let invalid = || Err("caption_overlay_invalid".to_string());
+fn validate(snapshot: &Snapshot) -> Result<(), Code> {
+    let invalid = || Err(Code::CaptionOverlayInvalid);
     valid_position(&snapshot.position)?;
     if !(16..=72).contains(&snapshot.font_size)
         || !(0.0..=1.0).contains(&snapshot.opacity)
@@ -270,10 +273,10 @@ const PLACEMENT_LIMIT: i32 = 100_000;
 /// work area for it to open there again. A monitor that was unplugged or moved leaves less.
 const VISIBLE_PART: i64 = 64;
 
-fn valid_placement(placement: &Option<Placement>) -> Result<(), String> {
+fn valid_placement(placement: &Option<Placement>) -> Result<(), Code> {
     match placement {
         Some(Placement { x, y }) if x.unsigned_abs() > PLACEMENT_LIMIT as u32 || y.unsigned_abs() > PLACEMENT_LIMIT as u32 => {
-            Err("caption_overlay_invalid".into())
+            Err(Code::CaptionOverlayInvalid)
         }
         _ => Ok(()),
     }
@@ -582,13 +585,13 @@ fn watch(app: tauri::AppHandle) {
 /// Shows the window without making it the foreground window. Tauri's `show()`
 /// activates it, which takes the keyboard from the game the captions are over.
 #[cfg(windows)]
-pub(crate) fn show_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn show_without_focus(overlay: &WebviewWindow) -> Result<(), Code> {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn ShowWindow(window: *mut std::ffi::c_void, command: i32) -> i32;
     }
     const SW_SHOWNOACTIVATE: i32 = 4;
-    let handle = overlay.hwnd().map_err(|error| error.to_string())?;
+    let handle = overlay.hwnd().map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "window_handle"))?;
     // SAFETY: the handle is this process's own live window, and ShowWindow has
     // no other precondition; its return value is the previous visibility.
     unsafe { ShowWindow(handle.0 as *mut std::ffi::c_void, SW_SHOWNOACTIVATE) };
@@ -601,35 +604,38 @@ pub(crate) fn show_without_focus(overlay: &WebviewWindow) -> Result<(), String> 
 /// full screen. An unmanaged window is never focused, decorated or listed, and
 /// KWin keeps it above managed windows, as it does tooltips and menus.
 #[cfg(target_os = "linux")]
-async fn on_gtk<F>(overlay: &WebviewWindow, work: F) -> Result<(), String>
+async fn on_gtk<F>(overlay: &WebviewWindow, work: F) -> Result<(), Code>
 where
-    F: FnOnce(&gtk::ApplicationWindow) -> Result<(), String> + Send + 'static,
+    F: FnOnce(&gtk::ApplicationWindow) -> Result<(), Code> + Send + 'static,
 {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let target = overlay.clone();
     overlay
         .run_on_main_thread(move || {
-            let result = target.gtk_window().map_err(|error| error.to_string()).and_then(|window| work(&window));
+            let result = target
+                .gtk_window()
+                .map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "gtk_window"))
+                .and_then(|window| work(&window));
             let _ = tx.try_send(result);
         })
-        .map_err(|error| error.to_string())?;
-    rx.recv().await.ok_or("caption_overlay_unavailable")?
+        .map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "run_on_main_thread"))?;
+    rx.recv().await.ok_or(Code::CaptionOverlayUnavailable)?
 }
 
 /// Before any setting that needs the native window: tao's click-through request
 /// unwraps the GdkWindow and panics while the window is not realized (seen on the
 /// first open in CI). Realizing does not map it, so override-redirect still applies.
 #[cfg(target_os = "linux")]
-pub(crate) async fn prepare(overlay: &WebviewWindow) -> Result<(), String> {
+pub(crate) async fn prepare(overlay: &WebviewWindow) -> Result<(), Code> {
     on_gtk(overlay, prepare_window).await
 }
 
 #[cfg(target_os = "linux")]
-fn prepare_window(window: &gtk::ApplicationWindow) -> Result<(), String> {
+fn prepare_window(window: &gtk::ApplicationWindow) -> Result<(), Code> {
     use gtk::prelude::*;
 
     window.realize();
-    let native = window.window().ok_or("caption_overlay_unavailable")?;
+    let native = window.window().ok_or(Code::CaptionOverlayUnavailable)?;
     if !native.is_visible() {
         // X11 takes this attribute only while the window is unmapped.
         native.set_override_redirect(true);
@@ -640,7 +646,7 @@ fn prepare_window(window: &gtk::ApplicationWindow) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn show_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
+pub(crate) async fn show_without_focus(overlay: &WebviewWindow) -> Result<(), Code> {
     on_gtk(overlay, |window| {
         show_window(window);
         Ok(())
@@ -662,15 +668,15 @@ fn show_window(window: &gtk::ApplicationWindow) {
 /// window whose show must not come after a hide asked for in between (the tray companion's
 /// hexagram, #1352). Elsewhere [`show_without_focus`] is already one call.
 #[cfg(target_os = "linux")]
-pub(crate) fn show_now_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
-    let window = overlay.gtk_window().map_err(|error| error.to_string())?;
+pub(crate) fn show_now_without_focus(overlay: &WebviewWindow) -> Result<(), Code> {
+    let window = overlay.gtk_window().map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "gtk_window"))?;
     prepare_window(&window)?;
     show_window(&window);
     Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn show_now_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn show_now_without_focus(overlay: &WebviewWindow) -> Result<(), Code> {
     show_without_focus(overlay)
 }
 
@@ -693,8 +699,8 @@ fn raise(overlay: &WebviewWindow) {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-pub(crate) fn show_without_focus(overlay: &WebviewWindow) -> Result<(), String> {
-    overlay.show().map_err(|error| error.to_string())
+pub(crate) fn show_without_focus(overlay: &WebviewWindow) -> Result<(), Code> {
+    overlay.show().map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "show"))
 }
 
 /// Windows, and Linux where GTK draws on X11 (the AppImage, which uses XWayland on
@@ -713,10 +719,10 @@ pub(crate) fn platform_supported() -> bool {
 }
 
 #[tauri::command]
-pub fn caption_overlay_supported(window: WebviewWindow) -> Result<bool, String> {
+pub fn caption_overlay_supported(window: WebviewWindow) -> Result<bool, Code> {
     // The captions page asks, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("caption_overlay_forbidden".into());
+        return Err(Code::CaptionOverlayForbidden);
     }
     Ok(platform_supported())
 }
@@ -734,7 +740,7 @@ pub async fn caption_overlay_set(
     open: bool,
     position: String,
     placement: Option<Placement>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     sender(window.label(), "main")?;
     valid_position(&position)?;
     valid_placement(&placement)?;
@@ -746,7 +752,7 @@ pub async fn caption_overlay_set(
         CTRL.store(false, Ordering::SeqCst);
         ADJUSTING.store(false, Ordering::SeqCst);
         if let Some(overlay) = existing {
-            overlay.destroy().map_err(|error| error.to_string())?;
+            overlay.destroy().map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "destroy"))?;
             for _ in 0..40 {
                 if app.get_webview_window(LABEL).is_none() {
                     break;
@@ -755,24 +761,29 @@ pub async fn caption_overlay_set(
                     std::thread::sleep(std::time::Duration::from_millis(50))
                 })
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "wait_destroyed"))?;
             }
         }
         return Ok(());
     }
     if !platform_supported() {
-        return Err("caption_overlay_unsupported".into());
+        return Err(Code::CaptionOverlayUnsupported);
     }
     let monitor = window
         .current_monitor()
-        .map_err(|error| error.to_string())?
-        .or(window.primary_monitor().map_err(|error| error.to_string())?)
-        .ok_or("caption_overlay_no_monitor")?;
+        .map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "current_monitor"))?
+        .or(window.primary_monitor().map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "primary_monitor"))?)
+        .ok_or(Code::CaptionOverlayNoMonitor)?;
     let area = |monitor: &tauri::Monitor| {
         let work = monitor.work_area();
         (work.position.x, work.position.y, work.size.width, work.size.height)
     };
-    let works: Vec<_> = window.available_monitors().map_err(|error| error.to_string())?.iter().map(area).collect();
+    let works: Vec<_> = window
+        .available_monitors()
+        .map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "available_monitors"))?
+        .iter()
+        .map(area)
+        .collect();
     let (x, y, width, height) = placed(&works, area(&monitor), &position, placement);
     let created = existing.is_none();
     let overlay = match existing {
@@ -789,15 +800,17 @@ pub async fn caption_overlay_set(
             .focusable(false)
             .visible(false)
             .build()
-            .map_err(|error| error.to_string())?,
+            .map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "create_window"))?,
     };
     #[cfg(target_os = "linux")]
     prepare(&overlay).await?;
     // Clicks pass through unless the watcher sees Ctrl held right now.
-    overlay.set_ignore_cursor_events(created || !CTRL.load(Ordering::SeqCst)).map_err(|error| error.to_string())?;
-    overlay.set_position(PhysicalPosition::new(x, y)).map_err(|error| error.to_string())?;
-    overlay.set_size(PhysicalSize::new(width, height)).map_err(|error| error.to_string())?;
-    overlay.set_always_on_top(true).map_err(|error| error.to_string())?;
+    overlay
+        .set_ignore_cursor_events(created || !CTRL.load(Ordering::SeqCst))
+        .map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "set_ignore_cursor_events"))?;
+    overlay.set_position(PhysicalPosition::new(x, y)).map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "set_position"))?;
+    overlay.set_size(PhysicalSize::new(width, height)).map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "set_size"))?;
+    overlay.set_always_on_top(true).map_err(failed(Code::CaptionOverlayUnavailable, ORIGIN, "set_always_on_top"))?;
     if created {
         watch(app.clone());
     }
@@ -817,11 +830,11 @@ pub fn caption_overlay_update(
     window: WebviewWindow,
     state: State<CaptionOverlayState>,
     mut snapshot: Snapshot,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     sender(window.label(), "main")?;
     tidy(&mut snapshot);
     validate(&snapshot)?;
-    *state.0.lock().map_err(|_| "caption_overlay_unavailable")? = snapshot;
+    *state.0.lock().map_err(|_| Code::CaptionOverlayUnavailable)? = snapshot;
     // No overlay window yet is not an error: it reads the snapshot when it opens.
     let _ = window.app_handle().emit_to(LABEL, "caption-overlay-changed", ());
     #[cfg(target_os = "linux")]
@@ -836,9 +849,9 @@ pub fn caption_overlay_update(
 pub fn caption_overlay_snapshot(
     window: WebviewWindow,
     state: State<CaptionOverlayState>,
-) -> Result<Snapshot, String> {
+) -> Result<Snapshot, Code> {
     sender(window.label(), LABEL)?;
-    let mut snapshot = state.0.lock().map_err(|_| "caption_overlay_unavailable")?.clone();
+    let mut snapshot = state.0.lock().map_err(|_| Code::CaptionOverlayUnavailable)?.clone();
     snapshot.adjusting = ADJUSTING.load(Ordering::SeqCst);
     Ok(snapshot)
 }
@@ -878,12 +891,12 @@ mod tests {
         // A line without speakers is written as before, so an older overlay page reads it.
         assert!(serde_json::to_value(heard(&[])).unwrap()["lines"][0].get("speakers").is_none());
         for speakers in [vec!["a"], vec![""], vec!["ABCD"], vec!["A1"], vec!["あ"], vec!["A", "B", "C", "D", "E"]] {
-            assert_eq!(validate(&heard(&speakers)), Err("caption_overlay_invalid".into()), "{speakers:?}");
+            assert_eq!(validate(&heard(&speakers)), Err(Code::CaptionOverlayInvalid), "{speakers:?}");
         }
         // The user's own words are one voice: a sent line that names speakers is refused.
         let mut own = heard(&["A"]);
         own.lines[0].kind = "sent".into();
-        assert_eq!(validate(&own), Err("caption_overlay_invalid".into()));
+        assert_eq!(validate(&own), Err(Code::CaptionOverlayInvalid));
     }
 
     #[test]
@@ -900,7 +913,7 @@ mod tests {
         }
         let long = "x".repeat(33);
         for names in [vec!["ミカ"], vec!["ミカ", "", ""], vec!["a\nb", ""], vec![long.as_str(), ""]] {
-            assert_eq!(validate(&named(&names)), Err("caption_overlay_invalid".into()), "{names:?}");
+            assert_eq!(validate(&named(&names)), Err(Code::CaptionOverlayInvalid), "{names:?}");
         }
         // A line without names is written as before.
         assert!(serde_json::to_value(heard(&["A"])).unwrap()["lines"][0].get("speaker_names").is_none());
@@ -915,10 +928,10 @@ mod tests {
         assert!(sender("main", "main").is_ok());
         assert!(sender(LABEL, LABEL).is_ok());
         for label in ["quick_chat", "vr_panel", LABEL, "unknown"] {
-            assert_eq!(sender(label, "main"), Err("caption_overlay_forbidden".into()));
+            assert_eq!(sender(label, "main"), Err(Code::CaptionOverlayForbidden));
         }
         for label in ["main", "quick_chat", "vr_panel"] {
-            assert_eq!(sender(label, LABEL), Err("caption_overlay_forbidden".into()));
+            assert_eq!(sender(label, LABEL), Err(Code::CaptionOverlayForbidden));
         }
     }
 
@@ -954,7 +967,7 @@ mod tests {
         for change in cases {
             let mut value = snapshot();
             change(&mut value);
-            assert_eq!(validate(&value), Err("caption_overlay_invalid".into()));
+            assert_eq!(validate(&value), Err(Code::CaptionOverlayInvalid));
         }
         // Long Japanese text is counted in characters, not bytes.
         let mut long = snapshot();
@@ -1012,7 +1025,7 @@ mod tests {
             let mut value = snapshot();
             value.flow = vec![flow()];
             change(&mut value);
-            assert_eq!(validate(&value), Err("caption_overlay_invalid".into()));
+            assert_eq!(validate(&value), Err(Code::CaptionOverlayInvalid));
         }
     }
 
@@ -1032,7 +1045,7 @@ mod tests {
         // The labels are the app's own words, and a broken one is still refused.
         value.flow[0].label = "a\nb".into();
         tidy(&mut value);
-        assert_eq!(validate(&value), Err("caption_overlay_invalid".into()));
+        assert_eq!(validate(&value), Err(Code::CaptionOverlayInvalid));
     }
 
     #[test]
@@ -1075,8 +1088,8 @@ mod tests {
         assert_eq!(placed(&[PRIMARY], PRIMARY, "top", Some(Placement { x: 1900, y: 100 })), band(PRIMARY, "top"));
         assert!(valid_placement(&Some(Placement { x: -PLACEMENT_LIMIT, y: PLACEMENT_LIMIT })).is_ok());
         assert!(valid_placement(&None).is_ok());
-        assert_eq!(valid_placement(&Some(Placement { x: PLACEMENT_LIMIT + 1, y: 0 })), Err("caption_overlay_invalid".into()));
-        assert_eq!(valid_placement(&Some(Placement { x: 0, y: i32::MIN })), Err("caption_overlay_invalid".into()));
+        assert_eq!(valid_placement(&Some(Placement { x: PLACEMENT_LIMIT + 1, y: 0 })), Err(Code::CaptionOverlayInvalid));
+        assert_eq!(valid_placement(&Some(Placement { x: 0, y: i32::MIN })), Err(Code::CaptionOverlayInvalid));
     }
 
     const WINDOW: (i32, i32, u32, u32) = (100, 600, 800, 300);
