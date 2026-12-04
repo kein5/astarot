@@ -436,7 +436,8 @@ test("a line is known until its answer, its failed send or the session's stop", 
 });
 
 // A read sent again that got no answer in its wait no longer holds the reads of the setting: a newer
-// failure waiting on it reads now, and its late answer is taken as any read's.
+// failure waiting on it reads now. Its late answer is still known as the read's, and a write sent
+// after the read keeps its wait and value.
 test("a read sent again that got no answer in time lets a newer failure read now", () => {
     const subject = setup();
     subject.line("/set/data/osc_port");
@@ -447,7 +448,7 @@ test("a read sent again that got no answer in time lets a newer failure read now
     assert.equal(subject.reads.length, 1, "the newer failure waits on the read under way");
     assert.equal(subject.recovery.unanswered(lost, subject.send), true);
     assert.equal(subject.reads.length, 2);
-    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), true, "a late answer, taken like another read's");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false, "a late answer, older than the newer write");
     assert.equal(subject.recovery.receive(subject.readAnswer(2), subject.send), true);
     // Another read of the setting that got no answer is not the read sent again: the newer failure
     // still waits on that one.
@@ -466,6 +467,38 @@ test("a read sent again that got no answer in time lets a newer failure read now
     assert.equal(alone.recovery.unanswered(alone.line("/get/data/osc_port", "read-1"), alone.send), false);
     alone.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, alone.send);
     assert.equal(alone.reads.length, 2);
+});
+
+// CodeRabbit on #1842: a read sent again whose wait ran out is still known by its request_id. Its late
+// answer is the control's when no write was sent after the read, and is passed over when one was.
+test("the late answer of a read sent again is passed over once a newer write was sent", () => {
+    for (const newer of [false, true]) {
+        const subject = setup();
+        subject.line("/set/data/osc_port");
+        subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+        assert.equal(subject.recovery.unanswered(subject.line("/get/data/osc_port", "read-1"), subject.send), false);
+        if (newer) subject.line("/set/data/osc_port");
+        assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), !newer, `a newer write: ${newer}`);
+    }
+});
+
+// CodeRabbit on #1842: a read asked for while another is under way waits for that one, and is not sent
+// once a newer write was sent meanwhile: a read sent after that write could still give the value from
+// before it. The newer write's own end settles the control.
+test("a read held back for the one under way is not sent once a newer write was sent", () => {
+    const subject = setup();
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.line("/set/data/osc_port");
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    subject.pend();
+    subject.line("/set/data/osc_port");
+    assert.equal(subject.recovery.receive(subject.readAnswer(1), subject.send), false);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port"], "no read after the newer write");
+    assert.equal(subject.value.state, "pending");
+    // The newer write's failure reads at once: nothing is under way.
+    subject.recovery.receive({ endpoint: "/set/data/osc_port", status: 500 }, subject.send);
+    assert.deepEqual(subject.reads, ["/get/data/osc_port", "/get/data/osc_port"]);
 });
 
 // The settings window sends no read again (the main window does, #1325): it holds none, and the main

@@ -392,7 +392,7 @@ test("a control's write that gets no answer in time has its control read again",
         await vi.advanceTimersByTimeAsync(0);
         assert.equal(writes.length, 2);
         assert.deepEqual(subject.notices, []);
-        // Its late answer is taken as any read's: it is not held back for a newer write.
+        // Its late answer is still the read's: no write was sent after it, so it is the control's.
         assert.equal(pendingRequestRecovery.receive(subject.answer(writes[1], 200, 9001), () => null), true);
     } finally { vi.useRealTimers(); }
 });

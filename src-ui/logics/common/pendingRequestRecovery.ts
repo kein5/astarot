@@ -121,9 +121,10 @@ interface PendingControl {
 
 interface PendingRead {
     control: PendingControl;
-    version: number;
-    // The read's request_id: only the answer that repeats it is the read's.
+    // The endpoint read, and the read's request_id: only the answer that repeats it is the read's.
+    read: string;
     requestId: string;
+    version: number;
     again?: () => void;
 }
 
@@ -132,7 +133,11 @@ interface PendingRead {
 const RELEASING_STATUSES: readonly number[] = [403, 404, 423, 500];
 
 export function createPendingRequestRecovery(): PendingRequestRecovery {
-    const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>(), reads = new Map<string, PendingRead>();
+    const controls = new Map<string, PendingControl>(), restorers = new Set<() => unknown>();
+    // The reads sent again, by request_id: each until its answer comes, it could not be sent or the
+    // session stops, so that a late answer is still known as the read's. And the one under way for
+    // each read endpoint, until its answer or the end of its wait: a newer failure waits on it.
+    const readsAgain = new Map<string, PendingRead>(), underWay = new Map<string, PendingRead>();
     // The lines this window sent to the controls, by request_id: each until its answer comes, its send
     // fails or the session stops. A line whose wait ran out is kept, so its late answer is still
     // known as its own.
@@ -166,17 +171,26 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     // The control's read, sent again after a failure. Its answer is known by its request_id alone:
     // another read of the same setting that answers first is not taken for it (#1327).
     const resync = (control: PendingControl, read: string, send: ReadAgain) => {
-        const previous = reads.get(read);
-        if (previous) { previous.again = () => { resync(control, read, send); }; return; }
+        const previous = underWay.get(read);
+        if (previous) {
+            // Sent once the read under way ends, unless a newer write was sent meanwhile: that
+            // write's own end settles the control, and a read sent after it could still give the
+            // value from before it (the core reads and writes a setting under different locks).
+            const version = control.version;
+            previous.again = () => { if (control.version === version) resync(control, read, send); };
+            return;
+        }
         let asked: SentRead | null;
         try { asked = send(read); } catch { return; }
         // This window sends no read: what the main window reads comes as any line.
         if (asked === null) return;
-        const reading: PendingRead = { control, version: control.version, requestId: asked.requestId };
-        reads.set(read, reading);
+        const reading: PendingRead = { control, read, requestId: asked.requestId, version: control.version };
+        readsAgain.set(reading.requestId, reading);
+        underWay.set(read, reading);
         const failed = () => {
-            if (reads.get(read) !== reading) return;
-            reads.delete(read);
+            if (readsAgain.get(reading.requestId) !== reading) return;
+            readsAgain.delete(reading.requestId);
+            if (underWay.get(read) === reading) underWay.delete(read);
             reading.again?.();
         };
         Promise.resolve(asked.sent).then(sent => { if (sent === false) failed(); }, failed);
@@ -184,13 +198,16 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     // The value the write left is not known: the core is asked for it, and the read's answer releases
     // the control, as after a failure (500). Nothing is put back on a guess, and a read that got no
     // answer, or a control without a read (a main switch), stays held until an answer comes or the
-    // session stops. A read sent again that got no answer lets a newer failure waiting on it read now.
+    // session stops. A read sent again that got no answer is no longer under way: a newer failure
+    // waiting on it reads now, and its late answer is still known as the read's.
     const unanswered = (line: HeldLine, send: ReadAgain) => {
-        const reading = reads.get(line.endpoint);
-        if (reading && reading.requestId === line.requestId) {
-            reads.delete(line.endpoint);
-            reading.again?.();
-            return reading.again !== undefined;
+        const reading = line.requestId === undefined ? undefined : readsAgain.get(line.requestId);
+        if (reading && underWay.get(line.endpoint) === reading) {
+            underWay.delete(line.endpoint);
+            const { again } = reading;
+            reading.again = undefined;
+            again?.();
+            return again !== undefined;
         }
         const control = controls.get(line.endpoint);
         if (!control?.read || line.endpoint === control.read || !newest(control, line)) return false;
@@ -209,12 +226,13 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
     const receive = (response: BackendResponse, send: ReadAgain) => {
         const { endpoint, status, result, request_id } = response;
         const own = answered(response);
-        const reading = reads.get(endpoint);
-        if (reading && isAnswer(status) && request_id === reading.requestId) {
-            reads.delete(endpoint);
+        const reading = typeof request_id === "string" && isAnswer(status) ? readsAgain.get(request_id) : undefined;
+        if (reading?.read === endpoint) {
+            readsAgain.delete(reading.requestId);
+            if (underWay.get(endpoint) === reading) underWay.delete(endpoint);
             if (reading.again) { reading.again(); return false; }
-            // A read sent again may be overtaken by a later write. Do not clear that write's
-            // pending state or replace its value with the older read's result.
+            // A read sent again may be overtaken by a later write, also after its wait ran out. Do
+            // not clear that write's pending state or replace its value with the older read's result.
             if (reading.version !== reading.control.version) return false;
         }
         if (!RELEASING_STATUSES.includes(status)) return true;
@@ -230,7 +248,8 @@ export function createPendingRequestRecovery(): PendingRequestRecovery {
         return true;
     };
     return { register, holds: endpoint => controls.has(endpoint), beginSend, failSend, unanswered, receive, stop: () => {
-        reads.clear();
+        readsAgain.clear();
+        underWay.clear();
         lines.clear();
         restorers.forEach(restore => { restore(); });
     } };
