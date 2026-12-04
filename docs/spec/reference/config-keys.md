@@ -204,7 +204,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 | Key | Type and validation | Default | Handling |
 |---|---|---|---|
-| `VERSION` |  | `"0.7.0"` | read-only |
+| `VERSION` |  | `"0.8.0-beta.1"` | read-only |
 | `PATH_LOCAL` |  | `"<app>"` | read-only |
 | `PATH_DATA` |  | `"<data>"` | read-only |
 | `PATH_CONFIG` |  | `"<state>/config.json"` | read-only |
@@ -456,7 +456,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 | キー | 型・検証 | 既定値 | 扱い |
 |---|---|---|---|
-| `VERSION` |  | `"0.7.0"` | 読み取り専用 |
+| `VERSION` |  | `"0.8.0-beta.1"` | 読み取り専用 |
 | `PATH_LOCAL` |  | `"<app>"` | 読み取り専用 |
 | `PATH_DATA` |  | `"<data>"` | 読み取り専用 |
 | `PATH_CONFIG` |  | `"<state>/config.json"` | 読み取り専用 |
