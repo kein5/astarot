@@ -8,11 +8,10 @@ use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use astarot_core::controller::Services;
 use astarot_core::protocol::encode_data;
 use astarot_core::vr_overlay::runtime::fake::FakeVr;
 use astarot_core::vr_overlay::runtime::{ControllerState, GRIP_MASK, Session, TRIGGER_MASK, Vr, VrError};
-use astarot_core::vr_overlay::surface::{Frame, PanelSurface, PointerInput};
+use astarot_core::vr_overlay::surface::{Frame, PageCommand, PageHandoff, PanelSurface, PointerInput};
 
 /// The VR page: one dark picture of the default layout's size.
 struct FakePage;
@@ -49,13 +48,16 @@ impl Vr for NoLibrary {
 }
 
 fn with_vr(vr: Arc<dyn Vr>, page: bool, saved: Option<Value>) -> Ui {
+    with_surface(vr, page.then(|| Arc::new(FakePage) as Arc<dyn PanelSurface>), saved)
+}
+
+fn with_surface(vr: Arc<dyn Vr>, surface: Option<Arc<dyn PanelSurface>>, saved: Option<Value>) -> Ui {
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services {
-        vr,
-        vr_panel_surface: page.then(|| Arc::new(FakePage) as Arc<dyn PanelSurface>),
-        ..base.services
-    };
+    let services = base.services.with(|s| {
+        s.vr.runtime = vr;
+        s.vr.panel_surface = surface;
+    });
     Ui::with(Setup { services, saved, ..Setup::default() })
 }
 
@@ -146,6 +148,8 @@ fn settings_reach_the_running_overlay() {
 
 #[test]
 fn the_vr_panel_is_refused_where_the_page_cannot_be_captured() {
+    // Only the app hands a page over (#1491): the core alone, as the browser bridge runs it, has none.
+    assert!(astarot_core::controller::Services::default().vr.panel_surface.is_none());
     let fake = FakeVr::running();
     let ui = with_vr(Arc::new(fake.clone()), false, Some(json!({ "OVERLAY_SMALL_LOG": true })));
     ui.ready();
@@ -220,6 +224,37 @@ fn the_vr_panel_shows_the_page_and_follows_its_requests() {
     assert_eq!(saved["OVERLAY_VR_PANEL"], false);
     assert_eq!(saved["OVERLAY_VR_PANEL_SETTINGS"]["tracker"], "Playspace");
     assert!(saved["OVERLAY_VR_PANEL_SETTINGS"]["z_pos"].as_f64().unwrap() > 0.0, "the recalled place is saved");
+    ui.stop();
+}
+
+/// #1491: the app gives the core its handoff when the core starts, and makes the VR page only once
+/// the VR panel turns on. The VR panel turns on before there is a page, shows the page once the
+/// app hands it over, and stops showing it when the app takes it back.
+#[test]
+fn the_vr_panel_turns_on_before_the_app_hands_its_page_over() {
+    let fake = FakeVr::running();
+    let handoff = Arc::new(PageHandoff::default());
+    let ui = with_surface(Arc::new(fake.clone()), Some(Arc::clone(&handoff) as Arc<dyn PanelSurface>), None);
+    ui.ready();
+    assert_eq!(ui.ok("/set/enable/overlay_vr_panel", None), true);
+    wait("connected", || fake.handle("ASTAROT3").is_some());
+    let launcher = fake.handle("ASTAROT3").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!fake.with(|s| s.visible.contains(&launcher)), "nothing to show before the page is made");
+
+    // The main window makes the page, and the app hands it over: a dark picture of each size asked.
+    let painter = Arc::downgrade(&handoff);
+    let page = handoff.attach(Arc::new(move |number, command| {
+        if let (PageCommand::Resize { width, height }, Some(handoff)) = (command, painter.upgrade()) {
+            handoff.publish(number, Frame { bgra: vec![40; (width * height * 4) as usize], width, height });
+        }
+    }));
+    wait("launcher shown", || fake.with(|s| s.visible.contains(&launcher)));
+    handoff.detach(page);
+    wait("the closed page's launcher goes", || !fake.with(|s| s.visible.contains(&launcher)));
+
+    assert_eq!(ui.ok("/set/disable/overlay_vr_panel", None), false);
+    ui.ok("/run/shutdown", None);
     ui.stop();
 }
 
@@ -365,11 +400,10 @@ fn the_controllers_hover_click_and_move_the_log_and_the_place_is_saved() {
     let fake = FakeVr::running();
     let page = Arc::new(PointedPage::default());
     let base = Setup::default();
-    let services = Services {
-        vr: Arc::new(fake.clone()),
-        vr_panel_surface: Some(Arc::clone(&page) as Arc<dyn PanelSurface>),
-        ..base.services
-    };
+    let services = base.services.with(|s| {
+        s.vr.runtime = Arc::new(fake.clone());
+        s.vr.panel_surface = Some(Arc::clone(&page) as Arc<dyn PanelSurface>);
+    });
     // The log 1 m in front of the headset (at the origin, looking down -Z), 0.4 m wide.
     let panel = json!({
         "width": 900, "height": 700, "x_pos": 0.0, "y_pos": 0.0, "z_pos": 1.0, "x_rotation": 0.0, "y_rotation": 0.0, "z_rotation": 0.0,
@@ -454,10 +488,9 @@ fn the_subtitle_font_is_chosen_from_the_system_and_checked() {
     std::fs::write(folder.path().join("example.ttf"), name_only_font("Example Sans")).unwrap();
     let fonts_folder = folder.path().to_path_buf();
     let base = Setup::default();
-    let services = Services {
-        overlay_fonts: Arc::new(move |_| Arc::new(astarot_core::vr_overlay::fonts::FontLibrary::only(vec![fonts_folder.clone()]))),
-        ..base.services
-    };
+    let services = base.services.with(|s| {
+        s.vr.fonts = Arc::new(move |_| Arc::new(astarot_core::vr_overlay::fonts::FontLibrary::only(vec![fonts_folder.clone()])));
+    });
     let ui = Ui::with(Setup { services, ..Setup::default() });
     let ready = ui.ready();
     assert_eq!(ready["/get/data/overlay_font_family"], "", "automatic by default");
@@ -519,7 +552,7 @@ fn a_diarized_caption_names_its_speakers_and_the_large_log_draws_their_names() {
     let fake = FakeVr::running();
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services { vr: Arc::new(fake.clone()), transcription_capture: capture.factory(), ..base.services };
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
     let saved = json!({
         "OVERLAY_LARGE_LOG": true,
         "OSC_IP_ADDRESS": "127.0.0.2",
@@ -579,6 +612,7 @@ fn a_diarized_caption_names_its_speakers_and_the_large_log_draws_their_names() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(fake.calls_on(large, "raw").len(), drawn);
 
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("ミカ") && !log.contains("別の人"), "a name reached process.log");
     ui.stop();
@@ -604,10 +638,128 @@ fn a_sent_message_is_drawn_on_the_running_large_log() {
     ui.stop();
 }
 
+/// The game audio's realtime tests below take turns: each starts a speech server, a capture and
+/// the fonts, and the small log's test waits on timing that another one running beside it upset
+/// (#1077).
+static GAME_AUDIO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn the_game_audio_s_captions_stay_off_the_large_log_while_their_route_is_off() {
+    // #1077: with the others' voice route to the subtitles off, a realtime utterance draws no
+    // caption on the large log: its partials are not drawn, and its final discards a partial a
+    // drawing might have left from before the route went off.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    use common::fake_asr::{FakeAsr, recognition_model};
+    use common::fake_capture::{FakeCapture, speech};
+    use astarot_transcription::capture::Source;
+
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, std::sync::atomic::Ordering::SeqCst);
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["ja"], false, &["keywords"])] });
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let fake = FakeVr::running();
+    common::warm_system_fonts();
+    let base = Setup::default();
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
+    let saved = json!({
+        "OVERLAY_LARGE_LOG": true,
+        "OSC_IP_ADDRESS": "127.0.0.2",
+        "ROUTE_SWITCHES": { "speaker_caption": { "on": false, "translate": true } },
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external", "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [] },
+        },
+    });
+    let ui = Ui::with(Setup { services, saved: Some(saved), platform: astarot_core::config::Platform::Linux, ..Setup::default() });
+    ui.ready();
+    wait("the overlays built", || fake.built());
+    let large = fake.handle("ASTAROT1").unwrap();
+    let heights = || -> Vec<u32> {
+        fake.calls_on(large, "raw")
+            .iter()
+            .filter_map(|call| call.rsplit(' ').next()?.split_once('x').map(|(_, h)| h.parse().unwrap()))
+            .filter(|&height| height > 1)
+            .collect()
+    };
+
+    let mark = ui.lines().len();
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    wait("the game audio is captured", || capture.opened() == vec![(Source::Speaker, "alsa.out".to_string())]);
+    asr.behaviour.realtime_announce.store(1, std::sync::atomic::Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(2000)]);
+    // The main window's log still gets the captions.
+    ui.wait_from(mark, "final", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "final");
+    let core = ui.backend.core().clone();
+    let queued = core.overlay_captions_queued();
+    wait("the captions handled", || core.overlay_captions_drawn(queued));
+    assert_eq!(heights(), Vec::<u32>::new(), "no caption drawn on the large log");
+    ui.stop();
+}
+
+#[test]
+fn turning_the_game_audio_s_route_off_takes_its_partial_off_the_large_log() {
+    // #1077: a partial of the others' voice drawn while their route to the subtitles was on goes
+    // as soon as the route is turned off, though its utterance never ends.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    use common::fake_asr::{FakeAsr, RealtimeFault, recognition_model};
+    use common::fake_capture::{FakeCapture, speech};
+    use astarot_transcription::capture::Source;
+
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, std::sync::atomic::Ordering::SeqCst);
+    *asr.behaviour.realtime_fault.lock().unwrap() = RealtimeFault::NeverFinish(0);
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("haas-ja", &["ja"], false, &["keywords"])] });
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
+    capture.add_endpoint(Source::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Source::Mic, Some("alsa.mic"));
+    capture.set_default(Source::Speaker, Some("alsa.out"));
+    let fake = FakeVr::running();
+    common::warm_system_fonts();
+    let base = Setup::default();
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
+    let saved = json!({
+        "OVERLAY_LARGE_LOG": true,
+        "OSC_IP_ADDRESS": "127.0.0.2",
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external", "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [] },
+        },
+    });
+    let ui = Ui::with(Setup { services, saved: Some(saved), platform: astarot_core::config::Platform::Linux, ..Setup::default() });
+    ui.ready();
+    wait("the overlays built", || fake.built());
+    let large = fake.handle("ASTAROT1").unwrap();
+    let last_height = || -> Option<u32> {
+        fake.calls_on(large, "raw").iter().rev().find_map(|call| call.rsplit(' ').next()?.split_once('x').map(|(_, h)| h.parse().unwrap()))
+    };
+
+    let mark = ui.lines().len();
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    wait("the game audio is captured", || capture.opened() == vec![(Source::Speaker, "alsa.out".to_string())]);
+    asr.behaviour.realtime_announce.store(1, std::sync::atomic::Ordering::SeqCst);
+    capture.hear(Source::Speaker, &[speech(2000)]);
+    ui.wait_from(mark, "a partial", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "partial");
+    wait("the partial drawn", || last_height().is_some_and(|height| height > 1));
+
+    ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "on": false } })));
+    wait("the partial taken off", || last_height() == Some(1));
+    ui.stop();
+}
+
 #[test]
 fn the_game_audio_s_realtime_finals_reach_the_small_log_under_who_spoke() {
     // #447: the small log shows a realtime final of the game audio as it shows a message, once
     // translated, with the voices the server told apart written above it.
+    let _turn = GAME_AUDIO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     use common::fake_asr::{FakeAsr, diarization_model, recognition_model};
     use common::fake_capture::{FakeCapture, speech};
     use astarot_transcription::capture::Source;
@@ -629,7 +781,7 @@ fn the_game_audio_s_realtime_finals_reach_the_small_log_under_who_spoke() {
     let fake = FakeVr::running();
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services { vr: Arc::new(fake.clone()), transcription_capture: capture.factory(), ..base.services };
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
     let saved = json!({
         "OVERLAY_SMALL_LOG": true,
         "OSC_IP_ADDRESS": "127.0.0.2",
@@ -710,7 +862,7 @@ fn a_slow_small_log_picture_does_not_keep_the_final_past_its_expiry() {
     let fake = FakeVr::running();
     common::warm_system_fonts();
     let base = Setup::default();
-    let services = Services { vr: Arc::new(fake.clone()), transcription_capture: capture.factory(), ..base.services };
+    let services = base.services.with(|s| { s.vr.runtime = Arc::new(fake.clone()); s.transcription.capture = capture.factory(); });
     let saved = json!({
         "OVERLAY_SMALL_LOG": true,
         "OSC_IP_ADDRESS": "127.0.0.2",

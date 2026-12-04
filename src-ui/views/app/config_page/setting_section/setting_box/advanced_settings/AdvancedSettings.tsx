@@ -1,28 +1,30 @@
 import { useId, useMemo, useRef, useState } from "react";
 import type { FocusEvent, KeyboardEvent } from "react";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { AWAIT_ANSWER, lineOf, requestCommand } from "../../../../../../logics/common/ipcClient.ts";
 import * as styles from "./AdvancedSettings.css.ts";
 import * as voiceStyles from "./VoiceSettings.css.ts";
-import * as dialogStyles from "../_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../_components/app_dialog/AppDialog.css.ts";
 import { AutoExportMessageLogsContainer } from "../shared_items/SharedItems";
 import { Description } from "../_components/description/Description";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { TelemetryContents } from "../_components/telemetry/TelemetryContents";
 import { GpuCheck } from "./GpuCheck.tsx";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import { parsePortInput, PORT_INPUT_LIMITS } from "../../../../../../logics/configs/networkPortInput";
 import { rvcBlockChoiceId, rvcBlockChoices } from "../../../../../../logics/configs/rvcBlockChoices";
 import type { DropdownSelection } from "../_components/dropdown_menu/DropdownMenu";
 import { buildObsBrowserSourceUrl, buildWebsocketUrl } from "../../../../../../logics/configs/obsBrowserSourceUrl";
-import { logDirectoryErrorKey, pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
-import { awaitInlineAnswer, refusalKeys } from "../../../../../../logics/configs/fieldErrors.ts";
+import { normalizeLogDirectoryState, pickLogDirectory, validateLogDirectoryInput } from "../../../../../../logics/configs/logDestination";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { INLINE } from "../../../../../../logics/errors/inlineSave.ts";
+import { errorCodeOf, resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
+import { useSaveMachine } from "../../../../../../logics/configs/useSaveMachine.ts";
+import { saveFailureText } from "../../../../../../logics/configs/saveMachine.ts";
 import { hexColorProblem, oscAddressProblem, tlsPairProblem, websocketHostProblem, wholeNumberProblem } from "../../../../../../logics/configs/fieldChecks.ts";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import { shownTelemetry, telemetryUnanswered, toggleTelemetryOrAnswer } from "../../../../../../logics/configs/telemetryToggle";
-import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
-import type { StdoutResult } from "@useStdoutToPython";
+import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import type { TargetHolder } from "../../../../../../logics/common/targetHolder.ts";
 
 import { useCopyToClipboard, useOpenFolder, useNotificationStatus } from "@logics_common";
@@ -47,25 +49,19 @@ import {
 } from "../_components";
 import { _Entry } from "../_components/_atoms/_entry/_Entry";
 import { PathPickButton } from "../_components/path_field/PathField";
+import { PathText } from "../_components/path_text/PathText.tsx";
 
 import OpenFolderSvg from "@images/open_folder.svg?react";
 import CopyThinSvg from "@images/copy_thin.svg?react";
 import CheckMarkSvg from "@images/check_mark.svg?react";
 import RefreshSvg from "@images/refresh.svg?react";
 
-// The value in a field as the entry shows it: the saved value (a string or a number), what was
-// typed, or the value the backend answered a save with, written as React writes it into the field.
-const fieldValue = (value: unknown): string | number | null | undefined =>
-    typeof value === "string" || typeof value === "number" || value === null || value === undefined ? value : String(value);
+// The value in a color field: the saved color, what was typed, or the color the backend answered a
+// save with.
 const fieldText = (value: unknown): string | null | undefined => value === null || value === undefined ? value : String(value);
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
-// The backend's answer to a request, when it answered with one (not a bare true or false).
-const TLS_ENDPOINT = "/set/data/websocket_tls";
-const answerOf = (response: StdoutResult | undefined) => typeof response === "object" && response !== null ? response : null;
-// The error code in a refused answer's result, if it names one.
-const errorCodeOf = (result: unknown): string | undefined =>
-    isRecord(result) && typeof result.error_code === "string" ? result.error_code : undefined;
+// The backend's answer to a request, when it answered with one (not false).
+const answerOf = (response: Answer | undefined) => typeof response === "object" && response !== null ? response : null;
 
 // The two paths of the TLS pair.
 type TlsField = "cert_file" | "key_file";
@@ -153,14 +149,13 @@ export const OscIpAddressContainer = () => {
         variable: currentOscIpAddress.data,
         state: currentOscIpAddress.state,
         setFunction: setOscIpAddress,
-        endpoint: "/set/data/osc_ip_address",
         validate: value => { const key = oscAddressProblem(value); return key ? t(key) : null; },
     });
 
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.osc_ip_address.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -179,8 +174,7 @@ export const OscPortContainer = () => {
     const { variable, onChangeFunction: rawOnChange, saveFunction, leaveFunction, revert, error } = useSaveButtonLogic({
         variable: currentOscPort.data,
         state: currentOscPort.state,
-        setFunction: (value: unknown) => setOscPort(parsePortInput(value)),
-        endpoint: "/set/data/osc_port",
+        setFunction: (value: unknown, write: WriteOptions) => setOscPort(parsePortInput(value), write),
         validate: value => { const key = wholeNumberProblem(1, 65535, "backend_errors.VALIDATION_OSC_PORT_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -191,7 +185,7 @@ export const OscPortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.osc_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -225,10 +219,12 @@ const OscQueryContainer = () => {
 // Conversation log folder (#1096, #1115, #1118): editable path, native folder picker, reset to
 // default, and open-folder action. Auto-saves on Enter, blur, folder pick, and reset (#1111);
 // invalid paths are never saved and show an inline validation message explaining what is wrong
-// and what value is acceptable.
+// and what value is acceptable. Its save is the forms' save machine (saveMachine.ts, #1332): one
+// save at a time, an answer to an older one changes nothing, and a save not answered in time says
+// so and leaves the row free to be edited and saved again. A refusal is said under the row only.
 export const LogDestinationContainer = () => {
     const { t } = useI18n();
-    const { currentPathLogs, setPathLogs } = useAdvancedSettings();
+    const { currentPathLogs, setPathLogs, updateFromBackendPathLogs } = useAdvancedSettings();
     const { openFolder_MessageLogs } = useOpenFolder();
     const labelId = useId();
     const errorId = useId();
@@ -236,24 +232,50 @@ export const LogDestinationContainer = () => {
     const savedPath = typeof currentPathLogs.data?.path === "string" ? currentPathLogs.data.path : "";
     const backendError = typeof currentPathLogs.data?.error_code === "string" ? currentPathLogs.data.error_code : null;
     const [edited, setEdited] = useState<string | null>(null);
+    // A path the check refused before sending it, or the folder picker's failure, by its code.
     const [localError, setLocalError] = useState<string | null>(null);
     const [picking, setPicking] = useState(false);
+    const { machine, tracker } = useSaveMachine<string | null>();
 
-    const busy = currentPathLogs.state === "pending" || picking;
+    const busy = currentPathLogs.state === "pending" || picking || machine.request !== null;
     const shownPath = edited ?? savedPath;
-    const activeError = localError ?? (edited === null ? backendError : null);
     const label = t("config_page.others.auto_export_message_logs.destination_label");
+    // What the row says under it: the check's or the core's code in the row's words, a save not
+    // sent or not answered in time as every field says it, or the saved folder's own problem.
+    const failure = machine.failure;
+    const activeError = localError ? resolveErrorText(t, localError, "log_directory")
+        : failure?.reason === "refused" ? resolveErrorText(t, errorCodeOf(failure.result), "log_directory")
+        : failure ? saveFailureText(t, failure)
+        : edited === null && backendError ? resolveErrorText(t, backendError, "log_directory") : null;
 
-    const submitPath = async (nextPath: string) => {
-        const response = await setPathLogs(nextPath);
-        const reply = answerOf(response);
-        if (reply?.status === 200) {
-            setEdited(null);
-            setLocalError(null);
-            return;
+    // A path that was not saved stays in the field to be fixed or sent again (a typed or picked one;
+    // null, the default, does not).
+    const save = async (path: string | null) => {
+        if (tracker.get().request) return;
+        setLocalError(null);
+        const id = tracker.sent(path);
+        const answering = () => tracker.get().request?.id === id || tracker.get().late?.id === id;
+        try {
+            const response = await setPathLogs(path, tracker.writeOf(id, INLINE));
+            if (!answering()) return;
+            const reply = answerOf(response);
+            if (reply?.status === 200) {
+                setEdited(null);
+                tracker.answered(id, true);
+                return;
+            }
+            // The core went back to its default folder: the refusal says which folder is in effect
+            // and why, as a read of it would (#1096, #1118). A refusal of another shape changes nothing.
+            const effective = reply?.status === 400 ? normalizeLogDirectoryState(reply.result) : null;
+            if (effective) updateFromBackendPathLogs(effective);
+            if (path !== null) setEdited(path);
+            // Without an answer (the save was not sent, its wait ran out or the core stopped) the core
+            // did not refuse the folder: the row says so as every field does, not as an invalid path (#1676).
+            if (reply) tracker.answered(id, false, reply.result);
+            else tracker.unsent(id);
+        } catch {
+            tracker.unsent(id);
         }
-        setEdited(nextPath);
-        setLocalError(errorCodeOf(reply?.result) ?? "log_directory_invalid");
     };
 
     const commitEdited = async (draft: string | null) => {
@@ -269,7 +291,7 @@ export const LogDestinationContainer = () => {
             setLocalError(checked.error_code);
             return;
         }
-        await submitPath(checked.path);
+        await save(checked.path);
     };
 
     const chooseFolder = async () => {
@@ -286,7 +308,7 @@ export const LogDestinationContainer = () => {
                 return;
             }
             if (picked.path !== null) {
-                await submitPath(picked.path);
+                await save(picked.path);
             }
         } finally {
             setPicking(false);
@@ -295,20 +317,16 @@ export const LogDestinationContainer = () => {
 
     const resetFolder = async () => {
         if (busy) return;
-        const response = await setPathLogs(null);
-        const reply = answerOf(response);
-        if (reply?.status === 200) {
-            setEdited(null);
-            setLocalError(null);
-            return;
-        }
-        setLocalError(errorCodeOf(reply?.result) ?? "log_directory_invalid");
+        await save(null);
     };
 
+    // Escape puts the saved folder back, except while a save waits: that save goes on and its answer
+    // is still said (#1676), as in every field.
     const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !busy) {
             setEdited(null);
             setLocalError(null);
+            tracker.reset();
         }
     };
 
@@ -328,6 +346,7 @@ export const LogDestinationContainer = () => {
             <LabelComponent label={label} label_id={labelId} />
             <div className={styles.log_destination_control} data-invalid={activeError ? "true" : undefined}>
                 <_Entry
+                    mono
                     label={label}
                     aria-labelledby={labelId}
                     aria-invalid={activeError ? true : undefined}
@@ -339,6 +358,7 @@ export const LogDestinationContainer = () => {
                     onChange={event => {
                         setEdited(event.target.value);
                         if (localError) setLocalError(null);
+                        tracker.edited();
                     }}
                     onEnterPressed={() => commitEdited(edited)}
                     onKeyDown={handleKeyDown}
@@ -370,7 +390,7 @@ export const LogDestinationContainer = () => {
                 </div>
                 {activeError && (
                     <p id={errorId} role="alert" className={styles.log_destination_error}>
-                        {t(logDirectoryErrorKey(activeError))}
+                        {activeError}
                     </p>
                 )}
             </div>
@@ -378,7 +398,8 @@ export const LogDestinationContainer = () => {
     );
 };
 
-// Read-only config file path (#1096, #1115, #1118) with open-folder action.
+// Read-only config file path (#1096, #1115, #1118) with open-folder action. The path is shown as
+// a path, in a face whose backslash is a backslash, broken only after a separator (#1535).
 export const OpenConfigFolderContainer = () => {
     const { t } = useI18n();
     const { currentPathConfig } = useAdvancedSettings();
@@ -389,7 +410,7 @@ export const OpenConfigFolderContainer = () => {
         <ActionButtonContainer
             setting_id="config_file_destination"
             label={t("config_page.advanced_settings.open_config_filepath.label")}
-            desc={configPath}
+            desc={configPath ? <PathText path={configPath} /> : undefined}
             keep_desc={Boolean(configPath)}
             action_label={t("config_page.advanced_settings.open_config_filepath.open_folder")}
             IconComponent={OpenFolderSvg}
@@ -442,7 +463,26 @@ const WebsocketContainer = () => {
             <WebsocketTlsContainer />
             <WebsocketUrlContainer />
             <WebsocketTokenContainer />
+            <WebsocketSpeakerNamesContainer />
         </div>
+    );
+};
+
+// The WebSocket and OBS captions always say which voice spoke (A, B, ...); the names the user
+// gave the voices go with them only when this is on, so that no name reaches a stream unless
+// chosen (#1035).
+const WebsocketSpeakerNamesContainer = () => {
+    const { t } = useI18n();
+    const { currentEnableWebsocketSpeakerNames, toggleEnableWebsocketSpeakerNames } = useAdvancedSettings();
+
+    return (
+        <SwitchContainer
+            setting_id="websocket_speaker_names"
+            label={t("config_page.advanced_settings.websocket_speaker_names.label")}
+            desc={t("config_page.advanced_settings.websocket_speaker_names.desc")}
+            variable={currentEnableWebsocketSpeakerNames}
+            toggleFunction={toggleEnableWebsocketSpeakerNames}
+        />
     );
 };
 
@@ -475,7 +515,6 @@ const WebsocketHostContainer = () => {
         variable: currentWebsocketHost.data,
         state: currentWebsocketHost.state,
         setFunction: setWebsocketHost,
-        endpoint: "/set/data/websocket_host",
         validate: value => { const key = websocketHostProblem(value); return key ? t(key) : null; },
     });
 
@@ -483,7 +522,7 @@ const WebsocketHostContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.websocket_host.label")}
             desc={t("config_page.advanced_settings.websocket_host.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -501,25 +540,15 @@ const WebsocketTlsContainer = () => {
     const { t } = useI18n();
     const { currentWebsocketTls, setWebsocketTls } = useAdvancedSettings();
     const [error, updateError] = useState<string | null>(null);
-    // What is wrong with the pair, said under it (#1111): a refused check, or the core's refusal.
+    // What is wrong with the pair before it is sent, said under it (#1111): a refused check, or the
+    // file picker's failure. The core's refusal is the form's failed save (saveMachine.ts).
     const [problem, setProblem] = useState<string | null>(null);
     const saved = useMemo<TlsPaths>(() => ({
         cert_file: currentWebsocketTls.data?.cert_file ?? "", key_file: currentWebsocketTls.data?.key_file ?? "",
     }), [currentWebsocketTls.data]);
     const label = (name: string) => t(`config_page.advanced_settings.websocket_tls_${name}.label`);
-    const write = async (value: DraftWriteValue<TlsPaths>) => {
-        // The refusal of this save is said under the pair, not as a notice too (fieldErrors.ts).
-        const settle = awaitInlineAnswer(TLS_ENDPOINT);
-        const response = await setWebsocketTls(value);
-        const answer = answerOf(response);
-        if (!(answer?.status && answer.status !== 200)) settle();
-        if (answer?.status !== 200) {
-            const code = errorCodeOf(answer?.result);
-            updateError(code || "save_unconfirmed");
-            setProblem(code ? t(refusalKeys(code)) : t("config_page.auto_save.save_failed"));
-        }
-        return response;
-    };
+    // The refusal of this save is said under the pair, not as a notice too (#1328).
+    const write = (value: TlsPaths, given: WriteOptions) => setWebsocketTls(value, { ...given, ...INLINE });
     // Saves by itself as a pair (#1111, decided 3): when focus leaves the pair (both fields and
     // their pickers, #1231), or on Enter, once both paths are given or both are empty. The core
     // takes the two only together.
@@ -537,7 +566,7 @@ const WebsocketTlsContainer = () => {
     const pending = form.saving || currentWebsocketTls.state === "pending";
     const change = (name: TlsField) => (value: string) => {
         setProblem(null);
-        form.setDraft(previous => previous && ({ ...previous, [name]: value }));
+        form.setDraft(ifDrafted(previous => ({ ...previous, [name]: value })));
     };
     const field = (name: TlsField) => ({
         setting_id: `websocket_tls_${name}`,
@@ -563,7 +592,7 @@ const WebsocketTlsContainer = () => {
     return <div className={styles.field_group} ref={element => { group.current = element; }} onBlur={leave}>
         <EntryWithSaveButtonContainer {...field("cert_file")} remove_border_bottom={true} />
         {/* The pair's problem is said once, under the pair. */}
-        <EntryWithSaveButtonContainer {...field("key_file")} error={problem} />
+        <EntryWithSaveButtonContainer {...field("key_file")} error={problem ?? saveFailureText(t, form.failure)} />
     </div>;
 };
 
@@ -575,8 +604,7 @@ const WebsocketPortContainer = () => {
     const { variable, onChangeFunction: rawOnChange, saveFunction, leaveFunction, revert, error } = useSaveButtonLogic({
         variable: currentWebsocketPort.data,
         state: currentWebsocketPort.state,
-        setFunction: (value: unknown) => setWebsocketPort(parsePortInput(value)),
-        endpoint: "/set/data/websocket_port",
+        setFunction: (value: unknown, write: WriteOptions) => setWebsocketPort(parsePortInput(value), write),
         validate: value => { const key = wholeNumberProblem(1, 65535, "backend_errors.WEBSOCKET_PORT_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -587,7 +615,7 @@ const WebsocketPortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.websocket_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -633,14 +661,13 @@ const WebsocketUrlContainer = () => {
 const WebsocketTokenContainer = () => {
     const { t } = useI18n();
     const key = (name: string) => t(`config_page.advanced_settings.websocket_token.${name}`);
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { showNotification_Success } = useNotificationStatus();
     const [open, setOpen] = useState(false);
     const { dialog, close } = useConsentDialog(open);
     const cancel = () => { close(); setOpen(false); };
     const regenerate = async () => {
         close(); setOpen(false);
-        const response = await asyncStdoutToPython("/run/regenerate_websocket_auth_token");
+        const response = lineOf(await requestCommand("/run/regenerate_websocket_auth_token", undefined, AWAIT_ANSWER));
         if (answerOf(response)?.status === 200) showNotification_Success(key("done"), { category_id: "websocket_token_regenerated" });
     };
     return <>
@@ -740,8 +767,7 @@ const ObsBrowserSourcePortContainer = () => {
     const { variable, onChangeFunction: rawOnChange, saveFunction, leaveFunction, revert, error } = useSaveButtonLogic({
         variable: currentObsBrowserSourcePort.data,
         state: currentObsBrowserSourcePort.state,
-        setFunction: (value: unknown) => setObsBrowserSourcePort(parsePortInput(value)),
-        endpoint: "/set/data/obs_browser_source_port",
+        setFunction: (value: unknown, write: WriteOptions) => setObsBrowserSourcePort(parsePortInput(value), write),
         validate: value => { const key = wholeNumberProblem(1, 65535, "backend_errors.OBS_BROWSER_SOURCE_PORT_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -752,7 +778,7 @@ const ObsBrowserSourcePortContainer = () => {
     return (
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_port.label")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -774,7 +800,6 @@ const ObsBrowserSourceMaxMessagesContainer = () => {
         variable: currentObsBrowserSourceMaxMessages.data,
         state: currentObsBrowserSourceMaxMessages.state,
         setFunction: setObsBrowserSourceMaxMessages,
-        endpoint: "/set/data/obs_browser_source_max_messages",
         validate: value => { const key = wholeNumberProblem(1, 50, "backend_errors.OBS_BROWSER_SOURCE_MAX_MESSAGES_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -786,7 +811,7 @@ const ObsBrowserSourceMaxMessagesContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_max_messages.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_max_messages.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -808,7 +833,6 @@ const ObsBrowserSourceDisplayDurationContainer = () => {
         variable: currentObsBrowserSourceDisplayDuration.data,
         state: currentObsBrowserSourceDisplayDuration.state,
         setFunction: setObsBrowserSourceDisplayDuration,
-        endpoint: "/set/data/obs_browser_source_display_duration",
         validate: value => { const key = wholeNumberProblem(1, 120, "backend_errors.OBS_BROWSER_SOURCE_DISPLAY_DURATION_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -820,7 +844,7 @@ const ObsBrowserSourceDisplayDurationContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_display_duration.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_display_duration.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -842,7 +866,6 @@ const ObsBrowserSourceFadeoutDurationContainer = () => {
         variable: currentObsBrowserSourceFadeoutDuration.data,
         state: currentObsBrowserSourceFadeoutDuration.state,
         setFunction: setObsBrowserSourceFadeoutDuration,
-        endpoint: "/set/data/obs_browser_source_fadeout_duration",
         validate: value => { const key = wholeNumberProblem(0, 120, "backend_errors.OBS_BROWSER_SOURCE_FADEOUT_DURATION_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -854,7 +877,7 @@ const ObsBrowserSourceFadeoutDurationContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_fadeout_duration.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_fadeout_duration.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -876,7 +899,6 @@ const ObsBrowserSourceFontSizeContainer = () => {
         variable: currentObsBrowserSourceFontSize.data,
         state: currentObsBrowserSourceFontSize.state,
         setFunction: setObsBrowserSourceFontSize,
-        endpoint: "/set/data/obs_browser_source_font_size",
         validate: value => { const key = wholeNumberProblem(10, 200, "backend_errors.OBS_BROWSER_SOURCE_FONT_SIZE_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -888,7 +910,7 @@ const ObsBrowserSourceFontSizeContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_font_size.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_font_size.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -910,7 +932,6 @@ const ObsBrowserSourceFontColorContainer = () => {
         variable: currentObsBrowserSourceFontColor.data,
         state: currentObsBrowserSourceFontColor.state,
         setFunction: setObsBrowserSourceFontColor,
-        endpoint: "/set/data/obs_browser_source_font_color",
         validate: value => { const key = hexColorProblem("backend_errors.OBS_BROWSER_SOURCE_FONT_COLOR_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -936,7 +957,6 @@ const ObsBrowserSourceFontOutlineThicknessContainer = () => {
         variable: currentObsBrowserSourceFontOutlineThickness.data,
         state: currentObsBrowserSourceFontOutlineThickness.state,
         setFunction: setObsBrowserSourceFontOutlineThickness,
-        endpoint: "/set/data/obs_browser_source_font_outline_thickness",
         validate: value => { const key = wholeNumberProblem(0, 20, "backend_errors.OBS_BROWSER_SOURCE_FONT_OUTLINE_THICKNESS_INVALID")(value); return key ? t(key) : null; },
     });
 
@@ -948,7 +968,7 @@ const ObsBrowserSourceFontOutlineThicknessContainer = () => {
         <EntryWithSaveButtonContainer
             label={t("config_page.advanced_settings.obs_browser_source_font_outline_thickness.label")}
             desc={t("config_page.advanced_settings.obs_browser_source_font_outline_thickness.desc")}
-            variable={fieldValue(variable)}
+            variable={variable}
             saveFunction={saveFunction}
             leaveFunction={leaveFunction}
             onRevert={revert}
@@ -970,7 +990,6 @@ const ObsBrowserSourceFontOutlineColorContainer = () => {
         variable: currentObsBrowserSourceFontOutlineColor.data,
         state: currentObsBrowserSourceFontOutlineColor.state,
         setFunction: setObsBrowserSourceFontOutlineColor,
-        endpoint: "/set/data/obs_browser_source_font_outline_color",
         validate: value => { const key = hexColorProblem("backend_errors.OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR_INVALID")(value); return key ? t(key) : null; },
     });
 

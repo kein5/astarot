@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { HARNESS_QUERY, HOT_DEPENDENCY } from "./harnessModules.ts";
-import type { BabelOptions } from "@babel/standalone";
 import React from "react";
 import type { JSX, ReactElement } from "react";
 import * as jsx from "react/jsx-runtime";
@@ -9,6 +8,28 @@ import { atom, createStore } from "jotai/vanilla";
 import * as settingsWindowModule from "../common/settingsWindow.ts";
 import * as noticeScopeModule from "../common/noticeScope.ts";
 import * as breakPointModule from "../common/breakPoint.ts";
+import * as errorTextModule from "../errors/errorText.ts";
+import * as inlineSaveModule from "../errors/inlineSave.ts";
+import * as backendErrorRoutesModule from "../errors/backendErrorRoutes.ts";
+import * as featureRefusalModule from "../errors/featureRefusal.ts";
+import * as saveMachineModule from "../configs/saveMachine.ts";
+import * as serverWaitModule from "../main/serverWait.ts";
+import * as answerCodecsModule from "../ipc/codecs/index.ts";
+import * as avatarParametersModule from "../avatarParameters/avatarParameters.ts";
+import * as savedPhrasesModule from "../savedPhrases/savedPhrases.ts";
+import * as catalogModule from "../catalog/index.ts";
+import * as micMutedModule from "../voice/micMuted.ts";
+import * as vrchatDeliveryModule from "../common/vrchatDelivery.ts";
+import * as polledStateModule from "../common/polledState.ts";
+import * as domainLifecycleModule from "../state/domainLifecycle.ts";
+import * as domainReceiversModule from "../state/domainReceivers.ts";
+import * as domainPollsModule from "../state/domainPolls.ts";
+import * as settingAnswersModule from "../configs/config_page_setter/settingAnswers.ts";
+import * as presetSurfacesModule from "../configs/presetSurfaces.ts";
+import { lineOf } from "../common/inFlightRequests.ts";
+import * as recommendedModelsModule from "../voice/recommendedModels.ts";
+import * as routeSwitchesModule from "../routes/routeSwitches.ts";
+import * as acceptedJobModule from "../voice/acceptedJob.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -112,13 +133,19 @@ export function hooks() {
         useMemo: memo, useCallback: <F>(fn: F, deps: Deps) => memo(() => fn, deps),
         useEffect: effect(passiveEffects), useLayoutEffect: effect(layoutEffects),
     };
+    const setterOf = <T>(target: PrimitiveAtom<T>): ((value: T) => void) => {
+        if (!setters.has(target)) setters.set(target, { value: (value: T) => store.set(target, value) });
+        return held<(value: T) => void>(setters.get(target) ?? {});
+    };
+    // The app has no Provider, so a hook's store (useStore) is the window's (getDefaultStore): both
+    // are the test's store.
     const jotai = {
         atom: <T>(initial: T): PrimitiveAtom<T> => { const target = atom(initial); targets.push(target); return target; },
         useStore: () => store,
-        useAtom: <T>(target: PrimitiveAtom<T>): [T, (value: T) => void] => {
-            if (!setters.has(target)) setters.set(target, { value: (value: T) => store.set(target, value) });
-            return [store.get(target), held<(value: T) => void>(setters.get(target) ?? {})];
-        },
+        getDefaultStore: () => store,
+        useAtom: <T>(target: PrimitiveAtom<T>): [T, (value: T) => void] => [store.get(target), setterOf(target)],
+        useAtomValue: <T>(target: Atom<T>): T => store.get(target),
+        useSetAtom: setterOf,
     };
     // Draws a component, or runs a hook, once: as React would for one render of it.
     function render<R>(component: () => R): R;
@@ -144,15 +171,6 @@ export function hooks() {
 }
 export type HookRuntime = ReturnType<typeof hooks>;
 
-// Sources moving to TypeScript (ADR-010) lose their types first; the JSX and module
-// transforms then run as for JavaScript.
-export function typeScriptAware(url: URL | string, options: BabelOptions): BabelOptions {
-    const name = String(url);
-    if (!/\.tsx?$/.test(name)) return options;
-    return { ...options, filename: name.endsWith(".tsx") ? "module.tsx" : "module.ts",
-        presets: [...options.presets ?? [], ["typescript", { onlyRemoveTypeImports: false }]] };
-}
-
 // The module a source evaluates to. The test names the source's own module type
 // (loadModule<typeof import("./Foo.tsx")>): the harness runs that source with the dependencies the
 // test hands it, and the source's exports keep their declared types. This overload is the one
@@ -162,12 +180,12 @@ export function loaded(exports: Record<string, unknown>): unknown {
     return exports;
 }
 
-// The kit's parts (views/kit) as a screen draws them, unless the test hands in its own. The kit's
-// looks are vanilla-extract recipes, which only the app's build can make, so each stand-in draws
-// the element the part draws, with the part's data-slot and defaults, and keeps the look it was
-// asked for as data attributes (data-tone, data-size): a test reads which look a control asked
-// for, and the class a screen added for its place, as it reads every other class (hookHarness.test.ts
-// holds the stand-ins to the kit's defaults).
+// The kit's parts (Segal, packages/segal, imported as astarot-segal) as a screen draws them, unless
+// the test hands in its own. The kit's looks are vanilla-extract recipes, which only the app's
+// build can make, so each stand-in draws the element the part draws, with the part's data-slot and
+// defaults, and keeps the look it was asked for as data attributes (data-tone, data-size): a test
+// reads which look a control asked for, and the class a screen added for its place, as it reads
+// every other class (hookHarness.test.ts holds the stand-ins to the kit's defaults).
 export const kitStandIns = {
     Button: ({ tone = "plain", size = "regular", type = "button", ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type, "data-slot": "button", "data-tone": tone, "data-size": size, ...rest }),
@@ -248,6 +266,10 @@ export const kitStandIns = {
     // its props, read by a test from the element the screen draws.
     Combobox: ({ busy = false, disabled = false, ...rest }: Record<string, unknown>) =>
         jsx.jsx("button", { type: "button", role: "combobox", "data-slot": "combobox-trigger", busy, disabled, ...rest }),
+    // The kit's tooltip around a control: an element named "tooltip" that keeps its words (title),
+    // its side and the control it wraps, so a test reads what the bubble says without a page to
+    // draw it on.
+    Tooltip: "tooltip",
     // The kit's dialog is a <dialog> named data-slot="dialog-content"; open and onOpenChange are the
     // owner's, read by a test from the element the screen draws, and do not reach the <dialog>.
     Dialog: ({ open: _open, onOpenChange: _onOpenChange, ...rest }: Record<string, unknown>) =>
@@ -284,12 +306,146 @@ const settingsOpeners = (async () => ({
     useIsOpenedConfigPage: await buildModule(new URL("../common/useIsOpenedConfigPage.ts", import.meta.url)),
     showSetting: await buildModule(new URL("../common/showSetting.ts", import.meta.url)),
 }))();
+// The hooks every window listens and reads with (#1337), unless the test hands in its own: the real
+// ones, run on the test's React (its hooks runtime) and its Tauri events, so a test drives a
+// window's listeners through the listen it gave, as when the window called listen itself.
+// Built when a test first loads a module, not when a test file imports the harness: a file that
+// ends before building them would leave them loading after its environment is gone.
+// The domain store factory (#1331) is built the same way, on the test's jotai: its atoms are the
+// test's (runtime.targets) and its store is the test's store. The domains' lifecycles it records
+// (domainLifecycle.ts), its receivers and its polls are the real modules', kept per store, so the
+// modules a test loads on one store share them, as the app's modules do.
+type Built = Awaited<ReturnType<typeof buildModule>>;
+// What a window shares outside the atoms (state/sessionRegistry.ts, windowContext.ts, uiRefs.ts) is
+// built again for each module that imports it, as store.ts does: each test's store module has its own.
+const WINDOW_STATE = ["sessionRegistry", "windowContext", "uiRefs"] as const;
+let windowHooksBuilt: Promise<{ useTauriListener: Built; useLatestAsync: Built; createDomainStore: Built; useSaveMachine: Built;
+    useServerWait: Built; windowState: Readonly<Record<(typeof WINDOW_STATE)[number], Built>> }> | null = null;
+const windowHooks = () => windowHooksBuilt ??= (async () => ({
+    useTauriListener: await buildModule(new URL("../common/useTauriListener.ts", import.meta.url)),
+    useLatestAsync: await buildModule(new URL("../common/useLatestAsync.ts", import.meta.url)),
+    createDomainStore: await buildModule(new URL("../state/createDomainStore.ts", import.meta.url)),
+    useSaveMachine: await buildModule(new URL("../configs/useSaveMachine.ts", import.meta.url)),
+    useServerWait: await buildModule(new URL("../main/useServerWait.ts", import.meta.url)),
+    windowState: {
+        sessionRegistry: await buildModule(new URL("../state/sessionRegistry.ts", import.meta.url)),
+        windowContext: await buildModule(new URL("../state/windowContext.ts", import.meta.url)),
+        uiRefs: await buildModule(new URL("../state/uiRefs.ts", import.meta.url)),
+    },
+}))();
+// A test that gave no Tauri events: a listener to an event by its name cannot be set up, and says so
+// as one that Tauri refused does.
+const noTauriEvents = { listen: async () => { throw new TypeError("The test gave no @tauri-apps/api/event"); } };
 const named = (name: string, module: string) => new RegExp(`(^|/)${module}(\\.[jt]sx?)?$`).test(name);
+// The parts of a page the usage presets change (PresetScope.tsx, #1571): elements that name what they
+// are, so a test sees what a page folds or brings into sight without their own dependencies.
+const presetScopeStandIns = {
+    OutOfScope: ({ name, children }: { name: string; children?: unknown }) => jsx.jsx("details", { "data-out-of-scope": name, children }),
+    OutOfScopeSection: ({ title, children }: { title: string; children?: unknown }) => jsx.jsx("details", { "data-out-of-scope": title, children }),
+    ScopeRevealRow: (props: Record<string, unknown>) => jsx.jsx("div", { "data-scope-reveal-row": true, ...props }),
+};
+
+// The client the UI sends through (ipcClient.ts, #1327), as a module has it whose test gives none
+// of it, or only some of its functions, wherever the test imported it from: a command is sent, and
+// so is a read a control held pending asks again, under a request_id of its own; a request goes
+// unanswered, since no core runs, and ends as one whose wait ran out; no request is in flight for
+// the session's stop to end. lineOf, which reads the answer, is the real one.
+const ipcClientStandIn = {
+    sendCommand: async () => true,
+    sendRead: () => ({ requestId: "stand-in-read", sent: Promise.resolve(true) }),
+    requestCommand: async () => ({ ok: false, reason: "unconfirmed" }),
+    receiveReply: () => null,
+    stopRequests: () => {},
+    lineOf,
+    AWAIT_ANSWER: {},
+};
+const ipcClientOf = (name: string, dependencies: Record<string, unknown>) => {
+    const given = name in dependencies ? dependencies[name] : Object.entries(dependencies).find(([key]) => named(key, "ipcClient"))?.[1];
+    return { ...ipcClientStandIn, ...(typeof given === "object" && given !== null ? given : {}) };
+};
 const sharedModule = (name: string, dependencies: Record<string, unknown>,
-    openers: Awaited<typeof settingsOpeners>): unknown => {
+    openers: Awaited<typeof settingsOpeners>, hooksOfWindows: Awaited<ReturnType<typeof windowHooks>>): unknown => {
     if (named(name, "settingsWindow")) return settingsWindowModule;
     if (named(name, "noticeScope")) return noticeScopeModule;
     if (named(name, "breakPoint")) return breakPointModule;
+    // The words for error codes, the saves and the features' requests that say their own refusal and
+    // the routes of the core's errors (#1328): pure, so every module a test loads uses the real ones.
+    if (/(^|\/)errors\/errorText(\.[jt]sx?)?$/.test(name)) return errorTextModule;
+    if (/(^|\/)errors\/inlineSave(\.[jt]sx?)?$/.test(name)) return inlineSaveModule;
+    if (/(^|\/)errors\/featureRefusal(\.[jt]sx?)?$/.test(name)) return featureRefusalModule;
+    if (/(^|\/)errors\/backendErrorRoutes(\.[jt]sx?)?$/.test(name)) return backendErrorRoutesModule;
+    // The save machine of the forms that save by itself (#1332): pure, and its hook runs on the
+    // test's React, so every form a test loads saves as the app's do.
+    if (named(name, "saveMachine")) return saveMachineModule;
+    if (named(name, "useSaveMachine")) return run(hooksOfWindows.useSaveMachine, dependency => {
+        if (dependency === "react") return dependencies.react;
+        if (named(dependency, "saveMachine")) return saveMachineModule;
+        throw new Error(`Unexpected dependency: ${dependency}`);
+    });
+    // A main switch's wait for its server (#1393): the words are pure, and the time of the wait runs
+    // on the test's React, so every switch a test loads waits as the app's do.
+    if (named(name, "serverWait")) return serverWaitModule;
+    if (named(name, "useServerWait")) return run(hooksOfWindows.useServerWait, dependency => {
+        if (dependency === "react") return dependencies.react;
+        if (named(dependency, "serverWait")) return serverWaitModule;
+        throw new Error(`Unexpected dependency: ${dependency}`);
+    });
+    // The checks of the core's answers (#1334): pure, so every module a test loads uses the real ones.
+    if (/(^|\/)ipc\/codecs\/index(\.[jt]sx?)?$/.test(name)) return answerCodecsModule;
+    // The avatar link's parts and helpers (#382): pure, but for the main window's handler
+    // (avatarControlActions), which a test sets itself.
+    if (named(name, "avatarParameters")) return avatarParametersModule;
+    // What the UI declares once (#1333): the switches, the settings pages, the speech servers. Pure,
+    // so every module a test loads uses the real ones.
+    if (/(^|\/)catalog\/index(\.[jt]sx?)?$/.test(name)) return catalogModule;
+    // The saved phrases' slots and helpers (#445): pure, but for the sender the main window
+    // publishes (savedPhraseActions), which a test sets itself.
+    if (named(name, "savedPhrases")) return savedPhrasesModule;
+    // What Mic input says while Mute is on (#1529): pure, so every module a test loads uses the real one.
+    if (named(name, "micMuted")) return micMutedModule;
+    // Whether a message of the user's own left while VRChat was not found (#1515): pure, so every
+    // module a test loads uses the real one.
+    if (named(name, "vrchatDelivery")) return vrchatDeliveryModule;
+    // The checks of polled snapshots (polledState.ts) and the domains' lifecycles: pure, and kept per
+    // store, so every module a test loads uses the real ones.
+    if (named(name, "polledState")) return polledStateModule;
+    if (named(name, "domainLifecycle")) return domainLifecycleModule;
+    if (named(name, "domainReceivers")) return domainReceiversModule;
+    if (named(name, "domainPolls")) return domainPollsModule;
+    // The answers a setting takes, made from its template (#1326): pure, so every module a test
+    // loads uses the real ones.
+    if (named(name, "settingAnswers")) return settingAnswersModule;
+    if (named(name, "presetSurfaces")) return presetSurfacesModule;
+    if (named(name, "PresetScope")) return presetScopeStandIns;
+    // Which choice the app recommends, and why (#1514): pure, so every module a test loads uses the
+    // real one.
+    if (named(name, "recommendedModels")) return recommendedModelsModule;
+    // The VR panel's routes and what their presses change (#1077): pure, so every module a test
+    // loads uses the real ones.
+    if (named(name, "routeSwitches")) return routeSwitchesModule;
+    // The job the core accepted for a download or a check, and the wait that follows it (#517, #1820):
+    // pure, so every module a test loads follows jobs as the app's do.
+    if (named(name, "acceptedJob")) return acceptedJobModule;
+    const state = WINDOW_STATE.find(module => named(name, module));
+    if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
+    if (named(name, "createDomainStore")) {
+        return run(hooksOfWindows.createDomainStore, dependency => {
+            if (dependency === "jotai") return dependencies.jotai;
+            if (named(dependency, "polledState")) return polledStateModule;
+            if (named(dependency, "domainLifecycle")) return domainLifecycleModule;
+            if (named(dependency, "domainReceivers")) return domainReceiversModule;
+            if (named(dependency, "domainPolls")) return domainPollsModule;
+            throw new Error(`Unexpected dependency: ${dependency}`);
+        });
+    }
+    if (named(name, "useTauriListener") || named(name, "useLatestAsync")) {
+        const built = named(name, "useTauriListener") ? hooksOfWindows.useTauriListener : hooksOfWindows.useLatestAsync;
+        return run(built, dependency => {
+            if (dependency === "react") return dependencies.react;
+            if (dependency === "@tauri-apps/api/event") return dependencies[dependency] ?? noTauriEvents;
+            throw new Error(`Unexpected dependency: ${dependency}`);
+        });
+    }
     if (!named(name, "useOpenSettings") && !named(name, "showSetting")) return undefined;
     // A stand-in the test gave for a module of that name, wherever it imported it from.
     const given = (module: string) => Object.entries(dependencies).find(([key]) => named(key, module))?.[1];
@@ -316,30 +472,48 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     return run(named(name, "useOpenSettings") ? openers.useOpenSettings : openers.showSetting, require);
 };
 
+// What a window shares outside the atoms, as a test's @store stand-in gives it: store.ts gives the
+// core's run (sessionRegistry), the window (windowContext) and the elements it lends (uiRefs). Their
+// fields do not overlap, so a test that sets a few of them gives one object for all three.
+export const windowState = <T extends object>(fields: T) => ({ sessionRegistry: fields, windowContext: fields, uiRefs: fields });
+
 export async function loadModule<M = Record<string, unknown>>(url: URL, runtime: HookRuntime, imports: Record<string, unknown> = {}): Promise<M> {
     // Vite builds the source into a function of require and exports (harnessModules.ts).
     const built = await buildModule(url);
     const openers = await settingsOpeners;
+    const hooksOfWindows = await windowHooks();
     const dependencies: Record<string, unknown> = { react: runtime.api, "react/jsx-runtime": jsx, clsx, jotai: runtime.jotai,
         "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async () => true }) }, [HOT_DEPENDENCY]: undefined, ...imports };
+        [HOT_DEPENDENCY]: undefined, ...imports };
     const require = (name: string): unknown => {
+        // What a page shows for the usage presets (#1571): the whole page, as with "Everything"
+        // picked, unless the test gives its own usePresetScope (a test that stands in an empty
+        // module for every import gets the whole page too).
+        if (named(name, "usePresetScope")) {
+            const given = Object.entries(dependencies).find(([key]) => named(key, "usePresetScope"))?.[1];
+            return { usePresetScope: () => presetSurfacesModule.EVERYTHING_SCOPE, ...(typeof given === "object" && given !== null ? given : {}) };
+        }
         // vanilla-extract style modules: each export is its class name.
         if (name.endsWith(".css.ts") && !(name in dependencies)) return new Proxy({}, { get: (_, key) => key === "__esModule" ? true : key });
         if (name.endsWith(".svg?react")) return () => null;
+        if (/^\.\.?\//.test(name) && named(name, "ipcClient")) return ipcClientOf(name, dependencies);
         if (name in dependencies) return dependencies[name];
-        // The common tooltip around a control, unless the test hands in its own: an element named
-        // "tooltip" that keeps its words (title), its side and the control it wraps, so a test reads
-        // what the bubble says without a page to draw it on.
-        if (/^(\.\.?\/)+(views\/)?common_components\/tooltip\/Tooltip(\.tsx)?$/.test(name)) return { Tooltip: "tooltip" };
-        // The kit, by its index (views/kit/index.ts): the stand-ins above.
-        if (/^(\.\.\/)+(views\/)?kit\/index\.ts$/.test(name)) return kitStandIns;
+        // A path shown as text (PathText.tsx, #1535), unless the test hands in its own: an element
+        // named "path-text" that keeps its path, so a test reads which path is shown without its parts.
+        if (/^(\.\.?\/)+(_components\/)?path_text\/PathText(\.tsx)?$/.test(name)) return { PathText: "path-text" };
+        // The mark of the option recommended (#1514), unless the test hands in its own: elements
+        // named "recommended-badge" and "recommended-status" that keep what they were given (the
+        // reason, the name, whether it is the one set), so a test reads what the mark says.
+        if (/(^|\/)_components\/recommended\/Recommended(\.tsx)?$/.test(name))
+            return { RecommendedBadge: "recommended-badge", RecommendedStatus: "recommended-status" };
+        // The kit, by its package name (Segal, packages/segal): the stand-ins above.
+        if (name === "astarot-segal") return kitStandIns;
         // While modules move from .js to .ts (ADR-010), a test may still name a dependency
         // with its old extension, or with none, as the importing module once did.
         const base = name.replace(/\.[jt]sx?$/, "");
         const alias = [base, `${base}.js`, `${base}.jsx`, `${base}.ts`, `${base}.tsx`].find(key => key in dependencies);
         if (alias !== undefined && /^\.\.?\//.test(name)) return dependencies[alias];
-        const shared = /^\.\.?\//.test(name) ? sharedModule(name, dependencies, openers) : undefined;
+        const shared = /^\.\.?\//.test(name) ? sharedModule(name, dependencies, openers, hooksOfWindows) : undefined;
         if (shared !== undefined) return shared;
         throw new Error(`Unexpected dependency: ${name}`);
     };

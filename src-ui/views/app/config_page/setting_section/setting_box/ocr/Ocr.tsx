@@ -170,7 +170,7 @@ const OcrSourceLanguage_Box = () => {
         list[currentOcrSourceLanguage.data] = label(currentOcrSourceLanguage.data);
     }
     const selectFunction = (selected_data: DropdownSelection) => {
-        setOcrSourceLanguage(selected_data.selected_id);
+        void setOcrSourceLanguage(selected_data.selected_id);
     };
 
     return (
@@ -220,7 +220,6 @@ export const OcrWindowTitle_Box = () => {
         variable: currentOcrWindowTitle.data,
         state: currentOcrWindowTitle.state,
         setFunction: setOcrWindowTitle,
-        endpoint: "/set/data/ocr_window_title",
         validate: value => value.trim() ? null : t("config_page.ocr.window_title.errors.empty"),
     });
 

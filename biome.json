@@ -6,7 +6,15 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["src-ui/**/*.{ts,tsx}", ".storybook/*.ts", "locales/*.ts", "tools/**/*.mjs", "*.js", "*.mjs"]
+    "includes": [
+      "src-ui/**/*.{ts,tsx}",
+      "packages/segal/src/**/*.{ts,tsx}",
+      ".storybook/*.ts",
+      "locales/*.ts",
+      "tools/**/*.mjs",
+      "*.js",
+      "*.mjs"
+    ]
   },
   "formatter": {
     "enabled": true,

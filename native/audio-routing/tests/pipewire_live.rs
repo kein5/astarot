@@ -3,6 +3,7 @@
 #![cfg(all(target_os = "linux", feature = "pipewire"))]
 #![allow(clippy::type_complexity)]
 
+use astarot_audio_routing::Code;
 use std::collections::BTreeMap;
 use std::process::Command;
 
@@ -110,7 +111,7 @@ fn stream_plays_to_an_explicit_sink_and_reports_its_loss() {
     use astarot_audio_routing::Error;
 
     let missing = PipeWireOutput::open("vrct.test.absent", 24000, 1, None, "astarot.tts");
-    assert_eq!(missing.err(), Some(Error::speech("output_missing")));
+    assert_eq!(missing.err(), Some(Error::new(Code::OutputMissing)));
 
     let name = format!("vrct.test.sink.{}", std::process::id());
     let sink = null_sink(&name);
@@ -137,7 +138,7 @@ fn stream_plays_to_an_explicit_sink_and_reports_its_loss() {
             Ok(()) => panic!("loss not reported"),
         }
     };
-    assert_eq!(error, Error::speech("output_disconnected"));
+    assert_eq!(error, Error::new(Code::OutputDisconnected));
     output.close(false, &token).unwrap();
 }
 

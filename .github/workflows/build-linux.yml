@@ -1,4 +1,4 @@
-name: ASTAROT Linux candidate (no publication)
+name: "Release: Linux candidate"
 
 on:
   # One candidate per architecture carries both pinned speech.cpp builds (CPU and Vulkan).
@@ -8,24 +8,24 @@ on:
       - '.github/workflows/build-linux.yml'
       - 'src-tauri/**'
       - 'src-ui/**'
+      - 'packages/**'
       - 'locales/**'
-      - '*.html'
       - 'vite.config.js'
       - 'native/**'
+      # The root Cargo workspace (#1353): a dependency update changes only these two.
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'config/pipewire/**'
       - 'mise.toml'
       - 'mise.lock'
       - 'package*.json'
-      - 'packaging/appimage/**'
       - 'tools/**'
       - 'tests/**'
       - 'licenses/**'
-      - 'docs/voice-stack/speechcpp-bundle-artifacts.json'
-      - 'docs/voice-stack/appimage-tools.json'
-      - 'docs/voice-stack/appimage.md'
-      - 'docs/voice-stack/linux-build-pipeline.md'
-      - 'docs/voice-stack/local-setup-linux.md'
-      - 'docs/voice-stack/licensing.md'
+      - 'docs/internals/appimage.md'
+      - 'docs/internals/linux-build-pipeline.md'
+      - 'docs/internals/local-setup-linux.md'
+      - 'docs/internals/licensing.md'
       - 'LICENSE'
       - 'NOTICE.md'
 
@@ -38,6 +38,9 @@ concurrency:
 
 jobs:
   candidate:
+    # The name is a required check of the main ruleset, as release.yml's "Windows candidate (not a
+    # release)" is: rename it only together with the ruleset.
+    name: Linux candidate (not a release)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # id-token and attestations sign the build provenance of a manual candidate (second security
@@ -51,8 +54,8 @@ jobs:
       # The build and test tools run on the Python in mise.toml; uv never fetches its own.
       UV_PYTHON_PREFERENCE: only-system
       UV_PYTHON_DOWNLOADS: never
-    # Caches (actions/cache, Swatinem/rust-cache and the like) may serve pull request runs only.
-    # A manual run builds the release candidate, and it builds without them.
+    # Caches (actions/cache, Swatinem/rust-cache, jdx/mise-action's and the like) may serve pull
+    # request runs only. A manual run builds the release candidate, and it builds without them.
     steps:
       # The tar.gz, the AppDir and the AppImage together need more room than some runners have
       # free (one had 14 GB on 2026-11-01); drop preinstalled SDKs this job never uses. Removing
@@ -74,6 +77,9 @@ jobs:
         with:
           version: 2026.11.8
           install_args: node rust python uv
+          # A manual run builds the release candidate, without caches.
+          cache: ${{ github.event_name == 'pull_request' }}
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       - name: System build and runtime dependencies
         run: |
           # libclang-dev: the app's backend core binds libpipewire-0.3 (native/audio-routing).
@@ -85,17 +91,11 @@ jobs:
             imagemagick xdotool meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev rpm)
           # Runners hosted on AWS fetch from archive.ubuntu.com instead of their slow EC2 mirror.
           bash tools/ci/prefer_ubuntu_archive.sh
-          # The runner's package mirror sometimes cannot be resolved for a while. Try again before failing the job.
-          for attempt in 1 2 3 4; do
-            sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y "${packages[@]}" && break
-            if [ "$attempt" = 4 ]; then exit 1; fi
-            sleep $((attempt * 20))
-          done
+          # It tries again before it fails: the runner's package mirror sometimes cannot be resolved
+          # for a while.
+          bash tools/ci/apt_install.sh "${packages[@]}"
       - name: Prepare tested PipeWire API in an isolated prefix
-        run: |
-          bash tools/ci/setup_pipewire.sh "$RUNNER_TEMP/vrct-pipewire"
-          cat "$RUNNER_TEMP/vrct-pipewire/environment" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/vrct-pipewire/prefix/bin" >> "$GITHUB_PATH"
+        run: bash tools/ci/use_private_pipewire.sh
       # The build needs the room the first step frees. Ten minutes at most; on its own the removal
       # took 0.9 to 2.7 minutes.
       - name: Wait for the freed disk space

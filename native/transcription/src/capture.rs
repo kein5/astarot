@@ -5,12 +5,90 @@
 //! (a speaker is read through its loopback), and on Linux the PipeWire capture of
 //! `astarot-audio-routing` ([`crate::linux`]; Python started the `vrct-asr-capture` helper).
 
+pub mod code;
+
 use crate::pcm::{self, Resampler};
+use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::Endpoint;
 use astarot_audio_routing::identity::Device;
 pub use astarot_audio_routing::selection::Source;
+pub use code::Code;
+
+/// Why a capture did not open or stopped, or why the endpoints could not be listed (#1796): a code
+/// of this crate's table ([`Code`]), or the audio route's failure, carried as the route's error.
+///
+/// Two errors are the same failure when their codes say the same, as two of the route's are: a
+/// code of both tables is the same failure whichever of the two raised it.
+#[derive(Clone, Debug)]
+pub enum CaptureError {
+    Own(Code),
+    Route(astarot_audio_routing::Error),
+}
+
+impl CaptureError {
+    /// A failure a capture of the audio route told by its code ([`CaptureCallbacks`]'s
+    /// `on_error`), read back against the route's table. The route's captures tell only codes of
+    /// its table; anything else is the route's `asr_capture_failed`.
+    ///
+    /// [`CaptureCallbacks`]: astarot_audio_routing::windows_route::CaptureCallbacks
+    pub fn told(code: &str) -> CaptureError {
+        let code = astarot_audio_routing::Code::from_wire(code).unwrap_or(astarot_audio_routing::Code::AsrCaptureFailed);
+        CaptureError::Route(code.into())
+    }
+
+    /// The code as a refused start's reason, the endpoint list and the logs know it.
+    pub fn code(&self) -> &str {
+        match self {
+            CaptureError::Own(code) => code.as_str(),
+            CaptureError::Route(error) => error.code(),
+        }
+    }
+
+    /// The code as a fixed name, for a diagnostic cause: a code of either table, or
+    /// `unlisted_code` for a speech failure of another crate the route carried.
+    pub fn name(&self) -> &'static str {
+        match self {
+            CaptureError::Own(code) => code.as_str(),
+            CaptureError::Route(error) => error.own().map_or("unlisted_code", astarot_audio_routing::Code::as_str),
+        }
+    }
+}
+
+impl From<Code> for CaptureError {
+    fn from(code: Code) -> Self {
+        CaptureError::Own(code)
+    }
+}
+
+impl From<astarot_audio_routing::Error> for CaptureError {
+    fn from(error: astarot_audio_routing::Error) -> Self {
+        CaptureError::Route(error)
+    }
+}
+
+impl PartialEq for CaptureError {
+    fn eq(&self, other: &Self) -> bool {
+        self.code() == other.code()
+    }
+}
+
+impl Eq for CaptureError {}
+
+impl PartialEq<Code> for CaptureError {
+    fn eq(&self, code: &Code) -> bool {
+        self.code() == code.as_str()
+    }
+}
+
+impl fmt::Display for CaptureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code())
+    }
+}
+
+impl std::error::Error for CaptureError {}
 
 /// What a capture opens: a device row of the settings (the recorder), or an endpoint of the
 /// realtime settings.
@@ -26,8 +104,8 @@ pub enum Target {
 /// capture knows it; `None`: the audio ends as it is delivered (the captures of this computer
 /// hand it over as they read it).
 pub type OnAudio = Box<dyn FnMut(&[i16], u32, u16, Option<Duration>) -> bool + Send>;
-/// A fixed code when the capture fails while running.
-pub type OnError = Box<dyn FnMut(&str) + Send>;
+/// Why the capture failed while running.
+pub type OnError = Box<dyn FnMut(&CaptureError) + Send>;
 
 /// A running capture.
 pub trait Capture: Send {
@@ -40,7 +118,7 @@ pub trait Capture: Send {
 /// The devices of this computer, or of a test.
 pub trait CapturePlatform: Send + Sync {
     /// Opens `target` for `source` and starts delivering. Waits up to `timeout` for the device
-    /// to open. `Err` is a fixed code.
+    /// to open.
     fn open(
         &self,
         source: Source,
@@ -48,12 +126,12 @@ pub trait CapturePlatform: Send + Sync {
         timeout: Duration,
         on_audio: OnAudio,
         on_error: OnError,
-    ) -> Result<Box<dyn Capture>, String>;
+    ) -> Result<Box<dyn Capture>, CaptureError>;
     /// The endpoints realtime recognition may pick (`enumerate_endpoints`): endpoint, label.
-    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, String>;
+    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError>;
     /// The system's default endpoint of a source (`default_endpoint`). Errors:
     /// `realtime_default_endpoint_missing`, `realtime_default_endpoint_feedback`.
-    fn default_endpoint(&self, source: Source) -> Result<Endpoint, String>;
+    fn default_endpoint(&self, source: Source) -> Result<Endpoint, CaptureError>;
 }
 
 /// `source.as_str()` with the media class the endpoints of a source have.
@@ -117,13 +195,13 @@ pub type DeviceCapture = Box<dyn astarot_audio_routing::windows_route::Capture>;
 enum Opening {
     Waiting,
     Heard,
-    Failed(String),
+    Failed(CaptureError),
 }
 
-/// Tells `code` the first time only.
-fn tell(slot: &Mutex<Option<OnError>>, code: &str) {
+/// Tells `error` the first time only.
+fn tell(slot: &Mutex<Option<OnError>>, error: &CaptureError) {
     if let Some(mut on_error) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        on_error(code);
+        on_error(error);
     }
 }
 
@@ -137,7 +215,7 @@ pub fn start_until_audio(
     mut on_audio: OnAudio,
     on_error: OnError,
     wait: Duration,
-) -> Result<Box<dyn Capture>, String> {
+) -> Result<Box<dyn Capture>, CaptureError> {
     let opening = Arc::new((Mutex::new(Opening::Waiting), Condvar::new()));
     let told = Arc::new(Mutex::new(Some(on_error)));
     let (heard, failed, closing) = (opening.clone(), opening.clone(), told.clone());
@@ -154,23 +232,24 @@ pub fn start_until_audio(
             if on_audio(&pcm::samples(bytes), FRAME_RATE, 1, None) {
                 return true;
             }
-            tell(&closing, "asr_capture_consumer_closed");
+            tell(&closing, &Code::AsrCaptureConsumerClosed.into());
             false
         }),
         on_error: Box::new(move |code: &str| {
+            let error = CaptureError::told(code);
             let (state, changed) = &*failed;
             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
             if *state == Opening::Waiting {
-                *state = Opening::Failed(code.to_owned());
+                *state = Opening::Failed(error);
                 changed.notify_all();
                 return;
             }
             drop(state);
-            tell(&told, code);
+            tell(&told, &error);
         }),
     };
     let mut capture = make(callbacks);
-    capture.start().map_err(|error| error.code)?;
+    capture.start()?;
     let outcome = {
         let (state, changed) = &*opening;
         let state = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -179,13 +258,13 @@ pub fn start_until_audio(
     };
     match outcome {
         Opening::Heard => Ok(Box::new(Started(capture))),
-        Opening::Failed(code) => {
+        Opening::Failed(error) => {
             capture.stop();
-            Err(code)
+            Err(error)
         }
         Opening::Waiting => {
             capture.stop();
-            Err("asr_capture_start_timeout".into())
+            Err(Code::AsrCaptureStartTimeout.into())
         }
     }
 }
@@ -230,10 +309,10 @@ mod windows_capture {
         }
     }
 
-    pub fn open(source: Source, target: &Target, timeout: Duration, mut on_audio: OnAudio, on_error: OnError) -> Result<Box<dyn Capture>, String> {
+    pub fn open(source: Source, target: &Target, timeout: Duration, mut on_audio: OnAudio, mut on_error: OnError) -> Result<Box<dyn Capture>, CaptureError> {
         let device = match target {
             Target::Device(device) => {
-                DeviceTarget::EndpointId(device.endpoint_id.clone().ok_or("asr_capture_endpoint_missing")?)
+                DeviceTarget::EndpointId(device.endpoint_id.clone().ok_or(Code::AsrCaptureEndpointMissing)?)
             }
             Target::Endpoint(endpoint) => DeviceTarget::Identity(endpoint.name.clone()),
         };
@@ -243,18 +322,18 @@ mod windows_capture {
         // Decision 15 (3): only realtime recognition (an endpoint) gets silence while the
         // speaker plays nothing; the recorder (a device) hears only what is played, as in Python.
         let fill_silence = matches!(target, Target::Endpoint(_));
-        let (capture, _) = DeviceCapture::start(device, source == Source::Speaker, fill_silence, timeout, deliver, on_error)
-            .map_err(|error| error.code)?;
+        let told = Box::new(move |code: &str| on_error(&CaptureError::told(code)));
+        let (capture, _) = DeviceCapture::start(device, source == Source::Speaker, fill_silence, timeout, deliver, told)?;
         Ok(Box::new(Wasapi(capture)))
     }
 
-    pub fn endpoints(source: Source) -> Result<Vec<(Endpoint, String)>, String> {
-        let rows = astarot_audio_routing::wasapi::enumerate_endpoints(source.as_str()).map_err(|e| e.code)?;
+    pub fn endpoints(source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
+        let rows = astarot_audio_routing::wasapi::enumerate_endpoints(source.as_str())?;
         Ok(rows.into_iter().map(|row| (row.endpoint, row.label)).collect())
     }
 
-    pub fn default_endpoint(source: Source) -> Result<Endpoint, String> {
-        astarot_audio_routing::wasapi::default_endpoint(source.as_str()).map_err(|e| e.code)
+    pub fn default_endpoint(source: Source) -> Result<Endpoint, CaptureError> {
+        Ok(astarot_audio_routing::wasapi::default_endpoint(source.as_str())?)
     }
 }
 
@@ -266,7 +345,7 @@ impl CapturePlatform for NativeCapture {
         timeout: Duration,
         on_audio: OnAudio,
         on_error: OnError,
-    ) -> Result<Box<dyn Capture>, String> {
+    ) -> Result<Box<dyn Capture>, CaptureError> {
         #[cfg(windows)]
         {
             windows_capture::open(source, target, timeout, on_audio, on_error)
@@ -277,17 +356,17 @@ impl CapturePlatform for NativeCapture {
             match target {
                 Target::Endpoint(endpoint) => crate::linux::open(endpoint, source, on_audio, on_error),
                 // The recorder (the cloud engines) read PyAudioWPatch, which is Windows only.
-                Target::Device(_) => Err("asr_capture_windows_only".into()),
+                Target::Device(_) => Err(Code::AsrCaptureWindowsOnly.into()),
             }
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = (source, target, timeout, on_audio, on_error);
-            Err("realtime_platform_unsupported".into())
+            Err(Code::RealtimePlatformUnsupported.into())
         }
     }
 
-    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, String> {
+    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
         #[cfg(windows)]
         {
             windows_capture::endpoints(source)
@@ -299,11 +378,11 @@ impl CapturePlatform for NativeCapture {
         #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = source;
-            Err("realtime_platform_unsupported".into())
+            Err(Code::RealtimePlatformUnsupported.into())
         }
     }
 
-    fn default_endpoint(&self, source: Source) -> Result<Endpoint, String> {
+    fn default_endpoint(&self, source: Source) -> Result<Endpoint, CaptureError> {
         #[cfg(windows)]
         {
             windows_capture::default_endpoint(source)
@@ -315,7 +394,7 @@ impl CapturePlatform for NativeCapture {
         #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = source;
-            Err("realtime_default_endpoint_missing".into())
+            Err(Code::RealtimeDefaultEndpointMissing.into())
         }
     }
 }
@@ -346,7 +425,7 @@ mod tests {
     impl astarot_audio_routing::windows_route::Capture for Scripted {
         fn start(&mut self) -> astarot_audio_routing::Result<()> {
             if let Some(code) = self.start {
-                return Err(astarot_audio_routing::Error::runtime(code));
+                return Err(astarot_audio_routing::Error::new(astarot_audio_routing::Code::from_wire(code).expect("a code of the route's table")));
             }
             let (mut callbacks, steps, stop) = (self.callbacks.take().unwrap(), self.steps.clone(), self.stop.clone());
             self.thread = Some(std::thread::spawn(move || {
@@ -388,16 +467,16 @@ mod tests {
     }
 
     /// What the receiver got: the audio (samples, rate, channels, age) and the codes.
-    type Got = (Arc<Mutex<Vec<(usize, u32, u16, Option<Duration>)>>>, Arc<Mutex<Vec<String>>>);
+    type Got = (Arc<Mutex<Vec<(usize, u32, u16, Option<Duration>)>>>, Arc<Mutex<Vec<CaptureError>>>);
 
-    fn start(steps: Vec<Step>, start: Option<&'static str>, accept: bool, wait: Duration) -> (Result<Box<dyn Capture>, String>, Got) {
+    fn start(steps: Vec<Step>, start: Option<&'static str>, accept: bool, wait: Duration) -> (Result<Box<dyn Capture>, CaptureError>, Got) {
         let (audio, codes) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
         let (heard, told) = (audio.clone(), codes.clone());
         let on_audio: OnAudio = Box::new(move |samples: &[i16], rate: u32, channels: u16, ago: Option<Duration>| {
             heard.lock().unwrap().push((samples.len(), rate, channels, ago));
             accept
         });
-        let on_error: OnError = Box::new(move |code: &str| told.lock().unwrap().push(code.to_string()));
+        let on_error: OnError = Box::new(move |error: &CaptureError| told.lock().unwrap().push(error.clone()));
         let started = start_until_audio(
             |callbacks| Box::new(Scripted { steps, start, callbacks: Some(callbacks), stop: Arc::new(AtomicBool::new(false)), thread: None }),
             on_audio,
@@ -422,7 +501,7 @@ mod tests {
         let (started, (audio, codes)) = start(vec![Step::Audio(480), Step::Audio(512), Step::Fail("asr_capture_stalled")], None, true, FIRST_AUDIO_WAIT);
         let mut capture = started.expect("the capture starts");
         eventually("the failure is told", || codes.lock().unwrap().len() == 1);
-        assert_eq!(*codes.lock().unwrap(), ["asr_capture_stalled"]);
+        assert_eq!(*codes.lock().unwrap(), [route(astarot_audio_routing::Code::AsrCaptureStalled)]);
         assert_eq!(*audio.lock().unwrap(), [(480, 48000, 1, None), (512, 48000, 1, None)]);
         assert!(capture.stop());
     }
@@ -431,9 +510,9 @@ mod tests {
     fn a_failure_before_the_first_audio_is_the_starts_own() {
         // Decision 9 of #727, kept: the start fails with the code, and `on_error` is not called.
         let (started, (_, codes)) = start(vec![Step::Fail("asr_capture_endpoint_removed")], None, true, FIRST_AUDIO_WAIT);
-        assert_eq!(started.err().as_deref(), Some("asr_capture_endpoint_removed"));
+        assert_eq!(started.err(), Some(route(astarot_audio_routing::Code::AsrCaptureEndpointRemoved)));
         let (started, (_, refused)) = start(vec![], Some("asr_capture_endpoint_changed"), true, FIRST_AUDIO_WAIT);
-        assert_eq!(started.err().as_deref(), Some("asr_capture_endpoint_changed"));
+        assert_eq!(started.err(), Some(route(astarot_audio_routing::Code::AsrCaptureEndpointChanged)));
         std::thread::sleep(Duration::from_millis(50));
         assert!(codes.lock().unwrap().is_empty() && refused.lock().unwrap().is_empty());
     }
@@ -442,7 +521,7 @@ mod tests {
     fn no_audio_within_the_wait_fails_the_start() {
         let began = Instant::now();
         let (started, (_, codes)) = start(vec![Step::Wait(2000), Step::Audio(480)], None, true, Duration::from_millis(200));
-        assert_eq!(started.err().as_deref(), Some("asr_capture_start_timeout"));
+        assert_eq!(started.err(), Some(CaptureError::Own(Code::AsrCaptureStartTimeout)));
         assert!(began.elapsed() < Duration::from_millis(1500), "the stop waited for the audio");
         assert!(codes.lock().unwrap().is_empty());
     }
@@ -453,7 +532,38 @@ mod tests {
         let _capture = started.expect("the capture starts");
         eventually("the closing is told", || !codes.lock().unwrap().is_empty());
         std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(*codes.lock().unwrap(), ["asr_capture_consumer_closed"]);
+        assert_eq!(*codes.lock().unwrap(), [CaptureError::Own(Code::AsrCaptureConsumerClosed)]);
+    }
+
+    fn route(code: astarot_audio_routing::Code) -> CaptureError {
+        CaptureError::Route(code.into())
+    }
+
+    #[test]
+    fn a_code_the_route_tells_is_read_back_against_its_table() {
+        // What the route's captures tell while they run is a code of its table; anything else
+        // is its `asr_capture_failed`, so no text a capture said reaches a cause (#1796).
+        assert_eq!(CaptureError::told("asr_capture_stalled"), route(astarot_audio_routing::Code::AsrCaptureStalled));
+        assert_eq!(CaptureError::told("wasapi_unavailable").name(), "wasapi_unavailable");
+        for said in ["anything", r"C:\Users\taro\mic", ""] {
+            let told = CaptureError::told(said);
+            assert_eq!(told, route(astarot_audio_routing::Code::AsrCaptureFailed), "{said:?}");
+            assert_eq!(told.name(), "asr_capture_failed");
+        }
+    }
+
+    #[test]
+    fn a_code_of_both_tables_is_the_same_failure_whichever_raised_it() {
+        let own = CaptureError::from(Code::AsrCaptureEndpointChanged);
+        assert_eq!(own, route(astarot_audio_routing::Code::AsrCaptureEndpointChanged));
+        assert_eq!(own, Code::AsrCaptureEndpointChanged);
+        assert_ne!(own, Code::AsrCaptureEndpointInvalid);
+        assert_ne!(own, CaptureError::from(Code::AsrCaptureEndpointInvalid));
+        assert_eq!(own.to_string(), "asr_capture_endpoint_changed");
+        assert_eq!(own.name(), "asr_capture_endpoint_changed");
+        // A speech failure of another crate the route carried has no name of either table.
+        let carried = CaptureError::Route(astarot_audio_routing::Error::reported_speech("tts_failed"));
+        assert_eq!((carried.code(), carried.name()), ("tts_failed", "unlisted_code"));
     }
 
     #[test]

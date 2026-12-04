@@ -18,7 +18,7 @@
 
 use super::routes::{Builder, WAIT};
 use super::{ok, Core};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
 use astarot_translation::transliteration::Tokenizer;
+use crate::config::{MessageFormat, RouteSwitches, Setting, TabSlots, keys};
 
 // ------------------------------------------------------------------------- readings
 
@@ -36,7 +37,7 @@ use astarot_translation::transliteration::Tokenizer;
 pub type ReadingsSource = Arc<dyn Fn(&crate::config::Environment) -> Arc<dyn Tokenizer> + Send + Sync>;
 
 /// The SudachiDict system dictionary inside the shipped files (decision 3 in
-/// `docs/voice-stack/core-integration.md`).
+/// `docs/internals/core-integration.md`).
 pub const READINGS_DICTIONARY: &str = "build/sudachi/system.dic";
 
 /// Sudachi with the dictionary shipped beside the app, opened on the first message that asks
@@ -64,12 +65,12 @@ pub struct Spec {
     /// Readings of the original when the own language is Japanese (mic, chat); else when the
     /// detected language is.
     pub readings_by_own_language: bool,
-    pub vram_code: &'static str,
+    pub vram_code: UiErrorCode,
     pub vram_notification: &'static str,
     /// The switch that must be on for the outputs; `None` for always.
-    pub feature: Option<&'static str>,
+    pub feature: Option<Setting<bool>>,
     /// The switch that sends to the chatbox; `None` never sends (OCR, the other party).
-    pub chatbox: Option<&'static str>,
+    pub chatbox: Option<Setting<bool>>,
     /// "SEND" or "RECEIVED" (the format parts).
     pub format: &'static str,
     pub overlay_direction: &'static str,
@@ -94,10 +95,10 @@ pub const MIC: Spec = Spec {
     repeat_of_sent: Some(true),
     multi_target: true,
     readings_by_own_language: true,
-    vram_code: "TRANSLATION_VRAM_MIC",
+    vram_code: UiErrorCode::TranslationVramMic,
     vram_notification: "error_translation_mic_vram_overflow",
-    feature: Some("ENABLE_TRANSCRIPTION_SEND"),
-    chatbox: Some("SEND_MESSAGE_TO_VRC"),
+    feature: Some(keys::ENABLE_TRANSCRIPTION_SEND),
+    chatbox: Some(keys::SEND_MESSAGE_TO_VRC),
     format: "SEND",
     overlay_direction: "send",
     small_log: false,
@@ -116,10 +117,10 @@ pub const SPEAKER: Spec = Spec {
     repeat_of_sent: Some(false),
     multi_target: false,
     readings_by_own_language: false,
-    vram_code: "TRANSLATION_VRAM_SPEAKER",
+    vram_code: UiErrorCode::TranslationVramSpeaker,
     vram_notification: "error_translation_speaker_vram_overflow",
-    feature: Some("ENABLE_TRANSCRIPTION_RECEIVE"),
-    chatbox: Some("SEND_RECEIVED_MESSAGE_TO_VRC"),
+    feature: Some(keys::ENABLE_TRANSCRIPTION_RECEIVE),
+    chatbox: Some(keys::SEND_RECEIVED_MESSAGE_TO_VRC),
     format: "RECEIVED",
     overlay_direction: "receive",
     small_log: true,
@@ -160,7 +161,7 @@ pub const REALTIME_SPEAKER: Spec = Spec {
 pub const OCR: Spec = Spec {
     kind: "ocr",
     repeat_of_sent: None,
-    feature: Some("ENABLE_OCR_CAPTURE"),
+    feature: Some(keys::ENABLE_OCR_CAPTURE),
     chatbox: None,
     small_log: false,
     log_prefix: "[OCR]",
@@ -173,7 +174,7 @@ pub const CHAT: Spec = Spec {
     kind: "chat",
     word_filter: false,
     repeat_of_sent: None,
-    vram_code: "TRANSLATION_VRAM_CHAT",
+    vram_code: UiErrorCode::TranslationVramChat,
     vram_notification: "error_translation_chat_vram_overflow",
     feature: None,
     clipboard: false,
@@ -182,6 +183,28 @@ pub const CHAT: Spec = Spec {
     push: None,
     ..MIC
 };
+
+impl Spec {
+    /// The route switch (#1077, `ROUTE_SWITCHES`) of this direction's own chatbox: the user's voice
+    /// and typed chat. The other party's speech sent on has none (`SEND_RECEIVED_MESSAGE_TO_VRC`).
+    pub(crate) fn chatbox_route(&self) -> Option<&'static str> {
+        match (self.kind, self.format) {
+            ("mic", "SEND") => Some("mic_chatbox"),
+            ("chat", "SEND") => Some("chat_chatbox"),
+            _ => None,
+        }
+    }
+
+    /// The route switch (#1077) of the other party's subtitles on the VR logs: their voice and their
+    /// chatbox. The user's own lines on the large log have none.
+    pub(crate) fn caption_route(&self) -> Option<&'static str> {
+        match self.kind {
+            "speaker" => Some("speaker_caption"),
+            "ocr" => Some("ocr_caption"),
+            _ => None,
+        }
+    }
+}
 
 /// Where recognised text came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,6 +300,13 @@ impl OverlayMessage {
 pub(crate) struct Voices {
     pub session: String,
     pub speakers: Vec<String>,
+    /// For a final of the listening device, how long its sound lasted as loud as the listening
+    /// threshold (#1516), for proxy conversation, which does not take one with too little voice
+    /// (#1561). `None` for the microphone and for a final the server did not place in the audio.
+    pub voiced_ms: Option<u64>,
+    /// For a final of the listening device, the vocabulary hint its session gave the model, which
+    /// proxy conversation screens it against (#1508, #1561); empty when it gave none.
+    pub hint: String,
 }
 
 /// What a realtime microphone final needs to become speech after its translation: the voice
@@ -309,7 +339,8 @@ pub struct SpokenMessage {
     pub provenance: Vec<&'static str>,
     /// The enabled target slots, in the order of `translations`.
     pub target_slots: Vec<String>,
-    pub destinations: Value,
+    /// The slots the translations went to, as the message was admitted with them.
+    pub destinations: TabSlots,
     pub translation_enabled: bool,
     /// The speech generation at admission (stamped by the receiver for typed chat): a stop or a
     /// settings change since then refuses the speech.
@@ -340,7 +371,7 @@ pub struct MessageHooks {
 #[derive(Default)]
 struct ConversationLog {
     file: Option<(PathBuf, Option<File>)>,
-    destination_error: Option<&'static str>,
+    destination_error: Option<UiErrorCode>,
 }
 
 const LOG_LIMIT: u64 = 10 * 1024 * 1024;
@@ -412,8 +443,10 @@ pub(crate) struct Messages {
 pub(crate) struct Snapshot {
     pub tab: String,
     pub source_language: Option<String>,
-    pub your: Value,
-    pub target: Value,
+    /// The tab's own language.
+    pub your: TabSlots,
+    /// The tab's target languages.
+    pub target: TabSlots,
     pub translation_enabled: bool,
     pub engine: String,
     pub weight: String,
@@ -421,9 +454,11 @@ pub(crate) struct Snapshot {
     pub romaji: bool,
     pub send_only_translated: bool,
     pub overlay_only_translated: bool,
-    pub format_parts: Value,
+    pub format_parts: MessageFormat,
     pub multi_target: bool,
     pub history_generation: u64,
+    /// The route switches (#1077) as the message was admitted.
+    pub routes: RouteSwitches,
 }
 
 impl Snapshot {
@@ -431,38 +466,59 @@ impl Snapshot {
         let _guard = core.language_lock.lock().unwrap();
         let config = core.config();
         let generation = config.history_generation();
-        let tab = config.get_str("SELECTED_TAB_NO");
-        let your = config.get("SELECTED_YOUR_LANGUAGES")[&tab].clone();
-        let target = config.get("SELECTED_TARGET_LANGUAGES")[&tab].clone();
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let your = config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone();
+        let target = config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone();
         let source = if spec.multi_target { &your } else { &target };
         let pushed_recognition = matches!(spec.kind, "mic" | "speaker") && spec.push.is_some();
         let source_language = if pushed_recognition {
             // Batch recognition may give text without a detected language.
             language.map(str::to_string)
         } else {
-            language.map(str::to_string).or_else(|| source["1"]["language"].as_str().map(str::to_string))
+            language.map(str::to_string).or_else(|| source.first().map(|first| first.language.clone()))
         };
         let format_key =
-            if spec.format == "SEND" { "SEND_MESSAGE_FORMAT_PARTS" } else { "RECEIVED_MESSAGE_FORMAT_PARTS" };
+            if spec.format == "SEND" { keys::SEND_MESSAGE_FORMAT_PARTS } else { keys::RECEIVED_MESSAGE_FORMAT_PARTS };
         Snapshot {
             source_language,
-            engine: config.get("SELECTED_TRANSLATION_ENGINES")[&tab].as_str().unwrap_or("").to_string(),
+            engine: config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&tab).to_owned(),
             tab,
             your,
             target,
-            translation_enabled: config.get_bool("ENABLE_TRANSLATION"),
-            weight: config.get_str("CTRANSLATE2_WEIGHT_TYPE"),
-            hiragana: config.get_bool("CONVERT_MESSAGE_TO_HIRAGANA"),
-            romaji: config.get_bool("CONVERT_MESSAGE_TO_ROMAJI"),
-            send_only_translated: config.get_bool("SEND_ONLY_TRANSLATED_MESSAGES"),
-            overlay_only_translated: config.get_bool("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES"),
-            format_parts: config.get(format_key),
+            translation_enabled: config.read(keys::ENABLE_TRANSLATION),
+            weight: config.read(keys::CTRANSLATE2_WEIGHT_TYPE),
+            hiragana: config.read(keys::CONVERT_MESSAGE_TO_HIRAGANA),
+            romaji: config.read(keys::CONVERT_MESSAGE_TO_ROMAJI),
+            send_only_translated: config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES),
+            overlay_only_translated: config.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES),
+            format_parts: config.read(format_key),
             multi_target: spec.multi_target,
             history_generation: generation,
+            routes: config.read(keys::ROUTE_SWITCHES),
         }
     }
 
-    fn destinations(&self) -> &Value {
+    /// Whether the output of route `route` takes the message (#1077); an output with no route
+    /// switch always does.
+    pub(crate) fn route_on(&self, route: Option<&str>) -> bool {
+        route.is_none_or(|id| self.routes.get(id).on)
+    }
+
+    /// Whether the output of route `route` takes the translation as well as the original (#1077):
+    /// translation is on, and the route's own translation switch is on.
+    pub(crate) fn route_translates(&self, route: Option<&str>) -> bool {
+        self.translation_enabled && route.is_none_or(|id| self.routes.get(id).translate)
+    }
+
+    /// Whether the route's own translation switch leaves out a translation that translation as a
+    /// whole gives (#1077): only then does an output show the original instead of the translation
+    /// alone. With translation off there is none to leave out, and "only the translations" keeps
+    /// hiding a message without one, as before.
+    pub(crate) fn route_drops_translation(&self, route: Option<&str>) -> bool {
+        self.translation_enabled && route.is_some_and(|id| !self.routes.get(id).translate)
+    }
+
+    fn destinations(&self) -> &TabSlots {
         if self.multi_target {
             &self.target
         } else {
@@ -472,29 +528,20 @@ impl Snapshot {
 
     /// The enabled destination slots, in order.
     fn target_slots(&self) -> Vec<String> {
-        self.destinations()
-            .as_object()
-            .map(|o| o.iter().filter(|(_, t)| t["enable"] == true).map(|(slot, _)| slot.clone()).collect())
-            .unwrap_or_default()
+        self.destinations().enabled().map(|(slot, _)| slot.to_owned()).collect()
     }
 
     /// The languages of the enabled destination slots, in order: the names the VR logs give the
     /// translations.
     pub(crate) fn target_languages(&self) -> Vec<String> {
-        self.destinations()
-            .as_object()
-            .into_iter()
-            .flat_map(|o| o.values())
-            .filter(|slot| slot["enable"] == true)
-            .filter_map(|slot| slot["language"].as_str().map(str::to_string))
-            .collect()
+        self.destinations().enabled().map(|(_, choice)| choice.language.clone()).collect()
     }
 }
 
 /// What a message is admitted with: its settings and its place in the chatbox order
 /// (`MessageSnapshot.capture` and `chatbox_order.admit()`). A realtime final takes it when it
 /// arrives, before it waits for translation (decision 80 in
-/// `docs/voice-stack/core-integration.md`); other messages when the pipeline takes them.
+/// `docs/internals/core-integration.md`); other messages when the pipeline takes them.
 #[derive(Clone, Debug)]
 pub(crate) struct Admitted {
     pub snapshot: Snapshot,
@@ -503,20 +550,15 @@ pub(crate) struct Admitted {
 }
 
 /// `messageFormatter`: the original and the translations joined as the format parts say.
-pub fn format_message(parts: &Value, translations: &[String], message: &str) -> String {
-    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let message_part = format!("{}{message}{}", text(&parts["message"]["prefix"]), text(&parts["message"]["suffix"]));
-    let translation_part = format!(
-        "{}{}{}",
-        text(&parts["translation"]["prefix"]),
-        translations.join(&text(&parts["translation"]["separator"])),
-        text(&parts["translation"]["suffix"])
-    );
+pub fn format_message(parts: &MessageFormat, translations: &[String], message: &str) -> String {
+    let message_part = format!("{}{message}{}", parts.message.prefix, parts.message.suffix);
+    let translation = &parts.translation;
+    let translation_part = format!("{}{}{}", translation.prefix, translations.join(&translation.separator), translation.suffix);
     if !translations.is_empty() && !message.is_empty() {
-        if parts["translation_first"] == true {
-            format!("{translation_part}{}{message_part}", text(&parts["separator"]))
+        if parts.translation_first {
+            format!("{translation_part}{}{message_part}", parts.separator)
         } else {
-            format!("{message_part}{}{translation_part}", text(&parts["separator"]))
+            format!("{message_part}{}{translation_part}", parts.separator)
         }
     } else if !translations.is_empty() {
         translation_part
@@ -553,8 +595,33 @@ pub fn word_filtered(words: &Value, text: &str) -> bool {
     false
 }
 
-fn language_payload(languages: &Value) -> Value {
-    languages.clone()
+/// What happens to a recognized microphone line while the user checks each line before it is
+/// sent (#1622).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MicLineCheck {
+    /// It waits in the message box, to be sent from there as typed text.
+    Held,
+    /// The word filter takes it, as it takes a line while lines are not checked.
+    Filtered,
+}
+
+/// The row of a microphone line that waits in the message box for the user to send it (#1622):
+/// its text, no translations, and why it was not sent.
+fn held_line(message: &str, id: Option<&str>) -> Value {
+    let mut held = json!({
+        "original": { "message": message, "transliteration": [] },
+        "translations": [],
+        "delivery_reason": "held",
+    });
+    if let Some(id) = id {
+        held["id"] = json!(id);
+    }
+    held
+}
+
+/// The slots as the setting stores them: what the overlay and the WebSocket clients get.
+fn language_payload(languages: &TabSlots) -> Value {
+    languages.to_value()
 }
 
 // ------------------------------------------------------------------------- the pipeline
@@ -594,7 +661,7 @@ impl Core {
         if recognized.text.is_empty() {
             return false;
         }
-        if source == Source::Ocr && !self.config().get_bool("ENABLE_OCR_CAPTURE") {
+        if source == Source::Ocr && !self.config().read(keys::ENABLE_OCR_CAPTURE) {
             return false;
         }
         let language = recognized.language.as_deref().filter(|l| !l.is_empty());
@@ -609,6 +676,27 @@ impl Core {
             guard.clone(),
         );
         guard.is_none_or(|g| g()) && !self.shutdown_requested()
+    }
+
+    /// While the user checks each recognized microphone line before it is sent
+    /// (`MIC_CONFIRM_BEFORE_SEND`, #1622), whether a line waits in the message box, to be sent from
+    /// there as typed text, or the word filter takes it, as before. `None` while lines are not
+    /// checked.
+    pub(crate) fn mic_line_check(&self, text: &str) -> Option<MicLineCheck> {
+        let config = self.config();
+        if !config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+            return None;
+        }
+        Some(if word_filtered(&config.read_json(keys::MIC_WORD_FILTER), text) {
+            MicLineCheck::Filtered
+        } else {
+            MicLineCheck::Held
+        })
+    }
+
+    /// The word filter took a recognized line: the log says so (`/run/word_filter`).
+    pub(crate) fn word_filter_took(&self, message: &str) {
+        self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
     }
 
     /// The pipeline for any [`Spec`] (`_processMessage`). Returns the result of a returning
@@ -691,6 +779,13 @@ impl Core {
         output: Option<RunOutput<'_>>,
     ) -> Option<Value> {
         let mic = spec.kind == "mic";
+        // Proxy conversation hears the people around on the listening device, and yields when the
+        // user speaks (#1563). Nothing of either goes anywhere from there but to the proxy.
+        if spec.kind == "speaker" && guard.as_ref().is_none_or(|g| g()) {
+            self.proxy_heard(message, voices);
+        } else if mic {
+            self.proxy_user_spoke();
+        }
         // A message refused at admission stays refused after unmute.
         if mic && self.mic_held_back() {
             return None;
@@ -703,14 +798,23 @@ impl Core {
             return None;
         }
         let config = self.config();
-        let feature_enabled = spec.feature.is_none_or(|key| config.get_bool(key));
+        let feature_enabled = spec.feature.is_none_or(|key| config.read(key));
         let Admitted { snapshot, sequence } = admitted.unwrap_or_else(|| self.admit_message(spec, language, true));
         let voice_generation = voice_generation.or_else(|| self.voice_generation());
         let mut failures: Vec<Value> = Vec::new();
 
-        if spec.word_filter && word_filtered(&config.get("MIC_WORD_FILTER"), message) {
+        if spec.word_filter && word_filtered(&config.read_json(keys::MIC_WORD_FILTER), message) {
             if current() {
-                self.notify("word_filter", json!({ "message": format!("Detected by word filter: {message}") }));
+                self.word_filter_took(message);
+            }
+            return None;
+        }
+        // The recorder's microphone line waits in the message box while the user checks each line
+        // before it is sent (#1622): its row says so, and nothing else is done with it here. A
+        // realtime final was held or filtered when it arrived (`Core::mic_line_check`).
+        if mic && spec.push.is_some() && config.read(keys::MIC_CONFIRM_BEFORE_SEND) {
+            if let Some(name) = spec.push.filter(|_| current()) {
+                self.notify(name, held_line(message, id.as_deref()));
             }
             return None;
         }
@@ -759,7 +863,7 @@ impl Core {
         let mut translate_ms = 0;
         if snapshot.translation_enabled {
             let translate_started = Instant::now();
-            let result = self.translate_message(spec, &snapshot, message);
+            let result = self.translate_message(spec, &snapshot, message, voices);
             translate_ms = translate_started.elapsed().as_millis();
             if !current() || result.is_err() {
                 // Slow translation is kept even when the message goes no further.
@@ -776,7 +880,7 @@ impl Core {
                         self.fall_back_to_local(&snapshot);
                         self.notify_error(
                             super::run_endpoint("error_translation_engine"),
-                            ErrorReply::new("TRANSLATION_ENGINE_LIMIT", Value::Null),
+                            ErrorReply::new(UiErrorCode::TranslationEngineLimit, Value::Null),
                         );
                     }
                 }
@@ -786,10 +890,10 @@ impl Core {
                         super::run_endpoint(spec.vram_notification),
                         ErrorReply::new(spec.vram_code, json!(vram)),
                     );
-                    let _ = config.set("ENABLE_TRANSLATION", json!(false));
+                    let _ = config.write(keys::ENABLE_TRANSLATION, false);
                     self.notify_error(
                         super::run_endpoint("enable_translation"),
-                        ErrorReply::new("TRANSLATION_DISABLED_VRAM", json!(false)),
+                        ErrorReply::new(UiErrorCode::TranslationDisabledVram, json!(false)),
                     );
                     if spec.push.is_some() {
                         return None;
@@ -818,7 +922,7 @@ impl Core {
         let readings = snapshot.hiragana || snapshot.romaji;
         if readings {
             let own = if spec.readings_by_own_language {
-                snapshot.your["1"]["language"].as_str().map(str::to_string)
+                snapshot.your.first().map(|own| own.language.clone())
             } else {
                 snapshot.source_language.clone()
             };
@@ -827,7 +931,7 @@ impl Core {
             }
         }
         for (slot, text) in slots.iter().zip(&translations) {
-            if readings && snapshot.destinations()[slot]["language"] == "Japanese" {
+            if readings && snapshot.destinations().get(slot).is_some_and(|target| target.language == "Japanese") {
                 readings_translations.push(self.readings(text, &snapshot));
             } else {
                 readings_translations.push(Value::Array(Vec::new()));
@@ -855,16 +959,26 @@ impl Core {
         if feature_enabled {
             // The chatbox
             if let (Some(gate), Some(sequence)) = (spec.chatbox, sequence) {
-                if !config.get_bool(gate) {
+                // The route's own switch (#1077) turns its chatbox off as the setting does, and
+                // its translation switch sends the original alone.
+                let route = spec.chatbox_route();
+                if !config.read(gate) || !snapshot.route_on(route) {
                     Self::io_trace_chatbox(trace.as_ref(), None);
                     if spec.format == "SEND" {
                         payload.insert("delivery_reason".into(), json!("vrchat_off"));
                     }
                 } else if current() {
-                    let original =
-                        if snapshot.send_only_translated && snapshot.translation_enabled { "" } else { message };
-                    let text = format_message(&snapshot.format_parts, &translations, original);
-                    let chatbox_current = || current() && self.config().get_bool(gate);
+                    let translated = snapshot.route_translates(route);
+                    let original = if snapshot.send_only_translated && translated { "" } else { message };
+                    let sent: &[String] = if translated { &translations } else { &[] };
+                    let text = format_message(&snapshot.format_parts, sent, original);
+                    // Read again as it is sent, as sending to VRChat is: a route turned off while
+                    // the message was translated does not send it.
+                    let chatbox_current = || {
+                        current()
+                            && self.config().read(gate)
+                            && route.is_none_or(|id| self.config().read(keys::ROUTE_SWITCHES).get(id).on)
+                    };
                     let send = || self.messages().chatbox.lock().unwrap().send(sequence, || self.chatbox_send(&text, &chatbox_current));
                     // A realtime final that reached the chatbox is delivered even if it expires
                     // after (`output_progress`, decision 15).
@@ -935,10 +1049,21 @@ impl Core {
                     }
                 })
             });
-            let skip = snapshot.overlay_only_translated && translations.is_empty();
+            // The other party's subtitles follow their route's switches (#1077): off, neither log
+            // shows them; without its translation, the logs show the original alone.
+            let route = spec.caption_route();
+            let route_on = snapshot.route_on(route);
+            let translated = !snapshot.route_drops_translation(route);
+            let only_translated = snapshot.overlay_only_translated && translated;
+            let (shown, shown_readings) = if translated {
+                (translations.clone(), readings_translations.clone())
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let skip = !route_on || (only_translated && shown.is_empty());
             for (log, on) in [
-                (OverlayLog::Small, spec.small_log && config.get_bool("OVERLAY_SMALL_LOG")),
-                (OverlayLog::Large, spec.large_log && config.get_bool("OVERLAY_LARGE_LOG")),
+                (OverlayLog::Small, spec.small_log && config.read(keys::OVERLAY_SMALL_LOG)),
+                (OverlayLog::Large, spec.large_log && config.read(keys::OVERLAY_LARGE_LOG)),
             ] {
                 if !on || skip || !current() {
                     continue;
@@ -947,17 +1072,17 @@ impl Core {
                     log,
                     kind: spec.kind,
                     direction: spec.overlay_direction,
-                    message: (!snapshot.overlay_only_translated).then(|| message.to_string()),
-                    source_language: if snapshot.overlay_only_translated {
+                    message: (!only_translated).then(|| message.to_string()),
+                    source_language: if only_translated {
                         None
                     } else {
                         snapshot.source_language.clone()
                     },
-                    translations: translations.clone(),
+                    translations: shown.clone(),
                     languages: language_payload(snapshot.destinations()),
                     transliteration_message: readings_message.clone(),
-                    transliteration_translations: Value::Array(readings_translations.clone()),
-                    only_translated: snapshot.overlay_only_translated,
+                    transliteration_translations: Value::Array(shown_readings.clone()),
+                    only_translated,
                     speakers: voices.map(|v| v.speakers.clone()).unwrap_or_default(),
                     session: voices.map(|v| v.session.clone()),
                 };
@@ -993,10 +1118,10 @@ impl Core {
             }
 
             // The clipboard (the microphone only)
-            if spec.clipboard && config.get_bool("ENABLE_CLIPBOARD") && current() {
+            if spec.clipboard && config.read(keys::ENABLE_CLIPBOARD) && current() {
                 let text = format_message(&snapshot.format_parts, &translations, message);
-                if current() && self.config().get_bool("ENABLE_CLIPBOARD") {
-                    (self.services().clipboard)(&text);
+                if current() && self.config().read(keys::ENABLE_CLIPBOARD) {
+                    (self.services().messages.clipboard)(&text);
                 }
             }
 
@@ -1008,7 +1133,7 @@ impl Core {
             // WebSocket (and the OBS page, which reads it)
             if current() {
                 let sources = if spec.multi_target { &snapshot.your } else { &snapshot.target };
-                let event = json!({
+                let mut event = json!({
                     "type": spec.websocket_type,
                     "src_languages": language_payload(sources),
                     "dst_languages": language_payload(snapshot.destinations()),
@@ -1016,13 +1141,20 @@ impl Core {
                     "translation": translations,
                     "transliteration": readings_translations,
                 });
+                // Who spoke (#1035), added to the fields above so that a receiver keeps working.
+                let speakers = voices.map(|v| v.speakers.as_slice()).unwrap_or(&[]);
+                event["speakers"] = json!(speakers);
+                if self.config().read(keys::WEBSOCKET_SPEAKER_NAMES) {
+                    let session = voices.map(|v| v.session.as_str()).unwrap_or("");
+                    event["speaker_names"] = Value::Object(self.speaker_names.of(session, speakers));
+                }
                 if let Some(Err(_)) = self.websocket_send(&event.to_string()) {
                     self.output_failed("websocket", spec, id.as_ref(), &current, &mut failures);
                 }
             }
 
             // The conversation log
-            if config.get_bool("LOGGER_FEATURE") && current() {
+            if config.read(keys::LOGGER_FEATURE) && current() {
                 let joined =
                     if translations.is_empty() { String::new() } else { format!(" ({})", translations.join("/")) };
                 let line = format!("{} {message}{joined}", spec.log_prefix);
@@ -1035,7 +1167,7 @@ impl Core {
         if !current() {
             return None;
         }
-        self.add_history(spec.kind, message, &snapshot);
+        self.add_history(spec.kind, message, voices, &snapshot);
 
         if !failures.is_empty() {
             payload.insert("output_failures".into(), Value::Array(failures));
@@ -1081,29 +1213,19 @@ impl Core {
 
     /// The translations of a message to every destination (`getInputTranslate`,
     /// `getOutputTranslate`), in slot order; several targets at the same time.
+    /// `voices`: who spoke the message (#1034), for the AI providers.
     fn translate_message(
         &self,
         spec: &Spec,
         snapshot: &Snapshot,
         message: &str,
+        voices: Option<&Voices>,
     ) -> Result<Vec<super::translation::Translated>, String> {
         let targets: Vec<(String, String)> = if spec.multi_target {
-            snapshot
-                .target
-                .as_object()
-                .into_iter()
-                .flat_map(|o| o.values())
-                .filter(|t| t["enable"] == true)
-                .map(|t| {
-                    (t["language"].as_str().unwrap_or("").to_string(), t["country"].as_str().unwrap_or("").to_string())
-                })
-                .collect()
+            snapshot.target.enabled().map(|(_, target)| (target.language.clone(), target.country.clone())).collect()
         } else {
-            let own = &snapshot.your["1"];
-            vec![(
-                own["language"].as_str().unwrap_or("").to_string(),
-                own["country"].as_str().unwrap_or("").to_string(),
-            )]
+            let own = snapshot.your.first();
+            vec![own.map(|own| (own.language.clone(), own.country.clone())).unwrap_or_default()]
         };
         let one = |(language, country): &(String, String)| {
             self.translate(
@@ -1113,6 +1235,7 @@ impl Core {
                 language,
                 country,
                 message,
+                voices,
                 snapshot.history_generation,
             )
         };
@@ -1145,7 +1268,7 @@ impl Core {
         let tokenizer = self
             .messages()
             .readings
-            .get_or_init(|| (self.services().transliteration)(self.config().environment()))
+            .get_or_init(|| (self.services().messages.transliteration)(self.config().environment()))
             .clone();
         match astarot_translation::transliteration::convert(tokenizer.as_ref(), text, snapshot.hiragana, snapshot.romaji) {
             Ok(readings) => Value::Array(readings),
@@ -1169,15 +1292,15 @@ impl Core {
         current: &dyn Fn() -> bool,
         failures: &mut Vec<Value>,
     ) {
-        let failure = json!({ "output": output, "error_code": "MESSAGE_OUTPUT_FAILED" });
+        let failure = json!({ "output": output, "error_code": UiErrorCode::MessageOutputFailed.as_str() });
         failures.push(failure);
         self.step(&format!("Message output failed: {output}"));
         if current() {
             let data =
-                json!({ "id": id, "source": spec.kind, "output": output, "error_code": "MESSAGE_OUTPUT_FAILED" });
+                json!({ "id": id, "source": spec.kind, "output": output, "error_code": UiErrorCode::MessageOutputFailed.as_str() });
             self.notify_error(
                 super::run_endpoint("message_output_error"),
-                ErrorReply::new("MESSAGE_OUTPUT_FAILED", data),
+                ErrorReply::new(UiErrorCode::MessageOutputFailed, data),
             );
         }
     }
@@ -1245,12 +1368,31 @@ impl Core {
             return ok(Value::Null);
         }
         let id_text = id.as_str().map(str::to_string).unwrap_or_else(|| id.to_string());
+        // The user sends text themselves: proxy conversation yields at once (#1563).
+        if !text.trim().is_empty() {
+            self.proxy_user_typed();
+        }
         if text.is_empty() {
             return ok(json!({ "id": id, "original": { "message": "", "transliteration": [] }, "translations": [] }));
         }
         // The receiver's stamp: a stop while this waited in the queue refuses its speech.
         let stamped = data.get("_voice_generation").and_then(Value::as_u64);
-        match self.process_message_stamped(&CHAT, text, None, Some(id_text), None, None, stamped, None, None, None, None, None) {
+        // A saved phrase with audio (#1746): the audio plays in place of reading its words aloud.
+        // The words go everywhere else as typed text does.
+        let saved_phrase = data
+            .get("saved_phrase")
+            .and_then(Value::as_str)
+            .and_then(|slot| crate::config::schema::SAVED_PHRASE_IDS.iter().copied().find(|id| *id == slot))
+            .filter(|slot| self.saved_phrase_has_audio(slot))
+            .and_then(|slot| self.voice().map(|voice| (voice, slot)));
+        if let Some((voice, slot)) = saved_phrase {
+            voice.expect_saved_phrase(&id_text, slot);
+        }
+        let processed = self.process_message_stamped(&CHAT, text, None, Some(id_text.clone()), None, None, stamped, None, None, None, None, None);
+        if let Some((voice, _)) = saved_phrase {
+            voice.forget_saved_phrase(&id_text);
+        }
+        match processed {
             Some(mut result) => {
                 // The id goes back as the UI sent it.
                 result["id"] = id.clone();
@@ -1265,24 +1407,24 @@ impl Core {
     /// Resolves the destination while holding the writer lock, including when starting up.
     fn resolve_log_directory(&self, log: &mut ConversationLog) -> PathBuf {
         let config = self.config();
-        if let Some(path) = config.get("CONVERSATION_LOG_DIRECTORY").as_str() {
+        if let Some(path) = config.read_json(keys::CONVERSATION_LOG_DIRECTORY).as_str() {
             let path = PathBuf::from(path);
             match check_log_directory(&path) {
                 Ok(()) => return path,
                 Err(code) => self.reset_log_directory(log, code),
             }
         }
-        PathBuf::from(config.get_str("PATH_LOGS"))
+        PathBuf::from(config.read(keys::PATH_LOGS))
     }
 
-    fn reset_log_directory(&self, log: &mut ConversationLog, code: &'static str) {
-        let _ = self.config().set("CONVERSATION_LOG_DIRECTORY", Value::Null);
+    fn reset_log_directory(&self, log: &mut ConversationLog, code: UiErrorCode) {
+        let _ = self.config().write_json(keys::CONVERSATION_LOG_DIRECTORY, Value::Null);
         log.destination_error = Some(code);
-        let default = self.config().get_str("PATH_LOGS");
+        let default = self.config().read(keys::PATH_LOGS);
         if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(Path::new(&default))) {
             log.start(Path::new(&default));
         }
-        self.step(code);
+        self.step(code.as_str());
     }
 
     pub(super) fn conversation_log_directory(&self) -> PathBuf {
@@ -1297,17 +1439,17 @@ impl Core {
                 let selected = match value {
                     Value::Null => Ok(None),
                     Value::String(path) => check_log_directory(Path::new(path)).map(|()| Some(path)),
-                    _ => Err("log_directory_invalid"),
+                    _ => Err(UiErrorCode::LogDirectoryInvalid),
                 };
                 let path = match selected {
                     Ok(path) => {
-                        let _ = self.config().set("CONVERSATION_LOG_DIRECTORY", json!(path));
+                        let _ = self.config().write_json(keys::CONVERSATION_LOG_DIRECTORY, json!(path));
                         log.destination_error = None;
-                        path.map_or_else(|| PathBuf::from(self.config().get_str("PATH_LOGS")), PathBuf::from)
+                        path.map_or_else(|| PathBuf::from(self.config().read(keys::PATH_LOGS)), PathBuf::from)
                     }
                     Err(code) => {
                         self.reset_log_directory(&mut log, code);
-                        return Reply::status(400, json!({ "path": self.config().get("PATH_LOGS"), "error_code": code }));
+                        return Reply::status(400, json!({ "path": self.config().read_json(keys::PATH_LOGS), "error_code": code.as_str() }));
                     }
                 };
                 if log.file.as_ref().is_some_and(|(file, _)| file.parent() != Some(&path)) {
@@ -1316,23 +1458,23 @@ impl Core {
                 path
             }
         };
-        ok(json!({ "path": path, "error_code": log.destination_error }))
+        ok(json!({ "path": path, "error_code": log.destination_error.map(UiErrorCode::as_str) }))
     }
 
     fn write_conversation_log(&self, line: &str) -> std::io::Result<bool> {
         let mut log = self.messages().log.lock().unwrap();
-        let custom = !self.config().get("CONVERSATION_LOG_DIRECTORY").is_null();
+        let custom = !self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null();
         if custom && log.file.as_ref().and_then(|(file, _)| file.parent()).is_some_and(|parent| !parent.is_dir()) {
-            self.reset_log_directory(&mut log, "log_directory_missing");
+            self.reset_log_directory(&mut log, UiErrorCode::LogDirectoryMissing);
         }
-        if self.config().get("CONVERSATION_LOG_DIRECTORY").is_null() && log.file.as_ref().is_some_and(|(_, file)| file.is_none()) {
-            std::fs::create_dir_all(self.config().get_str("PATH_LOGS"))?;
+        if self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null() && log.file.as_ref().is_some_and(|(_, file)| file.is_none()) {
+            std::fs::create_dir_all(self.config().read(keys::PATH_LOGS))?;
         }
         let result = log.write(line);
-        if result.is_err() && !self.config().get("CONVERSATION_LOG_DIRECTORY").is_null() {
+        if result.is_err() && !self.config().read_json(keys::CONVERSATION_LOG_DIRECTORY).is_null() {
             // A failed write might have appended part of the line. Resume at the default on
             // the next message so the line cannot be duplicated.
-            self.reset_log_directory(&mut log, "log_directory_unwritable");
+            self.reset_log_directory(&mut log, UiErrorCode::LogDirectoryUnwritable);
         }
         result
     }
@@ -1340,7 +1482,7 @@ impl Core {
     /// Opens a new conversation log when the feature is on.
     pub(crate) fn start_conversation_log(&self) {
         let mut log = self.messages().log.lock().unwrap();
-        if self.config().get_bool("LOGGER_FEATURE") {
+        if self.config().read(keys::LOGGER_FEATURE) {
             let directory = self.resolve_log_directory(&mut log);
             log.start(&directory);
         }
@@ -1353,29 +1495,30 @@ impl Core {
     fn set_logger(&self, on: bool) -> Reply {
         let config = self.config();
         let mut log = self.messages().log.lock().unwrap();
-        if config.get_bool("LOGGER_FEATURE") != on {
+        if config.read(keys::LOGGER_FEATURE) != on {
             if on {
                 let path = self.resolve_log_directory(&mut log);
                 log.start(&path);
             } else {
                 log.stop();
             }
-            let _ = config.set("LOGGER_FEATURE", json!(on));
+            let _ = config.write(keys::LOGGER_FEATURE, on);
         }
-        ok(config.get("LOGGER_FEATURE"))
+        ok(config.read_json(keys::LOGGER_FEATURE))
     }
 
 }
 
-fn check_log_directory(path: &Path) -> Result<(), &'static str> {
+fn check_log_directory(path: &Path) -> Result<(), UiErrorCode> {
+    const UNWRITABLE: UiErrorCode = UiErrorCode::LogDirectoryUnwritable;
     if !path.is_absolute() {
-        return Err("log_directory_not_absolute");
+        return Err(UiErrorCode::LogDirectoryNotAbsolute);
     }
     match path.metadata() {
         Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Err("log_directory_not_directory"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err("log_directory_missing"),
-        Err(_) => return Err("log_directory_unwritable"),
+        Ok(_) => return Err(UiErrorCode::LogDirectoryNotDirectory),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(UiErrorCode::LogDirectoryMissing),
+        Err(_) => return Err(UNWRITABLE),
     }
 
     static PROBE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1385,20 +1528,20 @@ fn check_log_directory(path: &Path) -> Result<(), &'static str> {
         match OpenOptions::new().write(true).create_new(true).open(&probe) {
             Ok(file) => {
                 drop(file);
-                return std::fs::remove_file(probe).map_err(|_| "log_directory_unwritable");
+                return std::fs::remove_file(probe).map_err(|_| UNWRITABLE);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err("log_directory_unwritable"),
+            Err(_) => return Err(UNWRITABLE),
         }
     }
-    Err("log_directory_unwritable")
+    Err(UNWRITABLE)
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/send_message_box", WAIT, |core, data| core.send_message_box(data));
     b.with("/get/data/path_logs", super::routes::OPEN, |core, _| core.log_directory_reply(None));
     b.with("/set/data/path_logs", super::routes::OPEN, |core, data| core.log_directory_reply(Some(data)));
-    b.get("/get/data/logger_feature", super::routes::OPEN, "LOGGER_FEATURE");
+    b.get("/get/data/logger_feature", super::routes::OPEN, keys::LOGGER_FEATURE);
     b.with("/set/enable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(true));
     b.with("/set/disable/logger_feature", super::routes::OPEN, |core, _| core.set_logger(false));
 }
@@ -1407,13 +1550,13 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 mod tests {
     use super::*;
 
-    fn parts(first: bool) -> Value {
-        json!({
+    fn parts(first: bool) -> MessageFormat {
+        <MessageFormat as crate::config::SettingValue>::from_stored(&json!({
             "message": { "prefix": "", "suffix": "" },
             "separator": "\n",
             "translation": { "prefix": "(", "separator": " / ", "suffix": ")" },
             "translation_first": first,
-        })
+        }))
     }
 
     #[test]
@@ -1443,7 +1586,7 @@ mod tests {
         // the small log as its messages do (#447).
         let logs = [SPEAKER, REALTIME_SPEAKER, MIC, REALTIME_MIC, CHAT, OCR].map(|spec| (spec.small_log, spec.large_log));
         assert_eq!(logs, [(true, true), (true, false), (false, true), (false, false), (false, true), (false, true)]);
-        assert_eq!((REALTIME_SPEAKER.chatbox, REALTIME_MIC.chatbox), (None, Some("SEND_MESSAGE_TO_VRC")));
+        assert_eq!((REALTIME_SPEAKER.chatbox, REALTIME_MIC.chatbox), (None, Some(keys::SEND_MESSAGE_TO_VRC)));
         let readings = [SPEAKER, MIC, REALTIME_MIC].map(|spec| spec.readings_by_own_language);
         assert_eq!(readings, [false, true, false]);
     }

@@ -1,5 +1,6 @@
 //! A short sample converted by an RVC worker of its own, for the voice audition of the RVC
-//! catalog (#415).
+//! catalog (#415), and a saved phrase's speech converted the same way before it is kept as the
+//! phrase's audio (#1746, [`convert_within`]).
 //!
 //! The worker is started first, since loading its networks takes seconds; the sample is made
 //! meanwhile. Once the worker is ready, the sample goes to it in blocks at the pace it plays, as
@@ -13,8 +14,12 @@ use std::time::Duration;
 use serde_json::json;
 use astarot_audio_routing::sync::monotonic_ns;
 
+use astarot_error_codes::DiagnosticCause;
+
+use crate::code::Code;
+use crate::error::Error;
 use crate::process::PreparedRvc;
-use crate::protocol::{self as p, ProtocolError};
+use crate::protocol as p;
 use crate::worker::WorkerPipe;
 
 /// How long the worker may take to load its networks (and, on its first start with a model and
@@ -26,44 +31,67 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_AGE_NS: i64 = 2_000_000_000;
 /// The longest sample: 10 seconds of 48 kHz mono s16le.
 pub const MAX_SAMPLE_BYTES: usize = 10 * p::RATE as usize * 2;
+/// The longest saved phrase's speech (#1746): 30 seconds of 48 kHz mono s16le, as long as a
+/// phrase's audio may be.
+pub const MAX_SPEECH_BYTES: usize = 30 * p::RATE as usize * 2;
 
 /// Converts `sample` (48 kHz mono s16le, made by `make_sample` while the worker loads) and hands
 /// each answer to `write` with its state (`converted` or `vad_silence`, which is silence).
-/// `check` is asked often and ends the audition with its error. The worker has ended when this
-/// returns.
-pub fn convert_sample(
+/// `check` is asked often and ends the audition with its error. The callers' failures are their
+/// own and come back as they are; the worker's and the pipe's are made into the caller's `E`.
+/// The worker has ended when this returns.
+pub fn convert_sample<E: From<Error>>(
     prepared: &PreparedRvc,
-    make_sample: &mut dyn FnMut() -> Result<Vec<u8>, String>,
-    write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), String>,
-    check: &dyn Fn() -> Result<(), String>,
-) -> Result<(), String> {
+    make_sample: &mut dyn FnMut() -> Result<Vec<u8>, E>,
+    write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), E>,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<(), E> {
+    convert_within(prepared, MAX_SAMPLE_BYTES, make_sample, write, check)
+}
+
+/// [`convert_sample`] of a sample of at most `limit` bytes.
+pub fn convert_within<E: From<Error>>(
+    prepared: &PreparedRvc,
+    limit: usize,
+    make_sample: &mut dyn FnMut() -> Result<Vec<u8>, E>,
+    write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), E>,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<(), E> {
     check()?;
-    let mut worker = WorkerPipe::start(&prepared.worker, &prepared.args, None).map_err(|_| "vc_worker_failed".to_owned())?;
-    let result = converse(&worker, prepared, make_sample, write, check);
+    let mut worker = match WorkerPipe::start(&prepared.worker, &prepared.args, None) {
+        Ok(worker) => worker,
+        Err(error) => {
+            let failed = Error::caused(Code::VcWorkerFailed, DiagnosticCause::io("voice_conversion.audition", "spawn_failed", &error));
+            crate::error::log_cause(&failed);
+            return Err(failed.into());
+        }
+    };
+    let result = converse(&worker, prepared, limit, make_sample, write, check);
     let ended = worker.end();
     match result {
-        Ok(()) if !ended => Err("vc_cleanup_failed".into()),
+        Ok(()) if !ended => Err(Error::new(Code::VcCleanupFailed).into()),
         other => other,
     }
 }
 
-fn converse(
+fn converse<E: From<Error>>(
     worker: &WorkerPipe,
     prepared: &PreparedRvc,
-    make_sample: &mut dyn FnMut() -> Result<Vec<u8>, String>,
-    write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), String>,
-    check: &dyn Fn() -> Result<(), String>,
-) -> Result<(), String> {
+    limit: usize,
+    make_sample: &mut dyn FnMut() -> Result<Vec<u8>, E>,
+    write: &mut dyn FnMut(&[u8], &'static str) -> Result<(), E>,
+    check: &dyn Fn() -> Result<(), E>,
+) -> Result<(), E> {
     let mut sample = make_sample()?;
-    if sample.len() > MAX_SAMPLE_BYTES {
-        return Err("voice_audition_sample_invalid".into());
+    if sample.len() > limit {
+        return Err(Error::new(Code::VoiceAuditionSampleInvalid).into());
     }
     check()?;
-    let mut checked = || check().map_err(ProtocolError);
-    let (info, pcm) = worker.read(READY_TIMEOUT, &mut checked).map_err(|e| e.0)?;
+    let mut checked = || check();
+    let (info, pcm) = worker.read(READY_TIMEOUT, &mut checked)?;
     let block = prepared.block.or_else(|| p::ready_block(&info)).unwrap_or_default();
-    let (_, latency) = p::require_ready(&info, &pcm, &prepared.session, "rvc", block).map_err(|e| e.0)?;
-    with_tail(&mut sample, latency.unwrap_or(0), block);
+    let (_, latency) = p::require_ready(&info, &pcm, &prepared.session, block)?;
+    with_tail(&mut sample, latency, block);
     let begun = monotonic_ns() as i64;
     let mut previous = 0;
     for (sequence, chunk) in sample.chunks(block.pcm_bytes()).enumerate() {
@@ -79,11 +107,11 @@ fn converse(
         }
         let start = (monotonic_ns() as i64 - block.ns()).max(previous + 1);
         previous = start;
-        let mut info = p::input_info(&prepared.session, sequence as u64, start, block).map_err(|e| e.0)?;
-        worker.send(p::encode_packet(&info, chunk).map_err(|e| e.0)?).map_err(|e| e.0)?;
-        let (answer, converted) = worker.read(ANSWER_TIMEOUT, &mut checked).map_err(|e| e.0)?;
+        let mut info = p::input_info(&prepared.session, sequence as u64, start, block)?;
+        worker.send(p::encode_packet(&info, chunk)?)?;
+        let (answer, converted) = worker.read(ANSWER_TIMEOUT, &mut checked)?;
         info.insert("pcm_bytes".into(), json!(block.pcm_bytes()));
-        let state = p::require_output(&answer, &converted, &info, chunk, monotonic_ns() as i64, MAX_AGE_NS, block).map_err(|e| e.0)?;
+        let state = p::require_output(&answer, &converted, &info, chunk, monotonic_ns() as i64, MAX_AGE_NS, block)?;
         check()?;
         write(&converted, state)?;
     }

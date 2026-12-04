@@ -4,7 +4,7 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use astarot_adapters::osc::{OscArg, OscError, OscHandler, Target, uses_osc_query};
 use astarot_core::controller::Osc;
 use astarot_core::controller::adapters::OpenOsc;
@@ -20,9 +20,16 @@ pub struct FakeOsc {
     pub stopped: AtomicBool,
     /// What VRChat answers: its presence and `MuteSelf`.
     pub presence: Mutex<Option<bool>>,
+    /// How many times VRChat's presence was asked for.
+    pub presence_queries: AtomicUsize,
     pub mute: Mutex<Option<bool>>,
     pub mute_queries: AtomicUsize,
     targets: Mutex<Vec<(String, Target)>>,
+    /// An avatar parameter's send waits while this is true, as the real handler's waits while it
+    /// changes its destination ([`FakeOsc::hold_sends`]).
+    held: (Mutex<bool>, Condvar),
+    /// How many sends of an avatar parameter are waiting.
+    pub sends_waiting: AtomicUsize,
 }
 
 impl FakeOsc {
@@ -35,10 +42,19 @@ impl FakeOsc {
             shut: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             presence: Mutex::new(Some(true)),
+            presence_queries: AtomicUsize::new(0),
             mute: Mutex::new(Some(false)),
             mute_queries: AtomicUsize::new(0),
             targets: Mutex::new(Vec::new()),
+            held: (Mutex::new(false), Condvar::new()),
+            sends_waiting: AtomicUsize::new(0),
         })
+    }
+
+    /// Holds the avatar parameters' sends until called again with false.
+    pub fn hold_sends(&self, hold: bool) {
+        *self.held.0.lock().unwrap() = hold;
+        self.held.1.notify_all();
     }
 
     pub fn ip(&self) -> String {
@@ -49,7 +65,7 @@ impl FakeOsc {
     pub fn vrchat_sends(&self, address: &str, args: Vec<OscArg>) {
         let targets = self.targets.lock().unwrap().clone();
         for (listened, target) in targets {
-            if listened == address {
+            if astarot_adapters::osc::listens(&listened, address) {
                 target(address, &args);
             }
         }
@@ -100,6 +116,19 @@ impl Osc for FakeOsc {
         self.sender.lock().unwrap().2.send_typing(typing)
     }
 
+    fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()> {
+        let mut held = self.held.0.lock().unwrap();
+        if *held {
+            self.sends_waiting.fetch_add(1, Ordering::SeqCst);
+            while *held {
+                held = self.held.1.wait(held).unwrap();
+            }
+            self.sends_waiting.fetch_sub(1, Ordering::SeqCst);
+        }
+        drop(held);
+        self.sender.lock().unwrap().2.send_parameter(address, value)
+    }
+
     fn send_message(&self, text: &str, notification: bool, current: Option<&dyn Fn() -> bool>) -> io::Result<bool> {
         self.sender.lock().unwrap().2.send_message(text, notification, current)
     }
@@ -137,6 +166,7 @@ impl Osc for FakeOsc {
     }
 
     fn vrchat_presence(&self) -> Option<bool> {
+        self.presence_queries.fetch_add(1, Ordering::SeqCst);
         if !self.query_enabled() {
             return None;
         }

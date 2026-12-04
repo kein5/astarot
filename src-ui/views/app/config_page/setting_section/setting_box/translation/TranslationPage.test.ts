@@ -23,8 +23,8 @@ const ok = (data: unknown): Setting => ({ state: "ok", data });
 
 // What a text field gave its save logic.
 interface SaveRequest {
-    variable: unknown; state?: string; label?: string; setFunction: (value: unknown) => unknown; deleteFunction?: () => unknown;
-    endpoint?: string; validate?: (value: string) => string | null; credential?: boolean;
+    variable: unknown; state?: string; label?: string; setFunction: (value: unknown, write?: unknown) => unknown; deleteFunction?: () => unknown;
+    validate?: (value: string) => string | null; credential?: boolean;
 }
 interface Engine { id: string; label?: string; is_available?: unknown }
 interface PageOptions {
@@ -99,6 +99,7 @@ async function translationPage(options: PageOptions = {}) {
         "../../../../../../logics/translation/localModelList": localModelList,
         "../../../../../../logics/translation/translationCatalog": translationCatalog,
         "../_components/compute_device/computeDeviceOptions": computeDeviceOptions,
+        "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: (open: boolean, fallback: unknown) => {
             consent.asked.push({ open, fallback });
             return { dialog: "dialog", close: () => { consent.closed++; } };
@@ -121,7 +122,7 @@ async function translationPage(options: PageOptions = {}) {
         "../_components/custom_model_link/CustomModelLink": { CustomModelLink: "custom-model-link" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup-section" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced-section" },
-        "../_components/download_models/LegacyModelDownloadDialog": { LegacyModelDownloadDialog: "download-dialog" },
+        "../_components/download_models/TranslationModelReviewDialog": { TranslationModelReviewDialog: "download-dialog" },
     });
     // Draws one of the page's own components, with hook memory of its own unless a runtime is given.
     const draw = (node: TreeNode, runtime: HookRuntime = hooks()) => {
@@ -353,6 +354,9 @@ test("the model list names each model and shows its license, and a model the use
         ["user:mine", "My model", "config_page.translation.ctranslate2_weight_type.custom_model", undefined, true],
     ]);
     assert.ok(!("desc_tone" in list.options[2]), "a model of one's own has no warning tone");
+    // The built-in default carries the mark of the option recommended, with why (#1514); no other does.
+    assert.deepEqual(list.options.map((option: { mark?: { type: string; props: object } | false }) => option.mark ? [option.mark.type, option.mark.props] : null),
+        [["recommended-badge", { reason: { kind: "built_in" } }], null, null]);
     assert.equal(list.options[1].is_downloaded, true, "the row keeps what the backend said");
 });
 
@@ -554,11 +558,12 @@ test("the compute device row is the translation's, and says when the chosen GPU 
     row.setSelectedDevice("device");
     row.setSelectedComputeType("float16");
     assert.deepEqual(p.calls, [["setSelectedTranslationComputeDevice", "device"], ["setSelectedTranslationComputeType", "float16"]]);
-    const note = findIn(drawn, node => node.type === "p").props;
-    assert.deepEqual([note.role, note.children], ["status", "config_page.translation.translation_compute_device.restart_note"]);
+    // #1533: the tag of a change that waits for a restart, the sentence, and Restart now.
+    const note = findIn(drawn, node => node.type === "restart-offer").props;
+    assert.equal(note.text, "config_page.translation.translation_compute_device.restart_note");
 
     p.values.currentSelectedTranslationComputeDevice = ok({ device: "cuda", device_index: 0, device_name: "GPU" });
-    assert.equal(ofType(p.draw(p.reach("TranslationComputeDevice_Box")), "p").length, 0);
+    assert.equal(ofType(p.draw(p.reach("TranslationComputeDevice_Box")), "restart-offer").length, 0);
 });
 
 // The rows with a provider's key: [component, settings base, locale key, page with the key, what else it has].
@@ -739,7 +744,12 @@ const saveOf = (p: Awaited<ReturnType<typeof translationPage>>, name: string): S
 
 test("each field saves itself to its own setting, and Papago's client ID is kept as a credential", async () => {
     const p = await translationPage();
-    for (const [name, setting] of AUTO_SAVE_FIELDS) assert.equal(saveOf(p, name).endpoint, `/set/data/${setting}`, name);
+    // Each field's write is its own setting's setter, which it gives what the write says of itself.
+    for (const [name] of AUTO_SAVE_FIELDS) {
+        p.calls.length = 0;
+        saveOf(p, name).setFunction("value", { errorPolicy: "inline" });
+        assert.deepEqual(p.calls, [[`set${name.replace(/_Box$/, "")}`, "value", { errorPolicy: "inline" }]], name);
+    }
     // It has nothing the core can delete, but is a credential all the same (#1111).
     assert.equal(saveOf(p, "PapagoClientID_Box").credential, true);
 });

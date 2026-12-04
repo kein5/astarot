@@ -1,5 +1,5 @@
 //! The devices of a conversion on the managed route (decision 11 in
-//! `docs/voice-stack/core-integration.md`) on a private PipeWire graph: the binding to the
+//! `docs/internals/core-integration.md`) on a private PipeWire graph: the binding to the
 //! managed VC input, the capture of the microphone and the output into the VC input.
 //!
 //! Ignored by default: it starts `pipewire`, `wireplumber` and `pw-loopback` of its own. The
@@ -55,13 +55,13 @@ fn a_conversion_captures_its_microphone_and_plays_into_the_managed_vc_input() {
     assert_eq!(sink.name, graph::VC_SINK);
     assert_eq!(devices.bind(&source, false).expect("the binding from the observation"), sink);
     let moved = Endpoint { serial: source.serial + 1000, ..source.clone() };
-    assert_eq!(devices.bind(&moved, true).unwrap_err().code, "vc_source_changed");
+    assert_eq!(devices.bind(&moved, true).unwrap_err().code(), "vc_source_changed");
     let managed = graph::endpoint(&data, graph::MANAGED_SOURCE, "Audio/Source").expect("the managed microphone");
-    assert_eq!(devices.bind(&managed, true).unwrap_err().code, "source_bridge_feedback_source", "the route's own microphone would feed back");
+    assert_eq!(devices.bind(&managed, true).unwrap_err().code(), "source_bridge_feedback_source", "the route's own microphone would feed back");
 
     // A microphone that is no longer the node it was chosen as is not captured.
     let (refused, _, _) = callbacks();
-    assert_eq!(devices.capture(&moved, refused).start().unwrap_err().code, "asr_capture_endpoint_changed");
+    assert_eq!(devices.capture(&moved, refused).start().unwrap_err().code(), "asr_capture_endpoint_changed");
 
     // The capture hears what the microphone gives, at 48 kHz mono s16le.
     let playing = tone(&format!("{MIC}.sink"));

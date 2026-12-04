@@ -12,11 +12,13 @@ use crate::config::{Config, Environment};
 use crate::controller::{self, Core, Services};
 use crate::dispatch::{self, Dispatcher, Output};
 use crate::log::Log;
+use crate::protocol::ReplyTo;
+use crate::ui_snapshot::{Feed, Observer, UiSnapshot};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The exit code of a run whose start-up stopped on an internal error (a panic, or no thread to
 /// run it on). It is the code a Rust program that panics ends with, so the UI can name it.
@@ -53,6 +55,11 @@ pub struct Options {
     /// after a failed one, whose record would otherwise be lost.
     pub continue_logs: bool,
     pub services: Services,
+    /// Who hears each change the windows can see, numbered (`ui_snapshot`, #1352): the shell.
+    pub ui_observer: Option<Observer>,
+    /// The generation before this run's first change. The shell gives the last one it heard, so
+    /// the generations grow across runs.
+    pub first_generation: u64,
 }
 
 impl Options {
@@ -66,6 +73,8 @@ impl Options {
             logs: true,
             continue_logs: false,
             services: Services::default(),
+            ui_observer: None,
+            first_generation: 0,
         }
     }
 }
@@ -73,16 +82,26 @@ impl Options {
 struct LineOutput {
     sink: Sink,
     log: Arc<Log>,
+    /// Numbers each line and tells the shell of it (#1352).
+    feed: Arc<Feed>,
+    /// Hears that a line went out: what the switches need may have changed (#1333). Set once
+    /// the core is made, which is after this output.
+    readiness: std::sync::OnceLock<Arc<controller::readiness::Watch>>,
 }
 
 impl Output for LineOutput {
     fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
-        self.answer_for(status, endpoint, result, None);
+        self.answer_for(status, endpoint, result, &ReplyTo::default());
     }
 
-    fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, origin: Option<&Value>) {
+    fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, to: &ReplyTo) {
         self.log.response(status, endpoint, result);
-        (self.sink.line)(crate::protocol::response_line_for(status, endpoint, result, origin));
+        let line = crate::protocol::response_line_for(status, endpoint, result, to);
+        self.feed.send(line, status, endpoint, to.origin.as_ref(), &*self.sink.line);
+        // After the line, with no lock of the feed held: the watch only notes it.
+        if let Some(readiness) = self.readiness.get() {
+            readiness.poke();
+        }
     }
 
     fn received(&self, endpoint: &str, data: &Value) {
@@ -100,9 +119,13 @@ struct Inner {
     core: Arc<Core>,
     dispatcher: Arc<Dispatcher>,
     sink: Sink,
+    feed: Arc<Feed>,
     grace: Duration,
     ending: AtomicBool,
+    /// Set when the end begins, so that it happens once.
     exit_code: Mutex<Option<i32>>,
+    /// Set when the end is over: the log written and the sink told. [`Backend::wait`] waits for it.
+    ended: Mutex<Option<i32>>,
     exited: Condvar,
     /// The start-up ended and the endpoints opened. Set and read under its lock together with
     /// `ending`, so a start-up that ends at its deadline either opens or is stopped, not both.
@@ -128,8 +151,10 @@ impl Backend {
         log.step(&crate::shipped_libraries::use_libraries(&options.env.app_dir, &options.env.state_dir), None);
         let store = (options.services.secret_store)(&options.env);
         let config = Config::open_with(options.env.clone(), store);
-        let output = Arc::new(LineOutput { sink: sink.clone(), log: Arc::clone(&log) });
+        let feed = Arc::new(Feed::new(Arc::clone(&config), options.ui_observer, options.first_generation));
+        let output = Arc::new(LineOutput { sink: sink.clone(), log: Arc::clone(&log), feed: Arc::clone(&feed), readiness: std::sync::OnceLock::new() });
         let core = Core::new(config, Arc::clone(&log), output.clone(), options.services);
+        let _ = output.readiness.set(Arc::clone(core.readiness_watch()));
         let routes = controller::routes(&core);
         let stamp_core = Arc::clone(&core);
         let stamp: dispatch::Stamp = Arc::new(move |endpoint, data| stamp_core.stamp(endpoint, data));
@@ -139,9 +164,11 @@ impl Backend {
             core: Arc::clone(&core),
             dispatcher: Arc::clone(&dispatcher),
             sink,
+            feed,
             grace: options.grace,
             ending: AtomicBool::new(false),
             exit_code: Mutex::new(None),
+            ended: Mutex::new(None),
             exited: Condvar::new(),
             started: Mutex::new(false),
             started_changed: Condvar::new(),
@@ -188,6 +215,8 @@ impl Backend {
             self.inner.started_changed.notify_all();
         }
         self.inner.dispatcher.open();
+        // The windows hear that the core is ready, after the start-up's own line.
+        self.inner.feed.set_ready(true);
         if std::panic::catch_unwind(AssertUnwindSafe(|| core.after_init())).is_err() {
             core.log().error("The work after the start-up stopped on an internal error");
         }
@@ -220,6 +249,17 @@ impl Backend {
         &self.inner.dispatcher
     }
 
+    /// The core's state as the windows show it, now (`ui_snapshot`, #1352). With `settings`, and
+    /// once the core is ready, it holds every `/get/data/` read the start-up sends, read now: what
+    /// the settings window shows when it opens. The reads are made after the generation is read, so
+    /// a change after it may already show in them; a window takes the changes after the generation
+    /// all the same, and they say no less than the reads.
+    pub fn ui_snapshot(&self, settings: bool) -> UiSnapshot {
+        let (generation, slices) = self.inner.feed.current();
+        let settings = (settings && slices.status.ready).then(|| self.inner.core.snapshot_of(self.inner.dispatcher.routes()));
+        UiSnapshot { generation, slices, settings }
+    }
+
     /// One line from the UI.
     pub fn write_line(&self, line: &str) {
         if self.inner.ending.load(Ordering::SeqCst) {
@@ -242,20 +282,25 @@ impl Backend {
         self.finish(-1, true);
     }
 
-    /// [`Backend::kill`], then waits up to `limit` until the core has stopped what it ran and
-    /// saved the settings. A new run on the same settings folder starts only after that, so it
-    /// finds the ports free and its settings are not overwritten by the old run's last save.
-    /// False when the stop took longer.
+    /// [`Backend::kill`], then waits up to `limit` until the core has stopped what it ran, saved
+    /// the settings and written its log. A new run on the same settings folder starts only after
+    /// that, so it finds the ports free, its settings are not overwritten by the old run's last
+    /// save, and the old run's lines come before its own. False when the stop or the log took
+    /// longer: the old run's last lines may then come after the new run's.
     pub fn kill_and_wait(&self, limit: Duration) -> bool {
         self.kill();
+        let deadline = Instant::now() + limit;
         let core = Arc::clone(&self.inner.core);
         let (done, stopped) = std::sync::mpsc::channel();
         // A second shutdown returns once the first one, already running, has finished.
         let spawned = std::thread::Builder::new().name("backend_stop_wait".into()).spawn(move || {
             core.shutdown();
-            let _ = done.send(());
+            // The old run's last lines go before the new run's in a log it continues (#1797), in
+            // what is left of the same limit.
+            let written = core.log().flush(deadline.saturating_duration_since(Instant::now()));
+            let _ = done.send(written);
         });
-        spawned.is_ok() && stopped.recv_timeout(limit).is_ok()
+        spawned.is_ok() && stopped.recv_timeout(limit).unwrap_or(false)
     }
 
     /// The graceful stop with a hard deadline (`escalateShutdown`), once.
@@ -303,15 +348,23 @@ impl Backend {
         if closed.is_err() {
             self.inner.core.log().error("The run could not be closed cleanly");
         }
+        // The log writes on threads of its own (#1797): what it was handed reaches the files before
+        // anyone hears the end, as the process may exit then. A disk that stalls holds the end up
+        // for the limit at most.
+        self.inner.core.log().flush(crate::log::FLUSH_LIMIT);
+        // Before the end: a window that hears the end knows the core is no longer ready.
+        self.inner.feed.set_ready(false);
         (self.inner.sink.exit)(code);
+        *self.inner.ended.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(code);
         self.inner.exited.notify_all();
     }
 
-    /// The exit code once the run has ended.
+    /// The exit code once the run has ended: its log written, as far as [`crate::log::FLUSH_LIMIT`]
+    /// allowed, and the sink told. A caller may end the process then.
     pub fn wait(&self, timeout: Duration) -> Option<i32> {
-        let exit = self.inner.exit_code.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (exit, _) = self.inner.exited.wait_timeout_while(exit, timeout, |code| code.is_none())
+        let ended = self.inner.ended.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (ended, _) = self.inner.exited.wait_timeout_while(ended, timeout, |code| code.is_none())
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *exit
+        *ended
     }
 }

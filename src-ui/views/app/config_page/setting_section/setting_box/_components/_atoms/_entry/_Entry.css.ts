@@ -3,6 +3,8 @@ import { vars } from "../../../../../../../theme/vars.css.ts";
 
 export const is_activated = style({});
 export const is_disabled = style({});
+// Paths, addresses and codes (#476, #1535): the monospace stack, as the kit's TextField's `mono`.
+export const mono = style({});
 
 export const entry_container = style({
     width: "100%",
@@ -36,5 +38,6 @@ export const entry_input_area = style({
     borderRadius: `calc(${vars.vox_radius} - 0.1rem)`,
     selectors: {
         [`&.${is_disabled}`]: { color: vars.dark_500_color, pointerEvents: "none" },
+        [`&.${mono}`]: { fontFamily: "var(--vox_font_mono)" },
     },
 });

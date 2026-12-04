@@ -143,6 +143,12 @@ impl Run {
         self.ui.request("/run/enable_tts", Some(json!({ "generation": generation })))
     }
 
+    /// Waits until the route has confirmed the mute (`phase` muted): a resume is refused before
+    /// that (`voice_route_not_ready`), as the UI's resume is (routeState.ts, resumeAllowed).
+    fn mute_confirmed(&self) {
+        common::net::eventually("the mute is confirmed", || self.route()["phase"] == "muted");
+    }
+
     fn route(&self) -> Value {
         self.ui.ok("/get/data/voice_route", None)
     }
@@ -228,6 +234,7 @@ fn chat_is_spoken_once_into_the_managed_microphone_and_every_stop_silences_it() 
     run.send("muted-before-resume");
     run.heard.stays_quiet(Duration::from_millis(1500), "before the resume");
 
+    run.mute_confirmed();
     run.ui.ok("/run/resume_voice", None);
     common::net::eventually("the gate opens", || run.route()["observed_muted"] == false);
     assert!(!muted(), "the managed microphone stayed muted after a resume");
@@ -248,6 +255,8 @@ fn chat_is_spoken_once_into_the_managed_microphone_and_every_stop_silences_it() 
     common::net::eventually("the gate closes", || muted());
     run.send("while-muted");
     run.heard.stays_quiet(Duration::from_millis(1500), "while muted");
+    // The graph is muted before the core has confirmed it: a resume is refused until then.
+    run.mute_confirmed();
     run.ui.ok("/run/resume_voice", None);
     common::net::eventually("the gate opens again", || run.route()["observed_muted"] == false);
 

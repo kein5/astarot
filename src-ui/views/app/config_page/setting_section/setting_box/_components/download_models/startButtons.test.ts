@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 
@@ -18,10 +18,12 @@ test("#462: every download review's start button is the primary button", () => {
         for (const match of text.matchAll(/"model_downloads\.start"/g)) {
             const opened = Math.max(text.lastIndexOf("<button", match.index), text.lastIndexOf("<Button", match.index));
             const button = text.slice(opened, match.index);
-            starts.push({ file: file.slice(root.length), primary: button.includes('className="primary"') || button.startsWith('<Button tone="primary"') });
+            // The path with "/" between its folders, on Windows too.
+            starts.push({ file: file.slice(root.length).split(sep).join("/"), primary: button.includes('className="primary"') || button.startsWith('<Button tone="primary"') });
         }
     }
-    // The built-in CTranslate2 review had one too, until #1015.
-    assert.ok(starts.length >= 2, "the voice and chat reading reviews");
+    // The built-in CTranslate2 review had one too, until #1015. The voice and chat reading pages share
+    // theirs (catalogCard.tsx, #1332).
+    assert.ok(starts.some(start => start.file.endsWith("advanced_settings/catalogCard.tsx")), "the voice and chat reading review");
     assert.deepEqual(starts.filter(start => !start.primary), []);
 });

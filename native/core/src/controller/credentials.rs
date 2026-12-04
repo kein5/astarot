@@ -14,6 +14,8 @@
 
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, error, ok};
+use crate::config::{Config, Setting, keys};
+use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
@@ -25,22 +27,22 @@ struct Translation {
     name: &'static str,
     /// The key in `AUTH_KEYS` and `SELECTABLE_TRANSLATION_ENGINE_STATUS`.
     engine: &'static str,
-    list: &'static str,
-    selected: &'static str,
+    list: Setting<Vec<Value>>,
+    selected: Setting<Option<String>>,
     /// Whether the endpoints wait for start-up (`"status": False` in Python's `mapping`).
     wait: bool,
 }
 
 const TRANSLATION: [Translation; 5] = [
-    Translation { name: "plamo", engine: "Plamo_API", list: "SELECTABLE_PLAMO_MODEL_LIST", selected: "SELECTED_PLAMO_MODEL", wait: WAIT },
-    Translation { name: "gemini", engine: "Gemini_API", list: "SELECTABLE_GEMINI_MODEL_LIST", selected: "SELECTED_GEMINI_MODEL", wait: OPEN },
-    Translation { name: "openai", engine: "OpenAI_API", list: "SELECTABLE_OPENAI_MODEL_LIST", selected: "SELECTED_OPENAI_MODEL", wait: OPEN },
-    Translation { name: "groq", engine: "Groq_API", list: "SELECTABLE_GROQ_MODEL_LIST", selected: "SELECTED_GROQ_MODEL", wait: OPEN },
+    Translation { name: "plamo", engine: "Plamo_API", list: keys::SELECTABLE_PLAMO_MODEL_LIST, selected: keys::SELECTED_PLAMO_MODEL, wait: WAIT },
+    Translation { name: "gemini", engine: "Gemini_API", list: keys::SELECTABLE_GEMINI_MODEL_LIST, selected: keys::SELECTED_GEMINI_MODEL, wait: OPEN },
+    Translation { name: "openai", engine: "OpenAI_API", list: keys::SELECTABLE_OPENAI_MODEL_LIST, selected: keys::SELECTED_OPENAI_MODEL, wait: OPEN },
+    Translation { name: "groq", engine: "Groq_API", list: keys::SELECTABLE_GROQ_MODEL_LIST, selected: keys::SELECTED_GROQ_MODEL, wait: OPEN },
     Translation {
         name: "openrouter",
         engine: "OpenRouter_API",
-        list: "SELECTABLE_OPENROUTER_MODEL_LIST",
-        selected: "SELECTED_OPENROUTER_MODEL",
+        list: keys::SELECTABLE_OPENROUTER_MODEL_LIST,
+        selected: keys::SELECTED_OPENROUTER_MODEL,
         wait: OPEN,
     },
 ];
@@ -49,127 +51,127 @@ const TRANSLATION: [Translation; 5] = [
 struct Transcription {
     name: &'static str,
     engine: &'static str,
-    list: &'static str,
-    selected: &'static str,
+    list: Setting<Vec<Value>>,
+    selected: Setting<Option<String>>,
 }
 
 const TRANSCRIPTION: [Transcription; 4] = [
     Transcription {
         name: "groq_whisper",
         engine: "Groq_Whisper",
-        list: "SELECTABLE_GROQ_WHISPER_MODEL_LIST",
-        selected: "SELECTED_GROQ_WHISPER_MODEL",
+        list: keys::SELECTABLE_GROQ_WHISPER_MODEL_LIST,
+        selected: keys::SELECTED_GROQ_WHISPER_MODEL,
     },
     Transcription {
         name: "openai_whisper",
         engine: "OpenAI_Whisper",
-        list: "SELECTABLE_OPENAI_WHISPER_MODEL_LIST",
-        selected: "SELECTED_OPENAI_WHISPER_MODEL",
+        list: keys::SELECTABLE_OPENAI_WHISPER_MODEL_LIST,
+        selected: keys::SELECTED_OPENAI_WHISPER_MODEL,
     },
     Transcription {
         name: "custom_whisper",
         engine: "Custom_Whisper",
-        list: "SELECTABLE_CUSTOM_WHISPER_MODEL_LIST",
-        selected: "SELECTED_CUSTOM_WHISPER_MODEL",
+        list: keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST,
+        selected: keys::SELECTED_CUSTOM_WHISPER_MODEL,
     },
-    Transcription { name: "deepgram", engine: "Deepgram", list: "SELECTABLE_DEEPGRAM_MODEL_LIST", selected: "SELECTED_DEEPGRAM_MODEL" },
+    Transcription { name: "deepgram", engine: "Deepgram", list: keys::SELECTABLE_DEEPGRAM_MODEL_LIST, selected: keys::SELECTED_DEEPGRAM_MODEL },
 ];
 
 /// The `_list` / `_model` notification names of a settings key (`selectable_x_model_list`).
-fn notification(key: &str) -> String {
-    key.to_lowercase()
+fn notification<T>(key: Setting<T>) -> String {
+    key.name().to_lowercase()
 }
 
 impl Core {
     /// Marks an engine unavailable in one of the status maps.
-    fn mark_unavailable(&self, status_key: &str, engine: &str) {
-        let mut status = self.config().get(status_key);
+    fn mark_unavailable(&self, status_key: Setting<Value>, engine: &str) {
+        let mut status = self.config().read(status_key);
         if let Some(map) = status.as_object_mut() {
             map.insert(engine.to_string(), json!(false));
         }
-        self.config().put(status_key, status);
+        self.config().store_json(status_key, status);
     }
 
     /// Empties a model list and its choice, and tells the UI (`setattr(config, ..., [])`, `None`).
-    fn forget_models(&self, list: &str, selected: &str) {
-        self.config().put(list, json!([]));
-        self.config().put(selected, Value::Null);
-        self.notify(&notification(list), self.config().get(list));
-        self.notify(&notification(selected), self.config().get(selected));
+    fn forget_models(&self, list: Setting<Vec<Value>>, selected: Setting<Option<String>>) {
+        self.config().store_json(list, json!([]));
+        self.config().store_json(selected, Value::Null);
+        self.notify(&notification(list), self.config().read_json(list));
+        self.notify(&notification(selected), self.config().read_json(selected));
     }
 
     /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models).
-    pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(&str, &str)>) -> Reply {
+    pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential("AUTH_KEYS", engine, None).is_err() {
+        if self.config().update_key(keys::AUTH_KEYS, engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
         if let Some((list, selected)) = models {
             self.forget_models(list, selected);
         }
-        self.mark_unavailable("SELECTABLE_TRANSLATION_ENGINE_STATUS", engine);
+        self.mark_unavailable(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, engine);
         self.update_translation_engine_and_list();
-        ok(self.config().get("AUTH_KEYS")[engine].clone())
+        ok(self.config().read_json(keys::AUTH_KEYS)[engine].clone())
     }
 
     /// `delGroqWhisperAuthKey` and the other recognition services.
     fn delete_transcription_key(&self, service: &Transcription) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_credential("TRANSCRIPTION_AUTH_KEYS", service.engine, None).is_err() {
+        if self.config().update_key(keys::TRANSCRIPTION_AUTH_KEYS, service.engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
         if service.engine == "Deepgram" {
             // The Deepgram languages go with its models (`DEEPGRAM_MODEL_LANGUAGES = {}`).
-            self.config().put("DEEPGRAM_MODEL_LANGUAGES", json!({}));
+            self.config().store_json(keys::DEEPGRAM_MODEL_LANGUAGES, json!({}));
         }
         self.forget_models(service.list, service.selected);
-        self.mark_unavailable("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS", service.engine);
+        self.mark_unavailable(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, service.engine);
         self.update_transcription_engine(None);
         // Decision 74 (b): with Deepgram selected, its languages are unknown now and the list
         // grows to the whole table; Python did not tell the list again.
-        if service.engine == "Deepgram" && self.config().get_str("SELECTED_TRANSCRIPTION_ENGINE") == "Deepgram" {
+        if service.engine == "Deepgram" && self.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default() == "Deepgram" {
             self.notify("selectable_language_list", json!(self.language_and_country_list()));
         }
-        ok(self.config().get("TRANSCRIPTION_AUTH_KEYS")[service.engine].clone())
+        ok(self.config().read_json(keys::TRANSCRIPTION_AUTH_KEYS)[service.engine].clone())
     }
 
     /// `setOpenAICompatibleURL` and `setCustomWhisperURL`: a new destination for a saved key
-    /// needs the key again, so the URL changes only while no key is saved.
-    fn set_endpoint_url(&self, key: &str, credentials: &str, provider: &str, invalid: &'static str, data: &Value) -> Reply {
+    /// needs the key again, so the URL changes only while no key is saved (`key_saved`).
+    fn set_endpoint_url(&self, key: Setting<String>, key_saved: impl Fn(&Config) -> bool, invalid: UiErrorCode, data: &Value) -> Reply {
         let url = match data {
             Value::String(s) => s.trim().to_string(),
-            _ => return error(invalid, self.config().get(key)),
+            _ => return error(invalid, self.config().read_json(key)),
         };
         if validate_api_url(&url, false).is_err() {
-            return error(invalid, self.config().get(key));
+            return error(invalid, self.config().read_json(key));
         }
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().get(key) == json!(url) {
-            return ok(self.config().get(key));
+        if self.config().read_json(key) == json!(url) {
+            return ok(self.config().read_json(key));
         }
-        let saved = &self.config().get(credentials)[provider];
-        if saved.as_str().is_some_and(|s| !s.is_empty()) {
-            return error("CREDENTIAL_REENTRY_REQUIRED", self.config().get(key));
+        if key_saved(self.config()) {
+            return error(UiErrorCode::CredentialReentryRequired, self.config().read_json(key));
         }
-        if self.config().set(key, json!(url)).is_err() {
+        if self.config().write_json(key, json!(url)).is_err() {
             return Reply::status(500, "Internal error");
         }
-        ok(self.config().get(key))
+        ok(self.config().read_json(key))
     }
 }
 
-fn read(core: &Arc<Core>, map: &'static str, provider: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+/// A service's key as the setting stores it: the string, or `null` for none.
+fn read<T: 'static>(core: &Arc<Core>, map: Setting<T>, provider: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
-    move |_| ok(core.config().get(map)[provider].clone())
+    move |_| ok(core.config().read_json(map)[provider].clone())
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     // Translation
-    b.add("/get/data/deepl_auth_key", WAIT, read(b.core, "AUTH_KEYS", "DeepL_API"));
+    b.add("/get/data/deepl_auth_key", WAIT, read(b.core, keys::AUTH_KEYS, "DeepL_API"));
     b.with("/delete/data/deepl_auth_key", WAIT, |core, _| core.delete_translation_key("DeepL_API", None));
     for provider in TRANSLATION {
         let Translation { name, engine, list, selected, wait } = provider;
-        b.add(&format!("/get/data/{name}_auth_key"), wait, read(b.core, "AUTH_KEYS", engine));
+        b.add(&format!("/get/data/{name}_auth_key"), wait, read(b.core, keys::AUTH_KEYS, engine));
         b.with(&format!("/delete/data/{name}_auth_key"), wait, move |core, _| {
             core.delete_translation_key(engine, Some((list, selected)))
         });
@@ -177,43 +179,39 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         b.get(&format!("/get/data/selected_{name}_model"), wait, selected);
     }
 
-    b.add("/get/data/openai_compatible_auth_key", OPEN, read(b.core, "AUTH_KEYS", "OpenAI_Compatible"));
+    b.add("/get/data/openai_compatible_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "OpenAI_Compatible"));
     b.with("/delete/data/openai_compatible_auth_key", OPEN, |core, _| {
         core.delete_translation_key(
             "OpenAI_Compatible",
-            Some(("SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST", "SELECTED_OPENAI_COMPATIBLE_MODEL")),
+            Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
         )
     });
-    b.get("/get/data/openai_compatible_url", OPEN, "OPENAI_COMPATIBLE_URL");
+    b.get("/get/data/openai_compatible_url", OPEN, keys::OPENAI_COMPATIBLE_URL);
     b.with("/set/data/openai_compatible_url", OPEN, |core, data| {
-        core.set_endpoint_url("OPENAI_COMPATIBLE_URL", "AUTH_KEYS", "OpenAI_Compatible", "CONNECTION_OPENAI_COMPATIBLE_URL_INVALID", data)
+        let key_saved = |config: &Config| config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
+        core.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, data)
     });
-    b.get("/get/data/selectable_openai_compatible_model_list", OPEN, "SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST");
-    b.get("/get/data/selected_openai_compatible_model", OPEN, "SELECTED_OPENAI_COMPATIBLE_MODEL");
-    b.get("/get/data/lmstudio_url", OPEN, "LMSTUDIO_URL");
-    b.get("/get/data/selected_lmstudio_model", OPEN, "SELECTED_LMSTUDIO_MODEL");
-    b.get("/get/data/selected_ollama_model", OPEN, "SELECTED_OLLAMA_MODEL");
+    b.get("/get/data/selectable_openai_compatible_model_list", OPEN, keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST);
+    b.get("/get/data/selected_openai_compatible_model", OPEN, keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
+    b.get("/get/data/lmstudio_url", OPEN, keys::LMSTUDIO_URL);
+    b.get("/get/data/selected_lmstudio_model", OPEN, keys::SELECTED_LMSTUDIO_MODEL);
+    b.get("/get/data/selected_ollama_model", OPEN, keys::SELECTED_OLLAMA_MODEL);
     // Core only (#277): the Ollama URL and the official machine translation APIs.
-    b.get("/get/data/ollama_url", OPEN, "OLLAMA_URL");
-    b.add("/get/data/google_cloud_auth_key", OPEN, read(b.core, "AUTH_KEYS", "Google_Cloud_API"));
+    b.get("/get/data/ollama_url", OPEN, keys::OLLAMA_URL);
+    b.add("/get/data/google_cloud_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "Google_Cloud_API"));
     b.with("/delete/data/google_cloud_auth_key", OPEN, |core, _| core.delete_translation_key("Google_Cloud_API", None));
-    b.get("/get/data/papago_client_id", OPEN, "PAPAGO_CLIENT_ID");
-    b.add("/get/data/papago_auth_key", OPEN, read(b.core, "AUTH_KEYS", "Papago_API"));
+    b.get("/get/data/papago_client_id", OPEN, keys::PAPAGO_CLIENT_ID);
+    b.add("/get/data/papago_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "Papago_API"));
     b.with("/delete/data/papago_auth_key", OPEN, |core, _| core.delete_translation_key("Papago_API", None));
 
     // Recognition
     for service in TRANSCRIPTION {
         let name = service.name;
-        b.add(&format!("/get/data/{name}_auth_key"), OPEN, read(b.core, "TRANSCRIPTION_AUTH_KEYS", service.engine));
+        b.add(&format!("/get/data/{name}_auth_key"), OPEN, read(b.core, keys::TRANSCRIPTION_AUTH_KEYS, service.engine));
         b.with(&format!("/delete/data/{name}_auth_key"), OPEN, move |core, _| core.delete_transcription_key(&service));
     }
     b.with("/set/data/custom_whisper_url", OPEN, |core, data| {
-        core.set_endpoint_url(
-            "TRANSCRIPTION_CUSTOM_URL",
-            "TRANSCRIPTION_AUTH_KEYS",
-            "Custom_Whisper",
-            "CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID",
-            data,
-        )
+        let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
+        core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, data)
     });
 }

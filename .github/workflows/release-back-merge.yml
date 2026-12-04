@@ -2,7 +2,7 @@
 # (tools/release_automation.py, issue #417). It never merges; conflicts are resolved on the branch.
 # A pull request opened with this job's token starts no pull request workflows: a maintainer closes
 # and reopens it, or pushes to it, to run the checks.
-name: Open ASTAROT back-merge pull request
+name: "Release: back-merge pull request"
 on:
   release:
     types: [published]

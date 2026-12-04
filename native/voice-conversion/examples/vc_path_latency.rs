@@ -167,7 +167,7 @@ mod windows_main {
     impl Capture for LoopbackMicrophone {
         fn start(&mut self) -> astarot_audio_routing::Result<()> {
             let Some(CaptureCallbacks { mut on_audio, on_error }) = self.callbacks.take() else {
-                return Err(astarot_audio_routing::Error::runtime("source_bridge_capture_failed"));
+                return Err(astarot_audio_routing::Error::new(astarot_audio_routing::Code::SourceBridgeCaptureFailed));
             };
             let (capture, format) = DeviceCapture::start(
                 DeviceTarget::Identity(identity(&self.device)),

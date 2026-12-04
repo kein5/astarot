@@ -1,12 +1,12 @@
-//! The four servers of the app, one per profile, with the generations that keep a late
-//! Stop or a late end from acting on a newer start.
+//! The servers of the app, one per profile ([`crate::profiles::PROFILES`]), with the generations
+//! that keep a late Stop or a late end from acting on a newer start.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::server::{Health, Hooks, Launch, SpeechServer, State};
 use crate::settings::{Profile, StartOptions};
-use crate::{codes, Code};
+use crate::Code;
 
 /// A profile's state, with the generation a start has to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,7 +24,8 @@ struct Slot {
 
 struct Shared {
     closed: bool,
-    slots: [Slot; 4],
+    /// One per profile, in [`Profile::ALL`] order.
+    slots: [Slot; Profile::ALL.len()],
     next_owner: u64,
 }
 
@@ -52,17 +53,24 @@ impl SpeechServers {
     /// `on_end` is replaced by this owner's.
     pub fn with_hooks(launch: Launch, on_end: Option<EndHook>, hooks: Option<ServerHooks>) -> SpeechServers {
         let slot = || Slot { owner: None, generation: 0, run: None };
-        let shared = Shared { closed: false, slots: [slot(), slot(), slot(), slot()], next_owner: 0 };
+        let shared = Shared { closed: false, slots: std::array::from_fn(|_| slot()), next_owner: 0 };
         SpeechServers { inner: Arc::new(Inner { launch, shared: Mutex::new(shared), on_end, hooks }) }
     }
 
-    pub fn state(&self) -> [(Profile, ProfileState); 4] {
+    pub fn state(&self) -> [(Profile, ProfileState); Profile::ALL.len()] {
         let shared = self.inner.shared.lock().unwrap();
-        Profile::ALL.map(|profile| {
-            let slot = &shared.slots[profile.index()];
-            let health = slot.owner.as_ref().map_or_else(Health::stopped, |(_, owner)| owner.health());
-            (profile, ProfileState { health, generation: slot.generation })
-        })
+        Profile::ALL.map(|profile| (profile, Self::state_of(&shared, profile)))
+    }
+
+    /// One profile's state, as [`SpeechServers::state`] gives it.
+    pub fn profile_state(&self, profile: Profile) -> ProfileState {
+        Self::state_of(&self.inner.shared.lock().unwrap(), profile)
+    }
+
+    fn state_of(shared: &Shared, profile: Profile) -> ProfileState {
+        let slot = &shared.slots[profile.index()];
+        let health = slot.owner.as_ref().map_or_else(Health::stopped, |(_, owner)| owner.health());
+        ProfileState { health, generation: slot.generation }
     }
 
     /// The address of a ready server.
@@ -71,8 +79,21 @@ impl SpeechServers {
         let health = shared.slots[profile.index()].owner.as_ref().map(|(_, owner)| owner.health());
         match health {
             Some(Health { state: State::Ready, base_url: Some(url), .. }) if !shared.closed => Ok(url),
-            _ => Err(codes::NOT_READY),
+            _ => Err(Code::SpeechServerNotReady),
         }
+    }
+
+    /// The file that run `run` of `profile` could not read ([`Code::SpeechServerModelUnreadable`]),
+    /// from the start options its owner gave that run (#517), for the owner to lead to the file's
+    /// download again. None when the profile's last run is another one (a newer start's options
+    /// are not the failed run's), or when that run did not fail so.
+    pub fn unreadable_file(&self, profile: Profile, run: u64) -> Option<String> {
+        let shared = self.inner.shared.lock().unwrap();
+        let slot = &shared.slots[profile.index()];
+        if slot.run != Some(run) {
+            return None;
+        }
+        slot.owner.as_ref()?.1.unreadable_file()
     }
 
     pub fn current_run(&self, profile: Profile) -> Option<u64> {
@@ -84,14 +105,14 @@ impl SpeechServers {
     pub fn start(&self, profile: Profile, options: StartOptions, expected_generation: u64) -> Result<(), Code> {
         let mut shared = self.inner.shared.lock().unwrap();
         if shared.closed {
-            return Err(codes::CLOSED);
+            return Err(Code::SpeechServerClosed);
         }
         if expected_generation != shared.slots[profile.index()].generation {
-            return Err(codes::STALE_START);
+            return Err(Code::SpeechServerStaleStart);
         }
         if let Some((_, old)) = &shared.slots[profile.index()].owner {
             if matches!(old.health().state, State::Ready | State::Preparing) || !old.close(Duration::ZERO) {
-                return Err(codes::BUSY);
+                return Err(Code::SpeechServerBusy);
             }
         }
         let run = shared.slots[profile.index()].generation + 1;

@@ -198,7 +198,7 @@ test("production sources have no dynamic code or unreviewed resource loaders", (
 });
 
 // A modal Radix Popover locks the page's scrolling with a <style> made at run time, which the
-// policy does not allow (no unsafe-inline): the app's popovers are never modal (kit/Popover.tsx).
+// policy does not allow (no unsafe-inline): the app's popovers are never modal (packages/segal/src/Popover.tsx).
 test("no popover of the app is modal", () => {
     for (const file of files("src-ui").filter(name => /\.tsx$/.test(name) && !/\.test\./.test(name))) {
         // The element's props run to its first ">" that does not end an arrow function.
@@ -228,8 +228,9 @@ test("emitted production dependencies and HTML agree with the policy (run after 
         return;
     }
     const built = files("dist");
-    assert.deepEqual(built.filter(file => file.endsWith(".html")).sort(), ["dist/caption-overlay.html",
-        "dist/companion-handle.html", "dist/companion-panel.html", "dist/index.html", "dist/quick-chat.html", "dist/settings.html", "dist/vr.html"]);
+    assert.deepEqual(built.filter(file => file.endsWith(".html")).sort(), ["dist/avatar-overlay.html", "dist/caption-overlay.html",
+        "dist/companion-handle.html", "dist/companion-panel.html", "dist/index.html", "dist/quick-chat.html", "dist/settings.html", "dist/talk-ai-pill.html",
+        "dist/vr.html"]);
     const hashes: string[] = [];
     let styleInjectors = 0, precedenceStyles = 0, scrollLockStyles = 0;
     for (const file of built) {

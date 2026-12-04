@@ -123,7 +123,7 @@ impl App {
         let updates = Arc::new(Mutex::new(Vec::new()));
         let heard = updates.clone();
         let settings = SessionSettings { instructions: "Answer in Japanese.".into(), voice: Some("marin".into()), turns };
-        let talk = Talk::start(service, settings, options, Box::new(move |update| heard.lock().unwrap().push(update)));
+        let talk = astarot_talk_ai::openai::start(service, settings, options, Box::new(move |update| heard.lock().unwrap().push(update)));
         App { talk: Some(talk), updates }
     }
 

@@ -18,9 +18,10 @@ class MutationChangedTests(unittest.TestCase):
         self.assertIn("src-ui/views/**/*.tsx", self.include)
         changed = [
             "src-ui/logics/voice/modelCatalog.ts",
-            "src-ui/views/kit/Button.tsx",
-            "src-ui/views/kit/Button.css.ts",
-            "src-ui/views/kit/kit.test.ts",
+            "src-ui/views/app/App.tsx",
+            "packages/segal/src/Button.tsx",
+            "packages/segal/src/Button.css.ts",
+            "packages/segal/src/kit.test.ts",
             "src-ui/logics/test/hookHarness.ts",
             "src-ui/logics/_test_data.ts",
             "src-ui/inertAttribute.d.ts",
@@ -29,7 +30,7 @@ class MutationChangedTests(unittest.TestCase):
             "native/ops/src/downloads/catalog.rs",
         ]
         self.assertEqual(subject.ui_sources(changed, self.include, self.exclude),
-                         ["src-ui/logics/voice/modelCatalog.ts", "src-ui/views/kit/Button.tsx"])
+                         ["src-ui/logics/voice/modelCatalog.ts", "src-ui/views/app/App.tsx", "packages/segal/src/Button.tsx"])
 
     def test_a_rust_crate_counts_when_its_sources_changed(self):
         changed = ["native/ops/src/downloads/catalog.rs", "native/ops/tests/downloads.rs", "native/core/src/voice_settings.rs",
@@ -39,7 +40,7 @@ class MutationChangedTests(unittest.TestCase):
     def test_the_core_runs_in_place_with_its_unit_tests_and_the_others_in_parallel(self):
         diff = Path("change.diff")
         self.assertEqual(subject.rust_command("native/core", diff, None),
-                         ["cargo", "mutants", "--in-diff", "change.diff", "--cargo-arg=--locked", "--in-place", "--", "--lib"])
+                         ["cargo", "mutants", "--in-diff", "change.diff", "--cargo-arg=--locked", "--output", ".", "--in-place", "--", "--lib"])
         self.assertEqual(subject.rust_command("native/ops", diff, None)[-2:], ["-j", "4"])
         self.assertEqual(subject.rust_command("native/ops", diff, 2)[-2:], ["-j", "2"])
 

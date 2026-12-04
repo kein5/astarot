@@ -9,7 +9,7 @@
 //! [`capture_pipewire.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/capture_pipewire.py
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
-use crate::capture::{Source, media_class};
+use crate::capture::{CaptureError, Code, Source, media_class};
 use serde_json::Value;
 use astarot_audio_routing::graph::{self, Endpoint};
 
@@ -29,15 +29,15 @@ pub(crate) fn refused_name(name: &str) -> bool {
 /// is not one of VRCT's own. A node that is VRCT's own or a name the helper cannot take is
 /// refused with `asr_capture_endpoint_invalid` or `asr_capture_feedback_endpoint`; a node that
 /// is missing or not of the kind asked for, with the graph's own code.
-pub(crate) fn select(graph: &[Value], name: &str, source: Source) -> Result<Endpoint, String> {
-    let endpoint = graph::endpoint(graph, name, media_class(source)).map_err(|e| e.code)?;
+pub(crate) fn select(graph: &[Value], name: &str, source: Source) -> Result<Endpoint, CaptureError> {
+    let endpoint = graph::endpoint(graph, name, media_class(source))?;
     if refused_name(name) {
-        return Err("asr_capture_endpoint_invalid".into());
+        return Err(Code::AsrCaptureEndpointInvalid.into());
     }
-    let node = graph::node(graph, name).map_err(|e| e.code)?;
+    let node = graph::node(graph, name)?;
     let props = graph::props(node);
     if props.is_some_and(|p| graph::has_route_marker(p) || p.contains_key(LEGACY_CAPTURE_MARKER)) {
-        return Err("asr_capture_feedback_endpoint".into());
+        return Err(Code::AsrCaptureFeedbackEndpoint.into());
     }
     Ok(endpoint)
 }
@@ -47,7 +47,7 @@ pub(crate) fn select(graph: &[Value], name: &str, source: Source) -> Result<Endp
 /// default is used instead: capturing VRCT's output would recognise its own speech. When only
 /// VRCT's nodes are defaults the answer is `realtime_default_endpoint_feedback`; when there is no
 /// usable default, `realtime_default_endpoint_missing`.
-pub(crate) fn default_endpoint(graph: &[Value], source: Source) -> Result<Endpoint, String> {
+pub(crate) fn default_endpoint(graph: &[Value], source: Source) -> Result<Endpoint, CaptureError> {
     let kind = if source == Source::Mic { "source" } else { "sink" };
     let mut entries = std::collections::HashMap::new();
     for item in graph.iter() {
@@ -71,11 +71,11 @@ pub(crate) fn default_endpoint(graph: &[Value], source: Source) -> Result<Endpoi
         let Some(name) = value["name"].as_str().filter(|n| !n.is_empty()) else { continue };
         match select(graph, name, source) {
             Ok(endpoint) => return Ok(endpoint),
-            Err(code) if code == "asr_capture_endpoint_invalid" || code == "asr_capture_feedback_endpoint" => blocked = true,
+            Err(CaptureError::Own(Code::AsrCaptureEndpointInvalid | Code::AsrCaptureFeedbackEndpoint)) => blocked = true,
             Err(_) => continue,
         }
     }
-    Err(if blocked { "realtime_default_endpoint_feedback" } else { "realtime_default_endpoint_missing" }.into())
+    Err(if blocked { Code::RealtimeDefaultEndpointFeedback } else { Code::RealtimeDefaultEndpointMissing }.into())
 }
 
 #[cfg(test)]
@@ -106,13 +106,13 @@ mod tests {
         graph
     }
 
-    fn name(result: Result<Endpoint, String>) -> String {
+    fn name(result: Result<Endpoint, CaptureError>) -> String {
         match result {
             Ok(endpoint) => {
                 assert_eq!(endpoint.cookie, 7);
                 endpoint.name
             }
-            Err(code) => code,
+            Err(error) => error.code().to_owned(),
         }
     }
 
@@ -157,12 +157,12 @@ mod tests {
             (long.as_str(), "Audio/Sink"),
         ]);
         for (node, source) in [("astarot.managed.mix", Source::Speaker), ("astarot.asr.capture.mic", Source::Mic), ("bad\0name", Source::Speaker), (long.as_str(), Source::Speaker)] {
-            assert_eq!(select(&graph, node, source).unwrap_err(), "asr_capture_endpoint_invalid", "{node:?}");
+            assert_eq!(select(&graph, node, source).unwrap_err(), Code::AsrCaptureEndpointInvalid, "{node:?}");
         }
         // The names of 0.6.0 and earlier, while they are read (ADR-014, 2.11).
         if app_identity_reads_legacy() {
             for (node, source) in [("vrct.managed.mix", Source::Speaker), ("vrct.asr.capture.mic", Source::Mic)] {
-                assert_eq!(select(&graph, node, source).unwrap_err(), "asr_capture_endpoint_invalid", "{node:?}");
+                assert_eq!(select(&graph, node, source).unwrap_err(), Code::AsrCaptureEndpointInvalid, "{node:?}");
             }
         }
         // A node the app marked as its own, under another name.
@@ -177,11 +177,15 @@ mod tests {
                     item["info"]["props"][marker] = json!("v1");
                 }
             }
-            assert_eq!(select(&marked, "loopback.sink", Source::Speaker).unwrap_err(), "asr_capture_feedback_endpoint", "{marker}");
+            assert_eq!(select(&marked, "loopback.sink", Source::Speaker).unwrap_err(), Code::AsrCaptureFeedbackEndpoint, "{marker}");
         }
-        // A node of the other kind, or none, keeps the graph's code.
-        assert_eq!(select(&graph, "alsa_input.mic", Source::Speaker).unwrap_err(), "source_bridge_endpoint_invalid");
-        assert_eq!(select(&graph, "gone", Source::Speaker).unwrap_err(), "source_bridge_endpoint_missing_or_ambiguous");
+        // A node of the other kind, or none, keeps the graph's code: the route's error.
+        let route = |code: astarot_audio_routing::Code| CaptureError::Route(code.into());
+        assert_eq!(select(&graph, "alsa_input.mic", Source::Speaker).unwrap_err(), route(astarot_audio_routing::Code::SourceBridgeEndpointInvalid));
+        assert_eq!(
+            select(&graph, "gone", Source::Speaker).unwrap_err(),
+            route(astarot_audio_routing::Code::SourceBridgeEndpointMissingOrAmbiguous)
+        );
         // A default that is a name the helper cannot take counts as VRCT's own (Python too).
         let mut nul_default = graph.clone();
         let metadata = nul_default.last_mut().unwrap();

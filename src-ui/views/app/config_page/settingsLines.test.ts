@@ -51,7 +51,7 @@ const sheets = (folder: URL): URL[] => readdirSync(folder).flatMap(name => {
 
 test("no line on the settings pages keeps the old, stronger colour; a row's rule falls back to the border colour elsewhere", () => {
     const files = [...sheets(new URL("setting_section/", import.meta.url)),
-        ...["Card.css.ts", "Toggle.css.ts"].map(name => new URL(`../../kit/${name}`, import.meta.url))];
+        ...["Card.css.ts", "Toggle.css.ts"].map(name => new URL(`../../../../packages/segal/src/${name}`, import.meta.url))];
     // The walk found the settings' sheets: an empty list would let any line through.
     assert.ok(files.length > 10, `${files.length} sheets`);
     const strong = files.flatMap(file => readFileSync(file, "utf8").split("\n")

@@ -13,7 +13,7 @@
 //! - `/get/data/steamvr_auto_launch` reads SteamVR; it changes nothing.
 //! - `/set/enable/steamvr_auto_launch` and `/set/disable/...` change the flag and answer what
 //!   SteamVR holds afterwards. Turning it on registers this install first.
-//! - The watch looks for SteamVR every [`Services::steamvr_poll`](super::Services) while the app
+//! - The watch looks for SteamVR every [`VrPorts::steamvr_poll`](super::VrPorts) while the app
 //!   runs. The first time a run finds it, it registers this install again (the manifest may have
 //!   changed with an update, the install may have moved), then tells the page
 //!   (`/run/steamvr_auto_launch`); it tells it again whenever SteamVR comes or goes.
@@ -26,6 +26,7 @@
 
 use super::routes::{Builder, OPEN};
 use super::{Core, error, ok};
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use astarot_vr_overlay::registration::{self, Install, Registration, Want};
 use astarot_vr_overlay::runtime::{ApplicationError, Vr};
@@ -140,14 +141,14 @@ fn look(seen: Seen, running: bool, kept: bool) -> Look {
 
 impl Core {
     fn steamvr_install(&self) -> Option<&Install> {
-        self.services().steamvr_install.as_ref()
+        self.services().vr.steamvr_install.as_ref()
     }
 
     /// Asks SteamVR under the lock and says what the page shows.
     fn ask_steamvr(&self, want: Option<Want>) -> Result<AutoLaunch, (Unasked, AutoLaunch)> {
         let Some(install) = self.steamvr_install() else { return Ok(AutoLaunch::Unsupported) };
         let _one_at_a_time = self.steamvr.asking.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match ask(self.services().vr.as_ref(), install, want) {
+        match ask(self.services().vr.runtime.as_ref(), install, want) {
             Ok(registration) => Ok(AutoLaunch::Ready(registration.auto_launch)),
             Err(unasked) => {
                 let state = unasked.state();
@@ -170,17 +171,17 @@ impl Core {
     /// `/set/enable/steamvr_auto_launch` and `/set/disable/steamvr_auto_launch`.
     fn set_steamvr_auto_launch(&self, on: bool) -> Reply {
         match self.ask_steamvr(Some(Want::AutoLaunch(on))) {
-            Ok(AutoLaunch::Unsupported) => error("STEAMVR_AUTO_LAUNCH_UNAVAILABLE", AutoLaunch::Unsupported.to_json()),
+            Ok(AutoLaunch::Unsupported) => error(UiErrorCode::SteamvrAutoLaunchUnavailable, AutoLaunch::Unsupported.to_json()),
             Ok(state) => {
                 self.step(&format!("SteamVR auto-launch {}", if on { "on" } else { "off" }));
                 ok(state.to_json())
             }
-            Err((Unasked::NotRunning, state)) => error("STEAMVR_AUTO_LAUNCH_UNAVAILABLE", state.to_json()),
+            Err((Unasked::NotRunning, state)) => error(UiErrorCode::SteamvrAutoLaunchUnavailable, state.to_json()),
             Err((unasked, _)) => {
                 self.log_unasked("change", &unasked);
                 // What SteamVR holds after the failed change, to show instead.
                 let now = self.ask_steamvr(None).unwrap_or_else(|(_, state)| state);
-                error("STEAMVR_AUTO_LAUNCH_FAILED", now.to_json())
+                error(UiErrorCode::SteamvrAutoLaunchFailed, now.to_json())
             }
         }
     }
@@ -204,7 +205,7 @@ impl Core {
             return;
         }
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
-        let poll = self.services().steamvr_poll;
+        let poll = self.services().vr.steamvr_poll;
         let stopping = Arc::clone(&stop);
         let thread = std::thread::Builder::new().name("steamvr-auto-launch".into()).spawn(move || {
             let mut seen = Seen::Nothing;
@@ -214,7 +215,7 @@ impl Core {
                 if *stopping.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
                     return;
                 }
-                let running = core.services().vr.runtime_running();
+                let running = core.services().vr.runtime.runtime_running();
                 seen = match look(seen, running, kept) {
                     Look::Wait => seen,
                     Look::Gone => {
@@ -294,12 +295,17 @@ pub fn unregister(vr: &dyn Vr, install: Option<&Install>) -> Unregistered {
 /// [`unregister`] for the executable that runs, over SteamVR itself: the uninstaller runs
 /// `astarot.exe --steamvr-unregister` before it removes the files.
 pub fn unregister_this_install() -> Unregistered {
-    let install = std::env::current_exe().ok().and_then(|executable| Install::beside(&executable));
-    let vr = astarot_vr_overlay::openvr::OpenVr::new(Vec::new());
+    let executable = std::env::current_exe().ok();
+    // No backend starts in this run, so nothing else registers the OpenVR library the app ships.
+    if let Some(app_dir) = executable.as_deref().and_then(std::path::Path::parent) {
+        crate::shipped_libraries::use_openvr_library(app_dir);
+    }
+    let install = executable.and_then(|executable| Install::beside(&executable));
+    let vr = astarot_vr_overlay::openvr::OpenVr::new();
     unregister(&vr, install.as_ref())
 }
 
-/// This install, for [`super::Services::steamvr_install`]: Windows packages only, as only they
+/// This install, for [`super::VrPorts::steamvr_install`]: Windows packages only, as only they
 /// ship the manifest.
 pub(crate) fn this_install() -> Option<Install> {
     if !cfg!(windows) {

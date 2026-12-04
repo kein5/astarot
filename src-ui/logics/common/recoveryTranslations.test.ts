@@ -26,7 +26,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
         "main_page.backend_disconnected", "common_error.backend_startup_title", "common_error.backend_startup_reason_spawn",
         "common_error.backend_startup_reason_exit", "common_error.backend_startup_detail", "common_error.backend_startup_next",
         "common_error.backend_startup_retry", "common_error.backend_startup_quit", "studio.startup_label", "studio.startup_status",
-        "studio.startup_step", "studio.startup_download_translation"]) {
+        "studio.startup_step"]) {
         assert.equal(i18n.exists(key), true, key);
         assert.notEqual(t(key), key);
     }
@@ -42,7 +42,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
             useCopyToClipboard: () => ({ copyToClipboard: (text: string) => copies.push(text) }), useComputeMode: () => ({ currentComputeMode: { data: "cpu" } }),
             useUpdateSoftware: () => ({}), useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: updating } }) },
     });
-    const boundary = runtime.render(errorModule.AppErrorBoundary, {});
+    const boundary = runtime.render(errorModule.AppErrorBoundary, { closes: "app" });
     const error = { stack: "TypeError: untranslated diagnostic\n at component (app.js:20)" };
     const fallback = boundary.props.fallbackRender({ error });
     const tree = fallback.type(fallback.props);
@@ -53,8 +53,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
     assert.ok(copy);
     copy.props.onClick();
     assert.ok(copies[0].includes(error.stack));
-    const safeActions = find(tree, node => componentName(node) === "SafeActionButtons");
-    const actions = drawWithoutProps(safeActions);
+    const actions = find(tree, node => componentName(node) === "ActionButtons");
     assert.ok(find(drawWithoutProps(actions), node => node.props.children === t("common_error.check_issues")));
     assert.ok(find(drawWithoutProps(actions), node => node.props.children === t("common_error.update_now")));
     updating = true;
@@ -69,7 +68,7 @@ for (const language of ["en", "ja"]) test(`${language}: recovery actions, stderr
     const b = await loadBridgeStore(), notices: unknown[] = [];
     let handlers: SidecarSessionHandlers | undefined;
     // Test data: an owner with only attach, which is all the controller uses here.
-    b.stores.store.backend_session_owner = unchecked({ attach: (get: () => SidecarSessionHandlers) => { handlers = get(); return () => {}; } });
+    b.stores.sessionRegistry.backend_session_owner = unchecked({ attach: (get: () => SidecarSessionHandlers) => { handlers = get(); return () => {}; } });
     const controller = await loadModule<typeof import("../../views/app/_app_controllers/StartPythonController.tsx")>(new URL("../../views/app/_app_controllers/StartPythonController.tsx", import.meta.url), b.runtime, {
         "@useI18n": translations, "@store": b.stores, "@utils": {},
         "@tauri-apps/api/core": {}, "@useReceiveRoutes": { useReceiveRoutes: () => ({}) },

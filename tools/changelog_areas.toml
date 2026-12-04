@@ -1,0 +1,210 @@
+# The label ("**area:**") that tools/changelog.py gives an entry whose commit has no scope. A commit
+# with a scope keeps its scope as the label, and the label never moves an entry to another heading.
+#
+# The tool tries these in order and takes the first that gives a label:
+#
+# 1. [[kinds]]: a pattern in the commit's summary that existing entries of that kind share.
+# 2. [paths]: the label of most of the commit's files.
+# 3. [[groups]]: a group that holds most of the files, when no single label does.
+# 4. [defaults]: the label for the commit's type.
+# 5. Otherwise the label of the most files, the earliest file first on a tie.
+#
+# Which files count depends on the type: a `docs` commit counts its documents, a `test` commit its
+# tests, and any other commit the files that are neither (all files when none of the kind is left).
+# Every label here is one CHANGELOG.md already uses, or a commit scope decided before a release lists it
+# (NEW_LABELS in tests/devtools/test_changelog.py). That test checks this, and that each kind's
+# pattern gives its label to most of the existing entries it matches.
+
+# A label for a file no entry of [paths] matches.
+fallback = "dev"
+
+# Paths: a folder ends with "/"; any other entry is a pattern for the whole path, where "*" also
+# crosses "/". A path is a document or a test when one of these matches it.
+documents = ["docs/", "site/", "skills/", ".impeccable/", "*.md", "*.mdx"]
+tests = ["tests/", "*/tests/*", "*.test.*", "*.spec.*", "*_test.*"]
+
+[[kinds]]
+# GitHub Actions bumped by hand, listed with the other dependency updates.
+pattern = '^bump \S+ from \S+ to '
+label = "deps"
+
+[[kinds]]
+pattern = '\breact \d+|\bvanilla-extract\b'
+label = "ui"
+
+[[kinds]]
+pattern = '\bcomponent (map|catalog)\b'
+label = "dev"
+
+[[kinds]]
+pattern = '\bsudachi'
+label = "translation"
+
+[[kinds]]
+# The mutation tests are a developer tool; a test commit that pins mutants keeps the area it tests.
+pattern = '\bmutants?\b|\bmutation\b'
+label = "dev"
+types = ["docs", "ci", "build", "chore"]
+
+[[kinds]]
+pattern = '''\bbencher\b|\bpipeline'?s? (latency|times)\b'''
+label = "dev"
+
+# A file takes the label of the longest entry that is its path or a folder above it.
+[paths]
+# Documents
+"docs/spec/" = "spec"
+"docs/adr/" = "adr"
+"docs/design/" = "design"
+"DESIGN.md" = "design"
+".impeccable/" = "design"
+"docs/brand/" = "brand"
+"docs/writing/" = "writing"
+"docs/development.md" = "dev"
+"docs/agent-tools.md" = "dev"
+"docs/readme_build.md" = "dev"
+"docs/release-notes/" = "release"
+"docs/release-draft-template.md" = "release"
+"CHANGELOG.md" = "release"
+"docs/internals/release-candidates.md" = "release"
+"docs/internals/project-rename.md" = "rename"
+"docs/records/astarot-rename-inventory.md" = "rename"
+"docs/records/repository-rename.md" = "rename"
+"docs/internals/licensing.md" = "licensing"
+"docs/ocr_model_license.md" = "licensing"
+"docs/internals/core-integration.md" = "core"
+"docs/internals/pipeline-latency-tracking.md" = "dev"
+"docs/internals/platform-verification.md" = "site"
+"docs/internals/linux-build-pipeline.md" = "linux"
+"docs/internals/appimage.md" = "linux"
+"docs/internals/local-setup-linux.md" = "linux"
+"docs/internals/model-downloads.md" = "downloads"
+"docs/internals/" = "internals"
+"docs/readmes/" = "readme"
+"README.md" = "readme"
+"AGENTS.md" = "agents"
+"CONTRIBUTING.md" = "contributing"
+"PRODUCT.md" = "product"
+"NOTICE.md" = "notice"
+"CODE_OF_CONDUCT.md" = "conduct"
+"SECURITY.md" = "security"
+"ACCESSIBILITY.md" = "docs"
+"SUPPORT.md" = "docs"
+"docs/" = "docs"
+"skills/" = "skills"
+"site/" = "site"
+"licenses/" = "licensing"
+# The app
+"src-ui/" = "ui"
+"locales/" = "ui"
+"src-tauri/nsis/" = "installer"
+"tests/installer/" = "installer"
+"src-tauri/" = "app"
+"native/core/" = "core"
+"native/ops/" = "ops"
+"native/adapters/" = "adapters"
+"native/audio-routing/" = "audio"
+"native/voice-gate/" = "audio"
+"native/source-bridge/" = "audio"
+"native/transcription/" = "transcription"
+"native/asr-capture/" = "asr"
+"native/tts/" = "tts"
+"native/voice-conversion/" = "vc"
+"native/rvc-runtime/" = "rvc"
+"native/speech-server/" = "speech-server"
+"native/translation/" = "translation"
+"native/translate-onnx/" = "translation"
+"native/ocr-runtime/" = "ocr"
+"native/screen-capture/" = "ocr"
+"native/vr-overlay/" = "vr"
+"native/openvr-client/" = "openvr"
+"native/talk-ai/" = "talk-ai"
+"native/browser-core-bridge/" = "integration"
+"native/" = "native"
+"config/pipewire/" = "audio"
+"tools/appimage/" = "linux"
+"src-python/" = "backend"
+"integrations/" = "backend"
+# CI, builds and releases
+".github/workflows/build-linux.yml" = "linux"
+".github/workflows/release.yml" = "release"
+".github/workflows/prepare-release.yml" = "release"
+".github/workflows/release-draft-auto.yml" = "release"
+".github/workflows/release-back-merge.yml" = "release"
+".github/workflows/windows-package.yml" = "release"
+".github/workflows/update-channels.yml" = "update"
+".github/workflows/pipeline-latency.yml" = "dev"
+".github/workflows/bencher-measures.yml" = "dev"
+".github/workflows/pages.yml" = "site"
+".github/workflows/publish-badges.yml" = "readme"
+".github/workflows/app-tests-windows.yml" = "app"
+".github/workflows/rust-crates.yml" = "rust"
+".github/workflows/installer-update-tests.yml" = "installer"
+".github/workflows/dependency-review.yml" = "deps"
+".github/dependabot.yml" = "deps"
+".github/CODEOWNERS" = "dev"
+".github/ISSUE_TEMPLATE/" = "contributing"
+".github/pull_request_template.md" = "contributing"
+".github/" = "ci"
+"tools/ci/" = "ci"
+"tools/ci_failures.py" = "ci"
+"tools/changelog.py" = "release"
+"tools/changelog_areas.toml" = "release"
+"tools/changelog_commits.tera" = "release"
+"tools/prepare_release.py" = "release"
+"tools/release_automation.py" = "release"
+"tools/release_candidate.py" = "release"
+"tools/distribution_policy.py" = "release"
+"tools/check_voice_distribution.py" = "release"
+"tools/updater_manifest.py" = "release"
+"tools/update_version.py" = "release"
+"tools/update_channels.py" = "update"
+"tools/build_linux.py" = "linux"
+"tools/linux_package.py" = "linux"
+"tools/build_appimage.py" = "linux"
+"tools/app_resources.py" = "build"
+"tools/runtime_libraries.py" = "build"
+"tools/speechcpp_bundle.py" = "build"
+"tools/download_retry.py" = "build"
+"tools/build.bat" = "build"
+"tools/sudachi_dictionary.py" = "translation"
+"tools/translation_onnx/" = "translation"
+"tools/rust_licenses.py" = "licensing"
+"tools/site_tokens.mjs" = "site"
+"tools/i18n_gate/" = "i18n"
+"tests/platform/" = "platform"
+"tests/integration/" = "integration"
+"tests/voice/test_security_regressions.py" = "security"
+"tests/voice/" = "voice"
+"tests/devtools/" = "dev"
+"tools/" = "dev"
+# Dependencies
+"package.json" = "deps"
+"package-lock.json" = "deps"
+"pyproject.toml" = "deps"
+"uv.lock" = "deps"
+"Cargo.lock" = "deps"
+"src-tauri/Cargo.lock" = "deps"
+
+# Groups, narrowest first. A file is in a group when one of `paths` matches it (as `documents` does).
+[[groups]]
+label = "voice"
+paths = ["native/audio-routing/", "native/voice-gate/", "native/source-bridge/", "native/transcription/",
+         "native/asr-capture/", "native/tts/", "native/voice-conversion/", "native/rvc-runtime/",
+         "native/speech-server/"]
+
+[[groups]]
+label = "native"
+paths = ["native/"]
+
+[[groups]]
+label = "docs"
+paths = ["docs/", "site/", "skills/", ".impeccable/", "*.md", "*.mdx"]
+
+[defaults]
+docs = "docs"
+ci = "ci"
+build = "build"
+chore = "dev"
+style = "dev"
+revert = "dev"

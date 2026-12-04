@@ -6,7 +6,7 @@ route: transcription
 
 Turns your voice and other players' voices into text. The settings are under Settings → "Speech recognition (ASR)".
 
-What you and others say appears as text in the conversation log on the main screen, and in the VR subtitle overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
+What you and others say appears as text in the conversation log on the main screen, and in the VR caption overlay too. "Multiple lines" shows what you and others say while it is still being recognized; "Single line" shows only the game audio, once a sentence is final (and translated, when translation is on).
 
 ## What you need
 
@@ -29,7 +29,7 @@ Neither comes with the app: download them, or point to files you have ([Model do
 
 The sizes are those of the file speech.cpp fetches by default. Each recognition model also comes in other file types (quantizations), which you choose when you download it ([Downloading models](../guide/models)).
 
-With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog under "Models and servers" downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, the first-run setup picks a model that tells the language (Qwen3-ASR 0.6B) for Listening.
+With the bundled server, microphone captions and game audio captions can use different models. Choose them under "Mic input's model" and "Listening's model" in "On your PC (speech.cpp)", from the recognition models on your PC; the catalog under "Models and servers" downloads them and says which input uses each. Listening starts as "Same as Mic input", one model for both. Another model runs on a second server, so the two use more memory. With the screen in Japanese, First-run setup picks a model that tells the language (Qwen3-ASR 0.6B) for Listening.
 
 - If you talk with people who don't speak Japanese, choose Qwen3-ASR.
 - "Detect automatically (auto)" needs a model that can detect the language, such as Qwen3-ASR.
@@ -43,8 +43,8 @@ With the bundled server, microphone captions and game audio captions can use dif
    ![The "ASR + VAD" section of "Models and servers" in Settings → Speech recognition (ASR)](/screenshots/en/asr-models.webp)
 
 2. Under "Realtime captions" in "More settings" on the same page, choose which sound to turn into text. Your choice is saved at once.
-   - "Microphone captions" transcribe the microphone chosen under "Microphone input". At first it follows the system's default input.
-   - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too.
+   - "Mic input captions" transcribe the microphone chosen under "Microphone". At first it is "Same as the Device page": the microphone chosen under "Device", which the cloud engines record too. Another choice here overrides it for the captions only.
+   - "Listening captions" transcribe other players' voices from "Listening output". Choose an output device that plays only VRChat's sound. If other apps play through the same output, their sound is transcribed too. At first it is "Same as the Device page" too, the speaker chosen under "Device".
 
    ![Settings → Speech recognition (ASR)](/screenshots/en/transcription.webp)
 
@@ -54,7 +54,7 @@ After a restart, captions start off.
 
 If a switch cannot turn on because the models are missing, or because the model does not recognize the chosen language, a dialog says so where the switch is and offers the fix: getting the recommended models (their size is shown before anything is downloaded), choosing the spoken language from the ones the model recognizes, or, for a model that cannot detect the language, getting Qwen3-ASR. A download starts only after you agree. The dialog can also open the setting itself.
 
-The [first setup](../guide/first-setup) screen can also choose and download the recognition model and Silero VAD.
+[First-run setup](../guide/first-setup) can also choose and download the recognition model and Silero VAD.
 
 #### Pauses and sensitivity
 
@@ -73,17 +73,18 @@ Listening captions can show who is speaking. ASTAROT tells the voices apart and 
 To use it, download and apply the diarization model under "Models and servers" → "ASR + VAD". This is the model that tells speakers apart (Nemotron 3 Diarization, about 106 MB, OpenMDW-1.1). It is used from the next time the server starts. To stop using it, clear "Diarization GGUF path (optional)".
 
 - The conversation log shows "Speaker A". In the desktop caption overlay, a letter comes before the words and each person gets their own colour. In the VR subtitle overlay, "Multiple lines" shows it after "Receive" and "Single line" above the words.
+- The OBS browser source shows the letter above the words, and WebSocket messages carry it too ([OBS and WebSocket](./integrations#who-spoke)).
 - When the same person keeps talking, the conversation log shows who it is on the first line only, so their lines read as one run.
 - Speakers are told apart by the sound of their voices, so their names are not known. People with similar voices can be taken for one person.
 - When two people speak with little pause, their words end up in one caption. It then shows both, as "Speaker A, B".
 - Each time you turn on "Listening", the letters are handed out again, so "Speaker A" may not be the same person as last time.
 - Each caption takes about 0.3 seconds longer to be finalized (measured on an RTX 3060 Ti).
 - A GPU is needed. A CPU alone cannot keep up, so while the server runs on the CPU, speakers are not told apart even with the model.
-- Microphone captions do not tell speakers apart.
+- Mic input captions do not tell speakers apart.
 
 #### Name the speakers
 
-Press "Speaker A" in the conversation log to give that voice a name. The name shows in the conversation log, the desktop caption overlay and the VR subtitle overlay (single line and multiple lines). A single-line caption already showing is not drawn again; the next one has the name.
+Press "Speaker A" in the conversation log to give that voice a name. The name shows in the conversation log, the desktop caption overlay and the VR subtitle overlay (single line and multiple lines). A single-line caption already showing is not drawn again; the next one has the name. The OBS browser source and WebSocket show the name only when "Send the names given to voices" is on under Advanced (off by default).
 
 Names last while this listening session runs and are not saved. When listening starts again, the letters are handed out again, so name the voices again too. The VR panel's conversation log cannot name voices.
 
@@ -137,13 +138,13 @@ Speak into the microphone or play game audio, depending on the input you enabled
 
 The Whisper that ran inside the app went away in 0.3.0. Speech is now turned into text on your PC by "Local (speech.cpp)". The cloud Whisper engines (Groq Whisper, OpenAI Whisper, Custom Whisper server) work as before.
 
-- If Whisper was your engine under "Transcription engine used for speech recognition" in 0.2 or earlier, 0.6.0 does not carry that choice over: no engine is selected. Choose one again in [First setup](../guide/first-setup) or Settings → "Speech recognition (ASR)". Versions 0.3 to 0.5 switched a Whisper choice to "Local (speech.cpp)" and showed a notice once.
+- If Whisper was your engine under "Transcription engine used for speech recognition" in 0.2 or earlier, 0.6.0 does not carry that choice over: no engine is selected. Choose one again in [First-run setup](../guide/first-setup) or Settings → "Speech recognition (ASR)". Versions 0.3 to 0.5 switched a Whisper choice to "Local (speech.cpp)" and showed a notice once.
 - The Whisper model type and the processing device settings are gone. The recognition thresholds remain under "Whisper result filtering", used by Groq Whisper, OpenAI Whisper (whisper-1) and a custom Whisper server.
 
 Whisper models downloaded by 0.2 or earlier are no longer used. From 0.6.0 the app neither counts nor removes them. To free the space, delete the `whisper` folder in `weights` inside the data folder ("Where settings and data are stored" in [Install](../guide/install)).
 
 ::: details What was checked
-Telling speakers apart was checked on Windows 11 with conversations of two to six synthetic voices, not with human voices. The results are in the developers' [record](https://github.com/kein5/astarot/blob/develop/docs/voice-stack/speaker-diarization-2026-11-13.md) (in Japanese).
+Telling speakers apart was checked on Windows 11 with conversations of two to six synthetic voices, not with human voices. The results are in the developers' [record](https://github.com/kein5/astarot/blob/develop/docs/records/speaker-diarization-2026-11-13.md) (in Japanese).
 :::
 
 See [Troubleshooting](../guide/troubleshooting) for fixes by symptom.

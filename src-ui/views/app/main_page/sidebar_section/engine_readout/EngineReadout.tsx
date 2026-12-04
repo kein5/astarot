@@ -4,7 +4,7 @@ import { useIsMainPageCompactMode } from "@logics_main";
 import WarningSvg from "@images/warning.svg?react";
 import { useIsStartingUp } from "../../startupContext";
 import { EnvReadout } from "../../../config_page/setting_section/setting_box/_components/env_readout/EnvReadout";
-import { Tooltip } from "../../../../common_components/tooltip/Tooltip";
+import { Tooltip } from "astarot-segal";
 import * as styles from "./EngineReadout.css.ts";
 
 // The engine is gone: every switch of the rail is greyed out for the one same reason. The rail

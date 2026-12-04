@@ -5,9 +5,10 @@
 
 export type AuditionProfile = "japanese" | "multilingual";
 export type AuditionKind = "tts" | "rvc";
-// `recording` while an RVC audition records, `preparing` until the first sound plays (an RVC
-// worker loads first), then `playing`.
-export type AuditionStage = "recording" | "preparing" | "playing";
+// `starting` while a TTS audition waits for the server its press started (#1398 ★2), `recording`
+// while an RVC audition records, `preparing` until the first sound plays (an RVC worker loads
+// first), then `playing`.
+export type AuditionStage = "starting" | "recording" | "preparing" | "playing";
 
 // What an RVC audition converts. `recording`: the user's voice, recorded on the press.
 export const RVC_AUDITION_SOURCE = "recording";
@@ -15,7 +16,8 @@ export const RVC_AUDITION_SOURCE = "recording";
 export const RVC_AUDITION_SECONDS = 5;
 
 // Why a TTS card cannot play the audition now, in the order the user would fix it. `null`: it can.
-export type AuditionBlock = "not_downloaded" | "not_in_use" | "server_stopped" | "monitor_off" | "muted" | null;
+// A stopped server is none: the press starts it (#1398 ★2, decided on 2026-11-28).
+export type AuditionBlock = "not_downloaded" | "not_in_use" | "monitor_off" | "muted" | null;
 // The same for an RVC card.
 export type RvcAuditionBlock = "not_downloaded" | "values_invalid" | "conversion_running" | "input_missing" | "monitor_off" | "muted" | null;
 
@@ -78,18 +80,17 @@ export const normalizeAuditionState = (value: unknown): AuditionState | null => 
     const kind = row.kind === "tts" || row.kind === "rvc" ? row.kind : row.state === "playing" && profile ? "tts" : null;
     return {
         state: row.state, run, kind, profile, entry: entryId(row.entry),
-        stage: row.stage === "recording" || row.stage === "preparing" || row.stage === "playing" ? row.stage : null,
+        stage: row.stage === "starting" || row.stage === "recording" || row.stage === "preparing" || row.stage === "playing" ? row.stage : null,
         last_run: count(row.last_run), outcome, error_code: outcome === "failed" ? code(row.error_code) ?? "voice_audition_failed" : null,
     };
 };
 
 // `status` is the card's download status (modelCatalog.downloadStatus, or "in_use" for a model of
-// one's own in use); `server` is the profile's server state; `monitor` the saved monitor choice.
-export const auditionBlock = ({ status, server, monitor, muted }:
-    { status: string; server: unknown; monitor: unknown; muted: boolean }): AuditionBlock => {
+// one's own in use); `monitor` the saved monitor choice.
+export const auditionBlock = ({ status, monitor, muted }:
+    { status: string; monitor: unknown; muted: boolean }): AuditionBlock => {
     if (!["downloaded", "in_use", "ready"].includes(status)) return "not_downloaded";
     if (status !== "in_use") return "not_in_use";
-    if (server !== "ready") return "server_stopped";
     if (monitor !== "on") return "monitor_off";
     if (muted) return "muted";
     return null;

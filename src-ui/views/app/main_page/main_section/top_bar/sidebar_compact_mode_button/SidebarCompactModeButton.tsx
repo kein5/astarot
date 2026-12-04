@@ -1,7 +1,7 @@
 import { useI18n } from "@useI18n";
 import clsx from "clsx";
 import * as styles from "./SidebarCompactModeButton.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 import { useIsMainPageCompactMode } from "@logics_main";
 import ArrowLeftSvg from "@images/arrow_left.svg?react";

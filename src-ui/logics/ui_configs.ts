@@ -119,7 +119,6 @@ export interface CTranslate2WeightStatus {
     license_url?: string;
     model_card_url: string;
     is_downloaded: boolean;
-    progress: number | null;
 }
 
 // i18n-exempt-start: names of translation models
@@ -128,7 +127,7 @@ export const ctranslate2_weight_type_status: CTranslate2WeightStatus[] = [
     { id: "m2m100_1.2B-ct2-int8", name: "M2M100 1.2B · int8", capacity: "1.2GB", ...MIT, model_card_url: "https://huggingface.co/facebook/m2m100_1.2B" },
     { id: "nllb-200-distilled-600M-ct2-int8", name: "NLLB-200 distilled 600M · int8", capacity: "600MB", ...CC_BY_NC_4_0, model_card_url: "https://huggingface.co/facebook/nllb-200-distilled-600M" },
     { id: "nllb-200-distilled-1.3B-ct2-int8", name: "NLLB-200 distilled 1.3B · int8", capacity: "1.3GB", ...CC_BY_NC_4_0, model_card_url: "https://huggingface.co/facebook/nllb-200-distilled-1.3B" },
-].map(item => ({ is_default: false, ...item, is_downloaded: false, progress: null }));
+].map(item => ({ is_default: false, ...item, is_downloaded: false }));
 
 // The built-in weights the app no longer offers (#565: NLLB-200 3.3B), by name: the notice that a
 // saved choice of one went back to the default names it (RETIRED_TRANSLATION_WEIGHTS in the core).
@@ -165,7 +164,7 @@ export const vrct_document_url_chunk_custom_models = "guide/custom-models";
 export const astarot_discord_invite_url = "https://discord.gg/2kd3MSTnbE";
 
 // The upstream VRCT documentation, linked from the credits for the original VRCT on About.
-export const upstream_vrct_document_url = (lang_code = "en") =>
+export const upstream_vrct_document_url = (lang_code: string) =>
     `https://misyaguziya.github.io/VRCT-Docs/${lang_code === "ja" ? "ja" : ""}`;
 
 export const generateLocalizedDocumentUrl = (lang_code = "en") => {

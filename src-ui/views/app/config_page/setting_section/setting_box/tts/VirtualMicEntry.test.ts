@@ -16,3 +16,21 @@ test("the way to the virtual microphone guide is the kit's plain button", async 
     open.props.onClick();
     assert.deepEqual(opened, ["guide"]);
 });
+
+// Only where the guide can help: not before the check has answered, and not where it is not supported.
+test("the entry is drawn only where the guide is supported, and a cable found is told as its description", async () => {
+    const entry = async (status: unknown) => {
+        const runtime = hooks();
+        const { VirtualMicEntry } = await loadModule<typeof import("./VirtualMicEntry.tsx")>(new URL("./VirtualMicEntry.tsx", import.meta.url), runtime, {
+            "../../../../../../logics/voice/useVirtualMic": { useVirtualMic: () => ({ status, openGuide: () => {} }) },
+            "../_components/form_row/FormRow": { FormRow: "row" },
+        });
+        return runtime.render(VirtualMicEntry);
+    };
+    assert.equal(await entry(null), null, "not yet known");
+    assert.equal(await entry({ supported: false, cables: [] }), null, "not on this system");
+    const found = await entry({ supported: true, cables: [{ name: "CABLE Input" }] });
+    assert.ok(found);
+    // What the guide checks is a description, which may be the label's hint; only a missing cable is a state kept in sight.
+    assert.deepEqual([found.props.description, found.props.keepDescription], ["virtual_mic.entry.found", false]);
+});

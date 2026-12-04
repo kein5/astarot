@@ -213,7 +213,7 @@ impl AudioPlatform for FakeAudio {
         match self.0.outputs.lock().unwrap().clone() {
             None => Ok(Vec::new()),
             Some(Some(rows)) => Ok(rows),
-            Some(None) => Err(Error::speech("audio_devices_unavailable")),
+            Some(None) => Err(Error::reported_speech("audio_devices_unavailable")),
         }
     }
 
@@ -256,14 +256,14 @@ impl CableDevices for FakeAudio {
     fn find_cables(&self) -> Result<Vec<CablePair>, Error> {
         let setup = self.setup();
         if setup.unreadable {
-            return Err(Error::runtime("wasapi_unavailable"));
+            return Err(Error::new(astarot_audio_routing::Code::WasapiUnavailable));
         }
         Ok(pair_cables(&setup.outputs, &setup.inputs))
     }
 
     fn open_output(&self, _: &str) -> Result<Box<dyn Output>, Error> {
         if self.setup().output_fails {
-            return Err(Error::runtime("endpoint_missing"));
+            return Err(Error::new(astarot_audio_routing::Code::EndpointMissing));
         }
         Ok(Box::new(Tone))
     }
@@ -271,7 +271,7 @@ impl CableDevices for FakeAudio {
     fn open_input(&self, _: &str) -> Result<Box<dyn LevelInput>, Error> {
         let setup = self.setup();
         if setup.input_fails {
-            return Err(Error::runtime("endpoint_missing"));
+            return Err(Error::new(astarot_audio_routing::Code::EndpointMissing));
         }
         Ok(Box::new(Level { amplitude: setup.amplitude, delay: setup.read_delay }))
     }

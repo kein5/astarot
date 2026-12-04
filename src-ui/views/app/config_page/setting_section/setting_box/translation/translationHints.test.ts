@@ -32,7 +32,8 @@ test("who is charged, the retired folder and the unavailable models stay on scre
     assert.match(component("OpenAICompatibleCredentials"), /<CredentialPair [^>]*section="translation" keepUrlDescription \/>/);
     // Drawn by themselves, so the page's hints do not reach them.
     assert.match(component("AITranslation_Container"), /nothingToGet && <Description text=\{t\("config_page\.translation\.models_unavailable"\)\} fold=\{false\} \/>/);
-    assert.match(component("TranslationComputeDevice_Box"), /<p role="status">\{t\("config_page\.translation\.translation_compute_device\.restart_note"\)\}<\/p>/);
+    // #1533: with the tag of a change that waits for a restart, and Restart now.
+    assert.match(component("TranslationComputeDevice_Box"), /<RestartOffer text=\{t\("config_page\.translation\.translation_compute_device\.restart_note"\)\} \/>/);
 });
 
 test("what an LLM engine is sent is said once, at the head of the API part: the sentence on screen, its details as the hint", () => {

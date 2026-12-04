@@ -13,23 +13,28 @@ import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import * as catalogStyles from "./TranslationCatalog.css.ts";
 import * as cardPress from "../advanced_settings/catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PathField } from "../_components/path_field/PathField";
-import type { ApiForm as ApiFields, ApiItem, EngineForm as EngineFields, EngineItem, TranslationCatalog }
+import { RecommendedBadge } from "../_components/recommended/Recommended";
+import { RECOMMENDED_TRANSLATION } from "../../../../../../logics/voice/recommendedModels";
+import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
+import type { ApiForm as ApiFields, ApiItem, EngineForm as EngineFields, EngineItem, TranslationCatalog, TranslationProtocol, TranslationRuntime }
     from "../../../../../../logics/translation/translationCatalog";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmContent,
-    InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
+    InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "astarot-segal";
 
 // The two groups of the catalog, and an entry with the group it is in.
 type CatalogGroupId = "engine" | "api";
 type CatalogEntry = { group: "engine"; item: EngineItem } | { group: "api"; item: ApiItem };
 
-// The entries of one group, each with its group, so the cards know which fields it has.
+// The entries of one group, each with its group, so the cards know which fields it has. A catalog
+// is kept only with both groups (useTranslationCatalog.ts, hasGroups).
 const entriesOf = (catalog: TranslationCatalog, group: CatalogGroupId): CatalogEntry[] => group === "engine"
-    ? (catalog.engine ?? []).map(item => ({ group, item }))
-    : (catalog.api ?? []).map(item => ({ group, item }));
+    ? catalog.engine.map(item => ({ group, item }))
+    : catalog.api.map(item => ({ group, item }));
 
 // The translation catalog (#413): what translates, in two groups. The entries the app ships
 // are folded away under each group; the entries the user added are cards with their actions.
@@ -62,8 +67,8 @@ export const TranslationCatalogGroup = ({ group, chooseWeight, reviewWeight }: {
     );
 };
 
-// i18next takes the first key it has: a code without its own text gets the general one.
-const errorText = (t: TFunction, code: string) => t([`translation_catalog.errors.${code}`, "translation_catalog.errors.other"], { code });
+// A code without its own text gets the general one (errors/errorText.ts).
+const errorText = (t: TFunction, code: string) => resolveErrorText(t, code, "translation_catalog");
 
 const CatalogGroup = ({ group, catalog, layout, chooseWeight, reviewWeight }: { group: CatalogGroupId; catalog: TranslationCatalog; layout: CatalogLayout } & WeightActions) => {
     const { t } = useI18n();
@@ -93,8 +98,8 @@ const CatalogGroup = ({ group, catalog, layout, chooseWeight, reviewWeight }: { 
                 <CatalogList layout={layout}>{shipped.map(entry => entry.group === "engine" && <ShippedCard key={entry.item.id} item={entry.item}
                     layout={layout} chooseWeight={chooseWeight} reviewWeight={reviewWeight} />)}</CatalogList>
             </Fold>}
-            {group === "engine" && (catalog.runtimes ?? []).includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
-            {group === "engine" ? <EngineForm runtimes={catalog.runtimes ?? []} /> : <ApiForm protocols={catalog.protocols ?? []} />}
+            {group === "engine" && catalog.runtimes.includes("llamacpp") && <TranslationLlamaRuntimes onInstalled={askAgain} />}
+            {group === "engine" ? <EngineForm runtimes={catalog.runtimes} /> : <ApiForm protocols={catalog.protocols} />}
         </CatalogSection>
     );
 };
@@ -118,15 +123,18 @@ const ShippedCard = ({ item, layout, chooseWeight, reviewWeight }: { item: Engin
     // A license that bars commercial use is a caution: amber. What the app provides carries no mark
     // of its own (DESIGN.md "Roles in settings"): the fold's title says the entries are the app's
     // (#1266 T-6).
+    // The built-in default is marked as recommended, as in the model list (#1514).
     const kind = item.non_commercial ? <Badge tone="warning">{t("translation_catalog.badge.non_commercial")}</Badge> : null;
+    const marks = weight === RECOMMENDED_TRANSLATION.id || kind ? <>
+        {weight === RECOMMENDED_TRANSLATION.id && <RecommendedBadge reason={RECOMMENDED_TRANSLATION.reason} />}{kind}</> : null;
     return <Card as="li" data-catalog-item={item.id} active={state === "in_use"} data-status={state} className={press ? cardPress.pressable : undefined}>
         <div className={styles.card_head}>
             {/* A built-in model by the download catalog's name of it (#565), not by the weight's id. */}
             <CardTitle>{name}</CardTitle>
-            {layout === "list" && kind}
+            {layout === "list" && marks}
             <CatalogState state={state}>{t(`translation_catalog.state.${state}`)}</CatalogState>
         </div>
-        {layout === "grid" && kind && <div className={styles.card_badges}>{kind}</div>}
+        {layout === "grid" && marks && <div className={styles.card_badges}>{marks}</div>}
         {press && <div className={styles.actions}>
             <Button tone={press.tone} className={cardPress.press} aria-label={press.named} onClick={press.run}>{press.label}</Button>
         </div>}
@@ -170,8 +178,8 @@ const EntryCard = ({ group, item, layout }: CatalogEntry & { layout: CatalogLayo
         <CatalogFacts layout={layout}><dl className={styles.facts}>
             {group === "engine" ? <>
                 <div><dt>{t("translation_catalog.fact.runtime")}</dt><dd>{t(`translation_catalog.runtime.${item.runtime}`, { defaultValue: item.runtime })}</dd></div>
-                {item.file && <div><dt>{t("translation_catalog.fact.file")}</dt><dd><code>{item.file}</code></dd></div>}
-                {item.folder && <div><dt>{t("translation_catalog.fact.folder")}</dt><dd><code>{item.folder}</code></dd></div>}
+                {item.file && <div><dt>{t("translation_catalog.fact.file")}</dt><dd><PathText path={item.file} /></dd></div>}
+                {item.folder && <div><dt>{t("translation_catalog.fact.folder")}</dt><dd><PathText path={item.folder} /></dd></div>}
                 {item.runtime === LLAMACPP && item.device && <div><dt>{t("translation_catalog.fact.device")}</dt>
                     <dd>{t(`translation_catalog.device.${item.device}`, { defaultValue: item.device })}</dd></div>}
                 <div><dt>{t("translation_catalog.fact.languages")}</dt>
@@ -191,7 +199,7 @@ const EntryCard = ({ group, item, layout }: CatalogEntry & { layout: CatalogLayo
                         <InlineConfirmDescription>{t(`translation_catalog.remove_confirm.${group}`)}</InlineConfirmDescription>
                         <InlineConfirmCancel onClick={() => setRemoving(false)}>{t("translation_catalog.back")}</InlineConfirmCancel>
                         <InlineConfirmAction disabled={busy} onClick={() => {
-                            setRemoving(false); send("/run/remove_translation_catalog_entry", { id: item.id });
+                            setRemoving(false); void send("/run/remove_translation_catalog_entry", { id: item.id });
                         }}>{t("translation_catalog.remove_do")}</InlineConfirmAction>
                     </InlineConfirmContent>
                     : <div className={styles.actions}>
@@ -232,7 +240,7 @@ const onEnter = (submit: () => void, busy: boolean) => (event: KeyboardEvent<HTM
 const MODEL_FOLDER = { kind: "folder" } as const;
 const GGUF_FILE = { kind: "file", extensions: ["gguf"] } as const;
 
-const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
+const EngineForm = ({ runtimes }: { runtimes: readonly TranslationRuntime[] }) => {
     const { t } = useI18n();
     const { send, pending } = useTranslationCatalog();
     const id = useId();
@@ -244,13 +252,20 @@ const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
     // A translation LLM is one GGUF file and names its device (ADR-015).
     const llamacpp = form.runtime === LLAMACPP;
     useClearOnSuccess("engine", () => { setForm(empty); setProblem(null); });
-    const set = (key: keyof EngineFields) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    const set = (key: Exclude<keyof EngineFields, "runtime">) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
         setForm(current => ({ ...current, [key]: event.target.value }));
+    // The runtimes the select offers; the one chosen is always among them.
+    const offered: readonly TranslationRuntime[] = runtimes.length ? runtimes : ["onnx"];
+    const chooseRuntime = (event: ChangeEvent<HTMLSelectElement>) => {
+        const runtime = offered.find(name => name === event.target.value);
+        /* v8 ignore else -- the select lists only the offered runtimes */
+        if (runtime) setForm(current => ({ ...current, runtime }));
+    };
     const submit = () => {
         const checked = engineRequest(form);
         if ("problem" in checked) { setProblem(checked.problem); return; }
         setProblem(null);
-        send(REGISTER, checked.request);
+        void send(REGISTER, checked.request);
     };
     // What to fill in and the user's responsibility for provenance/terms sit in the fold's hint (#614, #1112).
     const help = t(llamacpp ? "translation_catalog.add_help.engine_llamacpp" : "translation_catalog.add_help.engine");
@@ -269,8 +284,8 @@ const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
             </label>
             {/* The engine first: it says whether a folder or a file is asked for. */}
             <label>{t("translation_catalog.field.runtime")}
-                <Select value={form.runtime} disabled={busy || runtimes.length < 2} onChange={set("runtime")}>
-                    {(runtimes.length ? runtimes : ["onnx"]).map(runtime =>
+                <Select value={form.runtime} disabled={busy || runtimes.length < 2} onChange={chooseRuntime}>
+                    {offered.map(runtime =>
                         <SelectOption key={runtime} value={runtime}>{t(`translation_catalog.runtime.${runtime}`, { defaultValue: runtime })}</SelectOption>)}
                 </Select>
             </label>
@@ -302,7 +317,7 @@ const EngineForm = ({ runtimes }: { runtimes: readonly string[] }) => {
     </Fold>;
 };
 
-const ApiForm = ({ protocols }: { protocols: readonly string[] }) => {
+const ApiForm = ({ protocols }: { protocols: readonly TranslationProtocol[] }) => {
     const { t } = useI18n();
     const { send, pending } = useTranslationCatalog();
     const id = useId();
@@ -311,13 +326,20 @@ const ApiForm = ({ protocols }: { protocols: readonly string[] }) => {
     const [problem, setProblem] = useState<string | null>(null);
     const busy = !!pending;
     useClearOnSuccess("api", () => { setForm(empty); setProblem(null); });
-    const set = (key: keyof ApiFields) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    const set = (key: Exclude<keyof ApiFields, "protocol">) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
         setForm(current => ({ ...current, [key]: event.target.value }));
+    // The protocols the select offers; the one chosen is always among them.
+    const offered: readonly TranslationProtocol[] = protocols.length ? protocols : ["openai_compatible"];
+    const chooseProtocol = (event: ChangeEvent<HTMLSelectElement>) => {
+        const protocol = offered.find(name => name === event.target.value);
+        /* v8 ignore else -- the select lists only the offered protocols */
+        if (protocol) setForm(current => ({ ...current, protocol }));
+    };
     const submit = () => {
         const checked = apiRequest(form);
         if ("problem" in checked) { setProblem(checked.problem); return; }
         setProblem(null);
-        send(REGISTER, checked.request);
+        void send(REGISTER, checked.request);
     };
     // What to fill in is the title's hint (#614). What is sent is one sentence in view, read before
     // adding, with its details as that sentence's hint, as everywhere else that says what leaves the PC.
@@ -332,8 +354,8 @@ const ApiForm = ({ protocols }: { protocols: readonly string[] }) => {
                     placeholder={t("translation_catalog.placeholder.api_name")} onChange={set("name")} />
             </label>
             <label>{t("translation_catalog.field.protocol")}
-                <Select value={form.protocol} disabled={busy || protocols.length < 2} onChange={set("protocol")}>
-                    {(protocols.length ? protocols : ["openai_compatible"]).map(protocol =>
+                <Select value={form.protocol} disabled={busy || protocols.length < 2} onChange={chooseProtocol}>
+                    {offered.map(protocol =>
                         <SelectOption key={protocol} value={protocol}>{t(`translation_catalog.protocol.${protocol}`, { defaultValue: protocol })}</SelectOption>)}
                 </Select>
             </label>

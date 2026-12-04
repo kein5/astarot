@@ -41,7 +41,7 @@ How to install the tools and how to set up their connections differ from one wor
 
 - What it does: on a real Windows machine, reads the structure of the app's screens (the accessibility tree) and operates it. It can read setting values and what is shown without bringing the window to the front or taking the focus.
 - When to use it: in verification on the real app, to confirm that setting values take effect and what the screens show. It is not for the inside of the VR UI.
-- Source: no document yet collects the steps for tests on a real Windows machine. Report as "Verification and completion reports" in [AGENTS.md](../AGENTS.md) says. GUI tests on a real Linux machine are covered in [docs/voice-stack/linux-build-pipeline.md](voice-stack/linux-build-pipeline.md). Do not copy conversation text or audio content that you read into records or reports.
+- Source: the steps for checking a release on a real Windows PC, including the check of the settings screen with `cua-driver` and the form of the report, are in the real-machine-check skill ([skills/real-machine-check/SKILL.md](../skills/real-machine-check/SKILL.md)). Outside those steps, report as "Verification and completion reports" in [AGENTS.md](../AGENTS.md) says. GUI tests on a real Linux machine are covered in [docs/internals/linux-build-pipeline.md](internals/linux-build-pipeline.md). Do not copy conversation text or audio content that you read into records or reports.
 
 ### Mermaid diagrams
 
@@ -102,7 +102,7 @@ None at the moment.
 
 - 何をする: Windowsの実機で、アプリの画面の構造（アクセシビリティツリー）を読み取り、操作する。設定値や表示を、画面を前面に出さず、フォーカスを奪わずに読める。
 - いつ使う: 実機のアプリで、設定値の反映や表示を確かめる検証。VRパネルの中は対象にしない。
-- 正本: Windowsの実機での試験の手順をまとめた文書はまだない。報告の仕方は[AGENTS.md](../AGENTS.md)の「検証と完了の報告」に従う。Linuxの実機でのGUIの試験は[docs/voice-stack/linux-build-pipeline.md](voice-stack/linux-build-pipeline.md)にある。読み取った会話の文章や音声の内容は、記録や報告に写さない。
+- 正本: 公開した版をWindowsの実機で確かめる手順は、`cua-driver`での設定画面の確認と報告の形を含めて、real-machine-checkスキル（[skills/real-machine-check/SKILL.md](../skills/real-machine-check/SKILL.md)）にある。その手順の外の作業は、[AGENTS.md](../AGENTS.md)の「検証と完了の報告」に従って報告する。Linuxの実機でのGUIの試験は[docs/internals/linux-build-pipeline.md](internals/linux-build-pipeline.md)にある。読み取った会話の文章や音声の内容は、記録や報告に写さない。
 
 ### Mermaid
 

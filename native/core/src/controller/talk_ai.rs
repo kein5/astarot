@@ -3,25 +3,98 @@
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::Kept;
+use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use astarot_talk_ai::{
-    Closed, Event, Key, Network, Options, Service, SessionSettings, Talk, Turns, Update,
+    Closed, Event, Key, Network, OpenError, Options, Service, SessionSettings, Talk, Turns, Update, connection, gemini, openai,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use crate::config::{Setting, keys};
 
 mod audio;
+mod avatar_cues;
+mod proxy;
+mod proxy_engine;
 mod screen;
 #[cfg(target_os = "linux")]
 pub use astarot_ocr_runtime::capture::portal::SharedWindowCapture;
 pub use astarot_ocr_runtime::image::BgrImage;
+pub use proxy::ProxyOptions;
+pub(crate) use proxy::{OPENAI_BASE as PROXY_OPENAI_BASE, ProxySlot};
+pub(crate) use proxy::{options as proxy_options, options_default as proxy_options_default};
+pub(crate) use proxy::{valid_local_url as valid_proxy_local_url, valid_model as valid_proxy_model, valid_names as valid_proxy_names, valid_note as valid_proxy_note};
 pub use screen::{Reader as ScreenReader, ScreenFactory, open_native_screen};
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 const SECRET: &str = "TALK_AI/openai";
+/// Gemini Live's key, kept apart from OpenAI's and from translation's (ADR-013, #1504).
+const GEMINI_SECRET: &str = "TALK_AI/gemini";
 pub(super) const OPENAI_URL: &str = "wss://api.openai.com/v1/realtime";
 const OPENAI_MODEL: &str = "gpt-realtime";
+/// How long the check of the local server waits for each step (#1524): connecting and the
+/// WebSocket handshake. A server on the PC or in the LAN answers well within it.
+const CHECK_WAIT: Duration = Duration::from_secs(3);
+
+/// A destination of the catalog: the id the settings and the consent name it by, and the name the
+/// windows show. The status carries both, so every window says whom the open conversation is with
+/// without knowing which one started it (#1498).
+#[derive(Clone, Copy)]
+struct Provider {
+    id: &'static str,
+    name: &'static str,
+}
+
+const OPENAI: Provider = Provider {
+    id: "openai",
+    name: "OpenAI Realtime",
+};
+const VLLM_OMNI: Provider = Provider {
+    id: "vllm_omni",
+    name: "vLLM-Omni",
+};
+const GEMINI: Provider = Provider {
+    id: "gemini",
+    name: "Gemini Live",
+};
+
+/// A model name as Gemini Live takes it (`models/` and a name of letters, digits and `.-_`), or
+/// empty for none yet (#1504). It is the user's: the app ships no default (PR #1504, Decisions
+/// needed 1).
+pub(crate) fn valid_model(model: &str) -> bool {
+    let name = model.strip_prefix("models/").unwrap_or(model);
+    model.is_empty()
+        || (name.len() <= 128
+            && !name.is_empty()
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')))
+}
+
+/// A voice by the service's name for it, or empty for the service's own (#1504).
+pub(crate) fn valid_voice(voice: &str) -> bool {
+    voice.len() <= 64 && voice.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// Short instructions for the AI, on a few lines (#1504).
+pub(crate) const INSTRUCTIONS_MAX_CHARS: usize = 1000;
+pub(crate) fn valid_instructions(text: &str) -> bool {
+    text.chars().count() <= INSTRUCTIONS_MAX_CHARS && !text.chars().any(|c| c.is_control() && c != '\n')
+}
+
+/// The longest path of the avatar's VRM file, in characters.
+pub(crate) const AVATAR_MODEL_MAX_CHARS: usize = 1024;
+/// The avatar's VRM file (#977): empty for none, or a path on the user's PC that ends in `.vrm`, on
+/// one line. The file is read only by the avatar's window, when it opens; whether it exists then is
+/// not checked here.
+pub(crate) fn valid_avatar_model(path: &str) -> bool {
+    path.is_empty()
+        || (path.chars().count() <= AVATAR_MODEL_MAX_CHARS
+            && !path.chars().any(char::is_control)
+            && path.trim() == path
+            && path.len() > 4
+            && path.get(path.len() - 4..).is_some_and(|end| end.eq_ignore_ascii_case(".vrm")))
+}
 
 /// Validate a local endpoint without resolving names. The web transport repeats the LAN check
 /// at connection time for plaintext connections.
@@ -49,18 +122,36 @@ pub(crate) fn valid_local_url(url: &str) -> bool {
 pub(super) struct Session {
     talk: Option<Arc<Talk>>,
     state: Option<Arc<Mutex<State>>>,
+    /// The last session that started was a proxy session ([`proxy`]): the status is its own.
+    proxy_last: bool,
 }
 
 struct State {
     id: u64,
+    provider: Provider,
+    /// The address the user consented to: the screen's consent names it again.
+    destination: String,
     local: bool,
+    /// The partner takes pictures of the screen: a cloud service always, the user's own server
+    /// when the user said so (`TALK_AI_LOCAL_VISION`) before the conversation started.
+    vision: bool,
     audio: Option<Arc<audio::Audio>>,
+    /// The hold on the microphone while the audio is sent ([`super::microphone`]): let go with
+    /// the audio.
+    microphone: Option<super::microphone::TalkLease>,
     screen: Option<Arc<screen::Screen>>,
+    /// What the AI's avatar on the screen shows of this conversation (#977).
+    cues: Arc<avatar_cues::Cues>,
     phase: &'static str,
     error: Option<&'static str>,
 }
 
 impl Session {
+    /// A conversation is open or being opened.
+    fn open(&self) -> bool {
+        self.state.as_ref().is_some_and(|s| matches!(s.lock().unwrap().phase, "connecting" | "ready"))
+    }
+
     pub(super) fn stop(&mut self) {
         if let Some(talk) = self.talk.take() {
             talk.cancel();
@@ -71,10 +162,21 @@ impl Session {
     }
 
     fn status(&self) -> Value {
-        self.state.as_ref().map_or_else(
-            || json!({ "session_id": null, "phase": "idle", "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null }),
-            |state| state.lock().unwrap().status(),
-        )
+        self.state.as_ref().map_or_else(|| self.idle_status(), |state| state.lock().unwrap().status())
+    }
+
+    /// The status while no talk AI session has started.
+    fn idle_status(&self) -> Value {
+        json!({ "session_id": null, "mode": null, "provider_id": null, "provider_name": null, "phase": "idle", "proxy_state": null, "error": null, "sending_audio": false, "sending_screen": false, "screen_source": null, "share_output": false, "manual_turns": false })
+    }
+
+    /// Whether a conversation with the talk AI is open: a proxy session cannot start meanwhile.
+    fn direct_open(&self) -> bool {
+        self.talk.is_some() && self.state.as_ref().is_some_and(|s| matches!(s.lock().unwrap().phase, "connecting" | "ready"))
+    }
+
+    fn set_proxy_last(&mut self, proxy: bool) {
+        self.proxy_last = proxy;
     }
 }
 
@@ -82,11 +184,20 @@ impl State {
     fn status(&self) -> Value {
         json!({
             "session_id": self.id,
+            // A conversation with the talk AI; a proxy session says "proxy" (#1563).
+            "mode": "direct",
+            "proxy_state": null,
+            "provider_id": self.provider.id,
+            "provider_name": self.provider.name,
             "phase": self.phase,
             "error": self.error,
             "sending_audio": self.audio.as_ref().is_some_and(|audio| audio.sending()),
             "sending_screen": self.screen.as_ref().is_some_and(|screen| screen.sending()),
-            "screen_source": self.screen.as_ref().map(|screen| screen.source())
+            "screen_source": self.screen.as_ref().map(|screen| screen.source()),
+            // The answer goes into the virtual microphone, where others hear it.
+            "share_output": self.audio.as_ref().is_some_and(|audio| audio.shares_output()),
+            // The user ends each turn (/set/data/talk_ai_end_turn): the local server waits for it.
+            "manual_turns": self.local
         })
     }
 
@@ -94,23 +205,27 @@ impl State {
         if let Some(audio) = self.audio.take() {
             audio.stop();
         }
+        self.microphone = None;
         if let Some(screen) = self.screen.take() {
             screen.stop();
         }
     }
 }
 
-impl Session {
-    pub(super) fn owns_microphone(&self) -> bool {
-        self.state
-            .as_ref()
-            .is_some_and(|state| state.lock().unwrap().audio.is_some())
-    }
-}
-
 impl Core {
+    /// Ends the talk AI's session, a conversation or a proxy session.
     pub(super) fn stop_talk_ai(&self) {
         self.talk_ai.lock().unwrap().stop();
+        self.stop_talk_proxy();
+    }
+
+    /// What `/get/data/talk_ai_status` answers: the session that started last.
+    fn talk_ai_status(&self) -> Value {
+        let session = self.talk_ai.lock().unwrap();
+        match self.talk_proxy_status().filter(|_| session.proxy_last) {
+            Some(status) => status,
+            None => session.status(),
+        }
     }
 }
 
@@ -118,86 +233,87 @@ fn invalid(code: &str) -> Reply {
     Reply::status(400, json!({ "error_code": code }))
 }
 
-fn enabled(core: &Core) -> bool {
-    core.config().get("EXPERIMENTAL_FEATURES")["talk_ai"].as_bool() == Some(true)
-}
-
 fn start(core: &Arc<Core>, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
-    if core.shutdown_requested() || !enabled(core) {
-        return Reply::conflict("talk_disabled");
+    // Talk AI graduated from the experimental features (#388): no switch gates it any more. What
+    // still gates a conversation is the user's consent to the destination below, every time. While
+    // the app is closing, none starts.
+    if core.shutdown_requested() {
+        return Reply::conflict(UiErrorCode::TalkDisabled.as_str());
     }
-    if session
-        .state
-        .as_ref()
-        .is_some_and(|s| matches!(s.lock().unwrap().phase, "connecting" | "ready"))
-    {
-        return Reply::conflict("talk_already_running");
+    if session.open() || core.talk_proxy_open() {
+        return Reply::conflict(UiErrorCode::TalkAlreadyRunning.as_str());
     }
 
-    let provider = core.config().get("TALK_AI_PROVIDER");
-    let local = provider == "vllm_omni";
+    let provider = core.config().read_json(keys::TALK_AI_PROVIDER);
+    let local = provider == VLLM_OMNI.id;
+    let is_gemini = provider == GEMINI.id;
     let url = if local {
-        core.config().get("TALK_AI_LOCAL_URL")
+        core.config().read_json(keys::TALK_AI_LOCAL_URL)
+    } else if is_gemini {
+        json!(core.services().talk_ai.gemini_url)
     } else {
-        json!(core.services().talk_cloud_url)
+        json!(core.services().talk_ai.cloud_url)
     };
     // Consent is tied to the actual destination and is supplied anew for every start.
     if data["provider"] != provider
         || data["destination"] != url
         || data["consent"]["audio"].as_bool() != Some(true)
     {
-        return invalid("talk_consent_required");
+        return invalid(UiErrorCode::TalkConsentRequired.as_str());
+    }
+    let model = core.config().read(keys::TALK_AI_GEMINI_MODEL);
+    if is_gemini && model.is_empty() {
+        return Reply::conflict(UiErrorCode::TalkModelRequired.as_str());
     }
     let key = if local {
         None
     } else {
-        match core.config().secret(SECRET) {
+        match core.config().secret(if is_gemini { GEMINI_SECRET } else { SECRET }) {
             Ok(Some(key)) => Some(Key::new(key)),
-            Ok(None) => return Reply::conflict("talk_key_required"),
-            Err(_) => return Reply::conflict("talk_credential_unavailable"),
+            Ok(None) => return Reply::conflict(UiErrorCode::TalkKeyRequired.as_str()),
+            Err(_) => return Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
         }
     };
     session.stop();
+    let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+    let cues = Arc::new(avatar_cues::Cues::new(id, Arc::downgrade(core)));
     let state = Arc::new(Mutex::new(State {
-        id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+        id,
+        provider: if local { VLLM_OMNI } else if is_gemini { GEMINI } else { OPENAI },
+        destination: url.as_str().unwrap_or_default().to_owned(),
         local,
+        vision: !local || core.config().read(keys::TALK_AI_LOCAL_VISION),
         audio: None,
+        microphone: None,
         screen: None,
+        cues: Arc::clone(&cues),
         phase: "connecting",
         error: None,
     }));
-    let on_update = Arc::clone(&state);
+    let updated = Arc::clone(&state);
     let notifier = Arc::downgrade(core);
-    let service = Service {
-        url: url.as_str().unwrap_or_default().to_owned(),
-        model: (!local).then(|| OPENAI_MODEL.to_owned()),
-        key,
-    };
-    let settings = SessionSettings {
-        instructions: String::new(),
-        voice: None,
-        turns: if local {
-            Turns::Manual
-        } else {
-            Turns::server_vad()
-        },
-    };
-    session.talk = Some(Arc::new(Talk::start(
-        service,
-        settings,
-        Options {
-            network: if local {
-                Network::Direct
-            } else {
-                Network::SystemProxy
-            },
-            image_detail: (!local).then(|| screen::detail(core)),
-            ..Options::default()
-        },
-        Box::new(move |update| {
+    // The voice and the instructions the user gave (#1504); empty keeps the service's own.
+    let instructions = core.config().read(keys::TALK_AI_INSTRUCTIONS);
+    let voice = Some(core.config().read(keys::TALK_AI_VOICE)).filter(|voice| !voice.is_empty());
+    let on_update: astarot_talk_ai::session::OnUpdate = Box::new(move |update| {
             let report = matches!(update, Update::Event(Event::Ready) | Update::Closed(_));
-            let mut state = on_update.lock().unwrap();
+            // What the avatar hears of it, told after the state is let go (#977).
+            let cue = match &update {
+                Update::Event(Event::Ready) => Some(avatar_cues::Happening::Ready),
+                Update::Event(Event::UserSpeaking) => Some(avatar_cues::Happening::UserSpeaking),
+                Update::Event(Event::AnswerStarted) => Some(avatar_cues::Happening::Answering),
+                Update::Event(Event::Transcript { text, .. }) => Some(avatar_cues::Happening::Transcript(text.clone())),
+                Update::Event(Event::StopPlayback) => Some(avatar_cues::Happening::Quiet),
+                Update::Event(Event::AnswerDone { .. }) => Some(avatar_cues::Happening::AnswerDone),
+                Update::Event(Event::Audio { .. }) => Some(avatar_cues::Happening::AudioCame),
+                Update::Closed(_) => Some(avatar_cues::Happening::Closed),
+                _ => None,
+            };
+            if let Some(cue) = cue {
+                cues.hear(cue);
+            }
+            let mut state = updated.lock().unwrap();
             match update {
                 Update::Event(Event::Ready) => state.phase = "ready",
                 Update::Event(Event::StopPlayback) => {
@@ -231,64 +347,161 @@ fn start(core: &Arc<Core>, data: &Value) -> Reply {
                     core.notify("talk_ai_status", status);
                 }
             }
-        }),
-    )));
+        });
+    let talk = if is_gemini {
+        gemini::start_to(
+            url.as_str().unwrap_or_default().to_owned(),
+            Network::SystemProxy,
+            key.expect("Gemini Live has its key"),
+            gemini::Settings { model, instructions, voice },
+            on_update,
+        )
+    } else {
+        openai::start(
+            Service {
+                url: url.as_str().unwrap_or_default().to_owned(),
+                model: (!local).then(|| OPENAI_MODEL.to_owned()),
+                key,
+            },
+            SessionSettings {
+                instructions,
+                voice,
+                turns: if local { Turns::Manual } else { Turns::server_vad() },
+            },
+            Options {
+                network: if local { Network::Direct } else { Network::SystemProxy },
+                image_detail: (!local).then(|| screen::detail(core)),
+                ..Options::default()
+            },
+            on_update,
+        )
+    };
+    session.talk = Some(Arc::new(talk));
     session.state = Some(state);
+    session.set_proxy_last(false);
     ok(session.status())
 }
 
-fn store(core: &Core, key: &str, data: &Value) -> Reply {
+/// Whether the user's own server answers at the saved address (#1524). It opens the WebSocket as a
+/// conversation does and closes it at once: nothing is sent, and no conversation starts. It runs
+/// only when the user asks for it (the local card's "Check connection"); nothing checks by itself.
+/// The answer names the address it checked, so the page shows it for that address only.
+fn check_local(core: &Core) -> Reply {
+    if core.talk_ai.lock().unwrap().open() {
+        return Reply::conflict(UiErrorCode::TalkAlreadyRunning.as_str());
+    }
+    let url = core.config().read(keys::TALK_AI_LOCAL_URL);
+    let local = Service { url: url.clone(), model: None, key: None };
+    let checked = connection::answers(&local, Network::Direct, CHECK_WAIT);
+    ok(json!({ "destination": url, "answered": checked.is_ok(), "error": checked.err().map(OpenError::code) }))
+}
+
+fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
-    match core.config().set(key, data.clone()) {
+    match core.config().write_json(key, data.clone()) {
         Ok(value) => {
             session.stop();
             ok(value)
         }
-        Err(_) => invalid("talk_settings_invalid"),
+        Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
     }
 }
 
-fn set_key(core: &Core, data: &Value) -> Reply {
+fn set_key(core: &Core, slot: &str, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
+    // The proxy's cloud engine uses the OpenAI key too: a new key ends its session.
+    if slot == SECRET {
+        core.stop_talk_proxy();
+    }
     if data.is_null() {
         session.stop();
-        core.config().forget_secret(SECRET);
+        core.config().forget_secret(slot);
         return ok(json!({ "configured": false }));
     }
     let Some(key) = data.as_str().map(str::trim).filter(|key| {
         !key.is_empty() && key.len() <= 4096 && key.bytes().all(|byte| byte.is_ascii_graphic())
     }) else {
-        return invalid("talk_key_invalid");
+        return invalid(UiErrorCode::TalkKeyInvalid.as_str());
     };
     session.stop();
-    let kept = core.config().keep_secret(SECRET, key, Box::new(|| {}));
+    let kept = core.config().keep_secret(slot, key, Box::new(|| {}));
     ok(json!({ "configured": true, "stored": matches!(kept, Kept::Stored) }))
 }
 
 pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/get/data/talk_ai_catalog", OPEN, |core, _| ok(json!([
-        { "id": "openai", "name": "OpenAI Realtime", "vision": true, "cloud": true, "destination": core.services().talk_cloud_url },
-        { "id": "vllm_omni", "name": "vLLM-Omni", "vision": false, "cloud": false, "destination": core.config().get("TALK_AI_LOCAL_URL"),
-          "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 }
+        { "id": OPENAI.id, "name": OPENAI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.cloud_url },
+        // The user's own server sees the screen once the user says its model takes images (#388):
+        // vLLM-Omni passes `input_image` on to the model, and Qwen3-Omni takes images.
+        { "id": VLLM_OMNI.id, "name": VLLM_OMNI.name, "vision": core.config().read_json(keys::TALK_AI_LOCAL_VISION), "cloud": false,
+          "destination": core.config().read_json(keys::TALK_AI_LOCAL_URL),
+          "recommended_model": "Qwen3-Omni", "minimum_gpu_memory_gib": 24, "recommended_gpu_memory_gib": 32 },
+        // #1504: its own key and a model the user names. Google means the Live API for a server's
+        // connections; the app connects from the user's PC with the user's key (ADR-018, 4), which
+        // the card and the consent say (`direct_client`).
+        { "id": GEMINI.id, "name": GEMINI.name, "vision": true, "cloud": true, "destination": core.services().talk_ai.gemini_url,
+          "model": core.config().read_json(keys::TALK_AI_GEMINI_MODEL), "direct_client": true }
     ])));
-    b.get("/get/data/talk_ai_provider", OPEN, "TALK_AI_PROVIDER");
-    b.get("/get/data/talk_ai_local_url", OPEN, "TALK_AI_LOCAL_URL");
+    b.get("/get/data/talk_ai_provider", OPEN, keys::TALK_AI_PROVIDER);
+    b.get("/get/data/talk_ai_local_url", OPEN, keys::TALK_AI_LOCAL_URL);
+    b.get("/get/data/talk_ai_local_vision", OPEN, keys::TALK_AI_LOCAL_VISION);
     b.with("/set/data/talk_ai_provider", OPEN, |core, data| {
-        store(core, "TALK_AI_PROVIDER", data)
+        // A voice is a name of one service's: another partner starts with its own voice (#1504).
+        let before = core.config().read_json(keys::TALK_AI_PROVIDER);
+        let reply = store(core, keys::TALK_AI_PROVIDER, data);
+        if core.config().read_json(keys::TALK_AI_PROVIDER) != before {
+            let _ = core.config().write_json(keys::TALK_AI_VOICE, json!(""));
+        }
+        reply
+    });
+    b.get("/get/data/talk_ai_gemini_model", OPEN, keys::TALK_AI_GEMINI_MODEL);
+    b.get("/get/data/talk_ai_voice", OPEN, keys::TALK_AI_VOICE);
+    b.get("/get/data/talk_ai_instructions", OPEN, keys::TALK_AI_INSTRUCTIONS);
+    b.with("/set/data/talk_ai_gemini_model", OPEN, |core, data| {
+        store(core, keys::TALK_AI_GEMINI_MODEL, data)
+    });
+    b.with("/set/data/talk_ai_voice", OPEN, |core, data| store(core, keys::TALK_AI_VOICE, data));
+    b.with("/set/data/talk_ai_instructions", OPEN, |core, data| {
+        store(core, keys::TALK_AI_INSTRUCTIONS, data)
+    });
+    b.with("/get/data/talk_ai_gemini_auth_key", OPEN, |core, _| match core.config().secret(GEMINI_SECRET) {
+        Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(GEMINI_SECRET) })),
+        Err(_) => Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
+    });
+    b.with("/set/data/talk_ai_gemini_auth_key", OPEN, |core, data| {
+        set_key(core, GEMINI_SECRET, data)
     });
     b.with("/set/data/talk_ai_local_url", OPEN, |core, data| {
-        store(core, "TALK_AI_LOCAL_URL", data)
+        store(core, keys::TALK_AI_LOCAL_URL, data)
+    });
+    // Like the other settings a conversation starts with, a change ends the one in progress.
+    b.with("/set/enable/talk_ai_local_vision", OPEN, |core, _| {
+        store(core, keys::TALK_AI_LOCAL_VISION, &json!(true))
+    });
+    b.with("/set/disable/talk_ai_local_vision", OPEN, |core, _| {
+        store(core, keys::TALK_AI_LOCAL_VISION, &json!(false))
     });
     b.with("/get/data/talk_ai_auth_key", OPEN, |core, _| match core.config().secret(SECRET) {
         Ok(key) => ok(json!({ "configured": key.is_some(), "stored": key.is_some() && !core.config().secret_in_memory(SECRET) })),
-        Err(_) => Reply::conflict("talk_credential_unavailable"),
+        Err(_) => Reply::conflict(UiErrorCode::TalkCredentialUnavailable.as_str()),
     });
     b.with("/set/data/talk_ai_auth_key", OPEN, |core, data| {
-        set_key(core, data)
+        set_key(core, SECRET, data)
     });
-    b.with("/get/data/talk_ai_status", OPEN, |core, _| {
-        ok(core.talk_ai.lock().unwrap().status())
-    });
+    // The AI's avatar on the screen (#977). Unlike the settings above, none of these ends a
+    // conversation: they change only what the avatar's window shows.
+    b.switch("talk_ai_avatar_overlay", keys::TALK_AI_AVATAR_OVERLAY, true);
+    for (name, key) in [
+        ("talk_ai_avatar_model", keys::TALK_AI_AVATAR_MODEL.as_json()),
+        ("talk_ai_avatar_corner", keys::TALK_AI_AVATAR_CORNER.as_json()),
+        ("talk_ai_avatar_size", keys::TALK_AI_AVATAR_SIZE.as_json()),
+    ] {
+        b.get(&format!("/get/data/{name}"), OPEN, key);
+        let set = super::settings::store(b.core, key, UiErrorCode::ValidationConfigValueInvalid);
+        b.add(&format!("/set/data/{name}"), OPEN, set);
+    }
+    b.with("/get/data/talk_ai_status", OPEN, |core, _| ok(core.talk_ai_status()));
+    b.with("/run/check_talk_ai_local_server", OPEN, |core, _| check_local(core));
     screen::add(b);
     b.with("/set/enable/talk_ai_audio", OPEN, audio::start);
     b.with("/set/data/talk_ai_interrupt", OPEN, |core, data| {
@@ -300,6 +513,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.with("/set/enable/talk_ai", OPEN, |core, data| start(core, data));
     b.with("/set/disable/talk_ai", OPEN, |core, _| {
         core.stop_talk_ai();
-        ok(core.talk_ai.lock().unwrap().status())
+        ok(core.talk_ai_status())
     });
+    proxy::add(b);
 }

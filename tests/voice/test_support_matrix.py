@@ -14,7 +14,7 @@ from tools import release_candidate
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGES = {lang: ROOT / "site" / lang / "guide" / "support.md" for lang in ("ja", "en")}
-LEDGER = "docs/voice-stack/platform-verification.md"
+LEDGER = "docs/internals/platform-verification.md"
 LINUX_FORMATS = {"tar.gz": ".tar.gz", "AppImage": ".AppImage", "deb": ".deb", "rpm": ".rpm"}
 DISTRIBUTIONS = {"ubuntu": "Ubuntu", "debian": "Debian", "fedora": "Fedora"}
 

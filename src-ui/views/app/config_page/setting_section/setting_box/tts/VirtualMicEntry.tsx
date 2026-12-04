@@ -1,7 +1,7 @@
 import { useI18n } from "@useI18n";
 import { useVirtualMic } from "../../../../../../logics/voice/useVirtualMic";
 import { FormRow } from "../_components/form_row/FormRow";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 // The way to the virtual microphone guide from the settings, on Windows only (#321). It
 // opens the guide; the guide plays its test tone only when asked and changes no setting.

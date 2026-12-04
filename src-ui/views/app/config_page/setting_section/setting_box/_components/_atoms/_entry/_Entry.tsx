@@ -29,6 +29,9 @@ export interface EntryProps {
     readOnly?: boolean;
     spellCheck?: boolean;
     autoComplete?: string;
+    // A path, an address or a code: in the monospace face, whose backslash stays a backslash where
+    // a Japanese UI face draws it as ¥ (#476, #1535).
+    mono?: boolean;
     onChange?: (event: ChangeEvent<HTMLInputElement>) => void;
     onFocus?: (event: FocusEvent<HTMLInputElement>) => void;
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
@@ -60,6 +63,7 @@ const _Entry = ({ ref, ...props }: EntryProps) => {
     const is_disabled = props.is_disabled || false;
     const input_class_names = clsx(styles.entry_input_area, {
         [styles.is_disabled]: is_disabled || props["aria-disabled"] === true,
+        [styles.mono]: props.mono,
     });
     const input_wrapper_class_names = clsx(styles.entry_wrapper, {
         [styles.is_activated]: props.is_activated,

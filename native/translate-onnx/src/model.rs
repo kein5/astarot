@@ -449,6 +449,37 @@ mod tests {
     }
 
     #[test]
+    fn running_out_of_memory_has_its_own_code_whatever_the_provider_calls_it() {
+        // The words of each provider's message, in any case.
+        for message in [
+            "CUDA failure 2: out of memory ; GPU=0",
+            "D3D12 error 0x8007000E",
+            "DmlExecutionProvider: E_OUTOFMEMORY",
+            "hipErrorOutOfMemory",
+            "Failed to allocate memory for requested buffer of size 1073741824",
+            "std::bad_alloc",
+        ] {
+            assert_eq!(failed(message).code, codes::OUT_OF_MEMORY, "{message}");
+        }
+        for message in ["Load model from decoder.onnx failed: Protobuf parsing failed", "", "memory pattern disabled"] {
+            assert_eq!(failed(message).code, codes::RUNTIME_FAILED, "{message}");
+        }
+    }
+
+    #[test]
+    fn the_provider_registered_is_the_one_asked_for() {
+        for provider in Provider::ALL {
+            let registered = super::provider(Accelerator::new(provider, 1)).map(|dispatch| dispatch.name());
+            // Outside Windows, DirectML is unavailable.
+            let expected = if provider.built_in() { Ok(provider.ort_name()) } else { Err(Error::new(codes::PROVIDER_UNAVAILABLE)) };
+            assert_eq!(registered, expected, "{provider:?}");
+        }
+        // A device index ONNX Runtime cannot take is not wrapped round to another device.
+        let error = super::provider(Accelerator::new(Provider::Cuda, u32::MAX)).err();
+        assert_eq!(error, Some(Error::new(codes::PROVIDER_UNAVAILABLE)));
+    }
+
+    #[test]
     fn a_failed_check_falls_back_to_the_cpu_and_says_why() {
         // A provider every platform builds in (DirectML is Windows only: elsewhere it is
         // unavailable before any check runs).

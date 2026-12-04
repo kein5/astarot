@@ -82,7 +82,7 @@ class SudachiDictionaryTest(unittest.TestCase):
         with mock.patch.object(sd, "ensure", return_value=dict(version=sd.VERSION, edition="full", size=1)) as ensure:
             self.assertEqual(sd.main(["fetch", "--output", str(self.dir / "out")]), 0)
         self.assertEqual(ensure.call_args.args[0], "full")
-        for name in ("bat/build.bat", "tools/build_linux.py"):
+        for name in ("tools/build.bat", "tools/build_linux.py"):
             source = (ROOT / name).read_text(encoding="utf-8")
             self.assertTrue("sudachi_dictionary.py fetch --edition full" in source or "SHIPPED_EDITION" in source, name)
 

@@ -1,5 +1,5 @@
 //! One explicit microphone, or the monitor of one speaker, through a native PipeWire capture
-//! stream, as 48 kHz mono s16le (decision 11 in `docs/voice-stack/core-integration.md`, and
+//! stream, as 48 kHz mono s16le (decision 11 in `docs/internals/core-integration.md`, and
 //! realtime recognition since decision 2 of #733).
 //!
 //! Python captured it with the `vrct-asr-capture` helper (`PipeWireCapture` of
@@ -22,6 +22,7 @@ use pw::loop_::Timeout;
 use pw::spa;
 
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::graph::{self, Endpoint};
 use crate::sync::Worker;
 use crate::windows_route::{Capture, CaptureCallbacks};
@@ -62,19 +63,19 @@ impl PipeWireCapture {
 
 impl Capture for PipeWireCapture {
     fn start(&mut self) -> Result<()> {
-        let callbacks = self.callbacks.take().ok_or_else(|| Error::runtime("asr_capture_single_use"))?;
+        let callbacks = self.callbacks.take().ok_or_else(|| Error::new(Code::AsrCaptureSingleUse))?;
         // The source must still be the node it was chosen as.
-        let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::runtime("asr_capture_endpoint_missing"))?;
+        let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::new(Code::AsrCaptureEndpointMissing))?;
         match graph::endpoint(&data, &self.source.name, &self.source.media_class) {
             Ok(found) if found == self.source => {}
-            Ok(_) => return Err(Error::runtime("asr_capture_endpoint_changed")),
-            Err(_) => return Err(Error::runtime("asr_capture_endpoint_missing")),
+            Ok(_) => return Err(Error::new(Code::AsrCaptureEndpointChanged)),
+            Err(_) => return Err(Error::new(Code::AsrCaptureEndpointMissing)),
         }
         let (ready, started) = mpsc::channel();
         let (quit, target, node_name) = (self.quit.clone(), self.source.serial.to_string(), self.node_name.clone());
         let monitor = self.source.media_class == "Audio/Sink";
         let worker = Worker::spawn("astarot-pipewire-capture", move || run(&quit, &target, monitor, &node_name, callbacks, &ready))
-            .map_err(|_| Error::runtime("asr_capture_stream_create_failed"))?;
+            .map_err(|_| Error::new(Code::AsrCaptureStreamCreateFailed))?;
         match started.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(())) => {
                 self.worker = Some(worker);
@@ -87,7 +88,7 @@ impl Capture for PipeWireCapture {
             Err(_) => {
                 self.quit.store(true, Ordering::SeqCst);
                 worker.join(Duration::from_millis(500));
-                Err(Error::runtime("asr_capture_stream_create_failed"))
+                Err(Error::new(Code::AsrCaptureStreamCreateFailed))
             }
         }
     }
@@ -130,7 +131,7 @@ fn run(quit: &AtomicBool, target: &str, monitor: bool, node_name: &str, callback
     let result = stream(quit, target, monitor, node_name, &callbacks, ready, &mut told);
     if let Err(error) = result {
         if told {
-            (callbacks.borrow_mut().on_error)(&error.code);
+            (callbacks.borrow_mut().on_error)(error.code());
         } else {
             let _ = ready.send(Err(error));
         }
@@ -147,7 +148,7 @@ fn stream(
     ready: &mpsc::Sender<Result<()>>,
     told: &mut bool,
 ) -> Result<()> {
-    let unavailable = |_| Error::runtime("asr_capture_stream_create_failed");
+    let unavailable = |_| Error::new(Code::AsrCaptureStreamCreateFailed);
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(unavailable)?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(unavailable)?;
@@ -207,13 +208,13 @@ fn stream(
         std::io::Cursor::new(Vec::new()),
         &spa::pod::Value::Object(spa::pod::Object { type_: spa::sys::SPA_TYPE_OBJECT_Format, id: spa::sys::SPA_PARAM_EnumFormat, properties: info.into() }),
     )
-    .map_err(|_| Error::runtime("asr_capture_format_invalid"))?
+    .map_err(|_| Error::new(Code::AsrCaptureFormatInvalid))?
     .0
     .into_inner();
-    let mut params = [spa::pod::Pod::from_bytes(&bytes).ok_or_else(|| Error::runtime("asr_capture_format_invalid"))?];
+    let mut params = [spa::pod::Pod::from_bytes(&bytes).ok_or_else(|| Error::new(Code::AsrCaptureFormatInvalid))?];
     stream
         .connect(spa::utils::Direction::Input, None, pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS, &mut params)
-        .map_err(|_| Error::runtime("asr_capture_stream_connect_failed"))?;
+        .map_err(|_| Error::new(Code::AsrCaptureStreamConnectFailed))?;
     let _ = ready.send(Ok(()));
     *told = true;
 
@@ -228,16 +229,16 @@ fn stream(
                 break Ok(());
             }
             if seen.ended {
-                break Err(Error::runtime("asr_capture_stream_disconnected"));
+                break Err(Error::new(Code::AsrCaptureStreamDisconnected));
             }
             match seen.heard {
-                None if opened.elapsed() >= START_TIMEOUT => break Err(Error::runtime("asr_capture_start_timeout")),
-                Some(heard) if heard.elapsed() >= STALL_TIMEOUT => break Err(Error::runtime("asr_capture_stalled")),
+                None if opened.elapsed() >= START_TIMEOUT => break Err(Error::new(Code::AsrCaptureStartTimeout)),
+                Some(heard) if heard.elapsed() >= STALL_TIMEOUT => break Err(Error::new(Code::AsrCaptureStalled)),
                 _ => {}
             }
         }
         if mainloop.loop_().iterate(Timeout::Finite(Duration::from_millis(10))) < 0 {
-            break Err(Error::runtime("asr_capture_core_error"));
+            break Err(Error::new(Code::AsrCaptureCoreError));
         }
     };
     let _ = stream.disconnect();

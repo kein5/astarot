@@ -24,7 +24,7 @@ test("chat reading refused for its models offers them in its dialog, each review
     await cards.first().getByRole("button", { name: "Review download" }).click();
     const review = page.getByRole("dialog", { name: "Model download and terms" });
     await expect(review).toBeVisible();
-    await expect(review.getByText(/ · Apache-2\.0 · [\d.]+ MB$/).first()).toBeVisible();
+    await expect(review.getByText(/ · Apache-2\.0 · [\d.]+ MiB$/).first()).toBeVisible();
     await expect(review.getByText(/bytes/).first()).toBeHidden();
     await review.getByText("Breakdown", { exact: true }).click();
     await expect(review.getByText(/bytes/).first()).toBeVisible();

@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use astarot_adapters::osc::mdns::{self, DiscoveredService, Mdns, ServiceSpec};
 use astarot_adapters::osc::query::{get_json, host_info_json, Node, QueryService, OSCJSON_TYPE};
 use astarot_adapters::osc::{
-    decode_packet, local_service_name, pattern_matches, query_parameter_value, uses_osc_query, vrchat_presence, Cancel,
+    decode_packet, listens, local_service_name, pattern_matches, query_parameter_value, uses_osc_query, vrchat_presence, Cancel,
     Discovery, OscArg, OscError, OscHandler, OscMessage, QueryFailed, Target,
 };
 
@@ -125,6 +125,18 @@ fn address_patterns_match_like_osc() {
     ] {
         assert_eq!(pattern_matches(pattern, address), matches, "{pattern} vs {address}");
     }
+}
+
+#[test]
+fn a_target_ending_in_a_star_hears_every_address_below_it() {
+    // #382: one target hears every avatar parameter; the others match as OSC patterns.
+    assert!(listens("/avatar/parameters/*", "/avatar/parameters/ASTAROT/Speaking"));
+    assert!(listens("/avatar/parameters/*", "/avatar/parameters/MuteSelf"));
+    assert!(!listens("/avatar/parameters/*", "/avatar/change"));
+    assert!(listens("/avatar/parameters/MuteSelf", "/avatar/parameters/MuteSelf"));
+    assert!(!listens("/avatar/parameters/MuteSelf", "/avatar/parameters/MuteSelfX"));
+    // A sender's pattern still matches a target that is an address.
+    assert!(listens("/avatar/change", "/avatar/{change,other}"));
 }
 
 // ---------------------------------------------------------------- OSCQuery JSON
@@ -442,6 +454,22 @@ fn chatbox_text_and_typing_reach_the_destination() {
     assert_eq!(receive(&socket)[0].args[0], OscArg::String("current".into()));
     handler.osc_server_stop().unwrap();
     assert!(!handler.send_message("after stop", true, None).unwrap());
+}
+
+#[test]
+fn an_avatar_parameter_reaches_the_destination_with_its_value() {
+    // #382: the avatar's parameters, as VRChat takes them: one value per message.
+    let (socket, port) = udp_listener();
+    let handler = OscHandler::new("127.0.0.1", port).unwrap();
+    handler.send_parameter("/avatar/parameters/ASTAROT/Speaking", OscArg::Bool(true)).unwrap();
+    assert_eq!(receive(&socket), vec![OscMessage::new("/avatar/parameters/ASTAROT/Speaking", vec![OscArg::Bool(true)])]);
+    handler.send_parameter("/avatar/parameters/Counter", OscArg::Int(32)).unwrap();
+    assert_eq!(receive(&socket), vec![OscMessage::new("/avatar/parameters/Counter", vec![OscArg::Int(32)])]);
+    handler.osc_server_stop().unwrap();
+    handler.send_parameter("/avatar/parameters/ASTAROT/Speaking", OscArg::Bool(false)).unwrap();
+    socket.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let mut buffer = [0u8; 64];
+    assert!(socket.recv_from(&mut buffer).is_err(), "nothing is sent after the stop");
 }
 
 #[test]

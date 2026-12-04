@@ -32,3 +32,11 @@ export const MessageActionsProvider = ({ children }: { children?: ReactNode }) =
 
 // The VR log has no provider: its rows never offer resend/edit actions.
 export const useMessageActions = () => useContext(MessageActionsContext);
+
+// The actions of a view drawn only inside MessageActionsProvider (the input box, in
+// MessageContainer). Outside it, the view stops here.
+export const useProvidedMessageActions = (): MessageActions => {
+    const actions = useContext(MessageActionsContext);
+    if (!actions) throw new TypeError("A message view is drawn outside MessageActionsProvider");
+    return actions;
+};

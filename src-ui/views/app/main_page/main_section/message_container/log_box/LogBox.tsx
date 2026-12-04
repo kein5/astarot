@@ -9,7 +9,7 @@ import { EmptyState } from "./EmptyState";
 import { useMessageActions, nextLogView, rowsBetween, speakerContinuations, useSpeakerNaming } from "@logics_common";
 import { useSettingValue } from "@logics_configs";
 import { useI18n } from "@useI18n";
-import { store, Atom_MessageLogs } from "@store";
+import { windowContext, uiRefs, Atom_MessageLogs } from "@store";
 import type { GoneRow, LogView, RowEnds } from "../../../../../../logics/common/messageLogView.ts";
 import type { TargetHolder } from "../../../../../../logics/common/targetHolder.ts";
 import type { MessageLogRow } from "../../../../../../logics/transcription/realtimeCaptionState";
@@ -38,9 +38,6 @@ type LogBoxProps = {
 
 // An empty row where a row was removed while the user reads above it (nextLogView).
 const isGone = (row: MessageLogRow | GoneRow<string>): row is GoneRow<string> => !!row.gone;
-
-// The keys are read from the window's keydown events only.
-const isKeyboardEvent = (event: Event): event is KeyboardEvent => "key" in event;
 
 // Only the rows in view (plus a margin) are in the DOM, so a full log no longer
 // slows down typing, layout or the style recalculation when settings open.
@@ -76,7 +73,7 @@ export const LogBox = memo(function LogBox({ savedView }: LogBoxProps = {}) {
         const element = logContainerRef.current;
         if (!element) return;
         if (restored) element.scrollTop = restored.scrollTop;
-        store.scroll_log_to_bottom = () => {
+        uiRefs.scroll_log_to_bottom = () => {
             followRef.current = true;
             follow();
         };
@@ -86,14 +83,13 @@ export const LogBox = memo(function LogBox({ savedView }: LogBoxProps = {}) {
         // <body>, so listen on the window. Keys another control handled, keys aimed
         // elsewhere and keys while settings cover the log (inert) are not for it.
         const log: TargetHolder = element;
-        const onKeyDown = (event: Event) => {
-            if (!isKeyboardEvent(event)) return;
+        const onKeyDown = (event: KeyboardEvent) => {
             if (!SCROLL_KEYS.has(event.key) || event.defaultPrevented || element.closest("[inert]")
                 || !(log.contains(event.target) || event.target === document.body)) return;
             onInput();
             // End scrolls smoothly toward an end that moves while virtua measures
             // the newest rows; go there and follow them as the send button does.
-            if (event.key === "End") store.scroll_log_to_bottom?.();
+            if (event.key === "End") uiRefs.scroll_log_to_bottom?.();
         };
         const onPointerDown = () => { pointerDown = true; };
         // A short drag can be released before its scroll event arrives.
@@ -116,16 +112,18 @@ export const LogBox = memo(function LogBox({ savedView }: LogBoxProps = {}) {
             follow();
         });
         const listeners: [EventTarget, string, EventListener][] = [[element, "scroll", onScroll], [element, "wheel", onInput], [element, "touchmove", onInput],
-            [window, "keydown", onKeyDown], [element, "pointerdown", onPointerDown],
-            [window, "pointerup", onPointerUp], [window, "pointercancel", onPointerUp]];
+            [element, "pointerdown", onPointerDown], [window, "pointerup", onPointerUp], [window, "pointercancel", onPointerUp]];
+        // The keys apart from the list, so their listener takes the keyboard's events by their type.
+        window.addEventListener("keydown", onKeyDown, { passive: true });
         listeners.forEach(([target, type, listener]) => { target.addEventListener(type, listener, { passive: true }); });
         observer.observe(element);
         return () => {
             if (savedView) savedView.current = { ...latestView.current, follow: followRef.current,
                 scrollTop: element.scrollTop, cache: virtualizerRef.current?.cache };
+            window.removeEventListener("keydown", onKeyDown);
             listeners.forEach(([target, type, listener]) => { target.removeEventListener(type, listener); });
             observer.disconnect();
-            store.scroll_log_to_bottom = null;
+            uiRefs.scroll_log_to_bottom = null;
         };
     }, [follow, savedView, restored]);
 
@@ -144,7 +142,7 @@ export const LogBox = memo(function LogBox({ savedView }: LogBoxProps = {}) {
                 keepMounted={keepMounted}>
                 {message => isGone(message) ? <div key={message.id} /> : <MessageContainer key={message.id} {...message}
                     speaker_names={message.realtime ? speakerNames[message.realtime.namespace] : undefined}
-                    continues={continuing.has(message.id)} nameSpeakers={store.is_vr_panel ? undefined : nameSpeakers}
+                    continues={continuing.has(message.id)} nameSpeakers={windowContext.is_vr_panel ? undefined : nameSpeakers}
                     showResendButton={showResendButton} sendMessage={actions?.sendMessage}
                     updateMessageInputValue={actions?.updateMessageInputValue} />}
             </Virtualizer>

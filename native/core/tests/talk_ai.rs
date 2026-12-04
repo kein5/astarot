@@ -3,8 +3,10 @@ mod common;
 use common::{Setup, Ui};
 use serde_json::json;
 
+/// Talk AI graduated from the experimental features (#388): no switch comes first, and the consent
+/// to the selected destination is still asked for every conversation.
 #[test]
-fn the_experiment_requires_fresh_consent_for_the_selected_destination() {
+fn a_conversation_requires_fresh_consent_for_the_selected_destination() {
     let ui = Ui::with(Setup::default());
     let catalog = ui.ok("/get/data/talk_ai_catalog", None);
     assert_eq!(catalog[0]["vision"], true);
@@ -13,14 +15,6 @@ fn the_experiment_requires_fresh_consent_for_the_selected_destination() {
         "destination": catalog[0]["destination"],
         "consent": { "audio": true }
     });
-    assert_eq!(
-        ui.request("/set/enable/talk_ai", Some(consent.clone()))["result"]["error_code"],
-        "talk_disabled"
-    );
-    ui.ok(
-        "/set/data/experimental_features",
-        Some(json!({ "talk_ai": true })),
-    );
     for invalid in [
         json!(null),
         json!({ "provider": "openai", "destination": "wss://other.invalid", "consent": { "audio": true } }),
@@ -34,7 +28,12 @@ fn the_experiment_requires_fresh_consent_for_the_selected_destination() {
         ui.request("/set/enable/talk_ai", Some(consent))["result"]["error_code"],
         "talk_key_required"
     );
-    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "idle");
+    let idle = ui.ok("/get/data/talk_ai_status", None);
+    assert_eq!(idle["phase"], "idle");
+    assert_eq!(idle["provider_id"], json!(null));
+    assert_eq!(idle["provider_name"], json!(null));
+    assert_eq!(idle["share_output"], false);
+    assert_eq!(idle["manual_turns"], false);
     ui.stop();
 }
 
@@ -128,14 +127,10 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
     fake_capture.set_default(Source::Mic, Some("talk-mic"));
     let fake_voice = FakeVoice::new();
     let mut setup = Setup::default();
-    setup.services.transcription_capture = fake_capture.factory();
+    setup.services.transcription.capture = fake_capture.factory();
     setup.services.voice = fake_voice.platform();
     let ui = Ui::with(setup);
     ui.ready();
-    ui.ok(
-        "/set/data/experimental_features",
-        Some(json!({"talk_ai": true})),
-    );
     ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
     ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
     let initial = ui.ok(
@@ -145,6 +140,10 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
         })),
     );
     let session_id = initial["session_id"].clone();
+    // Every window reads whom the conversation is with from the status (#1498).
+    assert_eq!(initial["provider_id"], "vllm_omni");
+    assert_eq!(initial["provider_name"], "vLLM-Omni");
+    assert_eq!(initial["manual_turns"], true, "the local server waits for the user's turn to end");
     wait_until(|| ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
     let blocked = ui.request(
         "/set/enable/talk_ai_audio",
@@ -162,9 +161,11 @@ fn audio_waits_for_the_indicator_then_captures_and_plays_on_the_local_output() {
             .iter()
             .any(|output| output.device == "monitor:" && output.bytes == [1, 0, 2, 0])
     });
+    let sending = ui.ok("/get/data/talk_ai_status", None);
+    assert_eq!(sending["sending_audio"], true);
     assert_eq!(
-        ui.ok("/get/data/talk_ai_status", None)["sending_audio"],
-        true
+        sending["share_output"], false,
+        "the answer plays on the user's own output"
     );
     let blocked = ui.request("/set/enable/transcription_send", None);
     assert_eq!(blocked["result"]["error_code"], "talk_microphone_in_use");
@@ -263,8 +264,8 @@ fn screen_requires_separate_consent_and_keeps_only_the_latest_jpeg() {
     });
     let opened = Arc::new(AtomicUsize::new(0));
     let mut setup = Setup::default();
-    setup.services.talk_cloud_url = Box::leak(address.clone().into_boxed_str());
-    setup.services.talk_screen = {
+    setup.services.talk_ai.cloud_url = Box::leak(address.clone().into_boxed_str());
+    setup.services.talk_ai.screen = {
         let opened = Arc::clone(&opened);
         Arc::new(move |source, _| {
             assert_eq!(source, "monitor");
@@ -274,10 +275,6 @@ fn screen_requires_separate_consent_and_keeps_only_the_latest_jpeg() {
     };
     let ui = Ui::with(setup);
     ui.ready();
-    ui.ok(
-        "/set/data/experimental_features",
-        Some(json!({"talk_ai": true})),
-    );
     ui.ok(
         "/set/data/talk_ai_auth_key",
         Some(json!("test-loopback-key")),
@@ -316,6 +313,747 @@ fn screen_requires_separate_consent_and_keeps_only_the_latest_jpeg() {
     ui.ok("/set/enable/talk_ai_screen", Some(share));
     latest.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(opened.load(Ordering::SeqCst), 1);
+    ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+    ui.stop();
+}
+
+/// The user's own server sees the screen only once the user says its model takes images (#388):
+/// until then the catalog says "voice only" and a share is refused. Saying so ends the conversation
+/// in progress, as the other settings a conversation starts with do. The next conversation sends
+/// the JPEG as OpenAI Realtime's `input_image`, which vLLM-Omni passes on to the model, without the
+/// detail that only OpenAI reads.
+#[test]
+fn the_local_server_sees_the_screen_once_the_user_says_its_model_takes_images() {
+    use astarot_core::controller::talk_ai::{BgrImage, ScreenReader};
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        sync::{Arc, mpsc},
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    struct Monitor;
+    impl ScreenReader for Monitor {
+        fn frame(&mut self) -> Result<Option<BgrImage>, &'static str> {
+            Ok(Some(BgrImage::filled(640, 360, 87)))
+        }
+    }
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (sent, picture) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let read = |socket: &mut tungstenite::WebSocket<_>| {
+            let message = socket.read().unwrap();
+            serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap()
+        };
+        // Two conversations: the first ends when the user turns the screen on for the server.
+        for conversation in 0..2 {
+            let stream = listen.accept().unwrap().0;
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut socket = tungstenite::accept(stream).unwrap();
+            socket
+                .send(Message::text(r#"{"type":"session.created","session":{}}"#))
+                .unwrap();
+            assert_eq!(read(&mut socket)["type"], "session.update");
+            socket
+                .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
+                .unwrap();
+            if conversation == 1 {
+                let event = read(&mut socket);
+                assert_eq!(event["type"], "conversation.item.create");
+                sent.send(event["item"]["content"][0].clone()).unwrap();
+            }
+            while let Ok(message) = socket.read() {
+                if message.is_close() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut setup = Setup::default();
+    setup.services.talk_ai.screen = Arc::new(|_, _| Ok(Box::new(Monitor)));
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    assert_eq!(ui.ok("/get/data/talk_ai_local_vision", None), false);
+    assert_eq!(ui.ok("/get/data/talk_ai_catalog", None)[1]["vision"], false);
+    let start = || {
+        let started = ui.ok(
+            "/set/enable/talk_ai",
+            Some(json!({
+                "provider": "vllm_omni", "destination": address, "consent": {"audio": true}
+            })),
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        json!({
+            "session_id": started["session_id"], "destination": address, "source": "monitor",
+            "consent": {"screen": true}, "indicator_visible": true
+        })
+    };
+
+    let share = start();
+    assert_eq!(
+        ui.request("/set/enable/talk_ai_screen", Some(share))["result"]["error_code"],
+        "talk_vision_unavailable"
+    );
+    assert_eq!(ui.ok("/set/enable/talk_ai_local_vision", None), true);
+    assert_eq!(
+        ui.ok("/get/data/talk_ai_status", None)["phase"],
+        "idle",
+        "the conversation started without the screen ends"
+    );
+    assert_eq!(ui.ok("/get/data/talk_ai_catalog", None)[1]["vision"], true);
+
+    let share = start();
+    ui.ok("/set/enable/talk_ai_screen", Some(share));
+    let content = picture.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(content["type"], "input_image");
+    assert!(
+        content["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/jpeg;base64,")
+    );
+    assert_eq!(content.get("detail"), None, "only OpenAI reads the detail");
+    ui.ok("/set/disable/talk_ai", None);
+    assert_eq!(ui.ok("/set/disable/talk_ai_local_vision", None), false);
+    assert_eq!(ui.ok("/get/data/talk_ai_catalog", None)[1]["vision"], false);
+    server.join().unwrap();
+    ui.stop();
+}
+
+/// The status says when the answer goes into the virtual microphone, where others hear it, so every
+/// window can say so on its band (#1498, #1499).
+#[test]
+fn the_status_says_when_the_answer_goes_into_the_virtual_microphone() {
+    use astarot_transcription::capture::Source;
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket
+            .send(Message::text(r#"{"type":"session.created","session":{}}"#))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"],
+            "session.update"
+        );
+        socket
+            .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
+            .unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+
+    let fake_capture = FakeCapture::new();
+    fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
+    fake_capture.set_default(Source::Mic, Some("talk-mic"));
+    let mut setup = Setup::default();
+    setup.services.transcription.capture = fake_capture.factory();
+    setup.services.voice = FakeVoice::new().platform();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({
+            "provider": "vllm_omni", "destination": address, "consent": {"audio": true}
+        })),
+    );
+    assert_eq!(started["share_output"], false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let audio = ui.ok(
+        "/set/enable/talk_ai_audio",
+        Some(json!({
+            "session_id": started["session_id"], "indicator_visible": true,
+            "output": "astarot.managed.tts", "share_output": true
+        })),
+    );
+    assert_eq!(audio["share_output"], true);
+    assert_eq!(audio["provider_name"], "vLLM-Omni");
+    let stopped = ui.ok("/set/disable/talk_ai", None);
+    assert_eq!(stopped["share_output"], false);
+    assert_eq!(stopped["provider_id"], json!(null));
+    server.join().unwrap();
+    ui.stop();
+}
+
+/// Into the virtual microphone, Talk AI's answer follows the voice's Mute, as speech does; Stop
+/// speech is for text to speech only (#1499, decided on 2026-11-29 in PR #1497 ★5).
+#[test]
+fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() {
+    use astarot_transcription::capture::Source;
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        sync::mpsc,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    const VIRTUAL: &str = "astarot.managed.tts";
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (answer, answers) = mpsc::channel::<&'static str>();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket
+            .send(Message::text(r#"{"type":"session.created","session":{}}"#))
+            .unwrap();
+        let mut updated = false;
+        loop {
+            match socket.read() {
+                Ok(message) if message.is_close() => break,
+                Ok(message) => {
+                    let event: Value = serde_json::from_str(message.to_text().unwrap_or("{}")).unwrap_or_default();
+                    if !updated && event["type"] == "session.update" {
+                        updated = true;
+                        socket
+                            .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
+                            .unwrap();
+                    }
+                }
+                Err(tungstenite::Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+            match answers.try_recv() {
+                Ok(item) => {
+                    socket.send(Message::text(format!(r#"{{"type":"response.created","response":{{"id":"r-{item}"}}}}"#))).unwrap();
+                    socket
+                        .send(Message::text(format!(r#"{{"type":"response.output_audio.delta","response_id":"r-{item}","item_id":"{item}","delta":"AQACAA=="}}"#)))
+                        .unwrap();
+                    socket.send(Message::text(format!(r#"{{"type":"response.done","response":{{"id":"r-{item}","status":"completed"}}}}"#))).unwrap();
+                }
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    });
+
+    let fake_capture = FakeCapture::new();
+    fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
+    fake_capture.set_default(Source::Mic, Some("talk-mic"));
+    let fake_voice = FakeVoice::new();
+    let mut setup = Setup::default();
+    setup.services.transcription.capture = fake_capture.factory();
+    setup.services.voice = fake_voice.platform();
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": {"audio": true} })),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/run/mute_voice", None);
+    // #977: the AI's avatar is on, and must not go on thinking over an answer that is muted.
+    ui.ok("/set/enable/talk_ai_avatar_overlay", None);
+    let avatar = ui.lines().len();
+    ui.ok(
+        "/set/enable/talk_ai_audio",
+        Some(json!({
+            "session_id": started["session_id"], "indicator_visible": true, "output": VIRTUAL, "share_output": true
+        })),
+    );
+    let played = || fake_voice.played().iter().filter(|output| output.device == VIRTUAL).map(|output| output.bytes.len()).sum::<usize>();
+    answer.send("muted").unwrap();
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(played(), 0, "nothing reaches the virtual microphone while muted");
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "ready", "the conversation goes on");
+    let thought = ui.wait_from(avatar, "the avatar thinking", |line| line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "thinking");
+    let after = ui.lines().iter().position(|line| *line == thought).unwrap();
+    ui.wait_from(after, "the avatar listening after the muted answer", |line| {
+        line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "listening"
+    });
+    // Unmuted (once the route has confirmed the mute), the next answer is heard.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let route = ui.ok("/get/data/voice_route", None);
+        if route["phase"] == "muted" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the mute is confirmed");
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/run/resume_voice", None);
+    // A resume keeps the speech bus closed until the route confirms it (voice_route.rs), and an
+    // answer that comes before then goes quiet as a muted one: the next answer waits for it.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let route = ui.ok("/get/data/voice_route", None);
+        if route["phase"] == "open" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the resume is confirmed");
+        thread::sleep(Duration::from_millis(10));
+    }
+    answer.send("heard").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while played() == 0 {
+        assert!(Instant::now() < deadline, "the answer plays after the voice is unmuted");
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/set/disable/talk_ai", None);
+    drop(answer);
+    server.join().unwrap();
+    ui.stop();
+}
+
+/// Gemini Live in the catalog (#1504): a key of its own, a model the user names, and the voice and
+/// instructions passed into its setup; the status names it, and the user ends no turn by hand.
+#[test]
+fn gemini_live_needs_its_own_key_and_a_model_and_takes_the_voice_and_instructions() {
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+    use tungstenite::handshake::server::{Request, Response};
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/live", listen.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        #[allow(clippy::result_large_err)]
+        let check = |request: &Request, response: Response| {
+            assert_eq!(request.headers()["x-goog-api-key"], "test-gemini-key");
+            Ok(response)
+        };
+        let mut socket = tungstenite::accept_hdr(stream, check).unwrap();
+        let setup: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(setup["setup"]["model"], "models/test-live-model");
+        assert_eq!(setup["setup"]["systemInstruction"]["parts"][0]["text"], "Answer briefly.\nIn Japanese.");
+        assert_eq!(setup["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "TestVoice");
+        socket.send(Message::text(r#"{"setupComplete":{}}"#)).unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+
+    let mut setup = Setup::default();
+    setup.services.talk_ai.gemini_url = Box::leak(address.clone().into_boxed_str());
+    let ui = Ui::with(setup);
+    ui.ready();
+    let catalog = ui.ok("/get/data/talk_ai_catalog", None);
+    let gemini = catalog.as_array().unwrap().iter().find(|item| item["id"] == "gemini").unwrap().clone();
+    assert_eq!((gemini["name"].clone(), gemini["cloud"].clone(), gemini["vision"].clone()), (json!("Gemini Live"), json!(true), json!(true)));
+    assert_eq!((gemini["destination"].clone(), gemini["direct_client"].clone(), gemini["model"].clone()), (json!(address), json!(true), json!("")));
+
+    // Its own key: the OpenAI key does not open it, and the Gemini key does not show as OpenAI's.
+    ui.ok("/set/data/talk_ai_provider", Some(json!("gemini")));
+    ui.ok("/set/data/talk_ai_auth_key", Some(json!("test-openai-key")));
+    let consent = json!({ "provider": "gemini", "destination": address, "consent": { "audio": true } });
+    assert_eq!(ui.request("/set/enable/talk_ai", Some(consent.clone()))["result"]["error_code"], "talk_model_required");
+    for model in ["models/", "bad model", "a/b"] {
+        assert_eq!(ui.request("/set/data/talk_ai_gemini_model", Some(json!(model)))["result"]["error_code"], "talk_settings_invalid", "{model}");
+    }
+    ui.ok("/set/data/talk_ai_gemini_model", Some(json!("test-live-model")));
+    assert_eq!(ui.request("/set/enable/talk_ai", Some(consent.clone()))["result"]["error_code"], "talk_key_required");
+    assert_eq!(ui.ok("/set/data/talk_ai_gemini_auth_key", Some(json!("test-gemini-key"))), json!({ "configured": true, "stored": true }));
+    assert_eq!(ui.ok("/get/data/talk_ai_gemini_auth_key", None)["configured"], true);
+    assert_eq!(ui.request("/set/data/talk_ai_instructions", Some(json!("bell\u{7}")))["result"]["error_code"], "talk_settings_invalid");
+    ui.ok("/set/data/talk_ai_instructions", Some(json!("Answer briefly.\nIn Japanese.")));
+    ui.ok("/set/data/talk_ai_voice", Some(json!("TestVoice")));
+
+    let started = ui.ok("/set/enable/talk_ai", Some(consent));
+    assert_eq!((started["provider_id"].clone(), started["manual_turns"].clone()), (json!("gemini"), json!(false)));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline, "Gemini Live answers the setup");
+        thread::sleep(Duration::from_millis(10));
+    }
+    // The screen's consent names the address the conversation went to.
+    let share = json!({ "session_id": started["session_id"], "destination": "wss://api.openai.com/v1/realtime", "source": "monitor",
+        "consent": { "screen": true }, "indicator_visible": true });
+    assert_eq!(ui.request("/set/enable/talk_ai_screen", Some(share))["result"]["error_code"], "talk_consent_required");
+    ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+
+    // Another partner starts with its own voice; the instructions stay.
+    ui.ok("/set/data/talk_ai_provider", Some(json!("openai")));
+    assert_eq!(ui.ok("/get/data/talk_ai_voice", None), json!(""));
+    assert_eq!(ui.ok("/get/data/talk_ai_instructions", None), json!("Answer briefly.\nIn Japanese."));
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.kept_key("TALK_AI", "gemini"), "test-gemini-key");
+    assert_eq!(ui.kept_key("TALK_AI", "openai"), "test-openai-key");
+    ui.stop();
+}
+
+/// "Check connection" on the local card (#1524): the saved address is opened and closed only when
+/// the user asks, nothing of a conversation is sent, and the answer says whether the server
+/// answered and why not. While a conversation is open, nothing is checked.
+#[test]
+fn the_local_server_is_checked_only_on_request_and_says_why_it_did_not_answer() {
+    use std::{net::TcpListener, thread, time::Duration};
+    use tungstenite::Message;
+
+    let ui = Ui::with(Setup::default());
+    ui.ready();
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    listen.set_nonblocking(true).unwrap();
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    // Saving the address and reading the catalog connect to nothing.
+    ui.ok("/get/data/talk_ai_catalog", None);
+    thread::sleep(Duration::from_millis(100));
+    assert!(listen.accept().is_err(), "nothing connects before the user asks");
+    listen.set_nonblocking(false).unwrap();
+
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        // The check's first and only word is its close.
+        let message = socket.read().unwrap();
+        assert!(matches!(message, Message::Close(_)), "{message:?}");
+        listen
+    });
+    let answered = ui.ok("/run/check_talk_ai_local_server", None);
+    assert_eq!(answered, json!({ "destination": address, "answered": true, "error": null }));
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "idle", "no conversation started");
+    drop(server.join().unwrap());
+
+    // Nothing listens there any more: the server is not running.
+    let silent = ui.ok("/run/check_talk_ai_local_server", None);
+    assert_eq!(silent, json!({ "destination": address, "answered": false, "error": "talk_unreachable" }));
+
+    // While a conversation is open, no check runs beside it.
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (connected, reached) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        let _ = connected.send(());
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // The conversation may end before its handshake does.
+        let Ok(mut socket) = tungstenite::accept(stream) else { return };
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+    );
+    // Wait until the conversation reaches the server. On a busy machine it can otherwise be ended
+    // before it connects, and the server above would wait for it forever.
+    reached.recv_timeout(Duration::from_secs(20)).expect("the conversation reaches the server");
+    assert_eq!(
+        ui.request("/run/check_talk_ai_local_server", None)["result"]["error_code"],
+        "talk_already_running"
+    );
+    ui.ok("/set/disable/talk_ai", None);
+    server.join().unwrap();
+    ui.stop();
+}
+
+/// A conversation with a local stand-in service (vLLM-Omni) that is ready for its voice, on a core
+/// started with `setup`. The service's thread ends with the conversation.
+fn ready_conversation(setup: Setup) -> (Ui, serde_json::Value, std::thread::JoinHandle<()>) {
+    use serde_json::Value;
+    use std::{
+        net::TcpListener,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tungstenite::Message;
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket.send(Message::text(r#"{"type":"session.created","session":{}}"#)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"],
+            "session.update"
+        );
+        socket.send(Message::text(r#"{"type":"session.updated","session":{}}"#)).unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+    let ui = Ui::with(setup);
+    ui.ready();
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": {"audio": true} })),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    (ui, started["session_id"].clone(), server)
+}
+
+/// Where the microphone comes from in [`the_microphone_is_checked_against_the_answer_s_output_on_every_path`].
+enum Mic {
+    /// The Device page follows the system's default microphone, this one.
+    FollowedDefault(&'static str),
+    /// The Device page has this microphone chosen, while the system's default is another.
+    Chosen(&'static str),
+    /// The Device page lists nothing: the system's default endpoint, this one.
+    DefaultEndpoint(&'static str),
+}
+
+/// The microphone is held to where the answer goes on every path that picks it (#1402): the Device
+/// page's chosen microphone, the default it follows and the system's default endpoint. A microphone
+/// that records the virtual cable the answer is shared into is refused before anything is opened or
+/// stopped, as the captions refuse it (`realtime_endpoint_feedback`). The Steam Streaming
+/// Microphone stays a microphone while the answer plays elsewhere (#1399).
+#[test]
+fn the_microphone_is_checked_against_the_answer_s_output_on_every_path() {
+    use astarot_transcription::capture::Source;
+    use common::fake_audio::{FakeAudio, windows};
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+
+    const STEAM_MIC: &str = "Microphone (Steam Streaming Microphone)";
+    const STEAM_SPEAKERS: &str = "Speakers (Steam Streaming Microphone)";
+    const REAL_MIC: &str = "Microphone (Realtek(R) Audio)";
+    let identity = |name: &str| astarot_audio_routing::naming::output_identity("Windows WASAPI", name);
+    let cases: Vec<(Mic, Option<String>, Option<&str>)> = vec![
+        // The Steam cable pair, through each path, by name and by the saved output identity.
+        (Mic::FollowedDefault(STEAM_MIC), Some(STEAM_SPEAKERS.into()), Some("talk_microphone_feedback")),
+        (Mic::FollowedDefault(STEAM_MIC), Some(identity(STEAM_SPEAKERS)), Some("talk_microphone_feedback")),
+        (Mic::Chosen(STEAM_MIC), Some(STEAM_SPEAKERS.into()), Some("talk_microphone_feedback")),
+        // The name MME cuts at 31 characters.
+        (Mic::Chosen("Microphone (Steam Streaming Mic"), Some(identity(STEAM_SPEAKERS)), Some("talk_microphone_feedback")),
+        (Mic::DefaultEndpoint(STEAM_MIC), Some(STEAM_SPEAKERS.into()), Some("talk_microphone_feedback")),
+        // The other cables the naming rules classify.
+        (Mic::Chosen("CABLE Output (VB-Audio Virtual Cable)"), Some("CABLE Input (VB-Audio Virtual Cable)".into()), Some("talk_microphone_feedback")),
+        (
+            Mic::DefaultEndpoint("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)"),
+            Some(identity("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)")),
+            Some("talk_microphone_feedback"),
+        ),
+        // Linux: the app's own virtual microphone, which the managed TTS input feeds.
+        (Mic::DefaultEndpoint("astarot.managed.source"), Some("astarot.managed.tts".into()), Some("talk_microphone_feedback")),
+        // Taken: the headset's microphone while the answer plays on the user's own output, a real
+        // microphone while the answer goes into the cable, and another cable.
+        (Mic::FollowedDefault(STEAM_MIC), None, None),
+        (Mic::DefaultEndpoint(STEAM_MIC), None, None),
+        (Mic::FollowedDefault(REAL_MIC), Some(STEAM_SPEAKERS.into()), None),
+        (Mic::Chosen("CABLE Output (VB-Audio Virtual Cable)"), Some(STEAM_SPEAKERS.into()), None),
+    ];
+    for (mic, output, refusal) in cases {
+        let fake_capture = FakeCapture::new();
+        let mut setup = Setup::default();
+        let opened = match mic {
+            Mic::FollowedDefault(name) | Mic::Chosen(name) => {
+                let chosen = matches!(mic, Mic::Chosen(_));
+                let mics = [(name, "{mic}"), ("Headset Mic (USB Audio)", "{other}")];
+                let lists = windows(&mics, Some(if chosen { "{other}" } else { "{mic}" }), &[("Speakers", "{s}")], Some("{s}"));
+                setup.services.audio = FakeAudio::with(lists).platform();
+                if chosen {
+                    setup.saved = Some(json!({
+                        "AUTO_MIC_SELECT": false,
+                        "SELECTED_MIC_HOST": "Windows WASAPI",
+                        "SELECTED_MIC_DEVICE": name,
+                        "SELECTED_MIC_DEVICE_ID": "mic:Windows WASAPI:{mic}",
+                    }));
+                }
+                "{mic}"
+            }
+            Mic::DefaultEndpoint(name) => {
+                fake_capture.add_endpoint(Source::Mic, name, "Microphone");
+                fake_capture.set_default(Source::Mic, Some(name));
+                name
+            }
+        };
+        let what = format!("{opened} into {output:?}");
+        setup.services.transcription.capture = fake_capture.factory();
+        setup.services.voice = FakeVoice::new().platform();
+        let (ui, session_id, server) = ready_conversation(setup);
+        let mut request = json!({ "session_id": session_id, "indicator_visible": true, "output": output });
+        if output.is_some() {
+            request["share_output"] = json!(true);
+        }
+        let mark = ui.lines().len();
+        let answer = ui.request("/set/enable/talk_ai_audio", Some(request));
+        // The recognition gives the microphone up only once the microphone is taken.
+        let recognition_stopped = !ui.on(mark, "/set/disable/transcription_send").is_empty();
+        match refusal {
+            Some(code) => {
+                assert_eq!((answer["status"].clone(), answer["result"]["error_code"].clone()), (json!(400), json!(code)), "{what}");
+                assert!(fake_capture.opened().is_empty(), "nothing is recorded: {what}");
+                assert!(!recognition_stopped, "the recognition is not stopped: {what}");
+                assert_eq!(ui.ok("/get/data/talk_ai_status", None)["sending_audio"], false, "{what}");
+            }
+            None => {
+                assert_eq!(answer["status"], 200, "{what}: {answer}");
+                assert!(recognition_stopped, "the recognition gives the microphone up: {what}");
+                let deadline = std::time::Instant::now() + common::TIMEOUT;
+                while fake_capture.opened().is_empty() {
+                    assert!(std::time::Instant::now() < deadline, "the microphone opens: {what}");
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                assert_eq!(fake_capture.opened(), [(Source::Mic, opened.to_string())], "{what}");
+            }
+        }
+        ui.ok("/set/disable/talk_ai", None);
+        server.join().unwrap();
+        ui.stop();
+    }
+}
+
+#[test]
+fn the_avatar_hears_the_state_the_emotion_and_the_tone_only_while_it_is_on() {
+    // #977: what the AI's avatar shows comes on /run/talk_ai_avatar, from the conversation's events
+    // and the audio played, and nothing comes while the avatar is off.
+    use astarot_transcription::capture::Source;
+    use base64::Engine;
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+    use serde_json::Value;
+    use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
+    use tungstenite::Message;
+
+    // 80 ms of a 200 Hz tone at 24 kHz, as the service sends an answer's audio.
+    let pcm: Vec<u8> = (0..1920)
+        .flat_map(|n| ((0.3 * (2.0 * std::f32::consts::PI * 200.0 * n as f32 / 24_000.0).sin() * 32767.0) as i16).to_le_bytes())
+        .collect();
+    let audio = base64::engine::general_purpose::STANDARD.encode(&pcm);
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (go, answer) = mpsc::channel::<()>();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket.send(Message::text(r#"{"type":"session.created","session":{}}"#)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"], "session.update");
+        socket.send(Message::text(r#"{"type":"session.updated","session":{}}"#)).unwrap();
+        // The answer comes once the user's audio is sent (an answer before it is not played) and
+        // the test has turned the avatar on.
+        while serde_json::from_str::<Value>(socket.read().unwrap().to_text().unwrap()).unwrap()["type"] != "input_audio_buffer.append" {}
+        answer.recv().unwrap();
+        socket.send(Message::text(r#"{"type":"response.created","response":{"id":"r1"}}"#)).unwrap();
+        socket.send(Message::text(r#"{"type":"response.output_audio_transcript.delta","item_id":"answer","delta":"やったね😆"}"#)).unwrap();
+        socket.send(Message::text(json!({ "type": "response.output_audio.delta", "response_id": "r1", "item_id": "answer", "delta": audio }).to_string())).unwrap();
+        while let Ok(message) = socket.read() {
+            if message.is_close() {
+                break;
+            }
+        }
+    });
+
+    let fake_capture = FakeCapture::new();
+    fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
+    fake_capture.set_default(Source::Mic, Some("talk-mic"));
+    let fake_voice = FakeVoice::new();
+    let mut setup = Setup::default();
+    setup.services.transcription.capture = fake_capture.factory();
+    setup.services.voice = fake_voice.platform();
+    let ui = Ui::with(setup);
+    ui.ready();
+    // The avatar's settings: off by default, and kept as they are checked.
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_overlay", None), false);
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_model", None), "");
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_corner", None), "bottom_right");
+    assert_eq!(ui.ok("/get/data/talk_ai_avatar_size", None), 40);
+    for (endpoint, value) in [
+        ("/set/data/talk_ai_avatar_model", json!("C:\\Avatars\\model.glb")),
+        ("/set/data/talk_ai_avatar_model", json!("a\nb.vrm")),
+        ("/set/data/talk_ai_avatar_corner", json!("top")),
+        ("/set/data/talk_ai_avatar_size", json!(81)),
+    ] {
+        let refused = ui.request(endpoint, Some(value));
+        assert_eq!(common::error_code(&refused), "VALIDATION_CONFIG_VALUE_INVALID", "{endpoint}");
+    }
+    assert_eq!(ui.ok("/set/data/talk_ai_avatar_model", Some(json!("C:\\Avatars\\モデル.VRM"))), "C:\\Avatars\\モデル.VRM");
+    assert_eq!(ui.ok("/set/data/talk_ai_avatar_corner", Some(json!("bottom_left"))), "bottom_left");
+    assert_eq!(ui.ok("/set/data/talk_ai_avatar_size", Some(json!(60))), 60);
+
+    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let started = ui.ok("/set/enable/talk_ai", Some(json!({ "provider": "vllm_omni", "destination": address, "consent": {"audio": true} })));
+    let session_id = started["session_id"].clone();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
+        assert!(std::time::Instant::now() < deadline, "the conversation is not ready");
+        thread::sleep(Duration::from_millis(10));
+    }
+    ui.ok("/set/enable/talk_ai_audio", Some(json!({ "session_id": session_id, "indicator_visible": true })));
+    assert!(ui.on(0, "/run/talk_ai_avatar").is_empty(), "nothing while the avatar is off");
+
+    // Turning it on does not end the conversation.
+    let on = ui.send("/set/enable/talk_ai_avatar_overlay", None);
+    ui.wait_endpoint(on, "/set/enable/talk_ai_avatar_overlay");
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["phase"], "ready");
+    go.send(()).unwrap();
+    let thinking = ui.wait_from(on, "thinking", |line| line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "thinking");
+    assert_eq!(thinking["result"]["session_id"], session_id);
+    let felt = ui.wait_from(on, "the emotion", |line| line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["emotion"] == "happy");
+    assert_eq!(felt["result"]["emotion_weight"], 1.0);
+    let spoken = ui.wait_from(on, "the tone", |line| line["endpoint"] == "/run/talk_ai_avatar" && !line["result"]["tone"].is_null());
+    let tone = &spoken["result"]["tone"];
+    assert_eq!((spoken["result"]["state"].as_str(), tone["frame_ms"].as_u64()), (Some("speaking"), Some(40)));
+    assert_eq!(tone["level"].as_array().unwrap().len(), 2);
+    for pitch in tone["pitch"].as_array().unwrap() {
+        assert!((pitch.as_f64().unwrap() - 200.0).abs() < 10.0, "{tone}");
+    }
+    // The notices carry no words of the conversation.
+    assert!(!spoken.to_string().contains("やったね"));
+    // After a pause in the audio the avatar listens again.
+    ui.wait_from(on, "listening again", |line| {
+        line["endpoint"] == "/run/talk_ai_avatar" && line["result"]["state"] == "listening" && line["result"]["emotion"] == "happy"
+    });
     ui.ok("/set/disable/talk_ai", None);
     server.join().unwrap();
     ui.stop();

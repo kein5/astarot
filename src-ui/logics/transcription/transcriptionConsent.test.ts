@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, kitStandIns, loadModule, find, findIn, drawWith, nodesIn } from "../test/hookHarness.ts";
+import { hooks, kitStandIns, loadModule, find, findIn, drawWith, nodesIn, windowState } from "../test/hookHarness.ts";
 import type { TreeNode } from "../test/hookHarness.ts";
 import { localeAt, readLocale, textAt } from "../test/locales.ts";
 import * as endpointPrivacy from "../common/endpointPrivacy.ts";
 import type { BackendErrorReport } from "../_useBackendErrorHandling.ts";
 import type { RadioGroup, RadioOption } from "../../views/app/config_page/setting_section/setting_box/_components/radio_button/RadioButton.tsx";
 import * as translatorLabel from "../main/translatorLabel.ts";
-import * as fieldErrors from "../configs/fieldErrors.ts";
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
+import { switchStoreStandIn } from "../test/mainSwitches.ts";
+import * as firstRunSetup from "../setup/firstRunSetup.ts";
 
 const noop = () => {};
 const api = <T extends object>(values: T) => new Proxy(values, { get: (object, name) => Reflect.get(object, name) ?? noop });
-// A function given to an atom's update in place of its value.
-const isUpdate = (value: unknown): value is (previous: unknown) => unknown => typeof value === "function";
 
 interface SwitchState {
     data: unknown;
@@ -26,26 +26,29 @@ interface Transcription {
 }
 type Call = [string, ...unknown[]];
 type Direction = "Send" | "Receive";
+// The caption switch of each direction (the catalog's id).
+const SWITCH_OF = { Send: "transcription_send", Receive: "transcription_receive" } as const;
+// What the speech recognition has, as useRecognitionState reads it from the saved settings.
+interface Recognition {
+    server: string | undefined;
+    paths: { model: string; vad_model: string } | null;
+}
+// Local (speech.cpp) could start: the bundled server has both models.
+const withModels = (): Recognition => ({ server: "bundled", paths: { model: "/m/asr.gguf", vad_model: "/m/vad.gguf" } });
 
 async function fixture(context: TestContext) {
     const runtime = hooks(), calls: Call[] = [];
+    const recognition: Recognition = withModels();
     const consent = await loadModule<typeof import("./useTranscriptionConsent.ts")>(new URL("./useTranscriptionConsent.ts", import.meta.url), runtime);
-    const states: Record<string, SwitchState> = {};
-    const mainStore: Record<string, unknown> = { store: { backend_subprocess: {} } };
-    for (const name of ["Translation", "TranscriptionSend", "TranscriptionReceive", "OcrCapture", "Foreground"]) {
-        states[name] = { data: false, state: "ok" };
-        mainStore[`useStore_${name}Status`] = () => ({
-            [`current${name}Status`]: states[name],
-            [`pending${name}Status`]: () => { states[name].state = "pending"; },
-            [`update${name}Status`]: (value: unknown, options?: { set_state?: string }) => {
-                const data = isUpdate(value) ? value(states[name]) : value;
-                states[name] = { data, state: options?.set_state ?? "ok" };
-            },
-        });
-    }
+    // The main switches by the catalog's id (#1580), all off, and the window kept on top.
+    const states: Record<string, SwitchState> = Object.fromEntries(TOGGLED_SWITCHES.map(feature => [feature.id, { data: false, state: "ok" }]));
+    const switchStore = switchStoreStandIn(states, runtime.jotai);
+    const foreground: SwitchState = { data: false, state: "ok" };
+    const mainStore: Record<string, unknown> = { ...windowState({ backend_subprocess: {} }), ...switchStore.store,
+        useStore_ForegroundStatus: () => ({ currentForegroundStatus: foreground, pendingForegroundStatus: () => {}, updateForegroundStatus: () => {} }) };
     const main = await loadModule<typeof import("../main/useMainFunction.ts")>(new URL("../main/useMainFunction.ts", import.meta.url), runtime, {
-        "@store": mainStore,
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: Call) => { calls.push(args); return true; } }) },
+        "@store": mainStore, jotai: switchStore.jotai,
+        "../common/ipcClient.ts": { sendCommand: async (...args: Call) => { calls.push(args); return true; } },
     });
     const transcription: Transcription = api({
         currentSelectedTranscriptionEngine: { data: null, state: "ok" },
@@ -60,8 +63,7 @@ async function fixture(context: TestContext) {
     for (const name of ["Translation", "Others", "Ocr", "OcrSharedWindow", "AdvancedSettings"]) configs[`use${name}`] = () => api({});
     const common: Record<string, unknown> = {};
     for (const name of ["NotificationStatus", "Volume", "LLMConnection", "IsSoftwareUpdating"]) common[`use${name}`] = () => api({});
-    const errors = await loadModule<typeof import("../_useBackendErrorHandling.ts")>(new URL("../_useBackendErrorHandling.ts", import.meta.url), runtime, { "./configs/fieldErrors.ts": fieldErrors,
-        "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { exists: () => true } }) },
+    const errors = await loadModule<typeof import("../_useBackendErrorHandling.ts")>(new URL("../_useBackendErrorHandling.ts", import.meta.url), runtime, { "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { exists: () => true } }) },
         "@logics_common": common, "@logics_configs": configs, "@logics_main": main,
         "./ui_configs": {}, "./configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
         "./transcription/useTranscriptionConsent": consent,
@@ -80,20 +82,23 @@ async function fixture(context: TestContext) {
         "@store": { useStore_IsOpenedConfigPage: () => ({ updateIsOpenedConfigPage: (value: unknown) => calls.push(["open_config_page", value]) }),
             useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (value: unknown) => calls.push(["config_tab", value]) }) },
         "../../../logics/transcription/useTranscriptionConsent": consent,
-        "../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: noop }) },
+        "../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: () => calls.push(["close_dialog"]) }) },
+        "../../../logics/setup/useRecognitionState": { useRecognitionState: () => recognition },
+        "../../../logics/setup/useFirstRunSetup": { useFirstRunSetup: () => ({ openSetup: () => calls.push(["open_setup"]) }) },
+        "../../../logics/setup/firstRunSetup.ts": firstRunSetup,
     });
     const render = () => runtime.render(TranscriptionConsentController);
     // The chooser is the kit's Dialog (D-23), its buttons the kit's Button.
     const click = (key: string) => findIn(render(), node => node.type === kitStandIns.Button && node.props.children === `transcription_consent.${key}`).props.onClick();
     const acknowledge = (value: string | null) => { transcription.currentSelectedTranscriptionEngine = { data: value, state: "ok" }; render(); };
     const firstEnable = (direction: Direction) => {
-        main.useMainFunction()[`toggleTranscription${direction}`]();
+        main.useMainFunction().switches[SWITCH_OF[direction]].toggle();
         error({ error_code: "TRANSCRIPTION_ENGINE_NOT_SELECTED", endpoint: `/set/enable/transcription_${direction === "Send" ? "send" : "receive"}`, data: false });
         render();
     };
     context.onTestFinished(() => runtime.unmount());
     render();
-    return { runtime, render, calls, states, transcription, configs, click, acknowledge, firstEnable, error, consent };
+    return { runtime, render, calls, states, transcription, configs, click, acknowledge, firstEnable, error, consent, recognition };
 }
 
 for (const direction of ["Send", "Receive"] as const) test(`${direction}: first enable opens chooser; a choice saves then continues only the original enable`, async context => {
@@ -101,8 +106,8 @@ for (const direction of ["Send", "Receive"] as const) test(`${direction}: first 
     assert.equal(s.render(), null);
     s.firstEnable(direction);
     assert.ok(find(s.render(), node => node.type === kitStandIns.Dialog));
-    assert.equal(s.states[`Transcription${direction}`].data, false);
-    assert.equal(s.states[`Transcription${direction}`].state, "ok");
+    assert.equal(s.states[SWITCH_OF[direction]].data, false);
+    assert.equal(s.states[SWITCH_OF[direction]].state, "ok");
     const enable = `/set/enable/transcription_${direction === "Send" ? "send" : "receive"}`;
     assert.equal(s.calls.filter(([path]) => path === enable).length, 1);
     await s.click("speechcpp");
@@ -112,6 +117,8 @@ for (const direction of ["Send", "Receive"] as const) test(`${direction}: first 
     s.acknowledge("SpeechCpp");
     assert.equal(s.render(), null);
     assert.equal(s.calls.filter(([path]) => path === enable).length, 2);
+    // The chooser closes before the switch is turned on again.
+    assert.deepEqual(s.calls.slice(-2).map(([path]) => path), ["close_dialog", enable]);
     s.render();
     assert.equal(s.calls.filter(([path]) => path === enable).length, 2, "one continuation only");
 });
@@ -129,7 +136,8 @@ test("Local (speech.cpp) saves the selection and continues the original enable w
     s.acknowledge("SpeechCpp");
     assert.equal(s.render(), null);
     assert.equal(s.calls.filter(([path]) => path === "/set/enable/transcription_receive").length, 2);
-    // A missing speech.cpp model is reported by the switch; nothing is fetched from here.
+    // A missing speech.cpp model the chooser did not know of is reported by the switch; nothing is
+    // fetched from here.
     assert.ok(!s.calls.some(([path]) => path.startsWith("/run/")), "choosing the engine does not download");
 });
 
@@ -140,7 +148,7 @@ for (const pending of [false, true]) test(`cancel leaves transcription off (sele
     s.click("cancel");
     s.acknowledge("SpeechCpp");
     assert.equal(s.render(), null);
-    assert.equal(s.states.TranscriptionSend.data, false);
+    assert.equal(s.states.transcription_send.data, false);
     assert.equal(s.calls.filter(([path]) => path.startsWith("/set/enable/")).length, 1);
 });
 
@@ -185,6 +193,29 @@ test("failed save and unrelated selection updates never enable capture", async c
     assert.equal(s.calls.filter(([path]) => path.startsWith("/set/enable/")).length, 1);
 });
 
+// A choice the app could not send to the core is no choice yet: the user can choose again, and
+// nothing continues until a choice is sent and comes back.
+test("a choice that could not be sent can be made again, and continues nothing", async context => {
+    const s = await fixture(context);
+    s.firstEnable("Send");
+    const sent = s.transcription.setSelectedTranscriptionEngine;
+    s.transcription.setSelectedTranscriptionEngine = async (value: string) => {
+        s.calls.push(["/set/data/selected_transcription_engine", value]);
+        return false;
+    };
+    await s.click("speechcpp");
+    s.acknowledge("SpeechCpp");
+    assert.ok(find(s.render(), node => node.type === kitStandIns.Dialog), "still asked");
+    assert.equal(s.calls.filter(([path]) => path === "/set/enable/transcription_send").length, 1);
+    s.transcription.setSelectedTranscriptionEngine = sent;
+    s.transcription.currentSelectedTranscriptionEngine = { data: null, state: "ok" };
+    await s.click("speechcpp");
+    assert.equal(s.calls.filter(([path]) => path === "/set/data/selected_transcription_engine").length, 2);
+    s.acknowledge("SpeechCpp");
+    assert.equal(s.render(), null);
+    assert.equal(s.calls.filter(([path]) => path === "/set/enable/transcription_send").length, 2);
+});
+
 test("an engine that cannot start points at its settings; unmount drops any continuation", async context => {
     const s = await fixture(context);
     s.error({ error_code: "TRANSCRIPTION_ENGINE_UNAVAILABLE", endpoint: "/set/enable/transcription_send", data: false });
@@ -210,7 +241,61 @@ test("the chooser leads to the engine settings for a cloud engine without enabli
     assert.deepEqual(s.calls.slice(-2), [["config_tab", "transcription"], ["open_config_page", true]]);
     assert.equal(s.calls.filter(([path]) => path === "/set/data/selected_transcription_engine").length, 0);
     assert.equal(s.calls.filter(([path]) => path === "/set/enable/transcription_send").length, 1);
-    assert.equal(s.states.TranscriptionSend.data, false);
+    assert.equal(s.states.transcription_send.data, false);
+});
+
+// #1365: a fresh configuration has no engine, and the bundled server has no models yet.
+const withoutModels = (): Recognition => ({ server: "bundled", paths: { model: "", vad_model: "" } });
+const paragraphs = (tree: unknown) => nodesIn(findIn(tree, node => node.type === kitStandIns.DialogHeader))
+    .filter(node => node.type === "p").map(node => node.props.children);
+const footer = (tree: unknown) => nodesIn(findIn(tree, node => node.type === kitStandIns.DialogFooter))
+    .filter(node => node.type === kitStandIns.Button).map(node => [node.props.children, node.props.tone]);
+
+for (const direction of ["Send", "Receive"] as const) test(`${direction}: without Local's models the chooser leads to the setup, as the switch's refusal does, and turns nothing on`, async context => {
+    const s = await fixture(context);
+    Object.assign(s.recognition, withoutModels());
+    s.firstEnable(direction);
+    const tree = s.render();
+    assert.deepEqual(paragraphs(tree), ["transcription_consent.speechcpp_setup_notice", "transcription_consent.cloud_notice"]);
+    // Local's place in the footer, plain as the other choices; a cloud engine is still chosen in the settings.
+    assert.deepEqual(footer(tree), [["transcription_consent.cancel", undefined], ["transcription_consent.settings", undefined],
+        ["transcription_consent.get_models", undefined]]);
+    s.click("get_models");
+    assert.equal(s.render(), null, "the chooser is put away");
+    // It closes before the setup opens, as the switch's refusal does.
+    assert.deepEqual(s.calls.slice(-2), [["close_dialog"], ["open_setup"]]);
+    // The setup shows the models and their size, asks before it downloads, and chooses Local itself:
+    // nothing here chooses, turns on or downloads.
+    const enable = `/set/enable/transcription_${direction === "Send" ? "send" : "receive"}`;
+    assert.equal(s.calls.filter(([path]) => path === "/set/data/selected_transcription_engine").length, 0);
+    assert.equal(s.calls.filter(([path]) => path === enable).length, 1);
+    assert.ok(!s.calls.some(([path]) => path.startsWith("/run/")), "the chooser does not download");
+    assert.equal(s.states[SWITCH_OF[direction]].data, false);
+    s.render();
+    assert.equal(s.calls.filter(([path]) => path === "open_setup").length, 1);
+});
+
+for (const [name, recognition] of [
+    ["the bundled server with both models", withModels()],
+    ["a server of one's own, whose models are its own", { server: "external", paths: { model: "", vad_model: "" } }],
+    ["speech settings that have not arrived yet", { server: undefined, paths: null }],
+] as const) test(`with ${name}, the chooser offers Local itself`, async context => {
+    const s = await fixture(context);
+    Object.assign(s.recognition, recognition);
+    s.firstEnable("Send");
+    const tree = s.render();
+    assert.deepEqual(paragraphs(tree), ["transcription_consent.speechcpp_notice", "transcription_consent.cloud_notice"]);
+    assert.deepEqual(footer(tree).map(([words]) => words), ["transcription_consent.cancel", "transcription_consent.settings", "transcription_consent.speechcpp"]);
+    assert.ok(!s.calls.some(([path]) => path === "open_setup"));
+});
+
+test("an engine that cannot start leads to its settings, whatever the local models", async context => {
+    const s = await fixture(context);
+    Object.assign(s.recognition, withoutModels());
+    s.error({ error_code: "TRANSCRIPTION_ENGINE_UNAVAILABLE", endpoint: "/set/enable/transcription_send", data: false });
+    const tree = s.render();
+    assert.deepEqual(paragraphs(tree), ["backend_errors.TRANSCRIPTION_ENGINE_UNAVAILABLE"]);
+    assert.deepEqual(footer(tree).map(([words]) => words), ["transcription_consent.cancel", "transcription_consent.settings"]);
 });
 
 test("only enable errors can open the chooser", async context => {
@@ -235,7 +320,7 @@ test("settings keep the selected engine in sight under the radio row's label and
         "../_templates/Templates": { RadioButtonContainer: "radio-options" }, "../_components": {},
         "../_components/description/Description": {}, "../_components/custom_model_link/CustomModelLink": {},
         "../_components/setup_section/SetupSection": {}, "../_components/advanced_section/AdvancedSection": {},
-        "../_components/hint/Hint": {},
+        "../_components/hint/Hint": {}, "../_components/fold/Fold": {},
     });
     s.transcription.currentSelectedTranscriptionEngine = { data: "SpeechCpp", state: "ok" };
     const tree = boxRuntime.render(TranscriptionEngine_Box);
@@ -329,4 +414,23 @@ for (const language of ["en", "ja"]) test(`${language}: choice and error text di
         assert.ok(localeAt(messages, `backend_errors.TRANSCRIPTION_${code}`));
     // Only the removed Whisper engine reported these.
     for (const code of ["MODEL_MISSING", "VRAM_MIC", "VRAM_SPEAKER"]) assert.equal(localeAt(messages, `backend_errors.TRANSCRIPTION_${code}`), undefined);
+});
+
+for (const language of ["en", "ja"]) test(`${language}: the chooser names no VAD model and leads to the setup in the words of the other refusals (#1365)`, async () => {
+    const messages = readLocale(language);
+    const chooser = (key: string) => textAt(messages, `transcription_consent.${key}`);
+    for (const key of ["title", "speechcpp_notice", "speechcpp_setup_notice", "speechcpp", "get_models", "cloud_notice", "settings"])
+        assert.doesNotMatch(chooser(key), /VAD/);
+    // Local's models are no longer looked for on a settings page.
+    for (const key of ["speechcpp_notice", "speechcpp_setup_notice"]) assert.doesNotMatch(chooser(key), /→/);
+    // The setup is called by its own title, the name of the first screen's button ("初期設定" / "First-run setup").
+    assert.match(chooser("speechcpp_setup_notice"), new RegExp(textAt(messages, "first_run_setup.title"), "i"));
+    assert.doesNotMatch(chooser("speechcpp_setup_notice"), /セットアップ/);
+    // What the setup does is said as the switch's refusal says it (recognition_fix.models_body), and
+    // its button has the words of the greyed switch's step (main_page.feature_settings.recognition_models).
+    const sentences = (text: string) => text.split(language === "ja" ? /(?<=。)/ : /(?<=\.) /);
+    const setupSentence = sentences(textAt(messages, "recognition_fix.models_body")).at(-1) ?? "";
+    assert.notEqual(setupSentence, "");
+    assert.ok(chooser("speechcpp_setup_notice").includes(setupSentence), setupSentence);
+    assert.equal(chooser("get_models"), textAt(messages, "main_page.feature_settings.recognition_models"));
 });

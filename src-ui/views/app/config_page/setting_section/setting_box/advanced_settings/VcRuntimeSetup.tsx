@@ -7,11 +7,18 @@ import { activeSetupPhases, useVcRuntimes } from "../../../../../../logics/voice
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
 import * as styles from "./VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
+import { PathText } from "../_components/path_text/PathText.tsx";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import * as runtimeStyles from "./VcRuntimeSetup.css.ts";
-import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "../../../../../kit/index.ts";
+import { Badge, Button, Dialog, DialogFooter, DialogHeader, DialogTitle, Progress } from "astarot-segal";
+import { RestartOffer } from "../_components/restart_offer/RestartOffer";
 
-const gb = (value: number) => `${(value / 1e9).toFixed(1)} GB`;
+// A runtime's sizes in the decimal units its catalog counts in (runtime.rs writes 200 MB as
+// 200_000_000): GB with one decimal from 1 GB, else whole MB, so a download of about 30 MB (in-app
+// VOICEVOX, llama.cpp) does not read "0.0 GB", as if nothing were fetched (#1701). The unit follows
+// the rounded size, so a size just under 1 GB reads "1.0 GB", not "1000 MB".
+export const runtimeSize = (bytes: number) =>
+    Math.round(bytes / 1e6) >= 1000 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
 // Offers to prepare an engine's runtime where the backend can; elsewhere it renders nothing.
 // current: the runtime folder in the form; onUse writes an installed folder into it.
@@ -37,7 +44,7 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
     const helpId = useId();
     const { dialog, close: closeDialog } = useConsentDialog(open, section);
     useEffect(() => {
-        send("/get/data/vc_runtime_catalog"); send("/get/data/vc_runtime_state");
+        void send("/get/data/vc_runtime_catalog"); void send("/get/data/vc_runtime_state");
     }, [send]);
     const entry = catalog?.runtimes?.find(row => row.id === engine);
     if (!entry) return null;
@@ -69,10 +76,10 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {help && !hints && <p>{help}</p>}
         {/* The saved folder holds a runtime this version cannot use (the earlier PyTorch RVC runtime). */}
         {!installed && !active && current && current === entry.destination && <p role="alert">{t("vc_runtime.outdated")}</p>}
-        {!installed && <p>{t("vc_runtime.size", { download: gb(entry.download_bytes), disk: gb(entry.disk_bytes) })} · {entry.license}</p>}
+        {!installed && <p>{t("vc_runtime.size", { download: runtimeSize(entry.download_bytes), disk: runtimeSize(entry.disk_bytes) })} · {entry.license}</p>}
         {/* Seed-VC needs the NVIDIA GPU; RVC sets up its CPU runtime instead and says what that means. */}
         {entry.requires_gpu !== false && !entry.gpu_ready && !installed && <p role="alert">{t("vc_runtime.gpu_missing")}</p>}
-        {entry.device === "cpu" && !installed && <p>{t("vc_runtime.cpu_only")}</p>}
+        {entry.device === "cpu" && !installed && <p>{own("vc_runtime.cpu_only", t("vc_runtime.cpu_only"))}</p>}
         {job && <EnvReadout tone={job.phase === "ready" ? "active" : job.phase === "failed" ? "failed" : "neutral"}
             progress={active && job.phase !== "cancelling" ? "working" : job.phase === "ready" ? "done" : undefined}>
             <p>{own(`vc_runtime.phase_${job.phase}`, t(`vc_runtime.phase_${job.phase}`))}{active && job.step > 0 && ` · ${job.step} / ${job.steps}`}</p>
@@ -80,10 +87,13 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
         {active && <Progress aria-label={t("vc_runtime.progress")}
             value={job.total_bytes ? job.received_bytes : job.step} max={job.total_bytes || job.steps} />}
         {job?.error_code && <p role="alert">{failure(job.error_code)}</p>}
+        {/* Fetched while the current libraries are in use: they are replaced at the next start, which
+            the readout above says; the tag and "Restart now" offer it (#1533). */}
+        {job?.phase === "restart_required" && <RestartOffer />}
         {/* Installed, but its GPU check failed: it converts on the CPU. */}
         {job?.warning_code && <p role="status">{t(`vc_runtime.warnings.${job.warning_code}`)}</p>}
         {error && <p role="alert">{failure(error)}</p>}
-        {installed && <p>{t("vc_runtime.installed")}: <code style={{ overflowWrap: "anywhere" }}>{installed}</code></p>}
+        {installed && <p>{t("vc_runtime.installed")}: <PathText path={installed} /></p>}
         <div className={styles.actions}>
             {active && <Button disabled={job.phase === "cancelling" || !!pending}
                 onClick={() => send("/run/cancel_vc_runtime_setup", { id: engine, job_id: job.job_id })}>{t("vc_runtime.cancel")}</Button>}
@@ -100,19 +110,19 @@ export const VcRuntimeSetup = ({ engine, current, disabled, onUse, fit }: VcRunt
             <DialogHeader>
                 <DialogTitle>{t("vc_runtime.warning_title")}</DialogTitle>
                 <p>{t(`vc_runtime.notice_${entry.notice}`)}</p>
-                <p>{t("vc_runtime.size", { download: gb(entry.download_bytes), disk: gb(entry.disk_bytes) })}</p>
+                <p>{t("vc_runtime.size", { download: runtimeSize(entry.download_bytes), disk: runtimeSize(entry.disk_bytes) })}</p>
                 <p>{t(`vc_runtime.connection_notice_${entry.notice}`)}</p>
                 <p>{own("vc_runtime.no_start", t("vc_runtime.no_start"))}</p>
                 <p>{t("model_downloads.license_links")}: {entry.licenses.map(url => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer" style={{ overflowWrap: "anywhere" }}>{url}</a> </span>)}</p>
                 {linkError && <div role="alert"><p>{t("model_downloads.link_error")}</p><code style={{ overflowWrap: "anywhere" }}>{linkError}</code></div>}
-                <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{entry.destination}</code></p>
+                <p>{t("model_downloads.destination")}: <PathText path={entry.destination} /></p>
             </DialogHeader>
             <label className={styles.checkLabel}><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />{t("vc_runtime.consent")}</label>
             <DialogFooter>
                 <Button autoFocus onClick={close}>{t("model_downloads.back")}</Button>
                 <Button disabled={!consent || busy} onClick={() => {
                     if (!consent || busy) return;
-                    send("/run/start_vc_runtime_setup", { id: engine, consent: true, version: entry.version }); close();
+                    void send("/run/start_vc_runtime_setup", { id: engine, consent: true, version: entry.version }); close();
                 }}>{t("vc_runtime.start")}</Button>
             </DialogFooter>
         </Dialog>}

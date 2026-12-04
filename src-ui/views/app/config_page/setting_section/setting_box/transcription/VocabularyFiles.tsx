@@ -1,16 +1,19 @@
 import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useI18n } from "@useI18n";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
+import { INLINE } from "../../../../../../logics/errors/inlineSave.ts";
 import * as styles from "./VocabularyFiles.css.ts";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { MAX_IMPORT_BYTES, importVocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { ImportResult, Vocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
 // A request to the core, answered with its reply (useRealtimeASR's send); false when it could not
-// be sent.
-type Send = (endpoint: string, data?: unknown) => Promise<unknown>;
+// be sent. The written-out file waits for its answer, and the button says what came of it, a refusal
+// too (INLINE, #1328).
+type Send = (endpoint: string, data?: unknown, write?: WriteOptions) => Promise<unknown>;
 
 // A file the field gives: its size and its text.
 type PickedFile = { size: number; text: () => Promise<string> };
@@ -59,24 +62,24 @@ export const VocabularyFiles = ({ builtin, vocabulary, disabled, onVocabulary, s
     const [outcome, setOutcome] = useState<Outcome | null>(null);
     const [exporting, setExporting] = useState(false);
 
-    const read = async (file: PickedFile) => {
+    const read = async (file: PickedFile, terms: readonly string[]) => {
         if (file.size > MAX_IMPORT_BYTES) { setOutcome({ kind: "too_large" }); return; }
         let text: string;
         try { text = await file.text(); } catch { setOutcome({ kind: "unreadable" }); return; }
-        if (!builtin) return;
-        const result = importVocabulary(vocabulary, builtin, text);
+        const result = importVocabulary(vocabulary, terms, text);
         setOutcome({ kind: "imported", result });
         if (!result.empty && !result.unchanged) onVocabulary(result.vocabulary);
     };
-    const picked = (event: ChangeEvent<HTMLInputElement>) => {
+    // A file is picked only with the built-in terms: the button that opens the picker waits for them.
+    const picked = (terms: readonly string[]) => (event: ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         // The same file can be picked again.
         event.target.value = "";
-        if (file) void read(file);
+        if (file) void read(file, terms);
     };
     const exportFile = async () => {
         setExporting(true);
-        const file = writtenFile(await send("/run/export_vocabulary", vocabulary));
+        const file = writtenFile(await send("/run/export_vocabulary", vocabulary, INLINE));
         setExporting(false);
         setOutcome(file ? { kind: "exported", file } : { kind: "export_failed" });
     };
@@ -93,7 +96,7 @@ export const VocabularyFiles = ({ builtin, vocabulary, disabled, onVocabulary, s
             <div className={styles.actions}>
                 <Button disabled={disabled || !builtin} onClick={() => input.current?.click()}>{t("realtime.vocabulary_import")}</Button>
                 {/* The browser's own file picker, behind the button: text files only. */}
-                <input ref={input} type="file" accept=".txt,text/plain" hidden tabIndex={-1} aria-hidden="true" onChange={picked} />
+                <input ref={input} type="file" accept=".txt,text/plain" hidden tabIndex={-1} aria-hidden="true" onChange={builtin ? picked(builtin) : undefined} />
                 <Button disabled={disabled || exporting} onClick={() => void exportFile()}>{t("realtime.vocabulary_export")}</Button>
                 {outcome?.kind === "exported" && <Button tone="quiet"
                     onClick={() => void send("/run/open_filepath_vocabulary_exports")}>{t("realtime.vocabulary_export_open")}</Button>}

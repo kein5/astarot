@@ -4,18 +4,26 @@ import { test } from "vitest";
 import { branchAt, localeAt, readLocale } from "../test/locales.ts";
 import type { LocaleTree } from "../test/locales.ts";
 
-// Codes the servers report as a notice, not a failure (native/speech-server/src/lib.rs).
+// Codes the servers report as a notice, not a failure (native/speech-server/src/code.rs).
 const NOTICES: Record<string, boolean> = { speech_server_cpu_fallback: true };
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-// The codes the bundled speech servers can report (native/speech-server/src/lib.rs, mod codes) and
-// those the core's start and stop add (native/core/src/controller/speech.rs), plus the UI's own.
+// The codes the bundled speech servers can report (the rows of native/speech-server/src/code.rs,
+// `Variant = "wire";`) and those the core's start and stop add (the rows of the core's table,
+// native/error-codes/src/codes.rs, that native/core/src/controller/speech.rs names), plus the UI's
+// own.
 const serverCodes = () => {
-    const library = read("../../../native/speech-server/src/lib.rs").split("pub mod codes {")[1].split("}")[0];
+    const table = read("../../../native/speech-server/src/code.rs");
+    const coreTable = read("../../../native/error-codes/src/codes.rs");
     const core = read("../../../native/core/src/controller/speech.rs");
-    const codes = new Set([...library.matchAll(/"((?:speech_server|speech_bundle)_[a-z_]+)"/g)].map(([, code]) => code));
-    for (const [, code] of core.matchAll(/const [A-Z_]+: &str = "(speech_server_[a-z_]+)"/g)) codes.add(code);
+    const codes = new Set([...table.matchAll(/\w+ = "((?:speech_server|speech_bundle)_[a-z_]+)";/g)].map(([, code]) => code));
+    const wire = new Map([...coreTable.matchAll(/^\s*(\w+) = "([a-z_]+)" =>/gm)].map(([, variant, code]) => [variant, code]));
+    const added = [...core.matchAll(/UiErrorCode::(\w+)/g)]
+        .map(([, variant]) => wire.get(variant))
+        .filter((code): code is string => code?.startsWith("speech_server_") ?? false);
+    assert.ok(added.length > 0, "the core's own codes in speech.rs");
+    for (const code of added) codes.add(code);
     codes.add("speech_server_request_failed"); // src-ui/logics/useReceiveRoutes.ts, when a reply has no code
     // Standby has its own line on the page (speech_servers.low_latency_failed).
     codes.delete("speech_server_low_latency_failed");

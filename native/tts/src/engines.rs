@@ -27,6 +27,7 @@ use crate::model_options::SynthesisOptions;
 use crate::playback::Frames;
 use crate::scheduler::{EngineFactory, Synthesizer};
 use crate::settings::{local_url, AudioQueryScales, CoeiroinkParams, EngineVoice, SettingsError, SpeechRequest};
+use crate::code::Code;
 
 /// On the project's test PC a 32-character sentence took about 4 s in VOICEVOX 0.26.1 and
 /// 2.4 s in COEIROINK 2.13.0. Microphone speech must start within 5 s, so long sentences
@@ -40,7 +41,7 @@ const PREFETCH: usize = 1;
 const VERSION_LIMIT: usize = 4096;
 const QUERY_LIMIT: usize = 4 * 1024 * 1024;
 const WAV_LIMIT: usize = 64 * 1024 * 1024;
-const NOT_READY: &str = "tts_engine_not_ready";
+const NOT_READY: Code = Code::TtsEngineNotReady;
 /// VOICEVOX styles that read text; singing styles need other APIs.
 const TALK_STYLES: [&str; 2] = ["talk", "streaming_talk"];
 
@@ -140,7 +141,7 @@ fn split_after<'a>(text: &'a str, marks: &[char]) -> Vec<&'a str> {
 
 /// 16-bit PCM from a WAV in memory: `(pcm, rate, channels)`.
 pub fn read_wav(data: &[u8]) -> Result<(Vec<u8>, u32, u16), SpeechError> {
-    let invalid = || SpeechError::new("invalid_wav");
+    let invalid = || SpeechError::new(Code::InvalidWav);
     if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"WAVE" {
         return Err(invalid());
     }
@@ -163,7 +164,7 @@ pub fn read_wav(data: &[u8]) -> Result<(Vec<u8>, u32, u16), SpeechError> {
                     tag = word(24);
                 }
                 if tag != 1 {
-                    return Err(SpeechError::new("unsupported_wav"));
+                    return Err(SpeechError::new(Code::UnsupportedWav));
                 }
                 let rate = u32::from_le_bytes(chunk[4..8].try_into().expect("four bytes"));
                 format = Some((tag, word(2), rate, word(14)));
@@ -171,10 +172,10 @@ pub fn read_wav(data: &[u8]) -> Result<(Vec<u8>, u32, u16), SpeechError> {
             b"data" => {
                 let (_, channels, rate, bits) = format.ok_or_else(invalid)?;
                 if bits != 16 || !matches!(channels, 1 | 2) {
-                    return Err(SpeechError::new("unsupported_wav"));
+                    return Err(SpeechError::new(Code::UnsupportedWav));
                 }
                 if !valid_rate(rate) {
-                    return Err(SpeechError::new("invalid_sample_rate"));
+                    return Err(SpeechError::new(Code::InvalidSampleRate));
                 }
                 // A data chunk longer than the file is read to the end, as `wave` does.
                 let end = body.saturating_add(size).min(data.len());
@@ -195,24 +196,29 @@ pub fn read_wav(data: &[u8]) -> Result<(Vec<u8>, u32, u16), SpeechError> {
 /// message (`None` until the first WAV gives its rate); it shrinks.
 fn wav_frames(data: &[u8], budget: &mut Option<u64>) -> Result<Vec<AudioFrame>, SpeechError> {
     let (pcm, rate, channels) = read_wav(data)?;
+    pcm_frames(&pcm, rate, channels, budget)
+}
+
+/// The frames of about 0.2 s of 16-bit PCM, within the message's budget as [`wav_frames`].
+fn pcm_frames(pcm: &[u8], rate: u32, channels: u16, budget: &mut Option<u64>) -> Result<Vec<AudioFrame>, SpeechError> {
     let frame_bytes = 2 * channels as usize;
     let samples = (pcm.len() / frame_bytes) as u64;
     if samples == 0 {
-        return Err(SpeechError::new("empty_pcm"));
+        return Err(SpeechError::new(Code::EmptyPcm));
     }
     let allowed = budget.get_or_insert(u64::from(rate) * MAX_AUDIO_SECONDS);
     if samples > *allowed {
-        return Err(SpeechError::new("audio_duration_limit"));
+        return Err(SpeechError::new(Code::AudioDurationLimit));
     }
     *allowed -= samples;
     let step = ((f64::from(rate) * FRAME_SECONDS) as usize).max(1) * frame_bytes;
-    pcm.chunks(step).map(|chunk| AudioFrame::new(chunk.to_vec(), rate, channels).map_err(|_| SpeechError::new("invalid_wav"))).collect()
+    pcm.chunks(step).map(|chunk| AudioFrame::new(chunk.to_vec(), rate, channels).map_err(|_| SpeechError::new(Code::InvalidWav))).collect()
 }
 
 /// The engine's id for `voice`: by id when the names still match, otherwise by names.
 pub fn find_voice(voices: &[VoiceRow], voice: &EngineVoice) -> Result<String, SpeechError> {
     if voice.id.is_empty() {
-        return Err(SpeechError::new("tts_engine_voice_unset"));
+        return Err(SpeechError::new(Code::TtsEngineVoiceUnset));
     }
     let by_id = voices.iter().find(|row| row.id == voice.id);
     if let Some(row) = by_id.filter(|row| voice.speaker.is_empty() || (row.speaker == voice.speaker && row.style == voice.style)) {
@@ -220,7 +226,7 @@ pub fn find_voice(voices: &[VoiceRow], voice: &EngineVoice) -> Result<String, Sp
     }
     match voices.iter().find(|row| row.speaker == voice.speaker && row.style == voice.style) {
         Some(row) if !voice.speaker.is_empty() => Ok(row.id.clone()),
-        _ => Err(SpeechError::new("tts_engine_voice_missing")),
+        _ => Err(SpeechError::new(Code::TtsEngineVoiceMissing)),
     }
 }
 
@@ -281,7 +287,7 @@ impl EngineClient {
         token: &CancelToken,
         body: Option<&[u8]>,
         limit: usize,
-        error_code: &'static str,
+        error_code: Code,
         timeout: Option<Duration>,
         expect: Option<&str>,
     ) -> Result<Vec<u8>, SpeechError> {
@@ -305,7 +311,7 @@ impl EngineClient {
         if response.status != 200 {
             return Err(SpeechError::http_status(response.status));
         }
-        let data = data.ok_or(SpeechError::new("response_too_large"))?;
+        let data = data.ok_or(SpeechError::new(Code::ResponseTooLarge))?;
         if let Some(expect) = expect {
             let kind = response.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
             if kind != expect {
@@ -383,21 +389,21 @@ impl EngineClient {
         match self.api {
             EngineApi::Voicevox => {
                 let path = format!("/audio_query?text={}&speaker={}", quote_plus(text), quote_plus(voice_id));
-                let query = self.request("POST", &path, token, None, QUERY_LIMIT, "tts_engine_query_failed", timeout, Some("application/json"))?;
+                let query = self.request("POST", &path, token, None, QUERY_LIMIT, Code::TtsEngineQueryFailed, timeout, Some("application/json"))?;
                 let query = with_scales(query, &reading.audio_query)?;
                 let path = format!("/synthesis?speaker={}", quote_plus(voice_id));
-                self.request("POST", &path, token, Some(&query), WAV_LIMIT, "tts_engine_synthesis_failed", timeout, Some("audio/wav"))
+                self.request("POST", &path, token, Some(&query), WAV_LIMIT, Code::TtsEngineSynthesisFailed, timeout, Some("audio/wav"))
             }
             EngineApi::Coeiroink => {
                 let params = &reading.coeiroink;
-                let (speaker, style) = coeiroink_voice(voice_id).ok_or(SpeechError::new("tts_engine_voice_missing"))?;
+                let (speaker, style) = coeiroink_voice(voice_id).ok_or(SpeechError::new(Code::TtsEngineVoiceMissing))?;
                 let body = json!({
                     "speedScale": params.speed, "volumeScale": params.volume, "pitchScale": params.pitch, "intonationScale": params.intonation,
                     "prePhonemeLength": params.pre_phoneme, "postPhonemeLength": params.post_phoneme, "outputSamplingRate": params.sampling_rate,
                     "speakerUuid": speaker, "styleId": style, "text": text,
                 });
                 let body = serde_json::to_vec(&body).expect("a JSON value serializes");
-                self.request("POST", "/v1/synthesis", token, Some(&body), WAV_LIMIT, "tts_engine_synthesis_failed", timeout, Some("audio/wav"))
+                self.request("POST", "/v1/synthesis", token, Some(&body), WAV_LIMIT, Code::TtsEngineSynthesisFailed, timeout, Some("audio/wav"))
             }
         }
     }
@@ -412,15 +418,15 @@ impl EngineClient {
     pub fn synthesize_stream_with(&self, text: &str, voice: &EngineVoice, language: &str, token: &CancelToken, reading: &Reading) -> Result<Frames, SpeechError> {
         let params = *reading;
         if language != "ja" {
-            return Err(SpeechError::new("tts_engine_language"));
+            return Err(SpeechError::new(Code::TtsEngineLanguage));
         }
         if text.trim().is_empty() || text.chars().count() > MAX_TEXT {
-            return Err(SpeechError::new("invalid_text"));
+            return Err(SpeechError::new(Code::InvalidText));
         }
         let voice_id = find_voice(&self.list_voices(Some(token))?, voice)?;
         let pieces = split_text(text);
         if pieces.is_empty() {
-            return Err(SpeechError::new("invalid_text"));
+            return Err(SpeechError::new(Code::InvalidText));
         }
         // `inner` stops the prefetch when the message is cancelled or playback ends early.
         let inner = CancelToken::new();
@@ -447,19 +453,22 @@ impl EngineClient {
                 }
                 put(&sender, Item::End, &producer);
             })
-            .map_err(|_| SpeechError::new("tts_engine_synthesis_failed"))?;
-        Ok(Box::new(EngineFrames { receiver, token: token.clone(), inner, pending: Vec::new(), budget: None, done: false }))
+            .map_err(|_| SpeechError::new(Code::TtsEngineSynthesisFailed))?;
+        Ok(Box::new(EngineFrames::new(receiver, token.clone(), inner)))
     }
 }
 
-enum Item {
+/// What a producer hands to the frames of one message: a sentence's WAV (an installed engine), a
+/// part's mono PCM at a rate (in-app VOICEVOX), a failure or the end.
+pub(crate) enum Item {
     Wav(Vec<u8>),
+    Pcm(Vec<u8>, u32),
     Error(SpeechError),
     End,
 }
 
 /// Hand one item over, waiting while the reader is behind. False once cancelled.
-fn put(sender: &SyncSender<Item>, mut item: Item, token: &CancelToken) -> bool {
+pub(crate) fn put(sender: &SyncSender<Item>, mut item: Item, token: &CancelToken) -> bool {
     loop {
         if token.is_set() {
             return false;
@@ -475,7 +484,9 @@ fn put(sender: &SyncSender<Item>, mut item: Item, token: &CancelToken) -> bool {
     }
 }
 
-struct EngineFrames {
+/// The frames of one message, from what its producer hands over. `inner` stops the producer when
+/// the message is cancelled or its playback ends early.
+pub(crate) struct EngineFrames {
     receiver: Receiver<Item>,
     token: CancelToken,
     inner: CancelToken,
@@ -485,6 +496,10 @@ struct EngineFrames {
 }
 
 impl EngineFrames {
+    pub(crate) fn new(receiver: Receiver<Item>, token: CancelToken, inner: CancelToken) -> Self {
+        Self { receiver, token, inner, pending: Vec::new(), budget: None, done: false }
+    }
+
     fn fail(&mut self, error: SpeechError) -> Option<Result<AudioFrame, SpeechError>> {
         self.done = true;
         self.inner.cancel();
@@ -511,6 +526,10 @@ impl Iterator for EngineFrames {
                     Ok(frames) => self.pending = frames,
                     Err(error) => return self.fail(error),
                 },
+                Ok(Item::Pcm(pcm, rate)) => match pcm_frames(&pcm, rate, 1, &mut self.budget) {
+                    Ok(frames) => self.pending = frames,
+                    Err(error) => return self.fail(error),
+                },
                 Ok(Item::Error(error)) => {
                     if let Err(cancelled) = self.token.check() {
                         return self.fail(cancelled);
@@ -523,7 +542,7 @@ impl Iterator for EngineFrames {
                     return None;
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return self.fail(SpeechError::new("tts_engine_synthesis_failed")),
+                Err(RecvTimeoutError::Disconnected) => return self.fail(SpeechError::new(Code::TtsEngineSynthesisFailed)),
             }
         }
     }
@@ -537,7 +556,7 @@ impl Drop for EngineFrames {
 
 impl Synthesizer for EngineClient {
     fn synthesize_stream(&self, request: &SpeechRequest, token: &CancelToken, _options: &SynthesisOptions) -> Result<Frames, TtsError> {
-        let voice = request.engine_voice.as_ref().ok_or(SpeechError::new("tts_engine_voice_unset"))?;
+        let voice = request.engine_voice.as_ref().ok_or(SpeechError::new(Code::TtsEngineVoiceUnset))?;
         let reading = Reading { coeiroink: request.coeiroink.unwrap_or_default(), audio_query: request.audio_query.unwrap_or_default() };
         Ok(EngineClient::synthesize_stream_with(self, &request.text, voice, request.language, token, &reading)?)
     }
@@ -559,7 +578,7 @@ fn with_scales(query: Vec<u8>, scales: &AudioQueryScales) -> Result<Vec<u8>, Spe
     if changed.is_empty() {
         return Ok(query);
     }
-    let failed = || SpeechError::new("tts_engine_query_failed");
+    let failed = || SpeechError::new(Code::TtsEngineQueryFailed);
     let mut value: Value = serde_json::from_slice(&query).map_err(|_| failed())?;
     let object = value.as_object_mut().ok_or_else(failed)?;
     for (field, number) in changed {

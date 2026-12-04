@@ -1,4 +1,5 @@
-import { atom, useAtom, type SetStateAction } from "jotai";
+import type { SetStateAction } from "jotai";
+import { createDomainStore } from "../state/createDomainStore.ts";
 
 export type TranscriptionEndpoint = "/set/enable/transcription_send" | "/set/enable/transcription_receive";
 
@@ -21,9 +22,9 @@ const ENDPOINTS: readonly string[] = ["/set/enable/transcription_send", "/set/en
 const isTranscriptionEndpoint = (endpoint: string): endpoint is TranscriptionEndpoint => ENDPOINTS.includes(endpoint);
 
 // Main-window only. A rejected enable request is the sole source of a continuation.
-const requestAtom = atom<TranscriptionConsentRequest | null>(null);
+const consent = createDomainStore<Pick<TranscriptionConsent, "request">>("transcriptionConsent", { request: null });
 export const useTranscriptionConsent = (): TranscriptionConsent => {
-    const [request, setRequest] = useAtom(requestAtom);
+    const request = consent.useValue("request"), setRequest = consent.setters.request;
     const open = (endpoint: string, mode: TranscriptionConsentMode = "choose"): void => {
         if (!isTranscriptionEndpoint(endpoint)) return;
         setRequest(previous => previous ?? { endpoint, mode });

@@ -1,3 +1,6 @@
+import { answerCodecs } from "../ipc/codecs/index.ts";
+import { codec, like } from "../ipc/codecs/decode.ts";
+
 // How a setting of SETTINGS_ARRAY (ui_config_setter.ts) talks to the backend.
 export type SettingLogicsTemplateId =
     "get_only" | "get_list" | "get_set" | "get_set_delete" | "toggle_enable_disable" | "weight_download_status";
@@ -35,12 +38,9 @@ const tabs = ["1", "2", "3"];
 // backend selection. Every slot the selector indexes must exist before ready.
 export const initialLanguages = (target = false): LanguageSelections => Object.fromEntries(tabs.map(tab => [tab,
     Object.fromEntries((target ? tabs : ["1"]).map(slot => [slot, { language: "", country: "", enable: slot === "1" }]))]));
-const matches = (fallback: unknown): InitializationValidator => value => {
-    if (fallback == null) return value === null || record(value);
-    if (Array.isArray(fallback)) return Array.isArray(value);
-    if (record(fallback)) return record(value) && Object.entries(fallback).every(([key, item]) => matches(item)(value[key]));
-    return typeof fallback === "number" ? number(value) : typeof value === typeof fallback;
-};
+// A value of the kind of a setting's default (decode.ts, like): the check the setting's later
+// answers go through too, where its value is an object (codecs/settings.ts).
+const matches = (fallback: unknown): InitializationValidator => value => codec(like(fallback)).decode(value).ok;
 
 export const createInitializationValidators = (settings: readonly SettingDefinition[]): InitializationValidators => {
     const validators: InitializationValidators = {};
@@ -54,29 +54,21 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         const optional = name.endsWith("_auth_key") || /^selected_.*_model$/.test(name) || name === "selected_transcription_engine";
         validators[`/get/data/${name}`] = optional ? value => value === null || validate(value) : validate;
     }
+    // The answers with a codec (the language settings, the VR panel's layout, the flow panel's map,
+    // the voice, the speech servers, realtime recognition, the model downloads, and the settings
+    // whose value is an object, the hotkeys and the theme among them) are checked by it below.
     const specific: InitializationValidators = {
-        selected_your_languages: matches(initialLanguages()),
-        selected_target_languages: matches(initialLanguages(true)),
-        selected_translation_engines: matches({ 1: "", 2: "", 3: "" }),
-        selected_tab_no: value => tabs.includes(value as string),
-        selectable_translation_engines: Array.isArray,
-        selectable_language_list: Array.isArray,
         selected_translation_compute_device: record,
         virtual_mic_notice: boolean,
         first_run_setup: boolean,
+        first_run_setup_auto_open: boolean,
         virtual_mic_status: record,
-        hotkeys: value => record(value) && ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation",
-            "toggle_transcription_send", "toggle_transcription_receive",
-            "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc"].every(key =>
-            value[key] === null || (Array.isArray(value[key]) && value[key].every(string))),
         // The usage presets: ids the UI filters itself (usagePresets.ts, pickedPresets).
         usage_presets: value => Array.isArray(value) && value.every(string),
+        // Where the app is used: an id the UI checks itself (usagePresets.ts, pickedEnvironment).
+        usage_environment: string,
         // The model catalogs' layout: only the two the catalogs know keep a saved choice.
         catalog_layout: value => value === "grid" || value === "list",
-        // The theme: a preset id and two "#rrggbb" colours (logics/theme/themes.ts); a preset the
-        // UI does not know is kept and drawn as the default.
-        theme: value => record(value) && string(value.preset) && record(value.custom)
-            && [value.custom.base, value.custom.accent].every(color => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)),
         compute_mode: string,
         version: string,
         message_box_ratio: number,
@@ -86,18 +78,14 @@ export const createInitializationValidators = (settings: readonly SettingDefinit
         connected_ollama: boolean,
         main_window_geometry: matches({ x_pos: 0, y_pos: 0, width: 0, height: 0 }),
         settings_window_geometry: matches({ x_pos: 0, y_pos: 0, width: 0, height: 0 }),
-        // Null on both until the caption window is dragged, then whole px on both. The default
-        // ({x: null, y: null}) would only let the nulls through and drop a saved place.
-        overlay_desktop_placement: value => record(value)
-            && ((value.x === null && value.y === null) || (Number.isInteger(value.x) && Number.isInteger(value.y))),
-        // Effective conversation log folder and optional fallback error code (#1096, #1118).
-        path_logs: value => record(value) && string(value.path) && (value.error_code === null || string(value.error_code)),
     };
-    for (const name of ["voice_settings", "voice_status", "voice_route", "voice_output_devices", "tts_model_options",
-        "direct_voice_state", "direct_voice_sources", "speech_server_settings", "speech_server_state",
-        "realtime_asr_settings", "realtime_asr_state", "realtime_asr_models", "realtime_asr_endpoints",
-        "model_download_catalog", "model_download_state", "model_download_hardware", "user_models"]) specific[name] = record;
+    // Checked row by row where it is taken (realtimeCaptionState.ts).
+    specific.realtime_asr_state = record;
     for (const [name, validate] of Object.entries(specific)) validators[`/get/data/${name}`] = validate;
+    // The answers the UI checks wherever they come (logics/ipc/codecs, #1334), in the same shape here.
+    for (const [endpoint, codec] of Object.entries(answerCodecs(settings))) {
+        if (endpoint.startsWith("/get/data/")) validators[endpoint] = value => codec.decode(value).ok;
+    }
     return validators;
 };
 

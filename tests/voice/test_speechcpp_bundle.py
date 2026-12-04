@@ -195,7 +195,7 @@ def test_downloader_verifies_exact_bytes_before_completion(tmp_path, body):
         assert not dest.exists()
     assert (
         calls[0][0]
-        == "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.2/speech-0.11.2-linux-x64-cpu.zip"
+        == "https://github.com/nyosegawa/speech.cpp/releases/download/v0.11.4/speech-0.11.4-linux-x64-cpu.zip"
     )
     assert not list(tmp_path.glob("*.part"))
 
@@ -378,7 +378,7 @@ def _windows_archive(tmp_path, monkeypatch):
 
 
 def test_replace_keeps_a_current_bundle_and_replaces_one_of_another_release(tmp_path, monkeypatch):
-    # bat/build.bat: a stale bundle of an older release made the core refuse speech.cpp silently.
+    # tools/build.bat: a stale bundle of an older release made the core refuse speech.cpp silently.
     m = module()
     source = _windows_archive(tmp_path, monkeypatch)
     output = tmp_path / "build/speechcpp"

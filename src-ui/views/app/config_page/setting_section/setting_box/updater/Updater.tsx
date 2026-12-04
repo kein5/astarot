@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useI18n } from "@useI18n";
 import { useSoftwareVersion, useNotificationStatus } from "@logics_common";
-import { useExperimentalFeatures, useOthers } from "@logics_configs";
+import { useOthers } from "@logics_configs";
 import { useAppUpdate } from "../../../../../../logics/common/useAppUpdate";
 import { downloadPercent } from "../../../../../../logics/common/appUpdate.ts";
 import type { AppUpdateInfo, AppUpdateState, AppUpdateStatus } from "../../../../../../logics/common/appUpdate.ts";
@@ -12,8 +12,8 @@ import { SectionLabelComponent } from "../_components";
 import { HintDescriptions } from "../_components/hint/Hint";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { _OpenWebpageButton } from "../_components/_atoms/_open_webpage_button/_OpenWebpageButton";
-import { SwitchContainer } from "../_templates/Templates";
-import { Button } from "../../../../../kit/index.ts";
+import { DropdownMenuContainer, SwitchContainer } from "../_templates/Templates";
+import { Button } from "astarot-segal";
 
 const RELEASES_URL = "https://github.com/kein5/astarot/releases";
 const BUSY: readonly AppUpdateStatus[] = ["checking", "downloading", "installing"];
@@ -56,12 +56,11 @@ export const Updater = () => {
     const { t } = useI18n();
     const { currentSoftwareVersion } = useSoftwareVersion();
     const { showNotification_Error } = useNotificationStatus();
-    const { currentEnableCheckSoftwareUpdates, toggleEnableCheckSoftwareUpdates } = useOthers();
-    // The update channel set on the experimental features page (#466).
-    const { currentReleaseChannel } = useExperimentalFeatures();
+    // Whether the app asks at start, and which releases it asks for (#466, #1537).
+    const { currentEnableCheckSoftwareUpdates, toggleEnableCheckSoftwareUpdates, currentReleaseChannel, setReleaseChannel } = useOthers();
     const { appUpdate, loadAppUpdateInfo, checkAppUpdate, installAppUpdate } = useAppUpdate();
 
-    useEffect(() => { loadAppUpdateInfo(); }, []);
+    useEffect(() => { void loadAppUpdateInfo(); }, []);
 
     const info = appUpdate.info;
     const policy = policyKey(info);
@@ -110,6 +109,7 @@ export const Updater = () => {
                     ? t("app_update.release_page", { version: appUpdate.version })
                     : t("fork_distribution.releases")}
             />
+            {checks && <ReleaseChannelItem current={currentReleaseChannel} set={setReleaseChannel} />}
             {checks &&
                 <SwitchContainer
                     setting_id="check_software_updates"
@@ -123,5 +123,29 @@ export const Updater = () => {
                 />}
         </div>
         </HintDescriptions>
+    );
+};
+
+// Which releases the in-app update offers (#466): Stable (the default) only the stable ones, Beta
+// the betas too. A channel set here stays; the app never goes back to an older version, so from
+// Beta back to Stable it waits for the next stable release. It sits with the other update settings,
+// shown only to a copy that checks here (#1537).
+export const RELEASE_CHANNELS = ["stable", "beta"] as const;
+type ReleaseChannelProps = { current: { state?: string; data?: unknown }; set: (channel: string) => unknown };
+export const ReleaseChannelItem = ({ current, set }: ReleaseChannelProps) => {
+    const { t } = useI18n();
+    const key = "config_page.updater.release_channel";
+    const list = Object.fromEntries(RELEASE_CHANNELS.map(channel => [channel, t(`${key}.${channel}`)]));
+    return (
+        <DropdownMenuContainer
+            setting_id="release_channel"
+            dropdown_id="release_channel"
+            label={t(`${key}.label`)}
+            desc={t(`${key}.desc`)}
+            selected_id={current.data === "beta" ? "beta" : "stable"}
+            list={list}
+            selectFunction={(selected: { selected_id: string }) => set(selected.selected_id)}
+            state={current.state}
+        />
     );
 };

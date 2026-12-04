@@ -1,6 +1,6 @@
 # Quick Chat and hotkeys
 
-Quick Chat is a small window for sending text while you stay in your game, and hotkeys switch features with a key press. Both are set up under Settings → "Hotkeys".
+Quick Chat is a small window for sending text while you stay in your game, and hotkeys switch features with a key press. Both are set up under Settings → "Hotkeys". A phrase you use often can be saved and sent with one key, and it can play a sound of its own instead of being read aloud. Saved phrases are an experimental feature: turn on "Saved phrases" under Settings → "Experimental", then set them up under Settings → "Saved phrases".
 
 ![Settings → Hotkeys](/screenshots/en/hotkeys.webp)
 
@@ -28,9 +28,59 @@ On native Wayland, keys are registered through the desktop's shortcut service (G
 - Bringing the small window in front of the game with a shortcut works on KDE (KWin) only.
 - Under XWayland, while you use another Wayland app, hotkeys may not reach ASTAROT and Quick Chat may not come to the front.
 
+### Send a saved phrase
+
+You can save up to 8 phrases and send each with its own key. They suit phrases you use again and again, such as a greeting or "I have no mic, I talk in text".
+
+Saved phrases are still being tested. Turn on "Saved phrases" under Settings → "Experimental" first; the "Saved phrases" page then appears in the menu. While it is off, the keys do nothing, but your phrases and keys are kept.
+
+- Under Settings → "Saved phrases", write the phrase in the fields "Saved phrase 1" to "Saved phrase 8". It is saved when you leave the field or press Enter. All are empty at first.
+- Assign a key in the field under it, such as "Key for saved phrase 1", and that key sends the phrase. No key is assigned at first.
+- A phrase you send works the same as text sent from the input box. It appears in the conversation log, and it is translated, sent to the chatbox and read aloud by the switches and settings you use then. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
+- A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
+- Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
+- While "Hexagram overlay" is on under Settings → "Experimental", the saved phrases with text or audio in them are also listed under the switches in the control panel. Pressing one sends it.
+
+### Add audio to a saved phrase
+
+A saved phrase can have a WAV file, or a recording of the phrase read aloud by text to speech. The audio then plays instead of reading the phrase aloud. The phrase's words still appear in the conversation log and go to translation and the chatbox as before.
+
+On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the first phrase says what plays, and so on for each phrase. Without audio it says "No audio file. The phrase is read aloud." Choosing another file or recording again replaces the audio. "Remove" deletes it, and the phrase is read aloud again.
+
+#### Choose a WAV file
+
+1. In the phrase's audio row, press "Choose file" and choose a WAV file.
+2. The row shows the file's name and how many seconds it plays.
+
+- Only WAV files of up to 30 seconds can be used: mono or stereo, 8 to 192 kHz, with 8, 16, 24 or 32-bit samples. To use a sound in another format, such as MP3, save it as WAV in an audio editor first.
+- ASTAROT keeps a copy of the file in the `saved_phrases` folder, in the same folder as the settings file (`config.json`). Moving or deleting the file you chose later does not change the phrase's audio.
+
+#### Record the phrase
+
+"Record" records the phrase as text to speech reads it now: in the voice and with the settings you use, in "Your language" on the main screen, and with the words as you wrote them. Nothing plays while it records, and nothing reaches VRChat.
+
+1. Turn on "Text to speech (TTS)" on the main screen.
+2. In the phrase's audio row, press "Record". It cannot be pressed until the phrase has words.
+3. The row shows each step, such as "Recording: reading the phrase aloud…". When it ends, the row says that the recorded voice plays instead of reading the phrase aloud.
+
+"Stop" ends the recording and keeps nothing. The audio the phrase had before stays.
+
+- When "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On", the recording keeps the voice converted with the voice model chosen under Settings → "Voice changer (RVC)". A voice whose terms do not allow a voice changer is kept as it is. In this case, turn off "Voice changer (RVC)" on the main screen while you record: the recording converts the voice on its own.
+- The voice for the phrase's language has to be ready. Wait until "Text to speech (TTS)" has started before you record.
+- One phrase is recorded at a time, and a recording can be up to 30 seconds long.
+- If you change the phrase's words after recording, the row says so. The audio keeps the old words until you record again.
+
+#### When the audio plays
+
+- The audio plays only when reading aloud would: while "Text to speech (TTS)" is on, ASTAROT's audio output is not muted and "Chat voice" is not "Off / silent send". When "Chat voice" is "Translated text", the same audio plays in place of the translation.
+- It plays as it is and never goes through the voice changer, even when "Speak through voice conversion" is "On". For a converted voice, record the phrase with that setting "On".
+- "Stop speech" stops it, as it stops reading aloud.
+- A phrase with audio and no words plays only the audio. Nothing appears in the conversation log or goes to the chatbox. If the audio cannot play, for example while text to speech is off or the output is muted, a notice says which phrase did not play and why.
+- In the control panel of the hexagram overlay, a phrase with only audio shows the name of its file, or the words it was recorded from.
+
 ### Hotkeys
 
-Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute" are at the top of the page; the others are in "More settings". None has a key assigned at first.
+Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings". None has a key assigned at first.
 
 | Action | What it does |
 |---|---|
@@ -38,8 +88,10 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop spe
 | Toggle ASTAROT visibility | Minimizes the main window; the same key brings it back |
 | Toggle Translation, Mic input, Listening | Flips the switch of the same name on the main screen |
 | Stop speech | The same as "Stop speech" at the top of the main screen |
-| Mute or unmute | The same as "Mute" at the top of the main screen |
+| Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the main screen |
+
+The keys that send saved phrases are not assigned on this page, but beside each phrase under Settings → "Saved phrases".
 
 Hotkeys are paused while the settings are open, so they don't fire by accident.
 
@@ -47,8 +99,10 @@ On Wayland, a window minimized with the visibility hotkey comes back with the sa
 
 ## Check that it works
 
-Open Quick Chat and send a test message. Check that it appears in the conversation log.
+Open Quick Chat and send a test message. Check that it appears in the conversation log. For a saved phrase, press its key and check that it appears in the conversation log. For a phrase with audio, turn on "Text to speech (TTS)", press its key and check that you hear the audio where you hear text to speech.
 
 ## Troubleshooting
 
 If a key does not work, close the settings and check its assignment. On Linux, see the Wayland notes above.
+
+If a phrase's audio does not play, check that "Text to speech (TTS)" is on, that ASTAROT's audio output is not muted and that "Chat voice" is not "Off / silent send". If a recording or a file is refused, the message in the phrase's audio row says what to change.

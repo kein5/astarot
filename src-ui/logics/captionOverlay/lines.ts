@@ -15,10 +15,11 @@ export interface CaptionSourceRow {
     status?: unknown;
     speakers?: unknown;
     realtime?: { namespace?: unknown } | null;
-    messages?: {
+    // Every row of the log has its texts (useMessage, realtimeCaptionState).
+    messages: {
         original?: CaptionMessage | null;
-        translations?: readonly (CaptionMessage | null | undefined)[] | null;
-    } | null;
+        translations: readonly (CaptionMessage | null | undefined)[];
+    };
 }
 
 export interface CaptionOptions {
@@ -65,10 +66,10 @@ export const captionLines = (rows: readonly (CaptionSourceRow | null | undefined
     for (let index = rows.length - 1; index >= 0 && lines.length < max; index--) {
         const row = rows[index];
         if (row?.category !== "sent" && row?.category !== "received") continue;
-        const translations = (row.messages?.translations ?? [])
+        const translations = row.messages.translations
             .map(item => item?.message ?? "").filter(Boolean).slice(0, MAX_TRANSLATIONS).map(clip);
         // "Only the translation" still shows the original while no translation exists.
-        const text = onlyTranslated && translations.length ? "" : clip(row.messages?.original?.message ?? "");
+        const text = onlyTranslated && translations.length ? "" : clip(row.messages.original?.message ?? "");
         if (!text && !translations.length) continue;
         // Where the game audio's voices were told apart, the line says who spoke (A, B, ...).
         const speakers: string[] = row.category === "received" ? speakerLabels(row.speakers) : [];
@@ -82,18 +83,20 @@ export const captionLines = (rows: readonly (CaptionSourceRow | null | undefined
 
 const signature = (line: CaptionLine): string => JSON.stringify([line.text, line.translations, line.pending]);
 
-// When each line stops being shown. A line that is new or whose words changed
-// gets the full duration again; an unchanged one keeps its time. The rows that
-// were already in the log when the overlay was turned on are history, not
-// captions: with no previous stamps they are marked as already gone.
+// When each line stops being shown: the lines with their time, and the stamps the next call
+// starts from. A line that is new or whose words changed gets the full duration again; an
+// unchanged one keeps its time. The rows that were already in the log when the overlay was turned
+// on are history, not captions: with no previous stamps they are marked as already gone.
 export const stampLines = (previous: ReadonlyMap<string, CaptionStamp> | null | undefined, lines: readonly CaptionLine[],
-    now: number, durationMs: number): Map<string, CaptionStamp> => {
-    const next = new Map<string, CaptionStamp>();
-    for (const line of lines) {
+    now: number, durationMs: number): { stamps: Map<string, CaptionStamp>; lines: (CaptionLine & { until: number })[] } => {
+    const stamps = new Map<string, CaptionStamp>();
+    const stamped = lines.map(line => {
         const key = signature(line), before = previous?.get(line.id);
-        next.set(line.id, before?.key === key ? before : { key, until: previous ? now + durationMs : 0 });
-    }
-    return next;
+        const stamp = before?.key === key ? before : { key, until: previous ? now + durationMs : 0 };
+        stamps.set(line.id, stamp);
+        return { ...line, until: stamp.until };
+    });
+    return { stamps, lines: stamped };
 };
 
 // What the overlay draws at `now`: the lines whose time has not passed, with

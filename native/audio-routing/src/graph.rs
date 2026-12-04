@@ -16,6 +16,7 @@ use serde_json::Value;
 use astarot_app_identity::audio_route;
 
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::identity::Device;
 
 pub type Graph = Vec<Value>;
@@ -106,7 +107,7 @@ pub fn node<'a>(graph: &'a [Value], name: &str) -> Result<&'a Value> {
     let mut matches = nodes(graph).filter(|item| node_name(item) == Some(name));
     match (matches.next(), matches.next()) {
         (Some(item), None) => Ok(item),
-        _ => Err(Error::runtime("source_bridge_endpoint_missing_or_ambiguous")),
+        _ => Err(Error::new(Code::SourceBridgeEndpointMissingOrAmbiguous)),
     }
 }
 
@@ -123,7 +124,7 @@ pub struct Endpoint {
 pub fn endpoint(graph: &[Value], name: &str, media_class: &str) -> Result<Endpoint> {
     let cores: Vec<&Value> = graph.iter().filter(|item| kind(item) == Some(CORE)).filter_map(|item| item.get("info")?.get("cookie")).collect();
     let item = node(graph, name)?;
-    let invalid = || Error::runtime("source_bridge_endpoint_invalid");
+    let invalid = || Error::new(Code::SourceBridgeEndpointInvalid);
     let cookie = match cores.as_slice() {
         [cookie] => as_int(cookie).filter(|&c| c <= u64::from(u32::MAX)).ok_or_else(invalid)? as u32,
         _ => return Err(invalid()),
@@ -141,7 +142,7 @@ pub fn select_source(graph: &[Value], name: &str) -> Result<Endpoint> {
     let item = node(graph, name)?;
     let marked = props(item).is_some_and(has_route_marker);
     if is_virtual_name(name) || marked {
-        return Err(Error::runtime("source_bridge_feedback_source"));
+        return Err(Error::new(Code::SourceBridgeFeedbackSource));
     }
     Ok(source)
 }
@@ -150,7 +151,7 @@ pub fn select_source(graph: &[Value], name: &str) -> Result<Endpoint> {
 pub fn vc_sink(graph: &[Value]) -> Result<Endpoint> {
     let sink = endpoint(graph, VC_SINK, "Audio/Sink")?;
     if prop_str(node(graph, VC_SINK)?, ROUTE_PROPERTY) != Some("v1") {
-        return Err(Error::runtime("source_bridge_sink_invalid"));
+        return Err(Error::new(Code::SourceBridgeSinkInvalid));
     }
     Ok(sink)
 }
@@ -189,7 +190,7 @@ fn decimal(text: &Value, bits: u32) -> Option<u64> {
 
 /// Validate an IPC source identity.
 pub fn parse_source(value: &Value) -> Result<Endpoint> {
-    let invalid = || Error::value("source_bridge_source_invalid");
+    let invalid = || Error::new(Code::SourceBridgeSourceInvalid);
     let object = value.as_object().ok_or_else(invalid)?;
     let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
     keys.sort_unstable();
@@ -300,7 +301,7 @@ pub fn default_output(graph: &[Value]) -> Result<String> {
             return Ok(name);
         }
     }
-    Err(Error::speech("output_missing"))
+    Err(Error::new(Code::OutputMissing))
 }
 
 /// One output choice: the sink's node name and its description.
@@ -317,7 +318,7 @@ pub fn enumerate_outputs(graph: &[Value]) -> Result<Vec<OutputOption>> {
         if prop_str(item, "media.class") != Some("Audio/Sink") {
             continue;
         }
-        let name = node_name(item).ok_or_else(|| Error::speech("pipewire_unavailable"))?;
+        let name = node_name(item).ok_or_else(|| Error::new(Code::PipewireUnavailable))?;
         let label = prop_str(item, "node.description").unwrap_or(name);
         result.push(OutputOption { id: name.to_owned(), label: label.to_owned() });
     }
@@ -337,7 +338,7 @@ const REQUIRED: [(&str, &str); 4] = [(MANAGED_SOURCE, "Audio/Source"), (TTS_SINK
 /// The managed source (or with `direct`, the VC input) and its mute, when the whole
 /// managed route is present exactly once.
 pub fn parse_managed(graph: &[Value], direct: bool) -> Result<GateState> {
-    parse_managed_inner(graph, direct).ok_or_else(|| Error::runtime("managed_endpoint_missing_or_invalid"))
+    parse_managed_inner(graph, direct).ok_or_else(|| Error::new(Code::ManagedEndpointMissingOrInvalid))
 }
 
 fn parse_managed_inner(graph: &[Value], direct: bool) -> Option<GateState> {
@@ -389,7 +390,7 @@ pub fn managed_ready(graph: &[Value]) -> bool {
 /// bridge process.
 pub fn bridge_links(graph: &[Value], source: &Endpoint, sink: &Endpoint, tag: &str, pid: u32, muted: bool) -> Result<Endpoint> {
     if select_source(graph, &source.name)? != *source || vc_sink(graph)? != *sink {
-        return Err(Error::runtime("source_bridge_endpoint_changed"));
+        return Err(Error::new(Code::SourceBridgeEndpointChanged));
     }
     let mut streams = Vec::new();
     for (suffix, media) in [("capture", "Stream/Input/Audio"), ("playback", "Stream/Output/Audio")] {
@@ -403,7 +404,7 @@ pub fn bridge_links(graph: &[Value], source: &Endpoint, sink: &Endpoint, tag: &s
             _ => false,
         };
         if prop_str(item, BRIDGE_PROPERTY) != Some("v1") || !owned {
-            return Err(Error::runtime("source_bridge_stream_owner_invalid"));
+            return Err(Error::new(Code::SourceBridgeStreamOwnerInvalid));
         }
         streams.push((item, stream));
     }
@@ -412,12 +413,12 @@ pub fn bridge_links(graph: &[Value], source: &Endpoint, sink: &Endpoint, tag: &s
     let expected = [(id(node(graph, &source.name)?), capture.clone()), (playback.clone(), id(node(graph, &sink.name)?))];
     let mut observed: Vec<(Value, Value)> = Vec::new();
     for item in graph.iter().filter(|item| kind(item) == Some(LINK)) {
-        let info = item.get("info").ok_or_else(|| Error::runtime("source_bridge_links_invalid"))?;
+        let info = item.get("info").ok_or_else(|| Error::new(Code::SourceBridgeLinksInvalid))?;
         let pair = (info.get("output-node-id").cloned().unwrap_or(Value::Null), info.get("input-node-id").cloned().unwrap_or(Value::Null));
         if pair.0 == capture || pair.1 == capture || pair.0 == playback || pair.1 == playback {
             let state = info.get("state").and_then(Value::as_str);
             if !expected.contains(&pair) || !matches!(state, Some("active" | "paused")) {
-                return Err(Error::runtime("source_bridge_links_invalid"));
+                return Err(Error::new(Code::SourceBridgeLinksInvalid));
             }
             if !observed.contains(&pair) {
                 observed.push(pair);
@@ -425,12 +426,12 @@ pub fn bridge_links(graph: &[Value], source: &Endpoint, sink: &Endpoint, tag: &s
         }
     }
     if observed.len() != expected.len() {
-        return Err(Error::runtime("source_bridge_links_missing"));
+        return Err(Error::new(Code::SourceBridgeLinksMissing));
     }
     let values: Vec<&Value> =
         streams[1].0.get("info").and_then(|i| i.get("params")).and_then(|p| p.get("Props")).and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.get("mute")).collect();
     if values.len() != 1 || values[0] != &Value::Bool(muted) {
-        return Err(Error::runtime("source_bridge_mute_unconfirmed"));
+        return Err(Error::new(Code::SourceBridgeMuteUnconfirmed));
     }
     Ok(streams.remove(1).1)
 }

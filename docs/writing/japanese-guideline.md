@@ -13,7 +13,7 @@ Each reference has its own role here ([References](#references)). The orthograph
 | Kind of document | Examples | Sections that apply |
 |---|---|---|
 | Developer documents | `docs/`, `AGENTS.md`, the Japanese parts of `PRODUCT.md`, `DESIGN.md` and `CONTRIBUTING.md`, the text of pull requests and issues and the comments on them, Japanese comments in code | [General rules](#general-rules), [Developer documents](#developer-documents) |
-| User-facing text | `locales/ja.yml`, `site/ja/`, `docs/readmes/README.ja.md`, release notes | [General rules](#general-rules), [User-facing text](#user-facing-text) |
+| User-facing text | `locales/ja.yml`, `site/ja/`, `docs/readmes/README.ja.md` | [General rules](#general-rules), [User-facing text](#user-facing-text) |
 | Agent reports | Work reports, the verification part of a pull request body, review results | [General rules](#general-rules), [Agent reports](#agent-reports) |
 
 A pull request body counts as both a developer document and a report. Both sections apply to it.
@@ -22,7 +22,7 @@ A pull request body counts as both a developer document and a report. Both secti
 
 - Quoted text, and files taken from elsewhere (such as the original text of a license)
 - Generated files (`docs/spec/reference/`, `CHANGELOG.md`)
-- What is written in English (commit messages, English documents, `locales/en.yml`). English follows the [English writing guideline](english-guideline.md).
+- What is written in English (commit messages, English documents, `locales/en.yml`, `CHANGELOG.md`, and the release notes, which are in English only from 0.7.0). English follows the [English writing guideline](english-guideline.md).
 - Points where a document-specific rule decides differently from this document ([Precedence of document-specific rules](#precedence-of-document-specific-rules))
 
 ### Precedence of document-specific rules
@@ -33,13 +33,10 @@ When a kind of document has its own writing rules, those rules take precedence. 
 - Where a document-specific rule says nothing, apply this document.
 - A document-specific rule added later takes precedence in the same way, even if it is not in the table below.
 
-The emoji at the start of release note headings is an example of what this precedence takes out of scope. This document says not to use emoji, but [the release notes format](../release-notes/README.md) puts an emoji at the start of a heading, so release notes follow the format. In the body of release notes, this document applies wherever the format says nothing.
-
 These are the document-specific rules in force now.
 
 | Document-specific rule | Where it takes precedence |
 |---|---|
-| [The release notes format](../release-notes/README.md) | Structure, headings and emoji of release notes, and how they describe internal changes |
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | How the user guide is laid out |
 | [Spec update rules](../spec/README.md#更新の決まり) | How the files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching Japanese and English, placeholder checks |
@@ -49,7 +46,7 @@ When you find a conflict between this document and a document-specific rule, res
 
 ### Applying the rules to existing documents
 
-Existing documents still contain wording that does not follow these rules. What a pattern can catch is recorded in the baseline (`baseline.json`) of the writing gate (`tools/writing_gate/`), and it is fixed area by area, in a separate pull request for each area (decision of 2026-11-23). After a fix, `--update-baseline` lowers the baseline. Apply the rules from the start to new text and to the parts you revise. While you revise, you may also bring the orthography of the same paragraph into line.
+Existing documents still contain wording that does not follow these rules. What a pattern can catch is recorded in the baseline (`baseline.json`) of the writing gate (`tools/writing_gate/`). Fix existing violations when you touch the document (decision of 2026-12-02, which withdrew the plan of 2026-11-23 to fix them area by area, in a separate pull request for each area). After a fix, `--update-baseline` lowers the baseline, in the same pull request or in a rewrite at a fixed interval ([the development guide](../development.md#checking-prose-docswriting)). Apply the rules from the start to new text and to the parts you revise. While you revise, you may also bring the orthography of the same paragraph into line.
 
 ## General rules
 
@@ -61,7 +58,7 @@ Before you start writing a document, decide its role.
 |---|---|---|
 | Rule | Conventions, procedures, this document | 「〜します」 ("does"), 「〜しません」 ("does not") |
 | Explanation | Designs, research records, specifications | 「〜です」 ("is"), 「〜します」 ("does") |
-| Guidance | Manuals, explanations of the UI, release notes | 「〜できます」 ("can"), 「〜してください」 ("please do") |
+| Guidance | Manuals, explanations of the UI | 「〜できます」 ("can"), 「〜してください」 ("please do") |
 
 - Do not mix the polite form (です・ます) and the plain form (である・する) in one document.
 - When you revise an existing document, match its style. `docs/spec/` is written in the plain form.
@@ -257,7 +254,7 @@ Between a number and a unit symbol, follow the rules in [Numbers and units](#num
 
 | Use | Do not use | Note |
 |---|---|---|
-| ASTAROT | VRCT-VOX (as the app's name) | The repository name is `kein5/astarot`. For the executable name, the app ID and storage locations, use the forms in [Names and identifiers](../voice-stack/project-rename.md). |
+| ASTAROT | VRCT-VOX (as the app's name) | The repository name is `kein5/astarot`. For the executable name, the app ID and storage locations, use the forms in [Names and identifiers](../internals/project-rename.md). |
 | 利用者 ("user") | ユーザー (when it means a person) | Keep the word as it is when it is part of the name of an outside mechanism, as in 「ユーザー名」 ("user name") and 「ユーザーサービス」 ("user service"). |
 | テキスト読み上げ（TTS） ("Text to speech (TTS)") | 音声合成 ("speech synthesis") | The feature's name in the UI. From the second mention on, write 「読み上げ」 or 「TTS」. |
 | 音声認識（ASR） ("Speech recognition (ASR)") | | The feature's name in the UI. The UI also has 「文字起こし」 ("transcription"). Use 「音声認識」 in new text. |
@@ -334,7 +331,7 @@ In user-facing text, replace development terms as follows.
 
 ### Release notes
 
-[The release notes format](../release-notes/README.md) is the reference for the structure, headings, emoji and how internal changes are written. The emoji at the start of headings is outside the scope of this document. The body follows this document's general rules and its rules for user-facing text. Use fewer commas, and give each topic its own paragraph.
+Release notes are in English only from 0.7.0 (decision of 2026-11-29), so this document does not apply to them. They follow [the release notes format](../release-notes/README.md) and the [English writing guideline](english-guideline.md). The Japanese versions of the notes up to 0.6.0 are kept as they were.
 
 ### User guide (site/ja)
 
@@ -390,7 +387,7 @@ When you finish writing, revise with yomiyasu, then check the points below. The 
 | 文書の種類 | 例 | 当てはめる章 |
 |---|---|---|
 | 開発者向け文書 | `docs/`、`AGENTS.md`、`PRODUCT.md`・`DESIGN.md`・`CONTRIBUTING.md`の日本語の部分、PRとIssueの本文とコメント、コードの日本語のコメント | [共通の決まり](#共通の決まり)、[開発者向け文書](#開発者向け文書) |
-| 利用者向け文書 | `locales/ja.yml`、`site/ja/`、`docs/readmes/README.ja.md`、リリースノート | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
+| 利用者向け文書 | `locales/ja.yml`、`site/ja/`、`docs/readmes/README.ja.md` | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
 | エージェントの報告文 | 作業の報告、PRの本文の検証の欄、レビューの結果 | [共通の決まり](#共通の決まり)、[エージェントの報告文](#エージェントの報告文) |
 
 PRの本文は開発者向け文書と報告文の両方に当たります。両方の章を当てはめます。
@@ -399,7 +396,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 - 引用した文章と、外部から持ってきたファイル（ライセンスの原文など）
 - 生成するファイル（`docs/spec/reference/`、`CHANGELOG.md`）
-- 英語で書くもの（コミットメッセージ、英語の文書、`locales/en.yml`）。英語は[英語の文章ルール](english-guideline.md)に従います。
+- 英語で書くもの（コミットメッセージ、英語の文書、`locales/en.yml`、`CHANGELOG.md`と、0.7.0から英語だけで書くリリースノート）。英語は[英語の文章ルール](english-guideline.md)に従います。
 - 個別のルールがこの文書と違う決め方をしている点（[個別のルールとの優先関係](#個別のルールとの優先関係)）
 
 ### 個別のルールとの優先関係
@@ -410,13 +407,10 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 - 個別のルールが決めていない点には、この文書の決まりを当てはめます。
 - 下の表にない個別のルールが新しく定められたときも、同じように個別のルールを優先します。
 
-リリースノートの見出しの先頭の絵文字は、この優先関係で対象外になる例です。この文書は絵文字を使わない決まりですが、[リリースノートの書式](../release-notes/README.md)が見出しの先頭に絵文字を置くと定めているので、そちらに従います。リリースノートの本文のうち、書式が決めていない点には、この文書の決まりを当てはめます。
-
 いま定められている個別のルールは次のとおりです。
 
 | 個別のルール | 優先する範囲 |
 |---|---|
-| [リリースノートの書式](../release-notes/README.md) | リリースノートの構成、見出し、絵文字、内部の変更の書き方 |
 | [`DESIGN.md`](../../DESIGN.md)の「The user guide (site/)」 | 利用者向けガイドの組み方 |
 | [機能仕様書の更新の決まり](../spec/README.md#更新の決まり) | `docs/spec/`の文書の分け方と書き方 |
 | `CONTRIBUTING.md`と、i18nの品質ゲート（#515） | 画面の文言のキー、日英の対応、補間変数の検査 |
@@ -426,7 +420,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 ### 既存の文書への当てはめ方
 
-既存の文書には、この文書の決まりに合わない書き方が残っています。そのうち形で確かめられるものは、文章の検査（`tools/writing_gate/`）の基準（`baseline.json`）に記録してあり、場所ごとに別のPRで直していきます（2026-11-23の決定）。直したら`--update-baseline`で基準を減らします。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。改訂のついでに同じ段落の表記をそろえるのは構いません。
+既存の文書には、この文書の決まりに合わない書き方が残っています。そのうち形で確かめられるものは、文章の検査（`tools/writing_gate/`）の基準（`baseline.json`）に記録してあります。こうした書き方は文書を触ったついでに直します（2026-12-02の決定。場所ごとに別のPRで直すという2026-11-23の計画は取り下げました）。直したら、そのPRの中で、または決まった間隔でまとめて、`--update-baseline`で基準を減らします（[開発の手順](../development.md#文章の検査docswriting)）。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。改訂のついでに同じ段落の表記をそろえるのは構いません。
 
 ## 共通の決まり
 
@@ -438,7 +432,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 |---|---|---|
 | 決まり | 規約、手順、この文書 | 「〜します」「〜しません」 |
 | 説明 | 設計、調査の記録、仕様 | 「〜です」「〜します」 |
-| 案内 | マニュアル、画面の説明、リリースノート | 「〜できます」「〜してください」 |
+| 案内 | マニュアル、画面の説明 | 「〜できます」「〜してください」 |
 
 - 1つの文書の中では敬体（です・ます）と常体（である・する）を混ぜません。
 - 既存の文書を改訂するときは、その文書の文体に合わせます。`docs/spec/`は常体で書いています。
@@ -634,7 +628,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 | 使う言葉 | 使わない言葉 | 補足 |
 |---|---|---|
-| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリ名は `kein5/astarot` です。実行ファイル名、アプリID、保存先は[名称と識別子](../voice-stack/project-rename.md)の表記を使います。 |
+| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリ名は `kein5/astarot` です。実行ファイル名、アプリID、保存先は[名称と識別子](../internals/project-rename.md)の表記を使います。 |
 | 利用者 | ユーザー（人を指すとき） | 「ユーザー名」「ユーザーサービス」のように外部の仕組みの名前に入っている語はそのまま書きます。 |
 | テキスト読み上げ（TTS） | 音声合成 | 画面の機能名です。2回目からは「読み上げ」か「TTS」と書きます。 |
 | 音声認識（ASR） | | 画面の機能名です。画面には「文字起こし」もあります。新しく書く文章では「音声認識」を使います。 |
@@ -711,7 +705,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 ### リリースノート
 
-構成、見出し、絵文字、内部の変更の書き方は[リリースノートの書式](../release-notes/README.md)が正本です。見出しの先頭の絵文字はこの文書の対象外です。本文にはこの文書の共通の決まりと利用者向けの決まりを当てはめます。読点を減らし、話題ごとに段落を分けます。
+リリースノートは0.7.0から英語だけで書くので（2026-11-29の決定）、この文書の対象外です。[リリースノートの書式](../release-notes/README.md)と[英語の文章ルール](english-guideline.md)に従います。0.6.0までのノートの日本語版は、そのまま残します。
 
 ### 利用者向けのガイド（site/ja）
 

@@ -35,7 +35,7 @@ Turning off usage reporting does not make every feature offline. Services you ch
 | Feature | Sent to | What is sent |
 |---|---|---|
 | Machine translation APIs (DeepL, Google Cloud, Papago) | The service you choose | The text to translate |
-| LLM translation engines (OpenAI, Gemini, Groq, OpenRouter, Plamo, OpenAI-compatible, LM Studio, Ollama) | The service or server you choose | The text to translate, plus up to five recent messages: what you said in chat or into the microphone, and what the speaker transcription heard from others. Each comes with the time it was said (hours and minutes) |
+| LLM translation engines (OpenAI, Gemini, Groq, OpenRouter, Plamo, OpenAI-compatible, LM Studio, Ollama) | The service or server you choose | The text to translate, plus up to five recent messages: what you said in chat or into the microphone, and what the speaker transcription heard from others. Each comes with the time it was said (hours and minutes). When the game audio's voices are told apart, the letters of the voices that spoke ("A", "B" and so on) come too, but not the names you gave them |
 | Checking translation and speech recognition engines | Services whose API key you saved | The API key and a request for the model list. At start only to the engines you have selected; to other engines when you select them. No conversation |
 | Cloud speech recognition (Groq Whisper, OpenAI Whisper, Deepgram, a custom Whisper server) | The service or server you choose | The audio of each utterance |
 | Model downloads | Hugging Face | The download request |
@@ -65,6 +65,7 @@ When you change the URL of an OpenAI-compatible endpoint or Custom Whisper, you 
 - API keys for translation and speech recognition, which are kept in the operating system's credential store instead of the settings file: Credential Manager on Windows, the Secret Service (GNOME Keyring, KWallet and others) on Linux. Up to 0.5.2 the keys were kept in `secrets.json` in the same folder as the settings file (on Windows, encrypted so that only the signed-in user can read them back); the first start after updating moves them to the credential store. A key that could not be moved stays in `secrets.json` and keeps working. On Linux, if no keyring is running or it is locked, a key you enter lasts only until the app closes.
 - Logs, recording what the app did. Remove personal data and conversation text before posting them in a report.
 - Conversation logs, saved as text files only when "Auto save message logs" under Settings → "Advanced" is on.
+- The audio of saved phrases: copies of the WAV files you chose and the voices you recorded, in the `saved_phrases` folder beside the settings file. "Remove" under Settings → "Saved phrases" takes the audio off a phrase and tries to delete its file. If the file cannot be deleted, ASTAROT tries again the next time the audio of any phrase changes, and the file can stay even then.
 
 For the locations, see [Install](./install) and [Troubleshooting](./troubleshooting).
 

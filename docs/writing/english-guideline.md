@@ -13,7 +13,7 @@ The main aim is to keep out the habits that make text read as machine-written: f
 | Kind of text | Examples | Sections that apply |
 |---|---|---|
 | Developer documents | `CONTRIBUTING.md`, `DESIGN.md`, `PRODUCT.md`, `README.md`, `SECURITY.md`, English files in `docs/`, code comments, pull request and issue text written in English | [General rules](#general-rules), [Developer documents](#developer-documents) |
-| User-facing text | `locales/en.yml`, `site/en/`, the English README files | [General rules](#general-rules), [User-facing text](#user-facing-text) |
+| User-facing text | `locales/en.yml`, `site/en/`, the English README files, release notes | [General rules](#general-rules), [User-facing text](#user-facing-text) |
 | Commit messages | Conventional Commits summaries and bodies | [General rules](#general-rules), within the format in `CONTRIBUTING.md` |
 | Agent reports in English | Work reports, the verification part of a pull request, review results | [General rules](#general-rules), [Agent reports](#agent-reports) |
 
@@ -49,7 +49,7 @@ When you find a conflict between this file and a document-specific rule, add the
 
 ### Existing documents
 
-Existing documents still hold text that breaks these rules. What a pattern can catch is recorded in the baseline of the writing gate (`tools/writing_gate/baseline.json`) and fixed area by area, one pull request per area (decision of 2026-11-23); after a fix, `--update-baseline` lowers the baseline. Apply the rules from the start to new text and to the parts you revise.
+Existing documents still hold text that breaks these rules. What a pattern can catch is recorded in the baseline of the writing gate (`tools/writing_gate/baseline.json`). Fix existing violations when you touch the document (decision of 2026-12-02, which withdrew the plan of 2026-11-23 to fix them area by area, one pull request per area). After a fix, `--update-baseline` lowers the baseline, in the same pull request or in a rewrite at a fixed interval ([the development guide](../development.md#checking-prose-docswriting)). Apply the rules from the start to new text and to the parts you revise.
 
 ## General rules
 
@@ -217,7 +217,7 @@ UI names come from `locales/en.yml`. The mapping between UI words and code names
 
 | Use | Avoid | Note |
 |---|---|---|
-| ASTAROT | VRCT-VOX (as the app's name) | The repository is `kein5/astarot`. For executables, the app ID and storage paths, use the [documented identifiers](../voice-stack/project-rename.md). |
+| ASTAROT | VRCT-VOX (as the app's name) | The repository is `kein5/astarot`. For executables, the app ID and storage paths, use the [documented identifiers](../internals/project-rename.md). |
 | Text to speech (TTS) | speech synthesis (user-facing) | UI name. "TTS" after the first mention. |
 | Speech recognition (ASR) | transcription (as the feature's name) | UI name. |
 | Voice changer (RVC) | voice conversion (user-facing) | UI name. Developer documents may say voice conversion. |
@@ -322,7 +322,7 @@ When you finish, revise with humanizer, then check these points. The writing gat
 | 文章の種類 | 例 | 当てはめる章 |
 |---|---|---|
 | 開発者向け文書 | `CONTRIBUTING.md`、`DESIGN.md`、`PRODUCT.md`、`README.md`、`SECURITY.md`、`docs/`の英語のファイル、コードのコメント、英語で書くPRとIssueの文面 | [共通の決まり](#共通の決まり)、[開発者向け文書](#開発者向け文書) |
-| 利用者向け文書 | `locales/en.yml`、`site/en/`、英語のREADMEのファイル | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
+| 利用者向け文書 | `locales/en.yml`、`site/en/`、英語のREADMEのファイル、リリースノート | [共通の決まり](#共通の決まり)、[利用者向け文書](#利用者向け文書) |
 | コミットメッセージ | Conventional Commitsの要約と本文 | [共通の決まり](#共通の決まり)（`CONTRIBUTING.md`の形式の範囲で） |
 | 英語で書くエージェントの報告文 | 作業の報告、PRのうち検証の部分、レビューの結果 | [共通の決まり](#共通の決まり)、[エージェントの報告文](#エージェントの報告文) |
 
@@ -358,7 +358,7 @@ When you finish, revise with humanizer, then check these points. The writing gat
 
 ### 既存の文書への当てはめ方
 
-既存の文書にはこの決まりに合わない文章がまだ残っています。そのうち形で確かめられるものは文章の検査の基準（`tools/writing_gate/baseline.json`）に記録してあり、場所ごとに1つのPRで直していきます（2026-11-23の決定）。直したら`--update-baseline`で基準を下げます。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。
+既存の文書にはこの決まりに合わない文章がまだ残っています。そのうち形で確かめられるものは文章の検査の基準（`tools/writing_gate/baseline.json`）に記録してあります。こうした文章は文書を触ったついでに直します（2026-12-02の決定。場所ごとに1つのPRで直すという2026-11-23の計画は取り下げました）。直したら、そのPRの中で、または決まった間隔でまとめて、`--update-baseline`で基準を下げます（[開発の手順](../development.md#文章の検査docswriting)）。新しく書く文章と改訂する箇所には、はじめからこの決まりを当てはめます。
 
 ## 共通の決まり
 
@@ -526,7 +526,7 @@ ASTAROTや変更を説明するときに、情報を伝えず褒めるだけの�
 
 | 使う言葉 | 使わない言葉 | 補足 |
 |---|---|---|
-| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリは`kein5/astarot`です。実行ファイル、アプリID、保存先のパスには[記録してある識別子](../voice-stack/project-rename.md)を使います。 |
+| ASTAROT | VRCT-VOX（アプリの名前として） | リポジトリは`kein5/astarot`です。実行ファイル、アプリID、保存先のパスには[記録してある識別子](../internals/project-rename.md)を使います。 |
 | Text to speech (TTS) | speech synthesis（利用者向け文書で） | 画面の名前です。2回目からは「TTS」と書きます。 |
 | Speech recognition (ASR) | transcription（機能の名前として） | 画面の名前です。 |
 | Voice changer (RVC) | voice conversion（利用者向け文書で） | 画面の名前です。開発者向け文書ではvoice conversionと書いても構いません。 |

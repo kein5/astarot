@@ -1,4 +1,4 @@
-"""The UI's TypeScript files keep their types honest.
+"""The UI's TypeScript files, Segal's (packages/segal) among them, keep their types honest.
 
 `tsc` checks the TypeScript files strictly (ADR-010), but `any`, a double cast through
 `unknown` or a `@ts-...` comment switch the check off where they stand. A file that moves
@@ -13,7 +13,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src-ui"
+# The UI and Segal, its kit.
+SOURCES = (ROOT / "src-ui", ROOT / "packages/segal/src")
 
 # path (relative to the repository) -> uses that remain
 ALLOWED = {}
@@ -32,10 +33,11 @@ LOOSE_TYPES = [
 
 
 def typescript_files():
-    for pattern in ("*.ts", "*.tsx"):
-        for path in SOURCE.rglob(pattern):
-            if "node_modules" not in path.parts:
-                yield path
+    for source in SOURCES:
+        for pattern in ("*.ts", "*.tsx"):
+            for path in source.rglob(pattern):
+                if "node_modules" not in path.parts:
+                    yield path
 
 
 def loose_uses(text):

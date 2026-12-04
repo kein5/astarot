@@ -26,6 +26,10 @@ test('zero free is exhausted; missing/free stale/shared are unknown',()=>{
 test('does not add GPU memory or recommend the second GPU which runtime will not select',()=>{
   const result=advise(snapshot([gpu(.5*GiB),{...gpu(8*GiB),name:'Vulkan1'}]));
   assert.equal(result.device?.name,'Vulkan0');assert.equal(result.recommended,null);assert.equal(result.multiple,true);
+  // A GPU whose memory the probe does not know counts as none: the engine runs on the one it does know.
+  const unknown={...gpu(null,8*GiB),name:'Vulkan0',memory_total:null};
+  assert.equal(advise(snapshot([unknown,{...gpu(4*GiB),name:'Vulkan1'}])).device?.name,'Vulkan1');
+  assert.equal(advise(snapshot([{...gpu(4*GiB),name:'Vulkan1'},unknown])).device?.name,'Vulkan1');
 });
 test('a GPU named in the settings is the one advised on, not the first one listed',()=>{
   // The beta.5 PC: an integrated Vulkan0 listed first, the RTX chosen as Vulkan1.
@@ -43,5 +47,16 @@ test('CPU mode, unavailable probe and not yet tested variants cannot claim GPU s
   // With only an integrated GPU, auto runs on the CPU.
   assert.equal(advise(snapshot([gpu(4*GiB,8*GiB,'igpu'),cpu({name:'CPU',kind:'cpu'})])).reason,'cpu');
   assert.equal(advise({phase:'failed',devices:[]}).reason,'unknown');
+  // Only an integrated GPU, and no CPU row in the probe: nothing is known of where it runs.
+  assert.equal(advise(snapshot([gpu(4*GiB,8*GiB,'igpu')])).reason,'unknown');
   assert.equal(modelAdvice([{id:'pending',guidance:{reference_memory_bytes:GiB,validation:{state:'pending'}}}],snapshot([gpu(8*GiB)]),{now:1000,reserveBytes:GiB}).recommended,null);
+});
+
+// #1334: the core sends null for a model it has not measured (core_payloads.json); a passed model
+// without a measured size, or with none, is not recommended on a guess.
+test('a model without a measured memory size is never the recommended one',()=>{
+  for (const reference_memory_bytes of [null, 0]) {
+    const advice = modelAdvice([{id:'unmeasured',guidance:{reference_memory_bytes,validation:{state:'passed'}}}],snapshot([gpu(8*GiB)]),{now:1000,reserveBytes:GiB});
+    assert.deepEqual([advice.recommended, advice.reason],[null,'unverified'],String(reference_memory_bytes));
+  }
 });

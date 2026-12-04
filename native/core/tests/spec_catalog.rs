@@ -101,13 +101,16 @@ fn catalog() -> Value {
         "endpoints": endpoints(),
         "notifications": RUN_MAPPING.iter().map(|(name, endpoint)| json!({ "name": name, "endpoint": endpoint })).collect::<Vec<_>>(),
         "sensitive_markers": astarot_core::log::SENSITIVE_ENDPOINT_MARKERS,
-        "errors": astarot_core::errors::codes().iter().map(|info| json!({
-            "code": info.code,
-            "category": info.category.as_str(),
-            "message": info.message,
-            "severity": info.severity.as_str(),
-            "user_action_required": info.user_action_required,
-        })).collect::<Vec<_>>(),
+        "errors": astarot_core::errors::codes().map(|code| {
+            let body = code.body().expect("a code of the specification has the full body");
+            json!({
+                "code": code.as_str(),
+                "category": body.category.as_str(),
+                "message": body.default_message,
+                "severity": body.severity.as_str(),
+                "user_action_required": body.user_action_required,
+            })
+        }).collect::<Vec<_>>(),
         "config": config(),
     })
 }

@@ -1,40 +1,36 @@
-//! Linux: where the backend finds the VR UI's picture and sends its pointer.
+//! Linux: how the VR UI's page reaches the VR overlay in the app's process.
 //!
-//! On Windows the VR page lives in a window parked off-screen, and the backend
+//! On Windows the VR page lives in a window parked off-screen, and the core
 //! photographs that window and posts mouse messages to it. A Wayland client can
 //! neither place a window off-screen nor read another window, so here the page
 //! is moved into a `GtkOffscreenWindow`: it never appears on the desktop, GTK
 //! hands us every repaint, and synthetic GDK events reach WebKit like a mouse.
 //!
-//! The backend reads frames from `<dir>/frame` and writes one-line pointer
-//! commands to the datagram socket `<dir>/input.sock`. `<dir>` is private to
-//! this process and its children (`ASTAROT_VR_PANEL_DIR`).
+//! Each repaint goes to the core's [`PageHandoff`] as the page's newest picture,
+//! and the sizes and the mouse come back from it as [`PageCommand`]s, which are
+//! queued for GTK's main thread (#1491). Nothing is written to a file and
+//! nothing goes through a socket: the core runs in this process.
 use std::cell::{Cell, RefCell};
-use std::fs::{DirBuilder, File, OpenOptions};
-use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
-use std::os::unix::net::UnixDatagram;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use astarot_core::vr_overlay::surface::{Frame, PageCommand, PageHandoff, PointerInput, WHEEL_UNITS_PER_GDK_DELTA};
+use crate::code::{Code, failed};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, glib};
 use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 
-pub const DIRECTORY_ENV: &str = astarot_app_identity::env::VR_PANEL_DIR;
-const MAGIC: &[u8; 8] = astarot_app_identity::handoff::VR_PANEL_FRAME;
-pub const HEADER_SIZE: usize = 64;
-/// The atlas the page draws before the backend asks for another size.
+/// The atlas the page draws before the core asks for another size.
 const DEFAULT_SIZE: (i32, i32) =
     (astarot_core::vr_overlay::layout::DEFAULT.atlas.0 as i32, astarot_core::vr_overlay::layout::DEFAULT.atlas.1 as i32);
 const MAX_SIDE: i32 = 8192;
+/// Where the page's hand-over fails, in the app's log.
+const ORIGIN: &str = "app.vr_panel";
 /// Copying a frame costs a few MB; the overlay does not show more than this.
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
-const STOP: &[u8] = b"stop";
 
-/// One pointer command from the backend. Coordinates are page pixels.
+/// One command for GDK, in page pixels.
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Move { x: f64, y: f64, pressed: bool },
@@ -45,99 +41,46 @@ pub enum Command {
     Resize { width: i32, height: i32 },
 }
 
-/// `move 10 20 1`, `down 10 20`, `up 10 20`, `wheel 10 20 -1.5`, `resize 1628 880`.
-pub fn parse_command(text: &str) -> Option<Command> {
-    let mut parts = text.split_ascii_whitespace();
-    let kind = parts.next()?;
-    let mut number = || parts.next()?.parse::<f64>().ok().filter(|value| value.is_finite());
-    let command = match kind {
-        "move" => Command::Move { x: number()?, y: number()?, pressed: number()? != 0.0 },
-        "down" => Command::Down { x: number()?, y: number()? },
-        "up" => Command::Up { x: number()?, y: number()? },
-        "wheel" => Command::Wheel { x: number()?, y: number()?, delta: number()? },
-        "resize" => {
-            let (width, height) = (number()?, number()?);
-            let valid = |side: f64| side.fract() == 0.0 && (1.0..=f64::from(MAX_SIDE)).contains(&side);
+/// What the core's command asks of GDK. A size the page cannot take is ignored.
+pub fn command_for(command: PageCommand) -> Option<Command> {
+    Some(match command {
+        PageCommand::Resize { width, height } => {
+            let valid = |side: u32| (1..=MAX_SIDE as u32).contains(&side);
             if !valid(width) || !valid(height) {
                 return None;
             }
             Command::Resize { width: width as i32, height: height as i32 }
         }
-        _ => return None,
-    };
-    parts.next().is_none().then_some(command)
+        PageCommand::Pointer(PointerInput::Move { x, y, pressed }) => Command::Move { x: x as f64, y: y as f64, pressed },
+        PageCommand::Pointer(PointerInput::Down { x, y }) => Command::Down { x: x as f64, y: y as f64 },
+        PageCommand::Pointer(PointerInput::Up { x, y }) => Command::Up { x: x as f64, y: y as f64 },
+        PageCommand::Pointer(PointerInput::Wheel { x, y, delta }) => {
+            Command::Wheel { x: x as f64, y: y as f64, delta: delta as f64 / WHEEL_UNITS_PER_GDK_DELTA }
+        }
+    })
 }
 
-/// The fixed part of the frame file. `sequence` is odd while the pixels are
-/// being replaced, so a reader that sees the same even number before and after
-/// its copy has a whole frame. `instance` is 0 once the page is gone.
-pub fn header(sequence: u64, instance: u64, width: u32, height: u32, stride: u32) -> [u8; HEADER_SIZE] {
-    let mut bytes = [0u8; HEADER_SIZE];
-    bytes[..8].copy_from_slice(MAGIC);
-    bytes[8..16].copy_from_slice(&sequence.to_le_bytes());
-    bytes[16..24].copy_from_slice(&instance.to_le_bytes());
-    bytes[24..28].copy_from_slice(&width.to_le_bytes());
-    bytes[28..32].copy_from_slice(&height.to_le_bytes());
-    bytes[32..36].copy_from_slice(&stride.to_le_bytes());
-    bytes
-}
-
-fn directory_for(runtime: &Path, process: u32) -> PathBuf {
-    runtime.join("astarot").join(format!("vr-panel-{process}"))
-}
-
-/// Directories of processes that no longer exist (a crash leaves one behind).
-fn stale_directories(parent: &Path, alive: impl Fn(u32) -> bool) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(parent) else { return Vec::new() };
-    entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let process = name.to_str()?.strip_prefix("vr-panel-")?.parse::<u32>().ok()?;
-            (!alive(process)).then(|| entry.path())
-        })
-        .collect()
-}
-
-/// Chooses the private directory and tells the backend about it. Call before
-/// the backend starts; without a runtime directory the VR UI stays unavailable.
-pub fn prepare() -> Option<PathBuf> {
-    // A value inherited from elsewhere would point the backend at someone else's files.
-    // SAFETY: run() calls this first, before Tauri or the backend start any other thread.
-    unsafe { std::env::remove_var(DIRECTORY_ENV) };
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|path| path.is_absolute())?;
-    let directory = directory_for(&runtime, std::process::id());
-    let parent = directory.parent()?;
-    DirBuilder::new().recursive(true).mode(0o700).create(parent).ok()?;
-    for stale in stale_directories(parent, |process| Path::new(&format!("/proc/{process}")).exists()) {
-        let _ = std::fs::remove_dir_all(stale);
+/// The rows of an image `stride` bytes apart, packed into `width` x `height` BGRA.
+pub fn packed(data: &[u8], width: usize, height: usize, stride: usize) -> Option<Vec<u8>> {
+    let row = width.checked_mul(4)?;
+    if stride < row || data.len() < stride.checked_mul(height.checked_sub(1)?)?.checked_add(row)? {
+        return None;
     }
-    let _ = std::fs::remove_dir_all(&directory);
-    DirBuilder::new().mode(0o700).create(&directory).ok()?;
-    // SAFETY: run() calls this first, before Tauri or the backend start any other thread.
-    unsafe { std::env::set_var(DIRECTORY_ENV, &directory) };
-    Some(directory)
-}
-
-/// Removes the directory when the app ends.
-pub fn cleanup() {
-    if let Some(directory) = std::env::var_os(DIRECTORY_ENV) {
-        let _ = std::fs::remove_dir_all(directory);
+    if stride == row {
+        return Some(data[..row * height].to_vec());
     }
+    Some(data.chunks(stride).take(height).flat_map(|line| line[..row].iter().copied()).collect())
 }
 
 struct Panel {
     offscreen: gtk::OffscreenWindow,
     view: webkit2gtk::WebView,
-    file: File,
-    frame_path: PathBuf,
-    socket_path: PathBuf,
-    image: Option<cairo::ImageSurface>,
-    sequence: u64,
+    handoff: Arc<PageHandoff>,
+    /// This page's number in the handoff.
     instance: u64,
+    image: Option<cairo::ImageSurface>,
     pressed: bool,
     timer: Option<glib::SourceId>,
-    stop: Arc<AtomicBool>,
 }
 
 thread_local! {
@@ -146,16 +89,19 @@ thread_local! {
 }
 
 impl Panel {
-    fn open(view: webkit2gtk::WebView, directory: &Path) -> Result<Self, String> {
-        // The steps that can fail come before the page moves: a page already in the offscreen
-        // window is no longer destroyed with its Tauri window, so a failure after the move would
-        // leave the web view and its web process running (Issue #425).
-        let frame_path = directory.join("frame");
-        let socket_path = directory.join("input.sock");
-        let (file, instance, stop) = Self::serve(&frame_path, &socket_path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&frame_path);
-            let _ = std::fs::remove_file(&socket_path);
-        })?;
+    fn open(view: webkit2gtk::WebView, handoff: Arc<PageHandoff>) -> Self {
+        // The core's commands arrive on its threads: each is queued for this thread, where it
+        // applies only to the page it was meant for.
+        let instance = handoff.attach(Arc::new(|instance, command| {
+            let Some(command) = command_for(command) else { return };
+            glib::MainContext::default().invoke(move || {
+                PANEL.with(|panel| {
+                    if let Some(panel) = panel.borrow_mut().as_mut().filter(|panel| panel.instance == instance) {
+                        panel.apply(command);
+                    }
+                });
+            });
+        }));
 
         // An offscreen window has no GL surface, and WebKit aborts the whole app when a page
         // that composites on the GPU asks for one. The policy only binds a web process that
@@ -195,43 +141,10 @@ impl Panel {
             }
             glib::ControlFlow::Continue
         });
-        Ok(Self { offscreen, view, file, frame_path, socket_path, image: None, sequence: 0, instance, pressed: false,
-            timer: Some(timer), stop })
+        Self { offscreen, view, handoff, instance, image: None, pressed: false, timer: Some(timer) }
     }
 
-    /// Makes the frame file and the pointer socket, and starts reading the socket.
-    fn serve(frame_path: &Path, socket_path: &Path) -> Result<(File, u64, Arc<AtomicBool>), String> {
-        let _ = std::fs::remove_file(frame_path);
-        let _ = std::fs::remove_file(socket_path);
-        let file = OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(frame_path)
-            .map_err(|error| format!("vr_panel_frame_failed: {error}"))?;
-        // Never 0, and different for each page so the backend notices a new one.
-        let instance = (u64::from(std::process::id()) << 32) | (glib::monotonic_time() as u64 & 0xFFFF_FFFF) | 1;
-        file.write_all_at(&header(0, instance, 0, 0, 0), 0).map_err(|error| format!("vr_panel_frame_failed: {error}"))?;
-
-        let socket = UnixDatagram::bind(socket_path).map_err(|error| format!("vr_panel_input_failed: {error}"))?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = stop.clone();
-        std::thread::Builder::new().name("astarot-vr-panel-input".into()).spawn(move || {
-            let mut buffer = [0u8; 128];
-            while let Ok(length) = socket.recv(&mut buffer) {
-                if stopping.load(Ordering::Acquire) {
-                    break;
-                }
-                let Some(command) = std::str::from_utf8(&buffer[..length]).ok().and_then(parse_command) else { continue };
-                glib::MainContext::default().invoke(move || {
-                    PANEL.with(|panel| {
-                        if let Some(panel) = panel.borrow_mut().as_mut() {
-                            panel.apply(command);
-                        }
-                    });
-                });
-            }
-        }).map_err(|error| format!("vr_panel_input_failed: {error}"))?;
-        Ok((file, instance, stop))
-    }
-
-    /// Copies what GTK last painted into the frame file.
+    /// Hands what GTK last painted to the core.
     fn publish(&mut self) {
         let Some(surface) = self.offscreen.surface() else { return };
         let (width, height) = (self.offscreen.allocated_width(), self.offscreen.allocated_height());
@@ -243,7 +156,7 @@ impl Panel {
         }
         let Some(image) = self.image.as_mut() else { return };
         {
-            // Logical pixels on every display scale: the backend's layout counts in those.
+            // Logical pixels on every display scale: the core's layout counts in those.
             let Ok(context) = cairo::Context::new(&*image) else { return };
             context.set_operator(cairo::Operator::Source);
             if context.set_source_surface(&surface, 0.0, 0.0).is_err() || context.paint().is_err() {
@@ -251,15 +164,11 @@ impl Panel {
             }
         }
         image.flush();
-        let stride = image.stride() as u32;
+        let stride = image.stride() as usize;
         let Ok(data) = image.data() else { return };
-        // Odd while the pixels change; readers retry.
-        let writing = self.sequence + 1;
-        if self.file.write_all_at(&writing.to_le_bytes(), 8).is_err() || self.file.write_all_at(&data, HEADER_SIZE as u64).is_err() {
-            return;
-        }
-        self.sequence += 2;
-        let _ = self.file.write_all_at(&header(self.sequence, self.instance, width as u32, height as u32, stride), 0);
+        // Cairo's ARGB32 lies in memory as BGRA on a little-endian machine, as the overlay reads it.
+        let Some(bgra) = packed(&data, width as usize, height as usize, stride) else { return };
+        self.handoff.publish(self.instance, Frame { bgra, width: width as u32, height: height as u32 });
     }
 
     fn apply(&mut self, command: Command) {
@@ -327,14 +236,8 @@ impl Panel {
         if let Some(timer) = self.timer.take() {
             timer.remove();
         }
-        // Tell readers the page is gone before the file disappears.
-        let _ = self.file.write_all_at(&header(self.sequence + 2, 0, 0, 0, 0), 0);
-        let _ = std::fs::remove_file(&self.frame_path);
-        self.stop.store(true, Ordering::Release);
-        if let Ok(waker) = UnixDatagram::unbound() {
-            let _ = waker.send_to(STOP, &self.socket_path);
-        }
-        let _ = std::fs::remove_file(&self.socket_path);
+        // The core stops seeing the page, and its last picture (it can show the conversation) goes.
+        self.handoff.detach(self.instance);
         // The web view belongs to Tauri, which destroys it with its window.
         self.offscreen.remove(&self.view);
         // SAFETY: nothing else holds the offscreen window.
@@ -342,29 +245,26 @@ impl Panel {
     }
 }
 
-/// Moves the VR page of `window` off the desktop and starts serving it. The
-/// window itself must stay hidden.
-pub async fn attach(window: &tauri::WebviewWindow) -> Result<(), String> {
-    let directory = std::env::var_os(DIRECTORY_ENV).map(PathBuf::from).ok_or("vr_panel_surface_unavailable")?;
+/// Moves the VR page of `window` off the desktop and starts handing it to the core
+/// through `handoff`. The window itself must stay hidden.
+pub async fn attach(window: &tauri::WebviewWindow, handoff: Arc<PageHandoff>) -> Result<(), Code> {
     let (sender, receiver) = std::sync::mpsc::channel();
     window.with_webview(move |webview| {
-        let opened = PANEL.with(|panel| {
+        PANEL.with(|panel| {
             if let Some(old) = panel.borrow_mut().take() {
                 old.close();
             }
-            Panel::open(webview.inner(), &directory).map(|opened| {
-                *panel.borrow_mut() = Some(opened);
-            })
+            *panel.borrow_mut() = Some(Panel::open(webview.inner(), handoff));
         });
-        let _ = sender.send(opened);
-    }).map_err(|error| error.to_string())?;
+        let _ = sender.send(());
+    }).map_err(failed(Code::VrPanelUnavailable, ORIGIN, "with_webview"))?;
     tauri::async_runtime::spawn_blocking(move || receiver.recv_timeout(Duration::from_secs(5)))
         .await
-        .map_err(|error| error.to_string())?
-        .map_err(|_| "vr_panel_surface_timeout".to_owned())?
+        .map_err(failed(Code::VrPanelUnavailable, ORIGIN, "wait_attached"))?
+        .map_err(|_| Code::VrPanelSurfaceTimeout)
 }
 
-/// Stops serving the page. Call before its window is destroyed.
+/// Stops handing the page over. Call before its window is destroyed.
 pub async fn detach<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let (sender, receiver) = std::sync::mpsc::channel();
     let dispatched = app.run_on_main_thread(move || {
@@ -385,45 +285,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pointer_commands_are_one_line_each() {
-        assert_eq!(parse_command("move 10 20.5 1"), Some(Command::Move { x: 10.0, y: 20.5, pressed: true }));
-        assert_eq!(parse_command("move -5 -5 0"), Some(Command::Move { x: -5.0, y: -5.0, pressed: false }));
-        assert_eq!(parse_command("down 1 2"), Some(Command::Down { x: 1.0, y: 2.0 }));
-        assert_eq!(parse_command("up 1 2"), Some(Command::Up { x: 1.0, y: 2.0 }));
-        assert_eq!(parse_command("wheel 3 4 -1.5"), Some(Command::Wheel { x: 3.0, y: 4.0, delta: -1.5 }));
-        assert_eq!(parse_command("resize 1628 880"), Some(Command::Resize { width: 1628, height: 880 }));
+    fn the_core_s_commands_become_gdk_s() {
+        let pointer = |input| command_for(PageCommand::Pointer(input));
+        assert_eq!(pointer(PointerInput::Move { x: 10, y: 20, pressed: true }), Some(Command::Move { x: 10.0, y: 20.0, pressed: true }));
+        assert_eq!(pointer(PointerInput::Move { x: -1, y: -1, pressed: false }), Some(Command::Move { x: -1.0, y: -1.0, pressed: false }));
+        assert_eq!(pointer(PointerInput::Down { x: 1, y: 2 }), Some(Command::Down { x: 1.0, y: 2.0 }));
+        assert_eq!(pointer(PointerInput::Up { x: 1, y: 2 }), Some(Command::Up { x: 1.0, y: 2.0 }));
+        // A notch of the stick down (Windows units, -120) scrolls GDK's page down by 2.
+        assert_eq!(pointer(PointerInput::Wheel { x: 3, y: 4, delta: -120 }), Some(Command::Wheel { x: 3.0, y: 4.0, delta: 2.0 }));
+        assert_eq!(pointer(PointerInput::Wheel { x: 3, y: 4, delta: 90 }), Some(Command::Wheel { x: 3.0, y: 4.0, delta: -1.5 }));
+        assert_eq!(command_for(PageCommand::Resize { width: 1628, height: 880 }), Some(Command::Resize { width: 1628, height: 880 }));
     }
 
     #[test]
-    fn anything_else_is_ignored() {
-        for text in ["", "stop", "move 1 2", "down 1 2 3", "move a b 1", "move inf 0 0", "move nan 0 0",
-            "resize 0 10", "resize 10 -1", "resize 10.5 10", "resize 9000 10", "click 1 2", "wheel 1 2"] {
-            assert_eq!(parse_command(text), None, "{text:?}");
+    fn a_size_the_page_cannot_take_is_ignored() {
+        for (width, height) in [(0, 10), (10, 0), (8193, 10), (10, 9000), (u32::MAX, 1)] {
+            assert_eq!(command_for(PageCommand::Resize { width, height }), None, "{width} x {height}");
         }
+        assert_eq!(command_for(PageCommand::Resize { width: 8192, height: 1 }), Some(Command::Resize { width: 8192, height: 1 }));
     }
 
     #[test]
-    fn the_header_has_a_fixed_layout() {
-        let bytes = header(6, 0x0102_0304_0506_0708, 1628, 880, 6512);
-        assert_eq!(&bytes[..8], b"ASTRVRP1");
-        assert_eq!(u64::from_le_bytes(bytes[8..16].try_into().unwrap()), 6);
-        assert_eq!(u64::from_le_bytes(bytes[16..24].try_into().unwrap()), 0x0102_0304_0506_0708);
-        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 1628);
-        assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), 880);
-        assert_eq!(u32::from_le_bytes(bytes[32..36].try_into().unwrap()), 6512);
-        assert!(bytes[36..].iter().all(|byte| *byte == 0));
-    }
-
-    #[test]
-    fn only_directories_of_dead_processes_are_stale() {
-        let parent = std::env::temp_dir().join(format!("vrct-vr-panel-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&parent);
-        for name in ["vr-panel-10", "vr-panel-20", "vr-panel-x", "other"] {
-            std::fs::create_dir_all(parent.join(name)).unwrap();
-        }
-        let stale = stale_directories(&parent, |process| process == 10);
-        assert_eq!(stale, vec![parent.join("vr-panel-20")]);
-        assert_eq!(directory_for(Path::new("/run/user/1000"), 42), Path::new("/run/user/1000/astarot/vr-panel-42"));
-        std::fs::remove_dir_all(&parent).unwrap();
+    fn rows_are_packed_without_their_padding() {
+        // 2 x 2 pixels, rows 12 bytes apart.
+        let data: Vec<u8> = (0..24).collect();
+        assert_eq!(packed(&data, 2, 2, 12), Some([&data[0..8], &data[12..20]].concat()));
+        assert_eq!(packed(&data[..20], 2, 2, 12).map(|pixels| pixels.len()), Some(16), "the last row needs no padding");
+        assert_eq!(packed(&data[..16], 2, 2, 8), Some(data[..16].to_vec()));
+        assert_eq!(packed(&data, 2, 2, 4), None, "a stride shorter than a row");
+        assert_eq!(packed(&data[..18], 2, 2, 12), None, "too few bytes");
+        assert_eq!(packed(&data, 2, 0, 8), None);
     }
 }

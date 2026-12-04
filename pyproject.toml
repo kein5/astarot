@@ -4,11 +4,11 @@
 #   uv sync --only-group voice-test     # model-free contract tests (tools/dev.py setup --scope headless)
 #   uv sync --only-group voice-ui-test  # browser tests (tools/dev.py setup --scope browser)
 #
-# The version follows package.json; utils/update_version.py updates it and
+# The version follows package.json; tools/update_version.py updates it and
 # uv.lock together.
 [project]
 name = "astarot"
-version = "0.7.0"
+version = "0.8.0"
 description = "ASTAROT developer tools and tests"
 requires-python = "==3.14.*"
 dependencies = []
@@ -31,17 +31,26 @@ voice-test = [
     # Verifies updater signatures in the release-draft tests (tools/updater_manifest.py).
     "cryptography==50.0.2",
     # The Quick Chat native GUI test reads what the app sends over OSC (tests/platform/test_native_quick_chat.py).
-    "python-osc==1.10.2",
+    "python-osc==1.10.3",
     # pyopenvr: the Rust crates' copy of its function tables is checked against it
     # (tests/voice/test_openvr_fn_tables.py), and the packages bundle the OpenVR client library
     # from this wheel (tools/runtime_libraries.py; its hash is held to uv.lock's).
     "openvr==2.12.1401",
 ]
+# The packaging helper of the Windows package (tools/zip.py in `npm run release`), installed into
+# the build's Python by the composite action .github/actions/windows-package.
+windows-package = [
+    "tqdm==4.70.1",
+]
+# The driver of the installer's wizard in the GUI scenarios (tests/installer, installer-update-tests.yml).
+installer-test = [
+    "pywinauto==0.6.9",
+]
 # Optional browser/stdio fixtures, never bundled with ASTAROT.
 voice-ui-test = [
     {include-group = "voice-test"},
     "playwright==1.65.2",
-    "python-osc==1.10.2",
+    "python-osc==1.10.3",
 ]
 
 [tool.uv]

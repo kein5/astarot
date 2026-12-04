@@ -1,0 +1,17 @@
+[package]
+name = "astarot-server-runner"
+version = "0.0.0"
+description = "What the server processes ASTAROT owns share: the loopback client, the start environment, the server states and the device rules"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_server_runner"
+
+[dependencies]
+# The host's environment for the programs it starts under the AppImage (#924, item 22).
+astarot-app-identity = { path = "../app-identity" }
+# The HTTP requests to the servers (#1343).
+astarot-net-transport = { path = "../net-transport" }
+serde_json = { workspace = true }

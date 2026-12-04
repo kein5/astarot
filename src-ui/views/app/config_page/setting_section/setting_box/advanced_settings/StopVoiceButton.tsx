@@ -5,9 +5,8 @@ import { useVoiceAudition } from "../../../../../../logics/voice/useVoiceAuditio
 import { useVirtualMic } from "../../../../../../logics/voice/useVirtualMic";
 import { useStopVoice } from "../../../../../../logics/voice/useStopVoice";
 import { somethingToStop } from "../../../../../../logics/voice/stopVoice.ts";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
 import { StableWords } from "../../../../../common_components/stable_words/StableWords";
-import { Button } from "../../../../../kit/index.ts";
+import { Button, Tooltip } from "astarot-segal";
 
 // The TTS page's stop, as the top bar's (#937): the kit's danger Button (D-10, decided on
 // 2026-11-25), offered while the core has something to stop (the speech and its queue, an
@@ -28,7 +27,7 @@ export const StopVoiceButton = () => {
     const scopeId = useId();
     return <Tooltip bare placement="bottom" title={scope}>
         <Button tone="danger" aria-label={t("voice_ui.topbar_stop")} aria-describedby={scopeId} aria-disabled={!offered || phase !== "idle" || undefined}
-            aria-busy={phase === "stopping" || undefined} onClick={() => { if (offered && phase === "idle") press(); }}>
+            aria-busy={phase === "stopping" || undefined} onClick={() => { if (offered && phase === "idle") void press(); }}>
             <span aria-hidden="true"><StableWords current={current} words={words} /></span>
             <span id={scopeId} hidden>{scope}</span>
         </Button>

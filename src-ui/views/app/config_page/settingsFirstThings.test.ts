@@ -5,16 +5,16 @@ import { hooks, loadModule, find, nodesIn, componentName, draw, drawWith, kitSta
 import { readLocale, localeAt, textAt } from "../../../logics/test/locales.ts";
 import type { HookRuntime, TreeNode } from "../../../logics/test/hookHarness.ts";
 import * as featureLabel from "../../../logics/common/featureLabel.ts";
-import * as searchTargets from "../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
-import * as revealSettingModule from "../../../logics/configs/revealSetting.ts";
 import * as settingsMenu from "../../../logics/configs/settingsMenu.ts";
 import * as usagePresets from "../../../logics/configs/usagePresets.ts";
 import * as experimentalFeatures from "../../../logics/configs/experimentalFeatures.ts";
+import * as presetSurfaces from "../../../logics/configs/presetSurfaces.ts";
+import { DECLARED_SETTINGS, SETTINGS_PAGE_IDS } from "../../../logics/catalog/index.ts";
 
 // The nodes of a tree the predicate picks, in the order find visits them.
 const all = (tree: unknown, predicate: (node: TreeNode) => unknown) => nodesIn(tree).filter(predicate);
 const icon = (name: string) => Object.assign(() => null, { icon: name });
-// The experimental features the menu reads: Talk AI's page is in it only while its feature is on.
+// The experimental features the menu reads: the saved phrases' page is in it only while they are on.
 let menuFeatures: Record<string, boolean> = {};
 // The menu's tabs, group by group: SidebarSection draws the groups, each group its tabs.
 const menuTabs = (runtime: HookRuntime, tree: unknown) => all(tree, node => node.props?.group?.tabs)
@@ -24,15 +24,20 @@ test("chat reading has a page of its own, and search lists it there", async () =
     const runtime = hooks();
     let tab = "ocr";
     const pages = Object.fromEntries(["Device", "Tts", "Rvc", "Appearance", "Translation", "Transcription", "Vrchat", "Ocr",
-        "AdvancedSettings", "Vr", "Hotkeys", "AboutVrct", "Updater", "TalkAi"].map(name => [name, name]));
-    let features: Record<string, boolean> = {};
+        "AdvancedSettings", "Vr", "Hotkeys", "AboutVrct", "Updater", "TalkAi", "SavedPhrases"].map(name => [name, name]));
     const opened: string[] = [];
-    const { SettingBox } = await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
+    let features: Record<string, boolean> = {};
+    const box = async (featureTabs: Record<string, string>) => (await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: tab }, updateSelectedConfigTabId: (id: string) => opened.push(id) }) },
         "@setting_box": pages,
         "@logics_configs": { useSettingValue: () => ({ state: "ok", data: features }) },
-        "../../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures,
-    });
+        "../../../../../logics/configs/experimentalFeatures.ts": { ...experimentalFeatures,
+            // The real features on trial, and a made-up one for a page that is not one of theirs.
+            isExperimentalFeatureEnabled: (values: unknown, id: string) => experimentalFeatures.isFeatureEnabledAmong(
+                new Set(["first_trial", ...experimentalFeatures.EXPERIMENTAL_FEATURES.map(feature => feature.id)]), values, id) },
+        "../../../../../logics/configs/settingsMenu.ts": { ...settingsMenu, FEATURE_TABS: featureTabs },
+    })).SettingBox;
+    const SettingBox = await box(settingsMenu.FEATURE_TABS);
     const ocr = runtime.render(SettingBox);
     assert.ok(ocr);
     assert.equal(ocr.type, "Ocr");
@@ -42,34 +47,79 @@ test("chat reading has a page of its own, and search lists it there", async () =
         assert.ok(page);
         assert.equal(page.type, "Vrchat");
     }
-    // Talk AI's page is there only while its experimental feature is on (#969, decision 2).
+    // The saved phrases' page is there only while their experimental feature is on (#445).
+    tab = "saved_phrases";
+    features = { saved_phrases: true };
+    const phrases = runtime.render(SettingBox);
+    assert.ok(phrases);
+    assert.equal(drawWith(runtime, phrases)?.type, "SavedPhrases");
+    features = {};
+    const phrasesOff = runtime.render(SettingBox);
+    assert.ok(phrasesOff);
+    assert.equal(drawWith(runtime, phrasesOff), null);
+    // Talk AI's page graduated with no switch before it (#388): it is always there.
     tab = "talk_ai";
-    features = { talk_ai: true };
-    const on = runtime.render(SettingBox);
+    assert.equal(settingsMenu.FEATURE_TABS.talk_ai, undefined);
+    const talk = runtime.render(SettingBox);
+    assert.ok(talk);
+    assert.equal(talk.type, "TalkAi");
+    // A page of a feature on trial is drawn only while its feature is on (#969, decision 2), as
+    // Talk AI's was and the saved phrases' is; a made-up feature tries it on Talk AI's page too.
+    const gated = await box({ talk_ai: "first_trial" });
+    features = { first_trial: true };
+    const on = runtime.render(gated);
     assert.ok(on);
     assert.equal(drawWith(runtime, on)?.type, "TalkAi");
     features = {};
-    const off = runtime.render(SettingBox);
+    const off = runtime.render(gated);
     assert.ok(off);
     assert.equal(drawWith(runtime, off), null);
 
-    const search = await loadModule<typeof import("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts")>(new URL("../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), runtime, {
-        "@store": {}, "@logics_configs": {}, "@ui_configs": {}, "@root/locales/config.ts": {},
-        "../../../transcription/useRealtimeASR": {}, "../../../common/languageNames.ts": {}, 
-        "./configSearchTargets.ts": searchTargets, "../../revealSetting.ts": revealSettingModule,
-    });
-    assert.deepEqual(search.settingTabs("ocr", "source_language"), ["ocr"]);
-    assert.deepEqual(search.settingTabs("others", "send_message_to_vrc"), ["vrchat"]);
+    // The settings search lists each where its page draws it (logics/catalog/settings.ts).
+    const pagesOf = (label: string) => DECLARED_SETTINGS.filter(setting => setting.label === label).map(setting => setting.page);
+    assert.deepEqual(pagesOf("config_page.ocr.source_language.label"), ["ocr"]);
+    assert.deepEqual(pagesOf("config_page.others.send_message_to_vrc.label"), ["vrchat"]);
     // The Device page leads to it on the VRChat page (#554, IA-03).
-    assert.deepEqual(search.settingTabs("others", "vrc_mic_mute_sync"), ["vrchat"]);
-    assert.deepEqual(search.settingTabs("translation", "deepl_auth_key"), ["translation"]);
+    assert.deepEqual(pagesOf("config_page.others.vrc_mic_mute_sync.label"), ["vrchat"]);
+    assert.deepEqual(pagesOf("config_page.translation.deepl_auth_key.label"), ["translation"]);
+});
+
+test("each settings tab draws its own page, and a tab that is no page draws nothing", async () => {
+    const runtime = hooks();
+    let tab = "translation";
+    // Each page of the catalog and the component that draws it.
+    const expected: Record<string, string> = { translation: "Translation", transcription: "Transcription", vrchat: "Vrchat", vr: "Vr",
+        tts: "Tts", rvc: "Rvc", ocr: "Ocr", saved_phrases: "SavedPhrases", talk_ai: "TalkAi", device: "Device", appearance: "Appearance",
+        hotkeys: "Hotkeys", updater: "Updater", advanced_settings: "AdvancedSettings", experimental_features: "ExperimentalFeatures",
+        about_vrct: "AboutVrct" };
+    const pages = Object.fromEntries(Object.values(expected).map(name => [name, name]));
+    const { SettingBox } = await loadModule<typeof import("./setting_section/setting_box/SettingBox.tsx")>(new URL("./setting_section/setting_box/SettingBox.tsx", import.meta.url), runtime, {
+        "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: tab }, updateSelectedConfigTabId: () => {} }) },
+        "@setting_box": pages,
+        // Every feature on, so a page behind one is drawn too.
+        "@logics_configs": { useSettingValue: () => ({ state: "ok", data: Object.fromEntries(Object.values(settingsMenu.FEATURE_TABS).map(id => [id, true])) }) },
+        "../../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures,
+        "../../../../../logics/configs/settingsMenu.ts": settingsMenu,
+    });
+    assert.deepEqual([...SETTINGS_PAGE_IDS].sort(), Object.keys(expected).sort());
+    for (const id of SETTINGS_PAGE_IDS) {
+        tab = id;
+        const drawn = runtime.render(SettingBox);
+        assert.ok(drawn, id);
+        // A page behind an experimental feature comes wrapped in the feature's check.
+        const page = id in settingsMenu.FEATURE_TABS ? drawWith(runtime, drawn) : drawn;
+        assert.equal(page?.type, expected[id], id);
+    }
+    // A tab the catalog no longer has (a page of an older version) draws no page.
+    tab = "supporters";
+    assert.equal(runtime.render(SettingBox), null);
 });
 
 test("the side menu groups its pages in the order a conversation uses them, each page with an icon and a name in both languages", async () => {
     const runtime = hooks();
     const svg = (name: string) => (name.endsWith(".svg?react") ? icon(name) : name);
     const images = ["mic", "tts_speaker", "voice_conversion", "mui_palette", "translation", "mui_graphic_eq", "mui_head_mounted_device",
-        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner"];
+        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message", "narrow_arrow_down"];
     const sidebar = await loadModule<typeof import("./sidebar_section/SidebarSection.tsx")>(new URL("./sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "device" }, updateSelectedConfigTabId() {} }),
             useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: false } }) },
@@ -77,6 +127,7 @@ test("the side menu groups its pages in the order a conversation uses them, each
         "@images/brand/icon-small.svg": "brand", "../version_label/VersionLabel.tsx": { VersionLabel: "version" },
         "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
         "../../../../logics/configs/usagePresets.ts": usagePresets, "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
+        "../../../../logics/configs/presetSurfaces.ts": presetSurfaces,
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }), useSettingValue: () => ({ state: "ok", data: menuFeatures }) },
         "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures, "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
     });
@@ -84,25 +135,29 @@ test("the side menu groups its pages in the order a conversation uses them, each
     const groups = all(tree, node => node.props?.group?.tabs).map(node => node.props.group);
     // #554 (Q-02, Q-03): four groups with headings; the devices are with the settings set once.
     assert.deepEqual(groups.map(group => [group.id, group.tabs]), [
-        ["conversation", ["translation", "transcription", "vrchat", "vr"]],
+        // Talk AI (#388) ends the conversation's group (#1539); it needs no switch since it graduated.
+        ["conversation", ["translation", "transcription", "vrchat", "vr", "talk_ai"]],
         ["voice_and_reading", ["tts", "rvc", "ocr"]],
         ["comfort", ["device", "appearance", "hotkeys"]],
         ["app", ["updater", "advanced_settings", "experimental_features", "about_vrct"]],
     ]);
     const tabs = menuTabs(runtime, tree).map(node => node.props.tab_id);
     assert.deepEqual(tabs, groups.flatMap(group => group.tabs));
-    // Talk AI (#388) joins the voice and reading group while its feature is on.
-    menuFeatures = { talk_ai: true };
-    const withTalkAi = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
+    // The saved phrases (#445) join the conversation's group, after Talk AI, while their feature is
+    // on (#1539, ★2 (b)).
+    menuFeatures = { saved_phrases: true };
+    const withPhrases = all(runtime.render(sidebar.SidebarSection), node => node.props?.group?.tabs).map(node => node.props.group);
     menuFeatures = {};
-    assert.deepEqual(withTalkAi.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr", "talk_ai"]);
-    tabs.push("talk_ai");
+    assert.deepEqual(withPhrases.find(group => group.id === "conversation")?.tabs, ["translation", "transcription", "vrchat", "vr", "talk_ai", "saved_phrases"]);
+    assert.deepEqual(withPhrases.find(group => group.id === "voice_and_reading")?.tabs, ["tts", "rvc", "ocr"]);
+    tabs.push("saved_phrases");
     assert.equal(settingsMenu.FIRST_SETTINGS_TAB, "translation");
     assert.match(readFileSync(new URL("../../../logics/store.ts", import.meta.url), "utf8"),
         /createAtomWithHook\("translation", "SelectedConfigTabId"\)/, "settings open on the first page of the menu");
     const shown = (id: string) => sidebar.TabIcon({ tab_id: id, className: "" });
     assert.ok(shown("ocr"));
     assert.ok(shown("talk_ai"));
+    assert.ok(shown("saved_phrases"));
     const ocrIcon = shown("ocr"), vrchatIcon = shown("vrchat");
     assert.ok(ocrIcon && vrchatIcon);
     assert.notEqual(ocrIcon.type, vrchatIcon.type);
@@ -121,7 +176,7 @@ test("a feature's settings menu tab shows its name on one line and keeps the who
     const names: Record<string, string> = { "config_page.side_menu_labels.transcription": "Speech recognition (ASR)" };
     const svg = (name: string) => icon(name);
     const images = ["mic", "tts_speaker", "voice_conversion", "mui_palette", "translation", "mui_graphic_eq", "mui_head_mounted_device",
-        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner"];
+        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message", "narrow_arrow_down"];
     const sidebar = await loadModule<typeof import("./sidebar_section/SidebarSection.tsx")>(new URL("./sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => names[key] ?? key }) },
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "device" }, updateSelectedConfigTabId() {} }),
@@ -130,6 +185,7 @@ test("a feature's settings menu tab shows its name on one line and keeps the who
         "@images/brand/icon-small.svg": "brand", "../version_label/VersionLabel.tsx": { VersionLabel: "version" },
         "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
         "../../../../logics/configs/usagePresets.ts": usagePresets, "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
+        "../../../../logics/configs/presetSurfaces.ts": presetSurfaces,
         "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }), useSettingValue: () => ({ state: "ok", data: menuFeatures }) },
         "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures, "@images/talk_ai.svg?react": icon("talk_ai.svg?react"),
     });
@@ -157,6 +213,76 @@ test("a feature's settings menu tab shows its name on one line and keeps the who
     assert.equal(deviceButton.props["aria-current"], "page");
 });
 
+// The side menu with the page open, the window's width and the experimental features as given.
+interface MenuOptions {
+    tab: string;
+    small?: boolean;
+    features?: { state: string; data: Record<string, boolean> };
+    opened?: string[];
+}
+const loadMenu = async (runtime: HookRuntime, { tab, small = false, features = { state: "ok", data: {} }, opened = [] }: MenuOptions) => {
+    const images = ["mic", "tts_speaker", "voice_conversion", "mui_palette", "translation", "mui_graphic_eq", "mui_head_mounted_device",
+        "mui_keyboard_alt", "mui_code_blocks", "refresh", "chat_transcribe", "mui_document_scanner", "send_message", "talk_ai", "narrow_arrow_down"];
+    return loadModule<typeof import("./sidebar_section/SidebarSection.tsx")>(new URL("./sidebar_section/SidebarSection.tsx", import.meta.url), runtime, {
+        "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: tab }, updateSelectedConfigTabId: (id: string) => opened.push(id) }),
+            useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: small } }) },
+        ...Object.fromEntries(images.map(name => [`@images/${name}.svg?react`, icon(`${name}.svg?react`)])),
+        "@images/brand/icon-small.svg": "brand", "../version_label/VersionLabel.tsx": { VersionLabel: "version" },
+        "../../../../logics/common/featureLabel.ts": featureLabel, "../../../../logics/configs/settingsMenu.ts": settingsMenu,
+        "../../../../logics/configs/usagePresets.ts": usagePresets, "./usage_presets/UsagePresetSelector.tsx": { UsagePresetSelector: "presets" },
+        "../../../../logics/configs/presetSurfaces.ts": presetSurfaces,
+        // The features as given; the other settings the menu reads (presetSurfaces.ts) are not set up.
+        "@logics_configs": { useUsagePresets: () => ({ currentUsagePresets: { data: ["all"] } }),
+            useSettingValue: (name: string) => name === "ExperimentalFeatures" ? features : { state: "ok", data: undefined } },
+        "../../../../logics/configs/experimentalFeatures.ts": experimentalFeatures,
+    });
+};
+const classesOf = (node: TreeNode | undefined) => String(node?.props.className ?? "").split(" ").filter(Boolean);
+
+// A narrow window keeps the menu to its icons: the uses, the group headings, the tabs' names and
+// the version give way, and the tabs take the rail's size.
+test("in a narrow window the side menu is a rail of icons", async () => {
+    for (const small of [false, true]) {
+        const runtime = hooks();
+        const sidebar = await loadMenu(runtime, { tab: "device", small });
+        const tree = runtime.render(sidebar.SidebarSection);
+        assert.deepEqual(classesOf(tree).filter(name => name !== "container"), small ? ["is_small"] : [], `small: ${small}`);
+        assert.deepEqual([find(tree, node => node.type === "presets")?.props.isCompact, find(tree, node => node.type === "version")?.props.isCompact],
+            [small, small]);
+        const group = all(tree, node => node.props?.group?.tabs)[0];
+        assert.equal(classesOf(find(drawWith(runtime, group), node => node.type === "p") ?? undefined).includes("is_compact"), small);
+        const [tab] = menuTabs(runtime, tree);
+        const drawn = drawWith(runtime, tab);
+        assert.equal(classesOf(find(drawn, node => node.type === "button") ?? undefined).includes("is_small"), small);
+        assert.equal(classesOf(find(drawn, node => node.type === "p") ?? undefined).includes("hide"), small);
+    }
+});
+
+test("pressing a tab of the side menu opens its page", async () => {
+    const runtime = hooks(), opened: string[] = [];
+    const sidebar = await loadMenu(runtime, { tab: "device", opened });
+    const tab = menuTabs(runtime, runtime.render(sidebar.SidebarSection)).find(node => node.props.tab_id === "vr");
+    assert.ok(tab);
+    find(drawWith(runtime, tab), node => node.type === "button")?.props.onClick();
+    assert.deepEqual(opened, ["vr"]);
+});
+
+// #969 (decision 2): a page that exists only with its experimental feature goes with it. When it was
+// the page open, the menu opens the page with the feature's switch instead, once the features are known.
+test("the page open when its experimental feature is turned off gives way to the experimental features", async () => {
+    for (const [features, expected] of [
+        [{ state: "ok", data: {} }, ["experimental_features"]],
+        [{ state: "pending", data: {} }, []],
+        [{ state: "ok", data: { saved_phrases: true } }, []],
+    ] as const) {
+        const runtime = hooks(), opened: string[] = [];
+        const sidebar = await loadMenu(runtime, { tab: "saved_phrases", features: { state: features.state, data: { ...features.data } }, opened });
+        runtime.render(sidebar.SidebarSection);
+        runtime.render(sidebar.SidebarSection);
+        assert.deepEqual(opened, expected, JSON.stringify(features));
+    }
+});
+
 test("speech recognition opens on the engine choice and its two systems; the rest is in 「詳細設定」, the timing numbers folded under a line that shows them", async () => {
     const source = readFileSync(new URL("./setting_section/setting_box/transcription/Transcription.tsx", import.meta.url), "utf8");
     const page = source.split("export const Transcription = () => {")[1].split("\n};")[0];
@@ -166,11 +292,13 @@ test("speech recognition opens on the engine choice and its two systems; the res
     // APIs with their keys. The word filter, the timing and the realtime captions are set once
     // (#554). The old Whisper models' screen went in 0.6.0 (#288). The page keeps its descriptions
     // out of sight, as hints (#614).
-    assert.deepEqual(order, ["HintDescriptions", "TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "SpeechServers", "EngineGroup", "CloudTranscription_Container",
-        "AdvancedSection", "Mic_Container", "Speaker_Container", "RealtimeASRSettings"]);
+    // Captions and reading support brings who speaks beside Listening's model, and an input the uses
+    // picked do not use has its settings folded behind its name (#1571).
+    assert.deepEqual(order, ["HintDescriptions", "TranscriptionEngine_Container", "EngineGroup", "AsrServer", "SourceModels", "ScopeRevealRow", "SpeechServers", "EngineGroup", "CloudTranscription_Container",
+        "AdvancedSection", "Mic_Container", "OutOfScope", "Mic_Container", "Speaker_Container", "OutOfScope", "Speaker_Container", "RealtimeASRSettings"]);
     // The models and servers start open while speech recognition on the bundled server has no model (#1230).
-    assert.match(page, /<EngineGroup group="speechcpp">\s*<AsrServer \/>[\s\S]*?<SourceModels \/>\s*<SpeechServers profiles=\{\["asr"\]\} needed=\{asrModelsNeeded\} \/>\s*<\/EngineGroup>\s*<EngineGroup group="api">\s*<CloudTranscription_Container \/>\s*<\/EngineGroup>/);
-    assert.match(page, /<AdvancedSection [^>]*>\s*<Mic_Container \/>\s*<Speaker_Container \/>\s*<RealtimeASRSettings \/>\s*<\/AdvancedSection>/);
+    assert.match(page, /<EngineGroup group="speechcpp" inUse=\{!apiInUse\}>\s*<AsrServer \/>[\s\S]*?<SourceModels \/>[\s\S]*?<SpeechServers profiles=\{\["asr"\]\} needed=\{asrModelsNeeded\} \/>\s*<\/EngineGroup>\s*<EngineGroup group="api">\s*<CloudTranscription_Container \/>\s*<\/EngineGroup>/);
+    assert.match(page, /<AdvancedSection [^>]*>\s*\{scope\.micRecognition \? <Mic_Container \/>[\s\S]*?<\/OutOfScope>\}\s*\{scope\.listening \? <Speaker_Container \/>[\s\S]*?<\/OutOfScope>\}\s*<RealtimeASRSettings \/>\s*<\/AdvancedSection>/);
     const section = (name: string) => source.split(`const ${name} = () => {`)[1].split("\n};")[0];
     // The word filter is a list people edit; it stays in sight. The three numbers are folded.
     assert.match(section("Mic_Container"), /<MicWordFilter_Box \/>\s*<TimingFold record=\{currentMicRecordTimeout\.data\} phrase=\{currentMicPhraseTimeout\.data\} queue=\{currentMicMaxWords\.data\}>\s*<MicRecordTimeout_Box \/>\s*<MicPhraseTimeout_Box \/>\s*<MicMaxWords_Box \/>\s*<\/TimingFold>/);
@@ -186,8 +314,8 @@ test("speech recognition opens on the engine choice and its two systems; the res
         ...dependencies, react: runtime.api,
         "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: "ready", server: "bundled" }) }, "@useI18n": { useI18n: () => ({ t }) },
         "@logics_configs": { useTranscription: () => ({ currentMicRecordTimeout: { data: 3 }, currentMicPhraseTimeout: { data: 5 }, currentMicMaxWords: { data: 10 },
-            currentSpeakerPhraseTimeout: { data: 4 }, currentSelectableTranscriptionEngines: { data: [] } }) },
-        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [] },
+            currentSpeakerPhraseTimeout: { data: 4 }, currentSelectableTranscriptionEngines: { data: [] }, currentSelectedTranscriptionEngine: { data: "SpeechCpp" } }) },
+        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: [], cloudTranscriptionEngine: () => null },
         "../_components/setup_section/SetupSection": { SetupSection },
     });
     const drawnPage = runtime.render(transcription.Transcription);
@@ -222,8 +350,9 @@ test("each API speech recognition provider is one fold; the selected one stays o
         ...dependencies, react: runtime.api,
         "../../../../../../logics/setup/useRecognitionState": { useRecognitionState: () => ({ state: "ready", server: "bundled" }) }, "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
         "@logics_configs": { useTranscription: () => state },
-        "../../../../../kit/index.ts": kitStandIns,
-        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: engines },
+        "astarot-segal": kitStandIns,
+        "../../../../../../logics/configs/cloudTranscription": { CLOUD_TRANSCRIPTION_ENGINES: engines,
+            cloudTranscriptionEngine: (id: unknown) => engines.find(engine => engine.id === id) ?? null },
         "../_components/setup_section/SetupSection": { SetupSection },
     });
     const page = runtime.render(transcription.Transcription);
@@ -313,7 +442,7 @@ test("each translation provider is one fold that says whether it can be used; th
         "../_components/setup_section/SetupSection": { SetupSection },
         // The translation catalog (#413) has cards, not provider folds.
         "./TranslationCatalog": { TranslationCatalogGroup: () => null },
-        "../../../../../kit/index.ts": { Badge: "badge" },
+        "astarot-segal": { Badge: "badge" },
         // The page asks for the catalog, and reads the line of its 「詳細設定」 (#1266).
         "@logics_configs": { useTranslation: () => ({}) },
         "../../../../../../logics/translation/useTranslationCatalog": { useTranslationCatalog: () => ({ send() {} }) },

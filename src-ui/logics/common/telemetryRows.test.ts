@@ -69,6 +69,15 @@ test("a field this list does not know is shown as it is, never left out", () => 
     assert.deepEqual(telemetryRows({ hw: "RTX" }, t).map(row => [row.label, row.value]), [["hw", "RTX"]]);
 });
 
+test("a GPU without a name or a kind is shown by what it has", () => {
+    const rows = telemetryRows({ hw: { gpus: [{ kind: "gpu", vram_gb: 8 }, { name: "Radeon 780M", driver: "24.10" }, {}] } }, t);
+    assert.deepEqual(rows.map(row => row.value), [
+        "telemetry_contents.gpu_kind.gpu / 8 GB",
+        "Radeon 780M / telemetry_contents.gpu_driver(version=24.10)",
+        "",
+    ]);
+});
+
 test("a sent event is summed up by its kind and its error code", () => {
     assert.equal(sentSummary(EVENT, t), "telemetry_contents.events.app_started");
     assert.equal(sentSummary({ event: "error", error_code: "VRAM_ERROR" }, t), "telemetry_contents.events.error (VRAM_ERROR)");

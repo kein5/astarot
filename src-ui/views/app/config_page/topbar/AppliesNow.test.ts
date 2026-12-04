@@ -6,12 +6,13 @@ import { readLocale, localeAt } from "../../../../logics/test/locales.ts";
 import { styleOf } from "../../../../logics/test/styleSource.ts";
 
 const t = (key: string) => key;
-async function render(tab: string) {
+async function render(tab: string, waiting: string[] = []) {
     const runtime = hooks();
     const { AppliesNow } = await loadModule<typeof import("./Topbar.tsx")>(new URL("./Topbar.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) }, "@logics_common": {},
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: tab } }) },
         "../../others/stop_actions/StopActions": {},
+        "../../../../logics/common/useRestartNeeded": { useRestartNeeded: () => waiting },
     });
     const tree = runtime.render(AppliesNow);
     runtime.unmount();
@@ -29,6 +30,19 @@ test("every settings page says that its changes apply at once; About says nothin
     }
     // The about page holds no settings, so it says nothing.
     assert.equal(await render("about_vrct"), null);
+});
+
+// #1533: while a change waits for ASTAROT to start again, every page says so in the same place;
+// the setting changed carries the tag and "Restart now".
+test("while a change waits for a restart, the words say so on every page", async () => {
+    for (const tab of ["translation", "rvc", "appearance"]) {
+        const tree = await render(tab, ["translation_device"]);
+        const box = find(tree, node => node.props?.className === "applies_now");
+        assert.equal(box?.props["data-restart-waiting"], true, tab);
+        assert.equal(find(box, node => node.props?.className === "applies_now_text")?.props.children, "voice_ui.applies_after_restart", tab);
+    }
+    assert.equal(find(await render("translation"), node => node.props?.className === "applies_now")?.props["data-restart-waiting"], undefined);
+    assert.equal(await render("about_vrct", ["vc_runtime"]), null);
 });
 
 // #912, #1266 R-4: the muted badge widens the mute button beside the words, which may then take two
@@ -57,6 +71,7 @@ test("going back shows the main page; the settings window has no Go back", async
             "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "tts" } }) },
             "../../others/stop_actions/StopActions": { StopActions: "stop" },
             "../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => inSettingsWindow },
+            "../../../../logics/common/useRestartNeeded": { useRestartNeeded: () => [] },
         });
         const tree = runtime.render(Topbar);
         runtime.unmount();
@@ -89,7 +104,7 @@ test("the words are 4rem high, as the other parts of the header row", async () =
     // Back is the kit's Button at its regular size, 4rem high.
     const tsx = readFileSync(new URL("./Topbar.tsx", import.meta.url), "utf8");
     assert.match(tsx, /<Button className=\{styles\.back\} data-settings-back=""/);
-    const kit = readFileSync(new URL("../../../kit/Button.css.ts", import.meta.url), "utf8");
+    const kit = readFileSync(new URL("../../../../../packages/segal/src/Button.css.ts", import.meta.url), "utf8");
     assert.match(kit, /base: \{[^}]*minHeight: "4rem",/);
     assert.match(kit, /defaultVariants: \{ tone: "plain", size: "regular" \}/);
     assert.doesNotMatch(styleOf(css, "back"), /minHeight|padding|fontSize/, "the bar gives back only its place");
@@ -107,6 +122,7 @@ test("Go back is the kit's button and closes the settings", async () => {
         "@logics_common": { useIsOpenedConfigPage: () => ({ setIsOpenedConfigPage: (open: boolean) => { opened.push(open); } }) },
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "translation" } }) },
         "../../others/stop_actions/StopActions": { StopActions: "stop-actions" },
+        "../../../../logics/common/useRestartNeeded": { useRestartNeeded: () => [] },
     });
     const tree = runtime.render(Topbar);
     runtime.unmount();

@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::{codes, Code};
+use crate::profiles::{self, Capability, SpeechProfileSpec, PROFILES};
+use crate::Code;
 
-/// A server of the app. `AsrListening` is Listening's recognition server, started only when
-/// Listening has a model of its own (#1242): it has no settings of its own, and runs the `asr`
-/// profile's settings with Listening's model ([`start_options`]).
+/// A server of the app, declared in [`PROFILES`]. `AsrListening` is Listening's recognition
+/// server, started only when Listening has a model of its own (#1242): it has no settings of its
+/// own, and runs the `asr` profile's settings with Listening's model ([`start_options`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Profile {
     Japanese,
@@ -20,31 +21,32 @@ pub enum Profile {
 }
 
 impl Profile {
-    pub const ALL: [Profile; 4] = [Profile::Japanese, Profile::Multilingual, Profile::Asr, Profile::AsrListening];
+    /// Every profile, in [`PROFILES`] order.
+    pub const ALL: [Profile; PROFILES.len()] = profiles::ALL;
     /// The profiles of the settings file, one row each.
-    pub const SETTINGS: [Profile; 3] = [Profile::Japanese, Profile::Multilingual, Profile::Asr];
+    pub const SETTINGS: [Profile; profiles::SETTINGS.len()] = profiles::SETTINGS;
+
+    /// What the profile is ([`PROFILES`]).
+    pub fn spec(self) -> &'static SpeechProfileSpec {
+        &PROFILES[self as usize]
+    }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Profile::Japanese => "japanese",
-            Profile::Multilingual => "multilingual",
-            Profile::Asr => "asr",
-            Profile::AsrListening => "asr_listening",
-        }
+        self.spec().name
     }
 
     /// A recognition server (and not a speech one): Mic input's and Listening's.
     pub fn recognizes(self) -> bool {
-        matches!(self, Profile::Asr | Profile::AsrListening)
+        self.spec().capability == Capability::Recognition
     }
 
     /// The settings row a server runs: Listening's server runs the `asr` one.
     pub fn settings_row(self) -> Profile {
-        if self == Profile::AsrListening { Profile::Asr } else { self }
+        self.spec().settings_row
     }
 
     pub fn from_name(name: &str) -> Result<Profile, Code> {
-        Profile::ALL.into_iter().find(|profile| profile.name() == name).ok_or(codes::PROFILE_INVALID)
+        Profile::ALL.into_iter().find(|profile| profile.name() == name).ok_or(Code::SpeechServerProfileInvalid)
     }
 
     pub(crate) fn index(self) -> usize {
@@ -82,7 +84,7 @@ impl Default for ProfileSettings {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
-    profiles: [ProfileSettings; 3],
+    profiles: [ProfileSettings; Profile::SETTINGS.len()],
 }
 
 impl ProfileSettings {
@@ -102,6 +104,25 @@ impl Settings {
     /// A server's settings row: Listening's server reads the `asr` one.
     pub fn profile(&self, profile: Profile) -> &ProfileSettings {
         &self.profiles[profile.settings_row().index()]
+    }
+
+    /// The file `field` of a profile's own row, as the settings file names it (`model`,
+    /// `vad_model`, `diarization_model`, `listening_model` or `voice_file`), to replace it. `None`
+    /// for a field that holds no file, and for Listening's server, which has no row of its own
+    /// (its model is the `asr` row's `listening_model`).
+    pub fn file_mut(&mut self, profile: Profile, field: &str) -> Option<&mut String> {
+        if profile.settings_row() != profile {
+            return None;
+        }
+        let row = &mut self.profiles[profile.index()];
+        match field {
+            "model" => Some(&mut row.model),
+            "vad_model" => Some(&mut row.vad_model),
+            "diarization_model" => Some(&mut row.diarization_model),
+            "listening_model" => Some(&mut row.listening_model),
+            "voice_file" => Some(&mut row.voice_file),
+            _ => None,
+        }
     }
 
     /// The form the settings file holds.
@@ -134,11 +155,8 @@ pub fn device_allowed(device: &str) -> bool {
     matches!(device, "auto" | "cpu" | "gpu") || is_named_gpu(device)
 }
 
-pub fn is_named_gpu(device: &str) -> bool {
-    device
-        .strip_prefix("Vulkan")
-        .is_some_and(|digits| (1..=2).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit()))
-}
+/// The names of a Vulkan device, the same for every server of the app (#1478).
+pub use astarot_server_runner::devices::is_named_gpu;
 
 const KEYS: [&str; 7] = ["model", "vad_model", "diarization_model", "listening_model", "voice_file", "device", "low_latency"];
 
@@ -148,12 +166,12 @@ fn text(row: &Map<String, Value>, key: &str, default: &str) -> Result<String, Co
         Some(Value::String(value)) if value.chars().count() <= 4096 && !value.chars().any(|c| (c as u32) < 32) => {
             Ok(value.clone())
         }
-        Some(_) => Err(codes::SETTINGS_INVALID),
+        Some(_) => Err(Code::SpeechServerSettingsInvalid),
     }
 }
 
 pub fn normalize_settings(value: &Value) -> Result<Settings, Code> {
-    let invalid = codes::SETTINGS_INVALID;
+    let invalid = Code::SpeechServerSettingsInvalid;
     let root = value.as_object().ok_or(invalid)?;
     if root.keys().any(|key| key != "version" && key != "profiles") {
         return Err(invalid);
@@ -197,12 +215,12 @@ pub fn normalize_settings(value: &Value) -> Result<Settings, Code> {
             device: text(row, "device", "auto")?,
             low_latency,
         };
-        let misplaced = if profile == Profile::Asr {
+        let misplaced = if profile.recognizes() {
             !item.voice_file.is_empty()
         } else {
             !item.vad_model.is_empty() || !item.diarization_model.is_empty() || !item.listening_model.is_empty()
         };
-        if (low_latency && profile != Profile::Japanese) || !device_allowed(&item.device) || misplaced {
+        if (low_latency && profile.spec().low_latency.is_none()) || !device_allowed(&item.device) || misplaced {
             return Err(invalid);
         }
         result.profiles[profile.index()] = item;
@@ -238,41 +256,56 @@ fn gguf(value: &str) -> Result<String, Code> {
         }
         path.into_os_string().into_string().ok()
     };
-    checked().ok_or(codes::MODEL_INVALID)
+    checked().ok_or(Code::SpeechServerModelInvalid)
 }
 
-/// The options to start `profile` with, or the code of what is wrong with its files.
-///
-/// The recognition servers share the `asr` profile's VAD and device. While Listening has a model
-/// of its own (#1242), Mic input's server loads `model` and Listening's loads `listening_model`;
-/// the diarization model, which only Listening asks for, goes with Listening's. Otherwise Mic
-/// input's server is the one for both, with the diarization model, and Listening's has no model
-/// to start (`speech_server_model_invalid`).
+/// Whether `value` names a file a start can use: an existing regular `.gguf` file that begins with
+/// the GGUF magic. A start refused with [`Code::SpeechServerModelInvalid`] has at least one field
+/// that does not; the owner finds which with this, to lead to the file's download again (#517).
+pub fn usable_gguf(value: &str) -> bool {
+    gguf(value).is_ok()
+}
+
+/// The options to start `profile` with, or the code of what is wrong with its files
+/// ([`Settings::start_options`]).
 pub fn start_options(settings: &Value, profile: Profile) -> Result<StartOptions, Code> {
-    let mut row = normalize_settings(settings)?.profile(profile).clone();
-    if profile.recognizes() {
-        let apart = row.listening_apart();
-        if profile == Profile::AsrListening {
-            if !apart {
-                return Err(codes::MODEL_INVALID);
+    normalize_settings(settings)?.start_options(profile)
+}
+
+impl Settings {
+    /// The options to start `profile` with, or the code of what is wrong with its files.
+    ///
+    /// The recognition servers share the `asr` profile's VAD and device. While Listening has a
+    /// model of its own (#1242), Mic input's server loads `model` and Listening's loads
+    /// `listening_model`; the diarization model, which only Listening asks for, goes with
+    /// Listening's. Otherwise Mic input's server is the one for both, with the diarization model,
+    /// and Listening's has no model to start (`speech_server_model_invalid`).
+    pub fn start_options(&self, profile: Profile) -> Result<StartOptions, Code> {
+        let mut row = self.profile(profile).clone();
+        if profile.recognizes() {
+            let apart = row.listening_apart();
+            if profile == Profile::AsrListening {
+                if !apart {
+                    return Err(Code::SpeechServerModelInvalid);
+                }
+                row.model = std::mem::take(&mut row.listening_model);
+            } else {
+                row.listening_model.clear();
+                if apart {
+                    row.diarization_model.clear();
+                }
             }
-            row.model = std::mem::take(&mut row.listening_model);
+            row.model = gguf(&row.model)?;
+            row.vad_model = gguf(&row.vad_model)?;
+            if !row.diarization_model.is_empty() {
+                row.diarization_model = gguf(&row.diarization_model)?;
+            }
         } else {
-            row.listening_model.clear();
-            if apart {
-                row.diarization_model.clear();
+            row.model = gguf(&row.model)?;
+            if !row.voice_file.is_empty() {
+                row.voice_file = gguf(&row.voice_file)?;
             }
         }
-        row.model = gguf(&row.model)?;
-        row.vad_model = gguf(&row.vad_model)?;
-        if !row.diarization_model.is_empty() {
-            row.diarization_model = gguf(&row.diarization_model)?;
-        }
-    } else {
-        row.model = gguf(&row.model)?;
-        if !row.voice_file.is_empty() {
-            row.voice_file = gguf(&row.voice_file)?;
-        }
+        Ok(row)
     }
-    Ok(row)
 }

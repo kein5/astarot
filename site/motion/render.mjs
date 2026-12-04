@@ -1,7 +1,7 @@
 // Render the home page's feature animations into site/public/motion/<lang>/<id>.mp4, with a
 // still of the finished scene (<id>.webp) for the poster and for readers who prefer less motion.
 //
-//   cd site/motion && npm ci && npm run render
+//   cd site/motion && npm ci --ignore-scripts && npm run render
 //
 // REMOTION_BROWSER can point at a Chrome for Testing executable (for example Playwright's) so
 // Remotion does not download its own headless shell. Only `npm run render` uses Remotion and

@@ -13,7 +13,6 @@ use common::{Setup, Ui};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use astarot_adapters::clipboard::{Desktop, DesktopBroken, Focus};
-use astarot_core::controller::Services;
 use astarot_core::controller::clipboard::steamvr_clipboard;
 use astarot_core::controller::messages::{Recognized, Source};
 use astarot_core::vr_overlay::runtime::fake::FakeVr;
@@ -73,14 +72,13 @@ fn start(fake: FakeVr, windows_style: bool, focus: Focus) -> Run {
     let steps = Arc::new(Mutex::new(Vec::new()));
     let desktop = FakeDesktop { windows_style, focus, steps: Arc::clone(&steps) };
     let base = Setup::default().services;
-    let services = Services {
-        vr: Arc::clone(&shared) as Arc<dyn Vr>,
-        clipboard: steamvr_clipboard(
+    let services = base.with(|s| {
+        s.vr.runtime = Arc::clone(&shared) as Arc<dyn Vr>;
+        s.messages.clipboard = steamvr_clipboard(
             Arc::clone(&shared) as Arc<dyn Vr>,
             Arc::new(move || Box::new(desktop.clone()) as Box<dyn Desktop>),
-        ),
-        ..base
-    };
+        );
+    });
     // The overlays stay off, so only the clipboard connects to the stand-in SteamVR.
     let saved = json!({ "ENABLE_CLIPBOARD": true, "OVERLAY_SMALL_LOG": false, "OVERLAY_LARGE_LOG": false });
     let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
@@ -103,6 +101,7 @@ impl Run {
     }
 
     fn process_log(&self) -> String {
+        self.ui.flush_log();
         std::fs::read_to_string(self.ui.dir.join("logs").join("process.log")).unwrap_or_default()
     }
 }

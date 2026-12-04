@@ -95,3 +95,11 @@ test("long names end in an ellipsis; on is tinted and named in the rail", () => 
     assert.match(jsx, /const tooltip = blockedTitle \?\? \(unavailableTitle \|\| null\) \?\? statusText \?\? \(currentIsMainPageCompactMode\.data \? switchLabel : undefined\);/);
     assert.match(jsx, /<Tooltip bare placement="right" title=\{tooltip\}>/);
 });
+
+test("before the languages arrive the store's slots are empty, and the rail shows no pair", async () => {
+    // The store's first value: each slot there, with no language yet (initialLanguages).
+    const empty = entry("", "");
+    assert.equal((await setup({ yours: empty, targets: { 1: empty } })).tip, null);
+    // One side known is not a pair either.
+    assert.equal((await setup({ yours: entry("Japanese", "Japan"), targets: { 1: empty } })).tip, null);
+});

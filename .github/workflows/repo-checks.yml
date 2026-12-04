@@ -1,20 +1,29 @@
-name: Repository checks
+name: "CI: repository checks"
 # Checks of the repository itself, each a scope of tools/dev.py with a tool mise.toml pins
 # (docs/development.md). One job runs them all, one step each, so they take one runner between
-# them; every step runs even when an earlier one fails.
+# them; every step runs even when an earlier one fails. The commit messages have a job of their
+# own, because its name, commit-conventions, is a required check. Once a day the checks run on
+# develop as well, so that an advisory published since the last push turns develop red (the
+# decision of 2026-12-02; the ci-triage skill says who fixes it).
 on:
   pull_request:
   push:
     branches: [develop, main]
-  merge_group:
+  # Every day at 21:37 UTC (06:37 JST), on the default branch, develop.
+  schedule:
+    - cron: "37 21 * * *"
   workflow_dispatch:
 permissions:
   contents: read
+# Each pull request has one group, so a new push to it cancels the run of the commit before it.
+# Every other run has a group of its own: each push to develop and main checks the commits it
+# added, so no push may cancel another.
 concurrency:
-  group: repo-checks-${{ github.ref }}
+  group: repo-checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 jobs:
   checks:
+    if: github.event_name != 'schedule' || github.repository == 'kein5/astarot'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -27,6 +36,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: actionlint shellcheck zizmor gitleaks osv-scanner lychee hk
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
       # The token lets zizmor ask GitHub about the actions the workflows use (impostor commits,
       # known vulnerable versions); it can read public data only.
       - name: Workflows (actionlint, zizmor)
@@ -42,12 +52,12 @@ jobs:
       - name: Git hook settings (hk)
         if: ${{ !cancelled() }}
         run: python3 tools/dev.py check --scope hooks
-      # Keys and tokens in the commits this run adds: a pull request's, a push's or the merge
-      # queue's. A new branch's push has no earlier commit; its pull request is checked instead.
+      # Keys and tokens in the commits this run adds: a pull request's or a push's. A new
+      # branch's push has no earlier commit; its pull request is checked instead.
       - name: Secrets in new commits (gitleaks)
         if: ${{ !cancelled() }}
         env:
-          COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           if [ -z "$COMMIT_BASE" ] || [ "$COMMIT_BASE" = "0000000000000000000000000000000000000000" ]; then
             echo "No earlier commit to compare with; nothing to scan."
@@ -55,7 +65,43 @@ jobs:
           fi
           python3 tools/dev.py check --scope secrets --base "$COMMIT_BASE"
       # Known vulnerabilities of every lock file, from osv.dev. A notice not listed in
-      # osv-scanner.toml, or one whose day to look again has come, fails the step (#835).
+      # osv-scanner.toml, or one whose day to look again has come, fails the step (#835) on a
+      # push, the daily run and a run by hand. A pull request fails only if it changes a lock file,
+      # a dependency manifest or osv-scanner.toml since its base; on the others a notice is only
+      # a warning, because they did not bring it in (the decision of 2026-12-02).
       - name: Known vulnerabilities (osv-scanner)
         if: ${{ !cancelled() }}
-        run: python3 tools/dev.py check --scope vulns
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PULL_REQUEST_BASE" ]; then
+            python3 tools/dev.py check --scope vulns --base "$PULL_REQUEST_BASE"
+          else
+            python3 tools/dev.py check --scope vulns
+          fi
+  # Pull requests, and pushes to develop and main that did not come through one, so commits
+  # made without the local commit-msg hook are checked too.
+  commit-conventions:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned commit validator
+        uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+        with:
+          version: 2026.11.8
+          install_args: cocogitto
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+      - name: Check new commits only
+        env:
+          COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$COMMIT_BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "A new branch has no earlier commit to compare with; its pull request is checked instead."
+            exit 0
+          fi
+          python tools/dev.py check --scope commits --base "$COMMIT_BASE"

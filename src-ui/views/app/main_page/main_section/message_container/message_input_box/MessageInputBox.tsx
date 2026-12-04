@@ -3,16 +3,15 @@ import type { ChangeEvent, KeyboardEvent } from "react";
 import { useStore } from "jotai";
 import * as styles from "./MessageInputBox.css.ts";
 import SendMessageSvg from "@images/send_message.svg?react";
-import { useMessageActions } from "@logics_common";
+import { useProvidedMessageActions, withHeldLine } from "@logics_common";
 import { useSettingValue } from "@logics_configs";
 import { useMessageLogScroll } from "@logics_main";
 import { useI18n } from "@useI18n";
-import { store, Atom_MessageLogs, useStore_MessageInputValue } from "@store";
+import { uiRefs, Atom_MessageLogs, useStore_MessageInputValue } from "@store";
 import { chatboxOverflowLength } from "../../../../../../logics/common/chatboxLength";
 import { CHATBOX_LENGTH_WARNING_ID } from "./ChatboxLengthWarning";
 import { LogFontButtons } from "../log_font_buttons/LogFontButtons";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
-import { Textarea } from "../../../../../kit/index.ts";
+import { Textarea, Tooltip } from "astarot-segal";
 import type { MessageLogRow } from "../../../../../../logics/transcription/realtimeCaptionState";
 
 // Enter in the box or a press of the send button. Only a key repeats.
@@ -25,16 +24,15 @@ const isRecallable = (log: MessageLogRow): log is RecallableRow => log.category 
 
 export const MessageInputBox = memo(function MessageInputBox() {
     const { t } = useI18n();
-    const history = useRef<{ id: string; draft: string } | null>(null);
+    // The sent line recalled into the box (Shift+Up), the draft it replaced, and the words the box
+    // shows for it.
+    const history = useRef<{ id: string; draft: string; shown: string } | null>(null);
     const sending = useRef(false);
     const [pending, setPending] = useState(false);
     const atoms = useStore();
     const { currentMessageInputValue, updateMessageInputValue } = useStore_MessageInputValue();
-    const actions = useMessageActions();
-    // Drawn inside MessageActionsProvider (MessageContainer). Outside it, the box stops here, as it
-    // did when it read the actions of nothing.
-    if (!actions) throw new TypeError("MessageInputBox is drawn outside MessageActionsProvider");
-    const { sendMessage, startTyping, stopTyping } = actions;
+    // Drawn inside MessageActionsProvider (MessageContainer).
+    const { sendMessage, startTyping, stopTyping } = useProvidedMessageActions();
 
     const currentEnableAutoClearMessageInputBox = useSettingValue("EnableAutoClearMessageInputBox");
     const currentSendMessageButtonType = useSettingValue("SendMessageButtonType");
@@ -44,13 +42,23 @@ export const MessageInputBox = memo(function MessageInputBox() {
     const log_box_ref = useRef<HTMLTextAreaElement>(null);
 
     useLayoutEffect(() => {
-        store.text_area_ref = log_box_ref;
+        uiRefs.text_area_ref = log_box_ref;
     }, []);
 
     useEffect(() => {
         // Auto-clear and history recall also change the value without onChange.
         if (!currentMessageInputValue.data.trim()) stopTyping();
     }, [currentMessageInputValue.data, stopTyping]);
+
+    useEffect(() => {
+        // A line Mic input puts in the box while a sent line is recalled (#1622) waits after the
+        // draft too, so that leaving the recall keeps it.
+        const selection = history.current, value = currentMessageInputValue.data;
+        if (!selection || value === selection.shown) return;
+        const shown = selection.shown.trimEnd();
+        const added = value.startsWith(shown) ? value.slice(shown.length) : "";
+        history.current = { ...selection, shown: value, draft: withHeldLine(selection.draft, added) };
+    }, [currentMessageInputValue.data]);
 
     const onSubmitFunction = async (e: SubmitEvent) => {
         e.preventDefault();
@@ -105,8 +113,9 @@ export const MessageInputBox = memo(function MessageInputBox() {
             }
             const next = index + (e.key === "ArrowUp" ? -1 : 1);
             if (next >= 0 && next < rows.length) {
-                history.current = { id: rows[next].id, draft: selection?.draft ?? currentMessageInputValue.data };
-                updateMessageInputValue(rows[next].messages.original.message);
+                const shown = rows[next].messages.original.message;
+                history.current = { id: rows[next].id, draft: selection?.draft ?? currentMessageInputValue.data, shown };
+                updateMessageInputValue(shown);
             } else if (selection && next >= rows.length) {
                 updateMessageInputValue(selection.draft);
                 history.current = null;
@@ -117,7 +126,7 @@ export const MessageInputBox = memo(function MessageInputBox() {
         if (currentSendMessageButtonType.data === "show_and_disable_enter_key") return;
 
         if (e.keyCode === 13 && !e.shiftKey) {
-            onSubmitFunction(e);
+            void onSubmitFunction(e);
         }
 
     };

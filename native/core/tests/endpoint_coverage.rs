@@ -2,7 +2,7 @@
 //! (`docs/spec/reference/ipc-endpoints.md`, written from the core by `tests/spec_catalog.rs` and
 //! `tools/spec_catalog.py`): none is missing or left over, each waits for start-up exactly when
 //! the specification says so, and the immediate ones skip the queue. The endpoints retired with
-//! the Python backend are listed in `docs/voice-stack/core-integration.md`; none of them is wired.
+//! the Python backend are listed in `docs/internals/core-integration.md`; none of them is wired.
 
 mod common;
 
@@ -18,7 +18,8 @@ struct Spec {
 
 fn spec() -> Vec<Spec> {
     let text = include_str!("../../../docs/spec/reference/ipc-endpoints.md");
-    let requests = text.split("## 要求").nth(1).unwrap().split("\n## ").next().unwrap();
+    // The requests of the English version, which comes first.
+    let requests = text.split("## Requests").nth(1).unwrap().split("\n## ").next().unwrap();
     requests
         .lines()
         .filter(|line| line.starts_with("| `/"))
@@ -26,8 +27,8 @@ fn spec() -> Vec<Spec> {
             let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
             Spec {
                 endpoint: cells[0].trim_matches('`').to_string(),
-                waits: cells[2] == "待つ",
-                immediate: cells[4].contains("即時"),
+                waits: cells[2] == "waits",
+                immediate: cells[4].contains("immediate"),
             }
         })
         .collect()
@@ -53,7 +54,7 @@ fn routes() -> Routes {
 /// The endpoints listed between `<!-- {name}:begin -->` and `<!-- {name}:end -->` in the
 /// migration document: those still to wire, and those retired with the Python backend.
 fn listed(name: &str) -> BTreeSet<String> {
-    let text = include_str!("../../../docs/voice-stack/core-integration.md");
+    let text = include_str!("../../../docs/internals/core-integration.md");
     let section = text.split(&format!("<!-- {name}:begin -->")).nth(1).unwrap().split(&format!("<!-- {name}:end -->")).next().unwrap();
     section
         .split('`')
@@ -112,11 +113,12 @@ fn the_vr_panel_list_is_the_uis_and_every_entry_is_wired() {
     }
 }
 
-/// The endpoints whose answers `src-ui/logics/useReceiveRoutes.ts` hands to a hook
-/// (`{ endpoint: "/...", ... }`).
+/// The endpoints the UI receives on: those of its route manifest (`src-ui/logics/ipc/route_manifest.json`),
+/// which the UI's test `routeManifest.test.ts` writes from the route table the receive routes run
+/// with, the domains' receivers among them (#1326).
 fn ui_received_endpoints() -> BTreeSet<String> {
-    let text = include_str!("../../../src-ui/logics/useReceiveRoutes.ts");
-    text.split("endpoint: \"").skip(1).map(|rest| rest.split('"').next().unwrap().to_string()).filter(|e| e.starts_with('/')).collect()
+    let manifest: serde_json::Value = serde_json::from_str(include_str!("../../../src-ui/logics/ipc/route_manifest.json")).unwrap();
+    manifest["routes"].as_object().expect("the manifest lists its routes").keys().cloned().collect()
 }
 
 /// The voice endpoints (speech settings and status, the managed route, mute, direct voice, the
@@ -132,12 +134,12 @@ fn the_ui_receives_the_answer_of_every_voice_endpoint_the_core_serves() {
     assert_eq!(
         core.difference(&ui).collect::<Vec<_>>(),
         Vec::<&String>::new(),
-        "the core serves these voice endpoints, but src-ui/logics/useReceiveRoutes.ts drops their answers"
+        "the core serves these voice endpoints, but the UI's routes (src-ui/logics/ipc/route_manifest.json) drop their answers"
     );
     assert_eq!(
         ui.difference(&core).collect::<Vec<_>>(),
         Vec::<&String>::new(),
-        "src-ui/logics/useReceiveRoutes.ts waits for these voice endpoints, but the core does not serve them"
+        "the UI's routes (src-ui/logics/ipc/route_manifest.json) wait for these voice endpoints, but the core does not serve them"
     );
 }
 
@@ -153,5 +155,5 @@ fn the_specification_lists_what_is_wired_and_none_of_the_retired() {
     let retired = listed("retired-endpoints");
     assert!(!retired.is_empty(), "the retired endpoints were not read");
     assert!(retired.is_disjoint(&wired), "a retired endpoint is wired: {:?}", retired.intersection(&wired).collect::<Vec<_>>());
-    assert_eq!(listed("remaining-endpoints"), BTreeSet::new(), "docs/voice-stack/core-integration.md lists endpoints left to wire");
+    assert_eq!(listed("remaining-endpoints"), BTreeSet::new(), "docs/internals/core-integration.md lists endpoints left to wire");
 }

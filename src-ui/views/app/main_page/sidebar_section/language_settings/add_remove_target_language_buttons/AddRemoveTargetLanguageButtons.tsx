@@ -4,7 +4,7 @@ import { useI18n } from "@useI18n";
 import * as styles from "./AddRemoveTargetLanguageButtons.css.ts";
 import RemoveSvg from "@images/remove.svg?react";
 import AddSvg from "@images/add.svg?react";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 import { useLanguageSettings } from "@logics_main";
 

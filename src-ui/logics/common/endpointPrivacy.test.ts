@@ -2,6 +2,8 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { endpointDescription, endpointNotices, isNetworkDisconnected } from "./endpointPrivacy.ts";
+import { planBackendError } from "../errors/backendErrorRoutes.ts";
+import type { PlanContext } from "../errors/backendErrorRoutes.ts";
 
 const t = (key: string) => key;
 const cases: [boolean, string[]][] = [
@@ -57,16 +59,21 @@ test("all three URL settings use the draft warning and save bar", () => {
 });
 
 test("URL errors restore the correct field and have actionable text in both locales", () => {
-    const errors = readFileSync(new URL("../_useBackendErrorHandling.ts", import.meta.url), "utf8");
-    for (const [code, setter] of [
-        ["CONNECTION_LMSTUDIO_URL_INVALID", "updateLMStudioURL"],
-        ["CONNECTION_OLLAMA_URL_INVALID", "updateOllamaURL"],
-        ["CONNECTION_OPENAI_COMPATIBLE_URL_INVALID", "updateOpenAICompatibleURL"],
-        ["CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID", "updateCustomWhisperURL"],
+    // The routes of the core's errors (errors/backendErrorRoutes.ts) read nothing else for these codes.
+    const context: PlanContext = { limits: { mic_threshold_min: 0, mic_threshold_max: 0, speaker_threshold_min: 0, speaker_threshold_max: 0, brand_color_hex: "" },
+        cloudTranscriptionBase: () => undefined, translatorName: () => "", ocrStartErrorKey: () => null, ocrShouldRestoreSharedWindow: () => false,
+        recognitionFixOf: () => null, switchTurnedOnBy: () => null };
+    for (const [code, shown] of [
+        ["CONNECTION_LMSTUDIO_URL_INVALID", "LMStudioURL"],
+        ["CONNECTION_OLLAMA_URL_INVALID", "OllamaURL"],
+        ["CONNECTION_OPENAI_COMPATIBLE_URL_INVALID", "OpenAICompatibleURL"],
+        ["CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID", "CustomWhisperURL"],
     ]) {
-        const branch = errors.split(`case "${code}":`)[1].split("return;")[0];
-        assert.ok(branch.includes(setter));
-        assert.ok(branch.includes("showNotification_Error(localized"));
+        const kept = "https://kept.invalid/v1";
+        const plan = planBackendError({ error_code: code, message: "The URL is invalid", data: kept, endpoint: "/set/data/a_url", result: null }, context);
+        assert.deepEqual(plan.restore, { shown, value: kept }, code);
+        // An error notice in the code's own words (backend_errors), found when it is drawn.
+        assert.deepEqual([plan.notice?.level, plan.notice?.live], ["error", true], code);
         for (const lang of ["en", "ja"]) {
             const locale = readFileSync(new URL(`../../../locales/${lang}.yml`, import.meta.url), "utf8");
             assert.match(locale, new RegExp(`${code}: .*HTTPS`));

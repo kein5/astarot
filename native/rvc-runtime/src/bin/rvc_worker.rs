@@ -69,6 +69,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use astarot_onnx_runtime::{Build, CUDA_PROVIDER, DIRECTML_LIBRARY};
 use astarot_rvc_runtime::audio::StreamResampler;
 use astarot_rvc_runtime::{backend, Converter, Device, Error, FeatureExtractor, FeatureIndex, Layout, NoiseMode, Rmvpe, Stream, StreamOptions, Synthesizer, VoiceModel};
 use serde_json::{Map, Value};
@@ -124,7 +125,7 @@ impl Packets {
 /// only delays the output, which comes later by the crossfade and the search: at 80 ms, half the
 /// block (40 ms) and the search came to 50 ms, and this comes to 30 ms. A 20 ms packet is as long
 /// as the crossfade, the most a `Layout` accepts; until 2026-11-28 (#928) it had half the block,
-/// 10 ms (docs/voice-stack/rvc-low-latency-2026-11-20.md).
+/// 10 ms (docs/records/rvc-low-latency-2026-11-20.md).
 const GPU_CROSSFADE: usize = 2;
 
 /// CPU: the only layout of the Phase 2 measurements in which every block of a CPU took
@@ -159,7 +160,7 @@ const CPU_TIMED_BLOCKS: usize = 2;
 /// timed on the shortest, and the shortest it converts in time with [`AUTO_HEADROOM`] is used;
 /// the last when none is. A longer block delays the voice by as much again and leaves the GPU
 /// idle longer, which lowers its clock, so the shortest that keeps up is the one wanted
-/// (docs/voice-stack/rvc-low-latency-2026-11-20.md).
+/// (docs/records/rvc-low-latency-2026-11-20.md).
 const AUTO_BLOCK_MS: [u32; 7] = [40, 60, 80, 100, 120, 160, 200];
 /// The GPU's time for a block converted back to back, times this, must fit in the packet. At
 /// the microphone's pace the round trip's p95 was 1.2 to 1.4 times that time (an RTX 3060 Ti
@@ -171,60 +172,13 @@ const AUTO_TIMED_BLOCKS: usize = 3;
 /// converts 0.5 s blocks of its own whatever the packets.
 const AUTO_CPU_PACKET_MS: u32 = 40;
 
-#[cfg(target_os = "linux")]
-const ORT_LIBRARY: &str = "libonnxruntime.so";
-#[cfg(windows)]
-const ORT_LIBRARY: &str = "onnxruntime.dll";
-/// The CUDA provider; a runtime set up for the CPU has none.
-#[cfg(target_os = "linux")]
-const CUDA_PROVIDER: &str = "libonnxruntime_providers_cuda.so";
-#[cfg(windows)]
-const CUDA_PROVIDER: &str = "onnxruntime_providers_cuda.dll";
-/// CUDA 13 and cuDNN 9, loaded from the runtime folder before ONNX Runtime's CUDA provider
-/// needs them, so nothing depends on the system's library search path.
-#[cfg(target_os = "linux")]
-const GPU_LIBRARIES: &[&str] = &[
-    "libcudart.so.13",
-    "libcublasLt.so.13",
-    "libcublas.so.13",
-    "libcurand.so.10",
-    "libnvrtc-builtins.so.13.4",
-    "libnvrtc.so.13",
-    "libcudnn.so.9",
-    "libcudnn_graph.so.9",
-    "libcudnn_ops.so.9",
-    "libcudnn_heuristic.so.9",
-    "libcudnn_cnn.so.9",
-    "libcudnn_adv.so.9",
-    "libcudnn_ext.so.9",
-    "libcudnn_engines_precompiled.so.9",
-    "libcudnn_engines_runtime_compiled.so.9",
-    "libcudnn_engines_tensor_ir.so.9",
-];
-/// DirectML itself, beside the DirectML build of ONNX Runtime; loaded first, because the
-/// loader does not look beside `onnxruntime.dll`.
-const DIRECTML_LIBRARY: &str = "DirectML.dll";
-#[cfg(windows)]
-const GPU_LIBRARIES: &[&str] = &[
-    "cudart64_13.dll",
-    "cublasLt64_13.dll",
-    "cublas64_13.dll",
-    "curand64_10.dll",
-    "nvrtc-builtins64_134.dll",
-    "nvrtc64_130_0.dll",
-    "cudnn64_9.dll",
-    "cudnn_graph64_9.dll",
-    "cudnn_ops64_9.dll",
-    "cudnn_heuristic64_9.dll",
-    "cudnn_cnn64_9.dll",
-    "cudnn_adv64_9.dll",
-    "cudnn_ext64_9.dll",
-    "cudnn_engines_precompiled64_9.dll",
-    "cudnn_engines_runtime_compiled64_9.dll",
-    "cudnn_engines_tensor_ir64_9.dll",
-];
+/// ONNX Runtime's library in a runtime's library folder.
+fn ort_library(folder: &Path) -> PathBuf {
+    folder.join(astarot_onnx_runtime::library_name())
+}
 
-/// Why the worker could not become ready: the codes of `protocol.WORKER_FAILURES`.
+/// Why the worker could not become ready: the codes the owner takes in place of `ready`, the rows
+/// of `Stage::WorkerReady` in `astarot-voice-conversion`'s table (`code.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failure {
     GpuUnavailable,
@@ -256,11 +210,33 @@ impl Failure {
 }
 
 /// A protocol or conversion error after start: the worker stops, the owner reports it.
-#[derive(Debug)]
-struct Stop(&'static str);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    ConversionInvalid,
+    OutputClosed,
+    Eof,
+    PacketInvalid,
+    InputInvalid,
+    /// The PC cannot convert in time; the one stop the worker tells the owner about.
+    Overrun,
+    Stalled,
+    PassthroughForbidden,
+}
 
-/// The PC cannot convert in time; the one stop the worker tells the owner about.
-const OVERRUN: &str = "vc_capture_overrun";
+impl Stop {
+    fn code(self) -> &'static str {
+        match self {
+            Stop::ConversionInvalid => "vc_conversion_invalid",
+            Stop::OutputClosed => "vc_worker_output_closed",
+            Stop::Eof => "vc_worker_eof",
+            Stop::PacketInvalid => "vc_packet_invalid",
+            Stop::InputInvalid => "vc_input_invalid",
+            Stop::Overrun => "vc_capture_overrun",
+            Stop::Stalled => "vc_worker_stalled",
+            Stop::PassthroughForbidden => "vc_passthrough_forbidden",
+        }
+    }
+}
 
 /// A packet's header and audio.
 type Packet = (Map<String, Value>, Vec<u8>);
@@ -364,20 +340,15 @@ fn options() -> Result<(HashMap<String, String>, bool), String> {
     Ok((values, probe))
 }
 
-/// Loads the GPU libraries from `<runtime>/lib`; false when one cannot be loaded.
+/// Loads the CUDA and cuDNN libraries from `<runtime>/lib` before ONNX Runtime's CUDA provider
+/// needs them, so nothing depends on the system's library search path. The list is the app's
+/// own (`astarot_onnx_runtime::Build::Cuda`, #1347). False when one cannot be loaded.
 fn load_gpu_libraries(lib: &Path) -> bool {
-    // A library can need one listed after it; load what can be loaded until nothing
-    // more can, so the list need not follow every dependency exactly.
-    let mut pending: Vec<&str> = GPU_LIBRARIES.to_vec();
-    while !pending.is_empty() {
-        let before = pending.len();
-        pending.retain(|name| ort::util::preload_dylib(lib.join(name)).is_err());
-        if pending.len() == before {
-            eprintln!("astarot-rvc-worker: {} GPU libraries could not be loaded from the runtime", pending.len());
-            return false;
-        }
+    let missing = astarot_onnx_runtime::preload_build(lib, Build::Cuda);
+    if !missing.is_empty() {
+        eprintln!("astarot-rvc-worker: {} GPU libraries could not be loaded from the runtime", missing.len());
     }
-    true
+    missing.is_empty()
 }
 
 /// The folder with the DirectML build of ONNX Runtime: `--directml`, else `<runtime>/lib`
@@ -411,8 +382,7 @@ fn plan(choice: Choice, lib: &Path, has_cuda: bool, directml: Option<&Path>, mut
 /// needs it loaded first: the loader does not look beside `onnxruntime.dll`). False when it is
 /// there and cannot be loaded.
 fn preload_directml(folder: &Path) -> bool {
-    let library = folder.join(DIRECTML_LIBRARY);
-    !library.is_file() || ort::util::preload_dylib(&library).is_ok()
+    !folder.join(DIRECTML_LIBRARY).is_file() || astarot_onnx_runtime::preload_build(folder, Build::DirectMl).is_empty()
 }
 
 /// Whether `Auto` passes over DirectML for the GPU it would run on: an integrated one, which
@@ -427,7 +397,7 @@ fn directml_on_integrated_gpu() -> bool {
     match backend::directml_adapters() {
         Ok(adapters) => auto_skips_directml(backend::preferred_adapter(&adapters)),
         Err(error) => {
-            eprintln!("astarot-rvc-worker: the GPUs could not be listed: {error}");
+            eprintln!("astarot-rvc-worker: the GPUs could not be listed: {}", error.cause());
             false
         }
     }
@@ -454,8 +424,8 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
         }
         (folder, device) = (lib.clone(), Device::Cpu);
     }
-    backend::load_runtime(&folder.join(ORT_LIBRARY)).map_err(|error| {
-        eprintln!("astarot-rvc-worker: ONNX Runtime could not be loaded: {error}");
+    backend::load_runtime(&ort_library(&folder)).map_err(|error| {
+        eprintln!("astarot-rvc-worker: ONNX Runtime could not be loaded: {}", error.cause());
         Failure::RuntimeIncomplete
     })?;
     if conversion && choice == Choice::Auto && device == Device::DirectMl && directml_on_integrated_gpu() {
@@ -466,7 +436,7 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
         // Whether the GPU works at all, before any model: GPU errors from a real model's
         // session cannot be told apart from problems with the model.
         if let Err(error) = backend::check_device(device) {
-            eprintln!("astarot-rvc-worker: GPU ({device:?}): {error}");
+            eprintln!("astarot-rvc-worker: GPU ({device:?}): {}", error.cause());
             match (choice, &error) {
                 (Choice::Auto, Error::DeviceUnavailable(_)) => device = Device::Cpu,
                 _ => return Err(classify(&error, device, Failure::RuntimeIncomplete)),
@@ -475,7 +445,7 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
     }
     if device == Device::Cpu {
         backend::check_device(Device::Cpu).map_err(|error| {
-            eprintln!("astarot-rvc-worker: CPU: {error}");
+            eprintln!("astarot-rvc-worker: CPU: {}", error.cause());
             Failure::RuntimeIncomplete
         })?;
     }
@@ -484,11 +454,12 @@ fn load_runtime(runtime: &Path, directml: Option<&Path>, choice: Choice, convers
 
 /// What a loading error says about what the user can do.
 fn classify(error: &Error, device: Device, otherwise: Failure) -> Failure {
+    // Every kind of error is named, so that a new one has to say what it means for the user.
     match error {
         Error::DeviceUnavailable(_) if device == Device::DirectMl => Failure::DirectMlUnavailable,
         Error::DeviceUnavailable(_) => Failure::GpuUnavailable,
         Error::Io(_) => Failure::ModelMissing,
-        _ => otherwise,
+        Error::Format { .. } | Error::Unsupported { .. } | Error::Invalid(_) | Error::Backend(_) => otherwise,
     }
 }
 
@@ -542,7 +513,8 @@ fn load(arguments: &Arguments) -> Result<(Stream, Profile), Failure> {
     // block times with a third less CPU and 8 threads instead of 77 (README, "Application
     // worker").
     backend::set_intra_threads(arguments.threads.or(Some(if device.is_gpu() { GPU_INTRA_THREADS } else { cpu_intra_threads() })));
-    let log = |what: &str, error: &Error| eprintln!("astarot-rvc-worker: {what}: {error}");
+    // The cause, not the error's text: a library's message may hold a path (#1350).
+    let log = |what: &str, error: &Error| eprintln!("astarot-rvc-worker: {what}: {}", error.cause());
     let model = VoiceModel::load(&arguments.model).map_err(|error| {
         log("voice model", &error);
         match error {
@@ -655,7 +627,7 @@ fn load(arguments: &Arguments) -> Result<(Stream, Profile), Failure> {
 fn finish(mut stream: Stream, profile: Profile) -> Result<(Stream, Profile), Failure> {
     if profile.device == Device::Cpu {
         let fastest = cpu_block_time(&mut stream).map_err(|error| {
-            eprintln!("astarot-rvc-worker: conversion: {error}");
+            eprintln!("astarot-rvc-worker: conversion: {}", error.cause());
             Failure::CheckpointIncomplete
         })?;
         if !cpu_keeps_up(fastest, profile.layout) {
@@ -706,8 +678,8 @@ impl BlockCache {
             _ => "-".into(),
         };
         let library = match device {
-            Device::DirectMl => arguments.directml.as_deref().map(|dir| dir.join(ORT_LIBRARY)),
-            _ => Some(arguments.runtime.join("lib").join(ORT_LIBRARY)),
+            Device::DirectMl => arguments.directml.as_deref().map(ort_library),
+            _ => Some(ort_library(&arguments.runtime.join("lib"))),
         };
         let text = format!("{BLOCK_CACHE_VERSION}|{device:?}|{gpu}|{}|{index}|{}|{:?}", stamp(&arguments.model)?, library.as_deref().and_then(stamp).unwrap_or_default(), arguments.threads);
         Some(format!("{:016x}", fnv1a(text.as_bytes())))
@@ -854,7 +826,7 @@ impl Live {
         let low = self.input.process(samples);
         let output = convert_block(&mut self.stream, &mut self.output, &low)?;
         if output.len() != self.frames {
-            return Err(Stop("vc_conversion_invalid"));
+            return Err(Stop::ConversionInvalid);
         }
         Ok(output)
     }
@@ -863,12 +835,12 @@ impl Live {
 /// One stream block of 16 kHz input to 48 kHz output.
 fn convert_block(stream: &mut Stream, output: &mut StreamResampler, low: &[f32]) -> Result<Vec<f32>, Stop> {
     let converted = stream.process(low).map_err(|error| {
-        eprintln!("astarot-rvc-worker: conversion failed: {error}");
-        Stop("vc_conversion_invalid")
+        eprintln!("astarot-rvc-worker: conversion failed: {}", error.cause());
+        Stop::ConversionInvalid
     })?;
     let converted = output.process(&converted);
     if converted.iter().any(|sample| !sample.is_finite()) {
-        return Err(Stop("vc_conversion_invalid"));
+        return Err(Stop::ConversionInvalid);
     }
     Ok(converted)
 }
@@ -987,7 +959,7 @@ fn encode(header: &Map<String, Value>, pcm: &[u8]) -> Vec<u8> {
 }
 
 fn write_packet(output: &mut impl Write, header: &Map<String, Value>, pcm: &[u8]) -> Result<(), Stop> {
-    output.write_all(&encode(header, pcm)).and_then(|_| output.flush()).map_err(|_| Stop("vc_worker_output_closed"))
+    output.write_all(&encode(header, pcm)).and_then(|_| output.flush()).map_err(|_| Stop::OutputClosed)
 }
 
 fn object(pairs: &[(&str, Value)]) -> Map<String, Value> {
@@ -1000,21 +972,21 @@ fn read_packet(input: &mut impl Read) -> Result<Option<Packet>, Stop> {
     match input.read_exact(&mut prefix) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(_) => return Err(Stop("vc_worker_eof")),
+        Err(_) => return Err(Stop::Eof),
     }
     let length = u32::from_le_bytes(prefix[4..].try_into().unwrap()) as usize;
     if &prefix[..4] != b"VVC1" || !(1..=MAX_HEADER).contains(&length) {
-        return Err(Stop("vc_packet_invalid"));
+        return Err(Stop::PacketInvalid);
     }
     let mut text = vec![0u8; length];
-    input.read_exact(&mut text).map_err(|_| Stop("vc_worker_eof"))?;
-    let header: Map<String, Value> = serde_json::from_slice(&text).map_err(|_| Stop("vc_packet_invalid"))?;
-    let size = header.get("pcm_bytes").and_then(Value::as_u64).ok_or(Stop("vc_packet_invalid"))? as usize;
+    input.read_exact(&mut text).map_err(|_| Stop::Eof)?;
+    let header: Map<String, Value> = serde_json::from_slice(&text).map_err(|_| Stop::PacketInvalid)?;
+    let size = header.get("pcm_bytes").and_then(Value::as_u64).ok_or(Stop::PacketInvalid)? as usize;
     if size > MAX_PCM_BYTES || !size.is_multiple_of(2) {
-        return Err(Stop("vc_packet_invalid"));
+        return Err(Stop::PacketInvalid);
     }
     let mut pcm = vec![0u8; size];
-    input.read_exact(&mut pcm).map_err(|_| Stop("vc_worker_eof"))?;
+    input.read_exact(&mut pcm).map_err(|_| Stop::Eof)?;
     Ok(Some((header, pcm)))
 }
 
@@ -1039,7 +1011,7 @@ fn require_input(header: &Map<String, Value>, pcm: &[u8], session: &str, sequenc
     if valid {
         Ok(())
     } else {
-        Err(Stop("vc_input_invalid"))
+        Err(Stop::InputInvalid)
     }
 }
 
@@ -1084,21 +1056,21 @@ impl Answers {
         match self {
             Answers::Direct(live) => live.convert(samples),
             Answers::Background { input, to_thread, from_thread, playout, late } => {
-                to_thread.send(input.process(samples)).map_err(|_| Stop("vc_conversion_invalid"))?;
+                to_thread.send(input.process(samples)).map_err(|_| Stop::ConversionInvalid)?;
                 loop {
                     let on_time = match from_thread.try_recv() {
                         Ok(Converted::Block(number, audio)) => playout.add(number, audio),
                         Ok(Converted::Dropped) => false,
                         Ok(Converted::Failed(stop)) => return Err(stop),
                         Err(mpsc::TryRecvError::Empty) => break,
-                        Err(mpsc::TryRecvError::Disconnected) => return Err(Stop("vc_conversion_invalid")),
+                        Err(mpsc::TryRecvError::Disconnected) => return Err(Stop::ConversionInvalid),
                     };
                     late.push_back(!on_time);
                     if late.len() > CPU_LATE_WINDOW {
                         late.pop_front();
                     }
                     if late.iter().filter(|&&late| late).count() * 2 > CPU_LATE_WINDOW {
-                        return Err(Stop(OVERRUN));
+                        return Err(Stop::Overrun);
                     }
                 }
                 Ok(playout.next())
@@ -1143,14 +1115,14 @@ fn serve(live: Live, profile: Profile, session: &str) -> Result<(), Stop> {
             Ok(Ok(Some(packet))) => packet,
             Ok(Ok(None)) => return Ok(()),
             Ok(Err(stop)) => return Err(stop),
-            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Stop("vc_worker_stalled")),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Stop("vc_worker_eof")),
+            Err(mpsc::RecvTimeoutError::Timeout) => return Err(Stop::Stalled),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Stop::Eof),
         };
         require_input(&header, &pcm, session, sequence, profile.packets)?;
         let converted = to_pcm(&answers.convert(&to_samples(&pcm))?);
         // The owner refuses an output identical to a non-silent input; say so first.
         if converted == pcm && pcm.iter().any(|&byte| byte != 0) {
-            return Err(Stop("vc_passthrough_forbidden"));
+            return Err(Stop::PassthroughForbidden);
         }
         // Exact silence is the CPU's lead or a block that came too late; converted audio is
         // never exactly zero.
@@ -1226,9 +1198,10 @@ fn main() -> ExitCode {
     };
     match serve(Live::new(stream, profile.packets), profile, &arguments.session) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(Stop(code)) => {
+        Err(stop) => {
+            let code = stop.code();
             eprintln!("astarot-rvc-worker: stopped: {code}");
-            if code == OVERRUN {
+            if stop == Stop::Overrun {
                 // Instead of the next answer: the owner stops with this code.
                 let failed = object(&[("type", "failed".into()), ("protocol", 1.into()), ("session", arguments.session.as_str().into()), ("code", code.into())]);
                 let _ = write_packet(&mut std::io::stdout().lock(), &failed, &[]);
@@ -1399,6 +1372,18 @@ mod tests {
     }
 
     #[test]
+    fn libraries_that_do_not_load_are_told_apart() {
+        let dir = std::env::temp_dir().join(format!("astarot-rvc-worker-libraries-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // No CUDA libraries in the folder: CUDA cannot be used.
+        assert!(!load_gpu_libraries(&dir));
+        // A DirectML.dll that is not a library: the DirectML build cannot be loaded.
+        std::fs::write(dir.join(DIRECTML_LIBRARY), b"not a library").unwrap();
+        assert!(!preload_directml(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_cpu_that_cannot_convert_a_block_in_its_time_does_not_start() {
         // 0.5 s blocks on the CPU.
         assert!(cpu_keeps_up(Duration::from_millis(320), CPU_LAYOUT));
@@ -1439,7 +1424,7 @@ mod tests {
     fn directml_lists_this_pcs_gpus() {
         let Some(folder) = std::env::var_os("ASTAROT_TEST_DIRECTML_LIB").map(PathBuf::from) else { return };
         assert!(preload_directml(&folder));
-        backend::load_runtime(&folder.join(ORT_LIBRARY)).unwrap();
+        backend::load_runtime(&ort_library(&folder)).unwrap();
         let adapters = backend::directml_adapters().unwrap();
         for adapter in &adapters {
             println!("{adapter:?}");
@@ -1532,6 +1517,38 @@ mod tests {
         assert_eq!(chosen(15), 40, "the desktop");
         // Between the steps, and a GPU that keeps up with none.
         assert_eq!((chosen(72), chosen(86), chosen(115), chosen(143), chosen(500)), (120, 160, 200, 200, 200));
+    }
+
+    #[test]
+    fn a_changed_onnx_runtime_library_is_timed_again() {
+        let dir = std::env::temp_dir().join(format!("astarot-block-cache-library-{}", std::process::id()));
+        let (lib, directml) = (dir.join("lib"), dir.join("directml"));
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&directml).unwrap();
+        let model = dir.join("voice.pth");
+        std::fs::write(&model, b"model").unwrap();
+        std::fs::write(ort_library(&lib), b"cuda build").unwrap();
+        std::fs::write(ort_library(&directml), b"directml build").unwrap();
+        let values: HashMap<String, String> = [
+            ("runtime", dir.to_str().unwrap()),
+            ("directml", directml.to_str().unwrap()),
+            ("model", model.to_str().unwrap()),
+            ("session", "0123456789abcdef0123456789abcdef"),
+            ("block-ms", "auto"),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let arguments = parse(values).unwrap();
+        let key = |device: Device| BlockCache::key("GPU", &arguments, device).unwrap();
+        let (cuda, dml) = (key(Device::Cuda), key(Device::DirectMl));
+        // CUDA converts with the runtime's library, DirectML with its own folder's.
+        std::fs::write(ort_library(&lib), b"another cuda build").unwrap();
+        assert_ne!(key(Device::Cuda), cuda, "CUDA's library changed");
+        assert_eq!(key(Device::DirectMl), dml, "DirectML's did not");
+        std::fs::write(ort_library(&directml), b"another directml build").unwrap();
+        assert_ne!(key(Device::DirectMl), dml);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

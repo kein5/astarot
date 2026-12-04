@@ -10,7 +10,7 @@ The exchanges in typical scenes. This is not every scene: the ones chosen show s
 sequenceDiagram
   autonumber
   participant UI as UI (main)
-  participant S as Sidecar
+  participant S as Core
   participant Net as Network
   UI->>S: backend_start (from 0.5.0 the core inside the app, up to 0.4 bin/vrct-vox-sidecar)
   Note over S: The receiver and 3 workers start first.<br/>Requests with status False are held back with 423
@@ -33,7 +33,7 @@ sequenceDiagram
   end
 ```
 
-- When the sidecar writes a line other than a warning to stderr, the UI shows a persistent notification.
+- When the core writes a line other than a warning to stderr, the UI shows a persistent notification.
 - `/run/enable_ai_models` is false only when the translation engine of the selected tab is CTranslate2 and its built-in model is missing. The UI shows no notification in that case. While the conversation is empty, the conversation area shows what is missing, together with a way to set it up ([Initialization, offline use and missing capabilities](cross-cutting.md#初期化中オフライン能力の不足)).
 - For the branches on a failed spawn and on failed initialization items, and for how remounts and manual retries are handled, see [Startup and initialization](ipc-protocol.md#起動と初期化).
 
@@ -44,7 +44,7 @@ sequenceDiagram
   autonumber
   participant P as Settings screen
   participant UI as UI (logic)
-  participant S as Sidecar
+  participant S as Core
   participant F as config.json
   P->>UI: Change a value (a switch, or a field on Enter or when focus leaves it)
   UI->>UI: Set the value to pending
@@ -66,7 +66,7 @@ When the languages or the translation engine change, these notifications arrive 
 ```mermaid
 sequenceDiagram
   participant UI
-  participant S as Sidecar
+  participant S as Core
   UI->>S: /set/data/selected_target_languages
   opt A language the engine does not support
     S-->>UI: /run/selected_your_languages, /run/selected_target_languages
@@ -86,7 +86,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant UI as UI
-  participant S as Sidecar
+  participant S as Core
   participant T as Translation engine
   participant V as VRChat (OSC)
   participant W as WebSocket, OBS
@@ -129,7 +129,7 @@ For the row's state when sending fails, see [the data format of conversation mes
 sequenceDiagram
   autonumber
   participant UI
-  participant S as Sidecar
+  participant S as Core
   participant Mic as Microphone
   participant E as Speech recognition engine
   participant V as VRChat (OSC)
@@ -157,6 +157,7 @@ sequenceDiagram
 
 - The speaker side (Listening) follows the same flow: it recognizes in the target languages and translates into your language. It sends to VRChat only when "Send received message to VRChat" is on, and the notification is `/run/transcription_receive_speaker_message`.
 - On Linux, and on Windows with the bundled server chosen for real-time captions, the Mic input switch starts real-time speech recognition, and the results arrive as `/run/realtime_caption`. With the bundled server, each switch starts the server it uses on its own (#1242): Mic input's (`asr`), and Listening's own (`asr_listening`) while Listening has a model of its own; otherwise Listening uses `asr` too. A server a switch started stops once no source uses it. No setting turns this off (#1396, decided on 2026-11-28): a `start_server` that an earlier version saved is read and left out, and the settings page has no start or stop for these servers. It shows the state of each, Mic input's and Listening's own. A server that hangs is started again by turning its switch off and on. The start and stop of each input on the realtime captions page are shown for an external server only: with the bundled server, the main window's and the tray's switches are the one way to start captions (#1396 ★3). When Listening's own server does not fit in the GPU memory beside Mic input's, the Listening switch is refused with `realtime_asr_models_do_not_fit`, and nothing else changes. `/get/data/realtime_asr_models` lists the models of a source's server (`{"source": "speaker"}`, Mic input's without one).
+- With "Pre-start ASR and TTS servers at launch" on (`START_SPEECH_SERVERS_AT_LAUNCH`, off by default; #1154, model B decided on 2026-11-28), the core starts, after the start-up, the bundled servers that the switches would start now, one after another: Mic input's and Listening's own ASR servers (only for a source that uses the bundled server), then the TTS servers of the languages TTS reads, with translation counted as on. No switch turns on. A server started this way runs until the first switch that uses it is turned on. That switch takes it over without starting it again, and from then on the server stops with the switch, like one the switch started. Turning another switch on or off does not stop it.
 
 ## Text to speech and stopping
 
@@ -165,7 +166,7 @@ sequenceDiagram
   autonumber
   participant UI
   participant R as Receiver thread
-  participant S as Sidecar (worker)
+  participant S as Core (worker)
   participant Srv as Speech server
   participant Out as Output device
   UI->>S: /run/enable_tts {generation}
@@ -198,7 +199,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant P as Settings screen
-  participant S as Sidecar
+  participant S as Core
   participant C as Cloud service
   P->>S: /set/data/groq_whisper_auth_key (Enter, or focus leaving the key field)
   S->>C: Get the model list (Deepgram checks with /v1/auth/token)
@@ -232,7 +233,7 @@ Starting and stopping classic transcription and the volume meter, Auto selection
 sequenceDiagram
   autonumber
   participant UI as UI（main）
-  participant S as サイドカー
+  participant S as 中核
   participant Net as ネットワーク
   UI->>S: backend_start（0.5.0 からアプリの中の中核。0.4 までは bin/vrct-vox-sidecar）
   Note over S: 受信とワーカー3本が先に動く。<br/>status False の要求は423で待たせる
@@ -255,7 +256,7 @@ sequenceDiagram
   end
 ```
 
-- サイドカーのstderrに警告以外の行が出たら、UIは消えない通知を出す。
+- 中核のstderrに警告以外の行が出たら、UIは消えない通知を出す。
 - `/run/enable_ai_models`が偽になるのは、選択中のタブの翻訳エンジンがCTranslate2で、その内蔵モデルがないときだけである。UIはこのとき通知を出さない。足りないものは、会話が空のあいだ、用意する入口と一緒に会話欄へ表示する（[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)）。
 - spawn失敗と初期化項目の失敗の分岐、再マウントと手動再試行の扱いは[起動と初期化](ipc-protocol.md#起動と初期化)を参照する。
 
@@ -266,7 +267,7 @@ sequenceDiagram
   autonumber
   participant P as 設定画面
   participant UI as UI（ロジック）
-  participant S as サイドカー
+  participant S as 中核
   participant F as config.json
   P->>UI: 値を変える（スイッチ、またはEnterか欄を離れたときの文字の欄）
   UI->>UI: 値を pending にする
@@ -288,7 +289,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
   participant UI
-  participant S as サイドカー
+  participant S as 中核
   UI->>S: /set/data/selected_target_languages
   opt エンジンが対応しない言語
     S-->>UI: /run/selected_your_languages、/run/selected_target_languages
@@ -308,7 +309,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant UI as UI
-  participant S as サイドカー
+  participant S as 中核
   participant T as 翻訳エンジン
   participant V as VRChat（OSC）
   participant W as WebSocket・OBS
@@ -351,7 +352,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant UI
-  participant S as サイドカー
+  participant S as 中核
   participant Mic as マイク
   participant E as 音声認識エンジン
   participant V as VRChat（OSC）
@@ -379,6 +380,7 @@ sequenceDiagram
 
 - スピーカー側（聞き取り）は同じ流れで、相手の言語で認識し、自分の言語へ訳す。VRChatへ送るのは「受信したメッセージをVRChatに送信する」がオンのときだけで、通知は`/run/transcription_receive_speaker_message`になる。
 - Linuxと、リアルタイム字幕で同梱サーバーを選んだWindowsでは、マイク入力のスイッチがリアルタイム音声認識を始め、結果は`/run/realtime_caption`で届く。同梱サーバーでは、それぞれのスイッチが自分の使うサーバーを単独で起動する（#1242）。マイク入力は`asr`、聞き取りは自分のモデルを持つ間は`asr_listening`で、そうでないときは聞き取りも`asr`を使う。スイッチが起動したサーバーは、使う入力がなくなると止める。これをオフにする設定はない（#1396、2026-11-28の決定）。以前の版が保存した`start_server`は読んで捨て、設定画面にもこれらのサーバーの起動と停止はない。設定画面はマイク入力のサーバーと聞き取りのサーバーのそれぞれの状態を示す。固まったサーバーは、そのスイッチを切って入れ直すと起動し直す。リアルタイム字幕のページの入力ごとの開始と停止は、外部サーバーのときだけ出す。同梱サーバーでは、字幕を始める方法はメイン画面とシステムトレイのスイッチだけである（#1396の★3）。聞き取りのサーバーがマイク入力のサーバーと一緒にはGPUのメモリに収まらないときは、聞き取りのスイッチを`realtime_asr_models_do_not_fit`で断り、ほかには何も変えない。`/get/data/realtime_asr_models`は、入力が使うサーバーのモデルを返す（`{"source": "speaker"}`。省略するとマイク入力）。
+- 「起動時にASR・TTSサーバーを事前起動」（`START_SPEECH_SERVERS_AT_LAUNCH`、既定はオフ。#1154、2026-11-28に決めたモデルのB）がオンのときは、中核は起動の処理のあとで、今スイッチを入れたら起動する同梱サーバーを1つずつ起動する。順番は、マイク入力と聞き取りのASRサーバー（同梱サーバーを使う入力の分だけ）、次に読み上げが読む言語のTTSサーバーで、翻訳はオンとして数える。スイッチはどれもオンにならない。こうして起動したサーバーは、それを使うスイッチを初めて入れるまで動き続ける。そのスイッチはサーバーを起動し直さずに引き継ぎ、それからはスイッチが起動したサーバーと同じく、スイッチと一緒に止まる。ほかのスイッチを入れたり切ったりしても止まらない。
 
 ## 読み上げと停止
 
@@ -387,7 +389,7 @@ sequenceDiagram
   autonumber
   participant UI
   participant R as 受信スレッド
-  participant S as サイドカー（ワーカー）
+  participant S as 中核（ワーカー）
   participant Srv as 音声サーバー
   participant Out as 出力デバイス
   UI->>S: /run/enable_tts {generation}
@@ -420,7 +422,7 @@ sequenceDiagram
 sequenceDiagram
   autonumber
   participant P as 設定画面
-  participant S as サイドカー
+  participant S as 中核
   participant C as クラウドのサービス
   P->>S: /set/data/groq_whisper_auth_key（Enterか、キーの欄を離れたとき）
   S->>C: モデル一覧の取得（Deepgram は /v1/auth/token で確認）

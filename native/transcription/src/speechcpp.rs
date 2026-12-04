@@ -147,7 +147,8 @@ pub fn vrchat_terms() -> &'static [String] {
     TERMS.get_or_init(|| terms_in(VRCHAT_TERMS_TEXT))
 }
 
-fn written_form(term: &str) -> &str {
+/// How a term is written: the part before its readings (`猫=ねこ` is written `猫`).
+pub fn written_form(term: &str) -> &str {
     term.split_once('=').map_or(term, |(written, _)| written)
 }
 
@@ -192,6 +193,28 @@ pub fn prompt_text(terms: &[String]) -> String {
         text = candidate;
     }
     text
+}
+
+/// What separates the pieces of a list as the hint writes it: its commas and its colon, and the
+/// other marks a model may put in their place.
+const LIST_SEPARATORS: &[char] = &['、', ',', '，', '・', ':', '：', ';', '；', '。', '.', '\n'];
+
+/// `echoes_vocabulary` (#1508): whether a transcript is the vocabulary hint read back instead of
+/// speech. With nothing to hear, a model given the hint as its prompt (Qwen3-ASR on speech.cpp)
+/// can write the hint itself: "VRChat用語: VRChat、VRC、インスタンス、…". Such a transcript is
+/// a list of at least three pieces between its commas and colons, at least four in five of them
+/// the hint's prefix or one of its `terms` (letter case and spaces aside). A sentence that uses a
+/// term or two is speech, and so is a list of other words.
+pub fn echoes_vocabulary(text: &str, terms: &[String]) -> bool {
+    let key = |piece: &str| piece.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect::<String>();
+    let pieces: Vec<String> = text.split(LIST_SEPARATORS).map(key).filter(|piece| !piece.is_empty()).collect();
+    if pieces.len() < 3 {
+        return false;
+    }
+    let known: Vec<String> =
+        terms.iter().map(|term| key(written_form(term))).chain(std::iter::once(key(PROMPT_PREFIX.trim_end_matches([':', ' '])))).collect();
+    let listed = pieces.iter().filter(|piece| known.contains(piece)).count();
+    listed * 5 >= pieces.len() * 4
 }
 
 /// `request_options`: the transcription members for a model with these option names.
@@ -269,6 +292,31 @@ mod tests {
         assert_eq!(request_options(&["prompt".into()], &terms)["prompt"], "VRChat用語: VRChat、集会");
         assert!(request_options(&["language".into()], &terms).is_empty());
         assert!(request_options(&["keywords".into()], &[]).is_empty());
+    }
+
+    // #1508: the hint read back is a list of its own terms; speech that uses terms is not.
+    #[test]
+    fn the_vocabulary_hint_read_back_is_told_from_speech() {
+        let terms = merged_terms(&json!({ "builtin": true, "terms": ["猫=ねこ"] }));
+        let hint = prompt_text(&terms);
+        assert!(hint.starts_with("VRChat用語: 猫、VRChat、VRC、インスタンス"), "{hint}");
+        assert!(echoes_vocabulary(&hint, &terms));
+        // As a model writes it back: other commas, other letter case, cut off in a term.
+        assert!(echoes_vocabulary("VRChat用語：vrchat, VRC, インスタンス, ワールド, アバター, ポータル, ミラー, Fre", &terms));
+        assert!(echoes_vocabulary("VRChat、VRC、インスタンス", &terms));
+        assert!(echoes_vocabulary("インスタンス・ワールド・アバター・ミラー・フレンド。", &terms));
+        assert!(echoes_vocabulary("New User、Known User、Trusted User", &terms), "terms with spaces");
+        // Speech.
+        assert!(!echoes_vocabulary("VRCでフレンドとワールドに行った", &terms));
+        assert!(!echoes_vocabulary("VRChatのワールド、楽しいね", &terms));
+        assert!(!echoes_vocabulary("ワールドに行こう、アバター、ミラー、フレンド", &terms), "one in four pieces is speech");
+        assert!(!echoes_vocabulary("りんご、みかん、ぶどう", &terms));
+        assert!(!echoes_vocabulary("しかも。", &terms));
+        assert!(!echoes_vocabulary("", &terms));
+        // The hint's prefix alone is not a term among others.
+        assert!(!echoes_vocabulary("VRChat用語: 犬、鳥、魚", &terms));
+        // Without a vocabulary, only lists of the prefix could match, and a list has three pieces.
+        assert!(!echoes_vocabulary("VRChat、VRC、インスタンス", &[]));
     }
 
     // The option shapes speech.cpp 0.10.0 lists for Qwen3-ASR-0.6B and Haas-ja v1.0

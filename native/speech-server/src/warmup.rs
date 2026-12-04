@@ -4,18 +4,19 @@
 //! driver to build its kernels. Doing that here keeps the first one from being lost. No
 //! microphone, router or queue is involved, and the result is thrown away. A warm-up that
 //! fails only means the first real request is slow, so it never stops the server.
+//!
+//! Which request a profile's server gets is its [`WarmUp`] in [`crate::profiles::PROFILES`].
 
 use std::time::{Duration, Instant};
 
+use astarot_server_runner::http::{request, Body, Cancel};
 use serde_json::{json, Value};
 
-use crate::http::{request, Body, Cancel};
+use crate::profiles::WarmUp;
 use crate::settings::Profile;
 
-/// A sentence of this length is what builds the kernels: on an RTX 3060 Ti with an empty
-/// cache a one-syllable request took 0.08 s and the next sentence still waited 8 s.
-pub const TEXT: &str = "こんにちは、今日はよろしくお願いします。";
-/// Likewise 2 s of noise warmed nothing, and after 6 s real speech took 0.08 s.
+/// Likewise 2 s of noise warmed nothing, and after 6 s real speech took 0.08 s (the sentence of a
+/// [`WarmUp::Speak`] is long enough for the same reason).
 pub const NOISE_SECONDS: usize = 6;
 const RATE: usize = 16000;
 
@@ -60,17 +61,17 @@ fn on_gpu(models: &[Value], task: &str) -> Option<String> {
     })
 }
 
-/// The request that speaks `text` and returns raw PCM, which the callers throw away.
-pub(crate) fn speech_request(text: &str, seed: Option<u64>) -> Vec<u8> {
-    let mut body = json!({"input": text, "voice": "none", "language": "ja", "response_format": "pcm"});
+/// The request that speaks `text` in `language` and returns raw PCM, which the callers throw away.
+pub(crate) fn speech_request(text: &str, language: &str, seed: Option<u64>) -> Vec<u8> {
+    let mut body = json!({"input": text, "voice": "none", "language": language, "response_format": "pcm"});
     if let Some(seed) = seed {
         body["seed"] = seed.into();
     }
     body.to_string().into_bytes()
 }
 
-fn speak(port: u16, cancel: &Cancel, deadline: Instant) -> bool {
-    let body = speech_request(TEXT, None);
+fn speak(port: u16, text: &str, language: &str, cancel: &Cancel, deadline: Instant) -> bool {
+    let body = speech_request(text, language, None);
     request(port, "POST", "/v1/audio/speech", Some(("application/json", &body)), Body::Discard, deadline, Some(cancel))
         .is_ok_and(|response| response.status == 200)
 }
@@ -90,16 +91,16 @@ fn transcribe(port: u16, model: &str, cancel: &Cancel, deadline: Instant) -> boo
         .is_ok_and(|response| response.status == 200)
 }
 
-/// Whether a warm-up ran. Other profiles have no voice known to be accepted.
+/// Whether a warm-up ran: the profile's [`WarmUp`], when its model runs on a GPU.
 pub fn warm_up(profile: Profile, port: u16, models: &[Value], cancel: &Cancel, limit: Option<Duration>) -> bool {
     let Some(limit) = limit.filter(|limit| !limit.is_zero()) else { return false };
-    if cancel.is_set() {
+    if cancel.is_cancelled() {
         return false;
     }
     let deadline = Instant::now() + limit;
-    match profile {
-        Profile::Japanese if on_gpu(models, "synthesis").is_some() => speak(port, cancel, deadline),
-        Profile::Asr | Profile::AsrListening => match on_gpu(models, "recognition") {
+    match profile.spec().warm_up {
+        WarmUp::Speak { text, language } if on_gpu(models, "synthesis").is_some() => speak(port, text, language, cancel, deadline),
+        WarmUp::Transcribe => match on_gpu(models, "recognition") {
             Some(model) if !model.contains(['\r', '\n']) => transcribe(port, &model, cancel, deadline),
             _ => false,
         },

@@ -17,14 +17,13 @@ use astarot_speech_server::server::Launch;
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech-core");
 
 fn fake_services() -> Services {
-    Services {
-        speech_server_launch: Arc::new(|_| {
+    common::Setup::default().services.with(|s| {
+        s.speech_server_launch = Arc::new(|_| {
             let mut launch = Launch::fixed(FAKE);
             launch.start_timeout = Duration::from_secs(10);
             launch
-        }),
-        ..common::Setup::default().services
-    }
+        });
+    })
 }
 
 /// Model files in a folder of their own, and the markers the stand-in leaves next to them.
@@ -122,9 +121,11 @@ fn restoring_and_saving_the_settings_never_starts_a_server() {
     let dir = tempfile::tempdir().unwrap();
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services: fake_services(), ..Setup::default() });
     let snapshot = ui.ready();
+    let mut answer = settings.clone();
+    answer["profile_order"] = json!(["japanese", "multilingual", "asr"]);
     let defaults = snapshot["/get/data/speech_server_settings"].clone();
     assert_eq!(defaults["profiles"]["japanese"], json!({ "model": "", "vad_model": "", "diarization_model": "", "listening_model": "", "voice_file": "", "device": "auto", "low_latency": false }));
-    assert_eq!(ui.ok("/set/data/speech_server_settings", Some(settings.clone())), settings);
+    assert_eq!(ui.ok("/set/data/speech_server_settings", Some(settings.clone())), answer);
 
     // An invalid change answers 400 and leaves the settings as they were.
     let mut running = settings.clone();
@@ -133,7 +134,7 @@ fn restoring_and_saving_the_settings_never_starts_a_server() {
         let answer = ui.request("/set/data/speech_server_settings", Some(invalid));
         assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(400), "speech_server_settings_invalid"));
     }
-    assert_eq!(ui.ok("/get/data/speech_server_settings", None), settings);
+    assert_eq!(ui.ok("/get/data/speech_server_settings", None), answer);
     assert_eq!(ui.ok("/run/shutdown", None), true);
     assert_eq!(ui.saved()["SPEECH_SERVER_SETTINGS"], settings);
     ui.stop();
@@ -141,7 +142,7 @@ fn restoring_and_saving_the_settings_never_starts_a_server() {
     // The next start restores the choices and still runs nothing.
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services: fake_services(), ..Setup::default() });
     let snapshot = ui.ready();
-    assert_eq!(snapshot["/get/data/speech_server_settings"], settings);
+    assert_eq!(snapshot["/get/data/speech_server_settings"], answer);
     for profile in ["japanese", "multilingual", "asr", "asr_listening"] {
         assert_eq!(snapshot["/get/data/speech_server_state"][profile]["state"], "stopped", "{profile}");
         assert_eq!(state(&ui)[profile], json!({ "state": "stopped", "base_url": null, "error_code": null, "generation": 0 }));
@@ -165,7 +166,7 @@ fn settings_saved_before_listenings_own_model_load_with_none_and_a_choice_is_kep
     std::fs::write(dir.path().join("config.json"), json!({ "SPEECH_SERVER_SETTINGS": older }).to_string()).unwrap();
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services: fake_services(), ..Setup::default() });
     let restored = ui.ready()["/get/data/speech_server_settings"].clone();
-    assert_eq!(restored, models.settings("tts", "asr"), "every profile has an empty listening_model");
+    assert_eq!(restored["profiles"], models.settings("tts", "asr")["profiles"], "every profile has an empty listening_model");
     assert_eq!(restored["profiles"]["asr"]["model"], json!(models.gguf("asr")));
 
     let mut chosen = restored.clone();
@@ -219,6 +220,76 @@ fn an_invalid_start_is_refused_and_never_launches() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(!models.launched());
     assert!(["japanese", "multilingual", "asr"].iter().all(|p| state(&ui)[p]["state"] == "stopped"));
+    ui.stop();
+}
+
+/// The objects a server's start and stop take (#1476): what each is answered
+/// and refused with, compared as text. A start takes exactly a profile's name and a whole
+/// generation of zero or more, and a stop exactly the name. Without a model, a start the request
+/// passes is refused for the model, so nothing is launched.
+#[test]
+fn the_start_and_stop_requests_are_answered_field_by_field() {
+    let ui = Ui::with(Setup { services: fake_services(), ..Setup::default() });
+    ui.ready();
+    let send = |endpoint: &str, data: Option<Value>| {
+        let answer = ui.request(endpoint, data);
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"].to_string())
+    };
+    let refused = |code: &str| (400, format!(r#"{{"error_code":"{code}"}}"#));
+    let start = "/run/start_speech_server";
+    for passed in [
+        json!({ "profile": "japanese", "generation": 0 }),
+        json!({ "profile": "multilingual", "generation": 7 }),
+        json!({ "profile": "asr", "generation": 0 }),
+        json!({ "profile": "asr_listening", "generation": u64::MAX }),
+    ] {
+        assert_eq!(send(start, Some(passed.clone())), refused("speech_server_model_invalid"), "{passed}");
+    }
+    for bad in [
+        None,
+        Some(json!(null)),
+        Some(json!("asr")),
+        Some(json!([])),
+        Some(json!({})),
+        Some(json!({ "profile": "asr" })),
+        Some(json!({ "generation": 0 })),
+        Some(json!({ "profile": "Japanese", "generation": 0 })),
+        Some(json!({ "profile": "", "generation": 0 })),
+        Some(json!({ "profile": 1, "generation": 0 })),
+        Some(json!({ "profile": null, "generation": 0 })),
+        Some(json!({ "profile": "asr", "generation": null })),
+        Some(json!({ "profile": "asr", "generation": "0" })),
+        Some(json!({ "profile": "asr", "generation": 1.0 })),
+        Some(json!({ "profile": "asr", "generation": -1 })),
+        Some(json!({ "profile": "asr", "generation": true })),
+        Some(json!({ "profile": "asr", "generation": 0, "command": "x" })),
+    ] {
+        assert_eq!(send(start, bad.clone()), refused("speech_server_request_invalid"), "{bad:?}");
+    }
+
+    // A stop moves the generation of the server it names, which runs or not.
+    let stop = "/run/stop_speech_server";
+    let stopped = |generations: [u64; 4]| {
+        let row = |generation: u64| format!(r#"{{"state":"stopped","base_url":null,"error_code":null,"generation":{generation}}}"#);
+        let [japanese, multilingual, asr, listening] = generations.map(row);
+        (200, format!(r#"{{"japanese":{japanese},"multilingual":{multilingual},"asr":{asr},"asr_listening":{listening}}}"#))
+    };
+    assert_eq!(send(stop, Some(json!({ "profile": "asr" }))), stopped([0, 0, 1, 0]));
+    assert_eq!(send(stop, Some(json!({ "profile": "japanese" }))), stopped([1, 0, 1, 0]));
+    assert_eq!(send(stop, Some(json!({ "profile": "multilingual" }))), stopped([1, 1, 1, 0]));
+    assert_eq!(send(stop, Some(json!({ "profile": "asr_listening" }))), stopped([1, 1, 1, 1]));
+    for bad in [
+        None,
+        Some(json!({})),
+        Some(json!("asr")),
+        Some(json!({ "profile": "bad" })),
+        Some(json!({ "profile": 0 })),
+        Some(json!({ "profile": "asr", "generation": 0 })),
+        Some(json!({ "profile": "asr", "pid": 1 })),
+    ] {
+        assert_eq!(send(stop, bad.clone()), refused("speech_server_request_invalid"), "{bad:?}");
+    }
+    assert_eq!(state(&ui).to_string(), stopped([1, 1, 1, 1]).1, "a refused stop moves nothing");
     ui.stop();
 }
 
@@ -454,15 +525,14 @@ fn bundled_services(dir: &Path, layout: &[(&str, &str, &[&str])]) -> Services {
     let pins: astarot_speech_server::bundle::Pins = pins.into();
     // The core's own order: the Vulkan build's folder, then the CPU build's.
     let folders: Vec<PathBuf> = astarot_core::controller::speech::BUNDLES.iter().map(|relative| dir.join(relative.trim_start_matches("build/"))).collect();
-    Services {
-        speech_server_launch: Arc::new(move |_| {
+    common::Setup::default().services.with(|s| {
+        s.speech_server_launch = Arc::new(move |_| {
             let mut launch = Launch::bundles(folders.clone());
             launch.pins = Arc::clone(&pins);
             launch.start_timeout = Duration::from_secs(10);
             launch
-        }),
-        ..common::Setup::default().services
-    }
+        });
+    })
 }
 
 /// Starts the Japanese server with `device` saved, waits until it is ready and returns its

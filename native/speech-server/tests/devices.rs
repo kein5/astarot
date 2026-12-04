@@ -1,12 +1,12 @@
-//! Which GPU "auto" and "gpu" start the bundled speech.cpp on, for any vendor, and the
-//! check of the bundle itself.
+//! Which device "auto" and "gpu" start the bundled speech.cpp on, and the check of the bundle
+//! itself. Which GPU they mean, for any vendor, is tested with its rule in `astarot-server-runner`.
 
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
 use astarot_speech_server::bundle::bundled_binary;
-use astarot_speech_server::codes;
-use astarot_speech_server::devices::{device_rows, list_gpus, parse_devices, preferred_gpu, resolve_device};
+use astarot_speech_server::Code;
+use astarot_speech_server::devices::{device_rows, list_gpus, parse_devices, resolve_device};
 use astarot_speech_server::settings::device_allowed;
 
 fn row(name: &str, description: &str, kind: &str, gigabytes: u64) -> Value {
@@ -15,75 +15,6 @@ fn row(name: &str, description: &str, kind: &str, gigabytes: u64) -> Value {
 
 fn cpu() -> Value {
     row("CPU", "12th Gen Intel(R) Core(TM) i7-1255U", "cpu", 32)
-}
-
-#[test]
-fn a_separate_gpu_comes_first_for_every_vendor() {
-    let cases = [
-        // speech.cpp lists the integrated GPU first; a separate one is chosen whatever its vendor.
-        (
-            vec![
-                row("Vulkan0", "Intel(R) Iris(R) Xe Graphics", "igpu", 16),
-                row("Vulkan1", "NVIDIA GeForce RTX 3060 Ti", "gpu", 8),
-                cpu(),
-            ],
-            Some("Vulkan1"),
-        ),
-        (
-            vec![
-                row("Vulkan0", "AMD Radeon(TM) Graphics", "igpu", 2),
-                row("Vulkan1", "AMD Radeon RX 7800 XT", "gpu", 16),
-                cpu(),
-            ],
-            Some("Vulkan1"),
-        ),
-        (
-            vec![
-                row("Vulkan0", "Intel(R) UHD Graphics 770", "igpu", 8),
-                row("Vulkan1", "Intel(R) Arc(TM) B580 Graphics", "gpu", 12),
-                cpu(),
-            ],
-            Some("Vulkan1"),
-        ),
-        // Two separate GPUs: the one with more memory. Equal ones: the first listed.
-        (
-            vec![row("Vulkan0", "AMD Radeon RX 6600", "gpu", 8), row("Vulkan1", "NVIDIA GeForce RTX 4090", "gpu", 24)],
-            Some("Vulkan1"),
-        ),
-        (
-            vec![row("Vulkan0", "AMD Radeon RX 6600", "gpu", 8), row("Vulkan1", "AMD Radeon RX 6600", "gpu", 8)],
-            Some("Vulkan0"),
-        ),
-        // Only an integrated GPU (a laptop with Intel or AMD graphics only): never chosen.
-        (vec![row("Vulkan0", "AMD Radeon(TM) 780M", "igpu", 8), cpu()], None),
-        // An integrated GPU with more memory than the separate one still loses.
-        (
-            vec![
-                row("Vulkan0", "Intel(R) Iris(R) Xe Graphics", "igpu", 32),
-                row("Vulkan1", "NVIDIA GeForce RTX 3050", "gpu", 4),
-            ],
-            Some("Vulkan1"),
-        ),
-        // The Direct3D 12 mapping layer and software rasterizers are not GPUs to compute on.
-        (vec![row("Vulkan0", "Microsoft Direct3D12 (Intel(R) Iris(R) Xe Graphics)", "igpu", 8), cpu()], None),
-        (vec![row("Vulkan0", "llvmpipe (LLVM 19.1.7, 256 bits)", "igpu", 8), cpu()], None),
-        (vec![cpu()], None),
-        (vec![], None),
-    ];
-    for (devices, chosen) in cases {
-        assert_eq!(preferred_gpu(&devices).as_deref(), chosen, "{devices:?}");
-    }
-}
-
-#[test]
-fn rows_that_are_not_devices_are_ignored() {
-    let rows = [
-        Value::Null,
-        json!("Vulkan0"),
-        json!({"name": "Vulkan0; rm", "kind": "gpu"}),
-        json!({"name": "Vulkan2", "description": "AMD Radeon RX 7600", "kind": "gpu", "memory_total": null}),
-    ];
-    assert_eq!(preferred_gpu(&rows).as_deref(), Some("Vulkan2"));
 }
 
 #[test]
@@ -168,7 +99,7 @@ fn a_listing_that_cannot_run_lists_nothing() {
 fn a_bundle_is_admitted_only_with_its_pinned_executable() {
     let folder = std::env::temp_dir().join(format!("vrct-speech-bundle-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
-    assert_eq!(bundled_binary(&folder).err(), Some(codes::BUNDLE));
+    assert_eq!(bundled_binary(&folder).err(), Some(Code::SpeechBundleMissingOrInvalid));
     std::fs::create_dir_all(&folder).unwrap();
     let binary = folder.join(astarot_speech_server::bundle::EXECUTABLE);
     std::fs::write(&binary, b"not the pinned executable").unwrap();
@@ -178,14 +109,14 @@ fn a_bundle_is_admitted_only_with_its_pinned_executable() {
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
     for meta in [
-        json!({"schema": 1, "version": "0.11.2", "variant": "linux-x64-vulkan"}), // another file's hash
-        json!({"schema": 1, "version": "0.11.0", "variant": "linux-x64-vulkan"}),
-        json!({"schema": true, "version": "0.11.2", "variant": "linux-x64-vulkan"}),
-        json!({"schema": 1, "version": "0.11.2", "variant": "unknown"}),
+        json!({"schema": 1, "version": "0.11.4", "variant": "linux-x64-vulkan"}), // another file's hash
+        json!({"schema": 1, "version": "0.11.2", "variant": "linux-x64-vulkan"}),
+        json!({"schema": true, "version": "0.11.4", "variant": "linux-x64-vulkan"}),
+        json!({"schema": 1, "version": "0.11.4", "variant": "unknown"}),
         json!([]),
     ] {
         std::fs::write(folder.join("bundle.json"), meta.to_string()).unwrap();
-        assert_eq!(bundled_binary(&folder).err(), Some(codes::BUNDLE), "{meta}");
+        assert_eq!(bundled_binary(&folder).err(), Some(Code::SpeechBundleMissingOrInvalid), "{meta}");
     }
     let _ = std::fs::remove_dir_all(&folder);
 }

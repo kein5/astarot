@@ -21,11 +21,13 @@ export type HardwareState = {
     error_code?: string | null;
 };
 
-// A model's measured guidance (models/model_downloads/guidance.py).
-export type ModelValidation = { state: string; scope?: string; device?: string; sampled_peak_bytes?: number | null };
-export type ModelGuidance = { tier?: string; reference_memory_bytes: number; validation?: ModelValidation | null };
+// A model's measured guidance (native/ops/src/downloads/guidance.rs). A model not measured yet,
+// and a voice model, has no reference memory, and its validation names no scope or device (null),
+// as the core's answers show (src-ui/logics/ipc/codecs/core_payloads.json, #1334).
+export type ModelValidation = { state: string; scope?: string | null; device?: string | null; sampled_peak_bytes?: number | null };
+export type ModelGuidance = { tier?: string; reference_memory_bytes: number | null; validation?: ModelValidation | null };
 export type AdvisedModel = { id: string; guidance?: ModelGuidance | null };
-type EligibleModel = AdvisedModel & { guidance: ModelGuidance & { validation: ModelValidation } };
+type EligibleModel = AdvisedModel & { guidance: ModelGuidance & { reference_memory_bytes: number; validation: ModelValidation } };
 
 export type ModelAdviceReason = "unknown" | "cpu" | "stale" | "shared_memory" | "unknown_memory" | "fits" | "low_memory" | "unverified";
 export type ModelAdvice = { recommended: string | null; reason: ModelAdviceReason; device: HardwareDevice | null; multiple: boolean };
@@ -37,7 +39,7 @@ const DEVICE_CHOICES = ['auto', 'cpu', 'gpu'];
 
 // The GPU the speech engine runs on with `deviceMode`, or null on the CPU: the GPU the
 // settings name, else the one the app passes for `auto` and `gpu` (preferred_gpu in
-// native/speech-server/src/devices.rs): the separate GPU with the most memory, the first of
+// native/server-runner/src/devices.rs): the separate GPU with the most memory, the first of
 // equals. An integrated GPU is never chosen there, so without a separate GPU `auto` runs on
 // the CPU. The advice and the warning describe that device and no other.
 // A name the probe does not list is treated as `auto`.
@@ -66,7 +68,8 @@ export function modelAdvice(models: AdvisedModel[], hardware: HardwareState | nu
     const free = device.memory_free, total = device.memory_total;
     if (!isSafeInteger(free) || !isSafeInteger(total) || total <= 0)
         return { ...context, reason: 'unknown_memory' };
-    const eligible = models.filter((row): row is EligibleModel => row.guidance?.validation?.state === 'passed' && row.guidance.reference_memory_bytes > 0);
+    const eligible = models.filter((row): row is EligibleModel => row.guidance?.validation?.state === 'passed'
+        && typeof row.guidance.reference_memory_bytes === 'number' && row.guidance.reference_memory_bytes > 0);
     // A 25% model allowance and the user's headroom are guidance, not a reservation.
     const chosen = eligible.find(row => Math.max(row.guidance.reference_memory_bytes,
         row.guidance.validation.sampled_peak_bytes ?? 0) * 1.25 + reserveBytes <= free);

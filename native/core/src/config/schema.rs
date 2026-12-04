@@ -5,7 +5,9 @@
 //!
 //! [`src-python/config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
 
-use super::{Ctx, Environment, Platform};
+use super::{
+    AuthKeys, Ctx, Environment, Platform, SettingValue, TABS, TARGET_SLOTS, TabEngines, TargetLanguages, TranscriptionKeys, YourLanguages,
+};
 use crate::languages;
 use crate::net_policy::valid_saved_api_url;
 use crate::voice_settings;
@@ -102,6 +104,15 @@ pub fn is_valid_rvc_block_ms(value: &Value) -> bool {
 /// `is_valid_rvc_block_ms` of a number.
 pub fn is_valid_rvc_block(ms: u32) -> bool {
     ms == astarot_voice_conversion::worker::AUTO_BLOCK_MS || astarot_voice_conversion::protocol::Block::from_ms(ms).is_some()
+}
+
+/// The output volumes of the speech and of the converted voice, in percent (#1835, decision 2 (a)
+/// of 2026-12-04): small, medium (the voice as it is made) and large, as the VR panel offers them.
+pub const OUTPUT_VOLUMES: [u16; 3] = [50, astarot_audio_routing::volume::UNITY, 200];
+
+/// `TTS_OUTPUT_VOLUME` and `RVC_OUTPUT_VOLUME`: one of [`OUTPUT_VOLUMES`].
+pub fn is_valid_output_volume(value: &Value) -> bool {
+    value.as_u64().filter(|_| value.is_u64()).and_then(|percent| u16::try_from(percent).ok()).is_some_and(|percent| OUTPUT_VOLUMES.contains(&percent))
 }
 
 pub fn is_valid_port(value: &Value) -> bool {
@@ -471,6 +482,274 @@ fn credentials(name: &'static str) -> Check {
     })
 }
 
+/// The saved phrases' slots (#445). Each id is also the slot's action in `HOTKEYS` and in the
+/// tray companion's control panel; both speak and send the slot's phrase as typed text is.
+pub const SAVED_PHRASE_IDS: [&str; 8] = [
+    "saved_phrase_1",
+    "saved_phrase_2",
+    "saved_phrase_3",
+    "saved_phrase_4",
+    "saved_phrase_5",
+    "saved_phrase_6",
+    "saved_phrase_7",
+    "saved_phrase_8",
+];
+
+/// The longest saved phrase, in characters. The chatbox shows 144; the cap only keeps
+/// `config.json` small.
+pub const SAVED_PHRASE_MAX_CHARS: usize = 500;
+
+/// The longest audio a slot keeps, in milliseconds (`astarot_tts::clip::MAX_DURATION`, #1746).
+pub const SAVED_PHRASE_AUDIO_MAX_MS: u64 = 30_000;
+/// The longest name of a chosen file that a slot keeps to show it, in characters.
+pub const SAVED_PHRASE_AUDIO_NAME_MAX_CHARS: usize = 255;
+/// Where a slot's audio came from (#1746): a WAV file the user chose, or the phrase's own speech
+/// recorded after the voice conversion.
+pub const SAVED_PHRASE_AUDIO_SOURCES: [&str; 2] = ["file", "recording"];
+
+/// The hotkeys' actions: the fixed ones, then one per saved phrase (#445).
+const HOTKEY_ACTIONS: [&str; 9] = [
+    "open_quick_chat",
+    "toggle_vrct_visibility",
+    "toggle_translation",
+    "toggle_transcription_send",
+    "toggle_transcription_receive",
+    "stop_voice",
+    "toggle_voice_mute",
+    "toggle_tts",
+    "toggle_rvc",
+];
+
+/// Talk AI's hotkeys (#1501, decided on 2026-11-29 in PR #1497 ★2): ending the conversation,
+/// stopping the answer and ending the user's turn on a server that waits for it, and resuming a
+/// proxy session that holds back or that its limit paused (#1565, decided in PR #1644 ★1 (b)).
+/// None is bound by default, and none starts a conversation: a start always asks for consent
+/// first (ADR-018).
+pub const TALK_AI_HOTKEYS: [&str; 4] = ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"];
+
+fn hotkeys_default() -> Value {
+    Value::Object(
+        HOTKEY_ACTIONS
+            .iter()
+            .chain(TALK_AI_HOTKEYS.iter())
+            .chain(SAVED_PHRASE_IDS.iter())
+            .map(|id| (id.to_string(), Value::Null))
+            .collect(),
+    )
+}
+
+fn saved_phrases_default() -> Value {
+    Value::Object(SAVED_PHRASE_IDS.iter().map(|id| (id.to_string(), json!({ "text": "" }))).collect())
+}
+
+/// The phrase of one slot: at most [`SAVED_PHRASE_MAX_CHARS`] characters without control
+/// characters (the field is one line). Empty is a slot with no phrase.
+fn saved_phrase_text(value: &Value) -> Option<&str> {
+    let text = value.as_object()?.get("text")?.as_str()?;
+    (text.chars().count() <= SAVED_PHRASE_MAX_CHARS && !text.chars().any(char::is_control)).then_some(text)
+}
+
+/// Whether `file` names a slot's audio in the core's folder (`saved_phrases/` beside
+/// `config.json`, #1746): the slot's id, a dash, 16 lower-case hexadecimal digits and `.wav`.
+/// Nothing else is read as a slot's file, so the settings cannot point outside the folder.
+pub fn is_saved_phrase_audio_file(slot: &str, file: &str) -> bool {
+    file.strip_prefix(slot)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .and_then(|rest| rest.strip_suffix(".wav"))
+        .is_some_and(|digits| digits.len() == 16 && digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// A slot's audio (#1746): the file in the core's folder ([`is_saved_phrase_audio_file`]), where it
+/// came from ([`SAVED_PHRASE_AUDIO_SOURCES`]) and how long it plays, with
+///
+/// - for a chosen file, `{"file", "source": "file", "name", "ms"}`: the name of the file the user
+///   chose (one line, for the settings to show);
+/// - for a recording, `{"file", "source": "recording", "text", "converted", "ms"}`: the words it
+///   was recorded from (so that the settings can say when the phrase changed since), and whether
+///   the voice changer converted it.
+///
+/// Only the core writes it; anything else is not a slot's audio.
+fn saved_phrase_audio(slot: &str, value: &Value) -> Option<Value> {
+    let audio = value.as_object()?;
+    let file = audio.get("file")?.as_str()?;
+    let ms = audio.get("ms")?.as_u64()?;
+    if !is_saved_phrase_audio_file(slot, file) || !(1..=SAVED_PHRASE_AUDIO_MAX_MS).contains(&ms) {
+        return None;
+    }
+    match audio.get("source")?.as_str()? {
+        "file" => {
+            let name = audio.get("name")?.as_str()?;
+            let name_ok = !name.trim().is_empty() && name.chars().count() <= SAVED_PHRASE_AUDIO_NAME_MAX_CHARS && !name.chars().any(char::is_control);
+            (audio.len() == 4 && name_ok).then(|| json!({ "file": file, "source": "file", "name": name, "ms": ms }))
+        }
+        "recording" => {
+            let text = saved_phrase_text(value)?;
+            let converted = audio.get("converted")?.as_bool()?;
+            (audio.len() == 5 && !text.trim().is_empty()).then(|| json!({ "file": file, "source": "recording", "text": text, "converted": converted, "ms": ms }))
+        }
+        _ => None,
+    }
+}
+
+/// One slot as the core keeps it: `{"text": phrase}`, with `"audio"` when the slot has audio it
+/// can read ([`saved_phrase_audio`]).
+pub fn saved_phrase(slot: &str, value: &Value) -> Option<Value> {
+    let mut phrase = json!({ "text": saved_phrase_text(value)? });
+    if let Some(audio) = value.get("audio").and_then(|audio| saved_phrase_audio(slot, audio)) {
+        phrase["audio"] = audio;
+    }
+    Some(phrase)
+}
+
+/// `SAVED_PHRASES`: `{slot id: {"text": phrase}}` (#445), and a slot's `"audio"` (#1746). A request
+/// changes the phrases of the slots it names and keeps the others, as `HOTKEYS` does; a slot the
+/// core does not know, a phrase [`saved_phrase_text`] refuses or an `"audio"` refuses the whole
+/// request: a slot's audio changes only through its own endpoints
+/// (`controller/saved_phrases.rs`), and a request keeps it. A saved file keeps the slots it can
+/// read: a slot the core does not know is left out, one it cannot read is empty, and audio it
+/// cannot read is dropped.
+fn saved_phrases() -> Check {
+    validated(|value, ctx| {
+        let value = value.as_object()?;
+        let current = ctx.get("SAVED_PHRASES");
+        let mut new = Map::new();
+        for id in SAVED_PHRASE_IDS {
+            let kept = current.get(id).and_then(|slot| saved_phrase(id, slot)).unwrap_or_else(|| json!({ "text": "" }));
+            new.insert(id.to_string(), kept);
+        }
+        for (id, given) in value {
+            if !SAVED_PHRASE_IDS.contains(&id.as_str()) {
+                if ctx.loading {
+                    continue;
+                }
+                return None;
+            }
+            if ctx.loading {
+                if let Some(phrase) = saved_phrase(id, given) {
+                    new.insert(id.clone(), phrase);
+                }
+                continue;
+            }
+            if given.get("audio").is_some() {
+                return None;
+            }
+            let text = saved_phrase_text(given)?;
+            new.get_mut(id).expect("every slot is kept above")["text"] = json!(text);
+        }
+        Some(Value::Object(new))
+    })
+}
+
+/// The avatar link's parameters (#382, `AVATAR_PARAMETERS.names`): what each part is called in the
+/// avatar, below `/avatar/parameters/`, by default. The two languages are prefixes: a language's
+/// toggle is the prefix, `/` and its BCP-47 tag (`ASTAROT/Lang/Mine/ja-JP`). `proxy` is the badge
+/// of the talk AI's proxy conversation (#1566), true while it answers for the user.
+pub const AVATAR_PARAMETER_NAMES: [(&str, &str); 9] = [
+    ("speaking", "ASTAROT/Speaking"),
+    ("translating", "ASTAROT/Translating"),
+    ("rvc", "ASTAROT/RVC"),
+    ("toggle_translation", "ASTAROT/Toggle/Translation"),
+    ("toggle_tts", "ASTAROT/Toggle/TTS"),
+    ("toggle_captions", "ASTAROT/Toggle/Captions"),
+    ("your_language", "ASTAROT/Lang/Mine"),
+    ("target_language", "ASTAROT/Lang/Theirs"),
+    ("proxy", "ASTAROT/Proxy"),
+];
+
+/// The avatar link's parts: what it sends of the app's state, whether the avatar's toggles work
+/// the app, and whether it shows the proxy conversation's badge (#1566, on by default as decided in
+/// PR #1649, ★2 (a)). The link itself is the experimental feature `avatar_parameters`
+/// (`EXPERIMENTAL_FEATURES`).
+const AVATAR_PARAMETER_SWITCHES: [(&str, bool); 3] = [("state", true), ("controls", true), ("proxy", true)];
+
+/// The longest avatar parameter name, in characters.
+pub const AVATAR_PARAMETER_MAX_CHARS: usize = 64;
+
+/// A parameter name the avatar link can use: empty (that part sends or hears nothing), or up to
+/// [`AVATAR_PARAMETER_MAX_CHARS`] of ASCII letters, digits, `_`, `-`, `.` and `/`, with no `/` at
+/// either end and no empty step. OSC's pattern characters and spaces are left out.
+pub fn is_valid_avatar_parameter_name(name: &str) -> bool {
+    name.is_empty()
+        || (name.len() <= AVATAR_PARAMETER_MAX_CHARS
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-./".contains(c))
+            && !name.starts_with('/')
+            && !name.ends_with('/')
+            && !name.contains("//"))
+}
+
+fn avatar_parameters_default() -> Value {
+    let mut value: Map<String, Value> = AVATAR_PARAMETER_SWITCHES.iter().map(|(part, on)| (part.to_string(), json!(on))).collect();
+    let names: Map<String, Value> = AVATAR_PARAMETER_NAMES.iter().map(|(part, name)| (part.to_string(), json!(name))).collect();
+    value.insert("names".into(), Value::Object(names));
+    Value::Object(value)
+}
+
+/// `AVATAR_PARAMETERS` (#382): `{state, controls, proxy, names: {part: name}}`. A request
+/// changes what it names and keeps the rest, in `names` too. An unknown field or part, a switch that
+/// is not a bool or a name [`is_valid_avatar_parameter_name`] refuses, refuses the whole request.
+/// So does a name that two parts would have after it: the link would send that parameter both
+/// values in turn. A saved file keeps what it can read, and a name that an earlier part has (in the
+/// order of [`AVATAR_PARAMETER_NAMES`]) is emptied there, which turns that part off. Empty names
+/// may repeat.
+fn avatar_parameters() -> Check {
+    validated(|value, ctx| {
+        let value = value.as_object()?;
+        let current = ctx.get("AVATAR_PARAMETERS");
+        let default = avatar_parameters_default();
+        let kept = |field: &str| current.get(field).filter(|v| v.is_boolean()).cloned().unwrap_or_else(|| default[field].clone());
+        let mut new = Map::new();
+        for (part, _) in AVATAR_PARAMETER_SWITCHES {
+            new.insert(part.to_string(), kept(part));
+        }
+        let mut names = Map::new();
+        for (part, name) in AVATAR_PARAMETER_NAMES {
+            let current = current.get("names").and_then(|names| names.get(part)).and_then(Value::as_str);
+            let name = current.filter(|name| is_valid_avatar_parameter_name(name)).unwrap_or(name);
+            names.insert(part.to_string(), json!(name));
+        }
+        for (field, given) in value {
+            if field == "names" {
+                let Some(given) = given.as_object() else {
+                    if ctx.loading {
+                        continue;
+                    }
+                    return None;
+                };
+                for (part, name) in given {
+                    let valid = AVATAR_PARAMETER_NAMES.iter().any(|(known, _)| known == part)
+                        && name.as_str().is_some_and(is_valid_avatar_parameter_name);
+                    if valid {
+                        names.insert(part.clone(), name.clone());
+                    } else if !ctx.loading {
+                        return None;
+                    }
+                }
+            } else if AVATAR_PARAMETER_SWITCHES.iter().any(|(known, _)| known == field) && given.is_boolean() {
+                new.insert(field.clone(), given.clone());
+            } else if !ctx.loading {
+                return None;
+            }
+        }
+        let mut taken: Vec<String> = Vec::new();
+        for (part, _) in AVATAR_PARAMETER_NAMES {
+            let name = names.get(part).and_then(Value::as_str).unwrap_or_default().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            if taken.contains(&name) {
+                if !ctx.loading {
+                    return None;
+                }
+                names.insert(part.to_string(), json!(""));
+            } else {
+                taken.push(name);
+            }
+        }
+        new.insert("names".into(), Value::Object(names));
+        Some(Value::Object(new))
+    })
+}
+
 fn hotkeys() -> Check {
     validated(|value, ctx| {
         let value = value.as_object()?;
@@ -488,11 +767,18 @@ fn hotkeys() -> Check {
     })
 }
 
-/// Experimental features the user turns on one by one ([`src-python/models/experimental_features.py`],
-/// Issue #361). The Python backend and the UI list the same ids; a backend test keeps them equal.
+/// Experimental features the user turns on one by one (Issue #361). The UI lists the same ids
+/// (`src-ui/logics/configs/experimentalFeatures.ts`), and its test keeps the two lists equal. Up to
+/// 0.5 the Python backend listed them too ([`src-python/models/experimental_features.py`]).
+/// `saved_phrases` is #445, `talk_ai_proxy` the talk AI's proxy conversation (#1563), and
+/// `avatar_parameters` the avatar link (#382). A feature that graduates leaves both lists, and a
+/// switch it keeps gets a key of its own, which [`super::Config`] fills from a saved value here: the
+/// tray companion (`tray_companion`) lives in the tray in every run, and its hexagram is
+/// `TRAY_COMPANION_HEXAGRAM`. Talk AI (`talk_ai`, #388) kept no switch: its conversations ask for
+/// consent each time. A saved id that is no longer listed is dropped when the file is loaded.
 ///
 /// [`src-python/models/experimental_features.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/experimental_features.py
-pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["tray_companion", "talk_ai"];
+pub const EXPERIMENTAL_FEATURE_IDS: &[&str] = &["saved_phrases", "talk_ai_proxy", "avatar_parameters"];
 
 fn experimental_features_default() -> Value {
     Value::Object(EXPERIMENTAL_FEATURE_IDS.iter().map(|id| (id.to_string(), Value::Bool(false))).collect())
@@ -520,10 +806,54 @@ fn experimental_features() -> Check {
     })
 }
 
-/// The usage presets the user can pick at the top of the settings menu (#554). Each shows the
-/// features one way of using the app needs, in the settings menu and among the main switches;
-/// "all" shows every feature. The UI keeps what each one shows (`src-ui/logics/configs/usagePresets.ts`).
-pub const USAGE_PRESET_IDS: &[&str] = &["basic", "nonverbal", "multilingual", "voice_changer", "all"];
+/// `ROUTE_SWITCHES` (#1077): `{route: {on, translate}}` for the routes of
+/// [`ROUTE_IDS`](super::ROUTE_IDS). A request may give some routes and some fields of each; what it
+/// leaves out keeps its value. A field that is not `true` or `false`, or a route that is not an
+/// object, refuses the value. A route this version does not know is left out (a later version may
+/// have one more), so a file saved by it still loads.
+pub(crate) fn normalize_route_switches(value: &Value, current: &Value) -> Option<Value> {
+    let given = value.as_object()?;
+    let mut new = Map::new();
+    for id in super::ROUTE_IDS {
+        let mut route = Map::new();
+        for field in ["on", "translate"] {
+            let saved = current.get(*id).and_then(|route| route.get(field)).and_then(Value::as_bool).unwrap_or(true);
+            let enabled = match given.get(*id) {
+                Some(route) => match route.as_object()?.get(field) {
+                    Some(flag) => flag.as_bool()?,
+                    None => saved,
+                },
+                None => saved,
+            };
+            route.insert(field.to_string(), Value::Bool(enabled));
+        }
+        new.insert(id.to_string(), Value::Object(route));
+    }
+    Some(Value::Object(new))
+}
+
+fn route_switches() -> Check {
+    validated(|value, ctx| normalize_route_switches(value, &ctx.get("ROUTE_SWITCHES")))
+}
+
+fn route_switches_default() -> Value {
+    normalize_route_switches(&json!({}), &Value::Null).expect("an empty change is taken")
+}
+
+/// The usage presets the user can pick at the top of the settings menu (#554): what the app is used
+/// for, the second of the two axes the presets have had since #1569 (the design
+/// `docs/design/information-architecture/usage-presets-review-2026-11-30.md`, decisions ★2 and ★3).
+/// Each shows the features one purpose needs, in the settings menu and among the main switches;
+/// "all" shows every feature. The UI keeps what each one shows (`src-ui/logics/configs/usagePresets.ts`),
+/// from the switches and pages its catalog declares (`src-ui/logics/catalog/`). The ids of the
+/// first presets (`basic`, `multilingual`) are retired: a saved file that names them is mapped when
+/// it is loaded (`Config::migrate_usage_presets`).
+pub const USAGE_PRESET_IDS: &[&str] = &["translation", "nonverbal", "voice_changer", "accessibility", "all"];
+
+/// Where the app is used, the first axis of the usage presets (#1569): with a VR headset, on a
+/// monitor, or both. One of them, saved in `USAGE_ENVIRONMENT`. Like the presets, it only chooses
+/// what is shown.
+pub const USAGE_ENVIRONMENT_IDS: &[&str] = &["vr", "desktop", "both"];
 
 /// Several specific presets can be picked; the menu and the switches show what any of them shows.
 /// `"all"` and specific presets are mutually exclusive (#1107): a list that mixes them collapses
@@ -613,6 +943,7 @@ pub fn keys() -> Vec<Key> {
         readonly("SELECTABLE_COMPUTE_DEVICE_LIST"),
         readonly("SEND_MESSAGE_BUTTON_TYPE_LIST"),
         readonly("TRAY_COMPANION_EDGE_LIST"),
+        readonly("TRAY_COMPANION_POSITION_LIST"),
         runtime("ENABLE_TRANSLATION", b()),
         runtime("ENABLE_TRANSCRIPTION_SEND", b()),
         runtime("ENABLE_TRANSCRIPTION_RECEIVE", b()),
@@ -659,20 +990,59 @@ pub fn keys() -> Vec<Key> {
         key("MIC_AVG_LOGPROB", num_in(-2.0, 0.0)),
         key("MIC_NO_SPEECH_PROB", num_in(0.0, 1.0)),
         immediate("HOTKEYS", hotkeys()),
+        immediate("SAVED_PHRASES", saved_phrases()),
         immediate("EXPERIMENTAL_FEATURES", experimental_features()),
+        // Core only (#382): the avatar parameters the app sends to VRChat and hears from it.
+        immediate("AVATAR_PARAMETERS", avatar_parameters()),
         key("TALK_AI_SCREEN_INTERVAL_MS", int_in(250, 10_000)),
         key("TALK_AI_SCREEN_LONG_EDGE", int_in(256, 2048)),
         key("TALK_AI_SCREEN_DETAIL", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("auto" | "low" | "high")))),
-        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni")))),
+        key("TALK_AI_PROVIDER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "vllm_omni" | "gemini")))),
+        // Talk AI's model for Gemini Live, its voice and its instructions (#1504): empty is the
+        // service's own (none for the model, which a start then asks for).
+        key("TALK_AI_GEMINI_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_model))),
+        key("TALK_AI_VOICE", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_voice))),
+        key("TALK_AI_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_instructions))),
         key("TALK_AI_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_local_url))),
+        // Whether the user's own server takes pictures of the screen (#388): off until the user says
+        // its model takes images, as Qwen3-Omni does.
+        key("TALK_AI_LOCAL_VISION", b()),
+        // Proxy conversation (#1563, the experimental feature `talk_ai_proxy`): the user's call
+        // names, their note about their situation, the engine and its model, and the limits.
+        key("TALK_AI_PROXY_NAMES", managed(Ty::List, false, |v, _| crate::controller::talk_ai::valid_proxy_names(v))),
+        key("TALK_AI_PROXY_INSTRUCTIONS", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_note))),
+        key("TALK_AI_PROXY_BACKEND", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("openai" | "local")))),
+        key("TALK_AI_PROXY_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_model))),
+        key("TALK_AI_PROXY_LOCAL_URL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_proxy_local_url))),
+        key("TALK_AI_PROXY_OPTIONS", validated(|v, ctx| {
+            crate::controller::talk_ai::proxy_options(v, &ctx.get("TALK_AI_PROXY_OPTIONS"), ctx.loading)
+        })),
+        // The version of the first-run notice the user acknowledged; 0 for none yet.
+        key("TALK_AI_PROXY_NOTICE_ACK", int_in(0, 1_000)),
+        // The AI's avatar on the screen (#977): whether it shows during a conversation, the user's
+        // VRM file, the corner it stands in and its height as a share of the screen's.
+        key("TALK_AI_AVATAR_OVERLAY", b()),
+        key("TALK_AI_AVATAR_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_avatar_model))),
+        key("TALK_AI_AVATAR_CORNER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("bottom_right" | "bottom_left")))),
+        key("TALK_AI_AVATAR_SIZE", int_in(20, 80)),
         // What the settings menu and the main switches show (#554). It changes no feature.
         immediate("USAGE_PRESETS", usage_presets()),
+        // Where the app is used (#1569): what the settings show for VR and for the desktop. It
+        // changes no feature either.
+        immediate("USAGE_ENVIRONMENT", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|v| USAGE_ENVIRONMENT_IDS.contains(&v)))),
         // How the model catalogs lay out their cards: "grid" or "list" (the settings' catalogs). It
         // changes no model and no feature.
         key("CATALOG_LAYOUT", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("grid" | "list")))),
         // The app's theme (#965): its colours only. It changes no feature.
         key("THEME", theme()),
-        // The screen edge the tray companion's hexagram hides at (src-tauri/src/companion.rs).
+        // The tray companion's hexagram (#355; src-tauri/src/companion.rs): a handle hidden at a
+        // screen edge that brings the main switches out. The tray icon and the control panel are
+        // there in every run; only the hexagram has a switch. Off by default. Saved at once, since
+        // the app reads it from config.json at launch before the core answers. It was the
+        // experimental feature `tray_companion`; a saved one is carried over
+        // (`Config::migrate_tray_companion`).
+        immediate("TRAY_COMPANION_HEXAGRAM", b()),
+        // The screen edge the tray companion's hexagram hides at.
         key("TRAY_COMPANION_EDGE", one_of("TRAY_COMPANION_EDGE_LIST")),
         // The monitor it shows on, by the system's name for it; empty for the primary monitor.
         key("TRAY_COMPANION_MONITOR", managed(Ty::Str, false, |v, _| {
@@ -680,6 +1050,12 @@ pub fn keys() -> Vec<Key> {
         })),
         // The hexagram has told, the first time it came out, that the wheel turns it (#536).
         key("TRAY_COMPANION_WHEEL_HINT_SHOWN", b()),
+        // Where along its edge the hexagram is: a quarter of the way, halfway or three quarters
+        // (#1502, decision 9).
+        key("TRAY_COMPANION_POSITION", one_of("TRAY_COMPANION_POSITION_LIST")),
+        // How far the hexagram was turned, in points (0 to 5, 60° each), so that it comes out as
+        // the user left it (#1502, decision 7).
+        key("TRAY_COMPANION_ROTATION", managed(Ty::Int, false, |v, _| v.as_i64().is_some_and(|v| (0..6).contains(&v)))),
         key("SPEAKER_THRESHOLD", managed(Ty::Int, false, |v, ctx| {
             v.as_i64().is_some_and(|v| v >= 0 && v <= ctx.get("MAX_SPEAKER_THRESHOLD").as_i64().unwrap_or(0))
         })),
@@ -715,17 +1091,30 @@ pub fn keys() -> Vec<Key> {
         // and converts. A key of its own: an older version that reads DIRECT_VOICE_SETTINGS
         // refuses a field it does not know, and would reset the model and index with it.
         key("RVC_BLOCK_MS", managed(Ty::Int, false, |v, _| is_valid_rvc_block_ms(v))),
+        // Core only (#1835, decision 2 (a) of 2026-12-04): the volume, in percent, of the speech
+        // the TTS output plays and of the voice the conversion plays (`OUTPUT_VOLUMES`). Keys of
+        // their own, as RVC_BLOCK_MS: an older version refuses VOICE_SETTINGS or
+        // DIRECT_VOICE_SETTINGS with a field it does not know, a change of VOICE_SETTINGS cuts the
+        // speech, and DIRECT_VOICE_SETTINGS waits for the conversion to stop.
+        key("TTS_OUTPUT_VOLUME", managed(Ty::Int, false, |v, _| is_valid_output_volume(v))),
+        key("RVC_OUTPUT_VOLUME", managed(Ty::Int, false, |v, _| is_valid_output_volume(v))),
         key("REALTIME_ASR_SETTINGS", validated(|v, _| voice_settings::normalize_realtime(v).ok())),
         key("SPEECH_SERVER_SETTINGS", validated(|v, _| astarot_speech_server::settings::normalize_settings(v).ok().map(|s| s.to_json()))),
         key("WEBSOCKET_SERVER", b()),
+        key("WEBSOCKET_SPEAKER_NAMES", b()),
         key("OSC_IP_ADDRESS", plain(Ty::Str)),
         key("OSC_PORT", managed(Ty::Int, false, |v, _| is_valid_port(v))),
         // Core only (#559): OSCQuery (receiving VRChat's parameters, the mDNS advertisement and
         // the discovery of VRChat) runs; off, messages are still sent.
         key("OSC_QUERY", b()),
+        // Core only (#1662): the app looks for VRChat on this PC when the UI asks. Off, for uses
+        // outside VRChat, the answer is unknown without asking, and the UI warns of nothing.
+        key("VRCHAT_PRESENCE_CHECK", b()),
         key("AUTO_CLEAR_MESSAGE_BOX", b()),
         // Whether the app looks for a new version at start (#343; the UI reads it).
         key("CHECK_SOFTWARE_UPDATES", b()),
+        // Whether the launch starts the bundled speech servers before any switch (#1154).
+        key("START_SPEECH_SERVERS_AT_LAUNCH", b()),
         key("SEND_ONLY_TRANSLATED_MESSAGES", b()),
         key("OVERLAY_SMALL_LOG", b()),
         key("OVERLAY_LARGE_LOG", b()),
@@ -739,6 +1128,9 @@ pub fn keys() -> Vec<Key> {
         key("OVERLAY_FONT_FAMILY", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(|s| s.is_empty() || astarot_vr_overlay::fonts::valid_family_name(s)))),
         key("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", b()),
         key("SEND_MESSAGE_TO_VRC", b()),
+        // The VR panel's route switches (#1077): which outputs take their input, and whether with
+        // the translation. Every route starts on and translated, as before it had a switch.
+        key("ROUTE_SWITCHES", route_switches()),
         key("SEND_RECEIVED_MESSAGE_TO_VRC", b()),
         key("LOGGER_FEATURE", b()),
         key("VRC_MIC_MUTE_SYNC", b()),
@@ -779,6 +1171,10 @@ pub fn keys() -> Vec<Key> {
         // again (ADR-014, 2.8): set when the core retires the units of the old names.
         key("MANAGED_ROUTE_RENAME_NOTICE_PENDING", b()),
         key("FIRST_RUN_SETUP_PENDING", b()),
+        // The first-run setup opens by itself once, on a new install, after the usage data notice
+        // (#1572, decision ★6 (a)): true until then. An update keeps it off
+        // (Config::migrate_first_run_setup_auto_open).
+        key("FIRST_RUN_SETUP_AUTO_OPEN", b()),
         key("SELECTED_PLAMO_MODEL", in_populated("SELECTABLE_PLAMO_MODEL_LIST")),
         key("SELECTED_GEMINI_MODEL", in_populated("SELECTABLE_GEMINI_MODEL_LIST")),
         key("SELECTED_OPENAI_MODEL", in_populated("SELECTABLE_OPENAI_MODEL_LIST")),
@@ -797,6 +1193,9 @@ pub fn keys() -> Vec<Key> {
         key("SELECTED_CUSTOM_WHISPER_MODEL", in_populated("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST")),
         key("SELECTED_DEEPGRAM_MODEL", in_populated("SELECTABLE_DEEPGRAM_MODEL_LIST")),
         key("MIC_WORD_FILTER", word_filter()),
+        // Core only (#1622): a microphone line waits in the message box, to be sent from there as
+        // typed text, instead of being sent as it is recognized.
+        key("MIC_CONFIRM_BEFORE_SEND", b()),
         key("SELECTED_TRANSLATION_ENGINES", translation_engines_check()),
         key("SELECTED_YOUR_LANGUAGES", languages_check("SELECTED_YOUR_LANGUAGES", "your")),
         key("SELECTED_TARGET_LANGUAGES", languages_check("SELECTED_TARGET_LANGUAGES", "target")),
@@ -833,21 +1232,11 @@ fn obs_numeric(name: &'static str) -> Check {
 
 /// The values of a fresh start (`init_config`), before `config.json` is read.
 pub fn defaults(env: &Environment) -> Map<String, Value> {
-    let tabs = json!(["1", "2", "3"]);
     let engines = languages::translation_engines();
     let transcription_engines = languages::transcription_engines();
     let compute = Value::Array(env.compute_devices.clone());
     // A device that needs the app started again is not in use yet.
     let compute_mode = if env.compute_devices.iter().any(|d| d["device"] == "cuda" && d["restart_required"] != true) { "cuda" } else { "cpu" };
-    let target_slot = |slot: &str| json!({ "language": "English", "country": "United States", "enable": slot == "1" });
-    let mut your = Map::new();
-    let mut target = Map::new();
-    let mut selected_engines = Map::new();
-    for tab in ["1", "2", "3"] {
-        your.insert(tab.into(), json!({ "1": { "language": "Japanese", "country": "Japan", "enable": true } }));
-        target.insert(tab.into(), json!({ "1": target_slot("1"), "2": target_slot("2"), "3": target_slot("3") }));
-        selected_engines.insert(tab.into(), json!("CTranslate2"));
-    }
     // The built-in weights, then the engine entries the user added (`user:<id>`).
     let weights = crate::controller::translation::weight_ids(env);
     let weight_dict: Map<String, Value> = weights.iter().map(|w| (w.clone(), json!(false))).collect();
@@ -881,8 +1270,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("MAX_SPEAKER_THRESHOLD", json!(2000)),
         ("WATCHDOG_TIMEOUT", json!(60)),
         ("WATCHDOG_INTERVAL", json!(20)),
-        ("SELECTABLE_TAB_NO_LIST", tabs.clone()),
-        ("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST", tabs),
+        ("SELECTABLE_TAB_NO_LIST", json!(TABS)),
+        ("SELECTED_TAB_TARGET_LANGUAGES_NO_LIST", json!(TARGET_SLOTS)),
         ("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST", json!(weights)),
         ("SELECTABLE_TRANSLATION_ENGINE_LIST", json!(engines)),
         ("SELECTABLE_TRANSCRIPTION_ENGINE_LIST", json!(transcription_engines)),
@@ -892,6 +1281,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SELECTABLE_COMPUTE_DEVICE_LIST", compute.clone()),
         ("SEND_MESSAGE_BUTTON_TYPE_LIST", json!(["show", "hide", "show_and_disable_enter_key"])),
         ("TRAY_COMPANION_EDGE_LIST", json!(["right", "left", "top", "bottom"])),
+        ("TRAY_COMPANION_POSITION_LIST", json!(["start", "center", "end"])),
         ("ENABLE_TRANSLATION", json!(false)),
         ("ENABLE_TRANSCRIPTION_SEND", json!(false)),
         ("ENABLE_TRANSCRIPTION_RECEIVE", json!(false)),
@@ -935,25 +1325,44 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("MIC_MAX_PHRASES", json!(10)),
         ("MIC_AVG_LOGPROB", json!(-0.8)),
         ("MIC_NO_SPEECH_PROB", json!(0.6)),
-        ("HOTKEYS", json!({
-            "open_quick_chat": null, "toggle_vrct_visibility": null, "toggle_translation": null,
-            "toggle_transcription_send": null, "toggle_transcription_receive": null, "stop_voice": null,
-            "toggle_voice_mute": null, "toggle_tts": null, "toggle_rvc": null,
-        })),
+        ("HOTKEYS", hotkeys_default()),
+        ("SAVED_PHRASES", saved_phrases_default()),
         ("EXPERIMENTAL_FEATURES", experimental_features_default()),
+        ("AVATAR_PARAMETERS", avatar_parameters_default()),
         ("TALK_AI_PROVIDER", json!("openai")),
         ("TALK_AI_SCREEN_INTERVAL_MS", json!(1000)),
         ("TALK_AI_SCREEN_LONG_EDGE", json!(1024)),
         ("TALK_AI_SCREEN_DETAIL", json!("auto")),
         ("TALK_AI_LOCAL_URL", json!("ws://127.0.0.1:8000/v1/realtime")),
-        // A new install starts with the basic features; an update shows all (Config::migrate_usage_presets).
-        ("USAGE_PRESETS", json!(["basic"])),
+        ("TALK_AI_LOCAL_VISION", json!(false)),
+        ("TALK_AI_GEMINI_MODEL", json!("")),
+        ("TALK_AI_VOICE", json!("")),
+        ("TALK_AI_INSTRUCTIONS", json!("")),
+        ("TALK_AI_PROXY_NAMES", json!([])),
+        ("TALK_AI_PROXY_INSTRUCTIONS", json!("")),
+        ("TALK_AI_PROXY_BACKEND", json!("openai")),
+        ("TALK_AI_PROXY_MODEL", json!("")),
+        // Ollama's OpenAI-compatible API on this PC; LM Studio listens on port 1234.
+        ("TALK_AI_PROXY_LOCAL_URL", json!("http://127.0.0.1:11434/v1")),
+        ("TALK_AI_PROXY_OPTIONS", crate::controller::talk_ai::proxy_options_default()),
+        ("TALK_AI_PROXY_NOTICE_ACK", json!(0)),
+        ("TALK_AI_AVATAR_OVERLAY", json!(false)),
+        ("TALK_AI_AVATAR_MODEL", json!("")),
+        ("TALK_AI_AVATAR_CORNER", json!("bottom_right")),
+        ("TALK_AI_AVATAR_SIZE", json!(40)),
+        // A new install starts with translation in both environments, as the first-run setup leaves
+        // it when it is skipped; an update keeps what it showed (Config::migrate_usage_presets).
+        ("USAGE_PRESETS", json!(["translation"])),
+        ("USAGE_ENVIRONMENT", json!("both")),
         ("CATALOG_LAYOUT", json!("grid")),
         // The default theme is the brand's Dark Plum and Lilac, also as the user's own colours.
         ("THEME", json!({ "preset": "dark_plum", "custom": { "base": "#261633", "accent": "#a47af5" } })),
+        ("TRAY_COMPANION_HEXAGRAM", json!(false)),
         ("TRAY_COMPANION_EDGE", json!("right")),
         ("TRAY_COMPANION_MONITOR", json!("")),
         ("TRAY_COMPANION_WHEEL_HINT_SHOWN", json!(false)),
+        ("TRAY_COMPANION_POSITION", json!("center")),
+        ("TRAY_COMPANION_ROTATION", json!(0)),
         ("SPEAKER_THRESHOLD", json!(300)),
         ("SPEAKER_AUTOMATIC_THRESHOLD", json!(false)),
         ("SPEAKER_RECORD_TIMEOUT", json!(3)),
@@ -963,16 +1372,14 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SPEAKER_NO_SPEECH_PROB", json!(0.6)),
         ("MIC_ENABLE_VAD", json!(false)),
         ("SPEAKER_ENABLE_VAD", json!(false)),
-        ("AUTH_KEYS", json!({
-            "DeepL_API": null, "Plamo_API": null, "Gemini_API": null, "OpenAI_API": null,
-            "OpenAI_Compatible": null, "Groq_API": null, "OpenRouter_API": null,
-            "Google_Cloud_API": null, "Papago_API": null,
-        })),
+        // Every translation service of `KEY_SERVICES`, without a key.
+        ("AUTH_KEYS", AuthKeys::default().to_stored()),
         ("LMSTUDIO_URL", json!("http://127.0.0.1:1234/v1")),
         ("OLLAMA_URL", json!("http://localhost:11434")),
         ("PAPAGO_CLIENT_ID", json!("")),
         ("OPENAI_COMPATIBLE_URL", json!("https://api.openai.com/v1")),
-        ("TRANSCRIPTION_AUTH_KEYS", json!({ "Groq_Whisper": null, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": null })),
+        // Every recognition service of `TRANSCRIPTION_KEY_SERVICES`, without a key.
+        ("TRANSCRIPTION_AUTH_KEYS", TranscriptionKeys::default().to_stored()),
         ("TRANSCRIPTION_CUSTOM_URL", json!("")),
         ("OVERLAY_SMALL_LOG_SETTINGS", overlay("HMD")),
         ("OVERLAY_LARGE_LOG_SETTINGS", overlay("LeftHand")),
@@ -990,14 +1397,19 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("VOICE_SETTINGS", voice),
         ("DIRECT_VOICE_SETTINGS", voice_settings::default_direct()),
         ("RVC_BLOCK_MS", json!(astarot_voice_conversion::worker::DEFAULT_BLOCK_MS)),
+        ("TTS_OUTPUT_VOLUME", json!(astarot_audio_routing::volume::UNITY)),
+        ("RVC_OUTPUT_VOLUME", json!(astarot_audio_routing::volume::UNITY)),
         ("REALTIME_ASR_SETTINGS", realtime),
         ("SPEECH_SERVER_SETTINGS", speech),
         ("WEBSOCKET_SERVER", json!(false)),
+        ("WEBSOCKET_SPEAKER_NAMES", json!(false)),
         ("OSC_IP_ADDRESS", json!("127.0.0.1")),
         ("OSC_PORT", json!(9000)),
         ("OSC_QUERY", json!(true)),
+        ("VRCHAT_PRESENCE_CHECK", json!(true)),
         ("AUTO_CLEAR_MESSAGE_BOX", json!(true)),
         ("CHECK_SOFTWARE_UPDATES", json!(true)),
+        ("START_SPEECH_SERVERS_AT_LAUNCH", json!(false)),
         ("SEND_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("OVERLAY_SMALL_LOG", json!(false)),
         ("OVERLAY_LARGE_LOG", json!(false)),
@@ -1010,6 +1422,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("OVERLAY_FONT_FAMILY", json!("")),
         ("OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES", json!(false)),
         ("SEND_MESSAGE_TO_VRC", json!(true)),
+        ("ROUTE_SWITCHES", route_switches_default()),
         ("SEND_RECEIVED_MESSAGE_TO_VRC", json!(false)),
         ("LOGGER_FEATURE", json!(false)),
         ("VRC_MIC_MUTE_SYNC", json!(false)),
@@ -1042,6 +1455,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("VIRTUAL_MIC_NOTICE_PENDING", json!(true)),
         ("MANAGED_ROUTE_RENAME_NOTICE_PENDING", json!(false)),
         ("FIRST_RUN_SETUP_PENDING", json!(true)),
+        ("FIRST_RUN_SETUP_AUTO_OPEN", json!(true)),
         ("SELECTED_PLAMO_MODEL", Value::Null),
         ("SELECTED_GEMINI_MODEL", Value::Null),
         ("SELECTED_OPENAI_MODEL", Value::Null),
@@ -1057,9 +1471,11 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("SELECTED_CUSTOM_WHISPER_MODEL", Value::Null),
         ("SELECTED_DEEPGRAM_MODEL", Value::Null),
         ("MIC_WORD_FILTER", json!([])),
-        ("SELECTED_TRANSLATION_ENGINES", Value::Object(selected_engines)),
-        ("SELECTED_YOUR_LANGUAGES", Value::Object(your)),
-        ("SELECTED_TARGET_LANGUAGES", Value::Object(target)),
+        ("MIC_CONFIRM_BEFORE_SEND", json!(false)),
+        // The local translation in every tab, from Japanese to English.
+        ("SELECTED_TRANSLATION_ENGINES", TabEngines::default().to_stored()),
+        ("SELECTED_YOUR_LANGUAGES", YourLanguages::default().to_stored()),
+        ("SELECTED_TARGET_LANGUAGES", TargetLanguages::default().to_stored()),
         ("SELECTED_TRANSLATION_COMPUTE_TYPE", json!("auto")),
         ("AUTO_MIC_SELECT", json!(true)),
         ("AUTO_SPEAKER_SELECT", json!(true)),
@@ -1098,7 +1514,7 @@ mod tests {
     use super::normalize_experimental_features;
     use serde_json::json;
 
-    // The real list is empty until a feature graduates, so these list made-up ones.
+    // None is on trial now (the real list is empty), so these list made-up ones.
     const IDS: &[&str] = &["first_trial", "second_trial"];
 
     #[test]
@@ -1114,6 +1530,25 @@ mod tests {
     fn a_value_that_is_not_a_bool_refuses_the_request() {
         for bad in [json!({ "first_trial": 1 }), json!({ "first_trial": "true" }), json!({ "first_trial": null }), json!("x"), json!([])] {
             assert_eq!(normalize_experimental_features(IDS, &bad, &json!({})), None, "{bad}");
+        }
+    }
+
+    /// #1077: a route or a field left out keeps its value; a new one is on and translated, and a
+    /// route this version does not know is left out.
+    #[test]
+    fn a_route_switch_left_out_keeps_its_value() {
+        use super::normalize_route_switches;
+        let both = json!({ "on": true, "translate": true });
+        let fresh = normalize_route_switches(&json!({}), &serde_json::Value::Null).unwrap();
+        assert_eq!(fresh, json!({ "mic_chatbox": both, "chat_chatbox": both, "speaker_caption": both, "ocr_caption": both }));
+        let changed = normalize_route_switches(&json!({ "ocr_caption": { "on": false }, "later": { "on": false } }), &fresh).unwrap();
+        assert_eq!(changed["ocr_caption"], json!({ "on": false, "translate": true }));
+        assert_eq!(changed["mic_chatbox"], both);
+        assert!(changed.get("later").is_none());
+        let again = normalize_route_switches(&json!({ "ocr_caption": { "translate": false } }), &changed).unwrap();
+        assert_eq!(again["ocr_caption"], json!({ "on": false, "translate": false }));
+        for bad in [json!({ "ocr_caption": { "on": 0 } }), json!({ "ocr_caption": null }), json!({ "ocr_caption": [] }), json!([]), json!("x")] {
+            assert_eq!(normalize_route_switches(&bad, &fresh), None, "{bad}");
         }
     }
 }

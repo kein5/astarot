@@ -2,6 +2,7 @@
 //!
 //! [`src-python/test/test_windows_voice_devices.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_windows_voice_devices.py
 
+use crate::code::Code;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -24,7 +25,7 @@ impl Output for Recording {
             gate.wait(Duration::from_secs(5));
         }
         if self.fail {
-            return Err(Error::speech("output_disconnected"));
+            return Err(Error::new(Code::OutputDisconnected));
         }
         lock(&self.written.0).push(pcm.to_vec());
         Ok(())
@@ -87,7 +88,7 @@ fn a_failed_device_surfaces_on_the_next_write() {
     let token = CancelToken::default();
     output.write(&[0, 0], &token).unwrap();
     assert!(until(|| output.is_failed()));
-    assert_eq!(output.write(&[0, 0], &token).unwrap_err(), Error::speech("vc_output_failed"));
+    assert_eq!(output.write(&[0, 0], &token).unwrap_err(), Error::new(Code::VcOutputFailed));
     output.close(false, &token).unwrap();
 }
 
@@ -105,7 +106,7 @@ fn converted_voice_reports_a_device_that_takes_nothing() {
         output.write(&[0, 0], &token).unwrap();
     }
     *lock(&now) = OUTPUT_STALL_S + 1.0;
-    assert_eq!(output.write(&[0, 0], &token).unwrap_err(), Error::speech("vc_output_failed"));
+    assert_eq!(output.write(&[0, 0], &token).unwrap_err(), Error::new(Code::VcOutputFailed));
     gate.set();
 }
 
@@ -128,7 +129,7 @@ impl RouteDevices for Devices {
         Ok(self.outputs.clone())
     }
     fn open_output(&self, _: &str) -> Result<Box<dyn Output>> {
-        lock(&self.output).take().map(|o| Box::new(o) as Box<dyn Output>).ok_or_else(|| Error::speech("output_missing"))
+        lock(&self.output).take().map(|o| Box::new(o) as Box<dyn Output>).ok_or_else(|| Error::new(Code::OutputMissing))
     }
     fn capture(&self, _: &Endpoint, _: CaptureCallbacks) -> Box<dyn Capture> {
         Box::new(NoCapture)
@@ -181,7 +182,7 @@ fn bridge_reports_a_cable_looped_onto_itself() {
     assert_eq!(bridge.health().error.as_deref(), Some("vc_feedback_blocked"));
     assert!(bridge.close(Duration::from_secs(2)));
     assert_eq!(*lock(&failures.0), ["voice_conversion:vc_feedback_blocked"]);
-    assert_eq!(bridge.start(mic("mic")).unwrap_err(), Error::runtime("source_bridge_stopping"));
+    assert_eq!(bridge.start(mic("mic")).unwrap_err(), Error::new(Code::SourceBridgeStopping));
 }
 
 #[test]
@@ -225,6 +226,6 @@ fn route_checks_the_pair_only_when_asked() {
     let devices = Arc::new(Devices { outputs: vec![cable_in.into()], output: Mutex::new(None) });
     let route = WindowsRoute::new(cable_in, devices);
     let cable_out = mic(r#"["Windows WASAPI", "CABLE Output (VB-Audio Virtual Cable)"]"#);
-    assert_eq!(route.bind(&cable_out, true).unwrap_err(), Error::runtime("vc_feedback_blocked"));
+    assert_eq!(route.bind(&cable_out, true).unwrap_err(), Error::new(Code::VcFeedbackBlocked));
     assert_eq!(route.bind(&cable_out, false).unwrap().name, cable_in);
 }

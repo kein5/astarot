@@ -40,6 +40,8 @@ type Listener = (event: { payload: unknown }) => void;
 interface CaptionSetup {
     supported?: boolean;
     fail?: (command: string, args?: InvokeArgs) => unknown;
+    // Tauri refuses every listener.
+    listenFails?: boolean;
 }
 // The settings and the log the controller reads.
 interface State {
@@ -56,7 +58,7 @@ interface State {
     map: { conversion_round_trip_ms: number } | null;
 }
 
-async function setup(context: TestContext, { supported = true, fail = () => null }: CaptionSetup = {}) {
+async function setup(context: TestContext, { supported = true, fail = () => null, listenFails = false }: CaptionSetup = {}) {
     vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
     const runtime = hooks(), calls: [string, InvokeArgs | undefined][] = [], notices: [string, unknown][] = [];
     const state: State = { ready: true, enabled: false, rows: [], onlyTranslated: false,
@@ -71,6 +73,7 @@ async function setup(context: TestContext, { supported = true, fail = () => null
     };
     const listeners = new Map<string, Listener>(), saved: [string, Saved][] = [];
     const listen = async (name: string, callback: Listener) => {
+        if (listenFails) throw new Error("listen refused");
         listeners.set(name, callback);
         return () => listeners.delete(name);
     };
@@ -85,8 +88,9 @@ async function setup(context: TestContext, { supported = true, fail = () => null
             useNotificationStatus: () => ({ showNotification_Error: (message: string, options: unknown) => notices.push([message, options]) }) },
         "../../../logics/common/windowFailures.ts": windowFailures,
         "@logics_configs": {
-            useExperimentalFeature: (id: string) => id === "tray_companion" && state.companion === true,
+            // The tray companion's hexagram (TRAY_COMPANION_HEXAGRAM, #355), which the captions do not follow.
             useAppearance: () => ({ currentSelectedFontFamily: { data: "Yu Gothic UI" } }),
+            useTrayCompanion: () => ({ currentTrayCompanionHexagram: { data: state.companion === true } }),
             useVr: () => ({
                 currentIsEnabledOverlayDesktop: { data: state.enabled },
                 currentOverlayDesktopSettings: { data: state.settings },
@@ -140,14 +144,17 @@ test("the window opens only while the setting is on, and closes when it is turne
     assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: false, position: "top", placement: null });
 });
 
-test("the tray companion (an experimental feature) shows the captions with the setting off", async context => {
+// #355, decided on 2026-11-29: the captions follow their own setting only. While it was an
+// experimental feature the overlay showed them with the setting off; the hexagram does not.
+test("the tray companion's hexagram does not show the captions: they follow their own setting", async context => {
     const s = await setup(context);
     s.state.companion = true;
     await s.render();
-    assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: true, position: "bottom", placement: null });
-    s.state.ready = false;
+    assert.equal(s.of("caption_overlay_set").every(args => args?.open === false), true);
+    assert.deepEqual(s.of("caption_overlay_update"), []);
+    s.state.enabled = true;
     await s.render();
-    assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: false, position: "bottom", placement: null });
+    assert.equal(s.of("caption_overlay_set").at(-1)?.open, true);
 });
 
 test("the backend not being ready keeps the window closed", async context => {
@@ -321,4 +328,35 @@ test("captions that cannot be updated are said once until an update works again"
     assert.equal(s.notices.length, 2);
     // The notice never carries what was said.
     assert.ok(s.notices.every(([message]) => !message.includes("行")));
+});
+test("a window that cannot be closed is only logged", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await setup(context, { fail: command => command === "caption_overlay_set" ? "Os { code: 1400 }" : null });
+    assert.deepEqual(s.of("caption_overlay_set"), [{ open: false, position: "bottom", placement: null }]);
+    assert.deepEqual(s.notices, []);
+    assert.deepEqual(logged.mock.calls, [["Caption overlay window could not be changed", "Os { code: 1400 }"]]);
+});
+
+test("where the app cannot say whether the overlay is supported, nothing is opened, sent or listened to", async context => {
+    const s = await setup(context, { fail: command => command === "caption_overlay_supported" ? new Error("no core") : null });
+    s.state.enabled = true; s.state.rows = [row(1, "sent", "こんにちは")];
+    await s.render();
+    assert.deepEqual(s.calls.map(([command]) => command), ["caption_overlay_supported"]);
+    assert.deepEqual(s.notices, []);
+    assert.equal(s.listeners.size, 0);
+});
+
+// Dragging and resizing need the listeners; the captions do not, so they still go to the window.
+test("listeners that cannot be set up say nothing, and the captions still go to the window", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = await setup(context, { listenFails: true });
+    s.state.enabled = true;
+    await s.render();
+    s.state.rows = [row(1, "sent", "こんにちは")];
+    await s.render();
+    assert.equal(s.listeners.size, 0);
+    assert.deepEqual(s.of("caption_overlay_set").at(-1), { open: true, position: "bottom", placement: null });
+    assert.deepEqual(s.snapshot().lines.map(line => line.text), ["こんにちは"]);
+    assert.deepEqual(s.notices, []);
+    assert.deepEqual(logged.mock.calls, []);
 });

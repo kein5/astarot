@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { componentName, componentOf, eventTarget, fieldOf, find, findIn, hooks, loadModule, nodesIn, stubGlobals, treeNode } from "../../../../../../logics/test/hookHarness.ts";
+import * as realtimeSource from "../../../../../../logics/transcription/realtimeSourceInUse.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 import * as recognitionFix from "../../../../../../logics/transcription/recognitionFix.ts";
 
 // The realtime captions' form (RealtimeASRSettings.tsx) drawn with the real settings draft, which
@@ -66,20 +66,21 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {},
         updateError: (code: string | null) => { asr.error = code; },
     };
     const ui = { "@useI18n": { useI18n: () => ({ t, i18n: { language: "en" } }) } };
-    const { useSettingsDraft } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
+    const { useSettingsDraft, ifDrafted } = await loadModule<typeof import("../../../../../../logics/voice/useSettingsDraft.tsx")>(new URL("../../../../../../logics/voice/useSettingsDraft.tsx", import.meta.url), runtime, {
         ...ui, "./draftRebase": draftRebase,
         
     });
-    const module = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" }, ...ui,
+    const module = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" }, ...ui,
         "../../../../../../logics/common/languageNames.ts": languageNames,
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ ...asr, send: hook.send, updateError: hook.updateError }) },
+        "../../../../../../logics/transcription/realtimeSourceInUse": realtimeSource,
         "../../../../../../logics/transcription/recognitionFix": recognitionFix,
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: speech.state, send: hook.sendSpeech }) },
         // Listening's own model (#1242): no model on the PC here; listeningModel.test.ts covers the choice.
         "../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => ({ catalog: null, state: { jobs: {}, downloaded: {} }, send: () => true }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
         "../../../../../../logics/voice/modelCatalog": { familyLabel: (entry: { name?: string }) => entry.name },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft },
+        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft, ifDrafted },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/description/Description": { Description: "description" },
         "../_components/form_row/FormRow": { FormRow: "form-row" },
@@ -91,8 +92,8 @@ async function captionsForm(context: TestContext, given: Partial<Asr> = {},
     });
     const server = await loadModule<typeof import("./AsrServer.tsx")>(new URL("./AsrServer.tsx", import.meta.url), runtime, { ...ui,
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ ...asr, send: hook.send, updateError: hook.updateError }) },
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft },
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
+        "../../../../../../logics/transcription/realtimeSourceInUse": realtimeSource,
+        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft, ifDrafted },
         "../_components/form_row/FormRow": { FormRow: "form-row" },
         "../_components/hint/HintCheck": { HintCheck: "hint-check" },
         "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
@@ -203,9 +204,14 @@ test("an external server needs its address; the bundled one asks nothing more", 
     let tree = f.open();
     assert.deepEqual([tree.type, tree.props["data-setting-id"], tree.props["aria-label"]], ["section", "asr_server", "speech_servers.asr_selection"]);
     const server = selectNamed(tree, "speech_servers.asr_selection");
-    assert.deepEqual([server.props.value, optionsOf(server)], ["external", [["bundled", "speech_servers.bundled"], ["external", "speech_servers.external"]]]);
+    // The bundled server, which the setup prepares, is marked as recommended, and the row says under
+    // its label that another one is set (#1514).
+    assert.deepEqual([server.props.value, optionsOf(server)], ["external",
+        [["bundled", `recommended.option {"name":"speech_servers.bundled"}`], ["external", "speech_servers.external"]]]);
     const row = (name: string) => findIn(tree, node => node.type === "form-row" && find(node, inner => inner.props?.["aria-label"] === name) !== null).props;
     assert.deepEqual([row("speech_servers.asr_selection").label, row("speech_servers.asr_selection").description], ["speech_servers.asr_selection", "realtime.server_help"]);
+    const recommended = () => row("speech_servers.asr_selection").status;
+    assert.deepEqual([recommended().type, recommended().props], ["recommended-status", { reason: { kind: "setup" }, name: "speech_servers.bundled", current: false }]);
     const url = findIn(tree, node => node.type === "input" && node.props["aria-label"] === "realtime.url");
     assert.deepEqual([url.props.value, url.props.readOnly], ["http://asr.local", false]);
     assert.equal(row("realtime.url").label, "realtime.url");
@@ -215,12 +221,25 @@ test("an external server needs its address; the bundled one asks nothing more", 
     selectNamed(f.draw(), "speech_servers.asr_selection").props.onChange({ target: { value: "bundled" } });
     tree = f.draw();
     assert.equal(selectNamed(tree, "speech_servers.asr_selection").props.value, "bundled");
+    assert.equal(recommended().props.current, true, "the bundled server is the one recommended");
     assert.equal(find(tree, node => node.props?.["aria-label"] === "realtime.url"), null);
     // The main switches always start the bundled servers they need (#1396, decided on 2026-11-28):
     // no choice about it is offered.
     assert.equal(find(tree, node => node.type === "hint-check"), null);
     // The server saves at once with the address typed so far.
     assert.deepEqual(saves(f).map(value => [fieldOf(value, "server"), fieldOf(value, "base_url")]), [["bundled", "http://other"]]);
+});
+
+test("the server choice draws nothing until the settings come, asking for them once, and saves nothing when they do", async context => {
+    const f = await captionsForm(context, { settings: null }, { part: "server" });
+    assert.equal(f.draw(), null);
+    assert.equal(f.draw(), null);
+    assert.deepEqual(f.sent, [["/get/data/realtime_asr_settings"]]);
+    f.asr.settings = settings;
+    const tree = f.open();
+    assert.equal(selectNamed(tree, "speech_servers.asr_selection").props.value, "external");
+    assert.equal(findIn(tree, node => node.type === "input" && node.props["aria-label"] === "realtime.url").props.value, "http://asr.local");
+    assert.deepEqual(f.sent, [["/get/data/realtime_asr_settings"]]);
 });
 
 test("the model list offers the server's models only while they are the current server's, and keeps a saved model named as unavailable", async context => {
@@ -285,27 +304,30 @@ test("how long a silence ends a caption and how loud speech must be are chosen f
     assert.equal(optionsOf(selectNamed(unset.open(), "realtime.vad_threshold")).length, 7, "nothing saved: no extra choice");
 });
 
-test("each source follows the system's device or one chosen, keeps a lost one named, and says what following does", async context => {
+test("each source follows the Device page, or overrides it with the system's device or one chosen, keeps a lost one named, and says what following does", async context => {
     const f = await captionsForm(context, { settings: { ...settings, speaker: { endpoint: endpoint("Gone"), follow_default: false, language: "en" } } });
     let tree = f.open();
     const mic = fieldsetOf(tree, "mic");
     // Where the Device page's rows lead (#1266 ★3).
     assert.deepEqual([mic.props["data-setting-id"], fieldsetOf(tree, "speaker").props["data-setting-id"]], ["realtime_mic", "realtime_speaker"]);
+    // No device pinned follows the Device page (#1510), the first choice.
     const micRow = findIn(mic, node => node.type === "form-row").props;
-    assert.deepEqual([micRow.label, micRow.description], ["realtime.mic_input", "realtime.follow_default_help"]);
+    assert.deepEqual([micRow.label, micRow.description], ["realtime.mic_input", "realtime.follow_devices_help_mic"]);
     const micList = selectNamed(mic, "realtime.mic_input");
-    assert.equal(micList.props.value, "follow-default");
-    assert.deepEqual(optionsOf(micList), [["", "realtime.select_device"], ["follow-default", "realtime.follow_default_mic"], [keyOf(endpoint("Mic")), "Microphone"]]);
+    assert.equal(micList.props.value, "follow-devices");
+    assert.deepEqual(optionsOf(micList), [["", "realtime.select_device"], ["follow-devices", "realtime.follow_devices_mic"],
+        ["follow-default", "realtime.follow_default_mic"], [keyOf(endpoint("Mic")), "Microphone"]]);
     const speaker = fieldsetOf(tree, "speaker");
     const speakerRow = findIn(speaker, node => node.type === "form-row").props;
     assert.deepEqual([speakerRow.label, speakerRow.description], ["realtime.speaker_input", "realtime.speaker_help"]);
     const speakerList = selectNamed(speaker, "realtime.speaker_input");
     assert.equal(speakerList.props.value, keyOf(endpoint("Gone")));
-    assert.deepEqual(optionsOf(speakerList), [["", "realtime.select_device"], ["follow-default", "realtime.follow_default_speaker"], [keyOf(endpoint("Gone")), "realtime.disconnected"],
-        [keyOf(endpoint("Out")), "Speakers"]]);
+    assert.deepEqual(optionsOf(speakerList), [["", "realtime.select_device"], ["follow-devices", "realtime.follow_devices_speaker"],
+        ["follow-default", "realtime.follow_default_speaker"], [keyOf(endpoint("Gone")), "realtime.disconnected"], [keyOf(endpoint("Out")), "Speakers"]]);
     speakerList.props.onChange({ target: { value: keyOf(endpoint("Out")) } });
     tree = f.draw();
-    assert.deepEqual(optionsOf(selectNamed(fieldsetOf(tree, "speaker"), "realtime.speaker_input")).map(option => option[0]), ["", "follow-default", keyOf(endpoint("Out"))]);
+    assert.deepEqual(optionsOf(selectNamed(fieldsetOf(tree, "speaker"), "realtime.speaker_input")).map(option => option[0]),
+        ["", "follow-devices", "follow-default", keyOf(endpoint("Out"))]);
     selectNamed(fieldsetOf(tree, "mic"), "realtime.mic_input").props.onChange({ target: { value: keyOf(endpoint("Mic")) } });
     selectNamed(fieldsetOf(f.draw(), "speaker"), "realtime.speaker_input").props.onChange({ target: { value: "follow-default" } });
     tree = f.draw();
@@ -313,15 +335,23 @@ test("each source follows the system's device or one chosen, keeps a lost one na
     assert.equal(findIn(fieldsetOf(tree, "mic"), node => node.type === "form-row").props.description, undefined, "a chosen device needs no word on following");
     assert.equal(selectNamed(fieldsetOf(tree, "speaker"), "realtime.speaker_input").props.value, "follow-default");
     assert.equal(findIn(fieldsetOf(tree, "speaker"), node => node.type === "form-row").props.description, "realtime.speaker_help\nrealtime.follow_default_help");
-    // The first choice saved at once; the others wait for its answer.
+    // The first choice saved at once, an override of the Device page; the others wait for its answer.
     assert.deepEqual(saves(f).map(value => fieldOf(value, "speaker", "endpoint")), [endpoint("Out")]);
+    assert.deepEqual(saves(f).map(value => fieldOf(value, "speaker", "follow_devices")), [false]);
     // A device chosen that is not in the list (it went while the list was open) is saved as none.
     selectNamed(fieldsetOf(tree, "mic"), "realtime.mic_input").props.onChange({ target: { value: "[9]" } });
     tree = f.draw();
     assert.equal(selectNamed(fieldsetOf(tree, "mic"), "realtime.mic_input").props.value, "");
     // A device list not known yet: only the two fixed choices.
     const none = await captionsForm(context, { endpoints: {} });
-    assert.deepEqual(optionsOf(selectNamed(fieldsetOf(none.open(), "mic"), "realtime.mic_input")).map(option => option[0]), ["", "follow-default"]);
+    assert.deepEqual(optionsOf(selectNamed(fieldsetOf(none.open(), "mic"), "realtime.mic_input")).map(option => option[0]), ["", "follow-devices", "follow-default"]);
+    // The Device page's choice again: no device pinned here, and the override's choice of the
+    // system default goes back to its default.
+    const back = await captionsForm(context, { settings: { ...settings, mic: { endpoint: endpoint("Mic"), follow_default: false, language: "ja" } } });
+    selectNamed(fieldsetOf(back.open(), "mic"), "realtime.mic_input").props.onChange({ target: { value: "follow-devices" } });
+    assert.equal(selectNamed(fieldsetOf(back.draw(), "mic"), "realtime.mic_input").props.value, "follow-devices");
+    assert.deepEqual(saves(back).map(value => [fieldOf(value, "mic", "endpoint"), fieldOf(value, "mic", "follow_default"), fieldOf(value, "mic", "follow_devices")]),
+        [[null, true, true]]);
 });
 
 test("each source's language is one the model reads, with automatic detection where the model has it, and a saved other one stays named", async context => {
@@ -352,7 +382,10 @@ test("Start waits for a saved form, a device, a model, a language it reads and a
     assert.equal(await blocked(), false);
     assert.equal(await blocked({}, f => selectNamed(f.draw(), "realtime.silence").props.onChange({ target: { value: "300" } })), true, "edits to save first");
     assert.equal(await blocked({ settings: { ...settings, mic: { endpoint: endpoint("Gone"), follow_default: false, language: "ja" } } }), true, "a lost device");
-    assert.equal(await blocked({ settings: { ...settings, mic: { endpoint: null, follow_default: false, language: "ja" } } }), true, "no device");
+    assert.equal(await blocked({ settings: { ...settings, mic: { endpoint: null, follow_default: false, follow_devices: false, language: "ja" } } }), true,
+        "an override with no device");
+    // Following the Device page needs no device here (#1510): one saved before with none chosen follows it.
+    assert.equal(await blocked({ settings: { ...settings, mic: { endpoint: null, follow_default: false, language: "ja" } } }), false, "the Device page's choice");
     assert.equal(await blocked({ models: { ...current, models: [] } }), true, "no model");
     assert.equal(await blocked({ settings: { ...settings, mic: { ...settings.mic, language: "fr" } } }), true, "a language the model does not read");
     assert.equal(await blocked({ state: {} }), true, "the source's state not known");

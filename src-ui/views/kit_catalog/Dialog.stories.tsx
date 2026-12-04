@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
-import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../kit/index.ts";
+import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 import { T } from "./CatalogParts.tsx";
 
 // shadcn/ui's Dialog parts on the native <dialog>: shown with showModal(), so the focus stays in it,

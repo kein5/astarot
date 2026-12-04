@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
 import ArrowLeftSvg from "@images/arrow_left.svg?react";
-import { Tooltip } from "../../../common_components/tooltip/Tooltip";
 
 import * as styles from "./SidebarSection.css.ts";
 import { useIsMainPageCompactMode } from "@logics_main";
@@ -13,7 +12,8 @@ import { EngineReadout } from "./engine_readout/EngineReadout";
 import { LanguageSettings } from "./language_settings/LanguageSettings";
 import { LanguageReadout } from "./language_readout/LanguageReadout";
 import { OpenSettings } from "./open_settings/OpenSettings.tsx";
-import { Button } from "../../../kit/index.ts";
+import { StopActions } from "../../others/stop_actions/StopActions";
+import { Button, Tooltip } from "astarot-segal";
 
 // The top bar's toggle (SidebarCompactModeButton) and the portaled translator list carry these.
 const TOGGLE = "[data-sidebar-toggle]";
@@ -74,6 +74,10 @@ export const SidebarSection = () => {
                     <ArrowLeftSvg className={styles.closeOverlaySvg} preserveAspectRatio="none" aria-hidden="true" />
                 </Button>
             </Tooltip>}
+            {/* The opened rail covers the top bar's stop and mute: it carries them itself, under its
+                logo row, so they stay within reach while it is open (#1523). The top bar's are still
+                there under it, and say what a stop did to screen readers; these do not say it again. */}
+            {is_overlay && <StopActions classes={styles} size="compact" announce={false} />}
             <div data-sidebar-scroll="" className={styles.scrollContainer}>
                 {/* Why every switch is greyed out, once, when the engine is gone. */}
                 <EngineReadout />

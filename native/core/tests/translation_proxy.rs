@@ -53,11 +53,10 @@ fn a_provider_is_reached_through_the_proxy_the_environment_names() {
     }
     let base = Setup::default();
     // The app's own way out, with the providers where they are.
-    let services = Services {
-        translation_transport: Services::default().translation_transport,
-        translation_endpoints: astarot_translation::providers::Endpoints::default(),
-        ..base.services
-    };
+    let services = base.services.with(|s| {
+        s.translation.transport = Services::default().translation.transport;
+        s.translation.endpoints = astarot_translation::providers::Endpoints::default();
+    });
     let ui = Ui::with(Setup { services, ..base });
     ui.ready();
 

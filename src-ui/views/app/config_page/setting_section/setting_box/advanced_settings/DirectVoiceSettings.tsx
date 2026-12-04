@@ -1,11 +1,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import { VoiceRouteSummary, VoiceRouteControls } from "../device/VoiceRouteSettings";
 import { SectionLabelComponent } from "../_components/section_label_component/SectionLabelComponent";
 import * as styles from "./VoiceSettings.css.ts";
 import { useI18n } from "@useI18n";
 import { useVoice, sourceKey as key } from "../../../../../../logics/voice/useVoice";
-import { directRouteReady, usesOutputDevice } from "../../../../../../logics/voice/routeState";
+import { directRouteReady, routeSettled, usesOutputDevice } from "../../../../../../logics/voice/routeState";
 import { directRvcSelection, directSavedDraft, directSelectionPending, directShowsConversion } from "../../../../../../logics/voice/directVoiceDraft";
 import { ModelDownloads } from "./ModelDownloads";
 import { VcRuntimeSetup } from "./VcRuntimeSetup";
@@ -17,7 +17,7 @@ import { Lead } from "../_components/lead/Lead";
 import { FormRow } from "../_components/form_row/FormRow";
 import { PageLinkButton, PagePointer } from "../_components/page_pointer/PagePointer";
 import { Fold } from "../_components/fold/Fold";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { CustomModelLink } from "../_components/custom_model_link/CustomModelLink";
 import { FileDropZone } from "../_components/file_drop_zone/FileDropZone";
 import { PathField } from "../_components/path_field/PathField";
@@ -25,12 +25,14 @@ import type { PathPick } from "../../../../../../logics/common/pickPath";
 import { extensionOf } from "../../../../../../logics/common/fileDrop";
 import { conversionDelaySeconds } from "../../../../../../logics/voice/conversionLatency";
 import { pathExample } from "../../../../../../logics/common/pathExample";
-import { DIRECTML_RUNTIME, MAX_RVC_THREADS, RVC_WORKER_DEFAULTS, rvcDevices, rvcStartOptions } from "../../../../../../logics/voice/rvcStartOptions";
+import { MAX_RVC_THREADS, RVC_WORKER_DEFAULTS, rvcDevices, rvcStartOptions } from "../../../../../../logics/voice/rvcStartOptions";
 import { useVcRuntimes } from "../../../../../../logics/voice/useVcRuntimes";
 import { rvcAuditionValues } from "../../../../../../logics/voice/voiceAudition";
 import type { DirectVoiceSelection, DirectVoiceVariant } from "../../../../../../logics/voice/directVoiceDraft";
 import type { DirectVoiceSettings as SavedDirectVoice } from "../../../../../../logics/voice/useVoice";
-import { Button, Select, SelectOption, Switch, TextField } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption, Switch, TextField } from "astarot-segal";
+import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
+import { directVoiceState } from "../../../../../../logics/ipc/codecs/index.ts";
 
 // The direct voice form: the mode, Seed-VC's and RVC's paths and RVC's numbers.
 interface DirectVoiceDraft extends DirectVoiceSelection {
@@ -48,20 +50,9 @@ interface DirectVoiceDraft extends DirectVoiceSelection {
     rvc_highpass: boolean;
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
-// The saved settings the backend answers a write with ({settings}). Like the atoms' values they are
-// declared, not checked. An answer that is not an object stops with a TypeError, as reading its
-// settings did before.
-const answeredSettings = (value: unknown): Partial<DirectVoiceDraft> | undefined => {
-    if (!isRecord(value)) throw new TypeError("The answer to the direct voice settings is not an object.");
-    return isRecord(value.settings) ? value.settings : undefined;
-};
-// The saved form. A draft exists only once it has arrived; without it the page stops with a
-// TypeError, as reading its paths did before.
-const savedForm = (saved: DirectVoiceDraft | null): DirectVoiceDraft => {
-    if (!saved) throw new TypeError("The direct voice settings are not loaded.");
-    return saved;
-};
+// The saved form. While none is loaded (the core stopped after the draft was made), the draft
+// stands in for it: nothing reads as edited, and the page stays (#1334).
+const savedForm = (saved: DirectVoiceDraft | null, draft: DirectVoiceDraft): DirectVoiceDraft => saved ?? draft;
 
 // RVC is the only conversion engine: Seed-VC ended with the Python backend (#391).
 const defaults = { mode: "passthrough", runtime: "", reference: "", engine: "rvc",
@@ -98,7 +89,8 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
         selectedSource: selected, setSelectedSource: setSelected } = useVoice();
     // The DirectML runtime is offered on Windows only; the runtime setup below loads the catalog.
     const { catalog: runtimeCatalog } = useVcRuntimes();
-    const directmlOffered = !!runtimeCatalog?.runtimes?.some(row => row.id === DIRECTML_RUNTIME);
+    const directmlRuntime = runtimeCatalog?.roles?.onnx_directml;
+    const directmlOffered = directmlRuntime && runtimeCatalog?.runtimes?.some(row => row.id === directmlRuntime);
     const saved = useMemo<DirectVoiceDraft | null>(() => directSavedDraft(defaults, directState.settings, variant), [directState.settings, variant]);
     const busy = !!directPending || !!directState.requested || !!directState.pending || !!directState.stopping;
     const validThreads = (draft: DirectVoiceDraft) => Number.isInteger(draft.rvc_threads) && draft.rvc_threads >= 0 && draft.rvc_threads <= MAX_RVC_THREADS;
@@ -108,16 +100,23 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
     // it; a save of the edits keeps the mode as saved (#436).
     const needsSelection = (draft: DirectVoiceDraft) => directSelectionPending(draft, directState.settings, variant);
     const form = useSettingsDraft(saved, directError, updateDirectError, {
-        savedFromResponse: value => ({ ...defaults, ...answeredSettings(value) }),
+        // The core answers a write with its direct voice state, checked in the shape the UI reads
+        // (logics/ipc/codecs, #1334); one without settings has the form's defaults. An answer of
+        // another shape leaves the save unconfirmed.
+        savedFromResponse: value => {
+            const answer = directVoiceState.decode(value);
+            return answer.ok ? directSavedDraft(defaults, answer.value.settings, variant) ?? defaults : undefined;
+        },
         // Saves by itself (#1111, decided 3): a choice at once, numbers and paths when focus leaves
         // their group or on Enter, a dropped file or a runtime put to use at once.
-        write: value => send("/set/data/direct_voice_settings", value), canSave: draft => !busy && validNumbers(draft) });
+        write: (value, write) => send("/set/data/direct_voice_settings", value, write), canSave: draft => !busy && validNumbers(draft) });
     const { draft, setDraft, saving, dirty } = form;
     const [selecting, setSelecting] = useState(false);
     const selectRvc = async () => {
         if (selecting || !directState.settings) return;
         setSelecting(true);
-        try { await send("/set/data/direct_voice_settings", directRvcSelection(defaults, directState.settings)); }
+        // Waits for the answer: the button stays busy until the core has taken the selection.
+        try { await send("/set/data/direct_voice_settings", directRvcSelection(defaults, directState.settings), AWAIT_ANSWER); }
         finally { setSelecting(false); }
     };
     const reasonId = useId();
@@ -128,9 +127,9 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
         return () => setDirectDraftBlocked(false);
     }, [dirty, saving, setDirectDraftBlocked]);
     useEffect(() => {
-        send("/get/data/voice_settings");
-        send("/get/data/direct_voice_sources");
-        send("/get/data/direct_voice_state");
+        void send("/get/data/voice_settings");
+        void send("/get/data/direct_voice_sources");
+        void send("/get/data/direct_voice_state");
     }, [send]);
     if (!draft) return <p role="status">{t("voice.input_unknown")}</p>;
     const isRvc = directOwner === "rvc";
@@ -157,7 +156,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
             directState.conversion_verified ? "voice.vc_active" : "voice.vc_ready";
     // The first thing start waits for, as a voice_ui key, or null when it can start.
     const startBlocked = !routeReady ? (deviceRoute ? "start_needs_output" : "start_needs_mic") : !source ? "start_needs_input" : !complete ? "start_needs_setup" :
-        needsSelection(draft) ? "start_needs_rvc" : dirty || saving ? "start_needs_save" : !route.ready || route.pending || !directState.observation_id ? "start_waiting_route" :
+        needsSelection(draft) ? "start_needs_rvc" : dirty || saving ? "start_needs_save" : !routeSettled(route) || !directState.observation_id ? "start_waiting_route" :
         directSources.error ? "start_input_unavailable" : busy ? "start_running" : null;
     const savedPaths: SavedDirectVoice = directState.settings || {};
     // What the form cannot run without and is not set yet (#1230): the runtime and the model (RVC)
@@ -220,7 +219,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                 card's audition records the user's voice from the input chosen on the page and converts it
                 with the pitch and index rate on the form, saved or not (#415). */}
             {rvc && <ModelDownloads targets={["rvc"]} blocked={busy || saving ? "busy" :
-                draft.rvc_model !== savedForm(saved).rvc_model || draft.rvc_index !== savedForm(saved).rvc_index ? "edited" : false}
+                draft.rvc_model !== savedForm(saved, draft).rvc_model || draft.rvc_index !== savedForm(saved, draft).rvc_index ? "edited" : false}
                 expected={{ rvc: { model: directState.settings?.rvc_model || "", index: directState.settings?.rvc_index || "" } }}
                 audition={{ values: rvcAuditionValues(draft.rvc_pitch, draft.rvc_index_rate), input: source?.id ?? null }} />}
             {/* DirectML (Windows) needs its own runtime, shared with the translation; the worker finds it at Start.
@@ -228,7 +227,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                 What DirectML offers stays in one sentence; what it needs is that sentence's hint (#614). */}
             {converted && rvc && directmlOffered && !!savedPaths.rvc_runtime && <>
                 <Lead text={t("voice_ui.rvc_directml_lead")} details={t("voice_ui.rvc_directml_details")} />
-                <VcRuntimeSetup engine={DIRECTML_RUNTIME} disabled={busy || saving} />
+                <VcRuntimeSetup engine={directmlRuntime} disabled={busy || saving} />
             </>}
             {converted && <Fold size="link" className={styles.more} summary={t("speech_servers.own_model")} data-own-model={rvc ? "rvc" : "seed-vc"}>
                 <fieldset className={styles.fields} aria-busy={saving} {...form.groupProps}>
@@ -239,7 +238,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                         onFiles={paths => {
                             const model = paths.find(path => extensionOf(path) === ".pth");
                             const index = paths.find(path => extensionOf(path) === ".index");
-                            form.change(current => current && ({ ...current, ...(model && { rvc_model: model }), ...(index && { rvc_index: index }) }));
+                            form.change(ifDrafted(current => ({ ...current, ...(model && { rvc_model: model }), ...(index && { rvc_index: index }) })));
                         }} />}
                     {/* Each path is typed, pasted or picked (#1231): a picked one fills the field as typing does. */}
                     {(rvc ? (["rvc_runtime", "rvc_model", "rvc_index"] as const) : (["runtime", "reference"] as const)).map(name =>
@@ -309,7 +308,7 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
             <label>{t("voice.vc_rvc_device")}
                 <Select aria-label={t("voice.vc_rvc_device")} value={draft.rvc_device} disabled={busy}
                     onChange={e => setDraft({ ...draft, rvc_device: e.target.value })}>
-                    {rvcDevices(directmlOffered, draft.rvc_device).map(device => <SelectOption key={device} value={device}>{t(`voice.vc_rvc_device_${device}`)}</SelectOption>)}
+                    {rvcDevices(!!directmlOffered, draft.rvc_device).map(device => <SelectOption key={device} value={device}>{t(`voice.vc_rvc_device_${device}`)}</SelectOption>)}
                 </Select>
             </label>
             <label>{t("voice.vc_rvc_threads")}

@@ -13,12 +13,13 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
     GetDC, GetDIBits, GetMonitorInfoW, GetWindowDC, HDC, HGDIOBJ, HMONITOR, MONITOR_DEFAULTTOPRIMARY,
-    MONITORINFO, MonitorFromPoint, ReleaseDC, SelectObject, SRCCOPY, BITMAPINFO, BITMAPINFOHEADER,
+    MONITORINFO, MonitorFromPoint, ReleaseDC, SRCCOPY, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS,
 };
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
 
+use super::gdi::SelectedObject;
 use super::WindowCapture;
 use crate::failure::{Clock, Failure, FailureLog, Log};
 use crate::image::BgrImage;
@@ -91,8 +92,9 @@ fn window_rect(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
     (w > 0 && h > 0).then_some((rect.left, rect.top, w, h))
 }
 
-fn os_error(operation: &str) -> Failure {
-    Failure::new("OSError", format!("{operation} failed"))
+/// A GDI call failed: the call's name.
+fn os_error(operation: &'static str) -> Failure {
+    Failure::new("ocr.capture.window", operation)
 }
 
 /// The window's own content into an offscreen bitmap; every handle is released.
@@ -110,7 +112,7 @@ fn print_window(hwnd: HWND, width: i32, height: i32) -> Result<BgrImage, Failure
 
 fn capture_bitmap(source: HDC, width: i32, height: i32, draw: impl FnOnce(HDC) -> bool) -> Result<BgrImage, Failure> {
     if width <= 0 || height <= 0 || u64::from(width as u32) * u64::from(height as u32) > 34_000_000 {
-        return Err(Failure::new("ValueError", "Unsupported capture dimensions"));
+        return Err(Failure::new("ocr.capture.window", "dimensions_unsupported"));
     }
     unsafe {
         let memory = CreateCompatibleDC(Some(source));
@@ -122,11 +124,12 @@ fn capture_bitmap(source: HDC, width: i32, height: i32, draw: impl FnOnce(HDC) -
             if bitmap.is_invalid() {
                 return Err(os_error("CreateCompatibleBitmap"));
             }
-            let previous = SelectObject(memory, HGDIOBJ(bitmap.0));
-            let drawn = !previous.is_invalid() && draw(memory);
-            if !previous.is_invalid() {
-                SelectObject(memory, previous);
-            }
+            let drawn = match SelectedObject::select(memory, HGDIOBJ(bitmap.0)) {
+                // The bitmap leaves the DC when the guard goes, at the end of this arm, before
+                // GetDIBits reads it.
+                Some(_selected) => draw(memory),
+                None => false,
+            };
             let read = if drawn {
                 let mut info = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
@@ -144,7 +147,7 @@ fn capture_bitmap(source: HDC, width: i32, height: i32, draw: impl FnOnce(HDC) -
                 let got = GetDIBits(memory, bitmap, 0, height as u32, Some(buffer.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
                 if got == height {
                     let data = buffer.as_chunks::<4>().0.iter().flat_map(|px| [px[0], px[1], px[2]]).collect();
-                    BgrImage::new(width as usize, height as usize, data).map_err(|error| Failure::new("ValueError", error.to_string()))
+                    BgrImage::new(width as usize, height as usize, data).map_err(|_| Failure::new("ocr.capture.window", "image_invalid"))
                 } else {
                     Err(os_error("GetDIBits"))
                 }
@@ -255,5 +258,30 @@ impl WindowCapture for HwndCapture {
     fn close(&mut self) {
         self.hwnd = None;
         self.failures.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::Graphics::Gdi::{CreateSolidBrush, FillRect};
+
+    #[test]
+    fn a_bitmap_is_read_as_bgr_after_it_leaves_the_dc_it_was_drawn_in() {
+        unsafe {
+            let screen = GetDC(None);
+            assert!(!screen.is_invalid(), "the screen's DC");
+            let brush = CreateSolidBrush(COLORREF(0x001E_140A)); // red 10, green 20, blue 30
+            let area = RECT { left: 0, top: 0, right: 3, bottom: 2 };
+            let image = capture_bitmap(screen, 3, 2, |memory| FillRect(memory, &area, brush) != 0);
+            let failed = capture_bitmap(screen, 3, 2, |_| false);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+            ReleaseDC(None, screen);
+            let image = image.expect("drawn and read");
+            assert_eq!((image.width, image.height), (3, 2));
+            assert!(image.data.as_chunks::<3>().0.iter().all(|pixel| *pixel == [30, 20, 10]), "{:?}", image.data);
+            assert!(failed.is_err(), "nothing is read when drawing fails");
+        }
     }
 }

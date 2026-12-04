@@ -4,9 +4,9 @@ import type { ComponentType, SVGProps } from "react";
 import clsx from "clsx";
 
 import { useI18n } from "@useI18n";
-import { useIsOpenedConfigPage, useIsOscAvailable, useVolume } from "@logics_common";
+import { useIsOscAvailable, useSettingsOpen, useVolume } from "@logics_common";
 import { useAppearance, useDevice, useOcr, useOthers, useTranscription, useTranslation, useVr } from "@logics_configs";
-import { useStore_IsOpenedSettingsWindow, useStore_MicVolume, useStore_SelectableFontFamilyList, useStore_SpeakerVolume, useStore_VrCustomTranslationModelNames } from "@store";
+import { useStore_MicVolume, useStore_SelectableFontFamilyList, useStore_SpeakerVolume, useStore_VrCustomTranslationModelNames } from "@store";
 import { ui_configs } from "@ui_configs";
 import { settingsHaveAWindow } from "../../logics/common/settingsWindow.ts";
 
@@ -31,6 +31,7 @@ import { isUsersWeight, weightLabel } from "../../logics/translation/translation
 import { isNonCommercialWeight } from "../../logics/configs/ctranslate2License";
 import * as styles from "./VrSettingsWindow.css.ts";
 import { splitFeatureLabel } from "../../logics/common/featureLabel.ts";
+import type { SettingsPageId } from "../../logics/catalog/index.ts";
 
 type Translate = ReturnType<typeof useI18n>["t"];
 type Translation = ReturnType<typeof useTranslation>;
@@ -48,7 +49,8 @@ interface PickerState {
 
 // 左のカテゴリはデスクトップの設定画面と同じ順序・名前・アイコン。VRでは文字入力が要る項目
 // (APIキー、URL、単語フィルターなど) と、モデルのダウンロードは載せない
-const CATEGORIES: readonly { id: string; Icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
+// The ids are the settings pages of the catalog (logics/catalog/settingsPages.ts).
+const CATEGORIES: readonly { id: SettingsPageId; Icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
     { id: "device", Icon: MicSvg },
     { id: "appearance", Icon: AppearanceSvg },
     { id: "translation", Icon: TranslationSvg },
@@ -100,8 +102,7 @@ const labelIn = (list: unknown, id: unknown): string | undefined => {
 export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
     const { t, i18n } = useI18n();
     const names = createLanguageNames(i18n.language);
-    const { currentIsOpenedConfigPage } = useIsOpenedConfigPage();
-    const { currentIsOpenedSettingsWindow } = useStore_IsOpenedSettingsWindow();
+    const { settingsOpen } = useSettingsOpen();
     const [category, setCategory] = useState("device");
     // 選択肢の一覧を開いているとき: { title, options, selected_id, onPick }
     const [picker, setPicker] = useState<PickerState | null>(null);
@@ -126,10 +127,10 @@ export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
         }
     }, [picker, category]);
 
-    // The rows wait until the desktop shows the settings they open with (#1371). In the app that is
-    // the settings window (IsOpenedSettingsWindow): since #1236 the main window opens it, and never
-    // its settings page. In a browser it is the settings page, which has paused the main functions by then.
-    const is_ready = currentIsOpenedSettingsWindow.data === true || currentIsOpenedConfigPage.data === true;
+    // The rows wait until the desktop shows the settings they open with (#1371): in the app the
+    // settings window, which the main window opens, and in a browser the settings page, which has
+    // paused the main functions by then. One state says both (settingsOpen, #1325).
+    const is_ready = settingsOpen;
     // The strip says the functions are paused only where they are: where the settings are a page.
     const pauses_main_functions = !settingsHaveAWindow();
     const openPicker: OpenPicker = (title, options, selected_id, onPick, languageKind) => {
@@ -138,9 +139,9 @@ export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
     };
 
     // Resolve language labels at render time, including a picker already open during a UI-language change.
-    const languageOptions = picker?.languageKind === "ui" ? names.uiOptions(picker.options)
-        : picker?.languageKind === "ocr" ? picker.options.map(option => ({ ...option,
-            label: option.id === "auto" ? t("config_page.ocr.source_language.auto") : names.language(option.id) })) : picker?.options;
+    const languageOptions = (shown: PickerState) => shown.languageKind === "ui" ? names.uiOptions(shown.options)
+        : shown.languageKind === "ocr" ? shown.options.map(option => ({ ...option,
+            label: option.id === "auto" ? t("config_page.ocr.source_language.auto") : names.language(option.id) })) : shown.options;
     const pickerTitle = picker?.languageKind === "ui" ? t("config_page.appearance.ui_language.label")
         : picker?.languageKind === "ocr" ? t("config_page.ocr.source_language.label") : picker?.title;
     const category_label = (id: string) => (id === "vr" ? "VR" : t(`config_page.side_menu_labels.${id}`));
@@ -170,7 +171,7 @@ export const VrSettingsWindow = ({ onClose }: { onClose: () => void }) => {
                         <Category id={category} t={t} openPicker={openPicker} />
                     </div>
                     {picker && <div ref={pickerRef} className={styles.list} data-vr-settings-list="picker" onKeyDown={(event) => { if (event.key === "Escape") setPicker(null); }}>
-                        <Picker {...picker} options={languageOptions ?? picker.options} scrollRef={pickerRef} title={`${category_label(category)} › ${pickerTitle}`} back_label={t("common.go_back_button_label")}
+                        <Picker {...picker} options={languageOptions(picker)} scrollRef={pickerRef} title={`${category_label(category)} › ${pickerTitle}`} back_label={t("common.go_back_button_label")}
                             onPick={(id) => { picker.onPick(id); setPicker(null); }} onBack={() => setPicker(null)} />
                     </div>}
                 </fieldset>

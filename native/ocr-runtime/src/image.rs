@@ -111,3 +111,23 @@ impl BgrImage {
         BgrImage::new(width, height, data)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_buffer_of_another_size_is_not_a_picture() {
+        assert!(matches!(BgrImage::new(2, 2, vec![0; 11]), Err(Error::Invalid(_))));
+        assert!(matches!(BgrImage::new(2, 2, vec![0; 13]), Err(Error::Invalid(_))));
+        assert_eq!(BgrImage::new(2, 2, vec![7; 12]).unwrap(), BgrImage::filled(2, 2, 7));
+    }
+
+    #[test]
+    fn vertical_padding_adds_black_rows_above_and_below() {
+        let picture = BgrImage::new(2, 1, vec![1, 2, 3, 4, 5, 6]).unwrap();
+        let padded = picture.pad_vertical(2, 1);
+        assert_eq!((padded.width, padded.height), (2, 4));
+        assert_eq!(padded.data, [vec![0; 12], vec![1, 2, 3, 4, 5, 6], vec![0; 6]].concat());
+    }
+}

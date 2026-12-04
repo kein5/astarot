@@ -14,10 +14,10 @@ import { Fold } from "../fold/Fold";
 import { useId, useState } from "react";
 import type { ChangeEvent } from "react";
 import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import { Button } from "../../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { FieldProblem } from "../field_problem/FieldProblem";
-import { saveSaidInline } from "../../../../../../../logics/configs/fieldErrors.ts";
-import type { DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
+import { saveInline } from "../../../../../../../logics/errors/inlineSave.ts";
+import type { WriteOptions } from "../../../../../../../logics/common/ipcClient.ts";
 import type { DraftWrite } from "../../../../../../../logics/voice/useSettingsDraft";
 import type { MessageFormatParts } from "../../../../../../../logics/configs/config_page_setter/settingTypes";
 
@@ -52,8 +52,8 @@ export const MessageFormat = (props: MessageFormatProps) => {
     // order and the reset at once. A refusal is said under the format.
     const [problem, setProblem] = useState<string[] | null>(null);
     const problemId = useId();
-    const write = (value: DraftWriteValue<MessageFormatParts>) =>
-        saveSaidInline(`/set/data/${props.format_id}_message_format_parts`, () => props.setFunction(value), setProblem);
+    const write = (value: MessageFormatParts, given: WriteOptions) =>
+        saveInline(write => props.setFunction(value, write), setProblem, given);
     const form = useSettingsDraft(props.variable.data, error, setError, {
         write,
     });
@@ -83,6 +83,9 @@ export const MessageFormat = (props: MessageFormatProps) => {
     );
 };
 
+// The examples shown under the format.
+type ExampleId = "original_translated" | "original_only" | "translated_only" | "translated_only_multi" | "original_translated_multi";
+
 const ExampleComponent = ({ format, format_id }: { format: MessageFormatParts; format_id: MessageFormatId }) => {
     const { currentUiLanguage } = useAppearance();
     const { t } = useTranslation();
@@ -101,7 +104,7 @@ const ExampleComponent = ({ format, format_id }: { format: MessageFormatParts; f
     const label_translated_only = t(locale_base_path + "translated_only");
     const label_original_only = t(locale_base_path + "original_only");
 
-    const createExampleMessage = (id: string) => {
+    const createExampleMessage = (id: ExampleId) => {
         // 言語順序を決定
         let example_text_order: string[] = [];
         switch (currentUiLanguage.data) {
@@ -139,15 +142,12 @@ const ExampleComponent = ({ format, format_id }: { format: MessageFormatParts; f
                 return format.translation_first
                     ? `${translationMulti}${format.separator}${originalPart}`
                     : `${originalPart}${format.separator}${translationMulti}`;
-
-            default:
-                throw new Error(`Unexpected id: ${id}`);
         }
     };
 
     // Plain render functions, not components: a component defined in here is a
     // new type on every render, so React would remount it (and drop its focus).
-    const renderExampleBox = (label: string, example_text_id: string) => {
+    const renderExampleBox = (label: string, example_text_id: ExampleId) => {
         return (
             <div key={example_text_id} className={styles.example_wrapper}>
                 <p className={styles.example_label}>{label}</p>
@@ -245,12 +245,8 @@ const InputComponent = ({ variable: local_var, setFunction, changeFunction, save
         }
     };
 
-    const toUiValue = (v: string | undefined) => {
-        if (typeof v === "string") {
-            return v.replace(/\n/g, "\\n");
-        }
-        return v ?? "";
-    };
+    // Every part is a string: the core checks the saved format (native/core/src/config/schema.rs).
+    const toUiValue = (v: string) => v.replace(/\n/g, "\\n");
 
     const resetFunction = () => {
         const new_val = format_id === "send" ? ui_configs.send_message_format_parts : ui_configs.received_message_format_parts;

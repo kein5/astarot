@@ -10,13 +10,15 @@
 //! - Secrets travel in the spec's `plain` session over the user's own session bus. Encrypting
 //!   them on the bus would not keep them from programs of the same user, which ADR-013 leaves out
 //!   of scope.
+//! - zbus 6 has no blocking API: each call waits in [`zbus::block_on`] on the caller's thread,
+//!   which also drives the connection while it waits. Between calls zbus's helper thread keeps the
+//!   connection alive.
 
 use super::{StoreError, Vault};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
-use zbus::blocking::Connection;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -78,24 +80,15 @@ impl From<zbus::Error> for Failure {
     }
 }
 
-/// What a D-Bus failure means for the keys.
+/// What a D-Bus failure means for the keys. zbus 6 reports an error reply whose name
+/// `zbus::fdo::Error` defines (the `org.freedesktop.DBus.Error.*` names below) as `Error::FDO`,
+/// and any other name, such as the Secret Service's own, as `Error::MethodError`.
 fn classify(error: &zbus::Error) -> Failure {
     match error {
         zbus::Error::MethodError(name, _, _) => match name.as_str() {
             "org.freedesktop.Secret.Error.IsLocked" => Failure::Locked,
-            "org.freedesktop.DBus.Error.ServiceUnknown"
-            | "org.freedesktop.DBus.Error.NameHasNoOwner"
-            | "org.freedesktop.DBus.Error.NoReply"
-            | "org.freedesktop.DBus.Error.Timeout"
-            | "org.freedesktop.DBus.Error.TimedOut"
-            | "org.freedesktop.DBus.Error.Disconnected"
-            | "org.freedesktop.DBus.Error.NoServer"
-            | "org.freedesktop.DBus.Error.Spawn.ChildExited"
-            | "org.freedesktop.DBus.Error.Spawn.Failed"
-            | "org.freedesktop.DBus.Error.Spawn.ExecFailed"
-            | "org.freedesktop.DBus.Error.ServiceNotFound"
-            | "org.freedesktop.DBus.Error.UnknownObject"
-            | "org.freedesktop.DBus.Error.UnknownMethod" => Failure::Unavailable,
+            // A name in the DBus namespace that `zbus::fdo::Error` does not define.
+            "org.freedesktop.DBus.Error.ServiceNotFound" => Failure::Unavailable,
             _ => Failure::Other,
         },
         zbus::Error::FDO(inner) => match **inner {
@@ -106,6 +99,9 @@ fn classify(error: &zbus::Error) -> Failure {
             | zbus::fdo::Error::TimedOut(_)
             | zbus::fdo::Error::Disconnected(_)
             | zbus::fdo::Error::NoServer(_)
+            | zbus::fdo::Error::SpawnChildExited(_)
+            | zbus::fdo::Error::SpawnFailed(_)
+            | zbus::fdo::Error::SpawnExecFailed(_)
             | zbus::fdo::Error::UnknownObject(_)
             | zbus::fdo::Error::UnknownMethod(_) => Failure::Unavailable,
             _ => Failure::Other,
@@ -144,10 +140,14 @@ impl SecretService {
     }
 
     fn connect() -> Result<Link, Failure> {
-        let connection = zbus::blocking::connection::Builder::session()?.method_timeout(TIMEOUT).build()?;
-        let reply = connection.call_method(Some(SERVICE), SERVICE_PATH, Some(SERVICE_INTERFACE), "OpenSession", &("plain", Value::from("")))?;
-        let (_, session): (OwnedValue, OwnedObjectPath) = reply.body().deserialize()?;
-        Ok(Link { connection, session })
+        zbus::block_on(async {
+            let connection = zbus::connection::Builder::session().method_timeout(TIMEOUT).build().await?;
+            let reply = connection
+                .call_method(Some(SERVICE), SERVICE_PATH, Some(SERVICE_INTERFACE), "OpenSession", &("plain", Variant::from("")))
+                .await?;
+            let (_, session): (OwnedVariant, OwnedObjectPath) = reply.body().deserialize()?;
+            Ok(Link { connection, session })
+        })
     }
 
     /// Runs `call` on the connection, made on first use and made again after the store went away.
@@ -173,11 +173,19 @@ fn name(failure: Failure, otherwise: StoreError) -> StoreError {
 }
 
 impl Link {
+    /// Calls `method` on `path` and waits for the reply on this thread.
+    fn call<B>(&self, path: &str, interface: &str, method: &str, body: &B) -> Result<zbus::Message, Failure>
+    where
+        B: serde::Serialize + zbus::DynamicType,
+    {
+        Ok(zbus::block_on(self.connection.call_method(Some(SERVICE), path, Some(interface), method, body))?)
+    }
+
     fn service<B>(&self, method: &str, body: &B) -> Result<zbus::Message, Failure>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
+        B: serde::Serialize + zbus::DynamicType,
     {
-        Ok(self.connection.call_method(Some(SERVICE), SERVICE_PATH, Some(SERVICE_INTERFACE), method, body)?)
+        self.call(SERVICE_PATH, SERVICE_INTERFACE, method, body)
     }
 
     /// The items with these attributes: (unlocked, locked).
@@ -215,18 +223,12 @@ impl Vault for SecretService {
                 // No default keyring: making one asks the user, which the app does not do.
                 return Err(Failure::Unavailable);
             }
-            let properties: HashMap<&str, Value<'_>> = HashMap::from([
-                ("org.freedesktop.Secret.Item.Label", Value::from(item_label(self.names, entry))),
-                ("org.freedesktop.Secret.Item.Attributes", Value::from(attributes(self.names, scope, entry))),
+            let properties: HashMap<&str, Variant<'_>> = HashMap::from([
+                ("org.freedesktop.Secret.Item.Label", Variant::from(item_label(self.names, entry))),
+                ("org.freedesktop.Secret.Item.Attributes", Variant::from(attributes(self.names, scope, entry))),
             ]);
             let secret = (&link.session, Vec::<u8>::new(), value.as_bytes(), "text/plain; charset=utf8");
-            let reply = link.connection.call_method(
-                Some(SERVICE),
-                collection.as_str(),
-                Some(COLLECTION_INTERFACE),
-                "CreateItem",
-                &(properties, secret, true),
-            )?;
+            let reply = link.call(collection.as_str(), COLLECTION_INTERFACE, "CreateItem", &(properties, secret, true))?;
             let (item, prompt): (OwnedObjectPath, OwnedObjectPath) = reply.body().deserialize()?;
             if !is_none(&prompt) || is_none(&item) {
                 // The collection is locked: the store wants to ask the user.
@@ -240,7 +242,7 @@ impl Vault for SecretService {
         self.with(StoreError::WriteFailed, |link| {
             let (unlocked, locked) = link.search(self.names, scope, entry)?;
             for item in &unlocked {
-                let reply = link.connection.call_method(Some(SERVICE), item.as_str(), Some(ITEM_INTERFACE), "Delete", &())?;
+                let reply = link.call(item.as_str(), ITEM_INTERFACE, "Delete", &())?;
                 let prompt: OwnedObjectPath = reply.body().deserialize()?;
                 if !is_none(&prompt) {
                     return Err(Failure::Locked);
@@ -271,17 +273,31 @@ mod tests {
 
     #[test]
     fn a_store_that_is_not_there_or_locked_is_a_passing_failure() {
+        // An error reply as the bus sends it, turned into an error as zbus turns a reply into one.
         let name_error = |name: &str| {
-            let error = zbus::Error::MethodError(
-                zbus::names::OwnedErrorName::try_from(name).unwrap(),
-                None,
-                zbus::Message::method_call("/", "Ping").unwrap().build(&()).unwrap(),
-            );
-            super::name(classify(&error), StoreError::Unreadable)
+            let call = zbus::Message::method_call("/", "Ping").build(&()).unwrap();
+            let reply = zbus::Message::error(&call.header(), name).build(&("detail",)).unwrap();
+            super::name(classify(&zbus::Error::from(reply)), StoreError::Unreadable)
         };
         assert_eq!(name_error("org.freedesktop.Secret.Error.IsLocked"), StoreError::Locked);
-        assert_eq!(name_error("org.freedesktop.DBus.Error.ServiceUnknown"), StoreError::Unavailable);
-        assert_eq!(name_error("org.freedesktop.DBus.Error.NoReply"), StoreError::Unavailable);
+        for name in [
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "org.freedesktop.DBus.Error.NameHasNoOwner",
+            "org.freedesktop.DBus.Error.NoReply",
+            "org.freedesktop.DBus.Error.Timeout",
+            "org.freedesktop.DBus.Error.TimedOut",
+            "org.freedesktop.DBus.Error.Disconnected",
+            "org.freedesktop.DBus.Error.NoServer",
+            "org.freedesktop.DBus.Error.Spawn.ChildExited",
+            "org.freedesktop.DBus.Error.Spawn.Failed",
+            "org.freedesktop.DBus.Error.Spawn.ExecFailed",
+            "org.freedesktop.DBus.Error.ServiceNotFound",
+            "org.freedesktop.DBus.Error.UnknownObject",
+            "org.freedesktop.DBus.Error.UnknownMethod",
+        ] {
+            assert_eq!(name_error(name), StoreError::Unavailable, "{name}");
+        }
+        assert_eq!(name_error("org.freedesktop.DBus.Error.AccessDenied"), StoreError::Unreadable);
         assert_eq!(name_error("org.freedesktop.Secret.Error.NoSuchObject"), StoreError::Unreadable);
         let io = zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::from(std::io::ErrorKind::TimedOut)));
         assert_eq!(super::name(classify(&io), StoreError::WriteFailed), StoreError::Unavailable);

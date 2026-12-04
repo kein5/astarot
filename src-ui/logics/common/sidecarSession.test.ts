@@ -19,7 +19,7 @@ test("only the main window can start, feed or retire the backend", async () => {
         (typeof permission === "string" ? permission : permission.identifier).startsWith("shell:"));
     assert.deepEqual(shell, []);
     // The app's own commands refuse every window but main: only it starts and stops a run. The
-    // settings window (#1236) may join the run and write to it, and only it may join.
+    // settings window (#1236) may write to it, and reads the core through its own view (#1325).
     const host = await readFile(new URL("../../../src-tauri/src/backend_host.rs", import.meta.url), "utf8");
     const body = (command: string) => host.split(new RegExp(`pub (?:async )?fn ${command}\\(`))[1].split("\n}\n")[0];
     for (const command of ["backend_start", "backend_kill"]) {
@@ -27,8 +27,11 @@ test("only the main window can start, feed or retire the backend", async () => {
         assert.match(body(command), /main_only\(&window\)\?/, command);
     }
     assert.match(body("backend_write"), /writer\(&window\)\?/);
-    assert.match(host, /fn writer\(window: &tauri::WebviewWindow\) -> Result<\(\), String> \{\n {4}if window\.label\(\) == "main" \|\| window\.label\(\) == crate::settings_window::LABEL/);
-    assert.match(body("backend_attach"), /if window\.label\(\) != crate::settings_window::LABEL \{\n {8}return Err\("backend_forbidden"\.into\(\)\);/);
+    assert.match(host, /fn writer\(window: &tauri::WebviewWindow\) -> Result<\(\), Code> \{\n {4}if window\.label\(\) == "main" \|\| window\.label\(\) == crate::settings_window::LABEL/);
+    assert.doesNotMatch(host, /backend_attach/, "no window joins the main window's lines");
+    const settings = await readFile(new URL("../../../src-tauri/src/settings_window.rs", import.meta.url), "utf8");
+    const view = settings.split(/pub async fn settings_view_open\(/)[1].split("\n}\n")[0];
+    assert.match(view, /if window\.label\(\) != LABEL \{\n {8}return Err\(Code::SettingsWindowForbidden\);/);
 });
 
 type Listener = (value: unknown) => void;
@@ -40,7 +43,7 @@ const sessionOf = (store: { backend_session: SidecarSession | null }) => {
 };
 const completionOf = (store: { backend_session: SidecarSession | null }) => sessionOf(store).completion;
 
-const setup = ({ rejoins = false }: { rejoins?: boolean } = {}) => {
+const setup = () => {
     // Test data: the store starts with no session, as the app's does before its first start.
     const store = unchecked<SidecarSessionStore>({}), timers = new Map<unknown, () => void>(), states: string[] = [], messages: unknown[] = [], crashes: unknown[] = [];
     const attempts: { command: BackendCommand; spawn: ReturnType<typeof deferred<FakeChild>>; child: FakeChild;
@@ -61,7 +64,7 @@ const setup = ({ rejoins = false }: { rejoins?: boolean } = {}) => {
         setInterval: (fn: () => void, delay?: number) => { assert.equal(delay, 20000); timers.set(++timerId, fn); return timerHandle<SidecarTimer>(timerId); },
         clearInterval: (id: unknown) => timers.delete(id),
     };
-    const owner = createSidecarSessionOwner({ store, createCommand, ...timerTools, rejoins });
+    const owner = createSidecarSessionOwner({ store, createCommand, ...timerTools });
     const handlers = { setStartupState: (phase: string) => states.push(phase), beginStartup: () => {}, started: () => {},
         receiveRoutes: (value: unknown) => messages.push(value), backendStopped: () => { stops++; },
         unexpectedExit: (event: unknown) => crashes.push(event), stderr: (line: string) => messages.push(line), feedWatchdog: () => { feeds++; } };
@@ -260,29 +263,22 @@ for (const beforeSpawn of [false, true]) test(`acknowledged initialization (${be
     detach();
 });
 
-// The settings window joins a run the main window starts (#1236): after any end of it, even one
-// after the run was ready, it may join the next run. The main window's own session may not start
-// again by itself after a run that was ready.
-test("a session that joins another window's run may join again after any end", async () => {
-    for (const rejoins of [true, false]) {
-        const s = setup({ rejoins }), detach = s.mount();
-        await flush();
-        const first = s.attempts[0];
-        first.spawn.resolve(first.child);
-        await completionOf(s.store);
-        first.stdout.data(JSON.stringify({ endpoint: "/run/initialization_complete", status: 200, result: {} }));
-        first.events.close({ code: 1 });
-        assert.equal(s.states.at(-1), "stopped");
-        const retry = s.owner.retry();
-        await flush();
-        assert.equal(s.attempts.length, rejoins ? 2 : 1, rejoins ? "it joins again" : "the main window's does not");
-        if (rejoins) {
-            const second = s.attempts[1];
-            second.spawn.resolve(second.child);
-        }
-        assert.equal(await retry, rejoins);
-        detach();
-    }
+// The main window's session does not start again by itself after a run that was ready: only a
+// failed start is retried. (The settings window has no session of its own since #1325.)
+test("a run that was ready and ended is not started again by a retry", async () => {
+    const s = setup(), detach = s.mount();
+    await flush();
+    const first = s.attempts[0];
+    first.spawn.resolve(first.child);
+    await completionOf(s.store);
+    first.stdout.data(JSON.stringify({ endpoint: "/run/initialization_complete", status: 200, result: {} }));
+    first.events.close({ code: 1 });
+    assert.equal(s.states.at(-1), "stopped");
+    const retry = s.owner.retry();
+    await flush();
+    assert.equal(s.attempts.length, 1);
+    assert.equal(await retry, false);
+    detach();
 });
 
 test("lines that overtake spawn() wait for the child, so their replies can send requests", async () => {
@@ -321,6 +317,84 @@ test("lines held before a failed spawn are dropped", async () => {
     detach();
 });
 
+test("a line the routes cannot handle is logged, and the next line still reaches them", async () => {
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    const s = setup(), seen: unknown[] = [];
+    s.handlers.receiveRoutes = (message: unknown) => {
+        if (fieldOf(message, "endpoint") === "/run/broken") throw new TypeError("route failed");
+        return seen.push(fieldOf(message, "endpoint"));
+    };
+    const detach = s.mount();
+    await flush();
+    const a = s.attempts[0];
+    a.spawn.resolve(a.child);
+    await completionOf(s.store);
+    a.stdout.data(JSON.stringify({ endpoint: "/run/broken", status: 200 }));
+    a.stdout.data(JSON.stringify({ endpoint: "/run/next", status: 200 }));
+    assert.deepEqual(seen, ["/run/next"]);
+    assert.deepEqual(logged.mock.calls.map(([error, message]) => [String(error), message]), [["TypeError: route failed", { endpoint: "/run/broken", status: 200 }]]);
+    assert.deepEqual([s.states.at(-1), s.store.backend_subprocess], ["running", a.child]);
+    detach();
+});
+
+test("an empty line or one that is not JSON is passed over, and the run goes on", async () => {
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    const s = setup(), detach = s.mount();
+    await flush();
+    const a = s.attempts[0];
+    a.spawn.resolve(a.child);
+    await completionOf(s.store);
+    a.stdout.data("");
+    a.stdout.data("\r");
+    assert.equal(logged.mock.calls.length, 0, "an empty line is not an error");
+    a.stdout.data("{not json");
+    assert.deepEqual(logged.mock.calls.map(([, line]) => line), ["{not json"]);
+    a.stdout.data(JSON.stringify({ endpoint: "/run/after", status: 200 }));
+    assert.deepEqual(s.messages, [{ endpoint: "/run/after", status: 200 }]);
+    assert.equal(s.states.at(-1), "running");
+    detach();
+});
+
+test("a retry whose window went away before it could start starts nothing and stays failed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = setup(), detach = s.mount();
+    await flush();
+    s.attempts[0].spawn.reject("backend_start_failed");
+    await completionOf(s.store);
+    const retry = s.owner.retry();
+    assert.equal(s.states.at(-1), "starting");
+    detach();
+    assert.equal(await retry, false);
+    assert.equal(s.attempts.length, 1);
+    assert.deepEqual([s.states.at(-1), sessionOf(s.store).retrying], ["failed", false]);
+    // A window that mounts again can retry once more.
+    const detachAgain = s.mount();
+    const again = s.owner.retry();
+    await flush();
+    s.attempts[1].spawn.resolve(s.attempts[1].child);
+    assert.equal(await again, true);
+    detachAgain();
+});
+
+test("a window that mounts while a retry runs shows it starting, and shares the new run", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const s = setup(), detach = s.mount();
+    await flush();
+    s.attempts[0].spawn.reject("backend_start_failed");
+    await completionOf(s.store);
+    const retry = s.owner.retry();
+    const seen: string[] = [];
+    const detachSecond = s.owner.attach(() => ({ ...s.handlers, setStartupState: (phase: string) => seen.push(phase) }));
+    assert.deepEqual(seen, ["starting"], "not the failed run it would read");
+    await flush();
+    s.attempts[1].spawn.resolve(s.attempts[1].child);
+    assert.equal(await retry, true);
+    assert.equal(s.attempts.length, 2);
+    assert.equal(seen.at(-1), "running");
+    detachSecond();
+    detach();
+});
+
 test("production controller publishes startup failure and the failure dialog says why and offers a working retry", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const s = setup(), b = await loadBridgeStore();
@@ -340,7 +414,7 @@ test("production controller publishes startup failure and the failure dialog say
     b.runtime.render(module.StartPythonController);
     await flush();
     s.attempts[0].spawn.reject(Error("not found"));
-    await completionOf(b.stores.store);
+    await completionOf(b.stores.sessionRegistry);
     assert.equal(b.runtime.store.get(b.stores.Atom_BackendStartupState).data, "failed");
     assert.equal(b.runtime.store.get(b.stores.Atom_IsBackendReady).data, false);
     // The failure dialog says why: here the program never started.
@@ -382,7 +456,10 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
         useIsBackendReady: b.stores.useStore_IsBackendReady,
         useIsSoftwareUpdating: b.stores.useStore_IsSoftwareUpdating,
         useIsOpenedConfigPage: b.stores.useStore_IsOpenedConfigPage };
-    const controller = await loadModule<typeof import("../../views/app/_app_controllers/StartPythonController.tsx")>(new URL("../../views/app/_app_controllers/StartPythonController.tsx", import.meta.url), b.runtime, {
+    // The controller draws on its own hook slots, on the routes' store: the routes keep theirs.
+    const own = hooks();
+    own.store = b.runtime.store;
+    const controller = await loadModule<typeof import("../../views/app/_app_controllers/StartPythonController.tsx")>(new URL("../../views/app/_app_controllers/StartPythonController.tsx", import.meta.url), own, {
         "@tauri-apps/api/core": { invoke: async () => [] },
         "@store": b.stores, "@utils": utils, "@logics_common": common,
         "@useReceiveRoutes": { useReceiveRoutes: () => b },
@@ -390,11 +467,11 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
         "../../../logics/common/backendCommand.ts": { createCoreBackendCommand: () => s.createCommand() },
         "../../../logics/common/startupPhase.ts": startupPhase,
     });
-    b.runtime.render(controller.StartPythonController);
+    own.render(controller.StartPythonController);
     await flush();
     const attempt = s.attempts[0];
     attempt.spawn.resolve(attempt.child);
-    await completionOf(b.stores.store);
+    await completionOf(b.stores.sessionRegistry);
     if (initialized) attempt.stdout.data(JSON.stringify({ endpoint: "/run/initialization_complete", status: 200, result: {} }));
     assert.equal(b.runtime.store.get(b.stores.Atom_IsBackendReady).data, initialized);
 
@@ -403,17 +480,13 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     let receive: () => Promise<unknown> = async () => { throw new TypeError("receive is not a function"); };
     let request: unknown;
     const hot = await loadModule<typeof import("../../views/app/_app_controllers/GlobalHotKeyController.tsx")>(new URL("../../views/app/_app_controllers/GlobalHotKeyController.tsx", import.meta.url), hotRuntime, {
-        "@logics_common": common, "@logics_configs": { useHotkeys: () => ({ currentHotkeys: { data: {} },
+        "@logics_common": common, "@logics_configs": { useExperimentalFeature: () => false, useHotkeys: () => ({ currentHotkeys: { data: {} },
             registerShortcuts: () => shortcuts.push("register"), unregisterAll: () => shortcuts.push("unregister") }) },
         "@store": { useStore_IsHotkeysPageOpen: () => ({ currentIsHotkeysPageOpen: { data: false } }) },
     });
     const quick = await loadModule<typeof import("../../views/app/_app_controllers/QuickChatController.tsx")>(new URL("../../views/app/_app_controllers/QuickChatController.tsx", import.meta.url), quickRuntime, {
         "@logics_common": common,
-        "@useI18n": { useI18n: () => ({ i18n: { language: "en" } }) },
         "../../../logics/common/useMessage": { useMessage: () => ({ sendMessage: (text: unknown) => { sent.push(text); return true; } }) },
-        "../../../logics/theme/themes.ts": { themeSetting: () => null },
-        "@logics_configs": { useAppearance: () => ({ currentSendMessageButtonType: { data: "enter" }, currentUiScaling: { data: 100 },
-            currentSelectedFontFamily: { data: "" } }), useOthers: () => ({ currentEnableAutoClearMessageInputBox: { data: true } }) },
         "@tauri-apps/api/event": { listen: async (_: string, handler: () => Promise<unknown>) => { receive = handler; return () => {}; } },
         "@tauri-apps/api/core": { invoke: async (name: string, args: { context?: { ready?: unknown } }) => { quickCalls.push([name, args]); return name === "quick_chat_take" ? request : undefined; } },
     });
@@ -428,7 +501,6 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     quickRuntime.render(quick.QuickChatController);
     await flush();
     assert.equal(shortcuts.at(-1), "unregister");
-    assert.equal(quickCalls.filter(([name]) => name === "quick_chat_configure").at(-1)?.[1].context?.ready, false);
     request = { id: "after-exit", message: "must not send" };
     await receive();
     assert.deepEqual(sent, []);
@@ -441,14 +513,14 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
         "./_app_controllers/TelemetryNoticeController": {},
         "./_app_controllers/VirtualMicGuideController": {},
         "./_app_controllers/FirstRunSetupController": {},
-        "./_app_controllers/SwitchBlocksController": {},
         "./_app_controllers/MicCaptureWaitController": {},
         "./_app_controllers/VrVoiceControlsController": {},
         "./_app_controllers/SettingsWindowController": {},
         "./_app_controllers/TalkAiController": {}, "./others/talk_ai_indicator/TalkAiIndicator": {},
         "./_app_controllers/QuickChatController": {}, "./_app_controllers/CaptionOverlayController": {}, "./_app_controllers/CompanionController": {}, "./_app_controllers/IoFlowController": {},
         "./main_page/MainPage": {}, "./config_page/ConfigPage": {},
-        "./others": {}, "@logics_common": common,
+        "./others": {}, "@logics_common": common, "./window_shell/WindowShell": { WindowShell: "shell" },
+        "./_app_controllers/MainRuntimeControllers": { MainRuntimeControllers: "runtime" },
         "@useI18n": { useI18n: () => ({ i18n: { language: "en" } }) },
         "../../logics/common/useBackendStartup": startup, "../../logics/common/startupPhase": startupPhase,
         "./others/startup/StartupFailedDialog": { StartupFailedDialog }, "./others/startup/StartupAnnouncer": { StartupAnnouncer },
@@ -460,5 +532,5 @@ for (const initialized of [false, true]) test(`production exit ${initialized ? "
     assert.equal(!!find(tree, node => node.type === StartupFailedDialog), !initialized);
     assert.equal(find(tree, node => node.type === StartupAnnouncer), null);
     assert.equal(s.attempts.length, 1);
-    hotRuntime.unmount(); quickRuntime.unmount(); b.runtime.unmount();
+    hotRuntime.unmount(); quickRuntime.unmount(); own.unmount(); b.runtime.unmount();
 });

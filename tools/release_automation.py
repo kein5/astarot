@@ -5,7 +5,7 @@
 
 draft runs when a release pull request is merged into main (.github/workflows/release-draft-auto.yml),
 and by hand on main or develop. It reuses or starts the manual Linux and Windows candidate builds at
-the commit, waits for them, then starts "Prepare verified ASTAROT release draft" with their run IDs.
+the commit, waits for them, then starts "Release: verified draft" with their run IDs.
 That workflow still checks the runs, every hash and the build provenance, and makes a draft only.
 
 back-merge runs when a stable release is published (.github/workflows/release-back-merge.yml). It
@@ -105,7 +105,7 @@ def start_run(github, workflow, branch, commit, inputs=(), *, clock, sleep):
     if head != commit:
         raise ReleaseAutomationError(
             f"{branch} is at {head[:12]}, not {commit[:12]}, so {workflow} would run on another commit; "
-            f"start the runs for {commit[:12]} by hand (docs/voice-stack/release-candidates.md)")
+            f"start the runs for {commit[:12]} by hand (docs/internals/release-candidates.md)")
     known = {run["id"] for run in manual_runs(github, workflow, branch, commit)}
     github.dispatch(workflow, branch, inputs)
     deadline = clock() + APPEAR_SECONDS
@@ -162,7 +162,7 @@ def draft(github, branch, commit, version, *, clock=time.monotonic, sleep=time.s
     prepared = wait_for(github, prepared, clock() + 30 * 60, clock=clock, sleep=sleep)
     report(f"- The draft of v{version} is ready on the Releases page. It stays a draft until a maintainer "
            f"publishes it. Before that, confirm that its tag is v{version} and that it targets {commit}, put the "
-           "release notes in its body, and run the checks on real PCs (docs/voice-stack/release-candidates.md).")
+           "release notes in its body, and run the checks on real PCs (docs/internals/release-candidates.md).")
     return prepared
 
 
@@ -171,7 +171,7 @@ BACK_MERGE_BODY = """## Summary / 概要
 {tag}の公開のあとに`main`を`develop`へ戻すPRです。リリースの公開をきっかけに自動で開きました。自動ではマージしません。
 
 - 戻すコミット: {commit}（{tag}）
-- 競合したら、このブランチ`{branch}`の上で解いてください。`develop`の版を先に次の`-beta.N`へ進めていたときは、版の行は`develop`の側を残します（[配布候補とリリース下書き](https://github.com/{repository}/blob/develop/docs/voice-stack/release-candidates.md)）。
+- 競合したら、このブランチ`{branch}`の上で解いてください。`develop`の版を先に次の`-beta.N`へ進めていたときは、版の行は`develop`の側を残します（[配布候補とリリース下書き](https://github.com/{repository}/blob/develop/docs/internals/release-candidates.md)）。
 - 統合はマージコミットで行います。
 
 ## Verification / 確認したこと

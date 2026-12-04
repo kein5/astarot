@@ -1,7 +1,7 @@
 //! A translation LLM (TranslateGemma) on llama.cpp's server as the local translation (ADR-015):
-//! the app's [`Routed`] translation over a stand-in server (`fake-llama-core`, which answers the
-//! prompt's text in upper case) set up as the runtime setup leaves it, and its server stopped at
-//! the end of the run (#1341). No model, GPU or network.
+//! the app's registry of local runtimes (#1349) with [`LlamaTranslation`] over a stand-in server
+//! (`fake-llama-core`, which answers the prompt's text in upper case) set up as the runtime setup
+//! leaves it, and its server stopped at the end of the run (#1341). No model, GPU or network.
 
 mod common;
 
@@ -9,10 +9,10 @@ use common::{Setup, Ui};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use astarot_core::config::{Environment, Platform};
-use astarot_core::controller::Services;
+use astarot_core::config::{ComputeDevice, Environment, Platform};
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
-use astarot_core::controller::translation_llama::{self, Routed};
+use astarot_core::controller::translation_llama::{self, LlamaTranslation};
+use astarot_core::controller::translation_registry::LocalTranslationRegistry;
 use astarot_ops::downloads::translation_catalog::{TranslationCatalog, FILE_NAME};
 use astarot_voice_conversion::runtime::{llama_server_name, llamacpp_runtime, version_of, Target};
 
@@ -71,10 +71,15 @@ fn add(env: &Environment, file: &Path, device: &str) -> String {
 }
 
 fn setup(weight: &str) -> LocalSetup {
-    LocalSetup { weight: weight.into(), device: Environment::cpu_device(), compute_type: "auto".into() }
+    LocalSetup { weight: weight.into(), device: ComputeDevice::cpu(), compute_type: "auto".into() }
 }
 
-/// The ONNX translation the router hands every other weight to, as a recorder.
+/// The app's local translation, with `inner` as the runtime of the built-in models.
+fn routed(env: &Environment, inner: Arc<Inner>) -> LocalTranslationRegistry {
+    LocalTranslationRegistry::new(inner, vec![Arc::new(LlamaTranslation::new(env))])
+}
+
+/// The ONNX translation the registry hands every other weight to, as a recorder.
 #[derive(Default)]
 struct Inner {
     calls: Mutex<Vec<String>>,
@@ -103,7 +108,7 @@ fn a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back() 
     let env = environment(dir.path());
     let weight = add(&env, &gguf(dir.path(), "ok"), "cpu");
     let inner = Arc::new(Inner::default());
-    let routed = Routed::new(&env, inner.clone());
+    let routed = routed(&env, inner.clone());
     // Without llama.cpp's server set up, the model is there but cannot run.
     assert!(!translation_llama::weight_available(&env, &weight));
     assert_eq!(routed.load(&setup(&weight)), Err(LocalError::Missing));
@@ -136,7 +141,7 @@ fn a_server_that_ended_is_started_again_once() {
     set_up_server(&env);
     // The stand-in ends after each translation.
     let weight = add(&env, &gguf(dir.path(), "die"), "auto");
-    let routed = Routed::new(&env, Arc::new(Inner::default()));
+    let routed = routed(&env, Arc::new(Inner::default()));
     routed.load(&setup(&weight)).unwrap();
     assert_eq!(routed.translate("one", "en", "ja"), Ok("ONE".into()));
     std::thread::sleep(std::time::Duration::from_millis(800));
@@ -149,7 +154,7 @@ fn a_model_the_server_cannot_load_is_a_load_failure() {
     let dir = tempfile::tempdir().unwrap();
     let env = environment(dir.path());
     set_up_server(&env);
-    let routed = Routed::new(&env, Arc::new(Inner::default()));
+    let routed = routed(&env, Arc::new(Inner::default()));
     let bad = add(&env, &gguf(dir.path(), "bad_model"), "auto");
     let oom = add(&env, &gguf(dir.path(), "oom"), "auto");
     routed.refresh();
@@ -183,9 +188,9 @@ fn the_end_of_the_run_stops_the_server_of_a_translation_llm() {
     let model = gguf(dir.path(), "ok");
     let weight = add(&env, &model, "cpu");
     let inner = Arc::new(Inner::default());
-    let routed = Arc::new(Routed::new(&env, inner.clone()));
+    let routed = Arc::new(routed(&env, inner.clone()));
     let local = Arc::clone(&routed);
-    let services = Services { local_translation: Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>));
     let ui = Ui::with(Setup { services, ..Setup::default() });
     ui.ready();
     routed.load(&setup(&weight)).unwrap();

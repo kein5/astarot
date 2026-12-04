@@ -3,7 +3,6 @@ import { test } from "vitest";
 import { hooks, loadModule, findIn, componentName, componentOf } from "../../../../../../logics/test/hookHarness.ts";
 import { readLocale, localeAt } from "../../../../../../logics/test/locales.ts";
 import * as telemetryToggle from "../../../../../../logics/configs/telemetryToggle.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 import * as fieldChecks from "../../../../../../logics/configs/fieldChecks.ts";
 
 
@@ -30,7 +29,6 @@ async function render({ enabled, pending }: { enabled: boolean; pending: boolean
         "../../../../../../logics/configs/rvcBlockChoices": {},
         "../../../../../../logics/configs/obsBrowserSourceUrl": {},
         "../../../../../../logics/configs/logDestination": {},
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
         "../../../../../../logics/configs/fieldChecks.ts": fieldChecks,
         "../../../../../../logics/voice/useSettingsDraft": {},
         "../../../../../../logics/common/useConsentDialog": {},

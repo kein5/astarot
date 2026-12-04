@@ -5,7 +5,7 @@ import { useRealtimeASR } from "../../../../../logics/transcription/useRealtimeA
 import { captionDevices } from "../../../../../logics/flow/ioFlow.ts";
 import { IoFlowView } from "../../../io_flow/IoFlowView";
 import { Hint } from "../../../config_page/setting_section/setting_box/_components/hint/Hint";
-import { Button } from "../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import * as styles from "./IoFlowPanel.css.ts";
 
 // Opened from the top bar: where the user's voice and chat go now, how long the latest

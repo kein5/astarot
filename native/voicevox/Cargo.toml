@@ -1,0 +1,41 @@
+[package]
+name = "astarot-voicevox"
+version = "0.1.0"
+description = "In-app VOICEVOX CORE for ASTAROT: the worker that loads the official C API, and the pipe contract it speaks (ADR-019)"
+edition = "2024"
+rust-version = "1.92"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_voicevox"
+
+# The process the app ships (src/bin/voicevox_worker.rs). It loads the C API, VOICEVOX's own ONNX
+# Runtime and the Open JTalk dictionary that the user set up after consent; it links none of them.
+[[bin]]
+name = "astarot-voicevox-worker"
+path = "src/bin/voicevox_worker.rs"
+required-features = ["worker"]
+
+[features]
+# The worker: loading the C API at run time. The library alone (the pipe contract, the
+# runtime's file names, the synthesis loop) is what the app's speech uses, without it.
+worker = ["dep:libloading", "dep:windows-sys"]
+
+[dependencies]
+serde_json = { workspace = true }
+# Loads the C API; the version `ort` loads ONNX Runtime with.
+libloading = { workspace = true, optional = true }
+
+# Where the C API's own loads look on Windows: the runtime's lib/ and System32, which holds the
+# DirectML.dll the DirectML build of VOICEVOX's ONNX Runtime uses (ADR-019, the decision note).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# The worker with the official VOICEVOX files on the PC that runs it (ignored by default).
+[[test]]
+name = "real_runtime"
+required-features = ["worker"]

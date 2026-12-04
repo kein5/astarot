@@ -43,7 +43,7 @@ class ToolchainPinTests(unittest.TestCase):
     def test_uv_is_never_handed_a_python_version_of_its_own(self):
         # uv takes the interpreter mise put on PATH (UV_PYTHON_PREFERENCE=only-system); a literal
         # `--python 3.x` in a workflow, a task or a script would be a second place to update.
-        scripts = [*ci_files(), ROOT / "mise.toml", *ROOT.glob("bat/*.bat"), ROOT / "tools/dev.py"]
+        scripts = [*ci_files(), ROOT / "mise.toml", *ROOT.glob("tools/*.bat"), ROOT / "tools/dev.py"]
         for path in scripts:
             text = path.read_text(encoding="utf-8")
             self.assertNotRegex(text, r"--python[ =]\"?\d", path.relative_to(ROOT))
@@ -63,7 +63,7 @@ class ToolchainPinTests(unittest.TestCase):
 
     def test_rust_is_not_older_than_the_crates_require(self):
         major_minor = tuple(int(part) for part in pinned()["rust"].split(".")[:2])
-        manifests = [ROOT / "src-tauri/Cargo.toml", *ROOT.glob("native/*/Cargo.toml"), *ROOT.glob("utils/*/Cargo.toml")]
+        manifests = [ROOT / "src-tauri/Cargo.toml", *ROOT.glob("native/*/Cargo.toml")]
         for manifest in sorted(path for path in manifests if path.is_file()):
             match = re.search(r'^rust-version\s*=\s*"(\d+)\.(\d+)', manifest.read_text(encoding="utf-8"), re.M)
             if match:
@@ -114,6 +114,22 @@ class ToolchainPinTests(unittest.TestCase):
         for path in ci_files():
             for ref in re.findall(r"jdx/mise-action@(\S+)", path.read_text(encoding="utf-8")):
                 self.assertRegex(ref, r"^[0-9a-f]{40}$", path.relative_to(ROOT))
+
+    def test_every_mise_action_installs_the_same_mise(self):
+        # Dependabot updates the action, not its version input, so the copies of the mise version
+        # can drift apart (decision 13 of #1541). They stay one version, not older than the
+        # min_version of mise.toml.
+        versions = []
+        for path in ci_files():
+            text = path.read_text(encoding="utf-8")
+            uses = len(re.findall(r"jdx/mise-action@", text))
+            found = re.findall(r"^\s+version: (\S+)$", text, re.MULTILINE)
+            self.assertEqual(len(found), uses, f"{path.relative_to(ROOT)}: a mise-action step without its version")
+            versions.extend(found)
+        self.assertTrue(versions)
+        self.assertEqual(len(set(versions)), 1, sorted(set(versions)))
+        minimum = re.search(r'^min_version = "([\d.]+)"$', (ROOT / "mise.toml").read_text(encoding="utf-8"), re.MULTILINE).group(1)
+        self.assertGreaterEqual(tuple(map(int, versions[0].split("."))), tuple(map(int, minimum.split("."))))
 
 
 if __name__ == "__main__":

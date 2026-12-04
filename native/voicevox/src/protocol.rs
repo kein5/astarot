@@ -1,0 +1,559 @@
+//! The pipe contract between the app and `astarot-voicevox-worker`, "VVX1".
+//!
+//! A packet is `b"VVX1"`, the length of a JSON header as a little-endian u32, the header, then
+//! `pcm_bytes` of 24 kHz mono s16le audio (none for a packet without audio). The app writes
+//! [`Request`]s to the worker's standard input and reads [`Event`]s from its standard output.
+//! Nothing else goes over the pipes, and nothing the worker writes reaches the screen or a log
+//! beyond the fixed codes in [`codes`].
+//!
+//! Each `speak` request has an id larger than the one before. The worker answers it with `audio`
+//! packets and then one `end`, or with one `error`. `cancel` ends every request up to its id: the
+//! one being synthesized stops at the next part (in parts, about 0.3 s of audio), and the queued
+//! ones end without any audio.
+
+use std::io::{self, Read, Write};
+
+use serde_json::{json, Map, Value};
+
+/// The sample rate of every packet's audio: the rate of the VOICEVOX voices (`outputSamplingRate`
+/// of an AudioQuery, which the worker keeps at this value).
+pub const RATE: u32 = 24_000;
+const MAGIC: &[u8; 4] = b"VVX1";
+/// A header holds at most one text of [`MAX_TEXT_CHARS`] characters, escaped.
+pub const HEADER_LIMIT: usize = 64 * 1024;
+/// The most audio one packet carries: 2 s.
+pub const MAX_PCM_BYTES: usize = RATE as usize * 2 * 2;
+/// The longest text one request may carry, as the installed engines' limit (`MAX_TEXT`).
+pub const MAX_TEXT_CHARS: usize = 4000;
+/// The version of this contract, in `ready`.
+pub const PROTOCOL: u64 = 1;
+
+/// The fixed codes the worker reports. A start that fails says one of the start codes in
+/// `failed`; a request that fails says one of the request codes in `error`.
+pub mod codes {
+    /// The runtime folder lacks a file the worker loads.
+    pub const RUNTIME_INCOMPLETE: &str = "voicevox_runtime_incomplete";
+    /// The C API could not be loaded, or lacks a function the worker calls.
+    pub const LIBRARY_FAILED: &str = "voicevox_library_failed";
+    /// VOICEVOX's ONNX Runtime could not be loaded.
+    pub const ONNXRUNTIME_FAILED: &str = "voicevox_onnxruntime_failed";
+    /// The Open JTalk dictionary could not be read.
+    pub const DICTIONARY_FAILED: &str = "voicevox_dictionary_failed";
+    /// The GPU route was asked for and the synthesizer could not start on the GPU.
+    pub const GPU_UNAVAILABLE: &str = "voicevox_gpu_unavailable";
+    /// The synthesizer could not start.
+    pub const SYNTHESIZER_FAILED: &str = "voicevox_synthesizer_failed";
+    /// The voice model (VVM) could not be opened or loaded.
+    pub const MODEL_FAILED: &str = "voicevox_model_failed";
+    /// The arguments of the worker were not valid.
+    pub const ARGUMENTS_INVALID: &str = "voicevox_arguments_invalid";
+    pub const START: [&str; 8] = [RUNTIME_INCOMPLETE, LIBRARY_FAILED, ONNXRUNTIME_FAILED, DICTIONARY_FAILED, GPU_UNAVAILABLE, SYNTHESIZER_FAILED, MODEL_FAILED, ARGUMENTS_INVALID];
+
+    /// The loaded voice model has no style of the request's id.
+    pub const STYLE_MISSING: &str = "voicevox_style_missing";
+    /// The text could not be read (Open JTalk found nothing to say, or it is not valid).
+    pub const TEXT_INVALID: &str = "voicevox_text_invalid";
+    /// The synthesis failed.
+    pub const SYNTHESIS_FAILED: &str = "voicevox_synthesis_failed";
+    pub const REQUEST: [&str; 3] = [STYLE_MISSING, TEXT_INVALID, SYNTHESIS_FAILED];
+}
+
+/// A broken pipe or a packet outside the contract. The code is fixed; it never carries what the
+/// other side wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtocolError(pub &'static str);
+
+impl ProtocolError {
+    pub fn code(&self) -> &'static str {
+        self.0
+    }
+}
+
+impl std::fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for ProtocolError {}
+
+const EOF: ProtocolError = ProtocolError("voicevox_worker_eof");
+const INVALID: ProtocolError = ProtocolError("voicevox_packet_invalid");
+
+/// How the worker synthesizes, for the whole life of the process (`--synthesis`). The app
+/// chooses it from a measurement in another process (ADR-019, the decision note), so a process
+/// that reads in parts never synthesizes a whole sentence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Synthesis {
+    /// About 0.3 s at a time: the first sound comes early and a stop takes effect between parts.
+    Parts,
+    /// One sentence at a time, when parts cannot keep up with playback.
+    Whole,
+}
+
+impl Synthesis {
+    pub fn name(self) -> &'static str {
+        match self {
+            Synthesis::Parts => "parts",
+            Synthesis::Whole => "whole",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "parts" => Some(Synthesis::Parts),
+            "whole" => Some(Synthesis::Whole),
+            _ => None,
+        }
+    }
+}
+
+/// Where the synthesizer runs (`--device`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Device {
+    Cpu,
+    /// DirectML, with the DirectML build of VOICEVOX's ONNX Runtime (Windows).
+    Gpu,
+}
+
+impl Device {
+    pub fn name(self) -> &'static str {
+        match self {
+            Device::Cpu => "cpu",
+            Device::Gpu => "gpu",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "cpu" => Some(Device::Cpu),
+            "gpu" => Some(Device::Gpu),
+            _ => None,
+        }
+    }
+
+    /// The CPU threads of each of the voice model's inference sessions (decided 2026-11-29): 4
+    /// on the GPU route, 8 on the CPU route. Never 0: VOICEVOX's automatic choice started 125
+    /// threads on a 16-core PC and broke up playback.
+    pub fn threads(self) -> u16 {
+        match self {
+            Device::Cpu => 8,
+            Device::Gpu => 4,
+        }
+    }
+}
+
+/// The most CPU threads a worker may be started with.
+pub const MAX_THREADS: u16 = 64;
+
+/// How a voice reads: the Scale fields of the AudioQuery, in the ranges of VOICEVOX's own
+/// sliders. A field at its default is left as VOICEVOX wrote it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scales {
+    pub speed: f64,
+    pub volume: f64,
+    pub pitch: f64,
+    pub intonation: f64,
+}
+
+impl Default for Scales {
+    fn default() -> Self {
+        Self { speed: 1.0, volume: 1.0, pitch: 0.0, intonation: 1.0 }
+    }
+}
+
+/// `(AudioQuery field, minimum, maximum)` of each Scale.
+const SCALE_RANGES: [(&str, f64, f64); 4] = [("speedScale", 0.5, 2.0), ("volumeScale", 0.0, 2.0), ("pitchScale", -0.15, 0.15), ("intonationScale", 0.0, 2.0)];
+
+impl Scales {
+    fn values(&self) -> [f64; 4] {
+        [self.speed, self.volume, self.pitch, self.intonation]
+    }
+
+    /// Every value finite and within its range.
+    pub fn valid(&self) -> bool {
+        self.values().iter().zip(SCALE_RANGES).all(|(value, (_, min, max))| value.is_finite() && (min..=max).contains(value))
+    }
+
+    /// `(AudioQuery field, value)` of the fields away from their default.
+    pub fn changed(&self) -> Vec<(&'static str, f64)> {
+        let defaults = Self::default().values();
+        self.values().into_iter().zip(defaults).zip(SCALE_RANGES).filter(|((value, default), _)| value != default).map(|((value, _), (field, _, _))| (field, value)).collect()
+    }
+}
+
+/// One text to read aloud in a voice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Speak {
+    pub id: u64,
+    /// The style id of the voice (VOICEVOX's `StyleId`).
+    pub style: u32,
+    pub text: String,
+    pub scales: Scales,
+}
+
+/// What the app asks the worker.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    Speak(Speak),
+    /// End every request whose id is at most `through`.
+    Cancel {
+        through: u64,
+    },
+    /// End the process: the request being synthesized stops at its next part.
+    Quit,
+}
+
+/// One style a voice model offers for reading text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Style {
+    pub id: u32,
+    pub name: String,
+}
+
+/// One character of a voice model, with the styles that read text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Voice {
+    pub speaker_uuid: String,
+    pub name: String,
+    pub styles: Vec<Style>,
+}
+
+/// The worker is ready: what it loaded and how it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ready {
+    /// The C API's version (`voicevox_get_version`).
+    pub version: String,
+    /// Whether the synthesizer runs on the GPU.
+    pub gpu: bool,
+    pub threads: u16,
+    pub synthesis: Synthesis,
+    pub voices: Vec<Voice>,
+}
+
+/// How fast rendering in parts ran in a `--measure` process: `audio_ms` of audio in
+/// `elapsed_ms`, the time from the request to its last part, the warm-up left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Measured {
+    pub audio_ms: u64,
+    pub elapsed_ms: u64,
+    /// From the request to its first part.
+    pub first_part_ms: u64,
+    pub gpu: bool,
+}
+
+impl Measured {
+    /// How many times faster than real time it rendered.
+    pub fn speed(&self) -> f64 {
+        self.audio_ms as f64 / self.elapsed_ms.max(1) as f64
+    }
+}
+
+/// What the worker tells the app.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Ready(Ready),
+    /// The worker could not start (a code of [`codes::START`]), or its measurement failed (one of
+    /// [`codes::REQUEST`]); it ends after this packet.
+    Failed {
+        code: &'static str,
+    },
+    Audio {
+        id: u64,
+        pcm: Vec<u8>,
+    },
+    /// The request's last packet. `cancelled`: it was cancelled before its end.
+    End {
+        id: u64,
+        cancelled: bool,
+    },
+    /// The request failed; nothing more comes for it.
+    Error {
+        id: u64,
+        code: &'static str,
+    },
+    Measured(Measured),
+    /// `--check`: the libraries load and a synthesizer starts on the device.
+    Checked {
+        version: String,
+        gpu: bool,
+    },
+}
+
+/// Writes one packet: the header and its audio.
+pub fn write_packet(writer: &mut dyn Write, header: &Value, pcm: &[u8]) -> io::Result<()> {
+    let mut header = header.clone();
+    header["pcm_bytes"] = json!(pcm.len());
+    let text = serde_json::to_vec(&header).expect("a JSON value serializes");
+    if text.len() > HEADER_LIMIT || pcm.len() > MAX_PCM_BYTES || !pcm.len().is_multiple_of(2) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, INVALID.0));
+    }
+    let mut packet = Vec::with_capacity(8 + text.len() + pcm.len());
+    packet.extend_from_slice(MAGIC);
+    packet.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    packet.extend_from_slice(&text);
+    packet.extend_from_slice(pcm);
+    writer.write_all(&packet)?;
+    writer.flush()
+}
+
+/// Reads one packet: its header and its audio. A closed pipe is `voicevox_worker_eof`; anything
+/// outside the contract is `voicevox_packet_invalid`.
+pub fn read_packet(reader: &mut dyn Read) -> Result<(Map<String, Value>, Vec<u8>), ProtocolError> {
+    let mut read_exact = |size: usize| -> Result<Vec<u8>, ProtocolError> {
+        let mut buffer = vec![0; size];
+        let mut filled = 0;
+        while filled < size {
+            match reader.read(&mut buffer[filled..]) {
+                Ok(0) => return Err(EOF),
+                Ok(count) => filled += count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => return Err(EOF),
+            }
+        }
+        Ok(buffer)
+    };
+    let prefix = read_exact(8)?;
+    let length = u32::from_le_bytes(prefix[4..8].try_into().expect("four bytes")) as usize;
+    if &prefix[..4] != MAGIC || !(2..=HEADER_LIMIT).contains(&length) {
+        return Err(INVALID);
+    }
+    let header = read_exact(length)?;
+    let Ok(Value::Object(header)) = serde_json::from_slice::<Value>(&header) else { return Err(INVALID) };
+    let size = header.get("pcm_bytes").and_then(Value::as_u64).ok_or(INVALID)? as usize;
+    if size > MAX_PCM_BYTES || !size.is_multiple_of(2) {
+        return Err(INVALID);
+    }
+    Ok((header, read_exact(size)?))
+}
+
+fn text<'a>(header: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    header.get(key).and_then(Value::as_str)
+}
+
+fn id(header: &Map<String, Value>, key: &str) -> Option<u64> {
+    header.get(key).and_then(Value::as_u64).filter(|id| *id < 1 << 53)
+}
+
+/// `code` when it is one of `known`.
+fn known_code(header: &Map<String, Value>, known: &[&'static str]) -> Option<&'static str> {
+    let code = text(header, "code")?;
+    known.iter().copied().find(|known| *known == code)
+}
+
+impl Request {
+    pub fn header(&self) -> Value {
+        match self {
+            Request::Speak(speak) => json!({
+                "type": "speak", "id": speak.id, "style": speak.style, "text": speak.text,
+                "speed": speak.scales.speed, "volume": speak.scales.volume, "pitch": speak.scales.pitch, "intonation": speak.scales.intonation,
+            }),
+            Request::Cancel { through } => json!({ "type": "cancel", "through": through }),
+            Request::Quit => json!({ "type": "quit" }),
+        }
+    }
+
+    pub fn write(&self, writer: &mut dyn Write) -> io::Result<()> {
+        write_packet(writer, &self.header(), &[])
+    }
+
+    /// A request from its packet. Requests carry no audio.
+    pub fn parse(header: &Map<String, Value>, pcm: &[u8]) -> Result<Self, ProtocolError> {
+        if !pcm.is_empty() {
+            return Err(INVALID);
+        }
+        match text(header, "type") {
+            Some("speak") => {
+                let number = |key: &str| header.get(key).and_then(Value::as_f64);
+                let scales = Scales {
+                    speed: number("speed").ok_or(INVALID)?,
+                    volume: number("volume").ok_or(INVALID)?,
+                    pitch: number("pitch").ok_or(INVALID)?,
+                    intonation: number("intonation").ok_or(INVALID)?,
+                };
+                let style = header.get("style").and_then(Value::as_u64).and_then(|style| u32::try_from(style).ok()).ok_or(INVALID)?;
+                let words = text(header, "text").ok_or(INVALID)?;
+                if !scales.valid() || words.trim().is_empty() || words.chars().count() > MAX_TEXT_CHARS || words.contains('\0') {
+                    return Err(INVALID);
+                }
+                Ok(Request::Speak(Speak { id: id(header, "id").ok_or(INVALID)?, style, text: words.to_owned(), scales }))
+            }
+            Some("cancel") => Ok(Request::Cancel { through: id(header, "through").ok_or(INVALID)? }),
+            Some("quit") => Ok(Request::Quit),
+            _ => Err(INVALID),
+        }
+    }
+
+    pub fn read(reader: &mut dyn Read) -> Result<Self, ProtocolError> {
+        let (header, pcm) = read_packet(reader)?;
+        Self::parse(&header, &pcm)
+    }
+}
+
+impl Event {
+    pub fn header(&self) -> Value {
+        match self {
+            Event::Ready(ready) => json!({
+                "type": "ready", "protocol": PROTOCOL, "version": ready.version, "gpu": ready.gpu, "threads": ready.threads,
+                "synthesis": ready.synthesis.name(), "rate": RATE,
+                "voices": ready.voices.iter().map(|voice| json!({
+                    "speaker_uuid": voice.speaker_uuid, "name": voice.name,
+                    "styles": voice.styles.iter().map(|style| json!({ "id": style.id, "name": style.name })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            }),
+            Event::Failed { code } => json!({ "type": "failed", "protocol": PROTOCOL, "code": code }),
+            Event::Audio { id, .. } => json!({ "type": "audio", "id": id, "rate": RATE }),
+            Event::End { id, cancelled } => json!({ "type": "end", "id": id, "cancelled": cancelled }),
+            Event::Error { id, code } => json!({ "type": "error", "id": id, "code": code }),
+            Event::Measured(measured) => json!({
+                "type": "measured", "protocol": PROTOCOL, "audio_ms": measured.audio_ms, "elapsed_ms": measured.elapsed_ms,
+                "first_part_ms": measured.first_part_ms, "gpu": measured.gpu,
+            }),
+            Event::Checked { version, gpu } => json!({ "type": "checked", "protocol": PROTOCOL, "version": version, "gpu": gpu }),
+        }
+    }
+
+    pub fn write(&self, writer: &mut dyn Write) -> io::Result<()> {
+        let pcm: &[u8] = match self {
+            Event::Audio { pcm, .. } => pcm,
+            _ => &[],
+        };
+        write_packet(writer, &self.header(), pcm)
+    }
+
+    /// An event from its packet. Names and versions longer than 128 characters, or with
+    /// control characters, are refused: they go to the screen.
+    pub fn parse(header: &Map<String, Value>, pcm: Vec<u8>) -> Result<Self, ProtocolError> {
+        let name = |value: Option<&Value>| value.and_then(Value::as_str).filter(|name| (1..=128).contains(&name.chars().count()) && !name.chars().any(char::is_control)).map(str::to_owned);
+        let flag = |key: &str| header.get(key).and_then(Value::as_bool);
+        let kind = text(header, "type").ok_or(INVALID)?;
+        if kind != "audio" && !pcm.is_empty() {
+            return Err(INVALID);
+        }
+        let protocol_ok = || header.get("protocol").and_then(Value::as_u64) == Some(PROTOCOL);
+        match kind {
+            "ready" => {
+                let threads = header.get("threads").and_then(Value::as_u64).and_then(|threads| u16::try_from(threads).ok()).filter(|threads| (1..=MAX_THREADS).contains(threads)).ok_or(INVALID)?;
+                let synthesis = text(header, "synthesis").and_then(Synthesis::parse).ok_or(INVALID)?;
+                if !protocol_ok() || header.get("rate").and_then(Value::as_u64) != Some(u64::from(RATE)) {
+                    return Err(INVALID);
+                }
+                let mut voices = Vec::new();
+                for voice in header.get("voices").and_then(Value::as_array).ok_or(INVALID)? {
+                    let speaker_uuid =
+                        voice.get("speaker_uuid").and_then(Value::as_str).filter(|uuid| (1..=64).contains(&uuid.len()) && uuid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).ok_or(INVALID)?;
+                    let mut styles = Vec::new();
+                    for style in voice.get("styles").and_then(Value::as_array).ok_or(INVALID)? {
+                        let id = style.get("id").and_then(Value::as_u64).and_then(|id| u32::try_from(id).ok()).ok_or(INVALID)?;
+                        styles.push(Style { id, name: name(style.get("name")).ok_or(INVALID)? });
+                    }
+                    voices.push(Voice { speaker_uuid: speaker_uuid.to_owned(), name: name(voice.get("name")).ok_or(INVALID)?, styles });
+                }
+                Ok(Event::Ready(Ready { version: name(header.get("version")).ok_or(INVALID)?, gpu: flag("gpu").ok_or(INVALID)?, threads, synthesis, voices }))
+            }
+            "failed" if protocol_ok() => Ok(Event::Failed { code: known_code(header, &codes::START).or_else(|| known_code(header, &codes::REQUEST)).ok_or(INVALID)? }),
+            "audio" => {
+                if header.get("rate").and_then(Value::as_u64) != Some(u64::from(RATE)) {
+                    return Err(INVALID);
+                }
+                Ok(Event::Audio { id: id(header, "id").ok_or(INVALID)?, pcm })
+            }
+            "end" => Ok(Event::End { id: id(header, "id").ok_or(INVALID)?, cancelled: flag("cancelled").ok_or(INVALID)? }),
+            "error" => Ok(Event::Error { id: id(header, "id").ok_or(INVALID)?, code: known_code(header, &codes::REQUEST).ok_or(INVALID)? }),
+            "measured" if protocol_ok() => {
+                let number = |key: &str| header.get(key).and_then(Value::as_u64).filter(|ms| *ms < 1 << 40).ok_or(INVALID);
+                Ok(Event::Measured(Measured { audio_ms: number("audio_ms")?, elapsed_ms: number("elapsed_ms")?, first_part_ms: number("first_part_ms")?, gpu: flag("gpu").ok_or(INVALID)? }))
+            }
+            "checked" if protocol_ok() => Ok(Event::Checked { version: name(header.get("version")).ok_or(INVALID)?, gpu: flag("gpu").ok_or(INVALID)? }),
+            _ => Err(INVALID),
+        }
+    }
+
+    pub fn read(reader: &mut dyn Read) -> Result<Self, ProtocolError> {
+        let (header, pcm) = read_packet(reader)?;
+        Self::parse(&header, pcm)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn round_trip_request(request: Request) {
+        let mut bytes = Vec::new();
+        request.write(&mut bytes).unwrap();
+        assert_eq!(Request::read(&mut bytes.as_slice()).unwrap(), request);
+    }
+
+    fn round_trip_event(event: Event) {
+        let mut bytes = Vec::new();
+        event.write(&mut bytes).unwrap();
+        assert_eq!(Event::read(&mut bytes.as_slice()).unwrap(), event);
+    }
+
+    #[test]
+    fn requests_and_events_go_through_the_pipe_unchanged() {
+        round_trip_request(Request::Speak(Speak { id: 7, style: 3, text: "こんにちは。\n元気？".into(), scales: Scales { speed: 1.25, ..Scales::default() } }));
+        round_trip_request(Request::Cancel { through: 9 });
+        round_trip_request(Request::Quit);
+        let voices = vec![Voice { speaker_uuid: "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9".into(), name: "ずんだもん".into(), styles: vec![Style { id: 3, name: "ノーマル".into() }] }];
+        round_trip_event(Event::Ready(Ready { version: "0.17.1".into(), gpu: false, threads: 8, synthesis: Synthesis::Parts, voices }));
+        round_trip_event(Event::Failed { code: codes::GPU_UNAVAILABLE });
+        round_trip_event(Event::Audio { id: 7, pcm: vec![1, 0, 2, 0] });
+        round_trip_event(Event::End { id: 7, cancelled: true });
+        round_trip_event(Event::Error { id: 7, code: codes::TEXT_INVALID });
+        round_trip_event(Event::Measured(Measured { audio_ms: 2000, elapsed_ms: 1000, first_part_ms: 40, gpu: true }));
+        round_trip_event(Event::Checked { version: "0.17.1".into(), gpu: true });
+    }
+
+    #[test]
+    fn packets_outside_the_contract_are_refused() {
+        let invalid = |header: Value, pcm: &[u8]| {
+            let mut bytes = Vec::new();
+            write_packet(&mut bytes, &header, pcm).unwrap();
+            (Request::read(&mut bytes.as_slice()).err(), Event::read(&mut bytes.as_slice()).err())
+        };
+        let speak = |change: &dyn Fn(&mut Value)| {
+            let mut header = Request::Speak(Speak { id: 1, style: 3, text: "あ".into(), scales: Scales::default() }).header();
+            change(&mut header);
+            invalid(header, &[]).0
+        };
+        assert_eq!(speak(&|_| {}), None);
+        assert_eq!(speak(&|h| h["text"] = json!("  ")), Some(INVALID), "nothing to say");
+        assert_eq!(speak(&|h| h["text"] = json!("あ".repeat(MAX_TEXT_CHARS + 1))), Some(INVALID));
+        assert_eq!(speak(&|h| h["speed"] = json!(3.0)), Some(INVALID), "out of VOICEVOX's range");
+        assert_eq!(speak(&|h| h["style"] = json!(-1)), Some(INVALID));
+        assert_eq!(speak(&|h| h["id"] = json!(1u64 << 60)), Some(INVALID));
+        assert_eq!(invalid(json!({"type": "speak"}), &[1, 0]).0, Some(INVALID), "a request carries no audio");
+        assert_eq!(invalid(json!({"type": "end", "id": 1, "cancelled": false}), &[1, 0]).1, Some(INVALID));
+        assert_eq!(invalid(json!({"type": "failed", "protocol": 1, "code": "anything"}), &[]).1, Some(INVALID), "only fixed codes");
+        assert_eq!(invalid(json!({"type": "error", "id": 1, "code": codes::GPU_UNAVAILABLE}), &[]).1, Some(INVALID), "a start code is not a request's");
+        assert_eq!(invalid(json!({"type": "audio", "id": 1, "rate": 48000}), &[1, 0]).1, Some(INVALID));
+        let ready = Event::Ready(Ready { version: "0.17.1".into(), gpu: false, threads: 8, synthesis: Synthesis::Parts, voices: Vec::new() }).header();
+        let mut zero = ready.clone();
+        zero["threads"] = json!(0);
+        assert_eq!(invalid(zero, &[]).1, Some(INVALID), "never VOICEVOX's automatic threads");
+        let mut control = ready;
+        control["version"] = json!("0.17\u{7}");
+        assert_eq!(invalid(control, &[]).1, Some(INVALID));
+
+        assert_eq!(read_packet(&mut &b"VVC1\x02\0\0\0{}"[..]).unwrap_err(), INVALID, "another contract's magic");
+        assert_eq!(read_packet(&mut &b"VVX1\x02\0\0\0[]"[..]).unwrap_err(), INVALID);
+        assert_eq!(read_packet(&mut &b"VVX1"[..]).unwrap_err(), EOF);
+        let mut odd = Vec::new();
+        assert!(write_packet(&mut odd, &json!({"type": "audio"}), &[1]).is_err(), "half a sample");
+    }
+
+    #[test]
+    fn scales_name_only_the_fields_away_from_their_defaults() {
+        assert!(Scales::default().changed().is_empty());
+        assert_eq!(Scales { pitch: -0.05, intonation: 1.5, ..Scales::default() }.changed(), vec![("pitchScale", -0.05), ("intonationScale", 1.5)]);
+        assert!(!Scales { volume: f64::NAN, ..Scales::default() }.valid());
+    }
+
+    #[test]
+    fn the_thread_counts_are_the_decided_ones() {
+        assert_eq!((Device::Gpu.threads(), Device::Cpu.threads()), (4, 8));
+        assert_eq!(Measured { audio_ms: 3300, elapsed_ms: 2000, first_part_ms: 50, gpu: true }.speed(), 1.65);
+    }
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { componentName, drawWith, find, findIn, hooks, loadModule, nodesIn, unchecked, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
+import { componentName, componentOf, drawWith, find, findIn, hooks, loadModule, nodesIn, unchecked, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as translationCatalog from "../../../../../../logics/translation/translationCatalog.ts";
 import type { TranslationCatalog } from "../../../../../../logics/translation/translationCatalog.ts";
@@ -55,7 +55,7 @@ async function catalog(context: TestContext, hints = false, layout = "list", act
     const groups = sections.flatMap(section => nodesIn(section).filter(node => componentName(node) === "CatalogGroup")).map(drawn);
     const cards = groups.flatMap(group => nodesIn(group).filter(node => ["EntryCard", "ShippedCard"].includes(componentName(node) ?? "")).map(drawn));
     const forms = groups.flatMap(group => nodesIn(group).filter(node => ["EngineForm", "ApiForm"].includes(componentName(node) ?? "")).map(drawn));
-    return { groups, forms, sections, cards: new Map(cards.map(card => [String(card.props["data-catalog-item"]), card])) };
+    return { runtime, groups, forms, sections, cards: new Map(cards.map(card => [String(card.props["data-catalog-item"]), card])) };
 }
 const classOf = (node: TreeNode | null | undefined): string => String(node?.props?.className ?? "");
 const head = (card: TreeNode) => findIn(card, node => classOf(node) === "card_head");
@@ -107,6 +107,25 @@ test("in the grid a card's first line is its name and its state, and its marks a
             .map(badge => `${badge.props.tone} ${badge.props.variant}`);
         assert.deepEqual([own(headLine), own(marks)], id === "mine" ? [[], ["strong dashed"]] : [[], []], id);
     }
+});
+
+// #1514: the built-in default model is marked as recommended, with why, as in the model list: on
+// the name's line in the list, in the line of marks under it in the grid.
+test("the built-in default model carries the mark of the option recommended", async context => {
+    const weight = "m2m100_418M-ct2-int8";
+    shownCatalog = unchecked<TranslationCatalog>({ ...CATALOG,
+        engine: [{ id: weight, weight, origin: "builtin", name: "M2M100", runtime: "onnx", available: true, in_use: true }] });
+    listed = new Set([weight]);
+    context.onTestFinished(() => { shownCatalog = CATALOG; listed = new Set(["shipped"]); });
+    for (const layout of ["list", "grid"]) {
+        const { cards } = await catalog(context, false, layout);
+        const card = cards.get(weight);
+        assert.ok(card, layout);
+        const place = findIn(card, node => classOf(node) === (layout === "list" ? "card_head" : "card_badges"));
+        assert.deepEqual(nodesIn(place).filter(node => node.type === "recommended-badge").map(node => node.props), [{ reason: { kind: "built_in" } }], layout);
+    }
+    const { cards } = await catalog(context, false, "list");
+    assert.equal(nodesIn(cards.get("home")).some(node => node.type === "recommended-badge"), false, "an entry the user added");
 });
 
 // #1266 T-6: what the app ships carries no mark of its own, its fold's title says so. T-8: the APIs
@@ -275,6 +294,21 @@ test("the API form's address says what it sends in one sentence, and warns of pl
     const url = findIn(api, node => node.type === kitStandIns.TextField && node.props.type === "url");
     assert.equal(url.props["aria-describedby"], lead.props.id);
     assert.ok(!nodesIn(api).some(node => node.props?.role === "note"), "no warning for an empty address");
+    // The form drawn again as the user types the address.
+    const node = findIn(hinted.groups[1], node => componentName(node) === "ApiForm", "the API form");
+    hinted.runtime.remount();
+    const draw = () => hinted.runtime.render(componentOf(node), node.props);
+    const field = (tree: TreeNode) => findIn(tree, node => node.type === kitStandIns.TextField && node.props.type === "url");
+    field(draw()).props.onChange({ target: { value: "http://192.168.1.10:8000/v1" } });
+    let typed = draw();
+    const note = findIn(typed, node => node.props?.role === "note", "the warning");
+    assert.equal(note.props.children, "network_privacy.http_warning");
+    assert.equal(field(typed).props["aria-describedby"], `${lead.props.id} ${note.props.id}`);
+    // HTTPS on the LAN is not warned of.
+    field(typed).props.onChange({ target: { value: "https://192.168.1.10:8000/v1" } });
+    typed = draw();
+    assert.ok(!nodesIn(typed).some(node => node.props?.role === "note"));
+    assert.equal(field(typed).props["aria-describedby"], lead.props.id);
 });
 
 test("when a group has no user-added entries, its empty state names that group's add action (#1113)", async context => {

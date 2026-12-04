@@ -14,26 +14,42 @@ readers. A section is written once: running it again gives the same file, and a 
 would come out differently is not replaced unless --force is given. The rules are in
 CONTRIBUTING.md, "Changelog and releases".
 
+Each entry starts with its area in bold: the commit's scope, or for a commit without one the label
+that tools/changelog_areas.toml gives it from its summary and its files. The label only names the
+area; the type, the scope and the footers alone decide the heading. `write` and `print` list the
+entries labelled that way on stderr, for the writer to check first.
+
 scaffold-notes starts the hand-written notes of a stable release in the format of
 docs/release-notes/README.md. It reads the same commits as `print` and lists, under the internal
 changes, the pull requests that merged them, so that the writer can lift the user-facing ones.
+
+The changelog and the release notes are in English only (decision of 2026-11-29); the notes up to
+0.6.0 keep their Japanese versions.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
+import functools
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_URL = "https://github.com/kein5/astarot"
+# The last line of every release's notes (docs/release-notes/README.md). SignPath Foundation asks the
+# release page to name its "Code signing policy".
+CODE_SIGNING_LINE = ("Which release files are submitted for code signing, and who approves each signing, is in the "
+                     "[Code signing policy](https://kein5.github.io/astarot/en/guide/code-signing).")
 TEMPLATE = Path(__file__).resolve().with_name("changelog_commits.tera")
+AREAS_FILE = Path(__file__).resolve().with_name("changelog_areas.toml")
 TEMPLATE_CHECKLIST = ROOT / "docs" / "release-draft-template.md"
 
 USER, INTERNAL = "user", "internal"
@@ -54,8 +70,6 @@ SECTION = re.compile(r"^## \[(?P<version>[^\]]+)\] - (?P<date>\d{4}-\d{2}-\d{2})
 OLDER_HEADING = "## Earlier releases"
 HEADER = f"""# Changelog
 
-[日本語版](#変更履歴日本語版)
-
 All notable changes to ASTAROT, newest first. Only stable releases are listed: each section
 covers everything since the previous stable release, its betas included. Betas (`X.Y.Z-beta.N`,
 from `develop`) are described in their [GitHub pre-release notes]({REPO_URL}/releases).
@@ -72,51 +86,24 @@ OLDER = f"""{OLDER_HEADING}
 
 Releases up to 0.1.0 are described in [GitHub Releases]({REPO_URL}/releases).
 """
-# The Japanese version follows the English one in the same file, after a separator (decision of
-# 2026-11-24). Its version headings are not in SECTION's form, so sections() finds only the English
-# ones; a new stable release also gets a frame of its Japanese section (japanese_frame), whose
-# summaries and notes stay in English until someone translates them.
-SEPARATOR = "---"
-JA_TITLE = "# 変更履歴（日本語版）"
-JA_SECTION = re.compile(r"^## (?P<version>[^\s（]+)（(?P<date>\d{4}-\d{2}-\d{2})）$", re.M)
-JA_OLDER_HEADING = "## それより前の版"
-JA_HEADER = f"""{JA_TITLE}
-
-ASTAROTの主な変更を、新しい版から順に載せます。載せるのは正式版だけで、各節には前の正式版からの変更をすべて、その間のベータ版の分も含めてまとめます。ベータ版（`develop`から出す`X.Y.Z-beta.N`）の変更は、それぞれの[GitHubのプレリリースのノート]({REPO_URL}/releases)に書きます。版の番号は[Semantic Versioning](https://semver.org/)に従います。構成は[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)の考え方に沿っていて、利用者が気づく変更を先に、開発者向けの変更をその後に載せます。
-
-英語版の各節はコミットのたびではなく、その版のリリースを準備するときに書きます（`python tools/changelog.py write`）。詳しくはCONTRIBUTING.mdの[Changelog and releases](CONTRIBUTING.md#changelog-and-releases)を見てください。
-"""
-JA_OLDER = f"""{JA_OLDER_HEADING}
-
-0.1.0までの版は[GitHub Releases]({REPO_URL}/releases)で説明しています。
-"""
-JA_GROUP_TITLES = {"User-facing Changes": "利用者に関わる変更", "Internal Changes": "内部の変更"}
-JA_HEADINGS = {"Breaking Changes": "互換性が変わる変更", "Features": "機能", "Improvements": "改善",
-               "Bug Fixes": "不具合の修正", "Performance": "性能", "Security": "セキュリティ",
-               "Refactoring": "リファクタリング", "Dependencies": "依存", "Build & CI": "ビルドとCI", "Tests": "試験",
-               "Documentation": "文書", "Maintenance": "保守"}
-JA_FRAME_NOTE = ("<!-- tools/changelog.py が英語の節から作った枠です。要約と注記を日本語に訳してから、"
-                 "このコメントを消します。 -->")
+# The changelog is in English only (decision of 2026-11-29); its Japanese version was removed.
 NOTES_DIR = Path("docs") / "release-notes"
 PRODUCT = "ASTAROT"
 # GitHub's merge commit names the pull request; its body is the pull request's title.
 MERGED_PULL = re.compile(r"^Merge pull request #(?P<number>\d+) from ")
 # A squashed or rebased pull request ends its subject with the number instead.
 SQUASHED_PULL = re.compile(r" \(#(?P<number>\d+)\)$")
-# The groups of the pull request list, most user-facing first, with what the writer does with each,
-# in English and in Japanese: the notes carry both versions, English first (decision of 2026-11-24).
+# The groups of the pull request list, most user-facing first, with what the writer does with each.
+# The notes are in English only (decision of 2026-11-29).
 NOTES_GROUPS = (
     ("breaking",
      "Pull requests with changes that alter compatibility. Rewrite them as a heading and a paragraph in the sections "
-     "above, and write what users do under \"⚠️ When you update\".",
-     "互換性が変わる変更を含むPRです。見出しと段落で上の節に書き直し、利用者がすることを「⚠️ 更新するときの注意」に書いてください。"),
+     "above, and write what users do under \"⚠️ When you update\"."),
     ("user",
      "Pull requests with changes that matter to users. Rewrite them as a heading and a paragraph and move them to the "
-     "sections above.",
-     "利用者に関係のある変更を含むPRです。見出しと段落に書き直して上の節へ移してください。"),
+     "sections above."),
     ("internal",
-     "Pull requests with internal changes only. Rewrite each as one short line.",
-     "内部の変更だけのPRです。1項目を短い1行に書き直してください。"),
+     "Pull requests with internal changes only. Rewrite each as one short line."),
 )
 
 
@@ -132,6 +119,7 @@ class Commit:
     summary: str
     breaking: bool
     footers: tuple = ()
+    files: tuple = ()  # the paths the commit changed, from git
 
     def footer(self, token):
         return next((content.strip() for name, content in self.footers if name.lower() == token), None)
@@ -190,7 +178,102 @@ def internal_heading(commit):
     return INTERNAL_BY_TYPE[commit.type]
 
 
-def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, included=()):
+def path_matches(pattern, path):
+    """A folder ("docs/") holds every path under it; any other pattern is matched against the whole
+    path, where "*" also crosses "/"."""
+    return path.startswith(pattern) if pattern.endswith("/") else fnmatch.fnmatchcase(path, pattern)
+
+
+@dataclass(frozen=True)
+class Areas:
+    """The labels of the entries whose commit has no scope (tools/changelog_areas.toml)."""
+    kinds: tuple  # (compiled pattern, label, commit types or None)
+    paths: dict  # path or folder -> label
+    groups: tuple  # (label, patterns)
+    defaults: dict  # commit type -> label
+    fallback: str
+    documents: tuple
+    tests: tuple
+
+    def labels(self):
+        """Every label the file can give."""
+        return ({label for _, label, _ in self.kinds} | set(self.paths.values()) | {label for label, _ in self.groups}
+                | set(self.defaults.values()) | {self.fallback})
+
+    def file_label(self, path):
+        """The label of the longest entry that is the path itself or a folder above it."""
+        found = [entry for entry in self.paths if entry == path or (entry.endswith("/") and path.startswith(entry))]
+        return self.paths[max(found, key=len)] if found else self.fallback
+
+    def counted(self, commit):
+        """A docs commit's documents, a test commit's tests, and any other commit's remaining files;
+        all of them when none of that kind is left."""
+        def document(path):
+            return any(path_matches(pattern, path) for pattern in self.documents)
+
+        def test(path):
+            return any(path_matches(pattern, path) for pattern in self.tests)
+
+        if commit.type == "docs":
+            chosen = [path for path in commit.files if document(path)]
+        elif commit.type == "test":
+            chosen = [path for path in commit.files if test(path)]
+        else:
+            chosen = [path for path in commit.files if not document(path) and not test(path)]
+        return chosen or list(commit.files)
+
+    def label(self, commit):
+        """The commit's scope, or the label its summary and files give (see changelog_areas.toml)."""
+        return self.decide(commit)[0]
+
+    def decide(self, commit):
+        """(label, rule): the rule is "scope" for a commit with a scope, or the rule of
+        changelog_areas.toml that gave the label: "summary", "files", "group", "type", "most files"
+        or "fallback"."""
+        if commit.scope:
+            return commit.scope, "scope"
+        for pattern, label, types in self.kinds:
+            if (types is None or commit.type in types) and pattern.search(commit.summary):
+                return label, "summary"
+        files = self.counted(commit)
+        if not files:
+            return (self.defaults[commit.type], "type") if commit.type in self.defaults else (self.fallback, "fallback")
+        # Counter keeps the first label seen ahead of a later one with as many files.
+        top, count = Counter(self.file_label(path) for path in files).most_common(1)[0]
+        if count * 2 > len(files):
+            return top, "files"
+        for label, patterns in self.groups:
+            if sum(any(path_matches(pattern, path) for pattern in patterns) for path in files) * 2 > len(files):
+                return label, "group"
+        return (self.defaults[commit.type], "type") if commit.type in self.defaults else (top, "most files")
+
+
+@functools.lru_cache(maxsize=None)
+def load_areas(path=AREAS_FILE):
+    try:
+        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+        kinds = tuple((re.compile(kind["pattern"], re.I), kind["label"], frozenset(kind["types"]) if "types" in kind else None)
+                      for kind in data.get("kinds", []))
+        groups = tuple((group["label"], tuple(group["paths"])) for group in data.get("groups", []))
+        return Areas(kinds=kinds, paths=dict(data["paths"]), groups=groups, defaults=dict(data.get("defaults", {})),
+                     fallback=data["fallback"], documents=tuple(data["documents"]), tests=tuple(data["tests"]))
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError, re.error) as error:
+        raise ChangelogError(f"{Path(path).name}: {error!r}") from None
+
+
+@dataclass(frozen=True)
+class RuledEntry:
+    """An entry whose commit has no scope, with the label changelog_areas.toml gave it."""
+    label: str
+    rule: str
+    summary: str
+    ids: tuple
+
+
+def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, included=(), areas=None, ruled=None):
+    """The section's text. When `ruled` is a list, each entry labelled by changelog_areas.toml is
+    added to it, in the order of the section."""
+    areas = areas or load_areas()
     lines = [f"## [{version}] - {date}", ""]
     if previous_tag:
         lines += [f"Changes since [{previous_tag}]({repo_url}/compare/{previous_tag}...v{version}).", ""]
@@ -216,7 +299,10 @@ def render_section(version, date, previous_tag, commits, *, repo_url=REPO_URL, i
         for heading in present:
             lines += [f"#### {heading}", ""]
             for entry in entries[(group, heading)].values():
-                lines += entry_lines(entry["commit"], entry["ids"], repo_url)
+                label, rule = areas.decide(entry["commit"])
+                if ruled is not None and rule != "scope":
+                    ruled.append(RuledEntry(label, rule, entry_summary(entry["commit"]), tuple(entry["ids"])))
+                lines += entry_lines(entry["commit"], entry["ids"], repo_url, label=label)
             lines.append("")
     return "\n".join(lines)
 
@@ -225,10 +311,26 @@ def breaking_note(commit):
     return commit.footer("breaking change") or commit.footer("breaking-change") if commit.breaking else None
 
 
-def entry_lines(commit, ids, repo_url):
+def entry_summary(commit):
     summary = commit.summary.strip()
-    summary = summary[:1].upper() + summary[1:]
-    scope = f"**{commit.scope}:** " if commit.scope else ""
+    return summary[:1].upper() + summary[1:]
+
+
+def ruled_report(ruled):
+    """The stderr list of the entries whose label came from changelog_areas.toml, or "" for none."""
+    if not ruled:
+        return ""
+    count = f"{len(ruled)} entry has" if len(ruled) == 1 else f"{len(ruled)} entries have"
+    lines = [f"{count} no scope; {AREAS_FILE.name} gave the labels. Check them in the section:"]
+    lines += [f"  - {entry.label} ({entry.rule}): {entry.summary} ({', '.join(id_[:7] for id_ in entry.ids)})"
+              for entry in ruled]
+    return "\n".join(lines) + "\n"
+
+
+def entry_lines(commit, ids, repo_url, label=None):
+    summary = entry_summary(commit)
+    label = label or commit.scope
+    scope = f"**{label}:** " if label else ""
     links = ", ".join(f"[{sha[:7]}]({repo_url}/commit/{sha})" for sha in ids)
     lines = [f"- {scope}{summary} ({links})"]
     note = breaking_note(commit)
@@ -255,12 +357,11 @@ def is_pre_release(version):
 
 
 def update_changelog(text, version, section, force=False):
-    """Add a stable release's section, or replace it with --force. A file with a Japanese version
-    also gets a frame of the release's Japanese section, unless it has one (japanese_frame)."""
+    """Add a stable release's section, or replace it with --force."""
     if is_pre_release(version):
         raise ChangelogError(f"{version} is a pre-release; only stable releases are written to CHANGELOG.md")
     if not text.strip():
-        text = HEADER + "\n" + OLDER + "\n" + SEPARATOR + "\n\n" + JA_HEADER + "\n" + JA_OLDER
+        text = HEADER + "\n" + OLDER
     section = section.rstrip("\n") + "\n\n"
     for name, start, end in sections(text):
         if name == version:
@@ -269,63 +370,12 @@ def update_changelog(text, version, section, force=False):
             if not force:
                 raise ChangelogError(f"CHANGELOG.md already has a different section for {version}; "
                                      "check it, then run again with --force to replace it")
-            return add_japanese_frame(text[:start] + section + text[end:], version, section)
+            return text[:start] + section + text[end:]
     existing = sections(text)
     at = existing[0][1] if existing else text.find(OLDER_HEADING)
     if at < 0:
         at = len(text)
-    return add_japanese_frame(text[:at] + section + text[at:], version, section)
-
-
-def japanese_frame(section):
-    """The frame of a section's Japanese version: the headings and the fixed sentences in Japanese, the
-    summaries and the breaking-change notes in English for a person to translate, and the commit
-    links as they are. A comment at its top says so until it is translated."""
-    lines = []
-    for line in section.rstrip("\n").split("\n"):
-        heading = SECTION.match(line)
-        since = re.fullmatch(r"Changes since (\[[^\]]+\]\([^)]+\))\.", line)
-        included = re.fullmatch(r"This release includes the changes of (.+), listed below\.", line)
-        entry = re.fullmatch(r"(- .*) \((\[[0-9a-f]{7}\]\([^)]+\)(?:, \[[0-9a-f]{7}\]\([^)]+\))*)\)", line)
-        if heading:
-            lines += [f"## {heading['version']}（{heading['date']}）", "", JA_FRAME_NOTE]
-        elif since:
-            lines.append(f"{since[1]}からの変更です。")
-        elif included:
-            names = re.split(r", | and ", included[1])
-            lines.append(f"この版には{'、'.join(names)}の変更も含まれます。それらも下の一覧に載せています。")
-        elif line == "No changes to list.":
-            lines.append("載せる変更はありません。")
-        elif line.startswith("### ") and line[4:] in JA_GROUP_TITLES:
-            lines.append(f"### {JA_GROUP_TITLES[line[4:]]}")
-        elif line.startswith("#### ") and line[5:] in JA_HEADINGS:
-            lines.append(f"#### {JA_HEADINGS[line[5:]]}")
-        elif entry:
-            lines.append(f"{entry[1]}（{entry[2].replace(', ', '、')}）")
-        else:
-            lines.append(line)
-    return "\n".join(lines) + "\n\n"
-
-
-def japanese_sections(text):
-    """The versions of the Japanese version's sections, in file order."""
-    title = text.find("\n" + JA_TITLE + "\n")
-    return [] if title < 0 else [match["version"] for match in JA_SECTION.finditer(text, title)]
-
-
-def add_japanese_frame(text, version, section):
-    """Put the frame of a release's Japanese section above the newest Japanese section. A file without
-    a Japanese version, or one that has this release's Japanese section, is left as it is: a
-    translation is never replaced."""
-    title = text.find("\n" + JA_TITLE + "\n")
-    if title < 0 or version in japanese_sections(text):
-        return text
-    first = JA_SECTION.search(text, title)
-    at = first.start() if first else text.find(JA_OLDER_HEADING, title)
-    if at < 0:
-        text = text.rstrip("\n") + "\n\n"
-        at = len(text)
-    return text[:at] + japanese_frame(section) + text[at:]
+    return text[:at] + section + text[at:]
 
 
 def section_date(text, version):
@@ -353,7 +403,7 @@ def release_notes(section, version, *, repo_url=REPO_URL, checklist=""):
     lines += ["## Highlights", "", "_Write two to four lines on what this release gives users before publishing._", "",
               "## Breaking Changes", "", breaking.strip() or "None.", "",
               "## Upgrade Notes", "", "_Write what users must do when they update, or remove this heading._", "",
-              "## Known Issues", "", "_List the limitations and the checks that were not run (docs/voice-stack/release-candidates.md)._", "",
+              "## Known Issues", "", "_List the limitations and the checks that were not run (docs/internals/release-candidates.md)._", "",
               "## Changes", ""]
     lines += [rest or "No user-facing changes.", ""]
     if counts:
@@ -435,35 +485,22 @@ def changelog_anchor(version, date):
     return heading_anchor(f"[{version}] - {date}")
 
 
-def changelog_anchor_ja(version, date):
-    """The id GitHub gives the heading "## version（date）" of CHANGELOG.md's Japanese version."""
-    return heading_anchor(f"{version}（{date}）")
-
-
 def notes_scaffold(version, date, previous, entries, *, repo_url=REPO_URL):
     """The start of docs/release-notes/<version>.md, in the format of docs/release-notes/README.md:
-    the English version under "# ASTAROT <version>" with a link to the Japanese one, a separator, and
-    the Japanese version under "# ASTAROT <version>（日本語版）". Each has an opening paragraph, the
-    user-facing headings, the upgrade notes and known issues, and the internal changes. Every pull
-    request starts under the internal changes; the writer moves the user-facing ones up. Text in ( )
-    and （） and the comments are for the writer and go before publishing."""
-    title_ja = f"{PRODUCT} {version}（日本語版）"
+    the notes in English only under "# ASTAROT <version>" (decision of 2026-11-29), with an opening
+    paragraph, the user-facing headings, the upgrade notes and known issues, and the internal changes.
+    Every pull request starts under the internal changes; the writer moves the user-facing ones up.
+    Text in ( ) and the comments are for the writer and go before publishing."""
     lines = [
         "<!--",
         "python tools/changelog.py scaffold-notes made this scaffold in the format of docs/release-notes/README.md.",
         f"\"🔧 Internal changes\" lists the pull requests merged from {previous} to {version}, sorted as in "
         "CHANGELOG.md.",
-        "Replace the placeholders in ( ) and （）. Delete unused sections and comments like this one before publishing.",
-        "The Japanese version says what the English version says; where they differ, the English is right.",
-        "python tools/changelog.py scaffold-notes が docs/release-notes/README.md の書式で作った雛形です。",
-        f"「🔧 内部の変更」には{previous}から{version}までにマージしたPRを並べています。分類はCHANGELOG.mdと同じです。",
-        "（）で囲んだ置き場所を書き換えてください。使わない節とこのようなコメントは公開する前に消してください。",
-        "日本語版には英語版と同じことを書きます。食い違うときは英語版が正です。",
+        "Replace the placeholders in ( ). Delete unused sections and comments like this one before publishing.",
+        "The notes are in English only; they have no Japanese version.",
         "-->",
         "",
         f"# {PRODUCT} {version}",
-        "",
-        f"[日本語版](#{heading_anchor(title_ja)})",
         "",
         f"In {PRODUCT} {version}, (the biggest change). (What users can do with it.)",
         "",
@@ -484,44 +521,22 @@ def notes_scaffold(version, date, previous, entries, *, repo_url=REPO_URL):
         "## 🔧 Internal changes",
         "",
     ]
-    lines += notes_pull_requests(entries, previous, english=True)
+    lines += notes_pull_requests(entries, previous)
     link = f"{repo_url}/blob/main/CHANGELOG.md#{changelog_anchor(version, date)}"
-    lines += [f"All changes are in [CHANGELOG.md]({link}).", "", "---", "", f"# {title_ja}", "",
-              f"{PRODUCT} {version}では（いちばん大きな変更）。（それで利用者に何ができるか）。",
-              "",
-              "## （絵文字1つ） （短い題）",
-              "",
-              "（段落）",
-              "",
-              "## ⚠️ 更新するときの注意",
-              "",
-              "（前の正式版から更新するときに利用者がすることと、互換性がなくなった点。書くことがなければ節ごと消す）",
-              "",
-              "## 🐞 既知の問題",
-              "",
-              "（制限と、公開する前に確かめられなかったこと。書くことがなければ節ごと消す）",
-              "",
-              "## 🔧 内部の変更",
-              ""]
-    lines += notes_pull_requests(entries, previous, english=False)
-    link_ja = f"{repo_url}/blob/main/CHANGELOG.md#{changelog_anchor_ja(version, date)}"
-    lines += [f"すべての変更は [CHANGELOG.md]({link_ja}) にあります。", ""]
+    lines += [f"All changes are in [CHANGELOG.md]({link}).", "", CODE_SIGNING_LINE, ""]
     return "\n".join(lines)
 
 
-def notes_pull_requests(entries, previous, *, english):
-    """The pull request list under the internal changes of one language's version, by group."""
+def notes_pull_requests(entries, previous):
+    """The pull request list under the internal changes, by group."""
     lines = []
     if not entries:
-        found = (f"No pull requests merged after {previous} were found." if english
-                 else f"{previous}のあとにマージしたPRは見つかりませんでした。")
-        lines += [f"<!-- {found} -->", ""]
-    for group, guide_en, guide_ja in NOTES_GROUPS:
+        lines += [f"<!-- No pull requests merged after {previous} were found. -->", ""]
+    for group, guide in NOTES_GROUPS:
         listed = [entry for entry in entries if entry.group == group]
         if listed:
-            lines += [f"<!-- {guide_en if english else guide_ja} -->", ""]
-            lines += [f"- {entry.title} ({entry.refs})" if english else f"- {entry.title}（{entry.refs}）"
-                      for entry in listed]
+            lines += [f"<!-- {guide} -->", ""]
+            lines += [f"- {entry.title} ({entry.refs})" for entry in listed]
             lines.append("")
     return lines
 
@@ -577,10 +592,25 @@ def read_commits(root, since):
                             capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         raise ChangelogError(f"cog changelog failed:\n{result.stderr.strip()}")
-    return parse_commits(result.stdout.splitlines(), load_type_titles(Path(root) / "cog.toml"))
+    commits = parse_commits(result.stdout.splitlines(), load_type_titles(Path(root) / "cog.toml"))
+    files = commit_files(root, since)
+    return [replace(commit, files=files.get(commit.id, ())) for commit in commits]
 
 
-def build_section(root, version, text, date=None):
+def commit_files(root, since):
+    """The paths each commit of since..HEAD changed, by commit id. A move counts both paths, and the
+    paths are not quoted, so the result does not depend on the Git settings of the clone."""
+    log = git(root, "-c", "core.quotePath=false", "log", "--no-renames", "--name-only", "--format=%x1e%H", f"{since}..HEAD")
+    if log is None:
+        raise ChangelogError(f"git log {since}..HEAD failed")
+    files = {}
+    for record in filter(None, (part.strip("\n") for part in log.split("\x1e"))):
+        commit_id, *paths = record.split("\n")
+        files[commit_id.strip()] = tuple(path for path in paths if path)
+    return files
+
+
+def build_section(root, version, text, date=None, ruled=None):
     require_version(version)
     if git(root, "rev-parse", "-q", "--verify", f"refs/tags/v{version}"):
         raise ChangelogError(f"the tag v{version} already exists; set the next version in package.json first")
@@ -588,7 +618,8 @@ def build_section(root, version, text, date=None):
     if not since:
         raise ChangelogError("no earlier release tag (v*) is reachable from HEAD")
     date = section_date(text, version) or date or datetime.date.today().isoformat()
-    return render_section(version, date, since, read_commits(root, since), included=pre_release_tags(root, version))
+    return render_section(version, date, since, read_commits(root, since), included=pre_release_tags(root, version),
+                          ruled=ruled)
 
 
 def merged_pull_requests(root, since):
@@ -634,10 +665,23 @@ def build_notes_scaffold(root, version, text, date=None):
     return scaffold, written is not None
 
 
+def draft_checklist(text):
+    """The English version of the release draft checklist (docs/release-draft-template.md), which the
+    draft carries in a comment. The release notes are in English only (decision of 2026-11-29), so the
+    link to the Japanese version and everything from the divider on are left out."""
+    lines = []
+    for line in text.split("\n"):
+        if line.strip() == "---":
+            break
+        if not re.fullmatch(r"\[日本語版\]\(#[^)]*\)", line.strip()):
+            lines.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
 def utf8_output():
-    """Write stdout and stderr as UTF-8 whatever the console's encoding is. The release notes carry
-    Japanese (the release draft checklist in docs/release-draft-template.md and the bilingual
-    CHANGELOG.md), which a Windows console's code page such as cp1252 cannot encode."""
+    """Write stdout and stderr as UTF-8 whatever the console's encoding is. Commit summaries and the
+    files the notes are made from can hold characters (Japanese UI words, emoji, 〜) that a Windows
+    console's code page such as cp1252 cannot encode."""
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
@@ -667,7 +711,9 @@ def main(argv=None):
                 section_text(text, version)
                 print(f"CHANGELOG.md has a section for {version}")
         elif args.command == "release-notes":
-            checklist = TEMPLATE_CHECKLIST.read_text(encoding="utf-8") if TEMPLATE_CHECKLIST.exists() else ""
+            checklist = ""
+            if TEMPLATE_CHECKLIST.exists():
+                checklist = draft_checklist(TEMPLATE_CHECKLIST.read_text(encoding="utf-8"))
             section = build_section(root, version, text) if is_pre_release(version) else section_text(text, version)
             notes = release_notes(section, version, checklist=checklist)
             if args.output:
@@ -693,19 +739,21 @@ def main(argv=None):
                 print(f"CHANGELOG.md has no section for {version} yet: the link at the end uses the date "
                       f"{args.date or 'of today'}; check it after `write`", file=sys.stderr)
         else:
-            section = build_section(root, version, text, args.date)
+            ruled = []
+            section = build_section(root, version, text, args.date, ruled=ruled)
             if args.command == "write" and is_pre_release(version):
                 raise ChangelogError(f"{version} is a pre-release; only stable releases are written to CHANGELOG.md "
                                      "(its release notes come from release-notes)")
             if args.command == "print":
                 sys.stdout.write(section)
-                return 0
-            updated = update_changelog(text, version, section, force=args.force)
-            if updated == text:
-                print(f"CHANGELOG.md already has this section for {version}; nothing changed")
             else:
-                path.write_text(updated, encoding="utf-8", newline="\n")
-                print(f"wrote the section for {version} to CHANGELOG.md")
+                updated = update_changelog(text, version, section, force=args.force)
+                if updated == text:
+                    print(f"CHANGELOG.md already has this section for {version}; nothing changed")
+                else:
+                    path.write_text(updated, encoding="utf-8", newline="\n")
+                    print(f"wrote the section for {version} to CHANGELOG.md")
+            sys.stderr.write(ruled_report(ruled))
     except ChangelogError as error:
         print(f"changelog: {error}", file=sys.stderr)
         return 1

@@ -26,7 +26,8 @@
 //! read only to give the recognition's character error rate. No recognised, translated or
 //! expected text and no audio is printed or written: only times, counts and error rates.
 //! `--bmf` also writes the summary's percentiles in Bencher Metric Format, the format CI sends to
-//! Bencher (`tests/bmf`, `docs/voice-stack/pipeline-latency-tracking.md`).
+//! Bencher (`tests/bmf`, `docs/internals/pipeline-latency-tracking.md`).
+//! `tools/pipeline_latency_real.py` runs it the way the hand measurement sent to Bencher does (#738).
 //!
 //! Times are the monotonic clock's (`astarot_tts::clock::monotonic_ns`), the clock of the flow
 //! panel's trace. "End of speech" is when the block holding the clip's last voiced sample
@@ -55,7 +56,7 @@ use astarot_audio_routing::router::{Output, PlaybackToken};
 use astarot_core::config::{Environment, Platform};
 use astarot_core::controller::voice::{NativeVoice, VoicePlatform};
 use astarot_core::{Backend, Options, Sink};
-use astarot_transcription::capture::{Capture, CapturePlatform, OnAudio, OnError, Source, Target};
+use astarot_transcription::capture::{Capture, CaptureError, CapturePlatform, Code, OnAudio, OnError, Source, Target};
 use astarot_tts::clock::monotonic_ns;
 
 #[path = "../tests/bmf/mod.rs"]
@@ -250,7 +251,7 @@ impl Capture for Running {
 }
 
 impl CapturePlatform for Mic {
-    fn open(&self, _: Source, _: &Target, _: Duration, mut on_audio: OnAudio, _: OnError) -> Result<Box<dyn Capture>, String> {
+    fn open(&self, _: Source, _: &Target, _: Duration, mut on_audio: OnAudio, _: OnError) -> Result<Box<dyn Capture>, CaptureError> {
         let stop = Arc::new(AtomicBool::new(false));
         let (flag, mic) = (Arc::clone(&stop), self.clone());
         mic.running.store(true, Ordering::SeqCst);
@@ -291,17 +292,17 @@ impl CapturePlatform for Mic {
         Ok(Box::new(Running { stop, thread: Some(thread) }))
     }
 
-    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, String> {
+    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
         Ok(match source {
             Source::Mic => vec![(endpoint(), "Pipeline latency clips".into())],
             Source::Speaker => Vec::new(),
         })
     }
 
-    fn default_endpoint(&self, source: Source) -> Result<Endpoint, String> {
+    fn default_endpoint(&self, source: Source) -> Result<Endpoint, CaptureError> {
         match source {
             Source::Mic => Ok(endpoint()),
-            Source::Speaker => Err("realtime_default_endpoint_missing".into()),
+            Source::Speaker => Err(Code::RealtimeDefaultEndpointMissing.into()),
         }
     }
 }
@@ -369,7 +370,7 @@ impl VoicePlatform for Voice {
     fn gate(&self, app_dir: &Path) -> Arc<dyn astarot_audio_routing::voice_route::Gate> {
         self.native.gate(app_dir)
     }
-    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> Result<Box<dyn astarot_voice_conversion::DirectBackend>, String> {
+    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn astarot_voice_conversion::DirectBackend>> {
         self.native.passthrough(app_dir, output)
     }
     fn route_devices(&self) -> Option<Arc<dyn astarot_audio_routing::windows_route::RouteDevices>> {
@@ -580,6 +581,13 @@ fn main() {
         line: Arc::new(move |line: String| {
             let at = monotonic_ns();
             if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                // A measurement that stops says why: the code and the reason, never a text.
+                if value["status"].as_u64().is_some_and(|status| status != 200) {
+                    eprintln!(
+                        "[pipeline] the core answered {} with {} {} ({})",
+                        value["endpoint"], value["status"], value["result"]["error_code"], value["result"]["details"]["reason"]
+                    );
+                }
                 lines.0.lock().unwrap().lines.push((at, value));
                 lines.1.notify_all();
             }
@@ -599,14 +607,14 @@ fn main() {
     let mut options = Options::new(environment);
     // No UI feeds the watchdog here.
     options.watchdog = None;
-    options.services.transcription_capture = {
+    options.services.transcription.capture = {
         let mic = mic.clone();
         Arc::new(move |_| Arc::new(mic.clone()) as Arc<dyn CapturePlatform>)
     };
     options.services.voice = Arc::new(Voice { native: NativeVoice, speaker: speaker.clone() });
     options.services.audio = Arc::new(Audio(astarot_audio_routing::platform::NativePlatform));
-    options.services.translation_weight_available = Arc::new(|weight| weight == "m2m100_418M-ct2-int8");
-    options.services.telemetry_forced_off = Arc::new(|| true);
+    options.services.translation.weight_available = Arc::new(|weight| weight == "m2m100_418M-ct2-int8");
+    options.services.ops.telemetry_forced_off = Arc::new(|| true);
     astarot_core::resources::use_development_checkout(args.app_dir.clone());
     let started = Instant::now();
     let backend = Backend::start(options, sink);

@@ -5,7 +5,7 @@ import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 import * as logFontSize from "../../../../../../logics/main/logFontSize.ts";
 import { ui_configs } from "../../../../../../logics/ui_configs.ts";
-import { settingTarget } from "../../../../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
+import { settingIdOf } from "../../../../../../logics/test/declaredSettings.ts";
 
 // The appearance settings page (Appearance.tsx) drawn with the real list of UI languages and their
 // names. The appearance settings hook is a stand-in that holds the values the test gives and records
@@ -33,6 +33,7 @@ async function appearancePage(values: Record<string, unknown> = {}, options: { l
         "@logics_common": { useWindow: () => ({ asyncUpdateBreakPoint: breakPoint }) },
         "@logics_configs": { useAppearance: () => settings },
         "./ThemePicker": { ThemeContainer: "theme" },
+        "./TrayCompanion": { SystemTray: "system-tray", TrayCompanion: "tray-companion" },
         "../_templates/Templates": { SliderContainer: "slider", DropdownMenuContainer: "dropdown", RadioButtonContainer: "radio", SwitchContainer: "switch" },
         "../_components": { SectionLabelComponent: "section-label" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
@@ -50,16 +51,20 @@ async function appearancePage(values: Record<string, unknown> = {}, options: { l
     return { module, calls, values, page, row, breakPoint };
 }
 
-test("the page puts the language, the size and the theme first, and the rest in the advanced fold whose line shows two of them", async () => {
+test("the page puts the language, the size and the theme first, then the system tray and the hexagram overlay, and the rest in the advanced fold whose line shows two of them", async () => {
     const p = await appearancePage({ currentMessageLogUiScaling: ok(120), currentTransparency: ok(null) });
     const tree = p.page();
     assert.equal(tree.type, "hints");
-    const [first, fold] = [tree.props.children.props.children].flat();
+    // What the usage presets move is false in the full page (#1571): left out here.
+    const [first, tray, hexagram, fold] = [tree.props.children.props.children].flat().filter(Boolean);
+    // The system tray and the hexagram overlay are two sections of their own (#355, decided on
+    // 2026-11-29), outside the fold.
+    assert.deepEqual([tray.type, hexagram.type], ["system-tray", "tray-companion"]);
     assert.deepEqual(nodesIn(first).map(node => componentName(node) ?? node.type).filter(name => name !== "div"),
         ["section-label", "UiLanguageContainer", "UiScalingContainer", "theme"]);
     assert.equal(findIn(first, node => node.type === "section-label").props.label, "config_page.appearance.section_label_display");
     assert.equal(fold.props.status, `config_page.advanced_status.appearance {"log":120,"transparency":"-"}`);
-    const groups = [fold.props.children].flat().map(group => nodesIn(group).filter(node => node.type !== "div")
+    const groups = [fold.props.children].flat().filter(Boolean).map(group => nodesIn(group).filter(node => node.type !== "div")
         .map(node => node.type === "section-label" ? [node.props.label, node.props.sub] : componentName(node) ?? node.type));
     assert.deepEqual(groups, [
         [["config_page.appearance.section_label_display_more", true], "MessageLogUiScalingContainer", "FontFamilyContainer", "TransparencyContainer"],
@@ -73,7 +78,7 @@ test("the UI language is chosen from the languages the app has, labelled in Engl
     const english = await appearancePage({ currentUiLanguage: ok("en") });
     let radio = english.row("UiLanguageContainer").props;
     assert.deepEqual([radio.setting_id, radio.name, radio.label, radio.desc, radio.keep_desc], ["ui_language", "ui_language", "config_page.appearance.ui_language.label", false, true]);
-    assert.equal(radio.setting_id, settingTarget("appearance", "ui_language"));
+    assert.equal(radio.setting_id, settingIdOf("appearance", "ui_language"));
     assert.deepEqual(radio.options, languageNames.createLanguageNames("en").uiOptions(ui_configs.selectable_ui_languages));
     assert.ok(radio.options.length > 1);
     assert.equal(radio.checked_variable, english.values.currentUiLanguage);
@@ -100,7 +105,7 @@ test("the sizes of the window and of the message log go from 40 to 200 percent i
         ["textbox_ui_size", "config_page.appearance.textbox_ui_size.label", "value %", "ok", 90, 40, 200, 10, labels, undefined]);
     log.setterFunction(130);
     assert.deepEqual(p.calls, [["setUiScaling", 120], ["asyncUpdateBreakPoint"], ["setMessageLogUiScaling", 130]]);
-    for (const [row, key] of [[size, "ui_size"], [log, "textbox_ui_size"]] as const) assert.equal(row.setting_id, settingTarget("appearance", key));
+    for (const [row, key] of [[size, "ui_size"], [log, "textbox_ui_size"]] as const) assert.equal(row.setting_id, settingIdOf("appearance", key));
 });
 
 test("the window's transparency goes from 40 to 100 percent, with marks every ten", async () => {
@@ -125,7 +130,7 @@ test("the send button is hidden, shown, or shown with Enter not sending, and the
     assert.deepEqual(resend.variable, { state: "state-currentShowResendButton", data: "currentShowResendButton value" });
     resend.toggleFunction();
     assert.deepEqual(p.calls, [["setSendMessageButtonType", "show"], ["toggleShowResendButton"]]);
-    for (const row of [radio, resend]) assert.equal(row.setting_id, settingTarget("appearance", row.setting_id));
+    for (const row of [radio, resend]) assert.equal(row.setting_id, settingIdOf("appearance", row.setting_id));
 });
 
 test("the font is chosen from the system's fonts, and a saved font missing from this system is listed with a note", async () => {
@@ -137,7 +142,7 @@ test("the font is chosen from the system's fonts, and a saved font missing from 
     const row = await list("Meiryo");
     assert.deepEqual([row.setting_id, row.dropdown_id, row.label, row.selected_id, row.state, row.list], ["font_family", "font_family", "config_page.appearance.font_family.label",
         "Meiryo", "ok", fonts]);
-    assert.equal(row.setting_id, settingTarget("appearance", "font_family"));
+    assert.equal(row.setting_id, settingIdOf("appearance", "font_family"));
     assert.deepEqual(Object.entries((await list("Noto Sans")).list), [["Noto Sans", `config_page.appearance.font_family.not_installed {"name":"Noto Sans"}`], ...Object.entries(fonts)],
         "first, with a note");
     assert.deepEqual((await list("Noto Sans", {})).list, {}, "before the system's fonts arrive, nothing is said missing");

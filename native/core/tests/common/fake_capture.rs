@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::Endpoint;
-use astarot_transcription::capture::{Capture, CapturePlatform, OnAudio, OnError, Source, Target};
+use astarot_transcription::capture::{Capture, CaptureError, CapturePlatform, Code, OnAudio, OnError, Source, Target};
 
 /// One stretch of sound: an amplitude for a while.
 #[derive(Clone, Copy, Debug)]
@@ -32,7 +32,7 @@ struct Inner {
     /// Device rate and channels of each source.
     format: Mutex<[(u32, u16); 2]>,
     /// Targets that refuse to open (endpoint IDs or endpoint names), with the code of each refusal.
-    refused: Mutex<Vec<(String, String)>>,
+    refused: Mutex<Vec<(String, CaptureError)>>,
     /// Targets whose open waits until they are let go, as Windows holds a microphone's open until
     /// its permission question is answered.
     held: Mutex<Vec<String>>,
@@ -44,6 +44,8 @@ struct Inner {
     /// A source whose capture runs but delivers nothing, as a microphone that stopped.
     stalled: [AtomicBool; 2],
     endpoints: Mutex<Vec<(Source, Endpoint, String)>>,
+    /// Why listing a source's endpoints fails, when it does.
+    unlisted: Mutex<[Option<CaptureError>; 2]>,
     default: Mutex<[Option<String>; 2]>,
 }
 
@@ -85,7 +87,7 @@ impl FakeCapture {
     }
 
     pub fn refuse(&self, target: &str) {
-        self.refuse_with(target, "asr_capture_stream_create_failed");
+        self.refuse_with(target, Code::AsrCaptureStreamCreateFailed);
     }
 
     /// `target`'s open waits until [`let_go`](Self::let_go).
@@ -99,8 +101,8 @@ impl FakeCapture {
 
     /// `target` refuses to open with `code`, as a WASAPI open that waited too long for Windows'
     /// microphone question does with `asr_capture_start_timeout`.
-    pub fn refuse_with(&self, target: &str, code: &str) {
-        self.0.refused.lock().unwrap().push((target.to_string(), code.to_string()));
+    pub fn refuse_with(&self, target: &str, error: impl Into<CaptureError>) {
+        self.0.refused.lock().unwrap().push((target.to_string(), error.into()));
     }
 
     pub fn opened(&self) -> Vec<(Source, String)> {
@@ -131,6 +133,11 @@ impl FakeCapture {
     pub fn set_default(&self, source: Source, name: Option<&str>) {
         self.0.default.lock().unwrap()[index(source)] = name.map(str::to_string);
     }
+
+    /// Listing `source`'s endpoints fails with `error`; `None` lists them again.
+    pub fn fail_listing(&self, source: Source, error: Option<CaptureError>) {
+        self.0.unlisted.lock().unwrap()[index(source)] = error;
+    }
 }
 
 struct Running {
@@ -159,7 +166,7 @@ impl Drop for Running {
 }
 
 impl CapturePlatform for FakeCapture {
-    fn open(&self, source: Source, target: &Target, _: Duration, mut on_audio: OnAudio, mut on_error: OnError) -> Result<Box<dyn Capture>, String> {
+    fn open(&self, source: Source, target: &Target, _: Duration, mut on_audio: OnAudio, mut on_error: OnError) -> Result<Box<dyn Capture>, CaptureError> {
         let name = match target {
             Target::Device(device) => device.endpoint_id.clone().unwrap_or_else(|| device.name.clone()),
             Target::Endpoint(endpoint) => endpoint.name.clone(),
@@ -167,8 +174,8 @@ impl CapturePlatform for FakeCapture {
         while self.0.held.lock().unwrap().contains(&name) {
             std::thread::sleep(Duration::from_millis(10));
         }
-        if let Some((_, code)) = self.0.refused.lock().unwrap().iter().find(|(target, _)| *target == name) {
-            return Err(code.clone());
+        if let Some((_, error)) = self.0.refused.lock().unwrap().iter().find(|(target, _)| *target == name) {
+            return Err(error.clone());
         }
         self.0.opened.lock().unwrap().push((source, name));
         self.0.fail[index(source)].store(false, Ordering::SeqCst);
@@ -183,7 +190,7 @@ impl CapturePlatform for FakeCapture {
             let mut sent = 0u64;
             while !flag.load(Ordering::SeqCst) {
                 if inner.fail[index(source)].swap(false, Ordering::SeqCst) {
-                    on_error("asr_capture_stream_disconnected");
+                    on_error(&CaptureError::Route(astarot_audio_routing::Code::AsrCaptureStreamDisconnected.into()));
                     break;
                 }
                 // Device pacing: a block is due every 10 ms.
@@ -216,12 +223,15 @@ impl CapturePlatform for FakeCapture {
         Ok(Box::new(Running { stop, thread: Some(thread) }))
     }
 
-    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, String> {
+    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
+        if let Some(error) = self.0.unlisted.lock().unwrap()[index(source)].clone() {
+            return Err(error);
+        }
         Ok(self.0.endpoints.lock().unwrap().iter().filter(|(s, _, _)| *s == source).map(|(_, e, l)| (e.clone(), l.clone())).collect())
     }
 
-    fn default_endpoint(&self, source: Source) -> Result<Endpoint, String> {
-        let name = self.0.default.lock().unwrap()[index(source)].clone().ok_or("realtime_default_endpoint_missing")?;
+    fn default_endpoint(&self, source: Source) -> Result<Endpoint, CaptureError> {
+        let name = self.0.default.lock().unwrap()[index(source)].clone().ok_or(Code::RealtimeDefaultEndpointMissing)?;
         self.0
             .endpoints
             .lock()
@@ -229,6 +239,6 @@ impl CapturePlatform for FakeCapture {
             .iter()
             .find(|(s, e, _)| *s == source && e.name == name)
             .map(|(_, e, _)| e.clone())
-            .ok_or_else(|| "realtime_default_endpoint_missing".to_string())
+            .ok_or(Code::RealtimeDefaultEndpointMissing.into())
     }
 }

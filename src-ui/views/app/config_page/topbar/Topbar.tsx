@@ -4,17 +4,22 @@ import { useIsOpenedConfigPage } from "@logics_common";
 import { useStore_SelectedConfigTabId } from "@store";
 import { StopActions } from "../../others/stop_actions/StopActions";
 import ArrowLeftSvg from "@images/arrow_left.svg?react";
-import { Button } from "../../../kit/index.ts";
+import { Button } from "astarot-segal";
 import { isSettingsWindow } from "../../../../logics/common/settingsWindow.ts";
+import { useRestartNeeded } from "../../../../logics/common/useRestartNeeded";
 import clsx from "clsx";
 
 // Every setting saves by itself (#1111): each settings page says so where the save bar was, so
 // how its changes are kept is known before anything is changed. About sets nothing and says nothing.
+// While a change waits for ASTAROT to start again (#1533), the words say that instead, on every
+// page: the setting changed carries the tag and "Restart now".
 export const AppliesNow = () => {
     const { t } = useI18n();
     const { currentSelectedConfigTabId } = useStore_SelectedConfigTabId();
+    const waiting = useRestartNeeded().length > 0;
     if (currentSelectedConfigTabId.data === "about_vrct") return null;
-    return <p className={styles.applies_now}><span className={styles.applies_now_text}>{t("voice_ui.applies_now")}</span></p>;
+    return <p className={styles.applies_now} data-restart-waiting={waiting || undefined}>
+        <span className={styles.applies_now_text}>{t(waiting ? "voice_ui.applies_after_restart" : "voice_ui.applies_now")}</span></p>;
 };
 
 export const Topbar = () => {

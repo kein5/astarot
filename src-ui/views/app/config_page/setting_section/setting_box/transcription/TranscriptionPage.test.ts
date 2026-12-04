@@ -49,6 +49,7 @@ async function transcriptionPage(context: TestContext, given: Record<string, unk
             SliderContainer: "slider" },
         "../_components": { SectionLabelComponent: "section-label" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup-section" },
+        "../_components/fold/Fold": { Fold: "fold" },
         "../_components/advanced_section/AdvancedSection": { AdvancedSection: "advanced" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
     });
@@ -171,11 +172,16 @@ test("the engine is one choice: speech.cpp, or an API once the backend has its k
     assert.deepEqual([props.label, props.desc, props.name], ["config_page.transcription.select_transcription_engine.label", "config_page.transcription.select_transcription_engine.desc",
         "select_transcription_engine"]);
     const engine = (key: string) => `config_page.transcription.select_transcription_engine.engines.${key}`;
-    assert.deepEqual(props.groups, [
+    // speech.cpp, which the setup prepares, carries the mark of the option recommended (#1514).
+    const [local] = props.groups[0].options;
+    assert.deepEqual([local.mark.type, local.mark.props], ["recommended-badge", { reason: { kind: "setup" } }]);
+    assert.deepEqual(props.groups.map((group: { options: { mark?: unknown }[] }) => ({ ...group, options: group.options.map(({ mark: _mark, ...option }) => option) })), [
         { id: "speechcpp", label: "config_page.transcription.speechcpp_section.label", options: [{ id: "SpeechCpp", label: engine("speechcpp") }] },
+        // One that cannot be chosen says why in its hint (#1532): the key to register, or the own server's URL.
         { id: "api", label: "config_page.transcription.cloud_section.label", options: [{ id: "Groq_Whisper", label: engine("groq_whisper"), disabled: false },
-            { id: "OpenAI_Whisper", label: engine("openai_whisper"), disabled: true }, { id: "Deepgram", label: engine("deepgram"), disabled: false },
-            { id: "Custom_Whisper", label: engine("custom_whisper"), disabled: true }] }]);
+            { id: "OpenAI_Whisper", label: engine("openai_whisper"), disabled: true, desc: "config_page.transcription.select_transcription_engine.needs_key" },
+            { id: "Deepgram", label: engine("deepgram"), disabled: false },
+            { id: "Custom_Whisper", label: engine("custom_whisper"), disabled: true, desc: "config_page.transcription.select_transcription_engine.needs_url" }] }]);
     assert.equal(props.checked_variable, p.values.currentSelectedTranscriptionEngine);
     assert.deepEqual([props.note.type, props.note.props.role, textOf(props.note)], ["span", "status", `transcription_consent.selected {"engine":"${engine("deepgram")}"}`]);
     assert.equal(props.note_id, props["aria-describedby"]);
@@ -274,13 +280,14 @@ test("a key or the own server's address saved, rejected or removed asks the back
 });
 
 test("the Whisper engines' segment filter: each source's two thresholds from their sliders, in a fold whose line shows them", async context => {
-    const p = await transcriptionPage(context, { currentMicAvgLogprob: { state: "ok", data: -1 }, currentMicNoSpeechProb: ok(0.6), currentSpeakerAvgLogprob: ok(null),
+    const p = await transcriptionPage(context, { currentSelectedTranscriptionEngine: ok("Groq_Whisper"),
+        currentMicAvgLogprob: { state: "ok", data: -1 }, currentMicNoSpeechProb: ok(0.6), currentSpeakerAvgLogprob: ok(null),
         currentSpeakerNoSpeechProb: { state: "pending", data: 0.25 } });
     const fold = p.draw(p.reach("WhisperSegmentFilter_Box"));
     assert.deepEqual([fold.type, fold.props.title, fold.props.desc, fold.props.status], ["setup-section", "config_page.transcription.whisper_filter.title",
         "config_page.transcription.whisper_filter.desc",
         `config_page.transcription.whisper_filter.status ${JSON.stringify({ mic_logprob: -1, mic_no_speech: 0.6, speaker_logprob: "-", speaker_no_speech: 0.25 })}`]);
-    const unknown = await transcriptionPage(context);
+    const unknown = await transcriptionPage(context, { currentSelectedTranscriptionEngine: ok("Custom_Whisper") });
     assert.equal(unknown.draw(unknown.reach("WhisperSegmentFilter_Box")).props.status,
         `config_page.transcription.whisper_filter.status ${JSON.stringify({ mic_logprob: "-", mic_no_speech: "-", speaker_logprob: "-", speaker_no_speech: "-" })}`);
     const sliders = ofType(fold, "slider").map(node => node.props);
@@ -310,4 +317,35 @@ test("each API is one fold that says whether it can be used; the one in use stay
         [`${engine("custom_whisper")} config_page.transcription.select_transcription_engine.badge_own`, "config_page.translation.provider_not_set", false]]);
     const none = await transcriptionPage(context, { currentSelectableTranscriptionEngines: ok(null) });
     assert.deepEqual(ofType(none.draw(none.reach("CloudTranscription_Container")), "setup-section").map(node => node.props.status)[0], "config_page.translation.provider_not_set");
+});
+
+// #1532: the page shows the settings of the engine in use. The Whisper filter is there only with a
+// Whisper engine, whose segments carry its scores; with an API engine, speech.cpp's part is one
+// closed fold whose line says it is not in use, so the settings search still opens it.
+test("the page shows the settings of the engine in use only", async context => {
+    const filterWith = async (engine: string) => {
+        const p = await transcriptionPage(context, { currentSelectedTranscriptionEngine: ok(engine) });
+        return nodesIn(p.draw(p.reach("CloudTranscription_Container"))).some(node => componentName(node) === "WhisperSegmentFilter_Box");
+    };
+    assert.deepEqual(await Promise.all(["SpeechCpp", "Deepgram", "Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper", ""].map(filterWith)),
+        [false, false, true, true, true, false]);
+    const speechcpp = async (engine: string) => {
+        const p = await transcriptionPage(context, { currentSelectedTranscriptionEngine: ok(engine) });
+        const group = nodesIn(p.page()).find(node => componentName(node) === "EngineGroup" && node.props.group === "speechcpp");
+        assert.ok(group);
+        return p.draw(group);
+    };
+    for (const engine of ["SpeechCpp", "", "Removed_Engine"]) {
+        const drawn = await speechcpp(engine);
+        assert.equal(find(drawn, node => node.type === "fold"), null, `${engine}: in sight`);
+        assert.ok(find(drawn, node => node.type === "source-models"), engine);
+    }
+    for (const engine of ["Deepgram", "Groq_Whisper"]) {
+        const drawn = await speechcpp(engine);
+        const fold = findIn(drawn, node => node.type === "fold");
+        assert.deepEqual([fold.props.summary, fold.props.open], ["config_page.transcription.engine_not_in_use", undefined], engine);
+        assert.ok(find(fold, node => node.type === "source-models") && find(fold, node => node.type === "asr-server"), engine);
+        // Its subheading stays, where the settings search leads for it.
+        assert.ok(find(drawn, node => node.props?.["data-setting-id"] === "speechcpp_section"), engine);
+    }
 });

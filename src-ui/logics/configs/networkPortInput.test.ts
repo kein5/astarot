@@ -12,8 +12,10 @@ import type { SaveButtonLogicOptions } from "./config_page_setter/useSettingsLog
 import type { SettingsDraftOptions } from "../voice/useSettingsDraft.tsx";
 import type { EntryProps } from "../../views/app/config_page/setting_section/setting_box/_components/_atoms/_entry/_Entry.tsx";
 import type { EntryWithSaveButtonProps } from "../../views/app/config_page/setting_section/setting_box/_components/entry_with_save_button/EntryWithSaveButton.tsx";
-import * as fieldErrors from "./fieldErrors.ts";
 import * as fieldChecks from "./fieldChecks.ts";
+import { rebaseDraft } from "../voice/draftRebase.ts";
+import { INLINE } from "../errors/inlineSave.ts";
+import type { WriteOptions } from "../common/ipcClient.ts";
 
 
 test("port drafts accept only digits in range and serialize as integers", () => {
@@ -31,21 +33,52 @@ const obsNumeric = [
     ["FontOutlineThickness", "font_outline_thickness", 0, 20],
 ] satisfies [string, string, number, number][];
 const box = "../../views/app/config_page/setting_section/setting_box/";
-async function settingsHarness({ host = "127.0.0.1" } = {}) {
-    const runtime = hooks(), drafts: unknown[] = [], sent: [string, unknown][] = [], copied: string[] = [],
-        ipc: [string, unknown][] = [], notices: string[] = [], dialogs: boolean[] = [];
+interface HarnessOptions {
+    host?: string;
+    // The pair's form as the app makes it (useSettingsDraft.tsx), not the minimal one below.
+    realDraft?: boolean;
+    // The pair's setting while the core saves it, and the core's answer to the pair's save.
+    tlsState?: string;
+    tlsAnswer?: (value: unknown) => Promise<unknown>;
+    // The core's answer to making a new connection key.
+    tokenAnswer?: unknown;
+}
+async function settingsHarness({ host = "127.0.0.1", realDraft = false, tlsState = "ok", tlsAnswer, tokenAnswer = { ok: true, endpoint: "/run/regenerate_websocket_auth_token", status: 200, result: "new-token" } }: HarnessOptions = {}) {
+    const runtime = hooks(), drafts: unknown[] = [], sent: [string, unknown, unknown?][] = [], copied: string[] = [],
+        ipc: [string, unknown][] = [], notices: string[] = [], dialogs: boolean[] = [], tlsWrites: unknown[] = [];
     let saveOptions: SaveButtonLogicOptions | undefined, draftOptions: SettingsDraftOptions<unknown> | undefined;
     const advanced: Record<string, unknown> = {};
     for (const name of ["OscPort", "WebsocketPort", "ObsBrowserSourcePort", "RvcBlockMs", ...obsNumeric.map(([name]) => `ObsBrowserSource${name}`)]) {
         advanced[`current${name}`] = { state: "ok", data: 2231 };
-        advanced[`set${name}`] = (value: unknown) => sent.push([name, value]);
+        advanced[`set${name}`] = (value: unknown, write?: unknown) => sent.push(write === undefined ? [name, value] : [name, value, write]);
+    }
+    // The fields whose value is text: where OSC goes, and the OBS page's two colors.
+    for (const [name, data] of [["OscIpAddress", "127.0.0.1"], ["ObsBrowserSourceFontColor", "#FFFFFF"], ["ObsBrowserSourceFontOutlineColor", "#000000"]]) {
+        advanced[`current${name}`] = { state: "ok", data };
+        advanced[`set${name}`] = (value: unknown, write?: unknown) => sent.push(write === undefined ? [name, value] : [name, value, write]);
     }
     Object.assign(advanced, {
-        currentWebsocketHost: { data: host }, currentWebsocketAuthToken: { data: "test+token&あ" },
+        currentWebsocketHost: { state: "ok", data: host }, currentWebsocketAuthToken: { data: "test+token&あ" },
+        setWebsocketHost: (value: unknown, write?: unknown) => sent.push(["WebsocketHost", value, write]),
         currentEnableObsBrowserSource: { state: "ok", data: true },
-        currentWebsocketTls: { state: "ok", data: { cert_file: "C:/certs/vox.pem", key_file: "C:/certs/vox-key.pem" } },
-        setWebsocketTls: async (value: unknown) => { sent.push(["WebsocketTls", value]); return { status: 200, result: value }; },
+        currentWebsocketTls: { state: tlsState, data: { cert_file: "C:/certs/vox.pem", key_file: "C:/certs/vox-key.pem" } },
+        setWebsocketTls: async (value: unknown, write?: unknown) => {
+            sent.push(["WebsocketTls", value]);
+            tlsWrites.push(write);
+            return tlsAnswer ? tlsAnswer(value) : { status: 200, result: value };
+        },
     });
+    // A minimal draft: the saved pair, edited in place, submitted through the given write. Its edits go
+    // through the draft's own updater (ifDrafted, #1655 ★4).
+    const draftModule = await loadModule<typeof import("../voice/useSettingsDraft.tsx")>(new URL("../voice/useSettingsDraft.tsx", import.meta.url), runtime, { "./draftRebase": { rebaseDraft } });
+    const minimalDraft = { ifDrafted: draftModule.ifDrafted, useSettingsDraft: (saved: Record<string, unknown>, _error: unknown, _updateError: unknown, options: SettingsDraftOptions<unknown>) => {
+        draftOptions = options;
+        const draft = { ...saved };
+        return { draft, dirty: true, saving: false, failure: null, navigationDialog: null,
+            setDraft: (update: (draft: Record<string, unknown>) => Record<string, unknown>) => Object.assign(draft, update(draft)),
+            submit: (write: (draft: Record<string, unknown>) => unknown) => write(draft) };
+    } };
+    const settingsDraft = realDraft ? draftModule : minimalDraft;
     const module = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/advanced_settings/AdvancedSettings.tsx")>(new URL(box + "advanced_settings/AdvancedSettings.tsx", import.meta.url), runtime, {
         "./DirectVoiceSettings": { DirectVoiceSettings: () => null },
         "../shared_items/SharedItems": { AutoExportMessageLogsContainer: () => null },
@@ -55,26 +88,18 @@ async function settingsHarness({ host = "127.0.0.1" } = {}) {
         "../../../../../../logics/configs/obsBrowserSourceUrl": { buildObsBrowserSourceUrl, buildWebsocketUrl },
         "../../../../../../logics/configs/logDestination": {},
         "../../../../../../logics/configs/networkPortInput": { parsePortInput, PORT_INPUT_LIMITS },
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
         "../../../../../../logics/configs/fieldChecks.ts": fieldChecks,
         "../../../../../../logics/configs/rvcBlockChoices": { rvcBlockChoiceId, rvcBlockChoices },
-        // A minimal draft: the saved pair, edited in place, submitted through the given write.
-        "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: (saved: Record<string, unknown>, _error: unknown, _updateError: unknown, options: SettingsDraftOptions<unknown>) => {
-            draftOptions = options;
-            const draft = { ...saved };
-            return { draft, dirty: true, saving: false, navigationDialog: null,
-                setDraft: (update: (draft: Record<string, unknown>) => Record<string, unknown>) => Object.assign(draft, update(draft)),
-                submit: (write: (draft: Record<string, unknown>) => unknown) => write(draft) };
-        } },
+        "../../../../../../logics/voice/useSettingsDraft": settingsDraft,
         "../../../../../../logics/configs/telemetryToggle": { toggleTelemetryOrAnswer: () => {}, shownTelemetry: (value: unknown) => value, telemetryUnanswered: () => false },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: (open: boolean) => {
             dialogs.push(open);
             return { dialog: { current: null }, close: () => {} };
         } },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => {
+        "../../../../../../logics/common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => {
             ipc.push([endpoint, data]);
-            return { status: 200, result: "new-token" };
-        } }) },
+            return tokenAnswer;
+        } },
         "@logics_common": {
             useCopyToClipboard: () => ({ copyToClipboard: (url: string) => copied.push(url) }),
             useNotificationStatus: () => ({ showNotification_Success: (text: string) => notices.push(text) }),
@@ -86,7 +111,8 @@ async function settingsHarness({ host = "127.0.0.1" } = {}) {
                 return { variable: options.variable, onChangeFunction: (value: unknown) => drafts.push(value), saveFunction: () => {} };
             },
         },
-        "../_templates/Templates": { EntryWithSaveButtonContainer: () => null, ActionButtonContainer: () => null, DropdownMenuContainer: "DropdownMenuContainer" },
+        "../_templates/Templates": { EntryWithSaveButtonContainer: () => null, ColorEntryWithSaveButtonContainer: () => null,
+            ActionButtonContainer: () => null, DropdownMenuContainer: "DropdownMenuContainer" },
         "../_components": { SectionLabelComponent: () => null },
         "../_components/_atoms/_entry/_Entry": { _Entry: () => null },
         "../_components/path_field/PathField": { PathPickButton: "path-pick" },
@@ -98,9 +124,12 @@ async function settingsHarness({ host = "127.0.0.1" } = {}) {
     const ws = runtime.render(child(root, "WebsocketContainer"));
     const obs = runtime.render(child(root, "ObsBrowserSourceContainer"));
     // The options are there once the page has drawn the field that gives them.
-    return { runtime, drafts, sent, copied, ipc, notices, dialogs, get saveOptions() { assert.ok(saveOptions); return saveOptions; },
+    return { runtime, drafts, sent, copied, ipc, notices, dialogs, tlsWrites, get saveOptions() { assert.ok(saveOptions); return saveOptions; },
         get draftOptions() { assert.ok(draftOptions); return draftOptions; }, root, rvcBlockComponent: module.RvcBlockMsContainer,
         components: [module.OscPortContainer, child(ws, "WebsocketPortContainer"), child(obs, "ObsBrowserSourcePortContainer")],
+        oscAddressComponent: module.OscIpAddressContainer,
+        hostComponent: child(ws, "WebsocketHostContainer"),
+        colorComponents: [child(obs, "ObsBrowserSourceFontColorContainer"), child(obs, "ObsBrowserSourceFontOutlineColorContainer")],
         urlComponent: child(ws, "WebsocketUrlContainer"),
         obsUrlComponent: child(obs, "ObsBrowserSourceUrlContainer"),
         tlsComponent: child(ws, "WebsocketTlsContainer"),
@@ -120,9 +149,10 @@ test("all three production port fields enforce range and send numeric IPC values
         assert.deepEqual(s.drafts, []);
         for (const value of ["", "1", "65535"]) row.props.onChangeFunction(value);
         assert.deepEqual(s.drafts, ["", "1", "65535"]);
-        s.saveOptions.setFunction("80");
-        assert.equal(s.sent.at(-1)?.[1], 80);
-        s.saveOptions.setFunction("");
+        // The port's own write hands its policy on to the setter (#1328).
+        s.saveOptions.setFunction("80", { errorPolicy: "inline" });
+        assert.deepEqual(s.sent.at(-1)?.slice(1), [80, { errorPolicy: "inline" }]);
+        s.saveOptions.setFunction("", { errorPolicy: "inline" });
         assert.equal(s.sent.at(-1)?.[1], null); // backend returns existing localized invalid-port error
     }
 });
@@ -236,6 +266,109 @@ test("the certificate and key are saved together as one pair", async () => {
     assert.equal(keyRow().props.error, "path_picker.file_picker_unavailable");
 });
 
+// #1111: each field checks a value before it is sent and says what is wrong in its own words; a
+// value it may save gets none. The rules are fieldChecks.ts's; here, which rule and which words each
+// field of the page uses.
+test("each address, port, number and color field says what is wrong with a value before it is sent", async () => {
+    const s = await settingsHarness();
+    const checked = (component: () => unknown, values: string[]) => {
+        s.runtime.render(component);
+        const { validate } = s.saveOptions;
+        assert.ok(validate);
+        return values.map(value => validate(value));
+    };
+    const words: string[] = [];
+    const refusedWith = (key: string) => { words.push(key); return key; };
+    const osc = refusedWith("config_page.advanced_settings.osc_ip_address.errors.invalid");
+    assert.deepEqual(checked(s.oscAddressComponent, ["127.0.0.1", "fe80::1%eth0", "192.168.0.300", " 127.0.0.1", ""]), [null, null, osc, osc, osc]);
+    const host = refusedWith("config_page.advanced_settings.websocket_host.errors.invalid");
+    assert.deepEqual(checked(s.hostComponent, ["192.168.1.20", "0.0.0.0", "::1", "localhost"]), [null, host, host, host]);
+    for (const [index, code] of ["VALIDATION_OSC_PORT_INVALID", "WEBSOCKET_PORT_INVALID", "OBS_BROWSER_SOURCE_PORT_INVALID"].entries()) {
+        const key = refusedWith(`backend_errors.${code}`);
+        assert.deepEqual(checked(s.components[index], ["1", " 65535 ", "0", "65536", "80.5", ""]), [null, null, key, key, key, key], code);
+    }
+    for (const [index, [name, suffix, min, max]] of obsNumeric.entries()) {
+        const key = refusedWith(`backend_errors.OBS_BROWSER_SOURCE_${suffix.toUpperCase()}_INVALID`);
+        assert.deepEqual(checked(s.numericComponents[index], [String(min), String(max), String(min - 1), String(max + 1), "1.5"]),
+            [null, null, key, key, key], name);
+    }
+    for (const [index, code] of ["OBS_BROWSER_SOURCE_FONT_COLOR_INVALID", "OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR_INVALID"].entries()) {
+        const key = refusedWith(`backend_errors.${code}`);
+        assert.deepEqual(checked(s.colorComponents[index], ["#a1B2c3", " #FFFFFF ", "#12345", "red", "#1234567"]), [null, null, key, key, key], code);
+    }
+    // The color rows show the saved color, and the address rows the saved address.
+    assert.deepEqual([...s.colorComponents, s.oscAddressComponent, s.hostComponent].map(component => s.runtime.render(component).props.variable),
+        ["#FFFFFF", "#000000", "127.0.0.1", "127.0.0.1"]);
+    for (const language of ["en", "ja"]) {
+        const strings = readLocale(language);
+        for (const key of words) assert.equal(typeof localeAt(strings, key), "string", `${language}: ${key}`);
+    }
+});
+
+// The pair's form as the app makes it (useSettingsDraft.tsx): nothing to save until it is edited,
+// one save at a time while the fields wait, a refusal said under the pair, and Escape puts the
+// saved pair back.
+test("the certificate and key pair waits for its save, says a refusal under the pair, and can be put back", async () => {
+    const answers: ((value: unknown) => void)[] = [];
+    const s = await settingsHarness({ realDraft: true, tlsAnswer: () => new Promise(resolve => answers.push(resolve)) });
+    const pair = () => s.runtime.render(s.tlsComponent);
+    const row = (name: string) => findIn(pair(), node => node.props?.setting_id === `websocket_tls_${name}`, name).props;
+    const outside = {};
+    const saved = { cert_file: "C:/certs/vox.pem", key_file: "C:/certs/vox-key.pem" };
+    assert.deepEqual([row("cert_file").variable, row("key_file").variable], [saved.cert_file, saved.key_file], "the saved pair from the first drawing");
+    // Nothing edited: neither Enter nor focus leaving the pair sends it.
+    await row("key_file").saveFunction();
+    await pair().props.onBlur({ relatedTarget: outside });
+    assert.deepEqual(s.sent, []);
+    row("cert_file").onChangeFunction("D:/new.pem");
+    const saving = row("key_file").saveFunction();
+    // Sent once, quietly: its refusal is said under the pair, not as a notice too (#1328).
+    // Inline, with the save's wait for its answer (#1327).
+    assert.deepEqual([s.sent, s.tlsWrites.map(write => ({ ...unchecked<WriteOptions>(write), late: undefined }))],
+        [[["WebsocketTls", { ...saved, cert_file: "D:/new.pem" }]], [{ ...INLINE, late: undefined }]]);
+    assert.equal(unchecked<WriteOptions>(s.tlsWrites[0]).late?.afterMs, 5000);
+    // While it waits, both fields and their pickers wait, and neither Enter nor leaving sends again.
+    assert.deepEqual(["cert_file", "key_file"].map(name => [row(name).state, row(name).trailing.props.disabled]), [["pending", true], ["pending", true]]);
+    await row("key_file").saveFunction();
+    await pair().props.onBlur({ relatedTarget: outside });
+    assert.equal(s.sent.length, 1);
+    answers[0]({ status: 400, result: { error_code: "WEBSOCKET_TLS_INVALID", data: saved } });
+    await saving;
+    // Refused: the core's words for its code under the pair, and the typed pair stays to be fixed.
+    const refusal = row("key_file").error;
+    assert.ok(Array.isArray(refusal) && refusal.includes("backend_errors.WEBSOCKET_TLS_INVALID"), JSON.stringify(refusal));
+    assert.deepEqual([row("cert_file").variable, row("cert_file").state, row("cert_file").error], ["D:/new.pem", "ok", undefined]);
+    // Escape in a field puts the saved pair back, and the refusal is no longer said.
+    row("cert_file").onRevert();
+    assert.deepEqual([row("cert_file").variable, row("key_file").error], [saved.cert_file, null]);
+    await pair().props.onBlur({ relatedTarget: outside });
+    assert.equal(s.sent.length, 1, "the pair put back has nothing to save");
+});
+
+test("the certificate and key wait while the setting itself is being saved", async () => {
+    const s = await settingsHarness({ realDraft: true, tlsState: "pending" });
+    const pair = () => s.runtime.render(s.tlsComponent);
+    const row = (name: string) => findIn(pair(), node => node.props?.setting_id === `websocket_tls_${name}`, name).props;
+    assert.deepEqual(["cert_file", "key_file"].map(name => [row(name).state, row(name).trailing.props.disabled]), [["pending", true], ["pending", true]]);
+    row("cert_file").onChangeFunction("D:/new.pem");
+    await pair().props.onBlur({ relatedTarget: {} });
+    assert.deepEqual(s.sent, [], "focus leaving the pair sends nothing while the setting is being saved");
+});
+
+test("a new connection key the core did not make is not said as made", async () => {
+    // Refused (the receive routes say why), or no answer at all.
+    for (const tokenAnswer of [{ ok: false, reason: "refused", endpoint: "/run/regenerate_websocket_auth_token", status: 500, result: {} }, { ok: false, reason: "not_sent" }]) {
+        const s = await settingsHarness({ tokenAnswer });
+        s.runtime.render(s.tokenComponent).props.children[0].props.onclickFunction();
+        const dialog = find(s.runtime.render(s.tokenComponent), node => node.type === kitStandIns.Dialog);
+        assert.ok(dialog);
+        const [, make] = nodesIn(findIn(dialog, node => node.type === kitStandIns.DialogFooter)).filter(node => node.type === kitStandIns.Button);
+        await make.props.onClick();
+        assert.deepEqual([s.ipc, s.notices], [[["/run/regenerate_websocket_auth_token", undefined]], []], JSON.stringify(tokenAnswer));
+        assert.equal(s.runtime.render(s.tokenComponent).props.children[1], false, "the question closes all the same");
+    }
+});
+
 test("a new connection key is made only after the question is answered", async () => {
     const s = await settingsHarness();
     let tree = s.runtime.render(s.tokenComponent);
@@ -290,7 +423,7 @@ for (const language of ["en", "ja"]) {
             await i18n.init({ lng: language, resources: { [language]: { translation } } });
             const s = await loadBridgeRoutes(undefined, i18n);
             // The registry keeps each setting's atom, which the setting's hook writes.
-            const atom = settingAtom(s.stores.dynamicStoreRegistry, `Atom_${field}`);
+            const atom = settingAtom(s.stores.dynamicStoreAtoms, `Atom_${field}`);
             s.runtime.store.set(atom, { state: "pending", data: previous });
             s.receiveRoutes({ endpoint: `/set/data/${endpoint}`, status: 400,
                 result: { error_code: code, data: previous } });

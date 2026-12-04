@@ -262,6 +262,26 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/tts_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tts_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/rvc_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/rvc_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/version",
       "wait_for_init": false,
       "immediate": false
@@ -507,6 +527,26 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/avatar_parameters",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/avatar_parameters",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/saved_phrases",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/saved_phrases",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/experimental_features",
       "wait_for_init": false,
       "immediate": false
@@ -517,12 +557,32 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/route_switches",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/route_switches",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/usage_presets",
       "wait_for_init": false,
       "immediate": false
     },
     {
       "endpoint": "/set/data/usage_presets",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/usage_environment",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/usage_environment",
       "wait_for_init": false,
       "immediate": false
     },
@@ -567,6 +627,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/tray_companion_hexagram",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/tray_companion_hexagram",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/tray_companion_hexagram",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/tray_companion_edge",
       "wait_for_init": false,
       "immediate": false
@@ -593,6 +668,26 @@
     },
     {
       "endpoint": "/set/data/tray_companion_wheel_hint_shown",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/tray_companion_position",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tray_companion_position",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/tray_companion_rotation",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tray_companion_rotation",
       "wait_for_init": false,
       "immediate": false
     },
@@ -638,6 +733,21 @@
     },
     {
       "endpoint": "/set/data/mic_word_filter",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/mic_confirm_before_send",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/mic_confirm_before_send",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/mic_confirm_before_send",
       "wait_for_init": false,
       "immediate": false
     },
@@ -753,6 +863,16 @@
     },
     {
       "endpoint": "/set/disable/first_run_setup",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/first_run_setup_auto_open",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/first_run_setup_auto_open",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1007,6 +1127,21 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/websocket_speaker_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/websocket_speaker_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/websocket_speaker_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/obs_browser_source",
       "wait_for_init": false,
       "immediate": false
@@ -1192,6 +1327,21 @@
       "immediate": true
     },
     {
+      "endpoint": "/get/data/start_speech_servers_at_launch",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/start_speech_servers_at_launch",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/start_speech_servers_at_launch",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/enable/telemetry",
       "wait_for_init": false,
       "immediate": false
@@ -1243,6 +1393,11 @@
     },
     {
       "endpoint": "/run/check_model_download",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/verify_model_download",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1308,6 +1463,21 @@
     },
     {
       "endpoint": "/get/data/vrchat_osc_presence",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/vrchat_presence_check",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/vrchat_presence_check",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/vrchat_presence_check",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1657,12 +1827,67 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/talk_ai_local_vision",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/data/talk_ai_provider",
       "wait_for_init": false,
       "immediate": false
     },
     {
+      "endpoint": "/get/data/talk_ai_gemini_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_voice",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_gemini_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_voice",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_gemini_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_gemini_auth_key",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/set/data/talk_ai_local_url",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/talk_ai_local_vision",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/talk_ai_local_vision",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1677,7 +1902,57 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/talk_ai_avatar_overlay",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/talk_ai_avatar_overlay",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/talk_ai_avatar_overlay",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_avatar_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_avatar_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_avatar_corner",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_avatar_corner",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_avatar_size",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_avatar_size",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/talk_ai_status",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/check_talk_ai_local_server",
       "wait_for_init": false,
       "immediate": false
     },
@@ -1748,6 +2023,111 @@
     },
     {
       "endpoint": "/set/disable/talk_ai",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_names",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_options",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_options",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_instructions",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_backend",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_backend",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_model",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_local_url",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_local_url",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_notice_ack",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_notice_ack",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_readiness",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/talk_ai_proxy",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/talk_ai_proxy",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_stop_answer",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_resume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/talk_ai_proxy_transcript",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/talk_ai_proxy_clear_transcript",
       "wait_for_init": false,
       "immediate": false
     },
@@ -2237,6 +2617,36 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/import_saved_phrases_audio",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/remove_saved_phrases_audio",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/play_saved_phrases_audio",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/record_saved_phrases_audio",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/saved_phrases_recording",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/run/stop_saved_phrases_recording",
+      "wait_for_init": false,
+      "immediate": true
+    },
+    {
       "endpoint": "/get/data/selectable_mic_host_list",
       "wait_for_init": false,
       "immediate": false
@@ -2368,6 +2778,11 @@
     },
     {
       "endpoint": "/set/disable/check_speaker_threshold",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/recorder_level",
       "wait_for_init": false,
       "immediate": false
     },
@@ -2567,8 +2982,8 @@
       "immediate": false
     },
     {
-      "endpoint": "/run/settings_snapshot",
-      "wait_for_init": true,
+      "endpoint": "/get/data/feature_readiness",
+      "wait_for_init": false,
       "immediate": false
     }
   ],
@@ -2934,12 +3349,24 @@
       "endpoint": "/run/talk_ai_status"
     },
     {
+      "name": "talk_ai_proxy_transcript",
+      "endpoint": "/run/talk_ai_proxy_transcript"
+    },
+    {
+      "name": "talk_ai_avatar",
+      "endpoint": "/run/talk_ai_avatar"
+    },
+    {
       "name": "enable_osc_query",
       "endpoint": "/run/enable_osc_query"
     },
     {
       "name": "steamvr_auto_launch",
       "endpoint": "/run/steamvr_auto_launch"
+    },
+    {
+      "name": "avatar_parameter_control",
+      "endpoint": "/run/avatar_parameter_control"
     }
   ],
   "sensitive_markers": [
@@ -2955,7 +3382,10 @@
     "translation_catalog",
     "transcription_catalog",
     "vocabulary",
-    "speaker_names"
+    "speaker_names",
+    "saved_phrases",
+    "proxy_names",
+    "proxy_transcript"
   ],
   "errors": [
     {
@@ -3174,13 +3604,6 @@
       "message": "Transcription API returned a server error",
       "severity": "warning",
       "user_action_required": false
-    },
-    {
-      "code": "WEIGHT_DOWNLOAD_CONSENT_REQUIRED",
-      "category": "weight",
-      "message": "Review the model license and size in Settings and consent to this exact model manifest before downloading",
-      "severity": "warning",
-      "user_action_required": true
     },
     {
       "code": "WEIGHT_CTRANSLATE2_LICENSE_CONSENT_REQUIRED",
@@ -3958,6 +4381,15 @@
       ]
     },
     {
+      "key": "TRAY_COMPANION_POSITION_LIST",
+      "kind": "readonly",
+      "default": [
+        "start",
+        "center",
+        "end"
+      ]
+    },
+    {
       "key": "ENABLE_TRANSLATION",
       "kind": "runtime",
       "default": false
@@ -4218,15 +4650,78 @@
         "stop_voice": null,
         "toggle_voice_mute": null,
         "toggle_tts": null,
-        "toggle_rvc": null
+        "toggle_rvc": null,
+        "talk_ai_stop": null,
+        "talk_ai_interrupt": null,
+        "talk_ai_end_turn": null,
+        "talk_ai_resume": null,
+        "saved_phrase_1": null,
+        "saved_phrase_2": null,
+        "saved_phrase_3": null,
+        "saved_phrase_4": null,
+        "saved_phrase_5": null,
+        "saved_phrase_6": null,
+        "saved_phrase_7": null,
+        "saved_phrase_8": null
+      }
+    },
+    {
+      "key": "SAVED_PHRASES",
+      "kind": "immediate",
+      "default": {
+        "saved_phrase_1": {
+          "text": ""
+        },
+        "saved_phrase_2": {
+          "text": ""
+        },
+        "saved_phrase_3": {
+          "text": ""
+        },
+        "saved_phrase_4": {
+          "text": ""
+        },
+        "saved_phrase_5": {
+          "text": ""
+        },
+        "saved_phrase_6": {
+          "text": ""
+        },
+        "saved_phrase_7": {
+          "text": ""
+        },
+        "saved_phrase_8": {
+          "text": ""
+        }
       }
     },
     {
       "key": "EXPERIMENTAL_FEATURES",
       "kind": "immediate",
       "default": {
-        "tray_companion": false,
-        "talk_ai": false
+        "saved_phrases": false,
+        "talk_ai_proxy": false,
+        "avatar_parameters": false
+      }
+    },
+    {
+      "key": "AVATAR_PARAMETERS",
+      "kind": "immediate",
+      "default": {
+        "state": true,
+        "controls": true,
+        "proxy": true,
+        "names": {
+          "speaking": "ASTAROT/Speaking",
+          "translating": "ASTAROT/Translating",
+          "rvc": "ASTAROT/RVC",
+          "toggle_translation": "ASTAROT/Toggle/Translation",
+          "toggle_tts": "ASTAROT/Toggle/TTS",
+          "toggle_captions": "ASTAROT/Toggle/Captions",
+          "your_language": "ASTAROT/Lang/Mine",
+          "target_language": "ASTAROT/Lang/Theirs",
+          "proxy": "ASTAROT/Proxy"
+        }
       }
     },
     {
@@ -4250,16 +4745,103 @@
       "default": "openai"
     },
     {
+      "key": "TALK_AI_GEMINI_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_VOICE",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_INSTRUCTIONS",
+      "kind": "saved",
+      "default": ""
+    },
+    {
       "key": "TALK_AI_LOCAL_URL",
       "kind": "saved",
       "default": "ws://127.0.0.1:8000/v1/realtime"
     },
     {
+      "key": "TALK_AI_LOCAL_VISION",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "TALK_AI_PROXY_NAMES",
+      "kind": "saved",
+      "default": []
+    },
+    {
+      "key": "TALK_AI_PROXY_INSTRUCTIONS",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_PROXY_BACKEND",
+      "kind": "saved",
+      "default": "openai"
+    },
+    {
+      "key": "TALK_AI_PROXY_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_PROXY_LOCAL_URL",
+      "kind": "saved",
+      "default": "http://127.0.0.1:11434/v1"
+    },
+    {
+      "key": "TALK_AI_PROXY_OPTIONS",
+      "kind": "saved",
+      "default": {
+        "resume_seconds": 20,
+        "per_minute": 6,
+        "per_ten_minutes": 30,
+        "auto_stop_minutes": 60,
+        "quiet_greeting": false,
+        "chatbox": false
+      }
+    },
+    {
+      "key": "TALK_AI_PROXY_NOTICE_ACK",
+      "kind": "saved",
+      "default": 0
+    },
+    {
+      "key": "TALK_AI_AVATAR_OVERLAY",
+      "kind": "saved",
+      "default": false
+    },
+    {
+      "key": "TALK_AI_AVATAR_MODEL",
+      "kind": "saved",
+      "default": ""
+    },
+    {
+      "key": "TALK_AI_AVATAR_CORNER",
+      "kind": "saved",
+      "default": "bottom_right"
+    },
+    {
+      "key": "TALK_AI_AVATAR_SIZE",
+      "kind": "saved",
+      "default": 40
+    },
+    {
       "key": "USAGE_PRESETS",
       "kind": "immediate",
       "default": [
-        "basic"
+        "translation"
       ]
+    },
+    {
+      "key": "USAGE_ENVIRONMENT",
+      "kind": "immediate",
+      "default": "both"
     },
     {
       "key": "CATALOG_LAYOUT",
@@ -4278,6 +4860,11 @@
       }
     },
     {
+      "key": "TRAY_COMPANION_HEXAGRAM",
+      "kind": "immediate",
+      "default": false
+    },
+    {
       "key": "TRAY_COMPANION_EDGE",
       "kind": "saved",
       "default": "right"
@@ -4291,6 +4878,16 @@
       "key": "TRAY_COMPANION_WHEEL_HINT_SHOWN",
       "kind": "saved",
       "default": false
+    },
+    {
+      "key": "TRAY_COMPANION_POSITION",
+      "kind": "saved",
+      "default": "center"
+    },
+    {
+      "key": "TRAY_COMPANION_ROTATION",
+      "kind": "saved",
+      "default": 0
     },
     {
       "key": "SPEAKER_THRESHOLD",
@@ -4567,7 +5164,12 @@
         "sharevox_speed": "1.0",
         "sharevox_volume": "1.0",
         "sharevox_pitch": "0.0",
-        "sharevox_intonation": "1.0"
+        "sharevox_intonation": "1.0",
+        "voicevox_core_device": "gpu",
+        "voicevox_core_speed": "1.0",
+        "voicevox_core_volume": "1.0",
+        "voicevox_core_pitch": "0.0",
+        "voicevox_core_intonation": "1.0"
       }
     },
     {
@@ -4592,6 +5194,16 @@
       "key": "RVC_BLOCK_MS",
       "kind": "saved",
       "default": 0
+    },
+    {
+      "key": "TTS_OUTPUT_VOLUME",
+      "kind": "saved",
+      "default": 100
+    },
+    {
+      "key": "RVC_OUTPUT_VOLUME",
+      "kind": "saved",
+      "default": 100
     },
     {
       "key": "REALTIME_ASR_SETTINGS",
@@ -4659,6 +5271,11 @@
       "default": false
     },
     {
+      "key": "WEBSOCKET_SPEAKER_NAMES",
+      "kind": "saved",
+      "default": false
+    },
+    {
       "key": "OSC_IP_ADDRESS",
       "kind": "saved",
       "default": "127.0.0.1"
@@ -4674,6 +5291,11 @@
       "default": true
     },
     {
+      "key": "VRCHAT_PRESENCE_CHECK",
+      "kind": "saved",
+      "default": true
+    },
+    {
       "key": "AUTO_CLEAR_MESSAGE_BOX",
       "kind": "saved",
       "default": true
@@ -4682,6 +5304,11 @@
       "key": "CHECK_SOFTWARE_UPDATES",
       "kind": "saved",
       "default": true
+    },
+    {
+      "key": "START_SPEECH_SERVERS_AT_LAUNCH",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "SEND_ONLY_TRANSLATED_MESSAGES",
@@ -4742,6 +5369,28 @@
       "key": "SEND_MESSAGE_TO_VRC",
       "kind": "saved",
       "default": true
+    },
+    {
+      "key": "ROUTE_SWITCHES",
+      "kind": "saved",
+      "default": {
+        "mic_chatbox": {
+          "on": true,
+          "translate": true
+        },
+        "chat_chatbox": {
+          "on": true,
+          "translate": true
+        },
+        "speaker_caption": {
+          "on": true,
+          "translate": true
+        },
+        "ocr_caption": {
+          "on": true,
+          "translate": true
+        }
+      }
     },
     {
       "key": "SEND_RECEIVED_MESSAGE_TO_VRC",
@@ -4904,6 +5553,11 @@
       "default": true
     },
     {
+      "key": "FIRST_RUN_SETUP_AUTO_OPEN",
+      "kind": "saved",
+      "default": true
+    },
+    {
       "key": "SELECTED_PLAMO_MODEL",
       "kind": "saved",
       "default": null
@@ -4977,6 +5631,11 @@
       "key": "MIC_WORD_FILTER",
       "kind": "saved",
       "default": []
+    },
+    {
+      "key": "MIC_CONFIRM_BEFORE_SEND",
+      "kind": "saved",
+      "default": false
     },
     {
       "key": "SELECTED_TRANSLATION_ENGINES",

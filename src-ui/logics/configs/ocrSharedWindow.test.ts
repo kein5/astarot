@@ -294,6 +294,38 @@ test("a desktop that asks instead of restoring is given a limit, then the reques
     assert.equal(shown(sharedWindowView(page.state)).errorKey, null);
 });
 
+test("a withdrawal the app cannot make is let go, and the restore ends as the desktop answers", async context => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", record);
+    context.onTestFinished(() => { process.off("unhandledRejection", record); });
+    const timers: { run: () => void; ms: number }[] = [];
+    let answer: (reply: ScreencastReply) => void = () => {};
+    const page: Page = { state: { ...INITIAL_SHARED_WINDOW, supported: true }, token: "saved", calls: [], saved: [] };
+    const actions = createSharedWindowActions({
+        invoke: (command, args) => {
+            page.calls.push([command, args]);
+            if (command === "screencast_start") return new Promise<ScreencastReply>(resolve => { answer = resolve; });
+            // The desktop's answer is already on its way: nothing is left to withdraw.
+            if (command === "screencast_stop") return Promise.reject("screencast_not_active");
+            return Promise.resolve(undefined);
+        },
+        read: () => page.state, write: next => { page.state = next; },
+        token: () => page.token, saveToken: value => { page.saved.push(value); page.token = value; },
+        later: (run, ms) => { timers.push({ run, ms }); return timerHandle(timers.length - 1); },
+        cancel: () => {},
+    });
+    const restoring = actions.restore({ limit: 5000 });
+    await Promise.resolve();
+    timers[0].run();
+    answer({ restore_token: "saved" });
+    assert.equal(await restoring, true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(page.calls.map(([command]) => command), ["screencast_start", "screencast_stop"]);
+    assert.deepEqual([page.state.active, page.state.busy, page.state.restoring, page.state.error], [true, false, false, null]);
+});
+
 test("a failed restore leaves the reason in the settings and the token for the next try", async () => {
     const { page, actions } = harness({ token: "saved", state: { supported: true },
         commands: { screencast_start: new Error("screencast_stream_timeout"), screencast_support: { supported: true, active: false } } });

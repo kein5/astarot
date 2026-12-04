@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { fieldOf, unchecked } from "../../test/hookHarness.ts";
 import { settingAtom } from "../../test/bridgeHarness.ts";
-import { coreNotices, coreRequests, loadSettingsList, referenceReceivers, referenceUiOnly, staticRouteEndpoints } from "../../test/settingsHarness.ts";
+import { coreNotices, coreRequests, loadSettingsList, referenceReceivers, referenceUiOnly, templateEndpoints } from "../../test/settingsHarness.ts";
 import type { SettingsList } from "../../test/settingsHarness.ts";
 import * as utils from "../../utils.ts";
 import type { SettingName } from "./settingTypes.ts";
@@ -15,10 +15,10 @@ import type { SettingName } from "./settingTypes.ts";
 type Setting = SettingsList["list"]["SETTINGS_ARRAY"][number];
 
 // The functions of a setting that send a request, and the values the test sends with them.
-const REQUESTS: readonly [verb: string, value?: unknown][] = [["get"], ["set", "value"], ["delete"], ["toggle"], ["download", { weight_type: "w" }]];
+const REQUESTS: readonly [verb: string, value?: unknown][] = [["get"], ["set", "value"], ["delete"], ["toggle"]];
 // The functions the IPC reference names for a setting's answers, longest first so that no name is
 // read as a shorter one.
-const ANSWERS = ["updateDownloadProgress", "updateFromBackend", "updateDownloaded", "deleteSuccess", "setSuccess", "downloaded", "pending"];
+const ANSWERS = ["updateFromBackend", "updateDownloaded", "deleteSuccess", "setSuccess", "downloaded"];
 
 const runFlag = (setting: Setting, direction: string) => {
     const runs = fieldOf(setting, "add_endpoint_run_array");
@@ -30,7 +30,7 @@ const call = (api: object, name: string, ...args: unknown[]): unknown => {
     assert.equal(typeof fn, "function", `${name} is not a function`);
     return typeof fn === "function" ? fn(...args) : undefined;
 };
-const stateOf = (s: SettingsList, setting: Setting) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, `Atom_${setting.Base_Name}`));
+const stateOf = (s: SettingsList, setting: Setting) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, `Atom_${setting.Base_Name}`));
 // Every request a setting's functions send: each function once, and a switch both on and off.
 const requestsOf = (s: SettingsList, setting: Setting): Set<string> => {
     s.sent.length = 0;
@@ -65,17 +65,19 @@ test("a setting listens for the core's notice of its value exactly when the core
 
 test("every request a setting sends is one the core answers, and its answer goes back to the same setting", async () => {
     const s = await loadSettingsList();
+    const made = templateEndpoints(s.list.SETTINGS_ARRAY);
     let checked = 0;
     for (const setting of s.list.SETTINGS_ARRAY) {
         const api = s.category(setting.Category), sent = requestsOf(s, setting);
         const name = setting.Base_Name;
-        assert.ok(sent.size > 0, `${name} sends nothing`);
+        // A weight list sends nothing: it is read with the other values at start-up, and the core
+        // says when a weight comes (#1052).
+        assert.equal(sent.size > 0, setting.logics_template_id !== "weight_download_status", `${name} sends ${[...sent].join(", ") || "nothing"}`);
         for (const endpoint of sent) {
-            // The weights' download is the one request the core no longer has: the reference lists
-            // it as a route only the UI defines (docs/spec/data-and-persistence.md, CTranslate2).
+            // A request the core does not have is one the reference lists as a route only the UI defines.
             assert.ok(coreRequests.has(endpoint) || referenceUiOnly.has(endpoint), `${name}: the core does not answer ${endpoint}`);
-            assert.ok(endpoint.endsWith(`/${setting.base_endpoint_name}`) || endpoint === `/run/download_${setting.base_endpoint_name}`, `${name}: ${endpoint}`);
-            if (staticRouteEndpoints.has(endpoint) || !referenceReceivers.has(endpoint)) continue;
+            assert.ok(endpoint.endsWith(`/${setting.base_endpoint_name}`), `${name}: ${endpoint}`);
+            if (!made.has(endpoint) || !referenceReceivers.has(endpoint)) continue;
             const receiver = receiverOf(endpoint);
             assert.ok(receiver, `${name}: the reference names no receiver of ${endpoint}`);
             assert.equal(receiver[0], `use${setting.Category}`, endpoint);
@@ -90,10 +92,11 @@ test("every request a setting sends is one the core answers, and its answer goes
 test("each request the reference routes to a setting is one that setting sends, and its receiver is in the setting's hook", async () => {
     const s = await loadSettingsList();
     const categories = new Set(s.list.SETTINGS_ARRAY.map(setting => `use${setting.Category}`));
+    const made = templateEndpoints(s.list.SETTINGS_ARRAY);
     let routed = 0;
     for (const [endpoint] of referenceReceivers) {
         const receiver = receiverOf(endpoint);
-        if (!receiver || !categories.has(receiver[0]) || staticRouteEndpoints.has(endpoint)) continue;
+        if (!receiver || !categories.has(receiver[0]) || !made.has(endpoint)) continue;
         const prefix = ANSWERS.find(name => receiver[1].startsWith(name));
         const setting = s.list.SETTINGS_ARRAY.find(item => `use${item.Category}` === receiver[0] && `${prefix}${item.Base_Name}` === receiver[1]);
         assert.ok(setting, `${endpoint} -> ${receiver.join(".")} names no setting`);
@@ -102,7 +105,7 @@ test("each request the reference routes to a setting is one that setting sends, 
         routed++;
         if (endpoint.startsWith("/run/")) {
             // A notice of the setting's value that the core sends on its own: the setting listens for
-            // it. The weights' download notices have routes of their own.
+            // it. A weight list's notice has a route of its own.
             assert.equal(runFlag(setting, "from_backend"), endpoint === `/run/${setting.base_endpoint_name}`, endpoint);
             continue;
         }
@@ -134,7 +137,7 @@ test("a request marks its setting as waiting, and a failed answer releases it", 
             fn(value);
             assert.equal(stateOf(s, setting).state, "pending", `${verb}${setting.Base_Name}`);
             assert.equal(s.sent.length, 1, `${verb}${setting.Base_Name}`);
-            s.recovery.receive({ endpoint: s.sent[0][0], status: 500, result: null }, () => true);
+            s.recovery.receive({ endpoint: s.sent[0][0], status: 500, result: null }, () => null);
             assert.equal(stateOf(s, setting).state, "ok", `a failed ${s.sent[0][0]} releases ${setting.Base_Name}`);
             assert.deepEqual(stateOf(s, setting).data, setting.default_value, setting.Base_Name);
         }

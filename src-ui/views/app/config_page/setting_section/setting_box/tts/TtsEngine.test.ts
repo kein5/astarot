@@ -11,22 +11,28 @@ interface Options {
     engineVoices?: EngineVoices | null;
     // The words as a language would write them, with the values put in; the keys alone by default.
     translate?: (key: string, values?: object) => string;
+    // In the app (Tauri), where links open through the opener; a browser otherwise.
+    tauri?: boolean;
+    openUrl?: (url: string) => Promise<void>;
+    // Whether the package ships the VOICEVOX worker (in-app VOICEVOX is offered).
+    inAppVoicevox?: boolean;
 }
 
 // The engine part of the TTS page (ADR-008), with the voice hook and the readout stubbed.
-async function setup({ draft, saved = draft, engineVoices = null, translate }: Options) {
+async function setup({ draft, saved = draft, engineVoices = null, translate, tauri = false, openUrl = async () => {}, inAppVoicevox = true }: Options) {
     const runtime = hooks();
     const sent: [string, unknown][] = [];
     const state: { draft: VoiceSettings } = { draft: { ...draft } };
     const { TtsEngine, CoeiroinkOptions, AudioQueryOptions, validCoeiroinkOptions, validAudioQueryOptions, COEIROINK_DEFAULTS } = await loadModule<typeof import("./TtsEngine.tsx")>(new URL("./TtsEngine.tsx", import.meta.url), runtime, {
         ...(translate ? { "@useI18n": { useI18n: () => ({ t: translate }) } } : {}),
-        "@tauri-apps/api/core": { isTauri: () => false },
-        "@tauri-apps/plugin-opener": { openUrl: async () => {} },
+        "@tauri-apps/api/core": { isTauri: () => tauri },
+        "@tauri-apps/plugin-opener": { openUrl },
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices, send: (endpoint: string, data: unknown) => sent.push([endpoint, data]) }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/description/Description": { Description: "description" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
+        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core", useInAppVoicevoxOffered: () => inAppVoicevox },
     });
     // Every edit of the page spreads the draft into a new one, so the draft it sets is always there.
     const setDraft: TtsDraftSetter = update => {
@@ -58,7 +64,7 @@ test("with speech.cpp chosen the part is only the engine choice and checks nothi
     const s = await setup({ draft: { japanese_engine: "speechcpp" } });
     const tree = s.render();
     assert.equal(selects(tree).length, 1);
-    assert.deepEqual(options(selects(tree)[0]).map(option => option.props.value), ["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox"]);
+    assert.deepEqual(options(selects(tree)[0]).map(option => option.props.value), ["speechcpp", "voicevox_core", "voicevox", "coeiroink", "aivis", "sharevox"]);
     assert.deepEqual(s.sent, []);
     s.runtime.unmount();
 });
@@ -256,4 +262,128 @@ test("the engine's lists are the kit's Select with the kit's options and groups,
     const gone = await setup({ draft: { ...voicevox, engine_voice_id: "9", engine_voice_style: "ささやき" }, engineVoices: connected, translate });
     assert.deepEqual(texts(selects(gone.render())[1])[1], ["9", 'voice_ui.engine.voice_saved {"speaker":"ずんだもん","style":"ささやき"}']);
     gone.runtime.unmount();
+});
+
+test("in-app VOICEVOX is offered apart from the VOICEVOX installed on the PC, with its voice and reading by the choice", async () => {
+    const s = await setup({ draft: { japanese_engine: "speechcpp" } });
+    selects(s.render())[0].props.onChange({ target: { value: "voicevox_core" } });
+    assert.equal(s.state.draft.japanese_engine, "voicevox_core");
+    const tree = s.render();
+    // Its voice part, then its reading (the AudioQuery's Scale fields), with the engine's choice.
+    assert.ok(find(tree, node => node.type === "in-app-voicevox"));
+    assert.equal(findIn(tree, node => node.type === s.AudioQueryOptions).props.engine, "voicevox_core");
+    // It has no address to check: nothing is asked of an installed engine.
+    assert.deepEqual(s.sent, []);
+    const description = findIn(tree, node => node.type === "row");
+    assert.equal(description.props.description, "voice_ui.engine.description_voicevox_core");
+    // Its reading has its own fields and their defaults; a value out of range cannot be saved.
+    assert.equal(s.validAudioQueryOptions({ voicevox_core_speed: "1.5" }), true);
+    assert.equal(s.validAudioQueryOptions({ voicevox_core_speed: "3" }), false);
+    s.runtime.unmount();
+    // The details part of the external engines has nothing of it.
+    const details = await setup({ draft: { japanese_engine: "voicevox_core" } });
+    const shown = hooks().render((await loadModule<typeof import("./TtsEngine.tsx")>(new URL("./TtsEngine.tsx", import.meta.url), hooks(), {
+        "@tauri-apps/api/core": { isTauri: () => false }, "@tauri-apps/plugin-opener": { openUrl: async () => {} },
+        "../../../../../../logics/voice/useVoice": { useVoice: () => ({ engineVoices: null, send: () => {} }) },
+        "../_components/env_readout/EnvReadout": { EnvReadout: "readout" }, "../_components/form_row/FormRow": { FormRow: "row" },
+        "../_components/description/Description": { Description: "description" }, "../_components/setup_section/SetupSection": { SetupSection: "setup" },
+        "./InAppVoicevox": { InAppVoicevoxVoice: "in-app-voicevox", VOICEVOX_CORE: "voicevox_core", useInAppVoicevoxOffered: () => true },
+    })).TtsEngine, { draft: details.state.draft, setDraft: () => {}, saved: null, part: "details" });
+    assert.equal(find(shown, node => node.type === "in-app-voicevox"), null);
+    details.runtime.unmount();
+});
+
+// Decision ★5 (a) of 2026-11-29: a package without the VOICEVOX worker (the Microsoft Store version
+// until its handling is decided) leaves in-app VOICEVOX out and offers the engines the user installs.
+test("a package without the VOICEVOX worker leaves in-app VOICEVOX out of the choice, but keeps a saved choice", async () => {
+    const s = await setup({ draft: { japanese_engine: "speechcpp" }, inAppVoicevox: false });
+    assert.deepEqual(options(selects(s.render())[0]).map(option => option.props.value), ["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox"]);
+    s.runtime.unmount();
+    // A choice saved where the worker shipped stays in the list, and its voice part says that this
+    // package does not include it.
+    const kept = await setup({ draft: { japanese_engine: "voicevox_core" }, inAppVoicevox: false });
+    const tree = kept.render();
+    assert.deepEqual(options(selects(tree)[0]).map(option => option.props.value), ["speechcpp", "voicevox_core", "voicevox", "coeiroink", "aivis", "sharevox"]);
+    assert.ok(find(tree, node => node.type === "in-app-voicevox"));
+    kept.runtime.unmount();
+});
+
+// The engine's pages: in the app they open in the browser through the opener, and a link that
+// cannot open is shown to copy; in a browser the link opens by itself.
+test("an engine's site and terms open through the opener in the app, and a link that cannot open is shown", async () => {
+    const opened: string[] = [];
+    const s = await setup({ draft: voicevox, engineVoices: connected, tauri: true, openUrl: async url => {
+        opened.push(url);
+        if (url.endsWith("/term/")) throw new Error("no browser");
+    } });
+    const links = (tree: unknown) => nodesIn(tree).filter(node => node.type === "a");
+    let prevented = 0;
+    const click = { preventDefault: () => { prevented += 1; } };
+    const [site, terms] = links(s.render());
+    assert.deepEqual([site.props.href, terms.props.href], ["https://voicevox.hiroshiba.jp/", "https://voicevox.hiroshiba.jp/term/"]);
+    await terms.props.onClick(click);
+    const alert = findIn(s.render(), node => node.props?.role === "alert");
+    assert.equal([alert.props.children].flat()[0], "model_downloads.link_error");
+    assert.equal(findIn(alert, node => node.type === "code").props.children, "https://voicevox.hiroshiba.jp/term/");
+    // A link that opens takes the message away.
+    await links(s.render())[0].props.onClick(click);
+    assert.deepEqual([opened, prevented], [["https://voicevox.hiroshiba.jp/term/", "https://voicevox.hiroshiba.jp/"], 2]);
+    assert.equal(find(s.render(), node => node.props?.role === "alert"), null);
+    s.runtime.unmount();
+    const browser = await setup({ draft: voicevox, engineVoices: connected });
+    await links(browser.render())[0].props.onClick(click);
+    assert.equal(prevented, 2, "the browser follows the link itself");
+    browser.runtime.unmount();
+});
+
+test("an address the core refuses is said as wrong, apart from an engine that does not answer", async () => {
+    const s = await setup({ draft: voicevox, engineVoices: { engine: "voicevox", connected: false, pending: false, voices: [], error_code: "tts_engine_url_invalid" } });
+    const readout = findIn(s.render(), node => node.type === "readout");
+    assert.deepEqual([readout.props.tone, readout.props.progress, findIn(readout, node => node.type === "p").props.children],
+        ["failed", undefined, "voice_ui.errors.tts_engine_url_invalid"]);
+    s.runtime.unmount();
+});
+
+// The core leaves out a version too long to show (native/core/src/controller/voice/mod.rs), and
+// keeps only the voices it could save.
+test("a connected engine without voices says so, and a version left out is not shown", async () => {
+    const translate = (key: string, values?: object) => values ? `${key} ${JSON.stringify(values)}` : key;
+    const s = await setup({ draft: voicevox, engineVoices: { engine: "voicevox", connected: true, pending: false, version: null, voices: [] }, translate });
+    const tree = s.render(), readout = findIn(tree, node => node.type === "readout");
+    assert.deepEqual([readout.props.tone, readout.props.progress, findIn(readout, node => node.type === "p").props.children],
+        ["active", "done", 'voice_ui.engine.connected {"engine":"VOICEVOX","version":""}']);
+    assert.ok(find(tree, node => node.type === "p" && node.props.children === "voice_ui.engine.no_voices"));
+    // The saved voice stays in the list to keep.
+    assert.deepEqual(options(selects(tree)[1]).map(option => option.props.value), ["", "3"]);
+    s.runtime.unmount();
+});
+
+// Settings saved before the engine could be chosen have no engine and no voice: they read with speech.cpp.
+test("with no engine saved the page reads with speech.cpp, and going back to it takes the voice away", async () => {
+    const s = await setup({ draft: {}, saved: {} });
+    let engine = selects(s.render())[0];
+    assert.equal(engine.props.value, "speechcpp");
+    assert.deepEqual(s.sent, []);
+    engine.props.onChange({ target: { value: "voicevox" } });
+    s.state.draft = { ...s.state.draft, engine_voice_id: "3", engine_voice_speaker: "ずんだもん", engine_voice_style: "ノーマル" };
+    engine = selects(s.render())[0];
+    engine.props.onChange({ target: { value: "speechcpp" } });
+    assert.deepEqual(s.state.draft, { japanese_engine: "speechcpp", engine_voice_id: "", engine_voice_speaker: "", engine_voice_style: "" });
+    s.runtime.unmount();
+});
+
+test("choosing no voice clears its speaker and style", async () => {
+    const s = await setup({ draft: voicevox, engineVoices: connected });
+    selects(s.render())[1].props.onChange({ target: { value: "" } });
+    assert.deepEqual([s.state.draft.engine_voice_id, s.state.draft.engine_voice_speaker, s.state.draft.engine_voice_style], ["", "", ""]);
+    s.runtime.unmount();
+});
+
+test("a COEIROINK number out of its range is marked and says why", async () => {
+    const s = await setup({ draft: { japanese_engine: "coeiroink", coeiroink_url: "http://127.0.0.1:50032", coeiroink_speed: "9" } });
+    const tree = s.renderCoeiroink(), alert = findIn(tree, node => node.props?.role === "alert");
+    assert.equal(alert.props.children, "voice_ui.engine.coeiroink.invalid");
+    const speed = findIn(tree, node => node.type === kitStandIns.TextField && node.props.value === "9");
+    assert.deepEqual([speed.props.invalid, speed.props["aria-describedby"]], [true, alert.props.id]);
+    s.runtime.unmount();
 });

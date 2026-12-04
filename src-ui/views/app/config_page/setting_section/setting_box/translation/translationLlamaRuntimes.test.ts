@@ -1,3 +1,4 @@
+import { CORE_RUNTIME_ROLES } from "../../../../../../logics/test/coreAnswers.ts";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn } from "../../../../../../logics/test/hookHarness.ts";
@@ -16,7 +17,7 @@ const load = async (runtime: HookRuntime, hints = false) => {
     const heading = await loadModule<typeof import("../advanced_settings/catalogHeading.tsx")>(
         new URL("../advanced_settings/catalogHeading.tsx", import.meta.url), runtime, { "../_components/hint/Hint": { Hint: "hint" } });
     return (await loadModule<typeof import("./TranslationLlamaRuntimes.tsx")>(new URL("./TranslationLlamaRuntimes.tsx", import.meta.url), runtime, {
-        "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => vc },
+        "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ ...vc, catalog: vc.catalog && { ...vc.catalog, roles: CORE_RUNTIME_ROLES } }) },
         "../advanced_settings/VcRuntimeSetup": { VcRuntimeSetup: "runtime-setup" },
         "../advanced_settings/catalogHeading": heading,
         "../_components/hint/Hint": { useHintDescriptions: () => hints },

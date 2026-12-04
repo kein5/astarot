@@ -56,10 +56,11 @@ fn start_in(dir: &Path, saved: Option<Value>, services: Services) -> Ui {
 }
 
 fn services() -> Services {
-    Services { telemetry_forced_off: Arc::new(|| true), ..Setup::default().services }
+    Setup::default().services.with(|s| s.ops.telemetry_forced_off = Arc::new(|| true))
 }
 
 fn process_log(ui: &Ui) -> String {
+    ui.flush_log();
     std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default()
 }
 
@@ -243,11 +244,10 @@ fn translation_services(manifest_bytes: Vec<u8>) -> (Services, Model) {
     });
     let options = Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
     let catalog = vec![entry.clone()];
-    let services = Services {
-        model_downloads: Arc::new(move |root: &Path| Downloads::with(root, catalog.clone(), Arc::clone(&transport), options.clone())),
-        speech_binary: Arc::new(|_| Err("no speech.cpp in the tests".into())),
-        ..services()
-    };
+    let services = services().with(|s| {
+        s.ops.model_downloads = Arc::new(move |root: &Path| Downloads::with(root, catalog.clone(), Arc::clone(&transport), options.clone()));
+        s.ops.speech_binary = Arc::new(|_| Err("no speech.cpp in the tests".into()));
+    });
     (services, entry)
 }
 
@@ -317,7 +317,7 @@ impl astarot_core::controller::translation::LocalTranslation for FellBack {
 #[test]
 fn a_device_that_cannot_start_is_reported_and_translation_still_turns_on() {
     let temp = tempfile::tempdir().unwrap();
-    let services = Services { local_translation: Arc::new(|_| Arc::new(FellBack)), ..services() };
+    let services = services().with(|s| s.translation.local = Arc::new(|_| Arc::new(FellBack)));
     let ui = start_in(temp.path(), None, services);
     let mark = ui.send("/set/enable/translation", None);
     assert_eq!(ui.wait_endpoint(mark, "/set/enable/translation")["result"], true);

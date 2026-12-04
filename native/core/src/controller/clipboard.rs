@@ -18,7 +18,7 @@ use astarot_vr_overlay::runtime::Vr;
 /// Makes the desktop the clipboard works on (its copy, focus and keys); called once.
 pub type DesktopSource = Arc<dyn Fn() -> Box<dyn Desktop> + Send + Sync>;
 
-/// What [`super::Services::clipboard`] is: copies a message, true when it was pasted.
+/// What [`super::MessagePorts::clipboard`] is: copies a message, true when it was pasted.
 pub type ClipboardFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 /// The name of the game SteamVR runs, read from SteamVR's scene application.

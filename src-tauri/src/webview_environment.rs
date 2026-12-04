@@ -20,6 +20,10 @@
 use tauri::utils::config::WindowConfig;
 use tauri::{App, Manager, Runtime, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+/// Where the shared environment fails, in the app's log.
+#[cfg(windows)]
+const ORIGIN: &str = "app.webview_environment";
+
 /// A window with the browser arguments every window shares, the theme its page starts with
 /// (#1259) and, on Windows, the shared environment. Every window but the main one starts here.
 pub(crate) fn window<'a, R: Runtime, M: Manager<R>>(
@@ -46,12 +50,14 @@ pub(crate) fn main_window<R: Runtime>(app: &App<R>, config: &WindowConfig) -> ta
 pub(crate) fn prepare<R: Runtime>(app: &App<R>) {
     #[cfg(windows)]
     {
+        use crate::code::Cause;
+        // Why it could not be made goes to the log as fixed names and the OS's number (#1796).
         let made = app
             .path()
             .app_local_data_dir()
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.cause(ORIGIN, "app_local_data_dir"))
             .and_then(|folder| {
-                std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+                std::fs::create_dir_all(&folder).map_err(|error| error.cause(ORIGIN, "create_data_folder"))?;
                 webview2::create(&folder, crate::BROWSER_ARGS)
             });
         match made {
@@ -101,6 +107,7 @@ unsafe impl Sync for Shared {}
 
 #[cfg(windows)]
 mod webview2 {
+    use astarot_error_codes::{Detail, DiagnosticCause};
     use std::path::Path;
     use std::sync::mpsc;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -142,7 +149,12 @@ mod webview2 {
         String::from_utf16_lossy(&name[..end])
     }
 
-    pub(super) fn create(folder: &Path, arguments: &str) -> Result<ICoreWebView2Environment, String> {
+    /// Why a call of WebView2 or COM failed: the step, and the HRESULT it answered with.
+    fn hresult(reason: &'static str) -> impl FnOnce(::windows::core::Error) -> DiagnosticCause {
+        move |error| DiagnosticCause::new(super::ORIGIN, reason).with(Detail::OsError(error.code().0))
+    }
+
+    pub(super) fn create(folder: &Path, arguments: &str) -> Result<ICoreWebView2Environment, DiagnosticCause> {
         // WebView2 needs COM in a single-threaded apartment on this thread. wry starts it the same
         // way before its first window (an apartment already started is kept), but at `setup` no
         // window exists yet.
@@ -163,10 +175,13 @@ mod webview2 {
                 &handler,
             )
         }
-        .map_err(|error| error.to_string())?;
+        .map_err(hresult("create_environment"))?;
         webview2_com::wait_with_pump(receiver)
-            .map_err(|error| error.to_string())?
-            .map_err(|error| error.to_string())
+            .map_err(|error| match error {
+                webview2_com::Error::WindowsError(error) => hresult("wait_environment")(error),
+                _ => DiagnosticCause::new(super::ORIGIN, "wait_environment"),
+            })?
+            .map_err(hresult("environment_made"))
     }
 
     #[cfg(test)]

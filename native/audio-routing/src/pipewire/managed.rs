@@ -33,6 +33,7 @@ use astarot_app_identity::audio_route;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::graph::{managed_ready, nodes, props, Graph};
 use crate::process::{run, ProcessEnv};
 use crate::sync::monotonic;
@@ -201,7 +202,7 @@ fn safe_binary(binary: &str) -> bool {
 /// The unit files, by name.
 pub fn service_units(names: &Names, binary: &str) -> Result<Vec<(&'static str, String)>> {
     if !safe_binary(binary) {
-        return Err(Error::runtime("managed_setup_tools_missing"));
+        return Err(Error::new(Code::ManagedSetupToolsMissing));
     }
     Ok(loopback_commands(names, binary)
         .into_iter()
@@ -318,10 +319,10 @@ pub enum Manual {
 
 impl Manual {
     /// The code a preparation refuses with while it is there and the route is not.
-    pub fn code(self) -> &'static str {
+    pub fn code(self) -> Code {
         match self {
-            Manual::Current => "managed_setup_manual_config_pending",
-            Manual::Legacy => "managed_setup_manual_config_legacy",
+            Manual::Current => Code::ManagedSetupManualConfigPending,
+            Manual::Legacy => Code::ManagedSetupManualConfigLegacy,
         }
     }
 }
@@ -353,20 +354,20 @@ pub struct Look {
 }
 
 /// Whether a preparation goes on to the lock and the [`Survey`]; `false` uses the route as it is.
-pub fn look(first: &Look) -> std::result::Result<bool, &'static str> {
+pub fn look(first: &Look) -> std::result::Result<bool, Code> {
     // A working route is used as it is, unless units of the old route may still run beside it
     // and the core can retire them. Nothing of the host's is touched for a private server.
     if first.ready && (first.custom_remote || !first.legacy_files || !first.tools || !first.session) {
         return Ok(false);
     }
     if first.custom_remote {
-        return Err("managed_setup_custom_remote");
+        return Err(Code::ManagedSetupCustomRemote);
     }
     if !first.tools {
-        return Err("managed_setup_tools_missing");
+        return Err(Code::ManagedSetupToolsMissing);
     }
     if !first.session {
-        return Err("managed_setup_session_unavailable");
+        return Err(Code::ManagedSetupSessionUnavailable);
     }
     match first.manual {
         Some(manual) if !first.ready => Err(manual.code()),
@@ -398,8 +399,8 @@ pub enum Plan {
 }
 
 /// The plan for `survey`, or the code it is refused with.
-pub fn decide(survey: &Survey) -> std::result::Result<Plan, &'static str> {
-    let conflict = "managed_setup_conflict";
+pub fn decide(survey: &Survey) -> std::result::Result<Plan, Code> {
+    let conflict = Code::ManagedSetupConflict;
     // One unit of the old route that is the user's keeps all three: they belong together.
     let theirs = survey.legacy_units.contains(&Unit::Foreign);
     let retire = !theirs && survey.legacy_units.contains(&Unit::Ours);
@@ -454,7 +455,7 @@ fn real_systemctl(env: ProcessEnv) -> Systemctl {
     Box::new(move |binary, args| {
         let mut command = env.command(binary);
         command.arg("--user").args(args);
-        run(command, Duration::from_secs(5)).map_err(|_| Error::runtime("managed_setup_service_failed"))
+        run(command, Duration::from_secs(5)).map_err(|_| Error::new(Code::ManagedSetupServiceFailed))
     })
 }
 
@@ -544,7 +545,7 @@ impl ManagedMicrophone {
             if let UnitFile::Text(text) = UnitFile::read(&path)
                 && written_unit(&Names::LEGACY, index, &text).as_deref() == Some(text.as_str())
             {
-                fs::remove_file(&path).map_err(|_| Error::runtime("managed_setup_files_unavailable"))?;
+                fs::remove_file(&path).map_err(|_| Error::new(Code::ManagedSetupFilesUnavailable))?;
             }
         }
         Ok(())
@@ -569,14 +570,14 @@ impl ManagedMicrophone {
             legacy_files: self.retires_legacy && Names::LEGACY.services.iter().any(|name| directory.join(name).symlink_metadata().is_ok()),
             manual: manual_config(&[config.as_path(), Path::new("/etc")], self.reads_legacy),
         };
-        if !look(&first).map_err(Error::runtime)? {
+        if !look(&first).map_err(Error::new)? {
             return Ok(Prepared::Ready); // Routes the daemon owns need neither systemd nor files.
         }
         let (Some(systemctl), Some(binary)) = tools else {
-            return Err(Error::runtime("managed_setup_tools_missing"));
+            return Err(Error::new(Code::ManagedSetupToolsMissing));
         };
         let units = service_units(&Names::CURRENT, binary.to_str().unwrap_or(""))?;
-        let files = |_| Error::runtime("managed_setup_files_unavailable");
+        let files = |_| Error::new(Code::ManagedSetupFilesUnavailable);
         let lock = OpenOptions::new()
             .read(true)
             .append(true)
@@ -588,7 +589,7 @@ impl ManagedMicrophone {
         let deadline = monotonic() + self.timeout.as_secs_f64();
         while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             if monotonic() >= deadline {
-                return Err(Error::runtime("managed_setup_busy"));
+                return Err(Error::new(Code::ManagedSetupBusy));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -598,7 +599,7 @@ impl ManagedMicrophone {
             return Ok(Prepared::Ready);
         }
         let survey = self.survey(&graph, &systemctl, &directory, &units)?;
-        let Plan::Prepare { retire, install } = decide(&survey).map_err(Error::runtime)? else {
+        let Plan::Prepare { retire, install } = decide(&survey).map_err(Error::new)? else {
             return Ok(Prepared::Ready);
         };
         if retire {
@@ -621,7 +622,7 @@ impl ManagedMicrophone {
         (self.systemctl)(&systemctl, &["daemon-reload"])?;
         let written = self.units(&systemctl, &directory, &Names::CURRENT, |index, _| units.get(index).map(|(_, unit)| unit.clone()))?;
         if written != [Unit::Ours; 3] {
-            return Err(Error::runtime("managed_setup_conflict"));
+            return Err(Error::new(Code::ManagedSetupConflict));
         }
         let mut enable = vec!["enable", "--now"];
         enable.extend(units.iter().map(|(name, _)| *name));
@@ -632,7 +633,7 @@ impl ManagedMicrophone {
                 return Ok(Prepared::Created);
             }
             if monotonic() >= deadline {
-                return Err(Error::runtime("managed_setup_timeout"));
+                return Err(Error::new(Code::ManagedSetupTimeout));
             }
             std::thread::sleep(Duration::from_millis(50));
         }

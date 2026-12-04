@@ -84,8 +84,8 @@ class FixtureTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
-        for name, value in (("EXEMPT", {}), ("SHIFTED", set()), ("PAIRS", {}), ("PENDING_SKILLS", ()),
-                            ("JAPANESE_ONLY_SECTIONS", {})):
+        for name, value in (("EXEMPT", {}), ("ENGLISH_ONLY", {}), ("SHIFTED", set()), ("PAIRS", {}),
+                            ("PENDING_SKILLS", ()), ("JAPANESE_ONLY_SECTIONS", {})):
             patcher = mock.patch.object(TOOL, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -119,6 +119,23 @@ class FixtureTests(unittest.TestCase):
         self.write("NOTICE.md", "# NOTICE\n\nLegal text.\n")
         with mock.patch.object(TOOL, "EXEMPT", {"NOTICE.md": "legal text"}):
             self.assertEqual(self.findings(), [])
+
+    def test_the_release_notes_and_the_changelog_are_english_only(self):
+        # The decision of 2026-11-29: the changelog has no Japanese version, the notes have none from
+        # 0.7.0, and the Japanese versions of the notes up to 0.6.0 are kept without being compared.
+        english_only = {"CHANGELOG.md": "reason", "docs/release-notes/[0-9]*.md": "reason"}
+        self.write("CHANGELOG.md", "# Changelog\n\n## [0.7.0] - 2026-11-28\n\n## [0.6.0] - 2026-11-22\n")
+        self.write("docs/release-notes/0.7.0.md", "# ASTAROT 0.7.0\n\nIn ASTAROT 0.7.0, things.\n\n## 🔧 Internal changes\n")
+        self.write("docs/release-notes/0.6.0.md", GOOD)
+        self.write("docs/release-notes/README.md", "# Release notes format\n\nOnly English.\n")
+        with mock.patch.object(TOOL, "ENGLISH_ONLY", english_only):
+            self.assertEqual(self.findings(), ["docs/release-notes/README.md:1: no Japanese version (a heading "
+                                               "'# <title>（日本語版）' after the English version and a '---' line)"])
+
+    def test_an_english_only_pattern_that_matches_no_file_fails(self):
+        with mock.patch.object(TOOL, "ENGLISH_ONLY", {"docs/release-notes/[0-9]*.md": "reason"}):
+            self.assertFinds("docs/release-notes/[0-9]*.md: listed in ENGLISH_ONLY in tools/bilingual_docs.py but "
+                             "matches no file")
 
     def test_the_divider_is_required(self):
         self.write("docs/guide.md", GOOD.replace("---\n\n# ガイド", "# ガイド"))

@@ -130,6 +130,39 @@ test("the readings are changed in the row, applied with Enter or the button and 
     assert.deepEqual(s.given.at(-1), { builtin: true, terms: ["黒猫=くろねこ", "VRChat=ぶいちゃ"] }, "in its place");
 });
 
+// The fields sit in the captions' form: Enter in them never submits it, and applies or adds only
+// what the rules take.
+test("Enter keeps readings the rules refuse in their row, applying nothing", async () => {
+    const s = await setup({ builtin: true, terms: [] });
+    s.button(s.row(s.render(), "VRChat"), "realtime.vocabulary_change_readings_of").props.onClick();
+    const input = () => findIn(s.row(s.render(), "VRChat"), node => node.type === kitStandIns.TextField).props;
+    input().onChange({ target: { value: "ぶい=ちゃ" } });
+    let prevented = 0;
+    input().onKeyDown({ key: "Enter", preventDefault: () => { prevented++; } });
+    assert.deepEqual([s.given, prevented], [[], 1]);
+    assert.equal(input().value, "ぶい=ちゃ", "still open, to be put right");
+    assert.ok(find(s.row(s.render(), "VRChat"), node => node.props?.role === "status" && node.props.children === "realtime.vocabulary_readings_invalid"));
+});
+
+test("Enter in the add fields adds nothing until a written form is typed, and other keys add nothing", async () => {
+    const s = await setup({ builtin: true, terms: ["猫丸"] });
+    let prevented = 0;
+    const press = (label: string, key: string) => s.field(label).onKeyDown({ key, preventDefault: () => { prevented++; } });
+    s.field("realtime.vocabulary_new_readings").onChange({ target: { value: "くろねこ" } });
+    press("realtime.vocabulary_new_readings", "Enter");
+    assert.deepEqual([s.given, s.status(), prevented], [[], "", 1], "readings alone: nothing to add, and nothing said");
+    s.field("realtime.vocabulary_new_written").onChange({ target: { value: "   " } });
+    press("realtime.vocabulary_new_written", "Enter");
+    assert.deepEqual([s.given, s.status(), prevented], [[], "", 2], "only spaces");
+    s.field("realtime.vocabulary_new_written").onChange({ target: { value: "黒猫" } });
+    press("realtime.vocabulary_new_written", "a");
+    press("realtime.vocabulary_new_readings", "Tab");
+    assert.deepEqual([s.given, s.status(), prevented], [[], "", 2], "keys that type or move on");
+    assert.deepEqual([s.field("realtime.vocabulary_new_written").value, s.field("realtime.vocabulary_new_readings").value], ["黒猫", "くろねこ"]);
+    press("realtime.vocabulary_new_written", "Enter");
+    assert.deepEqual(s.given.at(-1)?.terms, ["猫丸", "黒猫=くろねこ"]);
+});
+
 test("a term is taken out and put back, one of the user's deleted, and all built-in ones restored at once", async () => {
     const s = await setup({ builtin: true, terms: ["猫丸"] });
     let tree = s.render();

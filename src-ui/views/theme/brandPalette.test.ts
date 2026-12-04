@@ -70,6 +70,10 @@ test("every DESIGN.md colour is the value of its token", () => {
         "state-active": "--vox_state_active",
         "state-warning": "--vox_state_warning",
         "state-failed": "--vox_state_failed",
+        "speaker-a": "--vox_speaker_a",
+        "speaker-b": "--vox_speaker_b",
+        "speaker-c": "--vox_speaker_c",
+        "speaker-d": "--vox_speaker_d",
         "readout-rule": "--vox_readout_rule",
     };
     for (const [role, token] of Object.entries(roles)) assert.equal(color(token), designColor(role), `${role} → ${token}`);
@@ -108,9 +112,10 @@ test("the grey steps get darker as their number grows", () => {
     }
 });
 
-test("text, secondary text, description text and the states reach 4.5:1 on the canvas, the surface and the rail", () => {
+test("text, secondary text, description text, the states and the speakers reach 4.5:1 on the canvas, the surface and the rail", () => {
     for (const fg of ["--dark_basic_text_color", "--vox_secondary_text", "--vox_description_text",
-        "--vox_state_active", "--vox_state_warning", "--vox_state_failed"]) {
+        "--vox_state_active", "--vox_state_warning", "--vox_state_failed",
+        "--vox_speaker_a", "--vox_speaker_b", "--vox_speaker_c", "--vox_speaker_d"]) {
         for (const bg of ["--vox_canvas", "--vox_surface", "--vox_rail"]) {
             assert.ok(contrast(fg, bg) >= 4.5, `${fg} on ${bg}: ${contrast(fg, bg).toFixed(2)}`);
         }
@@ -131,7 +136,7 @@ test("every Lilac fill carries Dark Plum text at 4.5:1, and the deep violets car
     assert.match(read("../app/_index_css/root.css"), /::selection \{ color: var\(--dark_100_color\); background: var\(--primary_800_color\); \}/);
     // A setting's switch that is on (K-02) has its thumb on the same Lilac track, so the thumb is
     // Dark Plum too, as a checked box's check was (shadcn/ui's primary-foreground).
-    const kitSwitch = read("../kit/Switch.css.ts");
+    const kitSwitch = read("../../../packages/segal/src/Switch.css.ts");
     assert.match(kitSwitch, /"&\[data-state='checked'\]": \{ background: vars\.primary_600_color, borderColor: vars\.primary_600_color \}/);
     assert.match(kitSwitch, /"&\[data-state='checked'\]": \{ transform: "translateX\(2\.2rem\)", background: vars\.vox_on_primary \}/);
 });
@@ -150,21 +155,23 @@ test("a field's border reaches 3.5:1 on the surface and 3:1 on every ground, and
 
 test("fields and outlined controls draw their edge with the field border", () => {
     const views = "../";
+    const segal = "../../../packages/segal/src/";
+    for (const path of [segal + "Field.css.ts", segal + "Switch.css.ts"]) assert.match(read(path), /vox_field_border/, path);
     for (const path of [
-        "kit/Field.css.ts", "kit/Switch.css.ts",
         "app/config_page/setting_section/setting_box/_components/_atoms/_entry/_Entry.css.ts",
         "app/config_page/search_bar/SearchBar.css.ts",
         "app/config_page/setting_section/setting_box/_components/file_drop_zone/FileDropZone.css.ts",
         "app/config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts",
     ]) assert.match(read(views + path), /vox_field_border/, path);
     // The outline buttons have no fill, so the border is their only edge.
-    const buttons = read(views + "kit/Button.css.ts");
+    const buttons = read(segal + "Button.css.ts");
     for (const tone of ["quiet", "danger"]) {
         assert.match(buttons.slice(buttons.indexOf(`${tone}: {`)), /^[^}]*borderColor: vars\.vox_field_border/, tone);
     }
-    // The settings forms' quiet buttons. Only the rule's own declarations count, not a state's.
+    // The settings forms have no quiet button of their own: the catalogs' audition stop, their last
+    // one, is the kit's quiet Button, held above (#1636 ★2).
     const forms = read(views + "app/config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts");
-    assert.match(forms, /inForm\(`button\.\$\{quiet\}`\), \{[^{}]*borderColor: vars\.vox_field_border/, "the forms' quiet buttons");
+    assert.doesNotMatch(forms, /button\.\$\{quiet\}/, "no quiet class of the forms' own");
     // Quit beside Retry when the app fails to start. (The update check beside Install is the kit's
     // quiet Button, held above.)
     for (const [path, rule] of [
@@ -180,4 +187,21 @@ test("no navy value of the old palette is left in the tokens", () => {
     const old = ["#111b2c", "#0d1625", "#18253b", "#344662", "#2865dc", "#5b92ff", "#80acff", "#a9ccff", "#edf3ff"];
     const values = new Set(Object.values(variables).map(value => value.toLowerCase()));
     assert.deepEqual(old.filter(value => values.has(value)), []);
+});
+
+// #1036: the log's speakers take the hues of the desktop caption overlay's voices (A purple, B amber,
+// C green, D rose), within 3°, and stay less vivid than Lilac.
+test("the speakers' colours are the caption overlay's voices' hues, less vivid than Lilac", () => {
+    const overlay = read("../caption_overlay/CaptionOverlay.css.ts");
+    const bar = (name: string) => {
+        const block = overlay.slice(overlay.indexOf(`export const ${name} = style(`));
+        const match = /"--caption_bar": "(#[0-9a-f]{6})"/.exec(block);
+        assert.ok(match, `${name} has a bar colour`);
+        return match[1];
+    };
+    const voices = ["received", "voice_1", "voice_2", "voice_3"];
+    ["--vox_speaker_a", "--vox_speaker_b", "--vox_speaker_c", "--vox_speaker_d"].forEach((token, index) => {
+        assert.ok(hueApart(oklch(token).hue, oklch(bar(voices[index])).hue) <= 3, `${token} and ${voices[index]}`);
+        assert.ok(oklch(token).chroma < oklch("--primary_600_color").chroma, `${token} is less vivid than Lilac`);
+    });
 });

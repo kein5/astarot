@@ -7,7 +7,9 @@
 //! [`asr_vocabulary.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/asr_vocabulary.py
 //! [`models/voice_conversion/settings.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/settings.py
 
-use serde_json::{Map, Value, json};
+use crate::config::SettingValue;
+use astarot_audio_routing::graph::Endpoint;
+use serde_json::{Map, Number, Value, json};
 
 pub const MAX_USER_TERMS: usize = 100;
 pub const MAX_TERMS: usize = 150;
@@ -17,13 +19,43 @@ const MAX_WRITTEN: usize = 48;
 const MAX_READING: usize = 32;
 const MAX_READINGS: usize = 8;
 
+/// Why a realtime value is refused. None of these reaches the UI, so they are no codes: the settings
+/// are refused with `realtime_settings_invalid`, the dictionary's export with
+/// `realtime_vocabulary_invalid`, and a saved value that is refused is read as the default
+/// (#1796). The tests tell them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Invalid {
+    /// Not an object, or a key the settings do not have.
+    Settings,
+    /// A version other than 1.
+    Version,
+    /// A server other than `external` or `bundled`.
+    Server,
+    /// An address that is not a server on this computer.
+    BaseUrl,
+    Model,
+    /// The dictionary, or a built-in term taken out of it.
+    Vocabulary,
+    /// A term of the user's.
+    Term,
+    /// An endpoint's shape or numbers.
+    Endpoint,
+    /// An endpoint without a name, named as one of the app's own, or of another media class.
+    CaptureEndpoint,
+    Language,
+    Silence,
+    VadThreshold,
+    /// A source's row: not an object, a key it does not have, or a switch that is not a boolean.
+    SourceSettings,
+}
+
 fn char_len(text: &str) -> usize {
     text.chars().count()
 }
 
 /// A canonical `written=reading,reading` term (`parse_term`).
-pub fn parse_term(value: &Value) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_vocabulary_term_invalid";
+pub fn parse_term(value: &Value) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Term;
     let text = value.as_str().ok_or(INVALID)?;
     if text.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
         return Err(INVALID);
@@ -48,8 +80,8 @@ fn written_form(term: &str) -> &str {
 
 /// A built-in term's written form the user took out (#792), as `parse_term` keeps a written form:
 /// trimmed, its spaces made single, at most 48 characters, without `,` or `=`.
-fn parse_written(value: &Value) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_vocabulary_invalid";
+fn parse_written(value: &Value) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Vocabulary;
     let text = value.as_str().ok_or(INVALID)?;
     if text.chars().any(|c| (c as u32) < 32 || c as u32 == 127) {
         return Err(INVALID);
@@ -70,8 +102,8 @@ fn fold(text: &str) -> String {
 /// `normalize_vocabulary`. `removed` lists the built-in terms the user took out, by their written
 /// forms (#792). It is left out of the saved value while it is empty, so a version without it
 /// still reads the settings as long as no built-in term is taken out.
-pub fn normalize_vocabulary(value: Option<&Value>) -> Result<Value, &'static str> {
-    const INVALID: &str = "realtime_vocabulary_invalid";
+pub fn normalize_vocabulary(value: Option<&Value>) -> Result<Value, Invalid> {
+    const INVALID: Invalid = Invalid::Vocabulary;
     let default = json!({ "builtin": true, "terms": [] });
     let value = match value {
         None | Some(Value::Null) => &default,
@@ -148,8 +180,8 @@ pub fn vocabulary_file(vocabulary: &Value) -> String {
     text
 }
 
-fn decimal(text: &Value, bits: u32) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_endpoint_invalid";
+fn decimal(text: &Value, bits: u32) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Endpoint;
     let text = text.as_str().ok_or(INVALID)?;
     if text.is_empty() || text.len() > 20 || !text.bytes().all(|b| b.is_ascii_digit()) || (text.len() > 1 && text.starts_with('0')) {
         return Err(INVALID);
@@ -162,16 +194,16 @@ fn decimal(text: &Value, bits: u32) -> Result<String, &'static str> {
 }
 
 /// `parse_endpoint` and `endpoint_dict`: a PipeWire endpoint the recognizer may listen to.
-pub fn normalize_endpoint(value: &Value, source: &str) -> Result<Value, &'static str> {
-    let object = value.as_object().ok_or("realtime_endpoint_invalid")?;
+pub fn normalize_endpoint(value: &Value, source: &str) -> Result<Value, Invalid> {
+    let object = value.as_object().ok_or(Invalid::Endpoint)?;
     let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
     keys.sort_unstable();
     if keys != ["cookie", "media_class", "name", "serial"] {
-        return Err("realtime_endpoint_invalid");
+        return Err(Invalid::Endpoint);
     }
     let cookie = decimal(&object["cookie"], 32)?;
     let serial = decimal(&object["serial"], 64)?;
-    const ENDPOINT: &str = "asr_capture_endpoint_invalid";
+    const ENDPOINT: Invalid = Invalid::CaptureEndpoint;
     let name = object["name"].as_str().ok_or(ENDPOINT)?;
     let media_class = object["media_class"].as_str().ok_or(ENDPOINT)?;
     let expected = if source == "mic" { "Audio/Source" } else { "Audio/Sink" };
@@ -181,8 +213,8 @@ pub fn normalize_endpoint(value: &Value, source: &str) -> Result<Value, &'static
     Ok(json!({ "cookie": cookie, "serial": serial, "name": name, "media_class": media_class }))
 }
 
-fn model(value: Option<&Value>) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_model_invalid";
+fn model(value: Option<&Value>) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Model;
     let text = match value {
         None => "",
         Some(Value::String(text)) => text,
@@ -194,8 +226,8 @@ fn model(value: Option<&Value>) -> Result<String, &'static str> {
     Ok(text.to_string())
 }
 
-fn language(value: &Value) -> Result<String, &'static str> {
-    const INVALID: &str = "realtime_language_invalid";
+fn language(value: &Value) -> Result<String, Invalid> {
+    const INVALID: Invalid = Invalid::Language;
     let text = value.as_str().ok_or(INVALID)?;
     if text == "auto" {
         return Ok(text.into());
@@ -223,9 +255,15 @@ pub fn vad_threshold_percent(value: &Value) -> Option<u8> {
         .filter(|percent| VAD_THRESHOLD_PERCENT.contains(percent))
 }
 
+/// The external server's address when none is saved.
+const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
+
+/// The sources of the realtime settings, in their order, and each one's language when none is saved.
+const SOURCE_LANGUAGES: [(&str, &str); 2] = [("mic", "ja"), ("speaker", "auto")];
+
 /// `realtime_settings.normalize_settings`, with `silence_duration_ms` of the core's own (#556).
-pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
-    const INVALID: &str = "realtime_settings_invalid";
+pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
+    const INVALID: Invalid = Invalid::Settings;
     let object = value.as_object().ok_or(INVALID)?;
     const KEYS: [&str; 10] =
         ["version", "server", "start_server", "base_url", "model", "mic", "speaker", "vocabulary", "silence_duration_ms", "vad_threshold"];
@@ -234,13 +272,13 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
     }
     if let Some(version) = object.get("version") {
         if !(version.is_u64() && version.as_u64() == Some(1)) {
-            return Err("realtime_settings_version");
+            return Err(Invalid::Version);
         }
     }
     let server = match object.get("server") {
         None => "external",
         Some(Value::String(s)) if s == "external" || s == "bundled" => s,
-        Some(_) => return Err("realtime_server_invalid"),
+        Some(_) => return Err(Invalid::Server),
     };
     // Saved by the versions before #1396, when a setting chose whether a switch started the
     // bundled server. The switches always start the servers they need now (decided on 2026-11-28):
@@ -249,11 +287,11 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
         return Err(INVALID);
     }
     let base_url = match object.get("base_url") {
-        None => "http://127.0.0.1:8080",
+        None => DEFAULT_BASE_URL,
         Some(Value::String(s)) => s,
-        Some(_) => return Err("Use http://127.0.0.1:PORT (local server only)"),
+        Some(_) => return Err(Invalid::BaseUrl),
     };
-    let base_url = astarot_tts::settings::local_url(base_url).map_err(|e| e.0)?;
+    let base_url = astarot_tts::settings::local_url(base_url).map_err(|_| Invalid::BaseUrl)?;
     let mut result = Map::new();
     result.insert("version".into(), 1.into());
     result.insert("server".into(), server.into());
@@ -266,7 +304,7 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
     match object.get("silence_duration_ms") {
         None | Some(Value::Null) => {}
         Some(value) => {
-            let ms = value.as_u64().filter(|ms| SILENCE_DURATION_MS.contains(ms)).ok_or("realtime_silence_invalid")?;
+            let ms = value.as_u64().filter(|ms| SILENCE_DURATION_MS.contains(ms)).ok_or(Invalid::Silence)?;
             result.insert("silence_duration_ms".into(), ms.into());
         }
     }
@@ -275,33 +313,240 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, &'static str> {
     match object.get("vad_threshold") {
         None | Some(Value::Null) => {}
         Some(value) => {
-            let percent = vad_threshold_percent(value).ok_or("realtime_vad_threshold_invalid")?;
+            let percent = vad_threshold_percent(value).ok_or(Invalid::VadThreshold)?;
             result.insert("vad_threshold".into(), json!(f64::from(percent) / 100.0));
         }
     }
-    for (source, default_language) in [("mic", "ja"), ("speaker", "auto")] {
+    for (source, default_language) in SOURCE_LANGUAGES {
         let empty = Map::new();
         let row = match object.get(source) {
             None => &empty,
             Some(Value::Object(row)) => row,
-            Some(_) => return Err("realtime_source_settings_invalid"),
+            Some(_) => return Err(Invalid::SourceSettings),
         };
-        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default")) {
-            return Err("realtime_source_settings_invalid");
+        if row.keys().any(|k| !matches!(k.as_str(), "language" | "endpoint" | "follow_default" | "follow_devices")) {
+            return Err(Invalid::SourceSettings);
         }
         let follow = match row.get("follow_default") {
             None => true,
             Some(Value::Bool(b)) => *b,
-            Some(_) => return Err("realtime_source_settings_invalid"),
+            Some(_) => return Err(Invalid::SourceSettings),
         };
         let language = language(row.get("language").unwrap_or(&Value::String(default_language.into())))?;
         let endpoint = match row.get("endpoint") {
             None | Some(Value::Null) => Value::Null,
             Some(endpoint) => normalize_endpoint(endpoint, source)?,
         };
-        result.insert(source.into(), json!({ "language": language, "endpoint": endpoint, "follow_default": follow }));
+        // Whether the source listens to the Device page's microphone or speaker, as the recorder
+        // does (#1510), rather than to the input chosen here (`endpoint` and `follow_default`, then
+        // an override). Without it, a device pinned here is the override and no device follows the
+        // Device page: so a file saved before keeps the device it pinned, and the rest follow. It is
+        // written only where it says otherwise (the override of the system default), so that the
+        // file stays as the versions before read it (`follows_devices`).
+        let devices = match row.get("follow_devices") {
+            None => endpoint.is_null(),
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(Invalid::SourceSettings),
+        };
+        let mut normalized = json!({ "language": language, "endpoint": endpoint, "follow_default": follow });
+        if devices != endpoint.is_null() {
+            normalized["follow_devices"] = json!(devices);
+        }
+        result.insert(source.into(), normalized);
     }
     Ok(Value::Object(result))
+}
+
+/// Whether a source of normalized realtime settings listens to the Device page's choice (#1510):
+/// `follow_devices`, or without it, whether no device is pinned here.
+pub fn follows_devices(row: &Value) -> bool {
+    row.get("follow_devices").and_then(Value::as_bool).unwrap_or_else(|| row["endpoint"].is_null())
+}
+
+/// Which server realtime recognition listens through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RealtimeServer {
+    /// The user's own speech.cpp server on this computer, at `base_url`.
+    #[default]
+    External,
+    /// The bundled speech.cpp server the app starts (#1266).
+    Bundled,
+}
+
+impl RealtimeServer {
+    /// The server's name, as the settings save it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RealtimeServer::External => "external",
+            RealtimeServer::Bundled => "bundled",
+        }
+    }
+}
+
+/// The term dictionary of the realtime settings, as [`normalize_vocabulary`] keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Vocabulary {
+    /// Recognition uses the built-in VRChat terms too.
+    pub builtin: bool,
+    /// The user's terms (`written=reading,reading`), in their order.
+    pub terms: Vec<String>,
+    /// The built-in terms the user took out, by their written forms (#792).
+    pub removed: Vec<String>,
+}
+
+impl Default for Vocabulary {
+    fn default() -> Self {
+        Self::read(&Value::Null)
+    }
+}
+
+impl Vocabulary {
+    fn read(value: &Value) -> Self {
+        let texts = |key: &str| value.get(key).and_then(Value::as_array).map_or_else(Vec::new, |items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+        Self { builtin: value.get("builtin").and_then(Value::as_bool).unwrap_or(true), terms: texts("terms"), removed: texts("removed") }
+    }
+
+    /// The dictionary as the settings save it: `removed` only while it names a term.
+    pub fn to_value(&self) -> Value {
+        let mut saved = json!({ "builtin": self.builtin, "terms": self.terms });
+        if !self.removed.is_empty() {
+            saved["removed"] = json!(self.removed);
+        }
+        saved
+    }
+
+    /// Every term recognition uses, in the order it uses them
+    /// (`astarot_transcription::speechcpp::merged_terms`).
+    pub fn merged_terms(&self) -> Vec<String> {
+        astarot_transcription::speechcpp::merged_terms(&self.to_value())
+    }
+}
+
+/// A PipeWire endpoint as the settings save it ([`normalize_endpoint`]): its numbers as decimal text.
+fn endpoint_value(endpoint: &Endpoint) -> Value {
+    json!({ "cookie": endpoint.cookie.to_string(), "serial": endpoint.serial.to_string(), "name": endpoint.name, "media_class": endpoint.media_class })
+}
+
+/// An endpoint the settings saved, read back; `None` for anything else.
+fn read_endpoint(value: &Value) -> Option<Endpoint> {
+    Some(Endpoint {
+        cookie: value["cookie"].as_str()?.parse().ok()?,
+        serial: value["serial"].as_str()?.parse().ok()?,
+        name: value["name"].as_str()?.to_owned(),
+        media_class: value["media_class"].as_str()?.to_owned(),
+    })
+}
+
+/// What one source of realtime recognition (`mic`, `speaker`) listens to, and in which language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RealtimeInput {
+    /// A speech.cpp language code, or `auto`.
+    pub language: String,
+    /// The device chosen here, or none.
+    pub endpoint: Option<Endpoint>,
+    /// Without a device chosen here, the system's default device; with neither, a start is refused.
+    pub follow_default: bool,
+    /// The source listens to the Device page's choice instead (#1510): [`follows_devices`]. The
+    /// settings save it only where it says otherwise than whether no device is chosen here.
+    pub follow_devices: bool,
+}
+
+impl RealtimeInput {
+    fn read(row: &Value, default_language: &str) -> Self {
+        Self {
+            language: row.get("language").and_then(Value::as_str).unwrap_or(default_language).to_owned(),
+            endpoint: row.get("endpoint").and_then(read_endpoint),
+            follow_default: row.get("follow_default").and_then(Value::as_bool).unwrap_or(true),
+            follow_devices: follows_devices(row),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        let mut row = json!({ "language": self.language, "endpoint": self.endpoint.as_ref().map_or(Value::Null, endpoint_value), "follow_default": self.follow_default });
+        if self.follow_devices != self.endpoint.is_none() {
+            row["follow_devices"] = json!(self.follow_devices);
+        }
+        row
+    }
+}
+
+/// `REALTIME_ASR_SETTINGS` as its check ([`normalize_realtime`]) keeps it (#1477): the server, the
+/// model, the dictionary, the timing and each source's input. The check keeps the rules. This type
+/// reads the value the check left, field by field: a field that is missing or of another type,
+/// which no checked value has, reads as the field's default, the one a value without it is given
+/// (the external server, no model, the built-in terms). It writes the form the check keeps, in the
+/// check's order, so the check passes it as it is and `config.json` holds the same bytes.
+///
+/// A new install's settings use the bundled server (`schema`); these defaults are those of a value
+/// that chose nothing, as a file saved before #1266 is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RealtimeAsrSettings {
+    pub server: RealtimeServer,
+    /// The external server's address on this computer, as `astarot_tts::settings::local_url`
+    /// writes it.
+    pub base_url: String,
+    /// The model the settings page starts with; empty for none chosen.
+    pub model: String,
+    pub vocabulary: Vocabulary,
+    /// The silence that ends an utterance, in milliseconds, if the user chose one (#556): one of
+    /// [`SILENCE_DURATION_MS`].
+    pub silence_duration_ms: Option<u32>,
+    /// How sure the speech detection must be that it hears speech, in hundredths, if the user
+    /// chose it (#392): one of [`VAD_THRESHOLD_PERCENT`]. The settings save it as a fraction.
+    pub vad_threshold_percent: Option<u8>,
+    pub mic: RealtimeInput,
+    pub speaker: RealtimeInput,
+}
+
+impl Default for RealtimeAsrSettings {
+    fn default() -> Self {
+        Self::from_stored(&Value::Null)
+    }
+}
+
+impl RealtimeAsrSettings {
+    /// Whether recognition listens through the bundled server.
+    pub fn bundled(&self) -> bool {
+        self.server == RealtimeServer::Bundled
+    }
+}
+
+impl SettingValue for RealtimeAsrSettings {
+    fn from_stored(value: &Value) -> Self {
+        let text = |key: &str, default: &str| value.get(key).and_then(Value::as_str).unwrap_or(default).to_owned();
+        let [(mic, mic_language), (speaker, speaker_language)] = SOURCE_LANGUAGES;
+        Self {
+            server: if value.get("server").and_then(Value::as_str) == Some(RealtimeServer::Bundled.as_str()) { RealtimeServer::Bundled } else { RealtimeServer::External },
+            base_url: text("base_url", DEFAULT_BASE_URL),
+            model: text("model", ""),
+            vocabulary: Vocabulary::read(value.get("vocabulary").unwrap_or(&Value::Null)),
+            silence_duration_ms: value.get("silence_duration_ms").and_then(Value::as_u64).and_then(|ms| u32::try_from(ms).ok()),
+            vad_threshold_percent: value.get("vad_threshold").and_then(vad_threshold_percent),
+            mic: RealtimeInput::read(value.get(mic).unwrap_or(&Value::Null), mic_language),
+            speaker: RealtimeInput::read(value.get(speaker).unwrap_or(&Value::Null), speaker_language),
+        }
+    }
+    fn to_stored(&self) -> Value {
+        let mut result = Map::new();
+        result.insert("version".into(), 1.into());
+        result.insert("server".into(), self.server.as_str().into());
+        result.insert("base_url".into(), self.base_url.clone().into());
+        result.insert("model".into(), self.model.clone().into());
+        result.insert("vocabulary".into(), self.vocabulary.to_value());
+        if let Some(ms) = self.silence_duration_ms {
+            result.insert("silence_duration_ms".into(), u64::from(ms).into());
+        }
+        if let Some(percent) = self.vad_threshold_percent {
+            result.insert("vad_threshold".into(), json!(f64::from(percent) / 100.0));
+        }
+        let [(mic, _), (speaker, _)] = SOURCE_LANGUAGES;
+        result.insert(mic.into(), self.mic.to_value());
+        result.insert(speaker.into(), self.speaker.to_value());
+        Value::Object(result)
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
 }
 
 /// The engine Python ran and the core cannot: Seed-VC ended with the Python backend (decision 10).
@@ -348,15 +593,20 @@ const VOICE_ADDED_IN_0_6: [&str; 12] = [
     "sharevox_speed", "sharevox_volume", "sharevox_pitch", "sharevox_intonation",
 ];
 
-/// The speech settings as `config.json` holds them: the fields 0.6 added are left out while they
-/// hold their defaults, which a load fills in again. 0.5 refuses the whole value when it finds a
-/// field it does not know and would reset every speech setting; so a file saved without those
-/// values changed stays readable by 0.5. A changed value is saved, and 0.5 then still resets.
+/// The fields in-app VOICEVOX added to the speech settings (ADR-019): where it synthesizes and how
+/// it reads.
+const VOICE_ADDED_FOR_IN_APP_VOICEVOX: [&str; 5] = ["voicevox_core_device", "voicevox_core_speed", "voicevox_core_volume", "voicevox_core_pitch", "voicevox_core_intonation"];
+
+/// The speech settings as `config.json` holds them: the fields added since 0.6 (the AudioQuery
+/// readings, in-app VOICEVOX) are left out while they hold their defaults, which a load fills in
+/// again. An earlier version refuses the whole value when it finds a field it does not know and
+/// would reset every speech setting; so a file saved without those values changed stays readable
+/// by it. A changed value is saved, and an earlier version then still resets.
 pub fn file_voice(value: &Value) -> Value {
     let defaults = astarot_tts::settings::VoiceSettings::default().to_value();
     let mut value = value.clone();
     if let Value::Object(object) = &mut value {
-        for field in VOICE_ADDED_IN_0_6 {
+        for field in VOICE_ADDED_IN_0_6.into_iter().chain(VOICE_ADDED_FOR_IN_APP_VOICEVOX) {
             if object.get(field) == defaults.get(field) {
                 object.remove(field);
             }
@@ -402,6 +652,105 @@ pub fn normalize_direct(value: &Value) -> Option<Value> {
     (mode_ok && engine_ok && texts_ok && pitch_ok && rate_ok && device_ok && threads_ok && highpass_ok).then_some(Value::Object(result))
 }
 
+/// How the direct voice goes out: as the microphone hears it, or converted by RVC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DirectMode {
+    #[default]
+    Passthrough,
+    Converted,
+}
+
+impl DirectMode {
+    /// The mode's name, as the settings save it and the direct voice is started in.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DirectMode::Passthrough => "passthrough",
+            DirectMode::Converted => "converted",
+        }
+    }
+}
+
+/// `DIRECT_VOICE_SETTINGS` as its check ([`load_direct`]) keeps it (#1477): every field of
+/// [`default_direct`], in its order. The check keeps the rules. This type reads the value the check
+/// left, field by field: a field that is missing or of another type, which no checked value has,
+/// reads as its default. It writes the form the check keeps, so the check passes it as it is.
+///
+/// The check keeps the pitch and the index rate as they were written (`1` stays `1`, and `0.50`
+/// stays `0.50`), and the RVC worker is handed them so. This type keeps them as those numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectSettings {
+    pub mode: DirectMode,
+    /// Seed-VC's runtime and reference voice, as an earlier version saved them: kept for 0.4,
+    /// which reads them.
+    pub runtime: String,
+    pub reference: String,
+    /// `rvc`, the only engine left (#391).
+    pub engine: String,
+    /// The RVC runtime the user chose; empty for the one the app set up.
+    pub rvc_runtime: String,
+    pub rvc_model: String,
+    /// Empty for none.
+    pub rvc_index: String,
+    /// In semitones, from -24 to 24.
+    pub rvc_pitch: Number,
+    /// From 0 to 1.
+    pub rvc_index_rate: Number,
+    /// The RVC worker's `--device`: one of `astarot_voice_conversion::worker::DEVICES`.
+    pub rvc_device: String,
+    /// The RVC worker's `--threads`; 0 lets the worker choose.
+    pub rvc_threads: u32,
+    /// The RVC worker's `--highpass`.
+    pub rvc_highpass: bool,
+}
+
+impl Default for DirectSettings {
+    fn default() -> Self {
+        Self::from_stored(&default_direct())
+    }
+}
+
+impl SettingValue for DirectSettings {
+    fn from_stored(value: &Value) -> Self {
+        let defaults = default_direct();
+        let field = |key: &str, of_type: fn(&Value) -> bool| value.get(key).filter(|item| of_type(item)).unwrap_or(&defaults[key]);
+        let text = |key: &str| field(key, Value::is_string).as_str().unwrap_or_default().to_owned();
+        let number = |key: &str| field(key, Value::is_number).as_number().cloned().unwrap_or_else(|| Number::from(0));
+        Self {
+            mode: if value["mode"] == "converted" { DirectMode::Converted } else { DirectMode::Passthrough },
+            runtime: text("runtime"),
+            reference: text("reference"),
+            engine: text("engine"),
+            rvc_runtime: text("rvc_runtime"),
+            rvc_model: text("rvc_model"),
+            rvc_index: text("rvc_index"),
+            rvc_pitch: number("rvc_pitch"),
+            rvc_index_rate: number("rvc_index_rate"),
+            rvc_device: text("rvc_device"),
+            rvc_threads: field("rvc_threads", Value::is_u64).as_u64().and_then(|threads| u32::try_from(threads).ok()).unwrap_or_default(),
+            rvc_highpass: field("rvc_highpass", Value::is_boolean).as_bool().unwrap_or_default(),
+        }
+    }
+    fn to_stored(&self) -> Value {
+        json!({
+            "mode": self.mode.as_str(),
+            "runtime": self.runtime,
+            "reference": self.reference,
+            "engine": self.engine,
+            "rvc_runtime": self.rvc_runtime,
+            "rvc_model": self.rvc_model,
+            "rvc_index": self.rvc_index,
+            "rvc_pitch": Value::Number(self.rvc_pitch.clone()),
+            "rvc_index_rate": Value::Number(self.rvc_index_rate.clone()),
+            "rvc_device": self.rvc_device,
+            "rvc_threads": self.rvc_threads,
+            "rvc_highpass": self.rvc_highpass,
+        })
+    }
+    fn holds(value: &Value) -> bool {
+        Self::from_stored(value).to_stored() == *value
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,7 +782,7 @@ mod tests {
         assert_eq!(normalize_vocabulary(Some(&json!({ "terms": [], "removed": null }))).unwrap(), json!({ "builtin": true, "terms": [] }));
         for refused in [json!("Quest"), json!([3]), json!(["a=b"]), json!(["a,b"]), json!([""]), json!(["x".repeat(49)]),
             json!(vec!["x"; MAX_REMOVED + 1])] {
-            assert_eq!(normalize_vocabulary(Some(&json!({ "terms": [], "removed": refused }))), Err("realtime_vocabulary_invalid"), "{refused}");
+            assert_eq!(normalize_vocabulary(Some(&json!({ "terms": [], "removed": refused }))), Err(Invalid::Vocabulary), "{refused}");
         }
         let many: Vec<String> = (0..MAX_REMOVED).map(|i| format!("t{i}")).collect();
         assert_eq!(normalize_vocabulary(Some(&json!({ "removed": many }))).unwrap()["removed"].as_array().unwrap().len(), MAX_REMOVED);
@@ -544,6 +893,13 @@ mod tests {
         assert_eq!(file_voice(&chosen)["aivis_speed"], "1.25");
         assert!(file_voice(&chosen).get("voicevox_pitch").is_none());
         assert_eq!(VoiceSettings::from_value(&file_voice(&chosen)).unwrap().to_value(), chosen);
+        // In-app VOICEVOX's fields too (ADR-019): left out at their defaults, kept when chosen.
+        for field in VOICE_ADDED_FOR_IN_APP_VOICEVOX {
+            assert!(settings.get(field).is_some() && file.get(field).is_none(), "{field}");
+        }
+        let cpu = VoiceSettings::from_value(&json!({ "voicevox_core_device": "cpu", "voicevox_core_speed": "1.0" })).unwrap().to_value();
+        assert_eq!(file_voice(&cpu)["voicevox_core_device"], "cpu");
+        assert!(file_voice(&cpu).get("voicevox_core_speed").is_none());
     }
 
     #[test]
@@ -564,7 +920,7 @@ mod tests {
             assert_eq!(normalize_realtime(&json!({ "vad_threshold": chosen })).unwrap()["vad_threshold"], chosen);
         }
         for bad in [json!(0.0), json!(0.04), json!(0.96), json!(1), json!(0.333), json!("0.5"), json!(-0.5), json!(true)] {
-            assert_eq!(normalize_realtime(&json!({ "vad_threshold": bad })), Err("realtime_vad_threshold_invalid"), "{bad}");
+            assert_eq!(normalize_realtime(&json!({ "vad_threshold": bad })), Err(Invalid::VadThreshold), "{bad}");
         }
     }
 
@@ -579,7 +935,7 @@ mod tests {
             assert_eq!(normalize_realtime(&json!({ "silence_duration_ms": chosen })).unwrap()["silence_duration_ms"], chosen);
         }
         for bad in [json!(99), json!(2001), json!(300.5), json!("300"), json!(-1), json!(true)] {
-            assert_eq!(normalize_realtime(&json!({ "silence_duration_ms": bad })), Err("realtime_silence_invalid"), "{bad}");
+            assert_eq!(normalize_realtime(&json!({ "silence_duration_ms": bad })), Err(Invalid::Silence), "{bad}");
         }
     }
 
@@ -620,7 +976,7 @@ mod tests {
             refused.extend(["vrct.managed.tts", "vrct.source-bridge.mic", "vrct.asr.capture.mic"]);
         }
         for name in refused {
-            assert_eq!(normalize_endpoint(&endpoint(name), "mic"), Err("asr_capture_endpoint_invalid"), "{}", name.len());
+            assert_eq!(normalize_endpoint(&endpoint(name), "mic"), Err(Invalid::CaptureEndpoint), "{}", name.len());
         }
     }
 
@@ -636,11 +992,35 @@ mod tests {
             assert_eq!(model(&kept), Ok(json!(kept)));
         }
         for refused in ["あ".repeat(201), "a\u{1f}".into(), "a\nb".into()] {
-            assert_eq!(model(&refused), Err("realtime_model_invalid"), "{}", refused.chars().count());
+            assert_eq!(model(&refused), Err(Invalid::Model), "{}", refused.chars().count());
         }
         assert!(with("version", json!(1)).is_ok());
-        assert_eq!(with("version", json!(2)), Err("realtime_settings_version"));
-        assert_eq!(with("server", json!("remote")), Err("realtime_server_invalid"));
+        assert_eq!(with("version", json!(2)), Err(Invalid::Version));
+        assert_eq!(with("server", json!("remote")), Err(Invalid::Server));
+    }
+
+    #[test]
+    fn a_source_follows_the_device_page_unless_a_device_is_pinned_or_it_says_otherwise() {
+        // #1510: the realtime captions listen to the Device page's choice by default. A file saved
+        // before keeps a device it pinned as the override; one that followed the system default, or
+        // had no input chosen, follows the Device page. Only an override of the system default
+        // writes the key, so the versions before read the rest as they wrote it.
+        let pinned = json!({ "cookie": "1", "serial": "2", "name": "usb_mic", "media_class": "Audio/Source" });
+        let row = |mic: Value| normalize_realtime(&json!({ "mic": mic })).unwrap()["mic"].clone();
+        for saved in [json!({}), json!({ "follow_default": true }), json!({ "endpoint": null, "follow_default": false })] {
+            let normalized = row(saved.clone());
+            assert!(follows_devices(&normalized) && normalized.get("follow_devices").is_none(), "{saved}");
+        }
+        let kept = row(json!({ "endpoint": pinned, "follow_default": false }));
+        assert!(!follows_devices(&kept) && kept.get("follow_devices").is_none());
+        assert_eq!(kept["endpoint"], pinned, "the pinned device stays as the override");
+        let system_default = row(json!({ "follow_default": true, "follow_devices": false }));
+        assert!(!follows_devices(&system_default));
+        assert_eq!(system_default["follow_devices"], false);
+        let following_with_a_pin = row(json!({ "endpoint": pinned, "follow_devices": true }));
+        assert!(follows_devices(&following_with_a_pin));
+        assert_eq!(following_with_a_pin["follow_devices"], true);
+        assert_eq!(normalize_realtime(&json!({ "mic": { "follow_devices": "yes" } })), Err(Invalid::SourceSettings));
     }
 
     #[test]
@@ -751,12 +1131,20 @@ mod tests {
                     "ja", "en", "auto", "zh-Hans", "pt-BR", "yue", "JA", "e", "abcd", "en-U", "en-", "en-a_b", "EN-US", "en-abcdefghi",
                 ]),
                 follow in any::<bool>(),
+                devices in prop::option::of(any::<bool>()),
+                threshold in prop::option::of(VAD_THRESHOLD_PERCENT),
             ) {
                 let mut value = json!({
                     "server": if bundled { "bundled" } else { "external" }, "start_server": start,
                     "base_url": format!("http://127.0.0.1:{port}"),
                     "mic": { "language": mic_language, "follow_default": follow },
                 });
+                if let Some(percent) = threshold {
+                    value["vad_threshold"] = json!(f64::from(percent) / 100.0);
+                }
+                if let Some(devices) = devices {
+                    value["mic"]["follow_devices"] = json!(devices);
+                }
                 if let Some(ms) = silence {
                     value["silence_duration_ms"] = json!(ms);
                 }
@@ -771,8 +1159,18 @@ mod tests {
                         prop_assert_eq!(&settings["mic"]["language"], &json!(mic_language));
                         prop_assert_eq!(&settings["speaker"]["language"], &json!("auto"));
                         prop_assert_eq!(settings.get("silence_duration_ms").and_then(Value::as_u64), silence);
+                        // Without a device pinned here, a row follows the Device page unless it says not
+                        // to, and only that is written (#1510).
+                        prop_assert_eq!(follows_devices(&settings["mic"]), devices.unwrap_or(true));
+                        prop_assert_eq!(settings["mic"].get("follow_devices"), (devices == Some(false)).then_some(&json!(false)));
+                        prop_assert!(follows_devices(&settings["speaker"]) && settings["speaker"].get("follow_devices").is_none());
+                        // The type reads the form the check keeps and writes the same bytes (#1477).
+                        let typed = RealtimeAsrSettings::from_stored(&settings);
+                        prop_assert_eq!(typed.to_stored().to_string(), settings.to_string());
+                        prop_assert_eq!(typed.mic.follow_devices, devices.unwrap_or(true));
+                        prop_assert_eq!(typed.vad_threshold_percent, threshold);
                     }
-                    Err(code) => prop_assert!(bad_silence || bad_language, "{code}"),
+                    Err(code) => prop_assert!(bad_silence || bad_language, "{code:?}"),
                 }
             }
 

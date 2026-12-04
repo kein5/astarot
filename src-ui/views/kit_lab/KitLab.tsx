@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useI18n } from "@useI18n";
 import RefreshSvg from "@images/refresh.svg?react";
-import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Select, SelectOption, SettingGroup, SettingRow, Switch, TextField } from "../kit/index.ts";
+import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Select, SelectOption, SettingGroup, SettingRow, Switch, TextField } from "astarot-segal";
 import * as styles from "./KitLab.css.ts";
 
 // The #452 component experiment on one page, for review in the dev server only

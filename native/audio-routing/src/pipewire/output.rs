@@ -18,6 +18,7 @@ use pw::loop_::Timeout;
 use pw::spa;
 
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::graph;
 use crate::router::{Output, PlaybackToken};
 use crate::sync::{lock, monotonic, Worker};
@@ -57,13 +58,13 @@ pub struct PipeWireOutput {
 
 /// Every sink, for the output menu.
 pub fn enumerate_outputs() -> Result<Vec<graph::OutputOption>> {
-    let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::speech("pipewire_unavailable"))?;
+    let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::new(Code::PipewireUnavailable))?;
     graph::enumerate_outputs(&data)
 }
 
 /// The session's default sink. For the monitor only.
 pub fn default_output() -> Result<String> {
-    let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::speech("pipewire_unavailable"))?;
+    let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::new(Code::PipewireUnavailable))?;
     graph::default_output(&data)
 }
 
@@ -74,15 +75,15 @@ impl PipeWireOutput {
         let target = match expected_identity {
             None => {
                 if !enumerate_outputs()?.iter().any(|output| output.id == device) {
-                    return Err(Error::speech("output_missing"));
+                    return Err(Error::new(Code::OutputMissing));
                 }
                 device.to_owned()
             }
             Some(expected) => {
-                let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::runtime("source_bridge_graph_unavailable"))?;
+                let data = crate::pipewire::read_graph_data(true, None).map_err(|_| Error::new(Code::SourceBridgeGraphUnavailable))?;
                 let endpoint = graph::endpoint(&data, device, "Audio/Sink")?;
                 if (endpoint.cookie, endpoint.serial) != expected {
-                    return Err(Error::speech("output_identity_changed"));
+                    return Err(Error::new(Code::OutputIdentityChanged));
                 }
                 endpoint.serial.to_string()
             }
@@ -93,7 +94,7 @@ impl PipeWireOutput {
     /// Play to `target` (a node name or serial) without looking it up first.
     pub fn connect(target: &str, rate: u32, channels: u16, node_name: &str) -> Result<Self> {
         if rate == 0 || channels == 0 {
-            return Err(Error::speech("output_format_invalid"));
+            return Err(Error::new(Code::OutputFormatInvalid));
         }
         let stride = 2 * channels as usize;
         let per_second = rate as usize * stride;
@@ -110,13 +111,13 @@ impl PipeWireOutput {
             shared.disconnected = true;
             thread_state.changed.notify_all();
         })
-        .map_err(|_| Error::speech("output_unavailable"))?;
+        .map_err(|_| Error::new(Code::OutputUnavailable))?;
         match started.recv_timeout(Duration::from_secs(3)) {
             Ok(Ok(())) => Ok(Self { state, worker: Some(worker) }),
             Ok(Err(error)) => Err(error),
             Err(_) => {
                 lock(&state.shared).quit = true;
-                Err(Error::speech("output_unavailable"))
+                Err(Error::new(Code::OutputUnavailable))
             }
         }
     }
@@ -131,7 +132,7 @@ impl PipeWireOutput {
 }
 
 fn run(state: &Arc<State>, target: &str, rate: u32, channels: u16, node_name: &str, ready: &mpsc::Sender<Result<()>>) -> Result<()> {
-    let unavailable = |_| Error::speech("pipewire_unavailable");
+    let unavailable = |_| Error::new(Code::PipewireUnavailable);
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(unavailable)?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(unavailable)?;
@@ -185,11 +186,11 @@ fn run(state: &Arc<State>, target: &str, rate: u32, channels: u16, node_name: &s
         std::io::Cursor::new(Vec::new()),
         &spa::pod::Value::Object(spa::pod::Object { type_: spa::sys::SPA_TYPE_OBJECT_Format, id: spa::sys::SPA_PARAM_EnumFormat, properties: info.into() }),
     )
-    .map_err(|_| Error::speech("output_format_invalid"))?
+    .map_err(|_| Error::new(Code::OutputFormatInvalid))?
     .0
     .into_inner();
-    let mut params = [spa::pod::Pod::from_bytes(&bytes).ok_or_else(|| Error::speech("output_format_invalid"))?];
-    stream.connect(spa::utils::Direction::Output, None, pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS, &mut params).map_err(|_| Error::speech("output_missing"))?;
+    let mut params = [spa::pod::Pod::from_bytes(&bytes).ok_or_else(|| Error::new(Code::OutputFormatInvalid))?];
+    stream.connect(spa::utils::Direction::Output, None, pw::stream::StreamFlags::AUTOCONNECT | pw::stream::StreamFlags::MAP_BUFFERS, &mut params).map_err(|_| Error::new(Code::OutputMissing))?;
     let _ = ready.send(Ok(()));
 
     loop {
@@ -257,10 +258,10 @@ impl Output for PipeWireOutput {
             token.check()?;
             let mut shared = lock(&self.state.shared);
             if shared.disconnected {
-                return Err(Error::speech("output_disconnected"));
+                return Err(Error::new(Code::OutputDisconnected));
             }
             if monotonic() > deadline {
-                return Err(Error::speech("output_stalled"));
+                return Err(Error::new(Code::OutputStalled));
             }
             let room = shared.capacity.saturating_sub(shared.buffer.len());
             if room == 0 {
@@ -273,7 +274,7 @@ impl Output for PipeWireOutput {
                 buffer.extend(&pending[..count]);
                 Ok(count)
             };
-            let written = token.commit_audio_write(pending, &mut push)?.map_err(|_| Error::speech("output_disconnected"))?;
+            let written = token.commit_audio_write(pending, &mut push)?.map_err(|_| Error::new(Code::OutputDisconnected))?;
             pending = &pending[written..];
         }
         Ok(())
@@ -299,10 +300,10 @@ impl Output for PipeWireOutput {
                     return Ok(());
                 }
                 if shared.failed || shared.disconnected {
-                    return Err(Error::speech("output_failed"));
+                    return Err(Error::new(Code::OutputFailed));
                 }
                 if monotonic() >= deadline {
-                    return Err(Error::speech("output_drain_timeout"));
+                    return Err(Error::new(Code::OutputDrainTimeout));
                 }
                 drop(self.state.changed.wait_timeout(shared, Duration::from_millis(10)).unwrap_or_else(|e| e.into_inner()));
             }

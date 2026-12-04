@@ -16,6 +16,8 @@ pub mod portal;
 pub mod process;
 
 #[cfg(windows)]
+mod gdi;
+#[cfg(windows)]
 pub mod hwnd;
 #[cfg(target_os = "linux")]
 pub mod x11;
@@ -309,7 +311,7 @@ impl OcrCapture {
             // A minimized or covered window keeps returning a stale black buffer.
             if is_frame_blank(frame.as_ref()) {
                 if self.shared_state == Some(SharedState::Ended) {
-                    return Err(Failure::new("SharedWindowEnded", "The shared window is gone"));
+                    return Err(Failure::new("ocr.capture", "shared_window_ended"));
                 }
                 self.frame_source = None;
                 return Ok(None);
@@ -322,7 +324,7 @@ impl OcrCapture {
         }
         if self.shared_state == Some(SharedState::Ended) {
             // Say so instead of waiting for a picture that cannot come.
-            return Err(Failure::new("SharedWindowEnded", "The shared window is gone"));
+            return Err(Failure::new("ocr.capture", "shared_window_ended"));
         }
         Ok(None)
     }

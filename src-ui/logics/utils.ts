@@ -9,11 +9,10 @@ export interface LabelUpdate {
 }
 
 export const deviceOptionsToObject = (devices: readonly DeviceOption[]): Record<string, string> => {
-    const counts = new Map<string, number>();
-    for (const device of devices) counts.set(device.label, (counts.get(device.label) ?? 0) + 1);
-    return Object.fromEntries(devices.map(({ id, label }) => [id,
-        (counts.get(label) ?? 0) > 1 ? `${label} (${id})` : label,
-    ]));
+    // A label more than one device has is told apart by the device's id.
+    const seen = new Set<string>(), repeated = new Set<string>();
+    for (const { label } of devices) (seen.has(label) ? repeated : seen).add(label);
+    return Object.fromEntries(devices.map(({ id, label }) => [id, repeated.has(label) ? `${label} (${id})` : label]));
 };
 
 export const arrayToObject = <T extends PropertyKey>(array: readonly T[]): Record<PropertyKey, T> => {

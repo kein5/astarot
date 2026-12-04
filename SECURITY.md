@@ -14,7 +14,7 @@
 
 In scope: the ASTAROT application (since 0.5.0 its backend runs inside it; 0.4.x and earlier ship a Python sidecar), the Windows installer and ZIP files and the Linux packages (AppImage, tar.gz, deb, rpm) published on [Releases](https://github.com/kein5/astarot/releases), the local servers the app opens (for example the OBS browser source and the WebSocket server), model download and verification, and the release workflows in this repository.
 
-Out of scope: vulnerabilities in third-party engines and models (speech.cpp, RVC, Seed-VC, translation and speech services) that ASTAROT does not change. Report those to their projects; tell us too if ASTAROT should work around them. ASTAROT (formerly VRCT-VOX) is derived from [VRCT](https://github.com/misyaguziya/VRCT); if an issue also affects upstream VRCT, report it to its maintainers as well.
+Out of scope: vulnerabilities in third-party engines and models (speech.cpp, RVC, VOICEVOX CORE, llama.cpp, translation and speech services) that ASTAROT does not change. Report those to their projects; tell us too if ASTAROT should work around them. ASTAROT (formerly VRCT-VOX) is derived from [VRCT](https://github.com/misyaguziya/VRCT); if an issue also affects upstream VRCT, report it to its maintainers as well.
 
 ## Reporting a vulnerability
 
@@ -40,7 +40,7 @@ This project is maintained by one person on a best-effort basis. We aim to ackno
 
 対象は、ASTAROT のアプリ本体（0.5.0 からはバックエンドもアプリの中で動きます。0.4.x までは Python のバックエンドを別に同梱しています）、[Releases](https://github.com/kein5/astarot/releases) で配布している Windows のインストーラーと ZIP と Linux 版のパッケージ（AppImage、tar.gz、deb、rpm）、アプリが開くローカルのサーバー（OBS のブラウザーソースや WebSocket のサーバーなど）、モデルの取得と検証、このリポジトリのリリース用ワークフローです。
 
-ASTAROT が手を加えていない外部のエンジンとモデル（speech.cpp、RVC、Seed-VC、翻訳と音声のサービス）の脆弱性は対象外です。それぞれのプロジェクトへ報告してください。ASTAROT の側で回避したほうがよいときは、こちらにも知らせてください。ASTAROT（旧名 VRCT-VOX）は [VRCT](https://github.com/misyaguziya/VRCT) から派生したプロジェクトです。本家 VRCT にも影響する問題は、本家の開発者にも報告してください。
+ASTAROT が手を加えていない外部のエンジンとモデル（speech.cpp、RVC、VOICEVOX CORE、llama.cpp、翻訳と音声のサービス）の脆弱性は対象外です。それぞれのプロジェクトへ報告してください。ASTAROT の側で回避したほうがよいときは、こちらにも知らせてください。ASTAROT（旧名 VRCT-VOX）は [VRCT](https://github.com/misyaguziya/VRCT) から派生したプロジェクトです。本家 VRCT にも影響する問題は、本家の開発者にも報告してください。
 
 ### 報告のしかた
 

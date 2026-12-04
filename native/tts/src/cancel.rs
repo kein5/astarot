@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::clock::monotonic_ns;
+use crate::code::Code;
 use crate::error::SpeechError;
 use crate::sync::lock;
 
@@ -19,7 +20,7 @@ type Closer = Box<dyn FnOnce() + Send>;
 
 struct State {
     set: bool,
-    reason: String,
+    reason: SpeechError,
     closers: Vec<Closer>,
     /// On [`monotonic_ns`].
     start_deadline_ns: Option<i64>,
@@ -47,7 +48,7 @@ impl CancelToken {
 
     /// `deadline_ns` is on [`monotonic_ns`]; `None` never expires.
     pub fn with_start_deadline(deadline_ns: Option<i64>) -> Self {
-        Self(Arc::new(Inner { state: Mutex::new(State { set: false, reason: "cancelled".to_owned(), closers: Vec::new(), start_deadline_ns: deadline_ns, started: false }), changed: Condvar::new() }))
+        Self(Arc::new(Inner { state: Mutex::new(State { set: false, reason: SpeechError::new(Code::Cancelled), closers: Vec::new(), start_deadline_ns: deadline_ns, started: false }), changed: Condvar::new() }))
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -58,9 +59,9 @@ impl CancelToken {
         self.state().set
     }
 
-    /// Why the token was cancelled: `cancelled`, `request_timeout`,
-    /// `speech_expired`, `server_unavailable` or a caller's code.
-    pub fn reason(&self) -> String {
+    /// Why the token was cancelled, as the failure a check gives: `cancelled`,
+    /// `request_timeout`, `speech_expired`, `server_unavailable` or a caller's code.
+    pub fn reason(&self) -> SpeechError {
         self.state().reason.clone()
     }
 
@@ -83,14 +84,14 @@ impl CancelToken {
         self.expire_start();
         let state = self.state();
         if state.set {
-            return Err(SpeechError::from_reason(&state.reason));
+            return Err(state.reason.clone());
         }
         Ok(())
     }
 
     fn expire_start_locked(&self, state: &mut State) -> Vec<Closer> {
         match state.start_deadline_ns {
-            Some(deadline) if !state.started && monotonic_ns() >= deadline => self.cancel_locked(state, "speech_expired"),
+            Some(deadline) if !state.started && monotonic_ns() >= deadline => self.cancel_locked(state, SpeechError::new(Code::SpeechExpired)),
             _ => Vec::new(),
         }
     }
@@ -134,7 +135,7 @@ impl CancelToken {
             if !state.set {
                 let written = write().map_err(CommitError::Write)?;
                 if written == 0 || written > pcm.len() {
-                    return Err(CommitError::Speech(SpeechError::new("output_write_invalid")));
+                    return Err(CommitError::Speech(SpeechError::new(Code::OutputWriteInvalid)));
                 }
                 if pcm[..written].iter().any(|&b| b != 0) {
                     state.started = true;
@@ -162,11 +163,21 @@ impl CancelToken {
 
     /// Cancel with `cancelled`.
     pub fn cancel(&self) {
-        self.cancel_with("cancelled");
+        self.cancel_with(Code::Cancelled);
     }
 
-    /// Cancel with a reason. The first reason wins.
-    pub fn cancel_with(&self, reason: &str) {
+    /// Cancel with a reason of this crate's. The first reason wins.
+    pub fn cancel_with(&self, reason: Code) {
+        self.cancel_for(SpeechError::new(reason));
+    }
+
+    /// Cancel with a fixed code of the caller's own, which the token's checks fail with as it
+    /// is. The first reason wins.
+    pub fn cancel_reported(&self, reason: &str) {
+        self.cancel_for(SpeechError::from_code(reason));
+    }
+
+    fn cancel_for(&self, reason: SpeechError) {
         let closers = {
             let mut state = self.state();
             self.cancel_locked(&mut state, reason)
@@ -174,11 +185,11 @@ impl CancelToken {
         close(closers);
     }
 
-    fn cancel_locked(&self, state: &mut State, reason: &str) -> Vec<Closer> {
+    fn cancel_locked(&self, state: &mut State, reason: SpeechError) -> Vec<Closer> {
         if state.set {
             return Vec::new();
         }
-        state.reason = reason.to_owned();
+        state.reason = reason;
         state.set = true;
         self.0.changed.notify_all();
         std::mem::take(&mut state.closers)
@@ -219,16 +230,26 @@ mod tests {
             counter.fetch_add(1, Ordering::SeqCst);
         });
         assert!(token.check().is_ok());
-        token.cancel_with("request_timeout");
+        token.cancel_with(Code::RequestTimeout);
         token.cancel();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(token.reason(), "request_timeout");
+        assert_eq!(token.reason(), Code::RequestTimeout);
         assert_eq!(token.check().unwrap_err().code(), "request_timeout");
         let late = calls.clone();
         token.register(move || {
             late.fetch_add(1, Ordering::SeqCst);
         });
         assert_eq!(calls.load(Ordering::SeqCst), 2, "a closer registered after cancel runs immediately");
+    }
+
+    #[test]
+    fn a_callers_reason_is_its_own_code() {
+        let token = CancelToken::new();
+        token.cancel_reported("voice_audition_timeout");
+        token.cancel_with(Code::RequestTimeout);
+        let reason = token.check().unwrap_err();
+        assert_eq!((reason.code(), reason.own()), ("voice_audition_timeout", None));
+        assert_eq!(token.reason(), reason);
     }
 
     #[test]

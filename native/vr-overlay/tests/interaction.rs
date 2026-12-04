@@ -12,7 +12,7 @@ use astarot_vr_overlay::math::{self, Mat4, Tracker};
 use astarot_vr_overlay::pose;
 use astarot_vr_overlay::runtime::fake::FakeVr;
 use astarot_vr_overlay::runtime::{ControllerState, Device, GRIP_MASK, TRIGGER_MASK};
-use astarot_vr_overlay::surface::{Frame, OUTSIDE, PanelSurface, PointerInput};
+use astarot_vr_overlay::surface::{Frame, OUTSIDE, PageCommand, PageHandoff, PanelSurface, PointerInput};
 use astarot_vr_overlay::tooltip::{Tooltip, TooltipMode, TooltipParent, TooltipShape};
 
 const RIGHT: Device = 2;
@@ -91,8 +91,14 @@ impl Rig {
     /// SteamVR with the headset at the origin looking down -Z, the log fixed 1 m in front of it
     /// and shown, and the right controller tracked with nothing pressed.
     fn start() -> Self {
+        Self::with_surface(None)
+    }
+
+    /// The same, with `surface` as the VR page's capture in place of the stand-in page.
+    fn with_surface(surface: Option<Arc<dyn PanelSurface>>) -> Self {
         let vr = FakeVr::running();
         let page = Arc::new(Page::default());
+        let surface = surface.unwrap_or_else(|| Arc::clone(&page) as Arc<dyn PanelSurface>);
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
         let far = [0.0, 10.0, 1.0, 0.0, 0.0, 0.0];
@@ -105,7 +111,7 @@ impl Rig {
         ];
         let overlay = Overlay::new(Options {
             vr: Arc::new(vr.clone()),
-            surface: Some(Arc::clone(&page) as Arc<dyn PanelSurface>),
+            surface: Some(surface),
             settings: settings.clone(),
             launcher_defaults: settings[3].clone(),
             events: Arc::new(move |e| sink.lock().unwrap().push(e)),
@@ -471,5 +477,61 @@ fn a_lost_controller_lets_go_where_the_window_was_last_shown() {
     rig.vr.set_pose(RIGHT, None);
     let (x, y) = OUTSIDE;
     rig.wait("let go outside", || rig.inputs().ends_with(&[PointerInput::Move { x, y, pressed: true }, PointerInput::Up { x, y }]));
+    rig.stop();
+}
+
+/// The app's VR page as it reaches the overlay in the app's process (#1491): the app hands each
+/// picture to a [`PageHandoff`], and the overlay's sizes and mouse input come back to it as
+/// commands for that page.
+struct AppPage {
+    number: u64,
+    commands: Arc<Mutex<Vec<(u64, PageCommand)>>>,
+}
+
+impl AppPage {
+    /// Makes the page. It paints a dark picture of each size it is asked for, as the app's main
+    /// thread does once it has laid the page out.
+    fn open(handoff: &Arc<PageHandoff>) -> Self {
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let (record, painter) = (Arc::clone(&commands), Arc::downgrade(handoff));
+        let number = handoff.attach(Arc::new(move |number, command| {
+            record.lock().unwrap().push((number, command));
+            if let (PageCommand::Resize { width, height }, Some(handoff)) = (command, painter.upgrade()) {
+                handoff.publish(number, Frame { bgra: vec![40; (width * height * 4) as usize], width, height });
+            }
+        }));
+        Self { number, commands }
+    }
+
+    fn commands(&self) -> Vec<(u64, PageCommand)> {
+        self.commands.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn the_page_the_app_hands_over_is_shown_pointed_at_and_found_again_when_it_is_made_again() {
+    let handoff = Arc::new(PageHandoff::default());
+    let page = AppPage::open(&handoff);
+    let rig = Rig::with_surface(Some(Arc::clone(&handoff) as Arc<dyn PanelSurface>));
+    let (width, height) = astarot_vr_overlay::layout::DEFAULT.atlas;
+    let sized = |number| (number, PageCommand::Resize { width, height });
+    assert_eq!(page.commands().first(), Some(&sized(page.number)), "the page is laid out at the atlas first");
+
+    rig.aim(0.1, 0.05, 0.6);
+    let (x, y) = rig.pixel(0.1, 0.05);
+    let hovered = (page.number, PageCommand::Pointer(PointerInput::Move { x, y, pressed: false }));
+    rig.wait("the laser reaches the page", || page.commands().contains(&hovered));
+
+    // The app closes the page: the overlay stops showing it, and nothing more reaches it.
+    handoff.detach(page.number);
+    rig.wait("the closed page is hidden", || !rig.visible("ASTAROT2"));
+    let sent = page.commands().len();
+    // Made again, it is a new page: the overlay finds it, lays it out and shows it.
+    let again = AppPage::open(&handoff);
+    assert_ne!(again.number, page.number);
+    rig.wait("the new page is shown", || rig.visible("ASTAROT2"));
+    assert!(again.commands().contains(&sized(again.number)));
+    assert!(again.commands().iter().all(|(number, _)| *number == again.number));
+    assert_eq!(page.commands().len(), sent, "the closed page gets nothing");
     rig.stop();
 }

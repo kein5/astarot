@@ -22,6 +22,8 @@ pub(crate) struct FlowState {
     pub targets: Vec<Value>,
     pub speech_language: Value,
     pub send_to_vrc: bool,
+    /// The route switches (#1077): the chatbox of the voice and of typed chat.
+    pub routes: crate::config::RouteSwitches,
     pub only_translated: bool,
     pub desktop: bool,
     pub large_log: bool,
@@ -48,11 +50,14 @@ fn output(name: &str, on: bool, reason: &str, detail: &[(&str, Value)]) -> Value
     Value::Object(row)
 }
 
-fn chatbox(state: &FlowState) -> Value {
-    if !state.send_to_vrc {
+/// The chatbox of the voice (`mic_chatbox`) or of typed chat (`chat_chatbox`): off with sending to
+/// VRChat or with its route switch (#1077), and the original alone without the route's translation.
+fn chatbox(state: &FlowState, route: &str) -> Value {
+    let route = state.routes.get(route);
+    if !state.send_to_vrc || !route.on {
         return output("chatbox", false, "vrchat_off", &[]);
     }
-    let content = if !state.translation {
+    let content = if !state.translation || !route.translate {
         "original"
     } else if state.only_translated {
         "translation"
@@ -105,7 +110,7 @@ fn voice(state: &FlowState) -> Value {
     };
     let during_speech = if speaking && matches!(live, "converted" | "passthrough") { state.voice.get("direct_policy").cloned().unwrap_or(json!("suppress")) } else { Value::Null };
     let outputs = vec![
-        chatbox(state),
+        chatbox(state, "mic_chatbox"),
         output(
             "speech",
             speaking,
@@ -138,7 +143,7 @@ fn chat(state: &FlowState) -> Value {
     let speaking = reason.is_none();
     let language = if mode == "translated" { state.speech_language.clone() } else { state.source_language.clone() };
     let outputs = vec![
-        chatbox(state),
+        chatbox(state, "chat_chatbox"),
         output(
             "speech",
             speaking,

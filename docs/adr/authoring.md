@@ -28,7 +28,7 @@ This guideline gives the people who write and the people who review the same sta
 
 ## C. How fine-grained a decision is
 
-- C-1 (MUST): Do not write migration plans, work progress, task tables or the state of each ticket in an ADR. They go in issues, pull requests and the records in `docs/voice-stack/`. What an ADR keeps goes as far as the properties that have to hold during a migration.
+- C-1 (MUST): Do not write migration plans, work progress, task tables or the state of each ticket in an ADR. They go in issues, pull requests and the records in `docs/records/`. What an ADR keeps goes as far as the properties that have to hold during a migration.
 
 - C-2 (MUST): Keep the Decision at a grain that leaves the implementation free. The question to ask is: "If the chosen way of implementing it were replaced by another, would the ADR's text have to be rewritten?" A statement that would have to be rewritten belongs in a specification or a pull request description. Do not write method names, environment variable names, or steps of matching and normalizing in an ADR.
 
@@ -36,7 +36,7 @@ This guideline gives the people who write and the people who review the same sta
 
 - C-4 (MUST): Put what has not been decided in the template's "7. Open questions", and name where it will be decided. Do not name a place to hand it to that does not exist.
 
-- C-5 (SHOULD): When Context lists the current implementation, keep the list to what the decision needs as a premise. The authoritative inventory of the implementation is the records in `docs/voice-stack/`.
+- C-5 (SHOULD): When Context lists the current implementation, keep the list to what the decision needs as a premise. The authoritative inventory of the implementation is `docs/internals/core-integration.md` and the records in `docs/records/`.
 
 ## D. Consistency between ADRs and with the index
 
@@ -114,7 +114,7 @@ ADR は、コードを読んでも分からない判断の理由を残す記録�
 
 ## C. 決定の粒度
 
-- C-1（MUST）: 移行計画、作業の進捗、タスク表、チケットごとの状態を ADR に書かない。それらは Issue と PR と `docs/voice-stack/` の記録に置く。ADR に残すのは、移行期間中に守る必要がある性質までです。
+- C-1（MUST）: 移行計画、作業の進捗、タスク表、チケットごとの状態を ADR に書かない。それらは Issue と PR と `docs/records/` の記録に置く。ADR に残すのは、移行期間中に守る必要がある性質までです。
 
 - C-2（MUST）: Decision を、実装の自由度を奪わない粒度にする。判定の問いは「決めた実現方式を別の方式へ置き換えたとき、ADR 本文を書き換える必要があるか」です。書き換えが必要になる記述は、仕様書か PR の説明に属します。メソッド名、環境変数名、照合や正規化の手順は ADR に書かない。
 
@@ -122,7 +122,7 @@ ADR は、コードを読んでも分からない判断の理由を残す記録�
 
 - C-4（MUST）: 決めていないことは、テンプレートの「7. Open questions」に置き、どこで決めるかを名指しする。名指しした委譲先が実在しない書き方をしない。
 
-- C-5（SHOULD）: Context に現行実装の一覧を書くときは、決定の前提として要る範囲に絞る。実装の棚卸し自体は `docs/voice-stack/` の記録が正本です。
+- C-5（SHOULD）: Context に現行実装の一覧を書くときは、決定の前提として要る範囲に絞る。実装の棚卸し自体は `docs/internals/core-integration.md` と `docs/records/` の記録が正本です。
 
 ## D. ADR 同士と索引の整合
 

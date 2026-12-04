@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentPropsWithoutRef, RefObject } from "react";
-import { useStdoutToPython } from "@useStdoutToPython";
-import type { AsyncStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../logics/common/ipcClient.ts";
 import { useVr } from "@logics_configs";
 import { tooltipGeometry, tooltipMarker } from "../../logics/common/vrPanelTooltip";
 import type { TooltipGeometry } from "../../logics/common/vrPanelTooltip";
@@ -60,8 +59,6 @@ export const VrTooltip = ({ atlasRef, layout }: { atlasRef: RefObject<HTMLElemen
     const [tip, setTip] = useState<Tip | null>(null);
     const body = useRef<HTMLDivElement>(null);
     const sequence = useRef({ epoch: 0, revision: 0 });
-    const send = useRef<AsyncStdoutToPython | null>(null);
-    send.current = useStdoutToPython().asyncStdoutToPython;
     const epoch = layout.tooltip_epoch ?? 0;
     const regionKey = JSON.stringify([layout.regions.launcher, layout.regions.toolbar]);
     // 設定でOFFのときは、data-tooltip-force の付いたボタンのものだけを出す (出ている途中でOFFにすると、下の cleanup が消す)
@@ -80,12 +77,12 @@ export const VrTooltip = ({ atlasRef, layout }: { atlasRef: RefObject<HTMLElemen
         let disposed = false;
         let preferFocus = visibleFocus(atlas) !== null;
         const next = () => ++sequence.current.revision;
-        const transmit = (payload: unknown) => Promise.resolve(send.current?.(REQUEST, payload)).catch(console.error);
+        const transmit = (payload: unknown) => Promise.resolve(sendCommand(REQUEST, payload)).catch(console.error);
         const hide = () => {
             if (timer !== null) clearTimeout(timer);
             timer = null;
             setTip(null);
-            transmit({ epoch, revision: next(), visible: false });
+            void transmit({ epoch, revision: next(), visible: false });
         };
         const show = () => {
             timer = null;
@@ -156,7 +153,7 @@ export const VrTooltip = ({ atlasRef, layout }: { atlasRef: RefObject<HTMLElemen
             second = requestAnimationFrame(() => {
                 if (sequence.current.epoch !== tip.epoch || sequence.current.revision !== tip.revision) return;
                 const { epoch: requestEpoch, revision, region, mode: requestMode, button, arrow_x } = tip;
-                Promise.resolve(send.current?.(REQUEST, { epoch: requestEpoch, revision, visible: true, region,
+                Promise.resolve(sendCommand(REQUEST, { epoch: requestEpoch, revision, visible: true, region,
                     mode: requestMode, button, arrow_x, size: [360, height] })).catch(console.error);
             });
         });

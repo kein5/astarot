@@ -28,30 +28,34 @@
 /tools/release_automation.py @kein5
 /tools/updater_manifest.py @kein5
 /tools/installer_package_hashes.py @kein5
-/utils/update_version.py @kein5
+/tools/update_version.py @kein5
 
 # The release notes and the changelog, and the steps that publish a release.
 /CHANGELOG.md @kein5
 /tools/changelog.py @kein5
 /tools/changelog_commits.tera @kein5
+/tools/changelog_areas.toml @kein5
 /cog.toml @kein5
 /docs/release-notes/ @kein5
 /docs/release-draft-template.md @kein5
-/docs/voice-stack/release-candidates.md @kein5
+/docs/internals/release-candidates.md @kein5
 /skills/release/ @kein5
 
-# What the packages hold: the bundle and update settings, the installer and the AppImage, and the
-# tools that gather and check the files that go in.
+# What the packages hold: the bundle and update settings, the installer and the AppImage, the
+# PipeWire template of the Linux packages, and the tools that gather and check the files that go in.
 /src-tauri/tauri.conf.json @kein5
 /src-tauri/src/app_update.rs @kein5
 /src-tauri/nsis/ @kein5
-/packaging/ @kein5
+/tools/appimage/ @kein5
+/config/pipewire/ @kein5
+/tools/build.bat @kein5
 /tools/build_linux.py @kein5
 /tools/build_appimage.py @kein5
 /tools/linux_package.py @kein5
 /tools/linux_packages.py @kein5
 /tools/app_resources.py @kein5
 /tools/build_rvc_worker.py @kein5
+/tools/build_voicevox_worker.py @kein5
 /tools/speechcpp_bundle.py @kein5
 /tools/sudachi_dictionary.py @kein5
 /tools/runtime_libraries.py @kein5
@@ -59,8 +63,7 @@
 /tools/rust_licenses.py @kein5
 /tools/distribution_policy.py @kein5
 /tools/check_voice_distribution.py @kein5
-/docs/voice-stack/speechcpp-bundle-artifacts.json @kein5
-/docs/voice-stack/appimage-tools.json @kein5
+/tools/speechcpp-bundle-artifacts.json @kein5
 
 # The licenses and notices shipped with the packages.
 /LICENSE @kein5
@@ -69,6 +72,7 @@
 
 # The models the app offers for download, with their licenses, and the script that publishes the
 # translation models.
+/native/model-catalog/ @kein5
 /native/ops/src/downloads/catalog.rs @kein5
 /native/ocr-runtime/src/models.rs @kein5
 /tools/translation_onnx/publish.py @kein5

@@ -2,7 +2,8 @@
 //!
 //! [`hardware.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/hardware.py
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -11,9 +12,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::json::{Json, Object};
-use crate::process::{devices_command, Owned, Waited, OUTPUT_LIMIT};
+use crate::process::{Keep, OwnedChild, RunError, Running};
 
 const MAX_DEVICES: usize = 32;
+/// Output beyond this is not a device list (`hardware_invalid`); it is read and dropped.
+pub(crate) const OUTPUT_LIMIT: usize = 65536;
 const MAX_TEXT: usize = 256;
 const MAX_MEMORY: u64 = (1 << 53) - 1;
 
@@ -83,7 +86,7 @@ struct Shared {
     timeout: Duration,
     state: Mutex<ProbeState>,
     closed: AtomicBool,
-    child: Mutex<Option<Arc<Owned>>>,
+    child: Mutex<Option<Arc<OwnedChild>>>,
     worker: Mutex<Option<(thread::JoinHandle<()>, Arc<AtomicBool>)>>,
 }
 
@@ -196,27 +199,39 @@ impl Shared {
     /// `Ok(None)`: closed before it started.
     fn probe(&self) -> Result<Option<Vec<Device>>, &'static str> {
         let binary = (self.binary)().map_err(|_| "hardware_unavailable")?;
-        let child = {
+        let running = {
             let mut slot = self.child.lock().unwrap();
             if self.closed.load(Ordering::SeqCst) {
                 return Ok(None);
             }
-            let child = Owned::spawn(devices_command(&binary)).map_err(|_| "hardware_unavailable")?;
-            *slot = Some(child.clone());
-            child
+            let running = Running::start(devices_command(&binary), Keep::First(OUTPUT_LIMIT), Keep::Nothing).map_err(|_| "hardware_unavailable")?;
+            // `close` ends it from another thread.
+            *slot = Some(running.child().clone());
+            running
         };
-        let waited = child.wait(self.timeout);
+        let waited = running.wait(self.timeout, &|| false);
         *self.child.lock().unwrap() = None;
-        match waited.map_err(|_| "hardware_unavailable")? {
-            Waited::TimedOut => Err("hardware_timeout"),
-            Waited::Exited(status, _) if !status.success() => Err("hardware_failed"),
-            Waited::Exited(_, output) if output.len() > OUTPUT_LIMIT => Err("hardware_invalid"),
-            Waited::Exited(_, output) => {
-                let value: serde_json::Value = serde_json::from_slice(&output).map_err(|_| "hardware_invalid")?;
+        match waited {
+            Err(RunError::TimedOut) => Err("hardware_timeout"),
+            Err(_) => Err("hardware_unavailable"),
+            Ok(output) if !output.status.success() => Err("hardware_failed"),
+            Ok(output) if output.stdout.truncated => Err("hardware_invalid"),
+            Ok(output) => {
+                let value: serde_json::Value = serde_json::from_slice(&output.stdout.bytes).map_err(|_| "hardware_invalid")?;
                 parse_devices(&value).map(Some)
             }
         }
     }
+}
+
+/// `<binary> devices --json` without stdin or stderr, with the update check and colours
+/// turned off.
+pub(crate) fn devices_command(binary: &Path) -> Command {
+    let mut command = Command::new(binary);
+    // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
+    astarot_app_identity::appimage::restore_host_environment(&mut command);
+    command.args(["devices", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).env("SPEECH_NO_UPDATE_CHECK", "1").env("NO_COLOR", "1");
+    command
 }
 
 fn now_ms() -> u64 {

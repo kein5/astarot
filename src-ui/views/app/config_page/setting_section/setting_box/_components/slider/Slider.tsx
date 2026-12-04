@@ -89,6 +89,8 @@ export const Slider = (props: SliderProps) => {
     }, [ui_value, isDragging]);
 
     const calculateValue = useCallback((clientX: number, clientY: number) => {
+        /* v8 ignore next -- the pointer events that ask for a value come from the track itself, so its
+           ref is attached; the ref's type allows null. */
         if (!trackRef.current) return localValue;
         const rect = trackRef.current.getBoundingClientRect();
         let percentage: number;

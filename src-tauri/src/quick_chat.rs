@@ -4,92 +4,72 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindow};
 
+use crate::code::{Code, failed};
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Request {
     id: String,
     message: String,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Reply {
     id: String,
     accepted: bool,
 }
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct ThemeColors {
-    pub base: String,
-    pub accent: String,
-}
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct ThemeSetting {
-    pub preset: String,
-    pub custom: ThemeColors,
-}
-fn is_hex_color(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 7
-        && bytes[0] == b'#'
-        && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
-}
-impl ThemeSetting {
-    pub fn is_valid(&self) -> bool {
-        !self.preset.is_empty()
-            && self.preset.len() <= 64
-            && self
-                .preset
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-            && is_hex_color(&self.custom.base)
-            && is_hex_color(&self.custom.accent)
-    }
-}
-#[derive(Clone, Deserialize, Serialize)]
+/// The app's theme, checked by the same rule as the saved one the windows start with
+/// (`startup_theme`).
+pub use astarot_core::config::bootstrap::{Theme as ThemeSetting, ThemeColors};
+/// The languages the Quick Chat page has words in; another one shows in English.
+const LANGUAGES: [&str; 5] = ["en", "ja", "ko", "zh-Hans", "zh-Hant"];
+/// Where Quick Chat fails, in the app's log.
+const ORIGIN: &str = "app.quick_chat";
+/// What the Quick Chat page reads: whether the core is ready, how it sends, and how every window
+/// looks. From the core's snapshot (`ui_state`, #1352); the main window reported it before.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Context {
     ready: bool,
     language: String,
     enter_to_send: bool,
     clear_on_send: bool,
-    #[serde(default = "default_ui_scaling")]
     ui_scaling: u16,
-    #[serde(default = "default_font_family")]
     font_family: String,
-    #[serde(default)]
     theme: Option<ThemeSetting>,
 }
-fn default_ui_scaling() -> u16 {
-    100
-}
-fn default_font_family() -> String {
-    "Yu Gothic UI".into()
-}
-impl Default for Context {
-    fn default() -> Self {
+impl Context {
+    fn of(slices: &astarot_core::ui_snapshot::Slices) -> Self {
+        let appearance = &slices.appearance;
+        let language = if LANGUAGES.contains(&appearance.language.as_str()) { appearance.language.clone() } else { "en".into() };
         Self {
-            ready: false,
-            language: "en".into(),
-            enter_to_send: true,
-            clear_on_send: true,
-            ui_scaling: default_ui_scaling(),
-            font_family: default_font_family(),
-            theme: None,
+            ready: slices.status.ready,
+            language,
+            enter_to_send: slices.quick_chat.enter_to_send,
+            clear_on_send: slices.quick_chat.clear_on_send,
+            // The snapshot keeps it to 40..=200.
+            ui_scaling: u16::try_from(appearance.ui_scaling).unwrap_or(100),
+            font_family: appearance.font_family.clone(),
+            theme: appearance.theme.clone(),
         }
     }
 }
+/// The core's settings changed what the Quick Chat page reads: it reads them again.
+pub(crate) fn context_changed(app: &tauri::AppHandle) {
+    let _ = app.emit_to("quick_chat", "quick-chat-context-changed", ());
+}
 #[derive(Default)]
 struct Mailbox {
-    context: Context,
     pending: Option<(Request, bool)>,
     completed: VecDeque<Reply>,
 }
 #[derive(Default)]
 pub struct QuickChatState(Mutex<Mailbox>);
-fn sender(label: &str, expected: &str) -> Result<(), String> {
+fn sender(label: &str, expected: &str) -> Result<(), Code> {
     if label == expected {
         Ok(())
     } else {
-        Err("quick_chat_forbidden".into())
+        Err(Code::QuickChatForbidden)
     }
 }
-fn validate(label: &str, request: &Request) -> Result<(), String> {
+fn validate(label: &str, request: &Request) -> Result<(), Code> {
     sender(label, "quick_chat")?;
     if request.id.is_empty()
         || request.id.len() > 64
@@ -98,30 +78,16 @@ fn validate(label: &str, request: &Request) -> Result<(), String> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-')
     {
-        return Err("quick_chat_invalid_request".into());
+        return Err(Code::QuickChatInvalidRequest);
     }
     if request.message.trim().is_empty() {
-        return Err("quick_chat_empty".into());
-    }
-    Ok(())
-}
-fn validate_context(label: &str, context: &Context) -> Result<(), String> {
-    sender(label, "main")?;
-    if !["en", "ja", "ko", "zh-Hans", "zh-Hant"].contains(&context.language.as_str()) {
-        return Err("quick_chat_invalid_language".into());
-    }
-    if !(40..=200).contains(&context.ui_scaling)
-        || context.font_family.trim().is_empty()
-        || context.font_family.chars().count() > 256
-        || context.font_family.chars().any(char::is_control)
-        || !context.theme.as_ref().is_none_or(ThemeSetting::is_valid)
-    {
-        return Err("quick_chat_invalid_appearance".into());
+        return Err(Code::QuickChatEmpty);
     }
     Ok(())
 }
 impl Mailbox {
-    fn submit(&mut self, request: Request) -> Result<Option<Reply>, String> {
+    /// `ready`: the core is ready, so the main window can send.
+    fn submit(&mut self, request: Request, ready: bool) -> Result<Option<Reply>, Code> {
         if let Some(reply) = self.completed.iter().find(|r| r.id == request.id) {
             return Ok(Some(reply.clone()));
         }
@@ -129,11 +95,11 @@ impl Mailbox {
             return if pending.id == request.id && pending.message == request.message {
                 Ok(None)
             } else {
-                Err("quick_chat_busy".into())
+                Err(Code::QuickChatBusy)
             };
         }
-        if !self.context.ready {
-            return Err("quick_chat_not_ready".into());
+        if !ready {
+            return Err(Code::QuickChatNotReady);
         }
         self.pending = Some((request, false));
         Ok(None)
@@ -146,13 +112,13 @@ impl Mailbox {
         *taken = true;
         Some(request.clone())
     }
-    fn finish(&mut self, id: &str, accepted: bool) -> Result<Reply, String> {
+    fn finish(&mut self, id: &str, accepted: bool) -> Result<Reply, Code> {
         if !self
             .pending
             .as_ref()
             .is_some_and(|(r, taken)| r.id == id && *taken)
         {
-            return Err("quick_chat_invalid_request".into());
+            return Err(Code::QuickChatInvalidRequest);
         }
         self.pending = None;
         let reply = Reply {
@@ -167,52 +133,28 @@ impl Mailbox {
     }
 }
 #[tauri::command]
-pub fn quick_chat_context(
-    window: WebviewWindow,
-    state: State<QuickChatState>,
-) -> Result<Context, String> {
+pub fn quick_chat_context(window: WebviewWindow) -> Result<Context, Code> {
     sender(window.label(), "quick_chat")?;
-    Ok(state
-        .0
-        .lock()
-        .map_err(|_| "quick_chat_unavailable")?
-        .context
-        .clone())
-}
-#[tauri::command]
-pub fn quick_chat_configure(
-    window: WebviewWindow,
-    state: State<QuickChatState>,
-    context: Context,
-) -> Result<(), String> {
-    validate_context(window.label(), &context)?;
-    state
-        .0
-        .lock()
-        .map_err(|_| "quick_chat_unavailable")?
-        .context = context;
-    window
-        .app_handle()
-        .emit_to("quick_chat", "quick-chat-context-changed", ())
-        .map_err(|e| e.to_string())
+    Ok(Context::of(&crate::ui_state::slices(window.app_handle())))
 }
 #[tauri::command]
 pub fn quick_chat_submit(
     window: WebviewWindow,
     state: State<QuickChatState>,
     request: Request,
-) -> Result<Option<Reply>, String> {
+) -> Result<Option<Reply>, Code> {
     validate(window.label(), &request)?;
+    let ready = crate::ui_state::slices(window.app_handle()).status.ready;
     let reply = state
         .0
         .lock()
-        .map_err(|_| "quick_chat_unavailable")?
-        .submit(request)?;
+        .map_err(|_| Code::QuickChatUnavailable)?
+        .submit(request, ready)?;
     if reply.is_none() {
         window
             .app_handle()
             .emit_to("main", "quick-chat-requested", ())
-            .map_err(|e| e.to_string())?;
+            .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "tell_main"))?;
     }
     Ok(reply)
 }
@@ -220,9 +162,9 @@ pub fn quick_chat_submit(
 pub fn quick_chat_take(
     window: WebviewWindow,
     state: State<QuickChatState>,
-) -> Result<Option<Request>, String> {
+) -> Result<Option<Request>, Code> {
     sender(window.label(), "main")?;
-    Ok(state.0.lock().map_err(|_| "quick_chat_unavailable")?.take())
+    Ok(state.0.lock().map_err(|_| Code::QuickChatUnavailable)?.take())
 }
 #[tauri::command]
 pub fn quick_chat_finish(
@@ -230,36 +172,36 @@ pub fn quick_chat_finish(
     state: State<QuickChatState>,
     id: String,
     accepted: bool,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     sender(window.label(), "main")?;
     let reply = state
         .0
         .lock()
-        .map_err(|_| "quick_chat_unavailable")?
+        .map_err(|_| Code::QuickChatUnavailable)?
         .finish(&id, accepted)?;
     window
         .app_handle()
         .emit_to("quick_chat", "quick-chat-result", reply)
-        .map_err(|e| e.to_string())
+        .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "tell_result"))
 }
 #[tauri::command]
-pub fn quick_chat_hide(window: WebviewWindow) -> Result<(), String> {
+pub fn quick_chat_hide(window: WebviewWindow) -> Result<(), Code> {
     sender(window.label(), "quick_chat")?;
-    window.hide().map_err(|e| e.to_string())
+    window.hide().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "hide"))
 }
 
 #[cfg(target_os = "linux")]
 async fn present_chat(
     chat: &WebviewWindow,
     activation_token: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     use gtk::prelude::*;
 
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let target = chat.clone();
     chat.run_on_main_thread(move || {
         let result = (|| {
-            let window = target.gtk_window().map_err(|e| e.to_string())?;
+            let window = target.gtk_window().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "gtk_window"))?;
             window.realize();
             // Global shortcuts arrive outside GTK. CURRENT_TIME would reuse
             // GTK's previous input time, which KWin can reject as stale.
@@ -288,8 +230,8 @@ async fn present_chat(
         })();
         let _ = tx.try_send(result);
     })
-    .map_err(|e| e.to_string())?;
-    rx.recv().await.ok_or("quick_chat_unavailable")?
+    .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "present"))?;
+    rx.recv().await.ok_or(Code::QuickChatUnavailable)?
 }
 
 #[tauri::command]
@@ -297,7 +239,7 @@ pub async fn quick_chat_show(
     window: WebviewWindow,
     app: tauri::AppHandle,
     activation_token: Option<String>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     sender(window.label(), "main")?;
     let chat = if let Some(chat) = app.get_webview_window("quick_chat") {
         chat
@@ -314,7 +256,7 @@ pub async fn quick_chat_show(
         .skip_taskbar(true)
         .visible(false)
         .build()
-        .map_err(|e| e.to_string())?
+        .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "create_window"))?
     };
     #[cfg(target_os = "linux")]
     {
@@ -332,13 +274,13 @@ pub async fn quick_chat_show(
         let _ = activation_token;
         // Focus alone can leave the input behind a fullscreen/topmost game.
         // Apply this on every open, including reused hidden/minimized windows.
-        chat.set_always_on_top(true).map_err(|e| e.to_string())?;
-        chat.show().map_err(|e| e.to_string())?;
-        chat.unminimize().map_err(|e| e.to_string())?;
-        chat.set_focus().map_err(|e| e.to_string())?;
+        chat.set_always_on_top(true).map_err(failed(Code::QuickChatUnavailable, ORIGIN, "set_always_on_top"))?;
+        chat.show().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "show"))?;
+        chat.unminimize().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "unminimize"))?;
+        chat.set_focus().map_err(failed(Code::QuickChatUnavailable, ORIGIN, "set_focus"))?;
     }
     chat.emit("quick-chat-opened", ())
-        .map_err(|e| e.to_string())
+        .map_err(failed(Code::QuickChatUnavailable, ORIGIN, "tell_opened"))
 }
 const TITLE: &str = "ASTAROT Quick Chat";
 
@@ -353,10 +295,10 @@ pub(crate) fn native_wayland() -> bool {
 }
 
 #[tauri::command]
-pub fn quick_chat_shortcut_platform(window: WebviewWindow) -> Result<&'static str, String> {
+pub fn quick_chat_shortcut_platform(window: WebviewWindow) -> Result<&'static str, Code> {
     // The Hotkeys page asks, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
-        return Err("quick_chat_forbidden".into());
+        return Err(Code::QuickChatForbidden);
     }
     Ok(if native_wayland() {
         "wayland"
@@ -370,126 +312,30 @@ pub fn quick_chat_shortcut_platform(window: WebviewWindow) -> Result<&'static st
 mod tests {
     use super::*;
     #[test]
-    fn appearance_context_roundtrip_and_legacy_defaults() {
-        let legacy = serde_json::json!({
-            "ready": true, "language": "ja", "enter_to_send": true, "clear_on_send": false
+    fn the_page_reads_the_cores_settings_and_a_language_it_has_words_in() {
+        use astarot_core::config::bootstrap::BootstrapConfig;
+        let saved = BootstrapConfig::parse(r##"{"UI_LANGUAGE": "ja", "UI_SCALING": 150, "FONT_FAMILY": "日本語のローカルフォント \"Quoted\"",
+            "THEME": {"preset": "forest", "custom": {"base": "#15261c", "accent": "#62c98c"}},
+            "SEND_MESSAGE_BUTTON_TYPE": "show_and_disable_enter_key", "AUTO_CLEAR_MESSAGE_BOX": false}"##);
+        let mut slices = saved.ui_slices().clone();
+        let context = Context::of(&slices);
+        assert_eq!(context, Context {
+            ready: false,
+            language: "ja".into(),
+            enter_to_send: false,
+            clear_on_send: false,
+            ui_scaling: 150,
+            font_family: "日本語のローカルフォント \"Quoted\"".into(),
+            theme: Some(ThemeSetting { preset: "forest".into(), custom: ThemeColors { base: "#15261c".into(), accent: "#62c98c".into() } }),
         });
-        let mut context: Context = serde_json::from_value(legacy).unwrap();
-        assert_eq!(context.ui_scaling, 100);
-        assert_eq!(context.font_family, "Yu Gothic UI");
-        assert_eq!(context.theme, None);
-        for scale in [40, 100, 150, 200] {
-            context.ui_scaling = scale;
-            context.font_family = "日本語のローカルフォント \"Quoted\"".into();
-            context.theme = Some(ThemeSetting {
-                preset: "forest".into(),
-                custom: ThemeColors {
-                    base: "#15261c".into(),
-                    accent: "#62c98c".into(),
-                },
-            });
-            assert!(validate_context("main", &context).is_ok());
-            let copy: Context =
-                serde_json::from_value(serde_json::to_value(&context).unwrap()).unwrap();
-            assert_eq!(copy.ui_scaling, scale);
-            assert_eq!(copy.font_family, context.font_family);
-            assert_eq!(copy.theme, context.theme);
-            assert!(!copy.clear_on_send);
-        }
-    }
-    #[test]
-    fn appearance_context_rejects_other_senders_and_invalid_values() {
-        let mut context = Context::default();
-        for label in ["quick_chat", "vr_panel", "unknown"] {
-            assert_eq!(
-                validate_context(label, &context),
-                Err("quick_chat_forbidden".into())
-            );
-        }
-        for scale in [0, 39, 201, u16::MAX] {
-            context.ui_scaling = scale;
-            assert_eq!(
-                validate_context("main", &context),
-                Err("quick_chat_invalid_appearance".into())
-            );
-        }
-        context.ui_scaling = 100;
-        for font in [
-            "".into(),
-            "   ".into(),
-            "font\nname".into(),
-            "a".repeat(257),
-        ] {
-            context.font_family = font;
-            assert_eq!(
-                validate_context("main", &context),
-                Err("quick_chat_invalid_appearance".into())
-            );
-        }
-        context.font_family = default_font_family();
-        for theme in [
-            ThemeSetting {
-                preset: "".into(),
-                custom: ThemeColors {
-                    base: "#14203a".into(),
-                    accent: "#6ea8fe".into(),
-                },
-            },
-            ThemeSetting {
-                preset: "bad preset".into(),
-                custom: ThemeColors {
-                    base: "#14203a".into(),
-                    accent: "#6ea8fe".into(),
-                },
-            },
-            ThemeSetting {
-                preset: "x".repeat(65),
-                custom: ThemeColors {
-                    base: "#14203a".into(),
-                    accent: "#6ea8fe".into(),
-                },
-            },
-            ThemeSetting {
-                preset: "custom".into(),
-                custom: ThemeColors {
-                    base: "#123".into(),
-                    accent: "#6ea8fe".into(),
-                },
-            },
-            ThemeSetting {
-                preset: "custom".into(),
-                custom: ThemeColors {
-                    base: "#14203a".into(),
-                    accent: "6ea8fe".into(),
-                },
-            },
-            ThemeSetting {
-                preset: "custom".into(),
-                custom: ThemeColors {
-                    base: "#14203aff".into(),
-                    accent: "#6ea8fe".into(),
-                },
-            },
-            ThemeSetting {
-                preset: "custom".into(),
-                custom: ThemeColors {
-                    base: "#14203a".into(),
-                    accent: "#zzzzzz".into(),
-                },
-            },
-        ] {
-            context.theme = Some(theme);
-            assert_eq!(
-                validate_context("main", &context),
-                Err("quick_chat_invalid_appearance".into())
-            );
-        }
-        context.theme = None;
-        context.language = "unknown".into();
-        assert_eq!(
-            validate_context("main", &context),
-            Err("quick_chat_invalid_language".into())
-        );
+        slices.status.ready = true;
+        slices.appearance.language = "fr".into();
+        let context = Context::of(&slices);
+        assert!(context.ready);
+        assert_eq!(context.language, "en", "a language without words shows in English");
+        // A first start: the defaults, not ready.
+        let first = Context::of(BootstrapConfig::default().ui_slices());
+        assert_eq!((first.ready, first.ui_scaling, first.font_family.as_str(), first.theme), (false, 100, "Yu Gothic UI", None));
     }
     fn request() -> Request {
         Request {
@@ -508,21 +354,52 @@ mod tests {
         r.message = "長い文章".repeat(600);
         assert!(validate("quick_chat", &r).is_ok());
     }
+    /// A request's id names it in the retries and the acknowledgements: up to 64 ASCII letters,
+    /// digits and hyphens, as a UUID. Any other id is refused before its message is looked at.
+    #[test]
+    fn a_request_is_named_by_a_short_plain_id() {
+        let named = |id: &str| Request { id: id.into(), message: "こんにちは".into() };
+        let (longest, too_long) = ("x".repeat(64), "x".repeat(65));
+        for id in ["0f8b6c1e-2d3a-4b5c-8d9e-0a1b2c3d4e5f", "a", longest.as_str()] {
+            assert_eq!(validate("quick_chat", &named(id)), Ok(()), "{id}");
+        }
+        for id in ["", too_long.as_str(), "a b", "a_b", "../a", "ｉｄ", "a\n"] {
+            assert_eq!(validate("quick_chat", &named(id)), Err(Code::QuickChatInvalidRequest), "{id:?}");
+            let empty = Request { id: id.into(), message: " ".into() };
+            assert_eq!(validate("quick_chat", &empty), Err(Code::QuickChatInvalidRequest), "{id:?}");
+        }
+    }
+    /// The acknowledgements of the last 64 requests are kept for their retries; a retry of an
+    /// older one is a new request.
+    #[test]
+    fn the_last_64_acknowledgements_are_kept_for_retries() {
+        let mut queue = Mailbox::default();
+        let sent = |id: usize| Request { id: format!("q-{id}"), message: "こんにちは".into() };
+        for id in 0..=64 {
+            assert_eq!(queue.submit(sent(id), true), Ok(None));
+            assert!(queue.take().is_some());
+            assert!(queue.finish(&format!("q-{id}"), true).unwrap().accepted);
+        }
+        assert_eq!(queue.completed.len(), 64);
+        assert_eq!(queue.submit(sent(1), true), Ok(Some(Reply { id: "q-1".into(), accepted: true })));
+        assert_eq!(queue.submit(sent(64), true), Ok(Some(Reply { id: "q-64".into(), accepted: true })));
+        assert_eq!(queue.submit(sent(0), true), Ok(None), "forgotten, so taken as new");
+        assert_eq!(queue.take().map(|request| request.id), Some("q-0".to_string()));
+    }
     #[test]
     fn retries_deliver_once_and_replay_acknowledgement() {
         let mut queue = Mailbox::default();
-        assert!(queue.submit(request()).is_err());
-        queue.context.ready = true;
-        assert!(queue.submit(request()).unwrap().is_none());
-        assert!(queue.submit(request()).unwrap().is_none());
+        assert_eq!(queue.submit(request(), false), Err(Code::QuickChatNotReady));
+        assert!(queue.submit(request(), true).unwrap().is_none());
+        assert!(queue.submit(request(), true).unwrap().is_none());
         assert!(queue.take().is_some());
         assert!(queue.take().is_none());
         let mut other = request();
         other.id = "other".into();
-        assert!(queue.submit(other).is_err());
+        assert!(queue.submit(other, true).is_err());
         assert!(queue.finish("spoof", true).is_err());
         assert!(queue.finish("test-1", true).unwrap().accepted);
-        assert!(queue.submit(request()).unwrap().unwrap().accepted);
+        assert!(queue.submit(request(), true).unwrap().unwrap().accepted);
         assert!(queue.take().is_none());
     }
 }

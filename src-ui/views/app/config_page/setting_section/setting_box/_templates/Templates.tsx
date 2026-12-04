@@ -225,7 +225,7 @@ const CommonContainer = <T extends CommonContainerBase<T>>({
                 {Component && <Component {...props} {...accessibility} is_break_point={currentIsBreakPoint.data} />}
             </TemplatesContainerWrapper>
         );
-    } else if (label_type === "label_only") {
+    } else { // label_only
         return (
             <TemplatesContainerWrapper {...container_wrapper_props}>
                 <LabelComponent {...props} {...accessibility} />

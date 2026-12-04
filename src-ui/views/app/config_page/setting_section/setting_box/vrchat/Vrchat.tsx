@@ -8,6 +8,7 @@ import {
     EnableNotificationVrcSfxContainer,
     SendReceivedMessageToVrcContainer,
     VrcMicMuteSyncContainer,
+    VrchatPresenceCheckContainer,
     SendMessageFormatPartsContainer,
     ReceivedMessageFormatPartsContainer,
 } from "../shared_items/SharedItems";
@@ -20,9 +21,10 @@ import { PagePointer, PageLinkButton } from "../_components/page_pointer/PagePoi
 import { HintDescriptions } from "../_components/hint/Hint";
 
 // What goes to VRChat: the chatbox first, as a first conversation needs it. What is set once
-// (the notification sound, mute sync, the message formats) is in 「詳細設定」, with the rows that
-// lead to the settings VRChat also uses but that live on their own pages: where messages go
-// (Advanced, Q-06), the voice route (Device) and the speech output (TTS) (#554, IA-03).
+// (the notification sound, mute sync, the check for VRChat (#1662), the message formats) is in
+// 「詳細設定」, with the rows that lead to the settings VRChat also uses but that live on their
+// own pages: where messages go (Advanced, Q-06), the voice route (Device) and the speech output
+// (TTS) (#554, IA-03).
 // Reading VRChat's chatbox has a page of its own, named like its switch on the main page;
 // this page ends with the way there.
 export const Vrchat = () => {
@@ -47,6 +49,7 @@ export const Vrchat = () => {
                     <EnableNotificationVrcSfxContainer />
                     <SendReceivedMessageToVrcContainer />
                     <VrcMicMuteSyncContainer />
+                    <VrchatPresenceCheckContainer />
                 </div>
                 <div>
                     <SectionLabelComponent sub label={t("config_page.others.section_label_message_formats")} />

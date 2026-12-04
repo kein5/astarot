@@ -7,7 +7,7 @@ import type { SpeechServerRow } from "../../../../../../logics/voice/useSpeechSe
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { FormRow } from "../_components/form_row/FormRow";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
-import { Button, Select, SelectOption, TextField, Textarea } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption, TextField, Textarea } from "astarot-segal";
 
 // Control characters other than tab, line feed and carriage return: an instruction with one is not valid.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are what it looks for.
@@ -54,7 +54,7 @@ export const GenerationOptions = ({ role, draft, field, errorId }: GenerationOpt
     useEffect(() => {
         if (!canQuery) return;
         const query = () => send("/get/data/tts_model_options", { role });
-        query();
+        void query();
         const timer = setInterval(query, 10000);
         return () => clearInterval(timer);
     }, [role, server, url, generation, phase, canQuery, send]);
@@ -62,7 +62,8 @@ export const GenerationOptions = ({ role, draft, field, errorId }: GenerationOpt
     const seedKey = `${role}_seed`, instructionKey = `${role}_instructions`;
     const seed = draft[seedKey] || "", instructions = draft[instructionKey] || "";
     const fixed = seed !== "";
-    const invalidSeed = !/^[0-9]{1,16}$/.test(seed) || BigInt(/^[0-9]{1,16}$/.test(seed) ? seed : "0") > 9007199254740991n;
+    // BigInt reads only a seed of digits: any other is invalid before it.
+    const invalidSeed = !/^[0-9]{1,16}$/.test(seed) || BigInt(seed) > 9007199254740991n;
     const invalidInstructions = Array.from(instructions).length > 4000 || CONTROL_CHARACTERS.test(instructions);
     const outsideSeedRange = options?.seed && fixed && /^[0-9]{1,16}$/.test(seed) &&
         (BigInt(seed) < BigInt(options.seed.minimum) || BigInt(seed) > BigInt(options.seed.maximum));
@@ -87,7 +88,7 @@ export const GenerationOptions = ({ role, draft, field, errorId }: GenerationOpt
         <EnvReadout><p>{t("voice_ui.option_support", { seed: support(options?.seed), instruction: support(options?.instructions) })}{options?.model ? ` · ${options.model}` : ""}</p></EnvReadout>
         {(fixed || instructions.trim()) && (!options || (fixed && !options.seed) || (instructions.trim() && !options.instructions)) &&
             <p>{t("voice_ui.options_warning")}</p>}
-        {outsideSeedRange && <p id={seedRangeId} role="alert">{t("voice_ui.seed_range", options?.seed ?? undefined)}</p>}
+        {outsideSeedRange && <p id={seedRangeId} role="alert">{t("voice_ui.seed_range", options.seed)}</p>}
         {/* In the control column, under the fields it checks (#473). */}
         <div className={`${styles.actions} ${styles.control_column}`}>
             <Button disabled={!canQuery} aria-describedby={canQuery ? undefined : reasonId}

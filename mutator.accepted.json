@@ -3,10 +3,6 @@
     "reason": "is_blocked is true only when a block is set and the page is not locked, and the locked case is answered first, so the block is set whenever this branch is reached either way.",
     "where": "src-ui/views/vr/VrLauncher.tsx:116:68 block && is_blocked -> (block || is_blocked)"
   },
-  "106m20fdv9u": {
-    "reason": "settingsWithoutRead is empty: no setting is named like the placeholder, and ignoring the set changes no setting.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:82:31 settingsWithoutRead.has(name) -> false"
-  },
   "10ris8sbz4w": {
     "reason": "The flag set at the start is cleared by the first layout effect that runs while the window is not busy, before any list can open, and the snapshot it takes is taken again by open().",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:102:40 false -> true"
@@ -19,10 +15,6 @@
     "reason": "The bar draws a result's words only while the query has more than spaces, so only an empty label reaches this line, and an empty label draws nothing whether the part returns null, an empty string, true or false.",
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:23:9 !text || !query -> false"
   },
-  "112xv3769bj": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1562:17 typeof settings[downloadKey] === \"function\" -> true"
-  },
   "11ex70orvhl": {
     "reason": "open() clears the search flag before any list is drawn, so its first value is never read.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:65:54 false -> true"
@@ -34,6 +26,10 @@
   "12pm7nri03p": {
     "reason": "The retry button is drawn only during a sync error; otherwise its ref is null and nothing is focused.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:158:13 syncError -> true"
+  },
+  "13bpzlfq5jl": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:156:23 ?. -> ."
   },
   "13nn0osfrhi": {
     "reason": "The two loops before it remove every static and generated route from the map, so this loop never runs.",
@@ -51,6 +47,10 @@
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:345:8 [] -> [\"Stryker was here!\"]"
   },
+  "1460sgpeu5e": {
+    "reason": "No save waits once the saved value went away or the form was put back, and the draft is not dirty then, so the one commit a left-over again flag asks for after the next save finds nothing to send.",
+    "where": "src-ui/logics/voice/useSettingsDraft.tsx:148:126 false -> true"
+  },
   "14l9hc3i7dq": {
     "reason": "The dependencies are constant either way, so the clean-up runs once, when the window closes.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:108:60 [] -> [\"Stryker was here!\"]"
@@ -62,6 +62,10 @@
   "14ttwg4pcti": {
     "reason": "{ on: false } and {} read the same: on is not true, and path and language are nullish.",
     "where": "src-ui/logics/flow/flowGraph.ts:62:78 { on: false } -> {}"
+  },
+  "15adr59z5n3": {
+    "reason": "Versions are only compared for equality; counting down tells requests apart the same way.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:152:40 control.version++ -> control.version--"
   },
   "15bmfmvy5bv": {
     "reason": "Number.isFinite is false for every value that is not a number.",
@@ -86,6 +90,10 @@
   "18j6ooz56a9": {
     "reason": "A fourth recipient's choices are disabled in the add list, so no click or Enter reaches this check.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:236:17 next.length > 3 -> false"
+  },
+  "18y716po8ph": {
+    "reason": "A dependency list of one constant never changes, as the empty list does: the watch starts once and stops on unmount either way.",
+    "where": "src-ui/views/app/_app_controllers/VoiceSwitchNoticesController.tsx:8:47 [] -> [\"Stryker was here!\"]"
   },
   "18zxk16j0xv": {
     "reason": "others.common_convert_message_hiragana_romaji has descriptions and no label, so it is never a result and its pages are never read.",
@@ -135,10 +143,6 @@
     "reason": "An empty, null or undefined value parses to NaN, and the branch for NaN does exactly what the empty value's branch does: it puts back the last value saved.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/threshold_entry/ThresholdEntry.tsx:63:13 val === \"\" || val === null || val === undefined -> false"
   },
-  "1aq9seou8y3": {
-    "reason": "At the limit itself, keeping the number and setting it to the limit give the same number.",
-    "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/threshold_entry/ThresholdEntry.tsx:120:44 sendNum > props.max -> sendNum >= props.max"
-  },
   "1bkbgsdppm1": {
     "reason": "The apply endpoints contain model_download and user_model, whose failed answers have already returned above, so only 200 answers get here.",
     "where": "src-ui/logics/useReceiveRoutes.ts:527:13 status === 200 -> true"
@@ -167,13 +171,17 @@
     "reason": "weightLabel gives back a weight that names no model as it is, so a value that is no string (null before the first answer) shows the same.",
     "where": "src-ui/views/vr/VrSettingsWindow.tsx:386:49 typeof selected_weight.data === \"string\" -> true"
   },
+  "1dc0f0ftf4o": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1787:17 typeof settings[updateFromBackendKey] === \"function\" -> false"
+  },
   "1ddc8odmey": {
     "reason": "A region is an object, null or undefined (its type), and for null or undefined every side falls back to the full region's either way.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:18:30 typeof region === \"object\" -> true"
   },
-  "1dyimpq44q2": {
-    "reason": "useId gives a dialog one id for as long as it is drawn, so the ids made from it never need making again.",
-    "where": "src-ui/views/kit/Dialog.tsx:34:97 [base] -> []"
+  "1dgfvsmd4x9": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:155:76 ?. -> ."
   },
   "1egmo4m4roy": {
     "reason": "keyMap maps Alt to itself, and with an empty value parseHotkey falls back to the key, which is the same Alt.",
@@ -211,17 +219,9 @@
     "reason": "normalizeRegion right after clamps the width to 1 - x and the height to 1 - y, the same bound this shrink sets, so the region comes out the same.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:33:59 1 - Math.min(value, 1 - MIN_REGION_SIDE) -> 1 + Math.min(value, 1 - MIN_REGION_SIDE)"
   },
-  "1gqpkqrwqiy": {
-    "reason": "At the limit itself, keeping the number and setting it to the limit give the same number.",
-    "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/threshold_entry/ThresholdEntry.tsx:121:44 sendNum < props.min -> sendNum <= props.min"
-  },
   "1gtfp6z6cjn": {
     "reason": "The last loop then adds the generated routes left in the map in the order they were first added, which is the order this loop gives.",
     "where": "src-ui/logics/useReceiveRoutes.ts:901:21 { mergedList.push(merged); mergedMap.delete(ep); } -> {}"
-  },
-  "1hkosx5p7ms": {
-    "reason": "Only a weight list has download functions in the fields; for any other setting the keys read undefined and nothing is copied.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1551:13 s.logics_template_id === \"weight_download_status\" -> true"
   },
   "1i09obj2d3m": {
     "reason": "test() looks only at the start of the path, so one character of the share matches wherever several do.",
@@ -231,9 +231,9 @@
     "reason": "others.common_convert_message_hiragana_romaji has descriptions and no label, so it is never a result and its pages are never read.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:66:54 [\"appearance\"] -> []"
   },
-  "1igbz1bxo63": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1565:17 typeof settings[updateFromBackendKey] === \"function\" -> true"
+  "1i5u63xk3oz": {
+    "reason": "A read sent again goes out through sendRead, whose line the recovery knows: an answer that comes again for it is passed over as one this window took already before this point, so the record is never looked up again; only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:240:13 readsAgain.delete(reading.requestId); -> ;"
   },
   "1k9y12ngw01": {
     "reason": "The jump buttons are drawn only on the list of all languages, so groups worked out for another list are never shown.",
@@ -247,9 +247,9 @@
     "reason": "The effect's dependencies are a constant list either way, so it runs once, when the zone is first drawn.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/file_drop_zone/FileDropZone.tsx:57:8 [] -> [\"Stryker was here!\"]"
   },
-  "1ll84fwbeth": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1565:17 typeof settings[updateFromBackendKey] === \"function\" -> typeof settings[updateFromBackendKey] !== \"function\""
+  "1l60hy5457x": {
+    "reason": "The tracker times a read out only while it waits: a read sent again that is no longer under way was answered or failed to send, and either ends its wait first, so the read timed out is always the one under way.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:208:24 underWay.get(line.endpoint) === reading -> true"
   },
   "1lpzrhchutd": {
     "reason": "Every static route is an object with an endpoint, so the check never skips one.",
@@ -335,14 +335,6 @@
     "reason": "A model registered after the name was sent has a new id, which neither the same-name models nor all models had before.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/UserModels.tsx:127:42 (userModels?.models ?? []).filter(model => sameName(model, … -> (userModels?.models ?? [])"
   },
-  "1pouqqozbmh": {
-    "reason": "Download items always have a string id, so an undefined id matches none of them.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:28:22 id !== undefined -> true"
-  },
-  "1q3xy722ncc": {
-    "reason": "The list of all languages is drawn only while the selectable list is an array, so the fallback is never shown.",
-    "where": "src-ui/views/vr/VrLanguageWindow.tsx:254:70 [] -> [\"Stryker was here!\"]"
-  },
   "1r5ljzqc0ht": {
     "reason": "A character below U+3041 shifted by 0x60 stays below U+30A1, the first katakana in the table, so it finds no row either way.",
     "where": "src-ui/logics/common/languageJumpGroups.ts:37:17 code >= 0x3041 -> true"
@@ -371,9 +363,17 @@
     "reason": "Only the order of the route table changes (the static routes come after the generated ones, each still once with its receiver), and the routes are looked up by endpoint.",
     "where": "src-ui/logics/useReceiveRoutes.ts:892:21 { mergedList.push(merged); mergedMap.delete(item.endpoint);… -> {}"
   },
+  "1sezt1gemab": {
+    "reason": "The error only ends the save as unconfirmed (its catch); its words are never shown or logged.",
+    "where": "src-ui/logics/voice/useSettingsDraft.tsx:165:78 \"There is no draft to save.\" -> \"\""
+  },
   "1sgheu6hzfg": {
     "reason": "Only the order of the route table changes (the static routes come after the generated ones, each still once with its receiver), and the routes are looked up by endpoint.",
     "where": "src-ui/logics/useReceiveRoutes.ts:889:48 { if (!item?.endpoint) continue; const merged = mergedMap.g… -> {}"
+  },
+  "1sjajjp0oa9": {
+    "reason": "useSettingsLogics always makes both of these functions for a weight list, so the check is always true there.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1783:17 typeof settings[updateDownloadedKey] === \"function\" -> true"
   },
   "1skl2ef3rqc": {
     "reason": "A timer started for no target or for the dismissed target does nothing: show returns at once for a missing or dismissed target.",
@@ -398,10 +398,6 @@
   "1tus9zgw8r6": {
     "reason": "The hook's own mount effect sets mounted to true before any of its functions runs: the controller registers from a later effect of the same component, and an edit comes from input, which React handles after pending effects.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:150:48 true -> false"
-  },
-  "1txxlxwjod3": {
-    "reason": "Every sign a pattern reads is escaped first, so the pattern is always valid and the catch is never reached.",
-    "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:44:13 { return text; } -> {}"
   },
   "1ua0bhtskyc": {
     "reason": "The only merged routes are the weight template's get and set routes, whose hook is also named by other routes with a namespace, so their routes still find it in hook_results without one.",
@@ -451,6 +447,10 @@
     "reason": "totals is a fresh array made in this render and read nowhere else, and median sorts its own filtered copy, so reversing it in place gives History and the median the same values.",
     "where": "src-ui/views/app/io_flow/IoFlowView.tsx:123:60 totals.slice() -> totals"
   },
+  "1xzzgohgfmh": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1787:17 typeof settings[updateFromBackendKey] === \"function\" -> typeof settings[updateFromBackendKey] !== \"function\""
+  },
   "1y6nn9jg4dj": {
     "reason": "isUsersWeight is false for both the empty string and the placeholder, so a model not chosen yet reads the same.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/translation/Translation.tsx:116:52 \"\" -> \"Stryker was here!\""
@@ -458,10 +458,6 @@
   "1ya2j45ox91": {
     "reason": "registerShortcuts runs pauseShortcuts, which sets portalPaused to true, before it can add the only listeners that read it, so its first value is never read.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:67:20 true -> false"
-  },
-  "1ycrsi5wglg": {
-    "reason": "settingsWithoutRead is empty: no setting is named like the placeholder, and ignoring the set changes no setting.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:65:45 [] -> [\"Stryker was here!\"]"
   },
   "1ydmcgr5ysb": {
     "reason": "Registered is true only for the drawing that clears the form; every other run of the effect would clear a form already in its first state.",
@@ -527,6 +523,10 @@
     "reason": "A save's answer is used only while the edit counter still equals the one it started with, so counting down changes the counter as surely as counting up.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/vr/Vr.tsx:206:13 editVersion.current++ -> editVersion.current--"
   },
+  "257zy8t3kwf": {
+    "reason": "useId gives a dialog one id for as long as it is drawn, so the ids made from it never need making again.",
+    "where": "packages/segal/src/Dialog.tsx:34:97 [base] -> []"
+  },
   "25k6f1g2t0u": {
     "reason": "Past the checks for false and true, response is a BackendResponse object (StdoutResult is boolean | BackendResponse), so the optional chain never meets null or undefined.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:388:73 ?. -> ."
@@ -558,6 +558,10 @@
   "29oq1f9r8wb": {
     "reason": "The review button sets the consent to false before it opens the dialog, the only place the consent is read.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:227:108 false -> true"
+  },
+  "2a58nlhf4ki": {
+    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1786:42 `updateFromBackend${base}` -> ``"
   },
   "2a5p3kvm66o": {
     "reason": "The review button empties the acknowledged restrictions before it opens the dialog, the only place they are read.",
@@ -599,6 +603,10 @@
     "reason": "In the engine list only the user's own Whisper server has an address, and its base is CustomWhisper, so either half of the check picks the same engine.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/transcription/Transcription.tsx:328:5 engine.has_url === true && engine.base === \"CustomWhisper\" -> (engine.has_url === true || engine.base === \"CustomWhisper\")"
   },
+  "2dyjnb2xzvo": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:155:93 ?. -> ."
+  },
   "2e4e7sbhs1t": {
     "reason": "choiceDisabled runs only for a drawn list, which is drawn only while the selectable list is an array.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:266:65 ?. -> ."
@@ -639,13 +647,9 @@
     "reason": "collectStrings of a missing text is empty.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:182:21 curVal -> true"
   },
-  "2gcjhlzh0zd": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1559:17 typeof settings[updateDownloadedKey] === \"function\" -> true"
-  },
-  "2gd9d5cqzg2": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1564:42 `updateFromBackend${base}` -> ``"
+  "2gkhj0qyl94": {
+    "reason": "The reads of a stopped run are never answered: the next run's lines carry new request_ids, so a record kept after the stop is never looked up; only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:260:9 readsAgain.clear(); -> ;"
   },
   "30x9yrqy0z": {
     "reason": "portalLostHandler is set only together with portalPaused = false for the current listener and clears itself when called, so a stale listener that calls it makes the one call the current listener would have made.",
@@ -699,10 +703,6 @@
     "reason": "outputArrivals lists chatbox before speech, already in sorted order.",
     "where": "src-ui/logics/flow/flowGraph.ts:133:44 Object.keys(arrivals[newest.input]).sort() -> Object.keys(arrivals[newest.input])"
   },
-  "64k3eefbq7": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1561:17 typeof settings[downloadedKey] === \"function\" -> true"
-  },
   "6gehj58ug3": {
     "reason": "With the index at -1 there is no result at -1, so the field names no result either way.",
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:159:54 selectedIndex >= 0 -> true"
@@ -711,25 +711,33 @@
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:272:56 [] -> [\"Stryker was here!\"]"
   },
-  "7449xvj4rb": {
-    "reason": "useModelDownloads stores only an answer with a models list (hasModels), so the user models are null or have their list.",
-    "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:444:53 ?. -> ."
-  },
   "79znk3ng2h": {
     "reason": "matches() reads only the type of each default, so any string works.",
     "where": "src-ui/logics/common/initializationFields.ts:60:66 \"\" -> \"Stryker was here!\""
+  },
+  "7aog9ys00": {
+    "reason": "No save waits once the saved value went away or the form was put back, and the draft is not dirty then, so the one commit a left-over again flag asks for after the next save finds nothing to send.",
+    "where": "src-ui/logics/voice/useSettingsDraft.tsx:136:29 false -> true"
+  },
+  "7cvpqr6759": {
+    "reason": "The first drawing brings the state in step with open either way: started closed while open is true, it is set to open with the same key (it was not leaving), so the content is drawn and nothing leaves.",
+    "where": "packages/segal/src/motion.ts:150:63 open === true -> false"
   },
   "7v247qiyl0": {
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:397:8 [] -> [\"Stryker was here!\"]"
   },
-  "7vs82sochd": {
-    "reason": "Versions are only compared for equality; counting down tells requests apart the same way.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:154:51 control.version++ -> control.version--"
-  },
   "89lc90xp9u": {
     "reason": "rejectExpectedExit removes only the expected exits of the answer's own endpoint, and expectBackendExit makes them only for shutdown and the updates, so another failed answer removes nothing.",
     "where": "src-ui/logics/useReceiveRoutes.ts:485:32 isBackendUpdate(endpoint) || endpoint === \"/run/shutdown\" -> true"
+  },
+  "8dovv340ij": {
+    "reason": "The tracker is made once for the form's life (useState), so the effect that disposes it runs once either way.",
+    "where": "src-ui/logics/configs/useSaveMachine.ts:16:46 [tracker] -> []"
+  },
+  "8ezhgu5hau": {
+    "reason": "The reads of a stopped run are never answered, and the next run's first read sent again for the endpoint replaces the entry before any answer can name it: only memory differs.",
+    "where": "src-ui/logics/common/pendingRequestRecovery.ts:285:9 latest.clear(); -> ;"
   },
   "9kvul0o75j": {
     "reason": "The bar draws a result's words only while the query has more than spaces, so only an empty label reaches this line, and an empty label draws nothing whether the part returns null, an empty string, true or false.",
@@ -763,10 +771,6 @@
     "reason": "Only the OCR page has a text named source_language.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:191:21 tab === \"ocr\" -> true"
   },
-  "c6vmy4mb16": {
-    "reason": "reportConflict runs only with a key to report: conflict() is false without one and the plugin trial runs only for a key, so the fallback list is never used.",
-    "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:355:97 [] -> [\"Stryker was here!\"]"
-  },
   "ce42w7uh1l": {
     "reason": "String() returns a string unchanged, so a saved key reads the same either way.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/transcription/Transcription.tsx:416:46 typeof value === \"string\" -> false"
@@ -783,6 +787,10 @@
     "reason": "After disposal the old owner fails isCurrent and no listener is current, so nothing reads what this pause resets; the next registration, or a reconnect timer left running, pauses for itself first.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:105:5 pauseShortcuts(); -> ;"
   },
+  "d4u3dfszrg": {
+    "reason": "useMainFunction always gives the listening and chat reading statuses (store atoms), so the optional chaining in the report's dependency list never short-circuits.",
+    "where": "src-ui/views/app/_app_controllers/CompanionController.tsx:156:12 ?. -> ."
+  },
   "d6gn3xaczg": {
     "reason": "flow is not nullish here: the check before it returned for that.",
     "where": "src-ui/logics/flow/flowGraph.ts:57:30 ?. -> ."
@@ -790,10 +798,6 @@
   "d9gqbdggg2": {
     "reason": "The bar draws the results only while the query has more than spaces, so the trimmed query is never empty here.",
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:25:9 !q -> false"
-  },
-  "dj2eqjhf9h": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1558:17 typeof settings[updateDownloadProgressKey] === \"function\" -> true"
   },
   "dk76y4e5pj": {
     "reason": "An empty, null or undefined value parses to NaN, and the branch for NaN does exactly what the empty value's branch does: it puts back the last value saved.",
@@ -815,14 +819,6 @@
     "reason": "A key with no text in either language is not labelled either, so the next check skips it the same way.",
     "where": "src-ui/logics/configs/config_page_setter/_aux/useConfigSearch.ts:154:21 !curVal && !enVal -> false"
   },
-  "fgke2j7b33": {
-    "reason": "useSettingsLogics always makes these five functions for a weight list, so the check is always true there.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1560:17 typeof settings[pendingKey] === \"function\" -> true"
-  },
-  "fm3beqnr2a": {
-    "reason": "At the limit itself, keeping the number and setting it to the limit give the same number.",
-    "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/threshold_entry/ThresholdEntry.tsx:107:58 num > props.max -> num >= props.max"
-  },
   "ga1yx9qeac": {
     "reason": "The only merged routes are the weight template's get and set routes, made twice with the same namespace, hook and function, so either operand gives the same value.",
     "where": "src-ui/logics/useReceiveRoutes.ts:879:17 existing.ns ?? gen.ns -> (existing.ns && gen.ns)"
@@ -831,10 +827,6 @@
     "reason": "With no origin the main screen falls back to your language, the origin it starts with.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:94:27 'your' -> ''"
   },
-  "gmnndhkq1x": {
-    "reason": "The first drawing brings the state in step with open either way: started closed while open is true, it is set to open with the same key (it was not leaving), so the content is drawn and nothing leaves.",
-    "where": "src-ui/views/kit/motion.ts:150:63 open === true -> false"
-  },
   "gtvqcj99lt": {
     "reason": "finishResync returns at once for an endpoint the resync does not wait for, and it waits only for the five reads, which all have a read atom.",
     "where": "src-ui/logics/main/languageMutations.ts:140:9 read -> true"
@@ -842,10 +834,6 @@
   "guqzmwhrvi": {
     "reason": "A kind ticked twice is listed twice, but every reader asks only whether the kind is included, and unticking removes every copy.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:279:124 k !== kind -> true"
-  },
-  "h4g2h8vrz6": {
-    "reason": "A placeholder string in place of the empty file kinds names, letter by letter, no file of the model, so no file row is listed either way.",
-    "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/UserModels.tsx:43:51 [] -> [\"Stryker was here!\"]"
   },
   "h6tvpaeh0v": {
     "reason": "Object.values of a number, a boolean or a function without fields is empty, so the list stays empty as before.",
@@ -867,10 +855,6 @@
     "reason": "readBackendResponse makes every endpoint a string, so the fallback after ?? is never used.",
     "where": "src-ui/logics/useReceiveRoutes.ts:711:107 \"500\" -> \"\""
   },
-  "ik87jxkif8": {
-    "reason": "At the limit itself, keeping the number and setting it to the limit give the same number.",
-    "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/threshold_entry/ThresholdEntry.tsx:109:47 num < props.min -> num <= props.min"
-  },
   "ila77b5ctp": {
     "reason": "Each meter is drawn only for its own source (SliderAndMeter picks it by the same id), so the other half of the label's condition is never taken.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/slider_and_meter/SliderAndMeter.tsx:67:93 \"vr_panel.speaker_threshold\" -> \"\""
@@ -878,10 +862,6 @@
   "iy86bs7o2g": {
     "reason": "Closing leaves no dialog to read the consent, and the review button sets it to false again before the next one opens.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/ModelDownloads.tsx:250:72 false -> true"
-  },
-  "iyjd0nsg2k": {
-    "reason": "A recipient's list always has an index, so the fallback index is never used.",
-    "where": "src-ui/views/vr/VrLanguageWindow.tsx:251:116 -1 -> +1"
   },
   "j6ryjvu9oi": {
     "reason": "portalLostHandler is set only together with portalPaused = false for the current listener and clears itself when called, so a stale listener that calls it makes the one call the current listener would have made.",
@@ -899,9 +879,9 @@
     "reason": "The effect's dependencies are a constant list either way, so it runs once, when the editor is first drawn.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/vr/Vr.tsx:201:100 [] -> [\"Stryker was here!\"]"
   },
-  "l62kc16xjp": {
-    "reason": "updateFromBackend is one of the common fields copied above for every setting, so copying it again here changes nothing.",
-    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1565:17 typeof settings[updateFromBackendKey] === \"function\" -> false"
+  "kwokrdxw5a": {
+    "reason": "logDirectoryErrorKey takes any code it does not know, the empty one too, as log_directory_invalid, so the fallback code and an empty one give the same words.",
+    "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/AdvancedSettings.tsx:253:97 \"log_directory_invalid\" -> \"\""
   },
   "la2qvp1xc8": {
     "reason": "No setting uses the get_list template or an empty template id, so this check never leaves a setting's set route out.",
@@ -911,9 +891,9 @@
     "reason": "Every static route is an object with an endpoint, so the check never skips one.",
     "where": "src-ui/logics/useReceiveRoutes.ts:859:18 ?. -> ."
   },
-  "lpw8zq5jmt": {
-    "reason": "Only digits reach this point and an empty value has returned already, so the number is never NaN.",
-    "where": "src-ui/views/app/config_page/setting_section/setting_box/_components/threshold_component/threshold_entry/ThresholdEntry.tsx:106:13 !Number.isNaN(num) -> true"
+  "mf06uf2ue0": {
+    "reason": "editedSince is read only while a save waits, and sending a save sets it to false, so its value in the idle machine is never read.",
+    "where": "src-ui/logics/configs/saveMachine.ts:53:76 false -> true"
   },
   "mjkmljnn5n": {
     "reason": "At the limit itself, keeping the number and setting it to the limit give the same number.",
@@ -926,10 +906,6 @@
   "n0p7w6fey0": {
     "reason": "A missing value only reaches the 24-character test as a short string, and the placeholder is 17 characters, also short.",
     "where": "src-ui/views/vr/VrSettingsRows.tsx:69:37 \"\" -> \"Stryker was here!\""
-  },
-  "n995ej7mm4": {
-    "reason": "left reads nothing from the drawing (it changes the state through an updater), so any list of dependencies that never changes keeps the same function, as the empty one does.",
-    "where": "src-ui/views/kit/motion.ts:162:8 [] -> [\"Stryker was here!\"]"
   },
   "nbcbao9eva": {
     "reason": "Each meter is drawn only for its own source (SliderAndMeter picks it by the same id), so the other half of the label's condition is never taken.",
@@ -1007,10 +983,6 @@
     "reason": "With the index at -1 the result there is missing and Enter falls back to the first result; at 0 the highlighted result is that same first result, so the same result is chosen either way.",
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:112:17 selectedIndex >= 0 -> true"
   },
-  "sbtarrmxnw": {
-    "reason": "A recipient's list always has an index, so the fallback index is never used.",
-    "where": "src-ui/views/vr/VrLanguageWindow.tsx:234:74 -1 -> +1"
-  },
   "scmwbayr5z": {
     "reason": "The bar draws a result's words only while the query has more than spaces, so only an empty label reaches this line, and an empty label draws nothing whether the part returns null, an empty string, true or false.",
     "where": "src-ui/views/app/config_page/search_bar/SearchBar.tsx:23:33 text || null -> (text && null)"
@@ -1039,10 +1011,6 @@
     "reason": "normalizeRegion right after clamps the width to 1 - x and the height to 1 - y, the same bound this shrink sets, so the region comes out the same.",
     "where": "src-ui/logics/configs/ocrReadiness.ts:33:79 1 - MIN_REGION_SIDE -> 1 + MIN_REGION_SIDE"
   },
-  "tkbl6f4ole": {
-    "reason": "A registration without endpoints is never looked up, so a placeholder endpoint is never sent.",
-    "where": "src-ui/logics/common/pendingRequestRecovery.ts:145:61 [] -> [\"Stryker was here!\"]"
-  },
   "tnp9kufx69": {
     "reason": "This form never edits the engine (the RVC page's button switches it through the backend), so its label is never asked for.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/DirectVoiceSettings.tsx:97:103 \"voice.vc_engine\" -> \"\""
@@ -1054,6 +1022,10 @@
   "tsn1jh1yn3": {
     "reason": "portalLost runs only through portalLostHandler, which a bind sets after registerShortcuts paused and so cleared any reconnect timer, and the timer is set only after the handler is cleared, so none is pending here.",
     "where": "src-ui/logics/configs/config_page_setter/hotkeys/useHotkeys.ts:193:9 clearTimeout(portalReconnectTimer); -> ;"
+  },
+  "uk5ol2ormk": {
+    "reason": "useSettingsLogics always makes both of these functions for a weight list, so the check is always true there.",
+    "where": "src-ui/logics/configs/config_page_setter/ui_config_setter.ts:1784:17 typeof settings[downloadedKey] === \"function\" -> true"
   },
   "usaqw9aqbx": {
     "reason": "normalizeRegion right after clamps the width to 1 - x and the height to 1 - y, the same bound this shrink sets, so the region comes out the same.",
@@ -1074,6 +1046,10 @@
   "vb0q8etmm0": {
     "reason": "On the RVC page the conversion is always shown and always RVC, so the other half of the condition is already true.",
     "where": "src-ui/views/app/config_page/setting_section/setting_box/advanced_settings/DirectVoiceSettings.tsx:160:10 variant === \"rvc\" -> false"
+  },
+  "vtasb58zdk": {
+    "reason": "The VR panel runs no receive routes, so nothing ever looks up a line it relayed in the recovery: keeping one changes only the memory the VR panel holds until the session stops, never what it shows.",
+    "where": "src-ui/logics/common/ipcClient.ts:163:65 windowContext.is_vr_panel -> false"
   },
   "vxrnxibex": {
     "reason": "For a null response reply is null either way, so reply?.status reads undefined in both.",
@@ -1130,5 +1106,9 @@
   "yq17sr96um": {
     "reason": "The effect runs only when the view's key changes, so the key it saw last always differs from the new one.",
     "where": "src-ui/views/vr/VrLanguageWindow.tsx:176:13 previousView.current === viewKey -> false"
+  },
+  "zmljk8zn7r": {
+    "reason": "left reads nothing from the drawing (it changes the state through an updater), so any list of dependencies that never changes keeps the same function, as the empty one does.",
+    "where": "packages/segal/src/motion.ts:162:8 [] -> [\"Stryker was here!\"]"
   }
 }

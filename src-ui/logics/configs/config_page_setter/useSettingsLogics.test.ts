@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { fieldOf, hooks, loadModule, unchecked } from "../../test/hookHarness.ts";
@@ -8,25 +9,34 @@ import type { SentRequest, SettingsList } from "../../test/settingsHarness.ts";
 import * as utils from "../../utils.ts";
 import { ctranslate2_weight_type_status } from "../../ui_configs.ts";
 import type { SaveButtonLogicOptions, SettingLogicsEntry, SliderLogicOptions } from "./useSettingsLogics.ts";
-import type { StdoutResult } from "../../common/useStdoutToPython.ts";
-import * as fieldErrors from "../fieldErrors.ts";
+import type { Answer, WriteOptions } from "../../common/ipcClient.ts";
+import { requestClock } from "../../test/featureAnswers.ts";
 
 // A save the test answers later, with the value it was asked to save.
 interface PendingSave {
     value: unknown;
+    // What the save said of itself (#1328).
+    write: unknown;
     resolve: (answer: unknown) => void;
 }
+
+// A field's setter whose saves the test answers later. Each save's request keeps the clock the
+// tracker would (requestClock): its wait runs out unless the test answers first.
+const waitingSave = (requests: PendingSave[]): SaveButtonLogicOptions["setFunction"] => (value, write) => {
+    const clock = requestClock(write);
+    return new Promise<Answer>(resolve => requests.push({ value, write, resolve: answer => { clock.end(); resolve(unchecked<Answer>(answer)); } }));
+};
 
 async function setup(context: TestContext) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), requests: PendingSave[] = [];
     context.onTestFinished(() => runtime.unmount());
-    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@logics_common": {}, "@utils": {},
     });
     const props: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: value => new Promise<StdoutResult>(resolve => requests.push({ value, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })) };
+        setFunction: waitingSave(requests) };
     let last: ReturnType<typeof useSaveButtonLogic> | undefined;
     const render = () => {
         runtime.render(useSaveButtonLogic, props);
@@ -106,7 +116,7 @@ test("a field that saves by itself says a failed save under it and keeps the val
 test("a key left empty is put back, and only Enter on the empty field deletes it", async context => {
     const s = await setup(context);
     let deletes = 0;
-    s.props.deleteFunction = async () => { deletes += 1; return unchecked<StdoutResult>({ status: 200, result: "" }); };
+    s.props.deleteFunction = async () => { deletes += 1; return unchecked<Answer>({ status: 200, result: "" }); };
     s.render();
     s.render().onChangeFunction("");
     await s.render().leaveFunction?.();
@@ -118,28 +128,54 @@ test("a key left empty is put back, and only Enter on the empty field deletes it
     assert.equal(deletes, 1, "Enter on the empty field deletes the key");
 });
 
-// A refusal of the field's own save is said under it in its code's words (fieldErrors.ts).
-test("a field that saves by itself waits for its own answer and says a coded refusal in that code's words", async context => {
-    const fieldErrors = await import("../fieldErrors.ts");
+test("leaving a field saves a changed value as Enter does, and a key typed in a key's field is saved", async context => {
     const s = await setup(context);
-    s.props.endpoint = "/set/data/openai_auth_key";
+    s.render();
+    s.render().onChangeFunction("new");
+    const leaving = s.render().leaveFunction?.();
+    assert.deepEqual(s.requests.map(request => request.value), ["new"]);
+    s.requests[0].resolve({ status: 200, result: "new" }); await leaving;
+    let deletes = 0;
+    s.props.variable = "new";
+    s.props.deleteFunction = async () => { deletes += 1; return unchecked<Answer>({ status: 200, result: "" }); };
+    s.render().onChangeFunction("sk-typed");
+    void s.render().leaveFunction?.();
+    assert.deepEqual([s.requests.map(request => request.value), deletes], [["new", "sk-typed"], 0]);
+});
+
+test("leaving a key's field that was never set sends nothing", async context => {
+    const s = await setup(context);
+    // An unset key is null (initializationFields.ts lets the credentials be unset).
+    s.props.variable = null;
+    s.props.deleteFunction = async () => assert.fail("nothing to delete");
+    s.render();
+    await s.render().leaveFunction?.();
+    assert.equal(s.requests.length, 0);
+    assert.equal(s.render().variable, null);
+});
+
+// A refusal of the field's own save is said under it in its code's words (#1111). The save says so
+// of itself (#1328), so the receive routes raise no notice for it as well.
+test("a field that saves by itself says a coded refusal in that code's words, and its save says the field says it", async context => {
+    const s = await setup(context);
     s.render();
     s.render().onChangeFunction("sk-bad");
     const saving = s.render().saveFunction();
     s.requests[0].resolve({ status: 400, result: { error_code: "AUTH_OPENAI_FAILED", data: "old" } }); await saving;
-    assert.equal(fieldErrors.takeInlineRefusal("/set/data/openai_auth_key"), true, "the refusal is the field's to say");
+    const { late, ...write } = unchecked<WriteOptions>(s.requests[0].write);
+    assert.deepEqual([write, late?.afterMs], [{ errorPolicy: "inline" }, 5000], "the save's wait goes with its request");
     assert.deepEqual(s.render().error, ["backend_errors.AUTH_OPENAI_FAILED", "config_page.auto_save.save_failed"]);
     s.render().onChangeFunction("sk-good");
     const accepted = s.render().saveFunction();
     s.props.variable = "sk-good";
     s.requests[1].resolve({ status: 200, result: "sk-good" }); await accepted;
-    assert.equal(fieldErrors.takeInlineRefusal("/set/data/openai_auth_key"), false, "an accepted save leaves no refusal to take");
+    assert.equal(s.render().error, null, "an accepted save takes the words away");
 });
 
 test("batched transport failure and thrown saves preserve text until explicit discard", async context => {
     const s = await setup(context);
     s.render().onChangeFunction("draft");
-    s.props.setFunction = async () => false;
+    s.props.setFunction = async () => false as const;
     await s.render().saveFunction();
     assert.equal(s.render().variable, "draft");
     assert.equal(s.entry?.saveState, "save_failed");
@@ -174,7 +210,7 @@ test("VR sliders can hand edits to the parent debounce synchronously", async () 
     const writes: number[] = [], runtime = hooks();
     const props: SliderLogicOptions = { variable: 0, min: 0, max: 1, setter_timing: "on_change", debounce_ms: 0,
         setterFunction: value => writes.push(value) };
-    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@logics_common": {}, "@utils": {}, 
     });
     // Set for both timings; a missing one fails on the assertion below, as the TypeError did.
@@ -199,15 +235,21 @@ test("text acknowledgement preserves an edit back to the old value in a batched 
 // useSettingsLogics with a store of the test's own: each named setting's store hook gives what the
 // test put there, and a setting that is not named has no store hook.
 async function loadTemplates(stores: Record<string, Record<string, unknown>>) {
-    const runtime = hooks(), sent: SentRequest[] = [];
-    const logics = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const runtime = hooks(), sent: SentRequest[] = [], requested: unknown[][] = [];
+    const logics = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": { getStoreHook: (name: string) => name in stores ? () => stores[name] : undefined },
         "@utils": utils, "@logics_common": { useNotificationStatus: () => ({ showNotification_SaveSuccess: () => {} }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...request: SentRequest) => { sent.push(request); return true; } }) },
-        
+        // The commands the settings send, and the requests, which the core takes with the value sent.
+        "../../common/ipcClient.ts": {
+            sendCommand: async (...request: SentRequest) => { sent.push(request); return true; },
+            requestCommand: async (endpoint: string, data: unknown, options: unknown) => {
+                requested.push([endpoint, data, options]);
+                return { ok: true, endpoint, status: 200, result: data };
+            },
+        },
     });
     const settings = (list: readonly SettingLogicsEntry[], category = "Test") => runtime.render(() => logics.useSettingsLogics(list, category)).settings;
-    return { sent, settings, logics, runtime };
+    return { sent, requested, settings, logics, runtime };
 }
 // A store hook's fields for a setting named name: its value, and the updates and waits it records.
 const storeOf = (name: string, data: unknown = null) => {
@@ -258,22 +300,19 @@ test("only the settings of the category asked for are made, and one without a st
     assert.deepEqual(Object.keys(settings).sort(), ["currentKept", "getKept", "setKept", "setSuccessKept", "updateFromBackendKept", "updateKept"]);
 });
 
-test("a store without update or pending functions takes no answers, and the weights' changes stop there", async () => {
-    // Fields that are not functions, given on purpose.
-    const t = await loadTemplates({ Bare: { currentBare: { state: "ok", data: 1 }, updateBare: "update", pendingBare: true },
-        Weights: { currentWeights: { state: "ok", data: [] }, updateWeights: {} } });
-    const settings = t.settings([
-        { Category: "Test", Base_Name: "Bare", logics_template_id: "get_set", base_endpoint_name: "bare" },
-        { Category: "Test", Base_Name: "Weights", logics_template_id: "weight_download_status", base_endpoint_name: "weights" },
-    ]);
-    await run(settings, "getBare");
-    await run(settings, "setBare", 2);
-    run(settings, "setSuccessBare", 2);
-    run(settings, "updateFromBackendBare", 3);
-    assert.deepEqual(t.sent, [["/get/data/bare"], ["/set/data/bare", 2]]);
-    for (const [name, value] of [["pendingWeights", "w"], ["downloadedWeights", "w"], ["updateDownloadedWeights", {}], ["updateDownloadProgressWeights", { weight_type: "w", progress: 1 }]] as const) {
-        assert.throws(() => run(settings, name, value), { name: "TypeError", message: "[useSettingsLogics] updateWeights is not a function" }, name);
-    }
+// #1327: a setting's set and delete only send without a write option. With one (AWAIT_ANSWER, or the
+// error policy of a field that says its own refusal) they request, and give the core's line.
+test("a setting's set and delete send without a write option, and request with one", async () => {
+    const kept = storeOf("Kept", "a");
+    const t = await loadTemplates({ Kept: kept.fields });
+    const settings = t.settings([{ Category: "Test", Base_Name: "Kept", logics_template_id: "get_set_delete", base_endpoint_name: "kept" }]);
+    assert.equal(await run(settings, "setKept", "b"), true);
+    assert.deepEqual(await run(settings, "setKept", "c", { errorPolicy: "inline" }), { endpoint: "/set/data/kept", status: 200, result: "c" });
+    assert.deepEqual(await run(settings, "deleteKept", undefined, {}), { endpoint: "/delete/data/kept", status: 200, result: undefined });
+    assert.equal(await run(settings, "deleteKept"), true);
+    assert.deepEqual(t.sent, [["/set/data/kept", "b"], ["/delete/data/kept", undefined]]);
+    assert.deepEqual(t.requested, [["/set/data/kept", "c", { errorPolicy: "inline" }], ["/delete/data/kept", undefined, {}]]);
+    assert.deepEqual(kept.waits, ["Kept", "Kept", "Kept", "Kept"]);
 });
 
 test("a list answer becomes id and label pairs, and a transform the logic does not know stops with its name", async () => {
@@ -288,16 +327,17 @@ test("a list answer becomes id and label pairs, and a transform the logic does n
     assert.deepEqual(pairs.updates, [[{ id: "a", label: "a" }, { id: 2, label: 2 }, { id: null, label: null }]]);
     assert.throws(() => run(settings, "updateFromBackendPairs", "a"), { name: "TypeError", message: "[transformResponse] arrayToIdLabel expects a list." });
     assert.throws(() => run(settings, "updateFromBackendOdd", []),
-        { name: "Error", message: "[transformResponse] Unknown transform name: \"toSomething\". Please add it to the switch in useSettingsLogics.ts." });
+        { name: "Error", message: "[transformResponse] Unknown transform name: \"toSomething\". Please add it to the switch in settingAnswers.ts." });
 });
 
-test("a switch whose value is not a record of the store reads as off", async () => {
-    // A value of the wrong shape, given on purpose: a function that has a data field.
-    const odd = Object.assign(() => {}, { data: true });
-    const t = await loadTemplates({ Flag: { currentFlag: odd, updateFlag: () => {} } });
-    const settings = t.settings([{ Category: "Test", Base_Name: "Flag", logics_template_id: "toggle_enable_disable", base_endpoint_name: "flag" }]);
-    run(settings, "toggleFlag");
-    assert.deepEqual(t.sent, [["/set/enable/flag"]]);
+test("a switch whose value is true or false is on when it is true", async () => {
+    for (const [data, sent] of [[true, "/set/disable/flag"], [false, "/set/enable/flag"]] as const) {
+        const flag = storeOf("Flag", data);
+        const t = await loadTemplates({ Flag: flag.fields });
+        const settings = t.settings([{ Category: "Test", Base_Name: "Flag", logics_template_id: "toggle_enable_disable", base_endpoint_name: "flag" }]);
+        run(settings, "toggleFlag");
+        assert.deepEqual([t.sent, flag.waits], [[[sent]], ["Flag"]], String(data));
+    }
 });
 
 test("a switch whose answer is an object is on by its enabled field", async () => {
@@ -307,7 +347,8 @@ test("a switch whose answer is an object is on by its enabled field", async () =
         [{ available: true, enabled: false }, "/set/enable/steamvr_auto_launch"],
         [{ available: false, reason: "steamvr_not_running", enabled: null }, "/set/enable/steamvr_auto_launch"],
     ] as const) {
-        const t = await loadTemplates({ SteamVrAutoLaunch: { currentSteamVrAutoLaunch: { state: "ok", data }, updateSteamVrAutoLaunch: () => {} } });
+        const t = await loadTemplates({ SteamVrAutoLaunch: { currentSteamVrAutoLaunch: { state: "ok", data }, updateSteamVrAutoLaunch: () => {},
+            pendingSteamVrAutoLaunch: () => {} } });
         const settings = t.settings([{ Category: "Test", Base_Name: "SteamVrAutoLaunch", logics_template_id: "toggle_enable_disable", base_endpoint_name: "steamvr_auto_launch" }]);
         run(settings, "toggleSteamVrAutoLaunch");
         assert.deepEqual(t.sent, [[sent]], JSON.stringify(data));
@@ -332,7 +373,7 @@ test("only the VR settings have functions of their own", async () => {
 // --- The translation weights' list (weight_download_status) ----------------------------------
 
 const WEIGHTS = "CTranslate2WeightTypeStatus";
-const weightsOf = (s: SettingsList) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, `Atom_${WEIGHTS}`)).data;
+const weightsOf = (s: SettingsList) => s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, `Atom_${WEIGHTS}`)).data;
 const weights = async () => {
     const s = await loadSettingsList();
     const send = (name: string, ...args: unknown[]) => {
@@ -347,26 +388,24 @@ const weights = async () => {
     return { s, send, item, ids: ctranslate2_weight_type_status.map(entry => entry.id) };
 };
 
-test("a weight asked for waits, takes its progress in percent, and is ready once the backend says it is downloaded", async () => {
+// A weight comes from the model catalog's download (#1015): the core says so, and the setting sends
+// nothing of its own (#1052).
+test("a weight is on the PC once the backend says it is downloaded, and the list sends nothing", async () => {
     const w = await weights();
     const [first, second, third] = w.ids;
-    w.send("pending", first);
-    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_pending: true, job_id: null });
-    assert.deepEqual(w.item(second), ctranslate2_weight_type_status[1], "the others do not wait");
-    w.send("updateDownloadProgress", { weight_type: first, job_id: "job-1", progress: 0.25 });
-    w.send("updateDownloadProgress", { weight_type: second, job_id: "job-2", progress: 0.5 });
-    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_pending: true, job_id: "job-1", progress: 25 });
-    assert.deepEqual(w.item(second), ctranslate2_weight_type_status[1], "a weight that was not asked for takes no progress");
     w.send("downloaded", { weight_type: first, downloaded: false });
     w.send("downloaded", null);
-    assert.equal(fieldOf(w.item(first), "is_pending"), true, "a download that failed leaves the weight waiting for its notice");
+    assert.deepEqual(w.item(first), ctranslate2_weight_type_status[0], "a weight the core did not bring stays as it was");
     w.send("downloaded", { weight_type: first, downloaded: true });
-    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_pending: false, job_id: "job-1", progress: null, is_downloaded: true });
+    assert.deepEqual(w.item(first), { ...ctranslate2_weight_type_status[0], is_downloaded: true });
+    assert.deepEqual(w.item(second), ctranslate2_weight_type_status[1], "the others stay as they were");
     w.send("downloaded", third);
-    assert.deepEqual(w.item(third), { ...ctranslate2_weight_type_status[2], is_pending: false, progress: null, is_downloaded: true });
-    w.s.sent.length = 0;
-    w.send("download", { weight_type: second, consent: true });
-    assert.deepEqual(w.s.sent, [["/run/download_ctranslate2_weight", { weight_type: second, consent: true }]]);
+    assert.deepEqual(w.item(third), { ...ctranslate2_weight_type_status[2], is_downloaded: true });
+    const api = w.s.category("Translation");
+    for (const name of ["download", "pending", "updateDownloadProgress", "get", "set", "setSuccess"]) {
+        assert.equal(fieldOf(api, `${name}${WEIGHTS}`), undefined, name);
+    }
+    assert.deepEqual(w.s.sent, []);
 });
 
 test("the backend's list of downloaded weights marks the built-in ones and lists the user's own after them", async () => {
@@ -396,7 +435,7 @@ async function slider(context: TestContext, props: Partial<SliderLogicOptions> =
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), writes: number[] = [];
     context.onTestFinished(() => runtime.unmount());
-    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSliderLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@logics_common": {}, "@utils": {}, 
     });
     const options: SliderLogicOptions = { variable: 0, state: "ok", min: 0, max: 1, setterFunction: (value: number) => { writes.push(value); }, ...props };
@@ -547,12 +586,12 @@ async function field(context: TestContext, props: Partial<SaveButtonLogicOptions
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), requests: PendingSave[] = [], deletes: number[] = [];
     context.onTestFinished(() => runtime.unmount());
-    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, { "../fieldErrors.ts": fieldErrors,
+    const { useSaveButtonLogic } = await loadModule<typeof import("./useSettingsLogics.ts")>(new URL("./useSettingsLogics.ts", import.meta.url), runtime, {
         "@store": {}, "@utils": {}, "@logics_common": {},
     });
     const options: SaveButtonLogicOptions = { variable: "old", state: "ok",
         // Test data: the answers carry only the fields the save reads (no endpoint).
-        setFunction: value => new Promise<StdoutResult>(resolve => requests.push({ value, resolve: answer => resolve(unchecked<StdoutResult>(answer)) })),
+        setFunction: waitingSave(requests),
         ...props };
     const render = () => runtime.render(useSaveButtonLogic, options);
     // The field's state as the tests read it, from a render (the save bar that listed it is gone):
@@ -592,7 +631,7 @@ test("a second save while one is on its way sends nothing", async context => {
 
 test("an emptied field deletes the value where it can, and saves it empty where it cannot", async context => {
     for (const empty of ["", null]) {
-        const f = await field(context, { deleteFunction: async () => { f.deletes.push(1); return unchecked<StdoutResult>({ status: 200, result: "" }); } });
+        const f = await field(context, { deleteFunction: async () => { f.deletes.push(1); return unchecked<Answer>({ status: 200, result: "" }); } });
         f.render().onChangeFunction(empty);
         await f.render().saveFunction();
         assert.deepEqual([f.deletes, f.requests.length], [[1], 0], JSON.stringify(empty));
@@ -601,26 +640,27 @@ test("an emptied field deletes the value where it can, and saves it empty where 
         void plain.render().saveFunction();
         assert.deepEqual(plain.requests.map(request => request.value), [""], JSON.stringify(empty));
     }
-    const typed = await field(context, { deleteFunction: async () => false });
+    const typed = await field(context, { deleteFunction: async () => false as const });
     typed.render().onChangeFunction(" ");
     void typed.render().saveFunction();
     assert.deepEqual(typed.requests.map(request => request.value), [" "], "a field with text is saved, not deleted");
 });
 
-test("a save waits for an answer with a status, and gives up after five seconds", async context => {
+// #1327: the save's wait is its request's clock, which ends with the request. An answer without a
+// status (a setter of another shape; the setters give the core's line or false) leaves nothing to
+// wait for: the save is not confirmed at once, as one whose answer could not be read.
+test("a save answered without a status is not confirmed, and waits for nothing more", async context => {
     for (const answer of [true, null, {}, { result: "x" }]) {
         const f = await field(context);
         f.render().onChangeFunction("new");
         const saving = f.render().saveFunction();
         f.render();
+        assert.equal(f.entry?.saveState, "saving", JSON.stringify(answer));
         f.requests[0].resolve(answer);
         assert.deepEqual(await saving, answer);
         f.render();
-        assert.equal(f.entry?.saveState, "saving", JSON.stringify(answer));
-        vi.advanceTimersByTime(4999); f.render();
-        assert.equal(f.entry?.saveState, "saving");
-        vi.advanceTimersByTime(1); f.render();
-        assert.equal(f.entry?.saveState, "save_failed");
+        assert.deepEqual([f.entry?.saveState, f.render().error], ["save_failed", SAVE_FAILED], JSON.stringify(answer));
+        assert.equal(vi.getTimerCount(), 0, "no wait is left");
     }
 });
 
@@ -673,11 +713,12 @@ test("a save that fails after a newer save began leaves the newer one alone", as
     const f = await field(context);
     f.render().onChangeFunction("first");
     let fail: (reason: Error) => void = () => {};
-    f.options.setFunction = () => new Promise<StdoutResult>((_, reject) => { fail = reject; });
+    // Its request is never answered: the save's wait runs out on its clock.
+    f.options.setFunction = (_value, write) => { requestClock(write); return new Promise<Answer>((_, reject) => { fail = reject; }); };
     const first = f.render().saveFunction();
     f.render();
     vi.advanceTimersByTime(5000); f.render();
-    f.options.setFunction = value => new Promise<StdoutResult>(resolve => f.requests.push({ value, resolve: answer => resolve(unchecked<StdoutResult>(answer)) }));
+    f.options.setFunction = waitingSave(f.requests);
     const second = f.render().saveFunction();
     f.render();
     fail(new Error("late"));
@@ -821,4 +862,99 @@ test("while its setting waits, a field that saves by itself keeps the note on a 
     f.render();
     await f.render().saveFunction();
     assert.equal(f.render().error, "not that");
+});
+
+// The UI's own code, tests left out.
+const sources = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+    entry.isDirectory() ? sources(new URL(`${entry.name}/`, dir))
+        : /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [new URL(entry.name, dir)] : []);
+// The object that starts at `start` (an opening brace), up to the brace that closes it.
+const objectAt = (text: string, start: number) => {
+    let depth = 0;
+    for (let index = start; index < text.length; index++) {
+        if (text[index] === "{") depth++;
+        else if (text[index] === "}" && --depth === 0) return text.slice(start, index + 1);
+    }
+    assert.fail(`no end to the object at ${start}`);
+};
+
+// #1328: a field that saves by itself gives its write the inline policy, so the receive routes
+// raise no notice for the refusal it says, and the save's wait for its answer (#1327). A setting's
+// own setter passes them on; a function of the field's own has to pass them on too, which
+// TypeScript cannot hold it to (a function with fewer parameters fits the type).
+test("every field that saves by itself passes its write's policy on to the setter", () => {
+    const fields = sources(new URL("../../../", import.meta.url)).flatMap(file => {
+        const text = readFileSync(file, "utf8");
+        return [...text.matchAll(/useSaveButtonLogic\(\{/g)].map(match => ({ file: file.pathname, options: objectAt(text, (match.index ?? 0) + match[0].length - 1) }));
+    });
+    assert.ok(fields.length > 20, String(fields.length));
+    for (const { file, options } of fields) {
+        for (const name of ["setFunction", "deleteFunction"]) {
+            const given = new RegExp(`\\b${name}:\\s*([^\\n]+)`).exec(options)?.[1];
+            if (given === undefined) continue;
+            // A setter as it is, or an arrow that hands `write` to it.
+            assert.ok(/^[\w.[\]`${}]+,?$/.test(given.trim()) || /^\(value: unknown, write: WriteOptions\) => \w+\(.*, write\),?$/.test(given.trim()),
+                `${name} in ${file} passes the write on: ${given}`);
+        }
+    }
+});
+
+// #1332: a save not answered in time no longer holds the field. It is said under the field; an edit
+// is then unsaved, a refresh is followed again, and the field saves again.
+test("a save not answered in time leaves the field free to be edited, follow a refresh and save again", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("first");
+    const first = s.render().saveFunction(); s.render();
+    vi.advanceTimersByTime(5000);
+    assert.equal(s.render().saveState, "save_failed");
+    assert.equal(s.render().error, "config_page.auto_save.save_failed");
+    s.render().onChangeFunction("second");
+    assert.deepEqual([s.render().saveState, s.render().error], ["unsaved", null], "an edit after the wait is an edit");
+    s.render().revert();
+    s.props.variable = "refreshed";
+    assert.deepEqual([s.render().variable, s.render().saveState], ["refreshed", "saved"], "an untouched field follows a refresh");
+    s.render().onChangeFunction("third");
+    const third = s.render().saveFunction(); s.render();
+    assert.deepEqual(s.requests.map(request => request.value), ["first", "third"]);
+    // The first save's answer after all: it no longer says how the field was saved.
+    s.requests[0].resolve({ status: 200, result: "first" }); await first;
+    assert.deepEqual([s.render().variable, s.render().saveState], ["third", "saving"]);
+    s.requests[1].resolve({ status: 200, result: "third" }); await third;
+    assert.deepEqual([s.render().variable, s.render().saveState], ["third", "saved"]);
+});
+
+test("a late answer to a save not answered in time still says how it went while the field is untouched", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("slow");
+    const saving = s.render().saveFunction(); s.render();
+    vi.advanceTimersByTime(5000);
+    assert.equal(s.render().saveState, "save_failed");
+    s.requests[0].resolve({ status: 200, result: "slow" }); await saving;
+    assert.deepEqual([s.render().saveState, s.render().error], ["saved", null]);
+});
+
+test("the answer to a save put back changes nothing, and the field still follows a refresh", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("first");
+    const saving = s.render().saveFunction(); s.render();
+    s.render().revert();
+    s.requests[0].resolve({ status: 200, result: "first" }); await saving;
+    assert.deepEqual([s.render().variable, s.render().saveState], ["old", "saved"]);
+    s.props.variable = "refreshed";
+    assert.equal(s.render().variable, "refreshed", "the put-back field is untouched");
+});
+
+test("an edit back to the saved value is saved again without sending, and putting back clears a refused check", async context => {
+    const s = await setup(context);
+    s.render().onChangeFunction("x");
+    s.render().onChangeFunction("old");
+    assert.equal(s.render().saveState, "unsaved");
+    await s.render().saveFunction();
+    assert.deepEqual([s.render().saveState, s.requests.length], ["saved", 0]);
+    s.props.validate = (value: string) => value === "bad" ? "config_page.field_problem" : null;
+    s.render().onChangeFunction("bad");
+    await s.render().saveFunction();
+    assert.equal(s.render().error, "config_page.field_problem");
+    s.render().revert();
+    assert.deepEqual([s.render().error, s.render().variable, s.requests.length], [null, "old", 0]);
 });

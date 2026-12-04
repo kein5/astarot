@@ -9,7 +9,7 @@ implementation_checked: 2026-11-18
 implementation_note: native/tts の client.rs が audio/pcm と X-Sample-Rate を確かめ、受け取った PCM をサンプルの境界で渡す。リダイレクトは追わない。
 evidence:
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
-  - docs/voice-stack/core-integration.md
+  - docs/internals/core-integration.md
   - native/tts/README.md
   - native/tts/src/client.rs
 ---

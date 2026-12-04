@@ -22,13 +22,15 @@ test("K-02: settings turn a setting on or off with the kit's switch; a checkbox 
         if (/type="checkbox"/.test(text)) checkboxes.push(relative(settingBox, path).split(sep).join("/"));
     }
     assert.deepEqual(checkboxes.sort(), [
-        // Consent before a download, and to the license of a translation model.
-        "advanced_settings/ModelDownloads.tsx",
+        // Consent before a download (the review the model catalogs share, #1332), and to the license
+        // of a translation model.
+        "advanced_settings/catalogCard.tsx",
         "advanced_settings/VcRuntimeSetup.tsx",
-        "ocr/OcrModels.tsx",
         "translation/Translation.tsx",
         // Talk AI's consent that the people around hear the answer in the virtual microphone (#388).
         "talk_ai/TalkAiDialogs.tsx",
+        // The proxy conversation's first-run checks before its consent (#1564).
+        "talk_ai/TalkAiProxyDialog.tsx",
         // The speech server forms' on/off checkboxes (HintCheck in SpeechServers.tsx, and
         // RealtimeASRSettings.tsx): an open pull request (#1154) changes those forms, so they follow it.
         "_components/hint/HintCheck.tsx",

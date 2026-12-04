@@ -1,7 +1,6 @@
 import * as routeState from "../../../../../../logics/voice/routeState.ts";
 import * as directVoiceDraft from "../../../../../../logics/voice/directVoiceDraft.ts";
 import * as rvcStartOptions from "../../../../../../logics/voice/rvcStartOptions.ts";
-import * as voiceErrorTextModule from "../../../../../../logics/voice/voiceErrorText.ts";
 import * as voiceAudition from "../../../../../../logics/voice/voiceAudition.ts";
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
@@ -12,22 +11,27 @@ interface Options {
     seed?: string;
     instructions?: string;
     modelOptions?: Record<string, unknown>;
+    // The speech servers' rows (useSpeechServers().state), by role.
+    servers?: Record<string, unknown>;
     // The page's words; the harness's own gives the key alone.
     t?: (key: string, values?: Record<string, unknown>) => string;
 }
 
-async function setup({ seed = "invalid", instructions = "\u0001", modelOptions = {}, t }: Options = {}) {
+async function setup({ seed = "invalid", instructions = "\u0001", modelOptions = {}, servers = {}, t }: Options = {}) {
     const runtime = hooks();
     const draft = { japanese_seed: seed, japanese_instructions: instructions, japanese_server: "external", japanese_url: "" };
-    const { GenerationOptions, validGenerationOptions } = await loadModule<typeof import("./GenerationOptions.tsx")>(new URL("./GenerationOptions.tsx", import.meta.url), runtime, {
-        "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: draft, modelOptions, send: () => {} }) },
-        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: {} }) },
+    // What the page asks the core for.
+    const sent: unknown[][] = [];
+    const send = (...request: unknown[]) => { sent.push(request); };
+    const { GenerationOptions, validGenerationOptions, currentModelOptions } = await loadModule<typeof import("./GenerationOptions.tsx")>(new URL("./GenerationOptions.tsx", import.meta.url), runtime, {
+        "../../../../../../logics/voice/useVoice": { useVoice: () => ({ settings: draft, modelOptions, send }) },
+        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: servers }) },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
         "../_components/form_row/FormRow": { FormRow: "row" },
         "../_components/page_pointer/PagePointer": { PageLinkButton: "page-link", PagePointer: "page-pointer" }, "../_components/fold/Fold": { Fold: "fold" },
         ...(t ? { "@useI18n": { useI18n: () => ({ t }) } } : {}),
     });
-    return { runtime, draft, GenerationOptions, validGenerationOptions,
+    return { runtime, draft, sent, GenerationOptions, validGenerationOptions, currentModelOptions,
         render: () => runtime.render(GenerationOptions, { role: "japanese", draft, field: () => {}, errorId: "options-error" }) };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -110,8 +114,8 @@ const loadVoiceSettings = (s: Setup, runtime: HookRuntime, hints = false) =>
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: {} }) },
         "./EngineCatalog": { EngineCatalog: "engine-catalog" }, "./catalogLayout": { useCatalogLayout: () => "list" },
         "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (code: string) => code }) },
-        "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true },
-        "../device/VoiceRouteSettings": { VoiceRouteSummary: "route" }, "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" }, "./StopVoiceButton": { StopVoiceButton: "stop-voice" }, "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorTextModule,
+        "../tts/InAppVoicevox": { InAppVoicevoxSetup: "in-app-voicevox-setup", VOICEVOX_CORE: "voicevox_core", useInAppVoicevoxOffered: () => true }, "../tts/TtsEngine": { TtsEngine: "engine", TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true },
+        "../device/VoiceRouteSettings": { VoiceRouteSummary: "route" }, "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" }, "./StopVoiceButton": { StopVoiceButton: "stop-voice" },
         "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
         "./StatusLine": { StatusLine: "status" },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
@@ -174,7 +178,7 @@ for (const [pitch, rate, threads] of [[25, 0.5, 0], [0, -1, 0], [NaN, NaN, 0], [
         "../../../../../../logics/voice/directVoiceDraft": directVoiceDraft,
         "../../../../../../logics/voice/useVoice": { useVoice: () => ({ directState: { settings: draft }, directSources: {},
             settings: { routing: "managed" }, route: {}, send: () => {}, setDirectDraftBlocked: () => {} }), sourceKey: (value: unknown) => value },
-        "../device/VoiceRouteSettings": { VoiceRouteSummary: "route", VoiceRouteControls: "controls" }, "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" }, "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorTextModule,
+        "../device/VoiceRouteSettings": { VoiceRouteSummary: "route", VoiceRouteControls: "controls" }, "../tts/VirtualMicEntry": { VirtualMicEntry: "virtual-mic" },
         "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
         "./ModelDownloads": { ModelDownloads: "downloads" }, "./VcRuntimeSetup": { VcRuntimeSetup: "runtime" }, "./StatusLine": { StatusLine: "status" },
         "../_components/setup_section/SetupSection": { SetupSection: "setup" },
@@ -259,5 +263,75 @@ test("the seed's mode is the kit's Select: random clears the seed and fixed star
     s.draft.japanese_seed = "";
     const random = s.runtime.render(s.GenerationOptions, { role: "japanese", draft: s.draft, errorId: "options-error", field: () => {} });
     assert.equal(findIn(random, node => node.type === kitStandIns.Select).props.value, "random");
+    s.runtime.unmount();
+});
+
+// The bundled server has no saved URL: the model's options are asked of it once it runs, and the
+// check says it waits for the server until then.
+test("on the bundled server the options are asked for once the server runs, and the check waits for it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const servers: Record<string, unknown> = { japanese: { generation: 1, state: "preparing" } };
+    const s = await setup({ seed: "", instructions: "", servers });
+    s.draft.japanese_server = "bundled";
+    let tree = s.render(), check = findIn(tree, node => node.type === kitStandIns.Button);
+    assert.deepEqual(s.sent, []);
+    assert.equal(check.props.disabled, true);
+    const reason = findIn(tree, node => node.type === "p" && node.props.id === check.props["aria-describedby"]);
+    assert.equal(reason.props.children, "voice_ui.check_needs_server");
+    servers.japanese = { generation: 1, state: "ready", base_url: "http://127.0.0.1:5000" };
+    tree = s.render();
+    check = findIn(tree, node => node.type === kitStandIns.Button);
+    assert.deepEqual([check.props.disabled, check.props["aria-describedby"]], [false, undefined]);
+    const asked = ["/get/data/tts_model_options", { role: "japanese" }];
+    assert.deepEqual(s.sent, [asked]);
+    // It asks again every 10 seconds while the server runs, and when the check is pressed.
+    vi.advanceTimersByTime(10000);
+    check.props.onClick();
+    assert.deepEqual(s.sent, [asked, asked, asked]);
+    s.runtime.unmount();
+    vi.advanceTimersByTime(10000);
+    assert.equal(s.sent.length, 3, "no asking once the page is gone");
+});
+
+test("the bundled server's options answer only for the run that is up and the request that came back", async () => {
+    const s = await setup();
+    const saved = { japanese_server: "bundled", japanese_url: "" };
+    const owner = { generation: 2, state: "ready" as const, base_url: "http://127.0.0.1:5000" };
+    const options = { seed: { minimum: 0, maximum: 10 }, instructions: true };
+    const row = { server: "bundled", configured_url: "", server_generation: 2, base_url: "http://127.0.0.1:5000", options };
+    const current = (change: { row?: object; owner?: object }) => s.currentModelOptions({ role: "japanese", saved, draft: saved,
+        row: { ...row, ...change.row }, owner: { ...owner, ...change.owner } });
+    assert.equal(current({}), options);
+    assert.equal(current({ row: { server_generation: 1 } }), null, "an answer from the run before a restart");
+    assert.equal(current({ row: { base_url: "http://127.0.0.1:5001" } }), null, "an answer from another address");
+    assert.equal(current({ owner: { state: "stopping" } }), null, "the server is going");
+    assert.equal(current({ row: { options: null } }), null, "the request still waits for its answer");
+    s.runtime.unmount();
+});
+
+test("the readout names the model, and the warning says when the model cannot take the instruction", async () => {
+    const modelOptions = { japanese: { server: "external", configured_url: "http://local",
+        options: { model: "kokoro-v1", seed: { minimum: 0, maximum: 100 }, instructions: false } } };
+    const s = await setup({ seed: "", instructions: "ゆっくり話す", modelOptions, t: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key });
+    s.draft.japanese_url = "http://local";
+    const warning = (tree: unknown) => find(tree, node => node.type === "p" && node.props.children === "voice_ui.options_warning");
+    let tree = s.render();
+    const readout = findIn(tree, node => node.type === "readout");
+    assert.deepEqual(findIn(readout, node => node.type === "p").props.children,
+        [`voice_ui.option_support ${JSON.stringify({ seed: "voice_ui.supported", instruction: "voice_ui.not_supported" })}`, " · kokoro-v1"]);
+    assert.ok(warning(tree), "the instruction is kept but this model does not take it");
+    modelOptions.japanese.options.instructions = true;
+    tree = s.render();
+    assert.equal(warning(tree), null);
+    s.runtime.unmount();
+});
+
+test("a seed typed into its field goes to the draft", async () => {
+    const s = await setup({ seed: "0", instructions: "" });
+    const written: string[][] = [];
+    const tree = s.runtime.render(s.GenerationOptions, { role: "japanese", draft: s.draft, errorId: "options-error",
+        field: (key: string, value: string) => { written.push([key, value]); } });
+    findIn(tree, node => node.type === kitStandIns.TextField).props.onChange({ target: { value: "42" } });
+    assert.deepEqual(written, [["japanese_seed", "42"]]);
     s.runtime.unmount();
 });

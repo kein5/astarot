@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
-import { Select, SelectOption, SettingGroup, SettingRow, Switch, TextField } from "../kit/index.ts";
+import { Select, SelectOption, SettingGroup, SettingRow, Switch, TextField } from "astarot-segal";
 import * as styles from "./Catalog.css.ts";
 
 // SettingGroup and SettingRow: where one setting ends and the next begins (#452). Groups are divided

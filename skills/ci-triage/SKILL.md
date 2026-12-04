@@ -1,6 +1,6 @@
 ---
 name: ci-triage
-description: "Steps for telling, with evidence, whether a CI check that failed or warned on a pull request or on develop is a real regression, variation on the runner's side or a known flaky test. Use when investigating failed checks on a pull request, reading Bencher Report warnings and alerts, judging known flaky tests and recording them in Issue #1073, choosing the unit for rerunning failed jobs, or telling cancelled runs and Dependabot statuses apart from results. For the whole flow from creating a pull request to merging it, use the pull-request skill. PRやdevelopのCIチェックが失敗・警告になったときに、本物の退行か、ランナー側のばらつきか、既知のフレーキーかを根拠付きで切り分ける手順。PRのチェック失敗の調査、Bencher Reportの警告やアラートの読み方、既知のフレーキーテストの判定とIssue #1073への記録、失敗ジョブの再実行単位の選定、cancelledやDependabotステータスとの区別に使う。PRの作成からマージ手順全体はpull-requestスキルを使う。"
+description: "Steps for telling, with evidence, whether a CI check that failed or warned on a pull request or on develop is a real regression, variation on the runner's side or a known flaky test. Use when investigating failed checks on a pull request, reading Bencher Report warnings and alerts, fixing an advisory that fails the known vulnerabilities check on develop or in its daily run, judging known flaky tests and recording them in Issue #1073, choosing the unit for rerunning failed jobs, or telling cancelled runs and Dependabot statuses apart from results. For the whole flow from creating a pull request to merging it, use the pull-request skill. PRやdevelopのCIチェックが失敗・警告になったときに、本物の退行か、ランナー側のばらつきか、既知のフレーキーかを根拠付きで切り分ける手順。PRのチェック失敗の調査、Bencher Reportの警告やアラートの読み方、既知の脆弱性の検査がdevelopや毎日の実行で落ちたときに勧告を直すこと、既知のフレーキーテストの判定とIssue #1073への記録、失敗ジョブの再実行単位の選定、cancelledやDependabotステータスとの区別に使う。PRの作成からマージ手順全体はpull-requestスキルを使う。"
 ---
 
 # Triaging CI failures
@@ -31,7 +31,7 @@ Not every red mark or status other than completed is a CI failure.
 
 ## 3. What the Bencher Report is and how to read its warnings
 
-`Bencher Report (astarot)` is an **external performance report** that [docs/voice-stack/pipeline-latency-tracking.md](../../docs/voice-stack/pipeline-latency-tracking.md) and `.github/workflows/pipeline-latency.yml` send, and it is **not a required check** (an alert does not fail CI itself and does not block a merge).
+`Bencher Report (astarot)` is an **external performance report** that [docs/internals/pipeline-latency-tracking.md](../../docs/internals/pipeline-latency-tracking.md) and `.github/workflows/pipeline-latency.yml` send, and it is **not a required check** (an alert does not fail CI itself and does not block a merge).
 
 When the Bencher Report shows `failure` or a warning, check these three points in order.
 
@@ -47,14 +47,16 @@ Conversely, when a `latency-p50` alert recurs on a pull request that changed the
 
 ## 4. Known flaky tests and how to connect them to Issue #1073
 
-There is a group of tests that fail now and then on heavily loaded runners because of fixed-time waits or timing races (the timing tests of `core-integration` on the Rust side, and `layoutStability.spec.ts`, `messagePipeline.spec.ts`, `buttonFeedback.test.ts` and others on the TS side). The weekly summary (`.github/workflows/ci-failures.yml`, `tools/ci_failures.py`) also tracks the number of "failed, then passed on rerun" cases.
+There is a group of tests that fail now and then on heavily loaded runners because of fixed-time waits or timing races (the timing tests of `core-integration` on the Rust side, and `layoutStability.spec.ts`, `messagePipeline.spec.ts`, `buttonFeedback.test.ts` and others on the TS side). The weekly count of CI failures (`.github/workflows/ci-failures.yml`, `tools/ci_failures.py`) reads the logs of the failed jobs and lists each test that failed and then passed on a rerun, with an owner and a deadline ("Flaky tests" in [docs/development.md](../../docs/development.md#flaky-tests)).
 
+- **Look at the list first**: the job summary of the latest weekly run names the known flaky tests with their owners and deadlines, and `tools/flaky_tests.toml` holds what was decided about each (fixed in which pull request, or quarantined with which issue). A test listed there as fixed that fails again is a new failure: record it as below.
 - **Do not stop at whether a rerun passes**: if you let a failure go with "it passed on a rerun, so it was congestion", you miss real regressions and flaky tests left unattended.
 - **Record it in Issue #1073 when it repeats**: when the same test fails now and then across several pull requests or before and after a rerun, leave the following in Issue #1073 (the flow for detecting and handling flaky tests). Then lead it to a root fix by its owner (the Rust side or the TS side), or to quarantine with the reason written down.
   - The name of the failed test and of its job
   - The job URL of the failed run, and the job URL of the rerun if it passed
   - The date and the pull request (or the `develop` commit)
   - The key points of the error message (the timeout value or the difference from the expected value)
+- **When the weekly run fails on a deadline**: the step "Fail while a flaky test is past its deadline" names each test that is past its deadline with no decision. Its owner fixes or quarantines it and records which in `tools/flaky_tests.toml`. If the fix needs more time, the entry `state = "open"` with a later `deadline` and the `reason` records that.
 
 ## 5. Units of rerun and when to use each
 
@@ -85,6 +87,26 @@ Do not keep the conclusion in your head or only on your local terminal. Always l
 
 When you cannot decide, do not state "flaky" or "unrelated" on a guess. Gather the evidence above and escalate to a maintainer.
 
+## 7. Known vulnerabilities (osv-scanner)
+
+The step "Known vulnerabilities (osv-scanner)" in the `checks` job of `repo-checks.yml` checks every lock file against the advisories on osv.dev. A new advisory can turn it red without any change to the repository. Where it fails was decided on 2026-12-02 ([docs/development.md](../../docs/development.md#repository-checks)).
+
+| Run | An advisory not listed in `osv-scanner.toml` |
+|---|---|
+| A pull request that changes a lock file, a dependency manifest (`Cargo.toml`, `package.json`, `pyproject.toml`) or `osv-scanner.toml` | Fails the step. Fix it in that pull request |
+| Any other pull request | A warning on the run, and the step passes. Do not fix it in that pull request |
+| A push to develop or main, the daily run on develop (21:37 UTC), a run by hand | Fails the step |
+
+**When develop or the daily run fails on an advisory, the agent or maintainer who sees it opens a pull request that fixes it.** Pull requests that leave the dependencies alone only warn of an advisory, so develop and the daily run are the only places where a new one fails. Do not leave it for someone else.
+
+1. Read the table at the end of the step's log: the advisory, the package and its version, the fixed version and the lock file.
+2. Check that no open pull request fixes it already (`gh pr list --search "<advisory ID>"`). If one does, follow that one instead.
+3. Update the package to a fixed version in that lock file. For an indirect npm dependency, use `overrides` in its `package.json`, as #1678 and #1704 did. When no fixed version can be used yet, list the advisory in `osv-scanner.toml` with the reason and a review date (`ignoreUntil`).
+4. A fixed version is often younger than the 14 days that `docs/development.md` asks of a version. Then write the exception under "Decisions needed" in the pull request, as #960 and #1704 did.
+5. Check `NOTICE.md` and the license register, as `AGENTS.md` asks whenever the dependencies change.
+
+The weekly summary (`tools/ci_failures.py`) does not count the daily run, so it does not find this red. Look at the runs of develop and of the daily run themselves.
+
 ---
 
 # CIの失敗の切り分け（日本語版）
@@ -113,7 +135,7 @@ PRや `develop` のチェックが赤や警告になったとき、安易に「�
 
 ## 3. Bencher Report の位置づけと警告の読み方
 
-`Bencher Report (astarot)` は [docs/voice-stack/pipeline-latency-tracking.md](../../docs/voice-stack/pipeline-latency-tracking.md) と `.github/workflows/pipeline-latency.yml` が送る**外部の性能報告**であり、**必須チェックではありません**（アラートが出てもCI自体は失敗せず、マージを止めません）。
+`Bencher Report (astarot)` は [docs/internals/pipeline-latency-tracking.md](../../docs/internals/pipeline-latency-tracking.md) と `.github/workflows/pipeline-latency.yml` が送る**外部の性能報告**であり、**必須チェックではありません**（アラートが出てもCI自体は失敗せず、マージを止めません）。
 
 Bencher Report が `failure` や警告を表示したときは、次の3点を順に確かめます。
 
@@ -129,14 +151,16 @@ PR #1079 はREADMEのシールド・CIワークフロー・テスト概要文書
 
 ## 4. 既知のフレーキーなテストと Issue #1073 へのつなぎ方
 
-負荷の高いランナーで固定時間の待機やタイミング競合により断続的に失敗するテスト群（Rust側の `core-integration` のタイミング系、TS側の `layoutStability.spec.ts`、`messagePipeline.spec.ts`、`buttonFeedback.test.ts` など）が存在します。週次集計（`.github/workflows/ci-failures.yml`、`tools/ci_failures.py`）でも「失敗→再実行で成功」の件数を追っています。
+負荷の高いランナーで固定時間の待機やタイミング競合により断続的に失敗するテスト群（Rust側の `core-integration` のタイミング系、TS側の `layoutStability.spec.ts`、`messagePipeline.spec.ts`、`buttonFeedback.test.ts` など）が存在します。CIの失敗の週次集計（`.github/workflows/ci-failures.yml`、`tools/ci_failures.py`）は、落ちたジョブのログを読み、落ちたあと再実行で通ったテストを、担当と期限を付けて一覧にします（[docs/development.md](../../docs/development.md#揺らぐ試験)の「揺らぐ試験」）。
 
+- **まず一覧を見る**：最新の週次集計のジョブの要約に、既知のフレーキーなテストとその担当と期限が出ます。それぞれについて決めたこと（どのPRで直したか、どのIssueで追って隔離したか）は `tools/flaky_tests.toml` にあります。そこで直したとされたテストがまた落ちたら、新しい失敗として下のとおり記録します。
 - **再実行で通るかだけで終わらせない**：「再実行したら通ったから混雑のせい」で流すと、本物の退行や放置されたフレーキーを見逃します。
 - **繰り返す場合は Issue #1073 へ記録する**：同じテストが複数PRや再実行前後で断続的に落ちたときは、Issue #1073（フレーキーなテストの検出と処理の流れ）へ次の情報を残し、担当（Rust側 / TS側）による根本修正または理由明記の隔離へつなぎます。
   - 失敗したテスト名とジョブ名
   - 失敗した実行のジョブURLと、再実行で成功した場合はそのジョブURL
   - 発生日と対象PR（または `develop` のコミット）
   - エラーメッセージの要点（タイムアウト値や期待値との差）
+- **週次集計が期限で落ちたとき**：「Fail while a flaky test is past its deadline」の手順が、期限を過ぎて決めたことのないテストを挙げます。その担当がテストを直すか隔離し、どちらにしたかを `tools/flaky_tests.toml` に書きます。直すのにまだ時間が要るときは、`state = "open"` の項目に新しい `deadline` と `reason` を書いて記録します。
 
 ## 5. 再実行の単位と使い分け
 
@@ -166,3 +190,23 @@ PR #1079 はREADMEのシールド・CIワークフロー・テスト概要文書
 ```
 
 判断が付かない場合は、推測で「フレーキー」「無関係」と断定せず、上の根拠をそろえて保守担当者へ上げます。
+
+## 7. 既知の脆弱性（osv-scanner）
+
+`repo-checks.yml` の `checks` ジョブのステップ「Known vulnerabilities (osv-scanner)」は、すべてのロックファイルをosv.devの勧告と照らします。新しい勧告が出ると、リポジトリが何も変わっていなくても赤になります。どこで失敗にするかは、2026-12-02に決めました（[docs/development.md](../../docs/development.md#リポジトリの検査)）。
+
+| 実行 | `osv-scanner.toml` に載っていない勧告 |
+|---|---|
+| ロックファイル、依存のマニフェスト（`Cargo.toml`、`package.json`、`pyproject.toml`）、`osv-scanner.toml` のどれかを変えるPR | ステップが失敗する。そのPRで直す |
+| ほかのPR | 実行に警告が出て、ステップは通る。そのPRでは直さない |
+| developとmainへのpush、developでの毎日の定期の実行（21:37 UTC）、手動の実行 | ステップが失敗する |
+
+**developか定期の実行が勧告で落ちたら、それを見たエージェントか保守担当者が、勧告を直すPRを出します。** 依存に触れないPRは勧告を警告で出すだけなので、新しい勧告で失敗するのはdevelopと定期の実行だけです。ほかの人に任せて待ちません。
+
+1. ステップのログの最後の表で、勧告、パッケージとその版、直った版、ロックファイルを確かめます。
+2. 直すPRがもう開いていないかを確かめます（`gh pr list --search "<勧告のID>"`）。開いていれば、そちらを進めます。
+3. そのロックファイルで、パッケージを直った版に上げます。npmの間接の依存は、#1678と#1704のように、その `package.json` の `overrides` で上げます。使える直った版がまだなければ、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。
+4. 直った版は、`docs/development.md` が版に求める公開から14日に満たないことがよくあります。そのときは、#960と#1704のように、例外にすることをPRの「判断が要ること」に書きます。
+5. 依存を変えたら、`AGENTS.md` のとおり `NOTICE.md` とライセンス台帳を確かめます。
+
+週次の集計（`tools/ci_failures.py`）は定期の実行を数えないので、この赤は集計では見つかりません。developと定期の実行の結果を、直接見ます。

@@ -1,28 +1,10 @@
 //! A model folder is admitted only with a valid manifest and the files it names.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+mod common;
 
-use serde_json::{json, Value};
 use astarot_translate_onnx::{codes, Accelerator, Bundle, Provider, Translator, Variant};
-
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new() -> Folder {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let name = format!("vrct-translate-bundle-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst));
-        let path = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&path).unwrap();
-        Folder(path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use common::Folder;
+use serde_json::{json, Value};
 
 /// SHA-256 of "a", "b", "c" and "d".
 const HASHES: [&str; 4] = [
@@ -108,10 +90,48 @@ fn an_invalid_manifest_or_a_missing_file_is_refused_with_its_reason() {
     let folder = Folder::new();
     std::fs::write(folder.0.join("manifest.json"), "{ not json").unwrap();
     assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::BUNDLE_INVALID);
-    assert_eq!(
-        Bundle::open(std::env::temp_dir().join("vrct-translate-absent")).unwrap_err().code,
-        codes::MANIFEST_MISSING
-    );
+    assert_eq!(Bundle::open(folder.0.join("absent")).unwrap_err().code, codes::MANIFEST_MISSING);
+}
+
+#[test]
+fn only_a_plain_file_of_a_manifests_size_is_read_as_the_manifest() {
+    let folder = Folder::new();
+    std::fs::create_dir(folder.0.join("manifest.json")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::MANIFEST_MISSING);
+    // Up to 1 MiB: one byte more is not a manifest, even one that would parse.
+    let folder = Folder::new();
+    write(&folder, &manifest());
+    let text = manifest().to_string();
+    let padded = format!("{text}{}", " ".repeat(1024 * 1024 - text.len()));
+    std::fs::write(folder.0.join("manifest.json"), &padded).unwrap();
+    assert!(Bundle::open(&folder.0).is_ok());
+    std::fs::write(folder.0.join("manifest.json"), padded + " ").unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::BUNDLE_INVALID);
+}
+
+#[test]
+fn a_listed_file_that_is_a_folder_is_missing() {
+    let folder = Folder::new();
+    write(&folder, &manifest());
+    std::fs::remove_file(folder.0.join("decoder.onnx")).unwrap();
+    std::fs::create_dir(folder.0.join("decoder.onnx")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::FILE_MISSING);
+}
+
+/// A link may point outside the folder: neither the manifest nor a file it lists may be one.
+#[cfg(unix)]
+#[test]
+fn a_link_is_not_a_plain_file() {
+    let folder = Folder::new();
+    write(&folder, &manifest());
+    let elsewhere = Folder::new();
+    write(&elsewhere, &manifest());
+    std::fs::remove_file(folder.0.join("decoder.onnx")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.0.join("decoder.onnx"), folder.0.join("decoder.onnx")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::FILE_MISSING);
+    std::fs::remove_file(folder.0.join("manifest.json")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.0.join("manifest.json"), folder.0.join("manifest.json")).unwrap();
+    assert_eq!(Bundle::open(&folder.0).unwrap_err().code, codes::MANIFEST_MISSING);
 }
 
 #[test]

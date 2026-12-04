@@ -1,7 +1,7 @@
 import { useI18n } from "@useI18n";
 import { useConsentDialog } from "../../../../../logics/common/useConsentDialog";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../kit/index.ts";
-import * as dialogStyles from "../../../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
+import * as dialogStyles from "../../../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 
 export interface BlockedSwitchDialogProps {
     // The switch's name, as the row shows it.

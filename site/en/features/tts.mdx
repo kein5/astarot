@@ -8,11 +8,11 @@ Speaks your text or its translation into VRChat's microphone, through a virtual 
 
 You can turn speech on and off separately from sending text to the chatbox.
 
-A new installation starts with "Basic" under "Used for", which hides the switch and the settings page of text to speech. Show them with "Other features (N)" on the main screen, or choose a use under "Used for" at the top of the settings menu. Hidden pages can also be opened from the settings search ([First setup](../guide/first-setup)).
+A new installation starts with "Translation" under "Used for", which hides the switch and the settings page of text to speech. Pick "Silent (text and TTS)" under "Used for" (or in First-run setup's first step), or show them with "Other features (N)" on the main screen. Hidden pages can also be opened from the settings search ([First setup](../guide/first-setup)).
 
 ## What you need
 
-- A speech model, run by the [speech.cpp](https://github.com/nyosegawa/speech.cpp) servers that come with the app. Japanese is spoken with Irodori-TTS and other languages with Qwen3-TTS. Neither model comes with the app: download one, or point to a file you have ([Model downloads](../guide/models), [Use your own models](../guide/custom-models#tts)). Japanese can also come from VOICEVOX or another engine you install instead ([Read Japanese with VOICEVOX or another engine](#read-japanese-with-voicevox-or-another-engine)).
+- A speech model, run by the [speech.cpp](https://github.com/nyosegawa/speech.cpp) servers that come with the app. Japanese is spoken with Irodori-TTS and other languages with Qwen3-TTS. Neither model comes with the app: download one, or point to a file you have ([Model downloads](../guide/models), [Use your own models](../guide/custom-models#tts)). Japanese can also be read by VOICEVOX inside the app ([Read Japanese with VOICEVOX in the app](#read-japanese-with-voicevox-in-the-app)), or by VOICEVOX or another engine you install ([Read Japanese with VOICEVOX or another engine](#read-japanese-with-voicevox-or-another-engine)).
 - A virtual microphone, for VRChat to hear the speech. On Windows, install a virtual cable ([Windows audio route](../guide/windows-audio)). On Linux you can use "Managed virtual microphone (Linux)" ([Linux audio route](../guide/linux-audio)).
 
 ## Steps
@@ -30,7 +30,24 @@ A new installation starts with "Basic" under "Used for", which hides the switch 
 
 Japanese and the other languages start on the bundled server. With a bundled server selected, turning it on from the main screen also starts the server. To use a server you started yourself, choose "External server" and enter its URL under "External servers and engines" lower on the page. An update from an earlier version keeps the server you used.
 
-The [first setup](../guide/first-setup) screen can also choose and download the speech model.
+[First-run setup](../guide/first-setup) can also choose and download the speech model.
+
+### Read Japanese with VOICEVOX in the app
+
+VOICEVOX can also read Japanese inside ASTAROT, with nothing to install or start. ASTAROT runs VOICEVOX CORE in a program of its own. Its runtime and its voices are not part of ASTAROT: they come from VOICEVOX's official releases on GitHub once you agree to their terms. The Windows and Linux packages of ASTAROT's GitHub releases include it; a package without it does not offer it.
+
+1. Under Settings → "Text to speech (TTS)" → "Japanese TTS", choose "VOICEVOX (in the app)" in "Engine that reads Japanese".
+2. "VOICEVOX in the app" appears under "On your PC (speech.cpp)" lower on the page. On "VOICEVOX CORE runtime", press "Review download", read the terms, and press "Agree and download". It fetches the C API of VOICEVOX CORE, the ONNX Runtime built for VOICEVOX and the Open JTalk dictionary, about 30 MB.
+3. Under "VOICEVOX voice packs", review and download a voice pack. The first pack, `0.vvm` (about 59 MB), holds Shikoku Metan (四国めたん), Zundamon (ずんだもん), Kasukabe Tsumugi (春日部つむぎ) and Amehare Hau (雨晴はう). The screen shows their names in Japanese. Its review also asks you to accept that Amehare Hau's speech does not go through the voice changer. There are 26 packs, one for each voice model of VOICEVOX's release. Some of them hold characters whose terms limit how their voices may be used: some allow only non-commercial use, and some ask you to contact the rights holder first for commercial use or for use with a company. Their cards name these characters, and their reviews ask you to accept each limit.
+4. Choose a voice in "Voice" under "Engine that reads Japanese". The voice's credit and a link to its character's terms appear under it.
+5. Turn on "Text to speech (TTS)" on the main screen. Each time it turns on, ASTAROT first measures how fast VOICEVOX reads on your PC, then starts it.
+
+- On Windows, "Read on" chooses the GPU (DirectML, the default) or the CPU. The GPU keeps up better while VRChat runs. It uses the DirectML that comes with Windows; nothing else is installed. On Linux it reads on the CPU. A change applies the next time you turn on text to speech.
+- When the measurement shows that your PC is fast enough, VOICEVOX reads a little at a time, so speech starts sooner. Otherwise it reads whole sentences. The line under "Engine that reads Japanese" says which, and how fast.
+- "How VOICEVOX (in the app) reads" sets the speed, volume, pitch and intonation.
+- Amehare Hau's own terms forbid R18 use and audio that VOICEVOX did not generate directly. Amehare Hau's speech plays as it is, even when "Speak through voice conversion" is on. So does the speech of one more character whose terms forbid turning the voice into another voice with a voice changer; the line under its credit says so.
+- When the terms of the chosen voice limit its use, the limits appear under its credit. For some characters, so do conditions of their own terms, such as on using the voice for another character. Read the character's terms through the link before you use the voice.
+- Turning off "Text to speech (TTS)" ends VOICEVOX. If it stops while reading, the rest of that message is not read, and the next message starts it again. ASTAROT does not switch to another voice or engine by itself.
 
 ### Read Japanese with VOICEVOX or another engine
 
@@ -46,7 +63,7 @@ For VOICEVOX, AivisSpeech and SHAREVOX, "How (engine) reads" sets the speed, vol
 While an engine is chosen, Japanese speech uses neither the speech.cpp server nor its model. Other languages are read by speech.cpp as before.
 
 ::: warning Voice terms and credits
-Each voice has its own terms of use. In videos or streams, credit the voice as its terms say (for example `VOICEVOX:ずんだもん`). COEIROINK voices need the credit "COEIROINK:voice name".
+Each voice has its own terms of use. In videos or streams, credit the voice as its terms say (for example `VOICEVOX:ずんだもん`). COEIROINK voices need the credit "COEIROINK:voice name". When people hear a VOICEVOX voice in VRChat, put its credit in your VRChat profile or another place they can see. In-app VOICEVOX shows the chosen voice's credit and terms under the voice's choice, and every credit in Settings → "About ASTAROT".
 :::
 
 ### Get your voice into VRChat
@@ -76,13 +93,13 @@ While nothing is being spoken, it keeps running short calculations on the GPU so
 
 ### Stop
 
-There are three ways to stop, each with a different scope. "Stop speech" and "Mute" are always at the top of the main screen.
+There are three ways to stop, each with a different scope. "Stop speech" and "Mute ASTAROT's audio output" are always at the top of the main screen. When the window is too narrow for its name, the mute button shows only "Mute".
 
 | Action | What stops |
 |---|---|
 | Turn off "Text to speech (TTS)" on the main screen | New speech, the speech playing now and the speech waiting its turn. Text sending, the voice changer and translation continue |
 | "Stop speech" | The speech playing now, the speech waiting its turn, a voice sample and the virtual microphone's test tone. With nothing to stop, it cannot be pressed. Pressed, it shows "Stopping…" and then "Stopped". "Stop speech" under Settings → "Text to speech (TTS)" does the same |
-| "Mute" | What ASTAROT sends to VRChat: with the managed virtual microphone, both speech and the voice changer; with an external virtual cable, speech only. It lasts until you unmute, and the button shows "Muted" meanwhile. Press it again to unmute. "Mute now" and "Unmute" under Settings → "Device" → "More settings" → "Audio route" do the same |
+| "Mute ASTAROT's audio output" | What ASTAROT sends to VRChat: with the managed virtual microphone, both speech and the voice changer; with an external virtual cable, speech only. It lasts until you unmute, and the button shows "Muted" meanwhile. Press it again to unmute. "Mute now" and "Unmute" under Settings → "Device" → "More settings" → "Audio route" do the same |
 
 All can be assigned to [hotkeys](./quick-chat#hotkeys). After a restart, speech and the bundled servers start off.
 
@@ -106,7 +123,7 @@ You can hear the voice of the model in use on your own, without turning speech o
 3. On the card of the model in use, press "Play sample". A short fixed sentence is read and played only on the monitor output. Japanese models read a Japanese sentence; the other models read an English one.
 
 - The sample is never sent to VRChat. It never plays on the speech output device or on a virtual cable.
-- While it plays, "Stop sample" stops it. "Stop speech" and "Mute" stop it too. No sample plays while muted.
+- While it plays, "Stop sample" stops it. "Stop speech" and "Mute ASTAROT's audio output" stop it too. No sample plays while muted.
 - Only the model in use can play a sample. The other cards say why they cannot.
 - Voice changer (RVC) models play a sample with "Play sample" on their cards on the "Voice changer (RVC)" page ([Voice changer](./voice-conversion)).
 

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import { hooks, loadModule, find, unchecked, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import { styleOf } from "../../../../../../logics/test/styleSource.ts";
+import * as languageNames from "../../../../../../logics/common/languageNames.ts";
 
 type OpenButtonModule = typeof import("./LanguageSelectorOpenButton.tsx");
 type OpenButtonProps = Parameters<OpenButtonModule["LanguageSelectorOpenButton"]>[0];
@@ -68,4 +69,69 @@ test("the mark that a language's side is on keeps its place while it is hidden (
     assert.match(mark, /visibility: "hidden",/);
     assert.match(mark, /\[`&\.\$\{is_turned_on\}`\]: \{ visibility: "visible" \}/);
     assert.doesNotMatch(mark, /display: "none"/);
+});
+
+type Slot = { language: string; country: string; enable: boolean };
+interface FieldSetup {
+    selector_key: OpenButtonProps["selector_key"];
+    target_key?: string;
+    targets?: Record<string, Slot>;
+    opened?: { your_language: boolean; target_language: boolean; target_key: string };
+}
+
+// A field drawn with the real language names, its slots and which list is open as the test says.
+async function fieldOf({ selector_key, target_key = "1", targets = slots[1], opened = { your_language: false, target_language: false, target_key: "1" } }: FieldSetup) {
+    const runtime = hooks(), requests: unknown[] = [];
+    const { LanguageSelectorOpenButton } = await loadModule<OpenButtonModule>(new URL("./LanguageSelectorOpenButton.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "en" } }) },
+        "../../../../../../logics/common/languageNames.ts": languageNames,
+        "@store": { useStore_IsOpenedLanguageSelector: () => ({ updateIsOpenedLanguageSelector: (value: unknown) => { requests.push(value); },
+            currentIsOpenedLanguageSelector: { data: opened } }) },
+        "@logics_main": {
+            useIsMainPageCompactMode: () => ({ closeOverlay: () => { requests.push("close rail"); } }),
+            useLanguageSettings: () => ({ currentSelectedPresetTabNumber: { data: 1 },
+                currentSelectedYourLanguages: { data: slots }, currentSelectedTargetLanguages: { data: { 1: targets } } }),
+        },
+    });
+    // On purpose: a tag name stands in for the icon component the type asks for.
+    const tree = runtime.render(LanguageSelectorOpenButton, { TurnedOnSvgComponent: unchecked<OpenButtonProps["TurnedOnSvgComponent"]>("svg"),
+        is_turned_on: true, selector_key, target_key });
+    return { tree, requests, button: tree && find(tree, node => node.type === kitStandIns.Button) };
+}
+
+test("the open field's button closes its list; a closed one opens it, putting the rail away first", async () => {
+    const open = await fieldOf({ selector_key: "target_language", opened: { your_language: false, target_language: true, target_key: "1" } });
+    assert.equal(open.button?.props["aria-expanded"], true);
+    open.button?.props.onClick();
+    assert.deepEqual(open.requests, [{ your_language: false, target_language: false, target_key: "1" }], "closed, and the rail left as it is");
+    // Another field of the same side is not the open one: it opens its own list.
+    const other = await fieldOf({ selector_key: "target_language", target_key: "2", opened: { your_language: false, target_language: true, target_key: "1" },
+        targets: { ...slots[1], "2": { language: "Korean", country: "South Korea", enable: true } } });
+    assert.equal(other.button?.props["aria-expanded"], false);
+    other.button?.props.onClick();
+    assert.deepEqual(other.requests, ["close rail", { your_language: false, target_language: true, target_key: "2" }]);
+});
+
+test("with a second language to translate into, each field says which one it is; an unused slot draws nothing", async () => {
+    const two = { ...slots[1], "2": { language: "Korean", country: "South Korea", enable: true } };
+    const first = await fieldOf({ selector_key: "target_language", targets: two });
+    assert.ok(find(first.tree, node => node.type === "p" && node.props.children === "main_page.target_language 1"));
+    const second = await fieldOf({ selector_key: "target_language", target_key: "2", targets: two });
+    assert.ok(find(second.tree, node => node.type === "p" && node.props.children === "main_page.target_language 2"));
+    // A slot that is off (the third, here) has no field.
+    const third = await fieldOf({ selector_key: "target_language", target_key: "3",
+        targets: { ...two, "3": { language: "French", country: "France", enable: false } } });
+    assert.equal(third.tree, null);
+});
+
+test("a language of a country says the country beside it, in its words and its name", async () => {
+    const { button } = await fieldOf({ selector_key: "your_language" });
+    assert.ok(button);
+    assert.equal(button.props["aria-label"], "main_page.your_language: Japanese (Japan)");
+    const words = (button.props.children as unknown[]).filter(child => find(child, node => node.props?.className === "selected_language"))
+        .map(child => find(child, () => true)?.props.children);
+    assert.deepEqual(words, ["Japanese", ["(", "Japan", ")"]]);
+    // A language not read yet says it is loading.
+    const loading = await fieldOf({ selector_key: "target_language", targets: { ...slots[1], "1": { language: "", country: "", enable: true } } });
+    assert.equal(loading.button?.props["aria-label"], "main_page.target_language: common.loading");
 });

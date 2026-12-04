@@ -8,11 +8,12 @@ import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { componentName, componentOf, drawWith, find, findIn, hooks, loadModule, nodesIn, treeNode, unchecked, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { HookRuntime, TreeNode } from "../../../../../../logics/test/hookHarness.ts";
-import { loadBridgeRoutes } from "../../../../../../logics/test/bridgeHarness.ts";
-import { catalogAtom } from "../../../../../../logics/translation/translationCatalogState.ts";
+import { flush, loadBridgeRoutes } from "../../../../../../logics/test/bridgeHarness.ts";
 import * as translationCatalog from "../../../../../../logics/translation/translationCatalog.ts";
-import type { ApiItem, EngineItem, TranslationCatalog } from "../../../../../../logics/translation/translationCatalog.ts";
+import type { ApiItem, EngineItem, TranslationCatalog, TranslationProtocol, TranslationRuntime } from "../../../../../../logics/translation/translationCatalog.ts";
 import type { PendingCatalogChange } from "../../../../../../logics/translation/useTranslationCatalog.ts";
+import { replyOf } from "../../../../../../logics/test/featureAnswers.ts";
+import type { FeatureAnswer } from "../../../../../../logics/test/featureAnswers.ts";
 
 const REGISTER = "/run/register_translation_catalog_entry";
 
@@ -39,7 +40,7 @@ const shippedApi: ApiItem[] = [
     { id: "DeepL_API", origin: "builtin", name: "DeepL_API", kind: "cloud", available: false },
     { id: "Ollama", origin: "builtin", name: "Ollama", kind: "local_server", available: true },
 ];
-const catalogWith = (engine: EngineItem[] = [], api: ApiItem[] = [], runtimes = ["onnx"]): TranslationCatalog =>
+const catalogWith = (engine: EngineItem[] = [], api: ApiItem[] = [], runtimes: TranslationRuntime[] = ["onnx"]): TranslationCatalog =>
     ({ engine: [...shippedEngine, ...engine], api: [...shippedApi, ...api], runtimes, protocols: ["openai_compatible"] });
 
 const reset = (catalog: TranslationCatalog) => {
@@ -47,6 +48,9 @@ const reset = (catalog: TranslationCatalog) => {
     hook = { catalog, error: null, pending: null, send: (endpoint, data) => { sent.push([endpoint, data]); } };
 };
 const sentTo = (endpoint: string) => sent.filter(([to]) => to === endpoint).map(([, data]) => data);
+// A second protocol, given on purpose: the core has one (TRANSLATION_PROTOCOLS), and the API form's
+// list of two is what it offers once the core has more.
+const OTHER_PROTOCOL = unchecked<TranslationProtocol>("other_kind");
 
 // t: the words of the test's own, where a test reads what a key is given; the harness's otherwise.
 type Translate = (key: string, options?: object) => string;
@@ -339,10 +343,13 @@ test("an API entry whose key the store did not take says how long the key lasts,
 
 test("the catalog hook makes one change at a time, keeps the answer and the code of a refusal", async () => {
     const runtime = hooks(), transport: [string, unknown][] = [];
+    const state = await loadModule<typeof import("../../../../../../logics/translation/translationCatalogState.ts")>(
+        new URL("../../../../../../logics/translation/translationCatalogState.ts", import.meta.url), runtime, { "./translationCatalog.ts": translationCatalog });
     const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
         new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
-            "./translationCatalogState.ts": { catalogAtom },
-            "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, data?: unknown) => { transport.push([endpoint, data]); return true; } }) },
+            "./translationCatalogState.ts": state,
+            // Each request waits for its answer (errors/featureRefusal.ts): here the core takes it.
+            "../common/ipcClient.ts": { requestCommand: async (endpoint: string, data?: unknown) => { transport.push([endpoint, data]); return replyOf(endpoint, true); } },
         });
     const use = () => runtime.render(module.useTranslationCatalog);
     await use().send("/get/data/translation_catalog");
@@ -354,14 +361,84 @@ test("the catalog hook makes one change at a time, keeps the answer and the code
         "a second change waits for the first one's answer");
     const answered = catalogWith();
     use().acknowledge(answered);
-    assert.equal(use().catalog, answered);
+    assert.deepEqual(use().catalog, answered);
     assert.deepEqual([use().pending, use().error], [null, null]);
     await use().send(REGISTER, { group: "api" });
     use().fail("translation_catalog_url_invalid");
     assert.deepEqual([use().pending, use().error], [null, "translation_catalog_url_invalid"]);
+    use().updateCatalog({ engine: [], api: [] });
+    const normalized = { engine: [], api: [], runtimes: [], protocols: [] };
+    assert.deepEqual(use().catalog, normalized);
     // An answer without the two groups is not a catalog.
     use().updateCatalog(unchecked<TranslationCatalog>({ engine: [] }));
-    assert.equal(use().catalog, answered);
+    assert.deepEqual(use().catalog, normalized);
+});
+
+test("a change or a read that cannot be sent says the core is not there; only a change's refusal is its group's", async () => {
+    const runtime = hooks(), asked: string[] = [];
+    let answer: FeatureAnswer = false;
+    const state = await loadModule<typeof import("../../../../../../logics/translation/translationCatalogState.ts")>(
+        new URL("../../../../../../logics/translation/translationCatalogState.ts", import.meta.url), runtime, { "./translationCatalog.ts": translationCatalog });
+    const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
+        new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
+            "./translationCatalogState.ts": state,
+            "../common/ipcClient.ts": { requestCommand: async (endpoint: string) => { asked.push(endpoint); return replyOf(endpoint, answer); } },
+        });
+    const use = () => runtime.render(module.useTranslationCatalog);
+    await use().send(REGISTER, { group: "api" });
+    assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "backend_unavailable", "api"]);
+    // The catalog's own reading is no group's: the page says it at the top.
+    await use().send("/get/data/translation_catalog");
+    assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "backend_unavailable", null]);
+    // A refusal the core gave no code for gets the general one.
+    answer = true;
+    for (const code of [null, ""]) {
+        await use().send("/run/use_translation_catalog_entry", { id: "tr-1", group: "engine" });
+        use().fail(code);
+        assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "translation_catalog_failed", "engine"], String(code));
+    }
+    // #1328: the change reads its refusal from its own answer, and one the core failed (500), which
+    // may have been made in part, reads the catalog again.
+    answer = { status: 400, result: { error_code: "translation_catalog_url_invalid" } };
+    await use().send(REGISTER, { group: "api" });
+    assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "translation_catalog_url_invalid", "api"]);
+    asked.length = 0;
+    answer = { status: 500, result: "Internal error" };
+    await use().send("/run/remove_translation_catalog_entry", { id: "tr-1", group: "engine" });
+    assert.deepEqual(asked, ["/run/remove_translation_catalog_entry", "/get/data/translation_catalog"]);
+    assert.deepEqual([use().pending, use().error], [null, "translation_catalog_failed"]);
+});
+
+// One change at a time: the reading after a change the core failed (500) may be refused while a
+// newer change waits for its answer. The refusal is said, and the change waits on.
+test("a refused or unsent reading of the catalog leaves a newer change waiting for its own answer", async () => {
+    const runtime = hooks(), waiting = new Map<string, ((answer: FeatureAnswer) => void)[]>();
+    const state = await loadModule<typeof import("../../../../../../logics/translation/translationCatalogState.ts")>(
+        new URL("../../../../../../logics/translation/translationCatalogState.ts", import.meta.url), runtime, { "./translationCatalog.ts": translationCatalog });
+    const module = await loadModule<typeof import("../../../../../../logics/translation/useTranslationCatalog.ts")>(
+        new URL("../../../../../../logics/translation/useTranslationCatalog.ts", import.meta.url), runtime, {
+            "./translationCatalogState.ts": state,
+            "../common/ipcClient.ts": { requestCommand: (endpoint: string) => new Promise(resolve => {
+                waiting.set(endpoint, [...waiting.get(endpoint) ?? [], answer => { resolve(replyOf(endpoint, answer)); }]);
+            }) },
+        });
+    const use = () => runtime.render(module.useTranslationCatalog);
+    // The core's answer to the oldest request of the endpoint still waiting.
+    const answer = (endpoint: string, given: FeatureAnswer) => waiting.get(endpoint)?.shift()?.(given);
+    const CATALOG = "/get/data/translation_catalog", pending = { endpoint: REGISTER, id: null, group: "api" };
+    for (const read of [{ status: 423, result: { error_code: "translation_catalog_busy" } }, false] as const) {
+        const failed = use().send("/run/use_translation_catalog_entry", { id: "tr-1", group: "engine" });
+        answer("/run/use_translation_catalog_entry", { status: 500, result: "Internal error" });
+        await failed;
+        const registering = use().send(REGISTER, { group: "api" });
+        answer(CATALOG, read);
+        await flush();
+        assert.deepEqual([use().pending, use().error, use().errorGroup],
+            [pending, read === false ? "backend_unavailable" : "translation_catalog_busy", "api"], JSON.stringify(read));
+        answer(REGISTER, { status: 400, result: { error_code: "translation_catalog_url_invalid" } });
+        await registering;
+        assert.deepEqual([use().pending, use().error, use().errorGroup], [null, "translation_catalog_url_invalid", "api"], "its own answer ends it");
+    }
 });
 
 test("an entry added, used or removed makes the page read the translation settings it may have changed", async () => {
@@ -471,7 +548,7 @@ test("the add forms' lists offer what the backend has, and are fixed while one c
             nodesIn(select).filter(node => node.type === kitStandIns.SelectOption).map(node => [node.props.value, textOf(node)])];
     };
     const runtime = "translation_catalog.field.runtime", protocol = "translation_catalog.field.protocol";
-    reset({ ...catalogWith([], [], ["onnx", "llamacpp"]), protocols: ["openai_compatible", "other_kind"] });
+    reset({ ...catalogWith([], [], ["onnx", "llamacpp"]), protocols: ["openai_compatible", OTHER_PROTOCOL] });
     assert.deepEqual(choices((await form(context, "engine", words))(), runtime), [true, "onnx", false, [["onnx", "translation_catalog.runtime.onnx"], ["llamacpp", "llamacpp"]]]);
     assert.deepEqual(choices((await form(context, "api", words))(), protocol),
         [true, "openai_compatible", false, [["openai_compatible", "translation_catalog.protocol.openai_compatible"], ["other_kind", "other_kind"]]]);
@@ -491,7 +568,7 @@ test("the add forms' lists offer what the backend has, and are fixed while one c
 // is, and while the removal is sent the form's list waits too, as every list of the catalog does.
 test("the API form's protocol list and a card's confirmation work side by side", async context => {
     reset({ ...catalogWith([], [{ id: "tr-1", origin: "user", name: "Home server", protocol: "openai_compatible",
-        url: "http://192.168.1.5:8000/v1", model: "", has_key: true, key_in_memory: false, in_use: false }]), protocols: ["openai_compatible", "other_kind"] });
+        url: "http://192.168.1.5:8000/v1", model: "", has_key: true, key_in_memory: false, in_use: false }]), protocols: ["openai_compatible", OTHER_PROTOCOL] });
     const drawForm = await form(context, "api"), drawCard = await card(context, "api", "tr-1");
     const protocol = () => labelled(drawForm(), "translation_catalog.field.protocol");
     protocol().props.onChange({ target: { value: "other_kind" } });
@@ -503,4 +580,81 @@ test("the API form's protocol list and a card's confirmation work side by side",
     assert.deepEqual(sentTo("/run/remove_translation_catalog_entry").at(-1), { id: "tr-1" });
     hook.pending = { endpoint: "/run/remove_translation_catalog_entry", id: "tr-1", group: "api" };
     assert.deepEqual([protocol().props.value, protocol().props.disabled], ["other_kind", true], "the list waits while the removal is sent");
+});
+
+// The part of the page one group is drawn in, with what it says above its entries.
+const part = (tree: TreeNode, id: "engine" | "api") =>
+    findIn(tree, node => node.type === "section" && node.props["aria-label"] === `translation_catalog.group.${id}`, `the ${id} part`);
+
+// A refusal is said in the group whose change was refused (#1266): the core answered the last change.
+test("a refused change is said in the part of the group it was made in", async context => {
+    reset(catalogWith());
+    hook.error = "translation_catalog_url_invalid";
+    hook.errorGroup = "api";
+    let { tree } = await section(context);
+    assert.deepEqual(alerts(part(tree, "engine")), []);
+    const said = alerts(part(tree, "api"));
+    assert.equal(said.length, 1);
+    assert.ok(said[0].startsWith("translation_catalog.errors.translation_catalog_url_invalid"), said[0]);
+    hook.errorGroup = "engine";
+    ({ tree } = await section(context));
+    assert.deepEqual([alerts(part(tree, "engine")), alerts(part(tree, "api"))], [said, []]);
+});
+
+test("until the catalog comes each group says it is loading and offers nothing to add", async context => {
+    reset(catalogWith());
+    hook.catalog = null;
+    const { tree } = await section(context);
+    for (const id of ["engine", "api"] as const) {
+        const shown = part(tree, id);
+        assert.ok(find(shown, node => node.type === "p" && node.props.children === "translation_catalog.loading"), id);
+        assert.equal(find(shown, node => componentName(node) === "CatalogGroup"), null, id);
+    }
+    assert.deepEqual(sent, [], "the page asks for the catalog, not a group");
+});
+
+// Which translation LLMs can run follows the llama.cpp server builds set up on the PC (ADR-015).
+test("setting up a llama.cpp server reads the catalog again", async context => {
+    reset(catalogWith([], [], ["onnx", "llamacpp"]));
+    const { group } = await section(context);
+    const runtimes = findIn(group("engine"), node => node.type === "llama-runtimes", "the llama.cpp servers");
+    assert.deepEqual(sent, []);
+    runtimes.props.onInstalled();
+    assert.deepEqual(sent, [["/get/data/translation_catalog", undefined]]);
+});
+
+test("an added model that cannot be used says why, worded for a translation LLM's file", async context => {
+    const folder: EngineItem = { id: "tr-1", weight: "user:tr-1", origin: "user", name: "My NLLB", runtime: "onnx",
+        folder: "C:\\Models\\nllb", languages: [], available: false, in_use: false };
+    // llama.cpp's server is ready, but the file is not one it can translate with.
+    const file: EngineItem = { id: "tr-2", weight: "user:tr-2", origin: "user", name: "TranslateGemma 4B", runtime: "llamacpp",
+        file: "C:\\Models\\translategemma.gguf", device: "auto", languages: [], available: false, server_ready: true, in_use: false };
+    reset(catalogWith([folder, file], [], ["onnx", "llamacpp"]));
+    for (const [id, help] of [["tr-1", "translation_catalog.state_help.unavailable"], ["tr-2", "translation_catalog.state_help.unavailable_llamacpp"]]) {
+        const drawn = (await card(context, "engine", id))();
+        assert.equal(drawn.props["data-status"], "unavailable", id);
+        assert.deepEqual(alerts(drawn), [help], id);
+        assert.equal(button(drawn, "translation_catalog.use.engine").props.disabled, true, id);
+    }
+});
+
+// Enter in a field adds, as a form would; elsewhere in the form it is the control's own key.
+test("Enter adds only from a field of the form, and not while a change is on its way", async context => {
+    reset(catalogWith());
+    const draw = await form(context, "engine");
+    type(draw(), "translation_catalog.field.name", "My NLLB");
+    type(draw(), "translation_catalog.field.folder", "C:\\Models\\nllb");
+    let prevented = 0;
+    const key = (name: string, tagName: string) => findIn(draw(), node => node.props?.role === "group").props.onKeyDown(
+        { key: name, target: { tagName }, preventDefault: () => { prevented += 1; } });
+    key("Enter", "SELECT");
+    key("Enter", "BUTTON");
+    key("a", "INPUT");
+    assert.deepEqual([sentTo(REGISTER), prevented], [[], 0]);
+    hook.pending = { endpoint: "/run/use_translation_catalog_entry", id: "tr-1", group: "engine" };
+    key("Enter", "INPUT");
+    assert.deepEqual([sentTo(REGISTER), prevented], [[], 1], "the key is taken, and nothing is sent");
+    hook.pending = null;
+    key("Enter", "INPUT");
+    assert.equal(sentTo(REGISTER).length, 1);
 });

@@ -86,6 +86,8 @@ When you update from 0.5.x to 0.6.0, the first start moves each `vrct-vox` folde
 
 `SHA256SUMS-linux` and `SHA256SUMS-windows` list the SHA-256 of every file (Windows ZIP packages also carry an individual `.sha256` for the installer). These check that a file is intact; they are not signatures.
 
+Which files are submitted for code signing, and who approves each signing, is in the [Code signing policy](./code-signing).
+
 The Windows installer checks the ZIP it downloads by itself. From 0.3.0 it carries the SHA-256 of the ZIPs released with it, so it does not unpack a different ZIP even if files on the release page were replaced.
 
 On Linux, put `SHA256SUMS-linux` in the folder with your download and run:
@@ -121,7 +123,7 @@ When a new version is out, the top bar shows an update button with the new versi
 
 "Check for updates at start" in "Updater" turns the check at start off. A failed check does not stop the app. Your settings and downloaded models stay in the locations above.
 
-To get beta versions through the in-app update, choose Beta under "Update channel" in Settings → "Experimental". The default is Stable (stable releases only). Going back from Beta to Stable does not return to an earlier version; the app updates when the next stable release is out.
+To get beta versions through the in-app update, choose Beta under "Update channel" in Settings → "Updater". The default is Stable (stable releases only). Going back from Beta to Stable does not return to an earlier version; the app updates when the next stable release is out.
 
 The Windows installer unpacks and checks the new version before it replaces the old one. If something fails on the way, it puts the old version back. Your settings, models and logs are kept.
 

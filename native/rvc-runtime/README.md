@@ -43,7 +43,7 @@ The application does not bundle them. Its runtime setup fetches `hubert_base`'s
 `config.json` and `pytorch_model.bin` and `rmvpe.onnx` after the user's consent, from the
 pinned revision above, and the worker builds the HuBERT graph from the checkpoint
 (`FeatureExtractor::from_checkpoint`); `hubert.onnx` is only used by the tests. Sources and
-licences are recorded in `docs/voice-stack/licensing.md`.
+licences are recorded in `docs/internals/licensing.md`.
 
 ## Use
 
@@ -441,7 +441,7 @@ the application puts `rvc-block-lengths.remeasure` beside it; the next automatic
 times the GPU instead of using its kept length, replaces that entry and removes the file
 (decided 2026-11-21). Delete the cache to have every pair timed again. `ready` then says the chosen block and the owner
 converts in it. The 1.4 leaves room for the round trip at the microphone's pace, when the
-GPU idles between blocks and clocks down ([the measurements](../../docs/voice-stack/rvc-low-latency-2026-11-20.md)). The owner
+GPU idles between blocks and clocks down ([the measurements](../../docs/records/rvc-low-latency-2026-11-20.md)). The owner
 (`native/voice-conversion`, on a thread of the app; on Linux the worker gets
 `PR_SET_PDEATHSIG`), the managed sink, mute and the speech-through-conversion path start and
 stop the worker.
@@ -460,7 +460,9 @@ astarot-rvc-worker --runtime <dir> --probe [--device cuda|directml|cpu|auto]   #
   580 or later; the provider has kernels for sm_75 to sm_120, Turing and later). Without
   one: only ONNX Runtime's CPU build. `assets/` holds `hubert_base` and `rmvpe.onnx`. The
   worker loads the CUDA libraries from `lib/` itself, then ONNX Runtime, so nothing depends
-  on the system's library path.
+  on the system's library path. The list of those libraries is the app's own
+  (`astarot_onnx_runtime::Build`, #1347), so the worker and the app's translation load the
+  same files.
 - **DirectML folder** (Windows, `--directml`): the `lib/` of the app's "ONNX Runtime ·
   DirectML" runtime, shared with the local translation (`onnxruntime-directml`: ONNX Runtime
   1.24.4, the last DirectML build, and DirectML 1.15.4, from NuGet after consent). The owner
@@ -477,7 +479,7 @@ astarot-rvc-worker --runtime <dir> --probe [--device cuda|directml|cpu|auto]   #
   Runtime's device discovery about the GPU DirectML would take (the first in DXGI's
   high-performance order, `backend::directml_adapters`). When its `Discrete` is `0`, it
   converts on the CPU instead: an Intel Iris Xe took about 240 ms for a 40 ms block
-  ([measurements](../../docs/voice-stack/rvc-execution-providers-2026-11-20.md)). `--device
+  ([measurements](../../docs/records/rvc-execution-providers-2026-11-20.md)). `--device
   directml` and `--probe` still take an integrated GPU.
 - **Where it converts** (`--device`, default `auto`): `auto` takes CUDA when the runtime has
   the CUDA provider and its libraries load, else DirectML when a DirectML folder is there and
@@ -499,9 +501,9 @@ astarot-rvc-worker --runtime <dir> --probe [--device cuda|directml|cpu|auto]   #
   crossfade: 2, search: 1, extra: 200 }`; 22 ms with the 10 ms crossfade it had before). The
   length comes from a listening check: every 10 ms crossfade broke up at the joins, and every
   one of 20 ms or more sounded fine
-  ([decisions](../../docs/voice-stack/rvc-low-latency-2026-11-20.md#decisions-2026-11-20), 2026-11-27
+  ([decisions](../../docs/records/rvc-low-latency-2026-11-20.md#decisions-2026-11-20), 2026-11-27
   and 2026-11-28, #928).
-  The 2026-11-18 measurements of `rvc-stream` ([pipeline latency](../../docs/voice-stack/pipeline-latency-2026-11-18.md),
+  The 2026-11-18 measurements of `rvc-stream` ([pipeline latency](../../docs/records/pipeline-latency-2026-11-18.md),
   "声の変換") converted a 40 ms block in about 11 ms on average, but a few blocks per run
   took 55 to 72 ms and came too late.
 - **CPU layout**: 0.5 s blocks, 50 ms crossfade, 10 ms search, 2.5 s of context, the only

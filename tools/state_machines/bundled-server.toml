@@ -1,0 +1,123 @@
+# The life of a bundled speech.cpp server. The fields are described in tools/state_machines/README.md.
+# native/speech-server/tests/state_machine.rs checks this file against the code.
+
+title = "Bundled server lifecycle"
+title_ja = "同梱サーバーのライフサイクル"
+summary = "A `SpeechServer` owns one speech.cpp server process for one profile (Japanese or multilingual speech, recognition, Listening's recognition). It is started at most once: a restart is a new `SpeechServer`, which `SpeechServers`, the hub of the profiles, makes in the profile's slot. The llama.cpp server of `native/llama-server` reports the same `State` (it re-exports this type)."
+summary_ja = "`SpeechServer`は、1つのプロファイル（日本語や多言語の読み上げ、音声認識、Listeningの音声認識）のspeech.cppサーバーのプロセスを1つ持ちます。起動は1回だけで、再起動は新しい`SpeechServer`です。新しいものは、プロファイルの集まりである`SpeechServers`が、そのプロファイルの枠に作ります。`native/llama-server`のllama.cppサーバーも同じ`State`（この型を再公開したもの）で状態を返します。"
+code = ["native/speech-server/src/server.rs", "native/speech-server/src/servers.rs"]
+test = "native/speech-server/tests/state_machine.rs"
+generation = "Each profile's slot in `SpeechServers` has a generation. A start names the generation its caller saw and is refused as stale when it is not the current one, and a stop that names a generation stops only that run. Each start, stop, end of a server and close takes the next generation, so a late stop or a late end never acts on a newer server."
+generation_ja = "`SpeechServers`のプロファイルごとの枠には世代番号があります。起動は呼び出し側が見た世代番号を渡し、それがいまの番号でなければ古い起動として断られます。世代番号を渡した停止は、その回の実行だけを止めます。起動、停止、サーバーの終了、閉じる操作のたびに番号が進むので、遅れて届いた停止や終了が新しいサーバーに働くことはありません。"
+
+[[state]]
+id = "Stopped"
+description = "No process runs: not started yet, or ended cleanly. It has no address."
+description_ja = "プロセスは動いていません。まだ起動していないか、問題なく終わったところです。アドレスはありません。"
+
+[[state]]
+id = "Preparing"
+description = "The process is starting: its bundle is checked, it is launched and its answers are awaited, then the model is warmed up."
+description_ja = "プロセスを起動しているところです。同梱物を確かめて起動し、応答を待ってから、モデルを温めます。"
+
+[[state]]
+id = "Ready"
+description = "The process answers on its loopback address, which is published as the server's address."
+description_ja = "プロセスがループバックのアドレスで応答し、そのアドレスをサーバーのアドレスとして公開しています。"
+
+[[state]]
+id = "Stopping"
+description = "A stop was asked for: the address is withdrawn and the process is being ended and reaped. When the cleanup's waits cannot confirm the process gone, the server stays here while the process is looked for, up to 30 s from the start of the cleanup (#1786)."
+description_ja = "停止を求められたところです。アドレスを取り下げ、プロセスを終わらせて回収しています。後始末の待ちでプロセスがなくなったことを確かめられないときは、後始末を始めてから30秒まで、プロセスを探しながらこの状態にとどまります（#1786）。"
+
+[[state]]
+id = "Failed"
+description = "The start or the run failed, with an error code. No address is published."
+description_ja = "起動か実行が、エラーコードとともに失敗しました。アドレスは公開しません。"
+
+[[transition]]
+id = "created"
+from = "[*]"
+to = "Stopped"
+event = "new SpeechServer"
+event_ja = "`SpeechServer::new`で作る"
+
+[[transition]]
+id = "start"
+from = "Stopped"
+to = "Preparing"
+event = "start()"
+event_ja = "`start()`"
+guard = "The server was never started. At the hub, the generation the caller names is the current one, and the profile has no server that is preparing or ready, nor one whose process is not confirmed gone."
+guard_ja = "まだ一度も起動していないとき。`SpeechServers`では、呼び出し側が渡した世代番号がいまの番号で、そのプロファイルに準備中か準備完了のサーバーも、プロセスがなくなったことを確かめられていないサーバーもないとき。"
+effect = "Launches the process on a thread of its own."
+effect_ja = "専用のスレッドでプロセスを起動します。"
+
+[[transition]]
+id = "ready"
+from = "Preparing"
+to = "Ready"
+event = "answers and warmed up"
+event_ja = "応答してモデルを温め終えた"
+guard = "`/health` answers, `/v1/models` lists the tasks of the profile, and the warm-up has ended."
+guard_ja = "`/health`が応答し、`/v1/models`がプロファイルのタスクを返し、モデルを温め終えたとき。"
+effect = "Publishes the address."
+effect_ja = "アドレスを公開します。"
+
+[[transition]]
+id = "start_failed"
+from = "Preparing"
+to = "Failed"
+event = "start failed"
+event_ja = "起動に失敗した"
+guard = "No executable or bundle, the process exits, a wrong or missing answer, or the start timeout."
+guard_ja = "実行ファイルか同梱物がない、プロセスが終わった、応答が違うかない、起動が時間切れになった、のどれかのとき。"
+effect = "Ends the process and reports the error code at once. A process the cleanup's waits cannot confirm gone is looked for later, as in Stopping, and fails the server as unconfirmed when it is still there after 30 s."
+effect_ja = "プロセスを終わらせ、エラーコードをすぐに伝えます。後始末の待ちでなくなったことを確かめられないプロセスは、停止中と同じようにあとで探し、30秒たっても残っていれば、確かめられない終わりとしてサーバーを失敗にします。"
+
+[[transition]]
+id = "stop"
+from = ["Preparing", "Ready"]
+to = "Stopping"
+event = "stop()"
+event_ja = "`stop()`"
+effect = "Withdraws the address and cancels the warm-up."
+effect_ja = "アドレスを取り下げ、モデルを温める処理を取り消します。"
+
+[[transition]]
+id = "exited"
+from = "Ready"
+to = "Failed"
+event = "process exited"
+event_ja = "プロセスが終わった"
+guard = "The process ends without a stop."
+guard_ja = "停止を求めていないのにプロセスが終わったとき。"
+effect = "Withdraws the address and reports that it exited."
+effect_ja = "アドレスを取り下げ、終わったことを伝えます。"
+
+[[transition]]
+id = "stopped"
+from = "Stopping"
+to = "Stopped"
+event = "process ended"
+event_ja = "プロセスが終わった"
+guard = "The process and its standby are known to be gone: at the end of the cleanup's waits, or when a later look finds the process gone. The looks go on until 30 s after the start of the cleanup (#1786)."
+guard_ja = "プロセスと待機の処理がなくなったことを確かめられたとき。後始末の待ちの終わりに確かめられたときと、あとで探してプロセスがなくなったのを見つけたときです。探すのは、後始末を始めてから30秒までです（#1786）。"
+
+[[transition]]
+id = "stop_unconfirmed"
+from = "Stopping"
+to = "Failed"
+event = "end not confirmed"
+event_ja = "終わりを確かめられない"
+guard = "The standby does not end within the cleanup's waits, the last look, 30 s after the start of the cleanup, still finds the process there, or the owner's notice of the end fails. The test takes the last two paths. For the process, the stand-in's process is reported there past a shorter limit."
+guard_ja = "後始末の待ちのうちに待機の処理が終わらないとき、後始末を始めてから30秒たった最後の確認でもプロセスが残っているとき、持ち主への終了の通知が失敗したときです。試験はあとの2つの経路を通ります。プロセスの経路では、代わりのサーバーのプロセスを、短くした上限を過ぎても残っていることにします。"
+
+[[transition]]
+id = "done"
+from = ["Stopped", "Failed"]
+to = "[*]"
+event = "start() refused"
+event_ja = "`start()`を断る"
+guard = "The server has run once. A restart is a new `SpeechServer`."
+guard_ja = "すでに一度動いたとき。再起動は新しい`SpeechServer`で行います。"

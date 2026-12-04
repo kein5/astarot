@@ -1,17 +1,12 @@
-name: Dependency review
+name: "CI: dependency review"
 # Blocks pull requests that add dependencies with known vulnerabilities
 # (GitHub Advisory Database); results appear in the job summary.
 on:
   pull_request:
-  # Required on develop, so the merge queue needs a result for it too.
-  merge_group:
 permissions:
   contents: read
 jobs:
   dependency-review:
-    # The review action needs a pull request to compare with. In the merge queue the job is
-    # skipped, which a required check counts as passed; the pull request ran it already.
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -23,3 +18,9 @@ jobs:
           fail-on-severity: moderate
           # eslint's lint-only tree depends on minimatch below the fixed 11.x.
           fail-on-scopes: runtime
+          # glib 0.18 (unsound VariantStrIter, fixed in glib 0.20) comes through GTK 3, which the
+          # Tauri app builds on for Linux; the GTK 3 bindings end at 0.18. osv-scanner.toml ignores
+          # the same notice (RUSTSEC-2024-0429) with the reason and the date to look again. The
+          # Cargo workspace (#1414) moved src-tauri/Cargo.lock to the root, so a pull request into
+          # main from 0.7.0 shows glib as added, and this check sees it there.
+          allow-ghsas: GHSA-wrw7-89jp-8q8g

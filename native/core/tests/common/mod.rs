@@ -47,6 +47,10 @@ pub struct Setup {
     pub dir: Option<PathBuf>,
     /// Write process.log after what an earlier run left there (a run started again).
     pub continue_logs: bool,
+    /// Who hears each change the windows can see (`ui_snapshot`, #1352), and the generation the
+    /// run starts after.
+    pub ui_observer: Option<astarot_core::ui_snapshot::Observer>,
+    pub first_generation: u64,
 }
 
 impl Default for Setup {
@@ -58,32 +62,33 @@ impl Default for Setup {
             // translation providers never leave this PC: a saved key is not sent anywhere. No
             // audio device is listed or watched. No VR runtime: a SteamVR that does not run, and
             // no VR panel page.
-            services: Services {
-                osc: fake_osc::factory(false).0,
-                translation_transport: astarot_translation::http::loopback_only(),
-                transcription_transport: astarot_translation::http::loopback_only(),
-                translation_endpoints: astarot_translation::providers::Endpoints::all_at("http://provider.invalid"),
-                audio: fake_audio::FakeAudio::new().platform(),
-                vr: Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default()),
-                vr_panel_surface: None,
-                steamvr_poll: Duration::from_millis(20),
+            services: Services::default().with(|s| {
+                s.adapters.osc = fake_osc::factory(false).0;
+                s.translation.transport = astarot_translation::http::loopback_only();
+                s.transcription.transport = astarot_translation::http::loopback_only();
+                s.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
+                s.audio = fake_audio::FakeAudio::new().platform();
+                s.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+                s.vr.panel_surface = None;
+                s.vr.steamvr_poll = Duration::from_millis(20);
                 // No real microphone or speaker, and no recognition service beyond this PC.
-                transcription_capture: fake_capture::FakeCapture::new().factory(),
-                transcription_endpoints: astarot_transcription::providers::Endpoints::all_at("http://provider.invalid"),
+                s.transcription.capture = fake_capture::FakeCapture::new().factory();
+                s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
                 // No speech output, microphone, gate or worker runtime of the PC.
-                voice: fake_voice::FakeVoice::new().platform(),
+                s.voice = fake_voice::FakeVoice::new().platform();
                 // The app's key store over `secrets.json`, with a stand-in for the OS store that
                 // lives as long as the test process: keys survive a restart in the same folder,
                 // and the PC's own credentials are never touched.
-                secret_store: shared_vault().system_source(),
-                ..Services::default()
-            },
+                s.secret_store = shared_vault().system_source();
+            }),
             watchdog: None,
             grace: Duration::from_secs(5),
             startup_limit: None,
             platform: Platform::current(),
             dir: None,
             continue_logs: false,
+            ui_observer: None,
+            first_generation: 0,
         }
     }
 }
@@ -160,6 +165,8 @@ impl Ui {
         options.startup_limit = setup.startup_limit;
         options.continue_logs = setup.continue_logs;
         options.services = setup.services;
+        options.ui_observer = setup.ui_observer;
+        options.first_generation = setup.first_generation;
         let backend = Backend::start(options, sink);
         Ui { backend, seen, dir, _temp: temp }
     }
@@ -239,6 +246,12 @@ impl Ui {
         serde_json::from_str(&std::fs::read_to_string(self.dir.join("config.json")).unwrap()).unwrap()
     }
 
+    /// Waits until the log has written every line it was handed so far. It writes on a thread of
+    /// its own (#1797), so a file read right after an answer may not hold the answer's line yet.
+    pub fn flush_log(&self) {
+        assert!(self.backend.core().log().flush(TIMEOUT), "the log did not write its lines in time");
+    }
+
     /// One saved API key, from the key store (`config.json` holds none): `null` if none is kept.
     pub fn kept_key(&self, map: &str, provider: &str) -> Value {
         assert!(self.saved().get(map).is_none(), "{map} is not written to config.json");
@@ -274,4 +287,24 @@ pub fn error_code(answer: &Value) -> &str {
 
 pub fn languages(language: &str, country: &str) -> Value {
     json!({ "language": language, "country": country, "enable": true })
+}
+
+/// A runtime folder the fake RVC worker (`fake_voice`) accepts, a model, and the options of an RVC
+/// start. The model's text says how the worker behaves (`convert`, `cpu`, `silence`, ...). It is
+/// here rather than in `fake_voice.rs`, which the browser's core host includes and which has no
+/// `tempfile` there (native/browser-core-bridge/src/services.rs).
+pub fn rvc_files(behaviour: &str) -> (tempfile::TempDir, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path().join("rvc");
+    std::fs::create_dir_all(runtime.join("lib")).unwrap();
+    std::fs::write(runtime.join("lib").join(astarot_voice_conversion::worker::ort_library()), b"x").unwrap();
+    for asset in astarot_voice_conversion::worker::ASSETS {
+        let path = runtime.join("assets").join(asset);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+    let model = dir.path().join("voice.pth");
+    std::fs::write(&model, behaviour).unwrap();
+    let options = json!({ "engine": "rvc", "runtime": runtime.to_str().unwrap(), "model": model.to_str().unwrap(), "index": "", "pitch": 0, "index_rate": 0 });
+    (dir, options)
 }

@@ -19,15 +19,17 @@ use super::audio_devices::{CaptureOwner, Reopened, Source, SourceGuard};
 use super::messages::{Guard, Recognized};
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::{TranscriptionOff, TranscriptionOn, Trimmed};
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError, Weak};
 use astarot_audio_routing::identity::{Device, capture_key};
 use astarot_transcription::providers::{self, Candidate, Engine, Recognizer};
 use astarot_transcription::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
 use astarot_transcription::recorder::{Event, Failure, Recorder, Settings};
+use crate::config::{Setting, keys};
 
 /// The Whisper APIs whose models come from `/models` (`TRANSCRIPTION_API_ENGINES`).
 const COMPATIBLE_ENGINES: [&str; 3] = ["Groq_Whisper", "OpenAI_Whisper", "Custom_Whisper"];
@@ -47,17 +49,59 @@ pub(crate) fn direction(source: Source) -> &'static str {
 }
 
 /// `_audioFlags`.
-pub(crate) fn flags(source: Source) -> (&'static str, &'static str) {
+pub(crate) fn flags(source: Source) -> (Setting<bool>, Setting<bool>) {
     match source {
-        Source::Mic => ("ENABLE_TRANSCRIPTION_SEND", "ENABLE_CHECK_ENERGY_SEND"),
-        Source::Speaker => ("ENABLE_TRANSCRIPTION_RECEIVE", "ENABLE_CHECK_ENERGY_RECEIVE"),
+        Source::Mic => (keys::ENABLE_TRANSCRIPTION_SEND, keys::ENABLE_CHECK_ENERGY_SEND),
+        Source::Speaker => (keys::ENABLE_TRANSCRIPTION_RECEIVE, keys::ENABLE_CHECK_ENERGY_RECEIVE),
     }
 }
 
-fn upper(source: Source) -> &'static str {
+/// The recorder's settings of a source (`MIC_*`, `SPEAKER_*`).
+struct RecorderKeys {
+    threshold: Setting<i64>,
+    automatic_threshold: Setting<bool>,
+    record_timeout: Setting<i64>,
+    phrase_timeout: Setting<i64>,
+    max_phrases: Setting<i64>,
+    avg_logprob: Setting<f64>,
+    no_speech_prob: Setting<f64>,
+    enable_vad: Setting<bool>,
+}
+
+fn recorder_keys(source: Source) -> RecorderKeys {
     match source {
-        Source::Mic => "MIC",
-        Source::Speaker => "SPEAKER",
+        Source::Mic => RecorderKeys {
+            threshold: keys::MIC_THRESHOLD,
+            automatic_threshold: keys::MIC_AUTOMATIC_THRESHOLD,
+            record_timeout: keys::MIC_RECORD_TIMEOUT,
+            phrase_timeout: keys::MIC_PHRASE_TIMEOUT,
+            max_phrases: keys::MIC_MAX_PHRASES,
+            avg_logprob: keys::MIC_AVG_LOGPROB,
+            no_speech_prob: keys::MIC_NO_SPEECH_PROB,
+            enable_vad: keys::MIC_ENABLE_VAD,
+        },
+        Source::Speaker => RecorderKeys {
+            threshold: keys::SPEAKER_THRESHOLD,
+            automatic_threshold: keys::SPEAKER_AUTOMATIC_THRESHOLD,
+            record_timeout: keys::SPEAKER_RECORD_TIMEOUT,
+            phrase_timeout: keys::SPEAKER_PHRASE_TIMEOUT,
+            max_phrases: keys::SPEAKER_MAX_PHRASES,
+            avg_logprob: keys::SPEAKER_AVG_LOGPROB,
+            no_speech_prob: keys::SPEAKER_NO_SPEECH_PROB,
+            enable_vad: keys::SPEAKER_ENABLE_VAD,
+        },
+    }
+}
+
+/// The model list and the chosen model of a recognition service (`SELECTABLE_<ENGINE>_MODEL_LIST`,
+/// `SELECTED_<ENGINE>_MODEL`); `None` for an engine without models.
+pub(crate) fn model_keys(engine: &str) -> Option<(Setting<Vec<Value>>, Setting<Option<String>>)> {
+    match engine {
+        "Groq_Whisper" => Some((keys::SELECTABLE_GROQ_WHISPER_MODEL_LIST, keys::SELECTED_GROQ_WHISPER_MODEL)),
+        "OpenAI_Whisper" => Some((keys::SELECTABLE_OPENAI_WHISPER_MODEL_LIST, keys::SELECTED_OPENAI_WHISPER_MODEL)),
+        "Custom_Whisper" => Some((keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST, keys::SELECTED_CUSTOM_WHISPER_MODEL)),
+        "Deepgram" => Some((keys::SELECTABLE_DEEPGRAM_MODEL_LIST, keys::SELECTED_DEEPGRAM_MODEL)),
+        _ => None,
     }
 }
 
@@ -83,7 +127,7 @@ struct Legacy {
 /// Why the recorder could not start.
 enum StartError {
     /// `TranscriptionStartError`: the engine could not be made (`/set/enable/transcription_*`).
-    Engine(&'static str),
+    Engine(UiErrorCode),
     /// The device could not be opened, or there was none.
     Device,
 }
@@ -134,11 +178,11 @@ impl Transcription {
         })
     }
 
-    /// Makes the mute sync hooks of the services reach the microphone's recognition too.
-    pub(crate) fn wrap_services(self: &Arc<Self>, mut services: super::Services) -> super::Services {
-        let (muted, stopped) = (services.vrc_mic_mute.clone(), services.stop_mic_transcription.clone());
+    /// What mic mute sync tells the microphone's recognition (#1355): the core gives these to the
+    /// adapters when it makes them.
+    pub(crate) fn mic_mute_hooks(self: &Arc<Self>) -> super::MicMuteHooks {
         let area = Arc::downgrade(self);
-        services.vrc_mic_mute = Arc::new(move |held| {
+        let held_back = Arc::new(move |held| {
             if let Some(area) = area.upgrade() {
                 // Decision 55 (`_applyMuteStatusLocked`): when VRChat starts holding the
                 // microphone back, what it had admitted is not delivered, even once the mute is
@@ -148,21 +192,19 @@ impl Transcription {
                 }
                 area.mic_paused.store(held, Ordering::SeqCst);
             }
-            muted(held);
         });
         let area = Arc::downgrade(self);
-        services.stop_mic_transcription = Arc::new(move || {
+        let sync_lost = Arc::new(move || {
             // Called under the mute lock: the stop runs on its own thread.
             if let Some(core) = area.upgrade().and_then(|area| area.core()) {
                 core.transcription.revoke(Source::Mic);
-                let _ = core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(false));
+                let _ = core.config().write(keys::ENABLE_TRANSCRIPTION_SEND, false);
                 std::thread::spawn(move || {
-                    core.set_disable_transcription(Source::Mic, &Value::Null);
+                    core.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: false });
                 });
             }
-            stopped();
         });
-        services
+        super::MicMuteHooks { held_back, sync_lost }
     }
 
     fn core(&self) -> Option<Arc<Core>> {
@@ -186,6 +228,20 @@ impl Transcription {
         Arc::new(move || area.upgrade().is_some_and(|area| area.epochs[index(source)].load(Ordering::SeqCst) == epoch))
     }
 
+    /// How loud a source's recorder hears its device while it recognises (#1622): the loudest
+    /// piece of audio in the last half second ([`Recorder::level`]). `None` while it does not
+    /// recognise (off, the volume meter alone, or realtime captions in its place), and while it is
+    /// being changed: a start or a stop can wait seconds for an engine, and the screens do not.
+    fn recorder_level(&self, source: Source) -> Option<u32> {
+        let legacy = match self.legacy[index(source)].try_lock() {
+            Ok(legacy) => legacy,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        let recorder = legacy.recorder.as_ref().filter(|recorder| legacy.transcript && recorder.running())?;
+        Some(recorder.level())
+    }
+
     /// `stop_for_handoff`: stops the recorder; false when its device was not confirmed released
     /// or an engine request of a stopped recorder still runs.
     pub(crate) fn stop_legacy(&self, source: Source) -> bool {
@@ -197,7 +253,7 @@ impl Transcription {
         self.stop_recorder(source, &mut legacy)
     }
 
-    /// `_stop`: stops the recorder and waits up to `Services::recorder_stop_wait` (15 s) for an
+    /// `_stop`: stops the recorder and waits up to `TranscriptionPorts::recorder_stop_wait` (15 s) for an
     /// engine request in flight (decision 15 (1)); its result is dropped. A request still running
     /// is kept until it ends, and the answer is false until then, as it is when the device was not
     /// confirmed released.
@@ -205,7 +261,7 @@ impl Transcription {
         let core = self.core();
         let stopped = match legacy.recorder.take() {
             Some(mut recorder) => {
-                let wait = core.as_ref().map_or(astarot_transcription::recorder::STOP_WAIT, |core| core.services().recorder_stop_wait);
+                let wait = core.as_ref().map_or(astarot_transcription::recorder::STOP_WAIT, |core| core.services().transcription.recorder_stop_wait);
                 let stopped = recorder.stop_within(wait);
                 if !recorder.settled() {
                     if let Some(core) = &core {
@@ -226,7 +282,7 @@ impl CaptureOwner for Transcription {
     fn reconfigure(&self, source: Source, target: &astarot_audio_routing::identity::Device, previous: Option<&Device>) -> Reopened {
         let Some(core) = self.core() else { return Reopened::Unchanged };
         let (transcript, energy) = flags(source);
-        let (transcript, energy) = (core.config().get_bool(transcript), core.config().get_bool(energy));
+        let (transcript, energy) = (core.config().read(transcript), core.config().read(energy));
         match core.reconfigure(source, Some(transcript), Some(energy), Some(Some(target.clone())), previous.cloned()) {
             Ok(Reconfigured::Running { device, previous }) => match previous {
                 Some(previous) if capture_key(Some(&previous)) != capture_key(Some(&device)) => {
@@ -261,13 +317,24 @@ impl Core {
         &self.transcription
     }
 
+    /// The device the recorder of `source` has open, while its capture runs: for recognition or
+    /// for the meter, which share it. `None` while the recorder is being moved, which has none
+    /// open then; the caller does not wait for the move, which can wait for an engine's answer.
+    pub(crate) fn recorder_device(&self, source: Source) -> Option<Device> {
+        match self.transcription.legacy[index(source)].try_lock() {
+            Ok(legacy) => legacy.active.clone(),
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().active.clone(),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
     /// `_realtimeToggles`: the main switches start realtime recognition (Linux always, Windows
     /// with the local engine) instead of the recorder.
     pub(crate) fn realtime_toggles(&self) -> bool {
         match self.config().environment().platform {
             crate::config::Platform::Linux => true,
             crate::config::Platform::Windows => {
-                self.config().get_str("SELECTED_TRANSCRIPTION_ENGINE") == crate::languages::LOCAL_SPEECH_ENGINE
+                self.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default() == crate::languages::LOCAL_SPEECH_ENGINE
             }
         }
     }
@@ -278,9 +345,9 @@ impl Core {
         self.transcription.revisions[index(source)].fetch_add(1, Ordering::SeqCst);
         let (transcript_key, energy_key) = flags(source);
         let config = self.config();
-        let (transcript, energy) = (config.get_bool(transcript_key), config.get_bool(energy_key));
-        let _ = config.set(transcript_key, json!(false));
-        let _ = config.set(energy_key, json!(false));
+        let (transcript, energy) = (config.read(transcript_key), config.read(energy_key));
+        let _ = config.write_json(transcript_key, json!(false));
+        let _ = config.write_json(energy_key, json!(false));
         if transcript {
             self.transcription.revoke(source);
         }
@@ -294,7 +361,7 @@ impl Core {
     /// `_audioTerminalFailureLocked`: off and told, unless already off.
     fn terminal_failure(&self, source: Source) {
         let (transcript, energy) = flags(source);
-        if self.config().get_bool(transcript) || self.config().get_bool(energy) {
+        if self.config().read(transcript) || self.config().read(energy) {
             self.disable_after_pipeline_error(source);
         }
     }
@@ -318,14 +385,14 @@ impl Core {
             "text": "",
             "language": null,
             "recognition_error": true,
-            "error_code": failure.code,
+            "error_code": failure.code.as_str(),
             "stage": failure.stage,
             "source": source.as_str(),
             "message": message,
             "recoverable": false,
         });
         if let Some(cause) = failure.cause {
-            payload["cause"] = json!(cause);
+            payload["cause"] = json!(cause.as_str());
         }
         payload
     }
@@ -333,15 +400,15 @@ impl Core {
     /// The candidate languages of a source (`_transcribe`): its enabled own or target slots.
     fn candidates(&self, source: Source, engine: &str) -> Vec<Candidate> {
         let config = self.config();
-        let tab = config.get_str("SELECTED_TAB_NO");
-        let key = if source == Source::Mic { "SELECTED_YOUR_LANGUAGES" } else { "SELECTED_TARGET_LANGUAGES" };
-        let slots = config.get(key)[&tab].clone();
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let slots = if source == Source::Mic {
+            config.read(keys::SELECTED_YOUR_LANGUAGES).tab(&tab).clone()
+        } else {
+            config.read(keys::SELECTED_TARGET_LANGUAGES).tab(&tab).clone()
+        };
         let mut candidates = Vec::new();
-        for slot in slots.as_object().into_iter().flat_map(|o| o.values()) {
-            if slot["enable"] != true {
-                continue;
-            }
-            let (language, country) = (slot["language"].as_str().unwrap_or(""), slot["country"].as_str().unwrap_or(""));
+        for (_, slot) in slots.enabled() {
+            let (language, country) = (slot.language.as_str(), slot.country.as_str());
             let entry = &table()[language][country];
             let text = |column: &str| entry[column].as_str().unwrap_or("").to_string();
             candidates.push(Candidate {
@@ -356,29 +423,29 @@ impl Core {
 
     /// The configured engine (`_resolve_api_transcription_kwargs` and the checks of
     /// `AudioTranscriber.__init__`); `Err` names why it cannot start.
-    fn recognizer(&self) -> Result<Recognizer, &'static str> {
+    fn recognizer(&self) -> Result<Recognizer, UiErrorCode> {
         let config = self.config();
-        let engine = config.get("SELECTED_TRANSCRIPTION_ENGINE");
-        let Some(engine) = engine.as_str() else { return Err("TRANSCRIPTION_ENGINE_NOT_SELECTED") };
-        let endpoints = &self.services().transcription_endpoints;
-        let key = |name: &str| config.get("TRANSCRIPTION_AUTH_KEYS")[name].as_str().unwrap_or("").to_string();
-        let selected = |name: &str| config.get(name).as_str().unwrap_or("").to_string();
+        let engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
+        let Some(engine) = engine.as_str() else { return Err(UiErrorCode::TranscriptionEngineNotSelected) };
+        let endpoints = &self.services().transcription.endpoints;
+        let key = |name: &str| config.read(keys::TRANSCRIPTION_AUTH_KEYS).get(name).unwrap_or_default().to_owned();
+        let selected = |name: Setting<Option<String>>| config.read(name).unwrap_or_default();
         let built = match engine {
             "Groq_Whisper" | "OpenAI_Whisper" | "Custom_Whisper" => {
                 let _guard = self.credential_lock.lock().unwrap();
                 let (base_url, model) = match engine {
-                    "Groq_Whisper" => (endpoints.groq.clone(), selected("SELECTED_GROQ_WHISPER_MODEL")),
-                    "OpenAI_Whisper" => (endpoints.openai.clone(), selected("SELECTED_OPENAI_WHISPER_MODEL")),
-                    _ => (config.get_str("TRANSCRIPTION_CUSTOM_URL"), selected("SELECTED_CUSTOM_WHISPER_MODEL")),
+                    "Groq_Whisper" => (endpoints.groq.clone(), selected(keys::SELECTED_GROQ_WHISPER_MODEL)),
+                    "OpenAI_Whisper" => (endpoints.openai.clone(), selected(keys::SELECTED_OPENAI_WHISPER_MODEL)),
+                    _ => (config.read(keys::TRANSCRIPTION_CUSTOM_URL), selected(keys::SELECTED_CUSTOM_WHISPER_MODEL)),
                 };
                 if astarot_translation::http::Url::parse(&base_url).is_err() {
-                    return Err("TRANSCRIPTION_ENGINE_UNAVAILABLE");
+                    return Err(UiErrorCode::TranscriptionEngineUnavailable);
                 }
                 Engine::Compatible { name: engine.to_string(), key: key(engine), base_url, model }
             }
             "Deepgram" => {
-                let model = selected("SELECTED_DEEPGRAM_MODEL");
-                let languages = config.get("DEEPGRAM_MODEL_LANGUAGES")[&model]
+                let model = selected(keys::SELECTED_DEEPGRAM_MODEL);
+                let languages = config.read_json(keys::DEEPGRAM_MODEL_LANGUAGES)[&model]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -388,27 +455,29 @@ impl Core {
                 Engine::Deepgram { key: key("Deepgram"), model, languages, base_url: endpoints.deepgram.clone() }
             }
             // The local engine listens through realtime recognition, not this recorder.
-            _ => return Err("TRANSCRIPTION_ENGINE_UNAVAILABLE"),
+            _ => return Err(UiErrorCode::TranscriptionEngineUnavailable),
         };
-        Ok(Recognizer::new(built, self.services().transcription_transport.clone()))
+        Ok(Recognizer::new(built, self.services().transcription.transport.clone()))
     }
 
     /// The settings of a source's recorder (`_create_recorder`, `_create_transcriber`).
     /// `transcribing` is false for a recorder that only feeds the volume meter.
     fn recorder_settings(self: &Arc<Self>, source: Source, transcribing: bool) -> Settings {
         let config = self.config();
-        let number = |key: &str| super::python_float(&config.get(&format!("{}_{key}", upper(source)))).unwrap_or(0.0);
-        let phrase_timeout = number("PHRASE_TIMEOUT");
+        let recorder = recorder_keys(source);
+        // Whole numbers after their checks; the recorder counts in seconds as decimals.
+        let number = |key: Setting<i64>| config.read(key) as f64;
+        let phrase_timeout = number(recorder.phrase_timeout);
         Settings {
-            threshold: number("THRESHOLD"),
-            automatic_threshold: config.get_bool(&format!("{}_AUTOMATIC_THRESHOLD", upper(source))),
-            record_timeout: number("RECORD_TIMEOUT").min(phrase_timeout),
+            threshold: number(recorder.threshold),
+            automatic_threshold: config.read(recorder.automatic_threshold),
+            record_timeout: number(recorder.record_timeout).min(phrase_timeout),
             phrase_timeout,
-            max_phrases: number("MAX_PHRASES").max(0.0) as usize,
+            max_phrases: number(recorder.max_phrases).max(0.0) as usize,
             // The switch takes effect at the next start, as in Python. When the speech.cpp server
             // cannot detect speech the energy listener cuts phrases and the user is told. The
             // volume meter alone needs no detection.
-            vad: (transcribing && config.get_bool(&format!("{}_ENABLE_VAD", upper(source)))).then(|| self.recorder_vad(source)).flatten(),
+            vad: (transcribing && config.read(recorder.enable_vad)).then(|| self.recorder_vad(source)).flatten(),
             diagnostics: transcribing.then(|| self.transcription.diagnostics.clone()),
         }
     }
@@ -501,10 +570,8 @@ impl Core {
                         let Some(core) = core.upgrade() else { return Ok(None) };
                         let engine = recognizer.engine.name().to_string();
                         let candidates = core.candidates(source, &engine);
-                        let (logprob, silence) = (
-                            super::python_float(&core.config().get(&format!("{}_AVG_LOGPROB", upper(source)))).unwrap_or(-0.8),
-                            super::python_float(&core.config().get(&format!("{}_NO_SPEECH_PROB", upper(source)))).unwrap_or(0.6),
-                        );
+                        let recorder = recorder_keys(source);
+                        let (logprob, silence) = (core.config().read(recorder.avg_logprob), core.config().read(recorder.no_speech_prob));
                         let asked = std::time::Instant::now();
                         let result = recognizer.recognize(mono, rate, &candidates, logprob, silence, table());
                         let asr_ms = asked.elapsed().as_millis();
@@ -556,7 +623,7 @@ impl Core {
         });
         let paused = if source == Source::Mic { Some(Arc::clone(&area.mic_paused)) } else { None };
         let started = Recorder::start(
-            (self.services().transcription_capture)(self.config().environment()).as_ref(),
+            (self.services().transcription.capture)(self.config().environment()).as_ref(),
             source,
             &self.candidate_devices(source, &requested),
             self.recorder_settings(source, new_transcript),
@@ -664,7 +731,7 @@ impl Core {
     /// `_reconcileAudioLocked`: the capture moves to the source's target, or stops.
     fn reconcile_locked(self: &Arc<Self>, guard: &SourceGuard<'_>, source: Source, previous: Option<Device>) {
         let (transcript_key, energy_key) = flags(source);
-        let (transcript, energy) = (self.config().get_bool(transcript_key), self.config().get_bool(energy_key));
+        let (transcript, energy) = (self.config().read(transcript_key), self.config().read(energy_key));
         let target = self.audio_devices().target(source, true).filter(|d| !d.is_no_device());
         if !transcript && !energy {
             guard.publish(target.as_ref(), None);
@@ -713,47 +780,52 @@ impl Core {
     }
 
     /// `setEnableTranscriptionSend` / `setEnableTranscriptionReceive`.
-    pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, data: &Value) -> Reply {
-        let talk = (source == Source::Mic).then(|| self.talk_ai.lock().unwrap());
-        if talk.as_ref().is_some_and(|session| session.owns_microphone()) {
-            return Reply::conflict("talk_microphone_in_use");
-        }
+    pub(crate) fn set_enable_transcription(self: &Arc<Self>, source: Source, on: TranscriptionOn) -> Reply {
+        // A Talk AI conversation holds the microphone alone (#1344); nothing waits for it here.
+        let Ok(microphone) = self.microphone.recognition(source) else {
+            return Reply::conflict(super::microphone::IN_USE.as_str());
+        };
         if self.realtime_toggles() {
-            return self.enable_realtime_toggle(source, data);
+            return self.enable_realtime_toggle(source, on, &microphone);
         }
         let key = flags(source).0;
         let guard = self.audio_devices().lock_source(source);
-        if self.config().get("SELECTED_TRANSCRIPTION_ENGINE").is_null() {
-            return Reply::error(ErrorReply::new("TRANSCRIPTION_ENGINE_NOT_SELECTED", json!(false)));
+        // Talk AI may have claimed the microphone while this start waited for the source. Its stop
+        // of the recorder takes the source's lock after its claim: it comes after this start
+        // otherwise.
+        if !microphone.current() {
+            return Reply::conflict(super::microphone::IN_USE.as_str());
         }
-        if !self.config().get_bool(key) {
+        if self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).is_null() {
+            return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
+        }
+        if !self.config().read(key) {
             guard.advance();
-            let _ = self.config().set(key, json!(true));
+            let _ = self.config().write_json(key, json!(true));
             let started = self.start_feature_locked(&guard, source, true);
             if !started {
                 self.transcription.revoke(source);
             }
-            let _ = self.config().set(key, json!(started));
+            let _ = self.config().write_json(key, json!(started));
         }
-        ok(self.config().get(key))
+        ok(self.config().read_json(key))
     }
 
     /// `setDisableTranscriptionSend` / `setDisableTranscriptionReceive`.
-    pub(crate) fn set_disable_transcription(self: &Arc<Self>, source: Source, data: &Value) -> Reply {
-        let settings_pause = data.get("reason").and_then(Value::as_str) == Some("settings_pause");
-        if !settings_pause {
+    pub(crate) fn set_disable_transcription(self: &Arc<Self>, source: Source, off: TranscriptionOff) -> Reply {
+        if !off.settings_pause {
             self.transcription.revoke(source);
         }
         let key = flags(source).0;
         if self.realtime_toggles() {
-            self.note_realtime_pause(source, data);
-            if !self.config().get_bool(key) {
+            self.note_realtime_pause(source, off.settings_pause);
+            if !self.config().read(key) {
                 return self.disable_realtime_toggle(source);
             }
         }
         let guard = self.audio_devices().lock_source(source);
         guard.advance();
-        let _ = self.config().set(key, json!(false));
+        let _ = self.config().write_json(key, json!(false));
         let _ = self.reconfigure(source, Some(false), None, None, None);
         ok(json!(false))
     }
@@ -762,13 +834,13 @@ impl Core {
     fn set_enable_check(self: &Arc<Self>, source: Source) -> Reply {
         let key = flags(source).1;
         let guard = self.audio_devices().lock_source(source);
-        if !self.config().get_bool(key) {
+        if !self.config().read(key) {
             guard.advance();
-            let _ = self.config().set(key, json!(true));
+            let _ = self.config().write_json(key, json!(true));
             let started = !self.realtime_requested(source) && self.start_feature_locked(&guard, source, false);
-            let _ = self.config().set(key, json!(started));
+            let _ = self.config().write_json(key, json!(started));
         }
-        ok(self.config().get(key))
+        ok(self.config().read_json(key))
     }
 
     /// `setDisableCheck*Threshold`.
@@ -776,7 +848,7 @@ impl Core {
         let key = flags(source).1;
         let guard = self.audio_devices().lock_source(source);
         guard.advance();
-        let _ = self.config().set(key, json!(false));
+        let _ = self.config().write_json(key, json!(false));
         let _ = self.reconfigure(source, None, Some(false), None, None);
         ok(json!(false))
     }
@@ -794,9 +866,9 @@ impl Core {
             return;
         }
         for source in [Source::Mic, Source::Speaker] {
-            if core.config().get_bool(flags(source).0) {
+            if core.config().read(flags(source).0) {
                 // The recorder stops as one, whatever the engine now is.
-                core.set_disable_transcription(source, &Value::Null);
+                core.set_disable_transcription(source, TranscriptionOff { settings_pause: false });
                 core.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
             }
         }
@@ -820,19 +892,18 @@ impl Core {
 
     /// `_setTranscriptionCredential`: checks a key with its service, then saves it with the
     /// models it lists.
-    fn set_transcription_key(self: &Arc<Self>, engine: &'static str, data: &Value, base_url: String) -> Reply {
+    fn set_transcription_key(self: &Arc<Self>, engine: &'static str, Trimmed(key): Trimmed, base_url: String) -> Reply {
         self.step(&format!("Set {engine} Auth Key"));
         let refused = |core: &Core| {
             Reply::error(ErrorReply::new(
-                "TRANSCRIPTION_API_AUTH_FAILED",
-                core.config().get("TRANSCRIPTION_AUTH_KEYS")[engine].clone(),
+                UiErrorCode::TranscriptionApiAuthFailed,
+                core.config().read_json(keys::TRANSCRIPTION_AUTH_KEYS)[engine].clone(),
             ))
         };
-        let key = super::settings::python_str(data).trim().to_string();
         if key.is_empty() {
             return refused(self);
         }
-        let transport = &self.services().transcription_transport;
+        let transport = &self.services().transcription.transport;
         let (models, languages) = if engine == "Deepgram" {
             if !providers::deepgram_key_valid(transport, &base_url, &key) {
                 return refused(self);
@@ -849,13 +920,12 @@ impl Core {
         if models.is_empty() || models.iter().any(|m| m.trim().is_empty()) {
             return refused(self);
         }
-        let prefix = engine.to_uppercase();
-        let selected_key = format!("SELECTED_{prefix}_MODEL");
-        let saved = self.config().get(&selected_key);
-        let selected = saved.as_str().filter(|s| models.iter().any(|m| m == s)).unwrap_or(&models[0]).to_string();
+        let Some((_, selected_key)) = model_keys(engine) else { return refused(self) };
+        let saved = self.config().read(selected_key);
+        let selected = saved.as_deref().filter(|s| models.iter().any(|m| m == s)).unwrap_or(&models[0]).to_string();
         {
             let _guard = self.credential_lock.lock().unwrap();
-            if engine == "Custom_Whisper" && self.config().get_str("TRANSCRIPTION_CUSTOM_URL") != base_url {
+            if engine == "Custom_Whisper" && self.config().read(keys::TRANSCRIPTION_CUSTOM_URL) != base_url {
                 return refused(self);
             }
             self.commit_transcription_key(engine, &key, &models, &selected, languages);
@@ -866,18 +936,18 @@ impl Core {
     /// Saves a checked key, its models and the choice, and tells the UI (under the credential lock).
     fn commit_transcription_key(&self, engine: &str, key: &str, models: &[String], selected: &str, languages: Option<Map<String, Value>>) {
         let config = self.config();
-        let prefix = engine.to_uppercase();
-        if config.update_credential("TRANSCRIPTION_AUTH_KEYS", engine, Some(key)).is_err() {
+        let Some((list, selected_key)) = model_keys(engine) else { return };
+        if config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, engine, Some(key)).is_err() {
             return;
         }
-        config.put(&format!("SELECTABLE_{prefix}_MODEL_LIST"), json!(models));
-        let _ = config.set(&format!("SELECTED_{prefix}_MODEL"), json!(selected));
+        config.store_json(list, json!(models));
+        let _ = config.write_json(selected_key, json!(selected));
         if let Some(languages) = languages {
-            config.put("DEEPGRAM_MODEL_LANGUAGES", Value::Object(languages));
+            config.store_json(keys::DEEPGRAM_MODEL_LANGUAGES, Value::Object(languages));
         }
-        let mut status = config.get("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS");
+        let mut status = config.read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS);
         status[engine] = json!(true);
-        config.put("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS", status);
+        config.store_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, status);
         let lower = engine.to_lowercase();
         self.notify(&format!("selectable_{lower}_model_list"), json!(models));
         self.notify(&format!("selected_{lower}_model"), json!(selected));
@@ -889,8 +959,8 @@ impl Core {
         let config = self.config();
         let refused = |core: &Core| {
             Reply::error(ErrorReply::new(
-                "TRANSCRIPTION_API_AUTH_FAILED",
-                core.config().get("TRANSCRIPTION_AUTH_KEYS")["Custom_Whisper"].clone(),
+                UiErrorCode::TranscriptionApiAuthFailed,
+                core.config().read_json(keys::TRANSCRIPTION_AUTH_KEYS)["Custom_Whisper"].clone(),
             ))
         };
         let Some(object) = data.as_object().filter(|o| o.len() == 2 && o.contains_key("url") && o.contains_key("auth_key")) else {
@@ -901,7 +971,7 @@ impl Core {
             _ => String::new(),
         };
         if crate::net_policy::validate_api_url(&url, false).is_err() {
-            return Reply::error(ErrorReply::new("CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID", config.get("TRANSCRIPTION_CUSTOM_URL")));
+            return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.read_json(keys::TRANSCRIPTION_CUSTOM_URL)));
         }
         let key = match &object["auth_key"] {
             Value::Null => None,
@@ -911,14 +981,14 @@ impl Core {
         let previous = {
             let _guard = self.credential_lock.lock().unwrap();
             (
-                config.get("TRANSCRIPTION_CUSTOM_URL"),
-                config.get("TRANSCRIPTION_AUTH_KEYS")["Custom_Whisper"].clone(),
-                config.get("SELECTED_CUSTOM_WHISPER_MODEL"),
+                config.read_json(keys::TRANSCRIPTION_CUSTOM_URL),
+                config.read(keys::TRANSCRIPTION_AUTH_KEYS).get("Custom_Whisper").map(str::to_owned),
+                config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL),
             )
         };
         let checked = match &key {
             Some(key) => {
-                let Ok(models) = providers::compatible_models(&self.services().transcription_transport, &url, key, false) else {
+                let Ok(models) = providers::compatible_models(&self.services().transcription.transport, &url, key, false) else {
                     return refused(self);
                 };
                 if models.is_empty() || models.iter().any(|m| m.trim().is_empty()) {
@@ -931,28 +1001,28 @@ impl Core {
         };
         let _guard = self.credential_lock.lock().unwrap();
         let now = (
-            config.get("TRANSCRIPTION_CUSTOM_URL"),
-            config.get("TRANSCRIPTION_AUTH_KEYS")["Custom_Whisper"].clone(),
-            config.get("SELECTED_CUSTOM_WHISPER_MODEL"),
+            config.read_json(keys::TRANSCRIPTION_CUSTOM_URL),
+            config.read(keys::TRANSCRIPTION_AUTH_KEYS).get("Custom_Whisper").map(str::to_owned),
+            config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL),
         );
         if now != previous {
             return refused(self);
         }
-        if config.set("TRANSCRIPTION_CUSTOM_URL", json!(url)).is_err() {
-            return Reply::error(ErrorReply::new("CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID", config.get("TRANSCRIPTION_CUSTOM_URL")));
+        if config.write_json(keys::TRANSCRIPTION_CUSTOM_URL, json!(url)).is_err() {
+            return Reply::error(ErrorReply::new(UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, config.read_json(keys::TRANSCRIPTION_CUSTOM_URL)));
         }
         match (&key, checked) {
             (Some(key), Some((models, selected))) => self.commit_transcription_key("Custom_Whisper", key, &models, &selected, None),
             _ => {
                 // `delCustomWhisperAuthKey` (the lock is already held).
-                let _ = config.update_credential("TRANSCRIPTION_AUTH_KEYS", "Custom_Whisper", None);
-                config.put("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST", json!([]));
-                config.put("SELECTED_CUSTOM_WHISPER_MODEL", Value::Null);
+                let _ = config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "Custom_Whisper", None);
+                config.store_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST, json!([]));
+                config.store_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, Value::Null);
                 self.notify("selectable_custom_whisper_model_list", json!([]));
                 self.notify("selected_custom_whisper_model", Value::Null);
-                let mut status = config.get("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS");
+                let mut status = config.read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS);
                 status["Custom_Whisper"] = json!(false);
-                config.put("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS", status);
+                config.store_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, status);
                 self.update_transcription_engine(None);
             }
         }
@@ -969,14 +1039,14 @@ impl Core {
     pub(crate) fn check_transcription_engines(&self) -> Map<String, Value> {
         let config = self.config();
         let engines: Vec<String> = config
-            .get("SELECTABLE_TRANSCRIPTION_ENGINE_LIST")
+            .read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_LIST)
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|e| e.as_str().map(str::to_string))
             .collect();
-        let selected = config.get_str("SELECTED_TRANSCRIPTION_ENGINE");
-        let custom_url = config.get_str("TRANSCRIPTION_CUSTOM_URL");
+        let selected = config.read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default();
+        let custom_url = config.read(keys::TRANSCRIPTION_CUSTOM_URL);
         let results: Vec<(String, TranscriptionCheck)> = std::thread::scope(|scope| {
             let handles: Vec<_> = engines
                 .iter()
@@ -1003,16 +1073,16 @@ impl Core {
     /// Asks one engine's service for its models with the saved key.
     fn check_transcription_engine(&self, engine: &str) -> TranscriptionCheck {
         let config = self.config();
-        let key = config.get("TRANSCRIPTION_AUTH_KEYS")[engine].as_str().unwrap_or("").to_string();
-        let transport = &self.services().transcription_transport;
-        let endpoints = &self.services().transcription_endpoints;
+        let key = config.read(keys::TRANSCRIPTION_AUTH_KEYS).get(engine).unwrap_or_default().to_owned();
+        let transport = &self.services().transcription.transport;
+        let endpoints = &self.services().transcription.endpoints;
         let none = TranscriptionCheck::default();
         match engine {
             "Groq_Whisper" | "OpenAI_Whisper" | "Custom_Whisper" => {
                 let base = match engine {
                     "Groq_Whisper" => endpoints.groq.clone(),
                     "OpenAI_Whisper" => endpoints.openai.clone(),
-                    _ => config.get_str("TRANSCRIPTION_CUSTOM_URL"),
+                    _ => config.read(keys::TRANSCRIPTION_CUSTOM_URL),
                 };
                 if key.is_empty() || base.is_empty() {
                     return none;
@@ -1045,10 +1115,10 @@ impl Core {
     /// address) is saved.
     fn deferred_transcription_engine(&self, engine: &str) -> TranscriptionCheck {
         let config = self.config();
-        let key = config.get("TRANSCRIPTION_AUTH_KEYS")[engine].as_str().is_some_and(|k| !k.is_empty());
+        let key = config.read(keys::TRANSCRIPTION_AUTH_KEYS).has(engine);
         let available = match engine {
             "Groq_Whisper" | "OpenAI_Whisper" | "Deepgram" => key,
-            "Custom_Whisper" => key && !config.get_str("TRANSCRIPTION_CUSTOM_URL").is_empty(),
+            "Custom_Whisper" => key && !config.read(keys::TRANSCRIPTION_CUSTOM_URL).is_empty(),
             crate::languages::LOCAL_SPEECH_ENGINE => true,
             _ => false,
         };
@@ -1064,15 +1134,14 @@ impl Core {
             return;
         }
         let config = self.config();
+        let Some((list, selected_key)) = model_keys(engine) else { return };
         if let Some(models) = checked.models {
-            let prefix = engine.to_uppercase();
-            let selected_key = format!("SELECTED_{prefix}_MODEL");
-            let saved = config.get(&selected_key);
-            let selected = saved.as_str().filter(|s| models.iter().any(|m| m == s)).unwrap_or(&models[0]).to_string();
-            config.put(&format!("SELECTABLE_{prefix}_MODEL_LIST"), json!(models));
-            let _ = config.set(&selected_key, json!(selected));
+            let saved = config.read(selected_key);
+            let selected = saved.as_deref().filter(|s| models.iter().any(|m| m == s)).unwrap_or(&models[0]).to_string();
+            config.store_json(list, json!(models));
+            let _ = config.write_json(selected_key, json!(selected));
             if let Some(languages) = checked.languages {
-                config.put("DEEPGRAM_MODEL_LANGUAGES", Value::Object(languages));
+                config.store_json(keys::DEEPGRAM_MODEL_LANGUAGES, Value::Object(languages));
             }
             self.step(&format!("{engine} transcription engine is valid/available"));
         }
@@ -1087,8 +1156,8 @@ impl Core {
             return true;
         }
         let config = self.config();
-        let list = format!("SELECTABLE_{}_MODEL_LIST", engine.to_uppercase());
-        if config.get(&list).as_array().is_some_and(|models| !models.is_empty()) {
+        let Some((list, selected)) = model_keys(engine) else { return true };
+        if !config.read(list).is_empty() {
             return true;
         }
         // Without a saved key there is nothing to check: the selection is taken as before, and a
@@ -1099,15 +1168,15 @@ impl Core {
         let checked = self.check_transcription_engine(engine);
         let available = checked.available;
         self.apply_transcription_check(engine, checked);
-        let mut status = config.get("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS");
+        let mut status = config.read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS);
         status[engine] = json!(available);
-        config.put("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS", status);
+        config.store_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, status);
         if !available {
             self.forget_failed_engine(engine);
         }
         let lower = engine.to_lowercase();
-        self.notify(&format!("selectable_{lower}_model_list"), config.get(&list));
-        self.notify(&format!("selected_{lower}_model"), config.get(&format!("SELECTED_{}_MODEL", engine.to_uppercase())));
+        self.notify(&format!("selectable_{lower}_model_list"), config.read_json(list));
+        self.notify(&format!("selected_{lower}_model"), config.read_json(selected));
         available
     }
 }
@@ -1131,32 +1200,38 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
     for source in [Source::Mic, Source::Speaker] {
         let dir = direction(source);
-        b.with(&format!("/set/enable/transcription_{dir}"), super::routes::WAIT, move |core, data| {
-            core.set_enable_transcription(source, data)
+        b.command(&format!("/set/enable/transcription_{dir}"), super::routes::WAIT, move |core, on| {
+            core.set_enable_transcription(source, on)
         });
-        b.with(&format!("/set/disable/transcription_{dir}"), super::routes::WAIT, move |core, data| {
-            core.set_disable_transcription(source, data)
+        b.command(&format!("/set/disable/transcription_{dir}"), super::routes::WAIT, move |core, off| {
+            core.set_disable_transcription(source, off)
         });
         let s = source.as_str();
         b.with(&format!("/set/enable/check_{s}_threshold"), OPEN, move |core, _| core.set_enable_check(source));
         b.with(&format!("/set/disable/check_{s}_threshold"), OPEN, move |core, _| core.set_disable_check(source));
     }
-    b.with("/set/data/groq_whisper_auth_key", OPEN, |core, data| {
-        let base = core.services().transcription_endpoints.groq.clone();
-        core.set_transcription_key("Groq_Whisper", data, base)
+    // Mic input's meter while the recorder recognises the microphone (#1622), read every 500 ms as
+    // realtime captions' `level` is.
+    b.with("/get/data/recorder_level", OPEN, |core, _| {
+        let area = &core.transcription;
+        ok(json!({ "mic": area.recorder_level(Source::Mic), "speaker": area.recorder_level(Source::Speaker) }))
     });
-    b.with("/set/data/openai_whisper_auth_key", OPEN, |core, data| {
-        let base = core.services().transcription_endpoints.openai.clone();
-        core.set_transcription_key("OpenAI_Whisper", data, base)
+    b.command("/set/data/groq_whisper_auth_key", OPEN, |core, key| {
+        let base = core.services().transcription.endpoints.groq.clone();
+        core.set_transcription_key("Groq_Whisper", key, base)
     });
-    b.with("/set/data/custom_whisper_auth_key", OPEN, |core, data| {
-        let base = core.config().get_str("TRANSCRIPTION_CUSTOM_URL");
-        core.set_transcription_key("Custom_Whisper", data, base)
+    b.command("/set/data/openai_whisper_auth_key", OPEN, |core, key| {
+        let base = core.services().transcription.endpoints.openai.clone();
+        core.set_transcription_key("OpenAI_Whisper", key, base)
+    });
+    b.command("/set/data/custom_whisper_auth_key", OPEN, |core, key| {
+        let base = core.config().read(keys::TRANSCRIPTION_CUSTOM_URL);
+        core.set_transcription_key("Custom_Whisper", key, base)
     });
     b.with("/set/data/custom_whisper_auth_key_and_url", OPEN, |core, data| core.set_custom_whisper_key_and_url(data));
-    b.with("/set/data/deepgram_auth_key", OPEN, |core, data| {
-        let base = core.services().transcription_endpoints.deepgram.clone();
-        core.set_transcription_key("Deepgram", data, base)
+    b.command("/set/data/deepgram_auth_key", OPEN, |core, key| {
+        let base = core.services().transcription.endpoints.deepgram.clone();
+        core.set_transcription_key("Deepgram", key, base)
     });
     super::realtime_asr::add(b);
 }

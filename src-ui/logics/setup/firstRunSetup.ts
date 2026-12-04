@@ -7,8 +7,10 @@
 // only then written into the settings ("apply"), which keeps the previous working settings when
 // a step fails (#517). Nothing here downloads without the consent given in the dialog.
 
-import type { CatalogEntry } from "../voice/modelCatalog";
+import type { CatalogEntry, ModelKinds } from "../voice/modelCatalog";
 import { isSwitchShown, pickedPresets } from "../configs/usagePresets.ts";
+import { gpuHasRoom, requiredMemory } from "../voice/modelHardwareWarning.ts";
+import type { HardwareState } from "../voice/modelHardwareAdvice.ts";
 
 export type SetupEntry = CatalogEntry & {
     provider?: string;
@@ -19,7 +21,7 @@ export type SetupEntry = CatalogEntry & {
     restrictions?: unknown;
 };
 
-export type SetupCatalog = { catalog_version?: string; models?: readonly SetupEntry[] } | null | undefined;
+export type SetupCatalog = { catalog_version?: string; models?: readonly SetupEntry[]; kinds?: ModelKinds } | null | undefined;
 
 export type AsrPaths = { model?: unknown; vad_model?: unknown; listening_model?: unknown } | null | undefined;
 
@@ -43,6 +45,12 @@ export const recognitionState = ({ engine, server, paths }: { engine: unknown; s
     return "needs_setup";
 };
 
+// What the recognition would need with Local (speech.cpp) chosen, while no engine is: the screen
+// that asks for an engine (TranscriptionConsentController) offers this setup in place of Local when
+// it is "needs_setup", the bundled server without its models (#1365).
+export const localRecognitionState = ({ server, paths }: { server: unknown; paths: AsrPaths }): RecognitionState =>
+    recognitionState({ engine: LOCAL_ENGINE, server, paths });
+
 // The UI language's primary subtag ("ja-JP" → "ja").
 const primary = (language: unknown): string => typeof language === "string" ? language.split(/[-_]/)[0].toLowerCase() : "";
 
@@ -57,22 +65,53 @@ export const recommendedAsr = (catalog: SetupCatalog, language: unknown): SetupE
 
 export const vadEntry = (catalog: SetupCatalog): SetupEntry | null => (catalog?.models ?? []).find(entry => entry.target === "vad") ?? null;
 
-// Whether a recognition model tells the language it hears (the catalog's flag, #1242).
-export const detectsLanguage = (entry: SetupEntry | null | undefined): boolean => entry?.speech?.detects === true;
+// A recognition model that tells the language it hears (the catalog's flag, #1242): a speech.cpp
+// row, with the languages it takes.
+export type DetectingEntry = SetupEntry & { speech: NonNullable<SetupEntry["speech"]> };
+export const detectsLanguage = (entry: SetupEntry | null | undefined): entry is DetectingEntry => entry?.speech?.detects === true;
 
 // The recognizer offered where a model has to tell the language (#1242): of those that tell it, the
 // one speech.cpp recommends for the most languages, the file it fetches first.
-export const detectingRecognizer = (catalog: SetupCatalog): SetupEntry | null => {
+export const detectingRecognizer = (catalog: SetupCatalog): DetectingEntry | null => {
     const reach = (entry: SetupEntry) => entry.profile?.recommended_for?.length ?? 0;
-    const rows = (catalog?.models ?? []).filter(entry => entry.target === "asr" && detectsLanguage(entry) && entry.speech?.default !== false && reach(entry) > 0);
-    return rows.reduce<SetupEntry | null>((best, entry) => !best || reach(entry) > reach(best) ? entry : best, null);
+    const rows = (catalog?.models ?? []).filter(detectsLanguage).filter(entry => entry.target === "asr" && entry.speech.default !== false && reach(entry) > 0);
+    return rows.reduce<DetectingEntry | null>((best, entry) => !best || reach(entry) > reach(best) ? entry : best, null);
+};
+
+// What the recommendation knows of the PC (#517): the hardware probe and the device the speech
+// engine is set to run on. Without it, a model is recommended in place of speech.cpp's only when it
+// takes no more memory.
+export interface RecognizerFit {
+    readonly hardware?: HardwareState | null;
+    readonly deviceMode?: string;
+}
+
+// The recognizer recommended in place of `base`, the one speech.cpp suggests (#517, "the most
+// capable model the PC can use"): of the recognizers measured more accurate than it (the catalog's
+// `stronger`, the most accurate first), the first the PC runs. That is one that takes no more
+// memory than `base`, or one the speech engine's GPU has room for beside the models in `beside`
+// (gpuHasRoom). `base` when none is. Each is the file its name fetches first.
+export const strongestRecognizer = (catalog: SetupCatalog, base: SetupEntry | null | undefined, pc: RecognizerFit = {},
+    beside: readonly SetupEntry[] = []): SetupEntry | null => {
+    if (!base) return null;
+    const rows = (catalog?.models ?? []).filter(entry => entry.target === "asr" && entry.speech?.default !== false);
+    const own = requiredMemory(base);
+    for (const name of base.profile?.stronger ?? []) {
+        const entry = rows.find(row => row.speech?.name === name);
+        if (!entry) continue;
+        const memory = requiredMemory(entry);
+        const light = own !== null && memory !== null && memory <= own;
+        if (light || gpuHasRoom([...beside, entry], pc.hardware, { deviceMode: pc.deviceMode })) return entry;
+    }
+    return base;
 };
 
 // Listening's model when the one for one's own voice cannot tell the language (decided on
 // 2026-11-27, #1242): Listening hears the other side, whose language is not known, and starts on
-// "auto". A model that tells the language serves both: none then.
-export const recommendedListening = (catalog: SetupCatalog, asr: SetupEntry | null | undefined): SetupEntry | null =>
-    !asr || detectsLanguage(asr) ? null : detectingRecognizer(catalog);
+// "auto". A model that tells the language serves both: none then. The one recommended is the
+// strongest of those that tell the language that runs beside `asr` (#517).
+export const recommendedListening = (catalog: SetupCatalog, asr: SetupEntry | null | undefined, pc: RecognizerFit = {}): SetupEntry | null =>
+    !asr || detectsLanguage(asr) ? null : strongestRecognizer(catalog, detectingRecognizer(catalog), pc, [asr]);
 
 // The inputs whose speech the setup prepares recognition for (#1308 ★2, decided on 2026-11-28): Mic
 // input's and Listening's, as the main screen shows their switches for the chosen uses
@@ -88,11 +127,16 @@ export const setupSources = (presets: unknown): SetupSources => {
     return mic || speaker ? { mic, speaker } : BOTH_SOURCES;
 };
 
-// The recognition model the setup recommends for the inputs in use (#1308 ★2). Both: speech.cpp's
+// The recognition model speech.cpp suggests for the inputs in use (#1308 ★2). Both: speech.cpp's
 // own for the screen's language, with Listening's own after it when that one cannot tell the
 // language (#1242). One alone: one model that tells the language, so that one model is enough.
-export const recommendedRecognizer = (catalog: SetupCatalog, language: unknown, sources: SetupSources = BOTH_SOURCES): SetupEntry | null =>
+export const suggestedRecognizer = (catalog: SetupCatalog, language: unknown, sources: SetupSources = BOTH_SOURCES): SetupEntry | null =>
     sources.mic && sources.speaker ? recommendedAsr(catalog, language) : detectingRecognizer(catalog) ?? recommendedAsr(catalog, language);
+
+// The recognition model the setup recommends for the inputs in use: the strongest the PC runs in
+// place of the one speech.cpp suggests (#517).
+export const recommendedRecognizer = (catalog: SetupCatalog, language: unknown, sources: SetupSources = BOTH_SOURCES,
+    pc: RecognizerFit = {}): SetupEntry | null => strongestRecognizer(catalog, suggestedRecognizer(catalog, language, sources), pc);
 
 // One step of the recognition setup.
 // "listening": Listening's own recognition model (#1242). onPc: the model's files are on the PC
@@ -105,20 +149,20 @@ export type SetupStep =
 // The steps the setup will take, decided when the dialog shows its consent: models whose path
 // is still empty, then the bundled server, then the engine. A path the user already set is kept.
 // asr: the recognition model chosen in the setup (#955); the recommended one for the inputs in use
-// when none is (#1308 ★2). When it cannot tell the language and both inputs are in use, Listening's
+// when none is (#1308 ★2), the strongest the PC runs (`pc`, #517). When it cannot tell the language and both inputs are in use, Listening's
 // own model comes after it, in the same consent (#1242). downloaded: the models on the PC, which are
 // used without downloading (#1308 S-6).
-export const setupPlan = ({ catalog, language, engine, server, paths, asr: chosen, sources = BOTH_SOURCES, downloaded }:
+export const setupPlan = ({ catalog, language, engine, server, paths, asr: chosen, sources = BOTH_SOURCES, downloaded, pc = {} }:
     { catalog: SetupCatalog; language: unknown; engine: unknown; server: unknown; paths: AsrPaths; asr?: SetupEntry | null;
-        sources?: SetupSources; downloaded?: Readonly<Record<string, unknown>> }): SetupStep[] | null => {
-    const asr = chosen ?? recommendedRecognizer(catalog, language, sources), vad = vadEntry(catalog);
+        sources?: SetupSources; downloaded?: Readonly<Record<string, unknown>>; pc?: RecognizerFit }): SetupStep[] | null => {
+    const asr = chosen ?? recommendedRecognizer(catalog, language, sources, pc), vad = vadEntry(catalog);
     if (!asr || !vad || !paths) return null;
     const steps: SetupStep[] = [];
     const model = (target: "asr" | "listening" | "vad", entry: SetupEntry): SetupStep =>
         ({ kind: "model", target, entry, ...(downloaded?.[entry.id] ? { onPc: true } : {}) });
     if (!set(paths.model)) {
         steps.push(model("asr", asr));
-        const listening = sources.mic && sources.speaker ? recommendedListening(catalog, asr) : null;
+        const listening = sources.mic && sources.speaker ? recommendedListening(catalog, asr, pc) : null;
         if (listening && listening.id !== asr.id && !set(paths.listening_model)) steps.push(model("listening", listening));
     }
     if (!set(paths.vad_model)) steps.push(model("vad", vad));
@@ -134,9 +178,11 @@ export const planModels = (plan: SetupStep[] | null | undefined): SetupEntry[] =
 export const onPcModels = (plan: SetupStep[] | null | undefined): SetupEntry[] =>
     (plan ?? []).flatMap(step => step.kind === "model" && step.onPc ? [step.entry] : []);
 export const planBytes = (plan: SetupStep[] | null | undefined): number =>
-    planModels(plan).reduce((total, entry) => total + (Number.isFinite(entry.total_bytes) ? entry.total_bytes : 0), 0);
+    planModels(plan).reduce((total, entry) => total + entry.total_bytes, 0);
 
-export type DownloadJob = { job_id?: string; phase?: string; error_code?: string | null; received_bytes?: number; total_bytes?: number };
+// A download as the state shows it (ModelDownloadJob in voice/useModelDownloads.ts): the core gives
+// every job its phase.
+export type DownloadJob = { job_id?: string; phase: string; error_code?: string | null; received_bytes?: number; total_bytes?: number };
 
 export type RunView = {
     engine: unknown;
@@ -189,14 +235,14 @@ export const nextAction = (plan: SetupStep[], view: RunView): NextAction => {
     const asked = Object.hasOwn(view.started, entry.id);
     // The job this run started: a new job id since the start was asked for.
     const ours = asked && !!job?.job_id && job.job_id !== view.started[entry.id];
-    if (job && ACTIVE.includes(job.phase ?? "")) return { kind: "wait" };
+    if (job && ACTIVE.includes(job.phase)) return { kind: "wait" };
     if (job?.phase === "ready" && job.job_id) {
         return view.applied.includes(job.job_id) ? { kind: "wait" }
             : { kind: "apply", entry, jobId: job.job_id, expected: { model: savedPath(step.target, view.paths) },
                 ...(step.target === "listening" && { source: "speaker" as const }) };
     }
-    if (ours && ["failed", "cancelled"].includes(job?.phase ?? "")) {
-        return { kind: "failed", step: index, code: job?.error_code || (job?.phase === "cancelled" ? "cancelled" : "download_failed") };
+    if (ours && ["failed", "cancelled"].includes(job.phase)) {
+        return { kind: "failed", step: index, code: job.error_code || (job.phase === "cancelled" ? "cancelled" : "download_failed") };
     }
     // Asked and not answered yet, or applied and waiting for the saved path to come back.
     if (asked) return { kind: "wait" };
@@ -228,11 +274,6 @@ export const hasSetupWork = (work: SetupWork): boolean => work.recognition || wo
 // something left that it prepares. The setup never opens by itself (#935); the line is drawn to
 // stand out instead, and the user opens it.
 export const setupSuggested = (pending: unknown, work: SetupWork): boolean => pending === true && hasSetupWork(work);
-
-// Whether another start-up dialog (the virtual microphone guide) should still wait: the setup is
-// pending and its state for this run is not known yet, or it is open.
-export const setupComesFirst = ({ notice, settled }: { notice: unknown; settled: unknown }): boolean =>
-    notice === true && settled !== true;
 
 // What the recognition's line in the setup's findings says while it needs setting up (#1308 N-3):
 // which of the inputs in use has no recognition model, or else that the VAD is missing. Listening

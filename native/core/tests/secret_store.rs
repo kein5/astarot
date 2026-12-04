@@ -38,7 +38,7 @@ fn start_with(dir: &Path, store: &Arc<MemoryStore>, saved: Option<Value>, servic
     let ui = Ui::with(Setup {
         saved,
         dir: Some(dir.to_path_buf()),
-        services: Services { secret_store: store.source(), ..services },
+        services: services.with(|s| s.secret_store = store.source()),
         ..Setup::default()
     });
     ui.ready();
@@ -140,10 +140,9 @@ fn a_store_that_does_not_take_the_old_keys_leaves_them_in_the_file_and_takes_the
 fn a_key_the_store_refuses_stays_usable_for_the_run_and_is_reported() {
     let fake = FakeProviders::start();
     fake.key("/deepl-free", DEEPL);
-    let services = Services {
-        translation_endpoints: astarot_translation::providers::Endpoints::all_at(&fake.url()),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&fake.url());
+    });
     let dir = tempfile::tempdir().unwrap();
     let store = MemoryStore::new();
     let ui = start_with(dir.path(), &store, None, services);
@@ -208,7 +207,7 @@ fn start_system(dir: &Path, vault: &Arc<MemoryStore>, saved: Option<Value>) -> U
     let ui = Ui::with(Setup {
         saved,
         dir: Some(dir.to_path_buf()),
-        services: Services { secret_store: vault.system_source(), ..Setup::default().services },
+        services: Setup::default().services.with(|s| s.secret_store = vault.system_source()),
         ..Setup::default()
     });
     ui.ready();
@@ -362,11 +361,10 @@ fn a_locked_or_absent_os_store_at_start_is_reported_and_nothing_is_lost_or_writt
         vault.set_faults(faults);
         let ui = Ui::with(Setup {
             dir: Some(dir.path().to_path_buf()),
-            services: Services {
-                secret_store: vault.system_source(),
-                translation_endpoints: astarot_translation::providers::Endpoints::all_at(&fake.url()),
-                ..Setup::default().services
-            },
+            services: Setup::default().services.with(|s| {
+                s.secret_store = vault.system_source();
+                s.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&fake.url());
+            }),
             ..Setup::default()
         });
         ui.ready();
@@ -440,7 +438,7 @@ fn the_real_os_store_takes_the_keys_from_secrets_json_and_gives_them_back() {
     let start = || {
         let ui = Ui::with(Setup {
             dir: Some(dir.path().to_path_buf()),
-            services: Services { secret_store: std::sync::Arc::new(astarot_core::config::secrets::default_store), ..Setup::default().services },
+            services: Setup::default().services.with(|s| s.secret_store = std::sync::Arc::new(astarot_core::config::secrets::default_store)),
             ..Setup::default()
         });
         ui.ready();
@@ -478,7 +476,7 @@ fn start_with_older(dir: &Path, vault: &Arc<MemoryStore>, older: &Arc<MemoryStor
     let ui = Ui::with(Setup {
         saved,
         dir: Some(dir.to_path_buf()),
-        services: Services { secret_store: vault.system_source_with_older(older), ..Setup::default().services },
+        services: Setup::default().services.with(|s| s.secret_store = vault.system_source_with_older(older)),
         ..Setup::default()
     });
     ui.ready();
@@ -568,7 +566,7 @@ fn the_real_os_store_moves_a_key_from_the_names_of_0_6_0() {
     let start = || {
         let ui = Ui::with(Setup {
             dir: Some(dir.path().to_path_buf()),
-            services: Services { secret_store: Arc::new(astarot_core::config::secrets::default_store), ..Setup::default().services },
+            services: Setup::default().services.with(|s| s.secret_store = Arc::new(astarot_core::config::secrets::default_store)),
             ..Setup::default()
         });
         ui.ready();

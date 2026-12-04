@@ -130,13 +130,20 @@ class LinuxWorkspaceTests(unittest.TestCase):
                 if crate.parent.name == 'native' and crate.name not in needed:
                     needed.add(crate.name)
                     pending.append(crate / 'Cargo.toml')
-        self.assertEqual(set(build_linux.APP_CRATES), needed)
+        self.assertLessEqual(needed, set(build_linux.WORKSPACE_CRATES))
+
+    def test_the_workspace_copies_every_member_of_the_root_workspace(self):
+        # Cargo loads every member to read the workspace, and --locked checks the lock file
+        # against all of them (#1353).
+        import tomllib
+        members = tomllib.loads((Path(build_linux.ROOT) / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['members']
+        self.assertEqual({f'native/{name}' for name in build_linux.WORKSPACE_CRATES} | {'src-tauri'}, set(members))
 
     def test_the_workspace_copies_every_file_a_crate_includes_from_outside_itself(self):
         import re
         root = Path(build_linux.ROOT)
         outside = set()
-        for name in build_linux.APP_CRATES:
+        for name in build_linux.WORKSPACE_CRATES:
             crate = root / 'native' / name
             for source in (crate / 'src').rglob('*.rs'):
                 for path in re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', source.read_text(encoding='utf-8')):
@@ -187,6 +194,8 @@ class LinuxStagingTests(unittest.TestCase):
                 (output / name).write_bytes(b'helper')
         elif names[1].endswith('build_rvc_worker.py'):
             (output / 'astarot-rvc-worker').write_bytes(b'worker')
+        elif names[1].endswith('build_voicevox_worker.py'):
+            (output / 'astarot-voicevox-worker').write_bytes(b'worker')
         elif names[1].endswith('rust_licenses.py'):
             licenses = Path(names[names.index('--output') + 1])
             licenses.mkdir(parents=True)

@@ -13,9 +13,6 @@ export interface RvcWorkerOptions {
 export const RVC_WORKER_DEFAULTS: Readonly<RvcWorkerOptions> = { rvc_device: "auto", rvc_threads: 0, rvc_highpass: true };
 export const RVC_DEVICES: readonly RvcDevice[] = ["auto", "cuda", "directml", "cpu"];
 export const MAX_RVC_THREADS = 64;
-// The runtime that holds the DirectML build of ONNX Runtime (native/voice-conversion runtime.rs).
-export const DIRECTML_RUNTIME = "onnxruntime-directml";
-
 // The devices to list: DirectML only where its runtime is offered (Windows), and a saved choice
 // always, so that the form shows what will be used.
 export const rvcDevices = (directmlOffered: boolean, saved?: string | null): RvcDevice[] =>

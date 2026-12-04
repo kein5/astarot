@@ -48,7 +48,7 @@ impl AudioPlatform for NativePlatform {
         #[cfg(not(any(windows, all(target_os = "linux", feature = "pipewire"))))]
         {
             let _ = keep;
-            Err(crate::error::Error::speech("unsupported_platform"))
+            Err(crate::error::Error::new(crate::code::Code::UnsupportedPlatform))
         }
     }
 
@@ -120,7 +120,7 @@ mod windows_cables {
                     on_error: Box::new(|_| {}),
                 },
             );
-            capture.start().map_err(|_| Error::runtime("virtual_mic_recording_unavailable"))?;
+            capture.start().map_err(|_| Error::new(crate::code::Code::VirtualMicRecordingUnavailable))?;
             Ok(Box::new(CableInput { capture, shared }))
         }
     }

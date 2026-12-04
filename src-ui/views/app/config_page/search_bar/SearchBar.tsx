@@ -24,26 +24,23 @@ const HighlightText = ({ text, query }: HighlightTextProps) => {
     const q = query.trim();
     if (!q) return text;
 
-    try {
-        const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const regex = new RegExp(`(${escaped})`, "gi");
-        const parts = text.split(regex);
-        if (parts.length === 1) return text;
+    // Every special character of a pattern is escaped, so the pattern is always valid.
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(${escaped})`, "gi");
+    const parts = text.split(regex);
+    if (parts.length === 1) return text;
 
-        return (
-            <>
-                {parts.map((part, i) =>
-                    part.toLowerCase() === q.toLowerCase() ? (
-                        <span key={i} className={styles.match_highlight}>{part}</span>
-                    ) : (
-                        part
-                    )
-                )}
-            </>
-        );
-    } catch {
-        return text;
-    }
+    return (
+        <>
+            {parts.map((part, i) =>
+                part.toLowerCase() === q.toLowerCase() ? (
+                    <span key={i} className={styles.match_highlight}>{part}</span>
+                ) : (
+                    part
+                )
+            )}
+        </>
+    );
 };
 
 export const SearchBar = () => {
@@ -124,6 +121,8 @@ export const SearchBar = () => {
     const handleClear = () => {
         clearQuery();
         setSelectedIndex(-1);
+        /* v8 ignore else -- the clear button is drawn only with the field, so the field's ref is attached
+           when it is pressed; the ref's type allows null. */
         if (inputRef.current) {
             inputRef.current.focus();
         }

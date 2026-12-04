@@ -12,14 +12,12 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use astarot_core::config::secrets::{FILE_NAME, MemoryStore};
-use astarot_core::controller::Services;
 
 fn start_in(dir: &Path, asr: &FakeAsr, vault: &Arc<MemoryStore>) -> Ui {
-    let services = Services {
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-        secret_store: vault.system_source(),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+        s.secret_store = vault.system_source();
+    });
     let ui = Ui::with(Setup { services, dir: Some(dir.to_path_buf()), ..Setup::default() });
     ui.ready();
     ui
@@ -31,6 +29,7 @@ fn refused(ui: &Ui, endpoint: &str, data: Value) -> (u64, String) {
 }
 
 fn process_log(ui: &Ui) -> String {
+    ui.flush_log();
     std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default()
 }
 

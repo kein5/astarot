@@ -1,3 +1,6 @@
+import { TOGGLED_SWITCHES } from "../catalog/index.ts";
+import { logUpdate } from "../ipc/codecs/index.ts";
+
 // VRパネルとメインの間の emit は、Rust (serde_json::Value) を通るときにオブジェクトのキーを辞書順に並び替える。
 // 一覧の並び ({名前: 名前} のフォント・デバイスなど、挿入順に意味があるもの) を保つため、
 // オブジェクトを [キー, 値] の組の並びに包んで送り、受け取る側で挿入順どおりに戻す。
@@ -11,12 +14,16 @@ export const encodeOrdered = (value: unknown): unknown => {
     return value;
 };
 
+// A pair of a key and its value, as encodeOrdered makes it.
+const isEntry = (entry: unknown): entry is [string, unknown] => Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string";
+
+// An entry that is not such a pair is left out; the receiver checks what it takes (logics/ipc/codecs/vrPanel.ts).
 export const decodeOrdered = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(decodeOrdered);
     if (value && typeof value === "object") {
         const entries = (value as Record<string, unknown>)[MARK];
         if (!Array.isArray(entries)) return value;
-        return Object.fromEntries(entries.map(([key, v]) => [key, decodeOrdered(v)]));
+        return Object.fromEntries(entries.filter(isEntry).map(([key, v]) => [key, decodeOrdered(v)]));
     }
     return value;
 };
@@ -85,11 +92,16 @@ export const encodeLogUpdate = <T>(sent: SentLog<T> | null | undefined, value: L
 export const isLogUpdate = (encoded: unknown): encoded is LogUpdateMessage =>
     Boolean(encoded && typeof encoded === "object" && (encoded as Record<string, unknown>)[LOG_MARK]);
 
-// received は前に受け取った {seq, rows, state}。差分の元が受け取ったものと違えば null (全件を頼み直す)
+// received は前に受け取った {seq, rows, state}。差分の元が受け取ったものと違えば null (全件を頼み直す)。
+// The same when the change is not of its shape (logics/ipc/codecs/vrPanel.ts): its numbers are not
+// counts, or its rows are not a list.
 export const decodeLogUpdate = (received: ReceivedLog | null | undefined, encoded: LogUpdateMessage): ReceivedLog | null => {
-    const { seq, base, state, drop, keep, rows } = encoded[LOG_MARK];
+    const update = logUpdate.decode(encoded[LOG_MARK]);
+    if (!update.ok) return null;
+    const { seq, base, state, drop, keep, rows } = update.value;
     const decoded = decodeOrdered(rows);
-    if (base === null) return { seq, rows: decoded as unknown[], state };
+    if (!Array.isArray(decoded)) return null;
+    if (base === null) return { seq, rows: decoded, state };
     if (received?.seq !== base) return null;
     return { seq, rows: received.rows.slice(drop, drop + keep).concat(decoded), state };
 };
@@ -107,7 +119,9 @@ export const VR_PANEL_RELAY_PATHS = new Set<string>([
     "/run/vr_panel_windows", "/run/vr_panel_recall_log", "/run/vr_panel_layout_rendered", "/run/vr_panel_tooltip",
     "/set/data/overlay_vr_panel_anchor", ...toggle("overlay_vr_panel_locked"),
     "/set/data/overlay_vr_panel_opacity", "/set/data/overlay_vr_panel_font_size",
-    // The launcher's switches.
+    // The launcher's switches that the core turns (the catalog's launcher and toggle, #1580). Written
+    // out, as the core's test reads this list as text (native/core/tests/endpoint_coverage.rs);
+    // vrPanelWire.test.ts holds it to the catalog.
     ...toggle("translation"), ...toggle("transcription_send"), ...toggle("transcription_receive"), ...toggle("ocr_capture"),
     // The language window.
     "/set/data/selected_tab_no", "/set/data/selected_your_languages", "/set/data/selected_target_languages",
@@ -158,8 +172,8 @@ export const VR_PANEL_STATE_CATEGORIES: readonly string[] = Object.freeze([
 ]);
 export const VR_PANEL_STATE_ATOMS: readonly string[] = Object.freeze([
     // The log (and the names given to its speakers, #447), the launcher and its switches.
-    "MessageLogs", "SpeakerNames", "MessageInputValue", "TranslationStatus", "TranscriptionSendStatus", "TranscriptionReceiveStatus",
-    "OcrCaptureStatus", "ForegroundStatus", "IsBackendReady", "IsOpenedConfigPage", "IsOpenedSettingsWindow", "NotificationStatus",
+    "MessageLogs", "SpeakerNames", "MessageInputValue", ...TOGGLED_SWITCHES.map(feature => feature.toggle.state),
+    "ForegroundStatus", "IsBackendReady", "IsOpenedConfigPage", "IsOpenedSettingsWindow", "NotificationStatus",
     "IsOscAvailable", "OscUnavailableReason", "VrPanelLauncherIntro", "VrPanelLogOutOfView",
     // Which switches cannot be turned on yet and why (reason codes only; worked out in the main window).
     "SwitchBlocks",
@@ -167,6 +181,8 @@ export const VR_PANEL_STATE_ATOMS: readonly string[] = Object.freeze([
     "MicCaptureWaiting",
     // The text to speech switch and the stop, as the main window shows them (#1314, V-4).
     "VrVoiceControls",
+    // The route switches, their presets and "stop all" (#1077).
+    "VrRoutes",
     // The empty log's setup list (main window only) opens a settings page; the shared view reads it.
     "SelectedConfigTabId",
     // The language window.

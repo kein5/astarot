@@ -45,7 +45,7 @@ test("every preset and Custom are tiles in one group, the one in use framed and 
     assert.deepEqual(drawn.filter(tile => tile.checked).map(tile => tile.id), ["midnight"]);
     // One radio group named "theme"; each card is named by its theme's name and holds its id, for
     // its place in the page's layout. The kit draws the frame and the check of the one in use from
-    // the radio (kit/ChoiceCard.css.ts), so in use is not said by the frame's colour alone.
+    // the radio (packages/segal/src/ChoiceCard.css.ts), so in use is not said by the frame's colour alone.
     assert.deepEqual(drawn.map(tile => [tile.radio.name, tile.radio.value, tile.radio.className, tile.radio["data-theme-option"]]),
         drawn.map(tile => ["theme", tile.id, "tile", tile.id]));
     assert.deepEqual(drawn.map(tile => tile.radio.title), [...themes.PRESETS.map(preset => `config_page.appearance.theme.presets.${preset.id}`),
@@ -120,4 +120,29 @@ test("an accent close to warning or failed is said in words under the colours", 
     const { draw } = await load(world);
     const status = findIn(draw(), node => node.props?.role === "status");
     assert.equal(status.props.children, "config_page.appearance.theme.accent_near_states");
+});
+
+test("a saved colour that arrives while a dragged one waits does not overwrite what is being picked", async () => {
+    vi.useFakeTimers();
+    try {
+        const world: World = { theme: { preset: "custom", custom }, sent: [] };
+        const { runtime, draw, entries } = await load(world);
+        const base = () => entries(draw())[0];
+        draw();
+        base().props.onChangeFunction("#203040");
+        base().props.onChangeFunction("#203041");
+        // The engine keeps the first one sent, while the last one still waits.
+        world.theme = { preset: "custom", custom: { ...custom, base: "#203040" } };
+        draw();
+        assert.equal(base().props.variable, "#203041");
+        vi.advanceTimersByTime(themesSendEvery);
+        assert.deepEqual(world.sent.at(-1), { preset: "custom", custom: { ...custom, base: "#203041" } });
+        // With nothing waiting, a colour saved elsewhere is shown.
+        world.theme = { preset: "custom", custom: { ...custom, base: "#000000" } };
+        draw();
+        assert.equal(base().props.variable, "#000000");
+        runtime.unmount();
+    } finally {
+        vi.useRealTimers();
+    }
 });

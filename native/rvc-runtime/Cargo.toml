@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Inference-only RVC voice conversion runtime for ASTAROT"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]
@@ -37,30 +37,23 @@ load-dynamic = ["astarot-onnx-runtime/load-dynamic"]
 worker = ["load-dynamic", "cuda"]
 
 [dependencies]
-hound = "3.5"
+hound = { workspace = true }
 # The NVIDIA driver's GPU name for the worker's block choice (`backend::gpu_name`); the version
 # `ort` already loads ONNX Runtime with.
-libloading = "=0.9.1"
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-17"] }
+libloading = { workspace = true }
+ort = { workspace = true, features = ["std", "api-17"] }
 # The ONNX Runtime library and environment, as the app's chat reading and translation make them.
 astarot-onnx-runtime = { path = "../onnx-runtime", default-features = false }
-prost = "0.14"
-rustfft = "6.4"
-serde_json = "1"
-thiserror = "2"
+# The diagnostic causes the worker logs (#1350).
+astarot-error-codes = { path = "../error-codes" }
+prost = "=0.14.6"
+rustfft = "=6.4.1"
+serde_json = { workspace = true }
+thiserror = { workspace = true }
 
 # DirectML (`Device::DirectMl`): only the Rust side of the provider; whether it runs depends on
 # the ONNX Runtime library that is loaded (the DirectML build). Windows only, as in
 # native/translate-onnx. API 22 (ONNX Runtime 1.22 or later; the runtimes hold 1.24.4 and
 # 1.31.0) lists the GPUs ONNX Runtime found, to tell an integrated GPU (`backend::directml_adapters`).
 [target.'cfg(windows)'.dependencies]
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml", "api-22"] }
-
-[profile.dev]
-opt-level = 2
-
-[profile.release]
-lto = "thin"
-
-# This crate is not part of any workspace (the application crate lives in src-tauri).
-[workspace]
+ort = { workspace = true, features = ["directml", "api-22"] }

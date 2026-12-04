@@ -88,18 +88,21 @@ ${StrLoc}
 ; excluding each other when the registry names change.
 !define INSTALLERMUTEX "Local\ASTAROT-setup"
 
+; Tauri writes this script to target\<profile>\nsis\x64\ in the Cargo workspace's target folder at
+; the repository's root (#1353), so the files beside it are four folders up, under src-tauri\.
+;
 ; The SHA-256 of the package this installer was released with, written into
 ; nsis\package-hashes.nsh by tools/installer_package_hashes.py once the ZIP exists
 ; (release.yml). It makes the installer refuse a package that was replaced on the release
 ; page, even together with its .sha256 file. A release build sets ASTAROT_REQUIRE_PACKAGE_HASHES=1
 ; so a missing file stops the build; other builds fall back to the published .sha256 file.
 !if "$%ASTAROT_REQUIRE_PACKAGE_HASHES%" == "1"
-  !include "..\..\..\..\nsis\package-hashes.nsh"
+  !include "..\..\..\..\src-tauri\nsis\package-hashes.nsh"
   !ifndef PACKAGE_SHA256
     !error "nsis\package-hashes.nsh must define PACKAGE_SHA256"
   !endif
 !else
-  !include /NONFATAL "..\..\..\..\nsis\package-hashes.nsh"
+  !include /NONFATAL "..\..\..\..\src-tauri\nsis\package-hashes.nsh"
 !endif
 !ifdef PACKAGE_SHA256
   !echo "VRCT-VOX package checksum built in: ${PACKAGE_SHA256}"
@@ -735,7 +738,7 @@ Function .onInit
   StrCpy $download_dir "$PLUGINSDIR\package"
   Push $OUTDIR
   SetOutPath "$PLUGINSDIR\licenses\nscurl"
-  File "..\..\..\..\nsis\licenses\nscurl\LICENSE*.md"
+  File "..\..\..\..\src-tauri\nsis\licenses\nscurl\LICENSE*.md"
   Pop $0
   SetOutPath "$0"
   ClearErrors
@@ -1041,6 +1044,7 @@ SectionEnd
   !insertmacro StopLeftoverProcess "${OTHERBINARYNAME}.exe"
   !insertmacro StopLeftoverProcess "vrct-rvc-worker.exe"
   !insertmacro StopLeftoverProcess "astarot-rvc-worker.exe"
+  !insertmacro StopLeftoverProcess "astarot-voicevox-worker.exe"
 !macroend
 
 Function CheckAppIsRunning
@@ -1113,7 +1117,7 @@ Section Install
     Abort "Could not create a folder for the download in the temporary-files folder"
   ${EndIf}
 
-  !addplugindir "..\..\..\..\nsis\plugins\x86-unicode"
+  !addplugindir "..\..\..\..\src-tauri\nsis\plugins\x86-unicode"
   ; 指定のURLからファイルをダウンロード
   ; The one app package. Releases up to 0.5 also had VRCT-VOX_cuda.zip (the same
   ; files since 0.5.0); /EDITION=gpu installs this package too, also with /VERSION.
@@ -1253,7 +1257,7 @@ Section Install
   ; release publishes a SHA-256 sidecar next to each package. The sidecar comes from the same
   ; release page as the package, so it alone cannot catch both being replaced there. What keeps
   ; a published release's assets from being replaced is GitHub's immutable releases, turned on
-  ; for this repository (issue #1018, docs/voice-stack/release-candidates.md, "Another version
+  ; for this repository (issue #1018, docs/internals/release-candidates.md, "Another version
   ; installed with /VERSION").
   ; Download it before the large archive so a package can be rejected before
   ; extraction. Any failure, including a missing sidecar (HTTP 404), is fatal:
@@ -2370,6 +2374,9 @@ Section Uninstall
     RmDir /r "$INSTDIR\vc_runtimes"
     RmDir /r "$INSTDIR\logs"
     RmDir /r "$INSTDIR\weights"
+    ; The copies of the saved phrases' audio the app made (#1746); the files the user chose stay
+    ; where they are.
+    RmDir /r "$INSTDIR\saved_phrases"
     ; Logs the Python backend up to 0.5 wrote next to the app.
     Delete "$INSTDIR\process.log"
     Delete "$INSTDIR\error.log"

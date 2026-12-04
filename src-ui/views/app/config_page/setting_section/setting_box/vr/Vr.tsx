@@ -10,16 +10,17 @@ import {
     RadioButtonContainer,
     SwitchContainer,
 } from "../_templates/Templates";
-import { PagePointer } from "../_components/page_pointer/PagePointer";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { HintDescriptions } from "../_components/hint/Hint";
+import { OutOfScope, OutOfScopeSection } from "../_components/preset_scope/PresetScope";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
 
 import {
     SectionLabelComponent,
 } from "../_components";
 
 import { ResetButton } from "@common_components";
-import { Button, ToggleGroup, ToggleGroupItem } from "../../../../../kit/index.ts";
+import { Button, ToggleGroup, ToggleGroupItem } from "astarot-segal";
 
 import {
     useVr,
@@ -32,9 +33,11 @@ import { randomIntMinMax } from "@utils";
 import { DesktopCaptionOverlay } from "./DesktopCaptionOverlay";
 import { OverlayFontFamily } from "./OverlayFontFamily";
 import { SteamVrAutoLaunch } from "./SteamVrAutoLaunch";
+import { VrPanelSettings } from "./VrPanelSettings";
 import { StableWords } from "../../../../../common_components/stable_words/StableWords";
 import type { AtomState } from "@store";
-import type { StdoutResult } from "../../../../../../logics/common/useStdoutToPython.ts";
+import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
+import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import type { OverlayLogSettings } from "../../../../../../logics/configs/config_page_setter/settingTypes.ts";
 
 // The steps and limits of an overlay log's sliders (ui_configs.overlay_small_log, the same for both logs).
@@ -71,90 +74,121 @@ export const Vr = () => {
         setOverlaySmallLogSettings,
         currentOverlayShowOnlyTranslatedMessages,
         currentVoiceTypingMode,
+        currentSteamVrAutoLaunch,
+        currentIsEnabledOverlayVrPanel,
     } = useVr();
     const onOff = (current: AtomState<boolean>) => t(current?.data === true ? "config_page.advanced_status.on" : "config_page.advanced_status.off");
 
 
     const restoreDefaultSettings = () => {
         resetEditor.current?.();
-        setOverlaySmallLogSettings(ui_configs.overlay_small_log_default_settings);
-        setOverlayLargeLogSettings(ui_configs.overlay_large_log_default_settings);
+        void setOverlaySmallLogSettings(ui_configs.overlay_small_log_default_settings);
+        void setOverlayLargeLogSettings(ui_configs.overlay_large_log_default_settings);
     };
 
     // What a first start turns on is in sight: the captions in VR and on the desktop. Where they
     // sit, how they look and what they show are set once, in 「詳細設定」 (#554). Reviewed against
     // #614: the rows' descriptions are their labels' hints.
+    //
+    // Where the app is used (#1571, ★2): on the desktop, SteamVR's captions, its launch, the VR UI
+    // and VR's own settings are folded under one closed bar, unless a VR caption is on; in VR, the desktop captions' switch goes into 「詳細設定」 unless they are on. Captions and
+    // reading support takes the captions' look (size, opacity, how long they stay, the font) out of
+    // 「詳細設定」 for the environments in use. "Everything" shows the page as it was.
+    const scope = usePresetScope();
+    const promoted = scope.accessibility;
+    // SteamVR's launch or the VR UI turned on keeps VR's switches in sight too: it was set up for VR.
+    const vrInSight = scope.vr || currentSteamVrAutoLaunch.data?.enabled === true || currentIsEnabledOverlayVrPanel.data === true;
+    const vrSwitches = (
+        <div>
+            <SectionLabelComponent label={t("config_page.vr.section_label_overlay")} />
+            <SwitchContainer
+                setting_id="overlay_small_log"
+                label={t("config_page.vr.overlay_enable_single")}
+                variable={currentIsEnabledOverlaySmallLog}
+                toggleFunction={toggleIsEnabledOverlaySmallLog}
+            />
+            <SwitchContainer
+                setting_id="overlay_large_log"
+                label={t("config_page.vr.overlay_enable_multi")}
+                variable={currentIsEnabledOverlayLargeLog}
+                toggleFunction={toggleIsEnabledOverlayLargeLog}
+            />
+        </div>
+    );
+    // The settings search leads here for the overlay's position, rotation, size and timing.
+    const vrLook = (
+        <div className={styles.overlay_section} data-setting-id="vr_overlay">
+            <SectionLabelComponent sub label={t("config_page.vr.section_label_overlay_look")} />
+            <div className={styles.wrapper}>
+                <PageSwitcherContainer
+                    toggleFunction={toggleIsOpenedSmallSettings}
+                    is_selected={is_opened_small_settings}
+                    label_1={t("config_page.vr.single_line")}
+                    label_2={t("config_page.vr.multi_lines")}
+                />
+                {is_opened_small_settings ? (
+                    <OverlaySettingsContainer
+                        key="small"
+                        resetRef={resetEditor}
+                        id="overlay_settings_small"
+                        ui_configs={ui_configs.overlay_small_log}
+                        default_ui_configs={ui_configs.overlay_small_log_default_settings}
+                        state={currentOverlaySmallLogSettings.state}
+                        current_overlay_settings={currentOverlaySmallLogSettings.data}
+                        setOverlaySettings={setOverlaySmallLogSettings}
+                    />
+                ) : (
+                    <OverlaySettingsContainer
+                        key="large"
+                        resetRef={resetEditor}
+                        id="overlay_settings_large"
+                        ui_configs={ui_configs.overlay_large_log}
+                        default_ui_configs={ui_configs.overlay_large_log_default_settings}
+                        state={currentOverlayLargeLogSettings.state}
+                        current_overlay_settings={currentOverlayLargeLogSettings.data}
+                        setOverlaySettings={setOverlayLargeLogSettings}
+                    />
+                )}
+            </div>
+        </div>
+    );
+    const restore = (
+        <Button
+            className={styles.restore_default_settings_button}
+            data-setting-id="restore_default_settings"
+            onClick={restoreDefaultSettings}
+        >
+            {t("config_page.vr.restore_default_settings")}
+        </Button>
+    );
+    const vrName = t("config_page.vr.vr_fold.title");
     return (
         <HintDescriptions>
         <div className={styles.container}>
-            <div>
-                <SectionLabelComponent label={t("config_page.vr.section_label_overlay")} />
-                <SwitchContainer
-                    setting_id="overlay_small_log"
-                    label={t("config_page.vr.overlay_enable_single")}
-                    variable={currentIsEnabledOverlaySmallLog}
-                    toggleFunction={toggleIsEnabledOverlaySmallLog}
-                />
-                <SwitchContainer
-                    setting_id="overlay_large_log"
-                    label={t("config_page.vr.overlay_enable_multi")}
-                    variable={currentIsEnabledOverlayLargeLog}
-                    toggleFunction={toggleIsEnabledOverlayLargeLog}
-                />
-            </div>
-            <DesktopCaptionOverlay part="enable" />
+            {vrInSight && vrSwitches}
+            {scope.desktop && <DesktopCaptionOverlay part="enable" />}
             {/* SteamVR starts ASTAROT with itself (#1384); only where SteamVR can start this build. */}
-            <SteamVrAutoLaunch />
+            {vrInSight && <SteamVrAutoLaunch />}
+            {/* The VR UI (#1077, decision 9 (a)): a setting of VR's own, out of the experimental features. */}
+            {vrInSight && <VrPanelSettings />}
+            {!vrInSight && (
+                <OutOfScopeSection title={vrName} status={t("config_page.vr.vr_fold.status")}>
+                    {vrSwitches}
+                    <SteamVrAutoLaunch />
+                    <VrPanelSettings />
+                </OutOfScopeSection>
+            )}
+            {promoted && scope.vr && vrLook}
+            {promoted && scope.desktop && <DesktopCaptionOverlay part="details" />}
+            {promoted && <OverlayFontFamily />}
             <AdvancedSection status={t("config_page.advanced_status.vr", {
                 only: onOff(currentOverlayShowOnlyTranslatedMessages), typing: onOff(currentVoiceTypingMode) })}>
-            {/* The settings search leads here for the overlay's position, rotation, size and timing. */}
-            <div className={styles.overlay_section} data-setting-id="vr_overlay">
-                <SectionLabelComponent sub label={t("config_page.vr.section_label_overlay_look")} />
-                <div className={styles.wrapper}>
-                    <PageSwitcherContainer
-                        toggleFunction={toggleIsOpenedSmallSettings}
-                        is_selected={is_opened_small_settings}
-                        label_1={t("config_page.vr.single_line")}
-                        label_2={t("config_page.vr.multi_lines")}
-                    />
-                    {is_opened_small_settings ? (
-                        <OverlaySettingsContainer
-                            key="small"
-                            resetRef={resetEditor}
-                            id="overlay_settings_small"
-                            ui_configs={ui_configs.overlay_small_log}
-                            default_ui_configs={ui_configs.overlay_small_log_default_settings}
-                            state={currentOverlaySmallLogSettings.state}
-                            current_overlay_settings={currentOverlaySmallLogSettings.data}
-                            setOverlaySettings={setOverlaySmallLogSettings}
-                        />
-                    ) : (
-                        <OverlaySettingsContainer
-                            key="large"
-                            resetRef={resetEditor}
-                            id="overlay_settings_large"
-                            ui_configs={ui_configs.overlay_large_log}
-                            default_ui_configs={ui_configs.overlay_large_log_default_settings}
-                            state={currentOverlayLargeLogSettings.state}
-                            current_overlay_settings={currentOverlayLargeLogSettings.data}
-                            setOverlaySettings={setOverlayLargeLogSettings}
-                        />
-                    )}
-                </div>
-            </div>
-            <DesktopCaptionOverlay part="details" />
-            <CommonSettingsContainer />
-            <Button
-                className={styles.restore_default_settings_button}
-                data-setting-id="restore_default_settings"
-                onClick={restoreDefaultSettings}
-            >
-                {t("config_page.vr.restore_default_settings")}
-            </Button>
+            {!scope.desktop && <DesktopCaptionOverlay part="enable" />}
+            {!(promoted && scope.vr) && (scope.vr ? vrLook : <OutOfScope name={vrName}>{vrLook}</OutOfScope>)}
+            {!(promoted && scope.desktop) && <DesktopCaptionOverlay part="details" />}
+            <CommonSettingsContainer vr={scope.vr} font={!promoted} />
+            {scope.vr ? restore : <OutOfScope name={vrName}>{restore}</OutOfScope>}
             </AdvancedSection>
-            {/* The VR panel (VR UI) is on trial: it moved to the experimental features (#554, Q-05). */}
-            <PagePointer label={t("config_page.vr.vr_panel_pointer.label")} description={t("config_page.vr.vr_panel_pointer.desc")}
-                tab="experimental_features" action={t("config_page.vr.vr_panel_pointer.action")} />
         </div>
         </HintDescriptions>
     );
@@ -164,7 +198,7 @@ export const Vr = () => {
 type OverlaySettingsContainerProps = {
     current_overlay_settings: OverlayLogSettings;
     state: string;
-    setOverlaySettings: (value?: unknown) => Promise<StdoutResult>;
+    setOverlaySettings: (value: unknown, write: WriteOptions) => Promise<Answer>;
     ui_configs: OverlayLimits;
     default_ui_configs: OverlayLogSettings;
     id: string;
@@ -225,7 +259,7 @@ const OverlaySettingsContainer = ({
         const version = editVersion.current;
         pendingWrites.current++;
         try {
-            const response = await setOverlaySettings(settingsRef.current);
+            const response = await setOverlaySettings(settingsRef.current, AWAIT_ANSWER);
             if (version !== editVersion.current) return;
             const reply = typeof response === "object" && response !== null ? response : null;
             const confirmed = reply?.status === 200 ? answeredSettings(reply.result)
@@ -242,12 +276,12 @@ const OverlaySettingsContainer = ({
         updateSettings(key, value);
         timerRef.current = setTimeout(() => {
             timerRef.current = null;
-            sendSettings();
+            void sendSettings();
         }, 50);
     };
     const selectFunction: ChangeOverlay = (key, value) => {
         updateSettings(key, value);
-        sendSettings();
+        void sendSettings();
     };
 
 
@@ -693,7 +727,9 @@ const OtherControls = ({settings, onChangeFunction, ui_configs}: OtherControlsPr
 };
 
 
-const CommonSettingsContainer = () => {
+// vr: VR's own settings in sight (PresetScope.vr); folded on the desktop. font: the captions' font
+// here; captions and reading support draws it above 「詳細設定」 instead.
+const CommonSettingsContainer = ({ vr = true, font = true }: { vr?: boolean; font?: boolean }) => {
     const { t } = useI18n();
     const {
         currentOverlayShowOnlyTranslatedMessages,
@@ -701,22 +737,29 @@ const CommonSettingsContainer = () => {
         currentVoiceTypingMode,
         toggleVoiceTypingMode,
     } = useVr();
+    const voiceTyping = (
+        <SwitchContainer
+            label={t("config_page.vr.voice_typing_mode.label")}
+            desc={t("config_page.vr.voice_typing_mode.desc")}
+            variable={currentVoiceTypingMode}
+            toggleFunction={toggleVoiceTypingMode}
+        />
+    );
 
     return (
         <div className={styles.common_container}>
             <SectionLabelComponent sub label={t("config_page.vr.common_settings")} />
+            {/* The VR captions and the desktop captions both show only the translations with it. */}
             <SwitchContainer
                 label={t("config_page.vr.overlay_show_only_translated_messages.label")}
                 variable={currentOverlayShowOnlyTranslatedMessages}
                 toggleFunction={toggleOverlayShowOnlyTranslatedMessages}
             />
-            <SwitchContainer
-                label={t("config_page.vr.voice_typing_mode.label")}
-                desc={t("config_page.vr.voice_typing_mode.desc")}
-                variable={currentVoiceTypingMode}
-                toggleFunction={toggleVoiceTypingMode}
-            />
-            <OverlayFontFamily />
+            {/* Voice typing types into SteamVR's keyboard: VR's own (on unless the desktop is chosen,
+                or while it is on). */}
+            {vr || currentVoiceTypingMode.data === true ? voiceTyping
+                : <OutOfScope name={t("config_page.vr.vr_fold.title")}>{voiceTyping}</OutOfScope>}
+            {font && <OverlayFontFamily />}
         </div>
     );
 };

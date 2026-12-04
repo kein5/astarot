@@ -1,18 +1,18 @@
 //! Linux: NVIDIA through `nvidia-smi`, other GPUs through the DRM driver (sysfs and fdinfo).
 
 use super::parse;
-use super::{AppUsage, FAILED, Gpu, Part, ProcessRow, UNSUPPORTED, app_processes};
+use super::{AppUsage, FAILED, Gpu, Part, ProcessRow, UNSUPPORTED, Unread, app_processes};
+use astarot_ops::process::{Keep, run};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 /// How long `nvidia-smi` may take. A hung driver must not keep the reading forever.
 const NVIDIA_TIMEOUT: Duration = Duration::from_secs(3);
-/// More than `nvidia-smi` ever writes for a few GPUs and processes.
-const OUTPUT_LIMIT: u64 = 64 * 1024;
+/// More than `nvidia-smi` ever writes for a few GPUs and processes; more is not trusted.
+const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn processes() -> Vec<ProcessRow> {
     let Ok(entries) = fs::read_dir("/proc") else { return Vec::new() };
@@ -27,28 +27,19 @@ fn processes() -> Vec<ProcessRow> {
         .collect()
 }
 
-/// Runs `nvidia-smi` with `args`; `None` when it is missing, fails or takes too long.
+/// Runs `nvidia-smi` with `args`; `None` when it is missing, fails, takes too long or writes
+/// more than [`OUTPUT_LIMIT`]. Its output is read while it runs: read only after its end, more
+/// than the pipe holds would stop it until the time-out (#1348).
 fn nvidia_smi(args: &[&str]) -> Option<String> {
     let mut command = Command::new("nvidia-smi");
     // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
     astarot_app_identity::appimage::restore_host_environment(&mut command);
-    let mut child = command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let deadline = Instant::now() + NVIDIA_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-        }
+    command.args(args);
+    let output = run(command, Keep::First(OUTPUT_LIMIT), Keep::Nothing, NVIDIA_TIMEOUT).ok()?;
+    if !output.status.success() || output.stdout.truncated {
+        return None;
     }
-    let mut text = String::new();
-    child.stdout.take()?.take(OUTPUT_LIMIT).read_to_string(&mut text).ok()?;
-    Some(text)
+    String::from_utf8(output.stdout.bytes).ok()
 }
 
 fn nvidia(app: &HashMap<u32, Part>) -> Vec<Gpu> {
@@ -121,7 +112,7 @@ fn drm(app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<Gpu> {
     found
 }
 
-pub(super) fn read(root: u32) -> Result<Vec<Gpu>, &'static str> {
+pub(super) fn read(root: u32) -> Result<Vec<Gpu>, Unread> {
     let rows = processes();
     if rows.is_empty() {
         return Err(FAILED);

@@ -152,6 +152,7 @@ fn a_new_token_closes_old_connections_reaches_both_servers_and_stays_out_of_the_
     assert_ne!(again, token.as_str(), "each new token is different");
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["WEBSOCKET_AUTH_TOKEN"], again);
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
     assert!(log.contains("WebSocket token replaced"), "the change is logged");
     assert!(!log.contains(&token) && !log.contains(again.as_str().unwrap()), "the token is not");
@@ -177,7 +178,7 @@ fn the_certificate_pair_is_saved_only_when_it_loads() {
     let cert = dir.path().join("server.pem");
     let key = dir.path().join("server-key.pem");
     std::fs::write(&cert, made.cert.pem()).unwrap();
-    std::fs::write(&key, made.key_pair.serialize_pem()).unwrap();
+    std::fs::write(&key, made.signing_key.serialize_pem()).unwrap();
     let broken = dir.path().join("broken.pem");
     std::fs::write(&broken, "not a certificate").unwrap();
     let (cert, key, broken) = (cert.to_string_lossy().into_owned(), key.to_string_lossy().into_owned(), broken.to_string_lossy().into_owned());

@@ -5,15 +5,19 @@ use std::fs::{create_dir_all, OpenOptions};
 use std::io::{Error, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use code::{Code, failed};
 mod backend_host;
 mod app_update;
+mod avatar_overlay;
 mod caption_overlay;
+mod code;
 mod companion;
 mod path_picker;
 mod settings_window;
 mod quick_chat;
 mod single_instance;
 mod startup_theme;
+mod ui_state;
 mod vr_panel_state;
 mod webview_environment;
 mod window_placement;
@@ -41,11 +45,11 @@ mod portal_screencast {
         serde_json::json!({ "supported": false, "active": false })
     }
     #[tauri::command]
-    pub fn screencast_start() -> Result<(), String> {
-        Err("screencast_unavailable".into())
+    pub fn screencast_start() -> Result<(), crate::Code> {
+        Err(crate::Code::ScreencastUnavailable)
     }
     #[tauri::command]
-    pub fn screencast_stop() -> Result<(), String> {
+    pub fn screencast_stop() -> Result<(), crate::Code> {
         Ok(())
     }
     pub fn shutdown<R: tauri::Runtime>(_app: &tauri::AppHandle<R>) {}
@@ -56,8 +60,8 @@ mod portal_shortcuts {
     #[derive(Default)]
     pub struct PortalShortcuts;
     #[tauri::command]
-    pub fn portal_shortcuts_bind() -> Result<(), String> {
-        Err("portal_shortcuts_unsupported".into())
+    pub fn portal_shortcuts_bind() -> Result<(), crate::Code> {
+        Err(crate::Code::PortalShortcutsUnsupported)
     }
 }
 
@@ -72,13 +76,30 @@ mod portal_shortcuts {
 // (webview_environment.rs。クラッシュダンプを Microsoft へ送らない設定とあわせて渡す)。
 pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-networking";
 
-// VRオーバーレイに映す画面。Python側 (models/overlay) が撮影・入力する (Windows はタイトルで見つける)。
+/// The VR panel window's first size, in logical px: the atlas at the default log size, which
+/// `src-ui/views/vr/vr_layout.json` holds too (a test in `native/vr-overlay` compares the two). It
+/// is only the start: the core asks for the atlas of the log's size as it changes (`resize` in
+/// `native/vr-overlay/src/surface.rs`, which on Windows scales it by the window's DPI).
+const VR_PANEL_FIRST_SIZE: (f64, f64) = (
+    astarot_core::vr_overlay::layout::DEFAULT.atlas.0 as f64,
+    astarot_core::vr_overlay::layout::DEFAULT.atlas.1 as f64,
+);
+
+/// Where the VR panel window waits on Windows, in physical px. The core captures the window only
+/// while it is shown, so it stays shown, out of every monitor's reach. Windows gives the monitors
+/// left of or above the main one negative coordinates, and this point lies far beyond the usual
+/// arrangements. A desktop that reached this far up or left would show the window; no such
+/// arrangement has been reported or tried.
+#[cfg(not(target_os = "linux"))]
+const VR_PANEL_OFF_SCREEN: PhysicalPosition<i32> = PhysicalPosition::new(-10_000, -10_000);
+
+// VRオーバーレイに映す画面。中核 (native/vr-overlay) が撮影・入力する。ウィンドウ (Windows) か描いた絵 (Linux) を
+// 作ったときに VrPanelPage で中核に渡す (#1491。名前では探さない)。
 // VR UI が ON の間だけ作る (set_vr_panel_window)。OFF の間も動かしておくと、使わない人にも負荷がかかる
 fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<tauri::WebviewWindow<R>> {
     let window = webview_environment::window(manager, "vr_panel", WebviewUrl::App("vr.html".into()))
         .title("ASTAROT VR Panel")
-        // 既定の並び (src-ui/views/vr/vr_layout.json の atlas)。ログの大きさを変えると Python が合わせて変える
-        .inner_size(1628.0, 880.0)
+        .inner_size(VR_PANEL_FIRST_SIZE.0, VR_PANEL_FIRST_SIZE.1)
         .decorations(false)
         .resizable(false)
         .skip_taskbar(true)
@@ -90,35 +111,63 @@ fn create_vr_panel_window<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Resu
     // Linux ではウィンドウを表示せず、中のページだけを画面に出ない場所へ移す (vr_panel_surface)。
     #[cfg(not(target_os = "linux"))]
     {
-        window.set_position(PhysicalPosition::new(-10000, -10000))?;
+        window.set_position(VR_PANEL_OFF_SCREEN)?;
         window.show()?;
     }
     Ok(window)
 }
+
+/// The VR panel's page as the core sees it (#1491): the app hands it the page's window (Windows)
+/// or each picture of the page (Linux), and the core captures and points at the page through it.
+/// One for the app's whole life, so a core started again finds the page that is open.
+#[derive(Default)]
+pub(crate) struct VrPanelPage(pub(crate) std::sync::Arc<astarot_core::vr_overlay::surface::Native>);
 
 /// `logs/startup.log` in the settings folder the backend uses.
 fn startup_log_path(executable_path: &Path) -> PathBuf {
     backend_host::state_dir(executable_path).join("logs").join("startup.log")
 }
 
+/// Writes one line to the start-up log. A log that cannot be written never stops the app.
 pub(crate) fn startup_log(message: &str) {
-    let Ok(executable_path) = std::env::current_exe() else {
-        return;
-    };
-    let log_path = startup_log_path(&executable_path);
-    let Some(log_directory) = log_path.parent() else {
-        return;
-    };
-    if create_dir_all(log_directory).is_err() {
-        return;
+    let log_path = std::env::current_exe().map(|executable_path| startup_log_path(&executable_path));
+    log_or_echo(log_path, message, &mut std::io::stderr());
+}
+
+/// Appends `message` to the log at `log_path`, or, when that fails at any step, writes it once to
+/// `fallback` (the standard error) so that a settings folder the app cannot write to still leaves
+/// the line somewhere. The standard error reaches a terminal or the desktop's journal on Linux and
+/// in debug builds; a Windows release has no console (`windows_subsystem`), so the line is lost
+/// there. The fallback's own failure is ignored as well, where `eprintln!` would panic.
+fn log_or_echo(log_path: std::io::Result<PathBuf>, message: &str, fallback: &mut impl Write) {
+    if log_path.and_then(|log_path| append_line(&log_path, message)).is_err() {
+        let _ = writeln!(fallback, "[startup] {message}");
     }
-    let Ok(mut log_file) = OpenOptions::new().create(true).append(true).open(log_path) else {
-        return;
-    };
+}
+
+/// One line with the time in seconds, in a log whose folder is made first.
+fn append_line(log_path: &Path, message: &str) -> std::io::Result<()> {
+    if let Some(log_directory) = log_path.parent() {
+        create_dir_all(log_directory)?;
+    }
+    let mut log_file = OpenOptions::new().create(true).append(true).open(log_path)?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs());
-    let _ = writeln!(log_file, "[{timestamp}] {message}");
+    writeln!(log_file, "[{timestamp}] {message}")
+}
+
+/// Writes a window's failed `hide()` to the start-up log. The callers go on as before: a close
+/// they stopped stays stopped, so a window that could not hide stays shown, and this line is the
+/// only trace of why.
+pub(crate) fn log_hide_failure(label: &str, hidden: tauri::Result<()>) {
+    report_hide_failure(label, hidden, startup_log);
+}
+
+fn report_hide_failure(label: &str, hidden: tauri::Result<()>, log: impl FnOnce(&str)) {
+    if let Err(error) = hidden {
+        log(&format!("Window {label} could not hide: {error}"));
+    }
 }
 
 /// The argument the Windows uninstaller starts the installed binary with, before it removes the
@@ -135,9 +184,9 @@ pub fn run() {
     if std::env::args_os().nth(1).is_some_and(|argument| argument == STEAMVR_UNREGISTER) {
         std::process::exit(astarot_core::controller::steamvr::unregister_this_install() as i32);
     }
-    // Before the backend starts: it learns from its environment where the VR page will be served.
+    // Before the backend starts: it learns from its environment where a shared window's frames are.
     #[cfg(target_os = "linux")]
-    let vr_panel = vr_panel_surface::prepare();
+    let private_directory = portal_screencast::prepare();
     // The folders, before anything reads them (the log below is in one of them) and after the
     // environment above is set: on Linux the folders of 0.5.x move to their new names here.
     let storage = std::env::current_exe().ok().and_then(|executable| backend_host::settle_folders(&executable));
@@ -147,8 +196,8 @@ pub fn run() {
         startup_log(&format!("Storage folders: {line}"));
     }
     #[cfg(target_os = "linux")]
-    if vr_panel.is_none() {
-        startup_log("VR panel surface unavailable: no runtime directory");
+    if private_directory.is_none() {
+        startup_log("Window sharing unavailable: no runtime directory");
     }
     let context = tauri::generate_context!();
     #[cfg(target_os = "linux")]
@@ -168,21 +217,20 @@ pub fn run() {
         }
         context
     };
-    // The tray companion (an experimental feature, off by default) keeps the main window hidden:
-    // it still runs the backend and the caption overlay, and the app lives in the tray.
-    let companion = std::env::current_exe()
-        .is_ok_and(|executable| companion::starts_in_tray(&backend_host::state_dir(&executable)));
-    let context = if companion {
-        let mut context = context;
-        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
-            main.visible = false;
-            // Hidden, it must not hold the focus either.
-            main.focus = false;
-        }
-        context
-    } else {
-        context
-    };
+    // What the windows show of the settings, read once from the saved file before any window is
+    // made; once the core runs, from the core (ui_state, #1352).
+    let saved = std::env::current_exe()
+        .map(|executable| astarot_core::config::bootstrap::BootstrapConfig::load(&backend_host::state_dir(&executable)))
+        .unwrap_or_default();
+    // The app lives in the tray (#355): the main window starts hidden, in every run, and still runs
+    // the backend and the caption overlay. Hidden, it must not hold the focus either. Whether the
+    // hexagram is on is read from the saved settings before the backend answers.
+    let hexagram = saved.hexagram();
+    let mut context = context;
+    if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+        main.visible = false;
+        main.focus = false;
+    }
     let mut builder = tauri::Builder::default();
     if single_instance::single_instance_enabled(
         cfg!(debug_assertions),
@@ -216,30 +264,29 @@ pub fn run() {
             let main_window = webview_environment::main_window(app, &main_config)?;
             // Made hidden (tauri.conf.json): it goes to its saved place before it is first shown,
             // so it does not show centred and then jump there once the engine is ready.
-            if let Ok(executable) = std::env::current_exe() {
-                window_placement::apply(&main_window, &backend_host::state_dir(&executable));
-            }
+            window_placement::apply(&main_window);
             // The tray icon's Title (the name tray settings list it by) is the application name,
             // which GLib takes from the program's file name when none is set: "AppRun.wrapped"
             // in the AppImage. The program name itself stays, as the desktop entry matches it.
             #[cfg(target_os = "linux")]
             gtk::glib::set_application_name(MAIN_TITLE);
-            // The app's one tray icon, there in every run (the overlay feature adds to its menu).
+            // The app's one tray icon, there in every run, with its menu and the control panel. The
+            // panel's window is made now, hidden, so that it opens at once.
             if let Err(error) = companion::install_tray(app.handle()) {
                 startup_log(&format!("Tray icon could not be made: {error}"));
             }
-            if companion {
-                match companion::install(app.handle()) {
-                    Ok(()) if companion::may_start_hidden(app.handle()) => {
-                        startup_log("Tray companion: the main window stays hidden in the tray");
-                        return Ok(());
-                    }
-                    // Nothing could bring a hidden window back (Issue #455): start as usual.
-                    Ok(()) => startup_log("Tray companion: no tray icon, so the main window shows"),
-                    // Without a tray the app could not be reached: start as usual.
-                    Err(error) => startup_log(&format!("Tray companion could not start: {error}")),
-                }
+            if let Err(error) = companion::prepare_panel(app.handle()) {
+                startup_log(&format!("Tray companion panel could not be made: {error}"));
             }
+            // The hexagram's thread, and the hexagram when its switch was on. From now on it follows
+            // the setting as the core holds it (ui_state).
+            companion::start(app.handle(), hexagram);
+            if companion::may_start_hidden(app.handle()) {
+                startup_log("Tray companion: the main window stays hidden in the tray");
+                return Ok(());
+            }
+            // Nothing could bring a hidden window back (Issue #455): start as usual.
+            startup_log("Tray companion: no tray icon, so the main window shows");
             main_window.show()?;
             if let Err(error) = main_window.set_focus() {
                 startup_log(&format!("Main window focus failed: {error}"));
@@ -258,7 +305,7 @@ pub fn run() {
             if window.label() == "quick_chat" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = window.hide();
+                    log_hide_failure(window.label(), window.hide());
                 }
             }
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
@@ -281,41 +328,49 @@ pub fn run() {
         .manage(app_update::AppUpdateState::default())
         .manage(quick_chat::QuickChatState::default())
         .manage(caption_overlay::CaptionOverlayState::default())
+        .manage(avatar_overlay::AvatarOverlayState::default())
         .manage(portal_shortcuts::PortalShortcuts::default())
         .manage(portal_screencast::Screencast::default())
         .manage(vr_panel_state::VrPanelState::default())
+        .manage(VrPanelPage::default())
         .manage(backend_host::BackendHost::default())
-        .manage(companion::CompanionState::default())
+        .manage(ui_state::UiState::from_saved(&saved))
+        .manage(companion::Companion::default())
         .manage(settings_window::SettingsWindowState::default())
         .invoke_handler(tauri::generate_handler![get_font_list, set_vr_panel_window, main_window_restore,
             path_picker::pick_folder,
             path_picker::pick_file,
             backend_host::backend_start, backend_host::backend_write,
-            backend_host::backend_kill, backend_host::backend_attach,
-            settings_window::settings_window_open, settings_window::settings_window_take_navigation,
+            backend_host::backend_kill,
+            settings_window::settings_window_open, settings_window::settings_view_open, settings_window::settings_window_take_navigation,
             settings_window::settings_window_is_open, settings_window::settings_window_close,
             settings_window::settings_window_hand_over,
-            quick_chat::quick_chat_context, quick_chat::quick_chat_configure, quick_chat::quick_chat_submit,
+            quick_chat::quick_chat_context, quick_chat::quick_chat_submit,
             quick_chat::quick_chat_take, quick_chat::quick_chat_finish, quick_chat::quick_chat_hide,
             quick_chat::quick_chat_show, quick_chat::quick_chat_shortcut_platform,
             caption_overlay::caption_overlay_supported, caption_overlay::caption_overlay_set,
             caption_overlay::caption_overlay_update, caption_overlay::caption_overlay_snapshot,
+            avatar_overlay::avatar_overlay_set, avatar_overlay::avatar_overlay_cue,
+            avatar_overlay::avatar_overlay_snapshot, avatar_overlay::avatar_overlay_model, avatar_overlay::avatar_overlay_report,
             portal_shortcuts::portal_shortcuts_bind,
             portal_screencast::screencast_support, portal_screencast::screencast_start,
             portal_screencast::screencast_stop,
             vr_panel_state::vr_panel_state_subscribe, vr_panel_state::vr_panel_state_push,
             vr_panel_state::vr_panel_send,
             app_update::app_update_info, app_update::app_update_check, app_update::app_update_install,
-            companion::companion_set, companion::companion_publish, companion::companion_take,
+            app_restart,
+            companion::companion_publish, companion::companion_take,
             companion::companion_show_main, companion::companion_hide_main, companion::companion_close_hides, companion::companion_status, companion::companion_request,
-            companion::companion_panel_hide, companion::companion_panel_toggle, companion::companion_handle_layout, companion::companion_monitors])
+            companion::companion_panel_hide, companion::companion_panel_toggle, companion::companion_handle_layout,
+            companion::companion_handle_retracted, companion::companion_peek, companion::companion_hexagram_supported,
+            companion::companion_monitors])
         .build(context);
     let app = match result {
         Ok(app) => app,
         Err(error) => {
             startup_log(&format!("ASTAROT startup failed: {error}"));
             #[cfg(target_os = "linux")]
-            vr_panel_surface::cleanup();
+            portal_screencast::cleanup();
             panic!("error while running tauri application: {error}");
         }
     };
@@ -326,26 +381,48 @@ pub fn run() {
             // A shared window must not stay shared after the app is gone.
             portal_screencast::shutdown(app);
             app.state::<backend_host::BackendHost>().shutdown();
-            // The VR panel's last frame (it can show the conversation) must not outlive the app.
+            // The shared window's last frame (it can show the conversation) must not outlive the app.
             #[cfg(target_os = "linux")]
-            vr_panel_surface::cleanup();
+            portal_screencast::cleanup();
+            // The causes still waiting to be written (code.rs), before the process ends.
+            code::flush(std::time::Duration::from_secs(1));
             startup_log("ASTAROT event loop ended");
         }
     });
 }
 
 
+/// The windows that may start the app again: those that show the settings (#1533).
+fn restart_allowed(label: &str) -> bool {
+    label == "main" || label == settings_window::LABEL
+}
+
+/// Starts ASTAROT again, for a change that applies only from the next start (#1533): the
+/// settings' "Restart now". The run ends as a quit does: [`RunEvent::Exit`] stops the core, whose
+/// settings are written then if a save was still waiting (`Config::close`). Tauri releases the
+/// single-instance lock before the new process starts, so the new one is not taken for a second
+/// copy.
+#[tauri::command]
+fn app_restart(window: tauri::WebviewWindow) -> Result<(), Code> {
+    if !restart_allowed(window.label()) {
+        return Err(Code::AppRestartForbidden);
+    }
+    startup_log("ASTAROT restarts: a setting applies from the next start");
+    window.app_handle().request_restart();
+    Ok(())
+}
+
 /// Brings the minimized main window back for the "minimize or restore" hotkey.
 ///
 /// On native Wayland a client cannot raise itself without an activation token, and
 /// the portal that reports the hotkey gives none; KWin can do it on the user's behalf.
 #[tauri::command]
-async fn main_window_restore(window: tauri::WebviewWindow) -> Result<(), String> {
+async fn main_window_restore(window: tauri::WebviewWindow) -> Result<(), Code> {
     if window.label() != "main" {
-        return Err("main_window_forbidden".into());
+        return Err(Code::MainWindowForbidden);
     }
-    window.unminimize().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
+    window.unminimize().map_err(failed(Code::MainWindowUnavailable, MAIN_ORIGIN, "unminimize"))?;
+    window.set_focus().map_err(failed(Code::MainWindowUnavailable, MAIN_ORIGIN, "set_focus"))?;
     #[cfg(target_os = "linux")]
     if quick_chat::native_wayland() {
         portal_shortcuts::raise_with_kwin(MAIN_TITLE);
@@ -354,6 +431,9 @@ async fn main_window_restore(window: tauri::WebviewWindow) -> Result<(), String>
 }
 #[cfg(target_os = "linux")]
 const MAIN_TITLE: &str = "ASTAROT";
+/// Where the main window's and the VR panel's failures happen, in the app's log.
+const MAIN_ORIGIN: &str = "app.main_window";
+const VR_PANEL_ORIGIN: &str = "app.vr_panel";
 
 // VR UI の ON/OFF に合わせて、VR画面のウィンドウを作る・消す (メイン画面が設定に合わせて呼ぶ)。
 // ウィンドウを作るので async にする (同期コマンドから作ると Windows で固まることがある)
@@ -364,25 +444,31 @@ const MAIN_TITLE: &str = "ASTAROT";
 static VR_PANEL_LOCK: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
 
 #[tauri::command]
-async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle, open: bool) -> Result<(), String> {
+async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle, open: bool) -> Result<(), Code> {
     if window.label() != "main" {
-        return Err("vr_panel_forbidden".into());
+        return Err(Code::VrPanelForbidden);
     }
     let _guard = VR_PANEL_LOCK.lock().await;
     match (open, app.get_webview_window("vr_panel")) {
         (true, None) => {
-            let created = create_vr_panel_window(&app).map_err(|error| {
-                startup_log(&format!("VR panel window creation failed: {error}"));
-                error.to_string()
-            })?;
+            let created = create_vr_panel_window(&app).map_err(failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "create_window"))?;
             #[cfg(target_os = "linux")]
-            if let Err(error) = vr_panel_surface::attach(&created).await {
+            if let Err(error) = vr_panel_surface::attach(&created, std::sync::Arc::clone(&app.state::<VrPanelPage>().0)).await {
                 startup_log(&format!("VR panel surface failed: {error}"));
                 vr_panel_surface::detach(&app).await;
                 let _ = created.destroy();
                 return Err(error);
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(windows)]
+            match created.hwnd() {
+                Ok(window) => app.state::<VrPanelPage>().0.attach(window.0 as usize as u64),
+                Err(error) => {
+                    let code = failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "window_handle")(error);
+                    let _ = created.destroy();
+                    return Err(code);
+                }
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
             let _ = created;
             Ok(())
         }
@@ -391,7 +477,11 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
             app.state::<vr_panel_state::VrPanelState>().clear();
             #[cfg(target_os = "linux")]
             vr_panel_surface::detach(&app).await;
-            window.destroy().map_err(|error| error.to_string())?;
+            #[cfg(windows)]
+            if let Ok(handle) = window.hwnd() {
+                app.state::<VrPanelPage>().0.detach(handle.0 as usize as u64);
+            }
+            window.destroy().map_err(failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "destroy"))?;
             // 消えるのを待つ (最大2秒)。待たずに戻ると、次の ON がまだ残っているウィンドウを見てしまう
             for _ in 0..40 {
                 if app.get_webview_window("vr_panel").is_none() {
@@ -399,7 +489,7 @@ async fn set_vr_panel_window(window: tauri::WebviewWindow, app: tauri::AppHandle
                 }
                 tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(50)))
                     .await
-                    .map_err(|error| error.to_string())?;
+                    .map_err(failed(Code::VrPanelUnavailable, VR_PANEL_ORIGIN, "wait_destroyed"))?;
             }
             Ok(())
         }
@@ -430,8 +520,20 @@ async fn get_font_list() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER};
+    use super::{
+        log_or_echo, report_hide_failure, restart_allowed, startup_log_path, BROWSER_ARGS, STEAMVR_UNREGISTER,
+    };
+    use std::io::Write;
     use std::path::Path;
+
+    #[test]
+    fn only_the_windows_that_show_the_settings_restart_the_app() {
+        assert!(restart_allowed("main"));
+        assert!(restart_allowed(crate::settings_window::LABEL));
+        for label in ["vr_panel", "quick_chat", "caption_overlay", "avatar_overlay", "companion_panel", ""] {
+            assert!(!restart_allowed(label), "{label}");
+        }
+    }
 
     #[test]
     fn every_window_starts_webview2_with_the_main_windows_arguments() {
@@ -505,6 +607,7 @@ mod tests {
             include_str!("../capabilities/vrct_capability.json"),
             include_str!("../capabilities/quick-chat.json"),
             include_str!("../capabilities/caption-overlay.json"),
+            include_str!("../capabilities/avatar-overlay.json"),
             include_str!("../capabilities/vr-panel.json"),
             include_str!("../capabilities/companion.json"),
         ] {
@@ -524,6 +627,20 @@ mod tests {
         assert!(template.contains(&format!("!define STEAMVRMANIFEST \"{}\"", astarot_app_identity::steamvr::MANIFEST)));
     }
 
+    /// The start-up log is `logs/startup.log` in the folder the settings are read from: beside
+    /// the binary in a build that is not a Linux package, or the folder ASTAROT_CONFIG_DIR names.
+    /// The folders are settled once per process, so this asks with the running binary, as every
+    /// other caller does. Not on Windows, where the test below settles them from a path of its own.
+    #[test]
+    #[cfg(not(windows))]
+    fn startup_log_is_stored_in_the_logs_folder_of_the_settings() {
+        let executable = std::env::current_exe().unwrap();
+        let settings = astarot_app_identity::env::CONFIG_DIR
+            .value_os()
+            .map_or_else(|| executable.parent().unwrap().to_path_buf(), std::path::PathBuf::from);
+        assert_eq!(startup_log_path(&executable), settings.join("logs").join("startup.log"));
+    }
+
     #[test]
     #[cfg(windows)]
     fn startup_log_is_stored_next_to_the_application() {
@@ -531,5 +648,61 @@ mod tests {
             startup_log_path(Path::new(r"C:\VRCT\VRCT.exe")),
             Path::new(r"C:\VRCT\logs\startup.log")
         );
+    }
+
+    #[test]
+    fn a_line_the_log_takes_does_not_go_to_the_standard_error() {
+        let folder = tempfile::tempdir().unwrap();
+        let log_path = folder.path().join("logs").join("startup.log");
+        let mut fallback = Vec::new();
+        log_or_echo(Ok(log_path.clone()), "Main window is ready", &mut fallback);
+        log_or_echo(Ok(log_path.clone()), "ASTAROT event loop ended", &mut fallback);
+        let written = std::fs::read_to_string(&log_path).unwrap();
+        let lines: Vec<&str> = written.lines().collect();
+        assert_eq!(lines.len(), 2, "{written:?}");
+        assert!(lines[0].starts_with('[') && lines[0].ends_with("] Main window is ready"), "{written:?}");
+        assert!(lines[1].ends_with("] ASTAROT event loop ended"), "{written:?}");
+        assert!(fallback.is_empty(), "{:?}", String::from_utf8_lossy(&fallback));
+    }
+
+    /// A settings folder the app cannot write to: here a file stands where the logs folder goes.
+    #[test]
+    fn a_line_the_log_cannot_take_goes_once_to_the_standard_error() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("logs"), "").unwrap();
+        let mut fallback = Vec::new();
+        log_or_echo(Ok(folder.path().join("logs").join("startup.log")), "Tray icon could not be made", &mut fallback);
+        assert_eq!(String::from_utf8(fallback).unwrap(), "[startup] Tray icon could not be made\n");
+    }
+
+    #[test]
+    fn without_the_binarys_path_the_line_goes_to_the_standard_error() {
+        let mut fallback = Vec::new();
+        log_or_echo(Err(std::io::Error::other("no path")), "ASTAROT startup began", &mut fallback);
+        assert_eq!(String::from_utf8(fallback).unwrap(), "[startup] ASTAROT startup began\n");
+    }
+
+    /// A closed pipe, for one: `eprintln!` would panic here.
+    #[test]
+    fn a_standard_error_that_fails_too_is_ignored() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+        }
+        log_or_echo(Err(std::io::Error::other("no path")), "ASTAROT startup began", &mut Broken);
+    }
+
+    #[test]
+    fn a_window_that_could_not_hide_is_written_to_the_log() {
+        let mut lines = Vec::new();
+        report_hide_failure("quick_chat", Ok(()), |line| lines.push(line.to_owned()));
+        assert!(lines.is_empty(), "{lines:?}");
+        report_hide_failure("quick_chat", Err(tauri::Error::WindowNotFound), |line| lines.push(line.to_owned()));
+        assert_eq!(lines, [format!("Window quick_chat could not hide: {}", tauri::Error::WindowNotFound)]);
     }
 }

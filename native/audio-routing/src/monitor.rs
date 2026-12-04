@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::error::{Error, Kind, Result};
+use crate::code::Code;
 use crate::graph::is_virtual_name;
 use crate::router::{CancelToken, Output, PlaybackToken};
 use crate::sync::{lock, Worker};
@@ -31,10 +32,10 @@ fn same_device(first: &str, second: &str) -> bool {
 /// Refuse the virtual microphone and anything in `exclude` (the voice's own output).
 pub fn check_monitor_target<'a>(target: &'a str, exclude: &[String]) -> Result<&'a str> {
     if target.is_empty() {
-        return Err(Error::speech("output_missing"));
+        return Err(Error::new(Code::OutputMissing));
     }
     if is_virtual_name(target) || exclude.iter().any(|device| same_device(target, device)) {
-        return Err(Error::speech("feedback_blocked"));
+        return Err(Error::new(Code::FeedbackBlocked));
     }
     Ok(target)
 }
@@ -51,7 +52,7 @@ pub fn parse_monitor(value: &Value) -> Result<Option<MonitorSpec>> {
     if value.is_null() {
         return Ok(None);
     }
-    let invalid = || Error::value("vc_monitor_invalid");
+    let invalid = || Error::new(Code::VcMonitorInvalid);
     let object = value.as_object().ok_or_else(invalid)?;
     if object.len() != 2 {
         return Err(invalid());
@@ -84,8 +85,8 @@ pub fn scale_pcm(pcm: &[u8], volume: u8) -> Vec<u8> {
 
 /// The status code of a monitor failure. Device names and driver text never appear.
 pub fn error_code(error: &Error) -> String {
-    if error.kind == Kind::Speech {
-        format!("monitor_{}", error.code)
+    if error.kind() == Kind::Speech {
+        format!("monitor_{}", error.code())
     } else {
         "monitor_output_error".to_owned()
     }
@@ -109,7 +110,7 @@ pub fn open_monitor_output(device: &str, rate: u32, channels: u16, exclude: &[St
     #[cfg(not(any(windows, all(target_os = "linux", feature = "pipewire"))))]
     {
         let _ = (device, rate, channels, exclude);
-        Err(Error::speech("unsupported_platform"))
+        Err(Error::new(Code::UnsupportedPlatform))
     }
 }
 

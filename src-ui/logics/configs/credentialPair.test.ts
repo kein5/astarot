@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, stubGlobals, eventTarget, find, fieldOf } from "../test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, eventTarget, find, fieldOf, setRef } from "../test/hookHarness.ts";
 import { flush, loadBridgeRoutes } from "../test/bridgeHarness.ts";
 import { rebaseDraft } from "../voice/draftRebase.ts";
-import { createSettingsWriteResponses } from "../common/settingsWriteResponses.ts";
+import { createWriteAnswers } from "../test/writeAnswers.ts";
 import { endpointDescription, endpointNotices } from "../common/endpointPrivacy.ts";
-import type { SettingsWriteRequest } from "../common/settingsWriteResponses.ts";
+import type { WaitingWrite } from "../test/writeAnswers.ts";
+import type { WriteOptions } from "../common/ipcClient.ts";
 import type { SettingsDraft } from "../voice/useSettingsDraft.tsx";
 import type { CredentialSettings } from "../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx";
-import * as fieldErrors from "./fieldErrors.ts";
 
 // The fields of the pair that differ from the saved pair.
 const changedKeys = (saved: unknown, draft: unknown): string[] => {
@@ -22,7 +22,9 @@ const changedKeys = (saved: unknown, draft: unknown): string[] => {
 interface SentWrite {
     endpoint: string;
     data: unknown;
-    request: SettingsWriteRequest | false | null;
+    // What the write said of itself: its error policy, and the save's wait for its answer (#1327).
+    options: WriteOptions;
+    request: WaitingWrite;
 }
 // What a pair write sends; the tests read it after checking it.
 interface SentPair {
@@ -44,7 +46,7 @@ const providers = [["OpenAICompatible", "openai_compatible", "translation"], ["C
 // keepUrlDescription: whether that page keeps the URL's words on screen all the same.
 async function setup(context: TestContext, base: string, provider: string, section: string, hints = false, keepUrlDescription = false) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const runtime = hooks(), requests: SentWrite[] = [], owners = createSettingsWriteResponses();
+    const runtime = hooks(), requests: SentWrite[] = [], owners = createWriteAnswers();
     // Flush state updates as React would; a render that keeps rebasing a fresh
     // saved object must fail here instead of hiding an effect/render loop.
     const useState = runtime.api.useState;
@@ -68,24 +70,21 @@ async function setup(context: TestContext, base: string, provider: string, secti
         [`current${base}AuthKey`]: { state: "ok", data: "FAKE-KEY-A" },
     };
     // The pair saves by itself (#1111): the tests read its form's state where the save bar read it.
-    let form: { value: SettingsDraft<unknown>; saved: unknown; canSave: unknown } | undefined;
+    let form: { value: SettingsDraft<object>; saved: unknown; canSave: unknown } | undefined;
     const drafts = { ...draft, useSettingsDraft: (...args: Parameters<typeof draft.useSettingsDraft>) => {
         const value = draft.useSettingsDraft(...args);
         form = { value, saved: args[0], canSave: args[3]?.canSave };
         return value;
     } };
-    const component = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
-        "../../../../../../../logics/voice/useSettingsDraft": drafts,
+    const component = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx")>(new URL("../../views/app/config_page/setting_section/setting_box/_components/credential_pair/CredentialPair.tsx", import.meta.url), runtime, { "../../../../../../../logics/voice/useSettingsDraft": drafts,
         "../../../../../../../logics/common/endpointPrivacy": { endpointDescription, endpointNotices },
         "../../_templates/Templates": { EntryWithSaveButtonContainer: "url", AuthKeyContainer: "key" },
         "../hint/Hint": { useHintDescriptions: () => hints },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (endpoint: string, data?: unknown) => {
-            const request = owners.begin(endpoint);
-            requests.push({ endpoint, data, request });
-            // As request.response read it: nothing for false, a TypeError for null.
-            if (request === null) throw new TypeError("No owner for the write");
-            return request === false ? undefined : request.response;
-        } }) },
+        "../../../../../../../logics/common/ipcClient.ts": { requestCommand: (endpoint: string, data?: unknown, options: WriteOptions = {}) => {
+            const request = owners.begin(endpoint, options);
+            requests.push({ endpoint, data, options, request });
+            return request.reply;
+        } },
     });
     const render = () => {
         for (let count = 0; count < 20; count++) {
@@ -128,6 +127,8 @@ for (const [base, provider, section] of providers) {
         const request = s.requests[0];
         assert.equal(request.endpoint, `/set/data/${provider}_auth_key_and_url`);
         assert.deepEqual(request.data, { url: "https://provider-b.example/v1", auth_key: "FAKE-KEY-B" });
+        // Said under the pair, and not confirmed after the save's own wait (#1328, #1327).
+        assert.deepEqual([request.options.errorPolicy, request.options.late?.afterMs], ["inline", 5000]);
         const sent = sentPair(request.data);
         s.owners.receive({ endpoint: `/get/data/${provider}_url`, status: 200, result: sent.url });
         assert.equal(s.state().saving, true);
@@ -260,6 +261,38 @@ for (const [base, provider, section] of providers) {
         assert.equal(s.requests[1].data, "https://provider-b.example/v1");
     });
 
+    test(`${provider}: a URL-only save takes the URL the core answered and keeps the key as it was`, async context => {
+        const s = await setup(context, base, provider, section);
+        s.settings[`current${base}AuthKey`].data = null;
+        s.render();
+        s.edit("url", "https://provider-b.example/v1/");
+        s.leave();
+        const request = s.requests[0];
+        assert.deepEqual([request.endpoint, request.data], [`/set/data/${provider}_url`, "https://provider-b.example/v1/"]);
+        // The core keeps the URL in its own form.
+        s.settings[`current${base}URL`].data = "https://provider-b.example/v1";
+        s.owners.receive({ endpoint: request.endpoint, status: 200, result: "https://provider-b.example/v1" });
+        await flush(); s.render();
+        assert.deepEqual([s.field("url").variable, s.field("key").variable], ["https://provider-b.example/v1", ""]);
+        assert.deepEqual([s.state().saveState, s.state().dirty], ["saved", false]);
+        assert.equal(s.requests.length, 1);
+    });
+
+    test(`${provider}: moving from one field of the pair to the other saves nothing until focus leaves the pair`, async context => {
+        const s = await setup(context, base, provider, section);
+        const urlField = { name: "url" }, keyField = { name: "key" };
+        // The element around the pair holds its two fields.
+        const pair = s.render();
+        assert.ok(pair);
+        setRef(pair, { contains: (target: unknown) => target === urlField || target === keyField });
+        s.edit("key", "FAKE-KEY-B");
+        assert.equal(s.state().canSave, true);
+        s.field("key").leaveFunction({ relatedTarget: urlField }); s.render();
+        assert.equal(s.requests.length, 0);
+        s.field("url").leaveFunction({ relatedTarget: { name: "elsewhere" } }); s.render();
+        assert.deepEqual(s.requests.map(request => [request.endpoint, request.data]), [[`/set/data/${provider}_auth_key`, "FAKE-KEY-B"]]);
+    });
+
     test(`${provider}: rebasing a refreshed saved key keeps the new URL draft empty`, async context => {
         const s = await setup(context, base, provider, section);
         s.edit("url", "https://provider-b.example/v1");
@@ -278,7 +311,7 @@ for (const [base, provider, section] of providers) {
         s.edit("url", "https://provider-b.example/v1"); s.edit("key", "FAKE-KEY-B");
         s.leave();
         const request = s.requests[0];
-        if (failure === "transport") s.owners.fail(request.request, true);
+        if (failure === "transport") request.request.end("unconfirmed");
         else s.owners.receive({ endpoint: request.endpoint, status: 400, result: { error_code: "auth_failed", data: "FAKE-KEY-A" } });
         await flush(); s.render();
         assert.equal(s.field("url").variable, "https://provider-b.example/v1");
@@ -294,10 +327,10 @@ for (const [base, provider, section] of providers) {
         const s = await loadBridgeRoutes();
         s.receiveRoutes({ endpoint: `/set/data/${provider}_auth_key_and_url`, status: 200,
             result: { url: "https://provider-b.example/v1", auth_key: "FAKE-KEY-B" } });
-        // The settings' atoms, which the registry keeps beside their hooks.
+        // The settings' atoms, which the registry keeps by name.
         const atomAt = (name: string) => {
-            const target = s.stores.dynamicStoreRegistry[name];
-            assert.ok(target && typeof target !== "function");
+            const target = s.stores.dynamicStoreAtoms[name];
+            assert.ok(target, name);
             return target;
         };
         assert.deepEqual(s.runtime.store.get(atomAt(`Atom_${base}URL`)),

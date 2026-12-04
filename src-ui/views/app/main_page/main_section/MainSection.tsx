@@ -48,10 +48,8 @@ const HandleLanguageSelector = () => {
 
     const getTitle = (target_selector_key: LanguageSelectorKey) => {
         if (target_selector_key === "your_language") return t("main_page.language_selector.title_your_language");
-        if (target_selector_key === "target_language") {
-            if (currentSelectedTargetLanguages.data[currentSelectedPresetTabNumber.data]["2"].enable === false) return t("main_page.language_selector.title_target_language");
-            return `${t("main_page.language_selector.title_target_language")} (${currentIsOpenedLanguageSelector.data.target_key})`;
-        }
+        if (currentSelectedTargetLanguages.data[currentSelectedPresetTabNumber.data]["2"].enable === false) return t("main_page.language_selector.title_target_language");
+        return `${t("main_page.language_selector.title_target_language")} (${currentIsOpenedLanguageSelector.data.target_key})`;
     };
 
 

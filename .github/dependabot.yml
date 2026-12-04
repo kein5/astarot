@@ -57,8 +57,9 @@ updates:
         update-types: [minor, patch]
     commit-message:
       prefix: build(deps)
+  # The root Cargo workspace (#1353): every crate's manifest and the one Cargo.lock.
   - package-ecosystem: cargo
-    directory: /src-tauri
+    directory: /
     target-branch: develop
     schedule:
       interval: weekly
@@ -70,11 +71,19 @@ updates:
     commit-message:
       prefix: build(deps)
   - package-ecosystem: github-actions
-    directory: /
+    # The workflows ("/" stands for .github/workflows) and this repository's own composite
+    # actions, through which release.yml builds the Windows package. With "/" alone, #490
+    # bumped jdx/mise-action in the workflows and left .github/actions/windows-package behind.
+    directories: ["/", "/.github/actions/*"]
     target-branch: develop
     schedule:
       interval: weekly
     cooldown:
       default-days: 14
+    # Every action update in one group, so that a week's updates come together and the CI runs
+    # once for them (decision 16 of #1541).
+    groups:
+      github-actions:
+        patterns: ["*"]
     commit-message:
       prefix: ci

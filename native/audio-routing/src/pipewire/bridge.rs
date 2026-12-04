@@ -9,14 +9,18 @@
 //!
 //! [`src-python/models/audio_routing/source_bridge.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/source_bridge.py
 
+use crate::report;
 use std::any::Any;
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use astarot_ops::process::OwnedChild;
+
 use crate::error::{Error, Kind, Result};
+use crate::code::{Code, Group};
 use crate::graph::{bridge_links, parse_source, select_source, vc_sink, Endpoint, Graph, SourceId};
 use crate::process::{run, ProcessEnv};
 use crate::sync::{lock, monotonic, monotonic_ns, Event, Worker};
@@ -152,7 +156,7 @@ impl SourceBridge {
     /// Choose the input; stops a running route.
     pub fn configure(&self, source: Endpoint) -> Result<()> {
         if source.media_class != "Audio/Source" {
-            return Err(Error::value("source_bridge_source_required"));
+            return Err(Error::new(Code::SourceBridgeSourceRequired));
         }
         let child = {
             let mut state = lock(&self.state);
@@ -169,29 +173,29 @@ impl SourceBridge {
 
     pub fn start(&self, source: Option<Endpoint>, expected_generation: Option<u64>) -> Result<()> {
         if !self.system.linux() {
-            return Err(Error::runtime("source_bridge_linux_only"));
+            return Err(Error::new(Code::SourceBridgeLinuxOnly));
         }
         if let Some(source) = &source {
             parse_source(&SourceId::from(source).to_json())?;
         }
         let mut state = lock(&self.state);
         if expected_generation.is_some_and(|generation| generation != state.generation) {
-            return Err(Error::runtime("source_bridge_stale_start"));
+            return Err(Error::new(Code::SourceBridgeStaleStart));
         }
         if state.requested {
             if source.is_some() && source != state.source {
-                return Err(Error::runtime("source_bridge_already_running"));
+                return Err(Error::new(Code::SourceBridgeAlreadyRunning));
             }
             return Ok(());
         }
         if state.run.as_ref().and_then(|run| run.worker.as_ref()).is_some_and(Worker::is_alive) {
-            return Err(Error::runtime("source_bridge_stopping"));
+            return Err(Error::new(Code::SourceBridgeStopping));
         }
         if let Some(source) = source {
             state.source = Some(source);
         }
         let Some(selected) = state.source.clone() else {
-            return Err(Error::runtime("source_bridge_source_required"));
+            return Err(Error::new(Code::SourceBridgeSourceRequired));
         };
         state.requested = true;
         state.active = false;
@@ -209,7 +213,7 @@ impl SourceBridge {
             wake: run.wake.clone(),
             child: run.child.clone(),
         };
-        let worker = Worker::spawn("VRCT source bridge", move || context.work()).map_err(|_| Error::runtime("source_bridge_control_failed"))?;
+        let worker = Worker::spawn("VRCT source bridge", move || context.work()).map_err(|_| Error::new(Code::SourceBridgeControlFailed))?;
         state.run = Some(Run { worker: Some(worker), ..run });
         Ok(())
     }
@@ -257,7 +261,12 @@ impl Context {
         let result = self.run(&mut observer);
         if let Err(error) = result {
             // No subprocess output or paths reach the UI.
-            let code = if error.kind == Kind::Runtime && error.code.starts_with("source_bridge_") { error.code } else { "source_bridge_control_failed".to_owned() };
+            let code = if error.kind() == Kind::Control && error.group() == Group::SourceBridge {
+                error.code().to_owned()
+            } else {
+                report::shown_as("audio_routing.source_bridge", "source_bridge_control_failed", &error);
+                "source_bridge_control_failed".to_owned()
+            };
             self.update(|state| {
                 state.requested = false;
                 state.active = false;
@@ -277,10 +286,10 @@ impl Context {
     }
 
     fn run(&self, observer: &mut Option<Box<dyn Any + Send>>) -> Result<()> {
-        *observer = Some(self.system.subscribe(self.wake.clone()).map_err(|_| Error::runtime("source_bridge_graph_unavailable"))?);
+        *observer = Some(self.system.subscribe(self.wake.clone()).map_err(|_| Error::new(Code::SourceBridgeGraphUnavailable))?);
         let graph = self.system.read_graph(None)?;
         if select_source(&graph, &self.source.name)? != self.source {
-            return Err(Error::runtime("source_bridge_source_changed"));
+            return Err(Error::new(Code::SourceBridgeSourceChanged));
         }
         let sink = vc_sink(&graph)?;
         if self.stop.is_set() {
@@ -298,12 +307,12 @@ impl Context {
                 return Ok(());
             }
             if self.child_ended() {
-                return Err(Error::runtime("source_bridge_process_exited"));
+                return Err(Error::new(Code::SourceBridgeProcessExited));
             }
             let graph = self.system.read_graph(None)?;
             // A replaced endpoint never becomes acceptable by waiting longer.
             if select_source(&graph, &self.source.name)? != self.source || vc_sink(&graph)? != sink {
-                return Err(Error::runtime("source_bridge_endpoint_changed"));
+                return Err(Error::new(Code::SourceBridgeEndpointChanged));
             }
             match bridge_links(&graph, &self.source, &sink, &self.tag, pid, true) {
                 Ok(output) => break output,
@@ -321,7 +330,7 @@ impl Context {
         let mut after = Some(monotonic());
         while !self.stop.is_set() {
             if self.child_ended() {
-                return Err(Error::runtime("source_bridge_process_exited"));
+                return Err(Error::new(Code::SourceBridgeProcessExited));
             }
             bridge_links(&self.system.read_graph(after.take())?, &self.source, &sink, &self.tag, pid, false)?;
             self.update(|state| {
@@ -342,7 +351,7 @@ pub struct PipeWireBridgeSystem {
 }
 
 struct HelperChild {
-    supervisor: Child,
+    supervisor: OwnedChild,
     audio_pid: u32,
 }
 
@@ -354,27 +363,17 @@ impl BridgeChild for HelperChild {
         self.supervisor.try_wait().ok().flatten().map(|status| status.code().unwrap_or(-1))
     }
     fn terminate(&mut self) {
-        unsafe { libc::kill(self.supervisor.id() as libc::pid_t, libc::SIGTERM) };
+        self.supervisor.terminate();
     }
     fn reap(&mut self) {
-        if self.poll().is_none() {
-            self.terminate();
-        }
-        let deadline = monotonic() + 0.5;
-        while self.poll().is_none() && monotonic() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if self.poll().is_none() {
-            let _ = self.supervisor.kill();
-        }
-        let _ = self.supervisor.wait();
+        self.supervisor.end(Duration::from_millis(500));
     }
 }
 
 /// The audio process ID the supervisor reports on its first line.
-fn audio_pid(child: &mut Child) -> Result<u32> {
-    let failed = || Error::runtime("source_bridge_launch_failed");
-    let mut stdout = child.stdout.take().ok_or_else(failed)?;
+fn audio_pid(child: &OwnedChild) -> Result<u32> {
+    let failed = || Error::new(Code::SourceBridgeLaunchFailed);
+    let mut stdout = child.take_stdout().ok_or_else(failed)?;
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut reply = [0u8; 64];
@@ -392,7 +391,7 @@ fn audio_pid(child: &mut Child) -> Result<u32> {
         }
         let _ = sent.send(reply[..length].to_vec());
     });
-    let reply = received.recv_timeout(Duration::from_secs(2)).map_err(|_| Error::runtime("source_bridge_launch_timeout"))?;
+    let reply = received.recv_timeout(Duration::from_secs(2)).map_err(|_| Error::new(Code::SourceBridgeLaunchTimeout))?;
     let digits = reply.strip_suffix(b"\n").filter(|d| !d.is_empty() && d.iter().all(u8::is_ascii_digit)).ok_or_else(failed)?;
     let pid: u32 = std::str::from_utf8(digits).ok().and_then(|d| d.parse().ok()).ok_or_else(failed)?;
     if pid <= 1 || pid == child.id() {
@@ -423,11 +422,11 @@ pub fn launch_arguments(binary: &str, owner_fd: i32, source: &Endpoint, sink: &E
 
 impl BridgeSystem for PipeWireBridgeSystem {
     fn read_graph(&self, after: Option<f64>) -> Result<Arc<Graph>> {
-        crate::pipewire::read_graph_data(true, after).map_err(|_| Error::runtime("source_bridge_graph_unavailable"))
+        crate::pipewire::read_graph_data(true, after).map_err(|_| Error::new(Code::SourceBridgeGraphUnavailable))
     }
 
     fn subscribe(&self, wake: Arc<Event>) -> Result<Box<dyn Any + Send>> {
-        Ok(Box::new(crate::pipewire::graph_source().subscribe(Some(wake)).map_err(|_| Error::runtime("source_bridge_graph_unavailable"))?))
+        Ok(Box::new(crate::pipewire::graph_source().subscribe(Some(wake)).map_err(|_| Error::new(Code::SourceBridgeGraphUnavailable))?))
     }
 
     fn launch(&self, source: &Endpoint, sink: &Endpoint, tag: &str) -> Result<Box<dyn BridgeChild>> {
@@ -436,7 +435,7 @@ impl BridgeSystem for PipeWireBridgeSystem {
         const PIDFD_THREAD: libc::c_int = libc::O_EXCL;
         let owner = unsafe { libc::syscall(libc::SYS_pidfd_open, libc::gettid(), PIDFD_THREAD) };
         if owner < 0 {
-            return Err(Error::runtime("source_bridge_thread_watch_unavailable"));
+            return Err(Error::new(Code::SourceBridgeThreadWatchUnavailable));
         }
         let owner = owner as libc::c_int;
         let binary = self.build.join("astarot-source-bridge");
@@ -453,10 +452,12 @@ impl BridgeSystem for PipeWireBridgeSystem {
                 Ok(())
             });
         }
-        let spawned = command.spawn();
+        // Owned by this thread too: the kernel ends the supervisor with it, as the supervisor
+        // itself makes sure again after it starts.
+        let spawned = OwnedChild::spawn(command);
         unsafe { libc::close(owner) };
-        let mut supervisor = spawned.map_err(|_| Error::runtime("source_bridge_launch_failed"))?;
-        match audio_pid(&mut supervisor) {
+        let supervisor = spawned.map_err(|_| Error::new(Code::SourceBridgeLaunchFailed))?;
+        match audio_pid(&supervisor) {
             Ok(audio_pid) => Ok(Box::new(HelperChild { supervisor, audio_pid })),
             Err(error) => {
                 let mut child = HelperChild { supervisor, audio_pid: 0 };
@@ -469,7 +470,7 @@ impl BridgeSystem for PipeWireBridgeSystem {
     fn unmute(&self, endpoint: &Endpoint, tag: &str) -> Result<()> {
         let mut command = self.env.command(self.build.join("astarot-voice-gate"));
         command.args([endpoint.cookie.to_string(), endpoint.serial.to_string(), "0".into(), tag.to_owned()]);
-        run(command, Duration::from_millis(2500)).map(|_| ()).map_err(|_| Error::runtime("source_bridge_gate_failed"))
+        run(command, Duration::from_millis(2500)).map(|_| ()).map_err(|_| Error::new(Code::SourceBridgeGateFailed))
     }
 }
 

@@ -1,12 +1,11 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getDefaultStore } from "jotai";
 import type { Atom } from "jotai";
 
-import { dynamicStoreRegistry, useStore_IsOpenedSettingsWindow } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
-import { useIsOpenedConfigPage, useNotificationStatus } from "@logics_common";
+import { dynamicStoreAtoms, useStore_IsOpenedSettingsWindow } from "@store";
+import { sendCommand } from "../../../logics/common/ipcClient.ts";
+import { useIsOpenedConfigPage, useIsSoftwareUpdating, useNotificationStatus } from "@logics_common";
 import { useI18n } from "@useI18n";
 import { useVr } from "@logics_configs";
 import { SETTINGS_ARRAY } from "../../../logics/configs/config_page_setter/ui_config_setter";
@@ -16,10 +15,12 @@ import { isLanguageMutation, rejectLanguageMutation } from "../../../logics/main
 import { failureRun, windowFailureKey } from "../../../logics/common/windowFailures.ts";
 import type { FailureRun } from "../../../logics/common/windowFailures.ts";
 import { vrCustomTranslationModelNamesAtom } from "../../../logics/translation/translationCatalogState.ts";
-import type { LanguageMutationRequest } from "../../../logics/main/languageMutationCoordinator.ts";
+import { vrPanelRequest } from "../../../logics/ipc/codecs/index.ts";
 import { useOpenSettings } from "../../../logics/common/useOpenSettings.ts";
 import { closeSettingsWindow, settingsHaveAWindow } from "../../../logics/common/settingsWindow.ts";
-import { runVrVoiceAction } from "../../../logics/voice/voiceActions.ts";
+import { runVrVoiceAction } from "../../../logics/voice/useVoiceControls.ts";
+import { runVrRouteAction } from "../../../logics/routes/useRouteControls.ts";
+import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 
 // VRパネル (vr_panel ウィンドウ) にこのウィンドウの状態を写す。
 // - VRパネルが読むatomの値だけを一方向に同期する (vrPanelWire.vrPanelStateNames。SEC-03)。
@@ -43,26 +44,16 @@ const WINDOW_REQUEST_PATHS = [
     "/run/vr_panel_tooltip",
 ];
 
-// A backend request that the VR panel asks this window to send (useStdoutToPython in the VR
-// panel's window). The path is checked against the relay list before anything is sent; the
-// value and the language request are declared as the panel sends them.
-interface VrPanelStdoutRequest {
-    path: unknown;
-    value?: unknown;
-    languageRequest?: LanguageMutationRequest;
-}
-
 // An atom of the registry with its name without "Atom_".
 type NamedAtom = readonly [string, Atom<unknown>];
 
 let allowedNames: Set<string> | null = null;
-// The registry also holds the store hooks, which are functions; its "Atom_" entries are atoms.
+// The registry's atoms, each under its "Atom_" name.
 const atomEntries = (): NamedAtom[] => {
     allowedNames ??= vrPanelStateNames(SETTINGS_ARRAY);
     const allowed = allowedNames;
-    return Object.entries(dynamicStoreRegistry)
-        .flatMap(([key, atom]): NamedAtom[] => key.startsWith("Atom_") && typeof atom !== "function"
-            ? [[key.slice("Atom_".length), atom]] : [])
+    return Object.entries(dynamicStoreAtoms)
+        .map(([key, atom]): NamedAtom => [key.slice("Atom_".length), atom])
         .filter(([name]) => allowed.has(name))
         .map(([name, atom]): NamedAtom => [name, name === "VrCustomTranslationModelNames" ? vrCustomTranslationModelNamesAtom : atom]);
 };
@@ -99,16 +90,14 @@ const emitState = (entries: readonly NamedAtom[], full = false) => {
 };
 
 export const VrPanelSyncController = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentIsOpenedConfigPage, setIsOpenedConfigPage } = useIsOpenedConfigPage();
+    const { currentIsSoftwareUpdating } = useIsSoftwareUpdating();
     // The settings window (#1236): nothing pauses while it is open, but the VR panel's settings
     // follow it, as they followed the settings page.
     const { currentIsOpenedSettingsWindow } = useStore_IsOpenedSettingsWindow();
     // In the app the desktop's settings are a window (#1236): VR opens it without taking the focus,
     // and closes it again when VR opened it.
     const openSettings = useOpenSettings();
-    const openSettingsRef = useRef(openSettings);
-    openSettingsRef.current = openSettings;
     const { currentIsEnabledOverlayVrPanel } = useVr();
     const { t } = useI18n();
     const { showNotification_Error } = useNotificationStatus();
@@ -129,12 +118,9 @@ export const VrPanelSyncController = () => {
         });
     }, [is_vr_panel_enabled]);
     // The settings page is open: the main features pause, and the VR panel's requests wait.
-    const isOpenedConfigPageRef = useRef(currentIsOpenedConfigPage.data);
-    isOpenedConfigPageRef.current = currentIsOpenedConfigPage.data;
+    const configPageOpen = currentIsOpenedConfigPage.data === true;
     // The desktop shows the settings, as a page or as a window.
-    const settingsShown = currentIsOpenedConfigPage.data === true || currentIsOpenedSettingsWindow.data === true;
-    const settingsShownRef = useRef(settingsShown);
-    settingsShownRef.current = settingsShown;
+    const settingsShown = configPageOpen || currentIsOpenedSettingsWindow.data === true;
     // VRのVR設定ウィンドウを開いているか (開いている間はVRからの送信を通す)
     const isVrSettingsOpenRef = useRef(false);
     // 設定画面を開いたのがVRか (VR設定ウィンドウを閉じたとき、設定画面も閉じてよいか)
@@ -152,75 +138,82 @@ export const VrPanelSyncController = () => {
     // 状態が変わるたびに直列化して送ることになるため)。ONになったら全状態を送る
     useEffect(() => {
         if (!is_vr_panel_enabled) return undefined;
-        let disposed = false;
         const entries = atomEntries();
         const unsubscribes = entries.map(([name, atom]) =>
             jotai.sub(atom, () => emitState([[name, atom]]))
         );
-        const unlistenReady = listen("vr-panel-ready", () => {
-            if (!disposed) emitState(atomEntries(), true);
-        });
-        const unlistenStdout = listen<VrPanelStdoutRequest>("vr-panel-stdout", ({ payload }) => {
-            if (disposed) return;
-            const { path, value, languageRequest } = payload;
-            if (!isRelayAllowed(path)) {
-                console.warn("[vr-panel] blocked request from the VR panel:", path);
-                rejectLanguageMutation(languageRequest, "blocked");
-                return;
-            }
-            // ウィンドウの開閉・呼び戻しと、ログの操作バー (固定先・ロック・不透明度) はメイン機能と関係ないので、
-            // 設定画面を開いている間も通す
-            const is_window_request = WINDOW_REQUEST_PATHS.includes(path);
-            const is_allowed = is_window_request || isVrSettingsOpenRef.current === true;
-            if (isOpenedConfigPageRef.current === true && !is_allowed) {
-                rejectLanguageMutation(languageRequest, "config-open");
-                // VRパネル側で pending にした表示を元に戻すため、状態を送り直す
-                emitState(atomEntries());
-                return;
-            }
-            asyncStdoutToPython(path, value, languageRequest, "vr_panel").then(sent => {
-                if (sent === false && isLanguageMutation(path)) emitState(atomEntries());
-            }).catch(console.error);
-        });
-        const unlistenConfigPage = listen("vr-panel-config-page", ({ payload: is_opened }) => {
-            if (disposed) return;
-            if (is_opened === true) {
-                isVrSettingsOpenRef.current = true;
-                // デスクトップが先に開いていたら、VR側を閉じてもデスクトップの設定画面は閉じない
-                if (!settingsShownRef.current) isOpenedByVrRef.current = true;
-                openSettingsRef.current({}, { focus: false });
-                return;
-            }
-            isVrSettingsOpenRef.current = false;
-            // VRが開いたときだけ閉じる (VRの起動時などに届く false でデスクトップの設定画面を閉じない)
-            if (isOpenedByVrRef.current === true) {
-                isOpenedByVrRef.current = false;
-                if (settingsHaveAWindow()) closeSettingsWindow().catch(console.error);
-                else setIsOpenedConfigPage(false);
-            }
-        });
-        // The launcher's text to speech switch and stop (#1314, V-4) press the main window's own, with
-        // today's state and the same checks and notices. The switch waits while the settings page
-        // pauses the main features, as the launcher's other switches do; the stop always works.
-        const unlistenVoice = listen<unknown>("vr-panel-voice", ({ payload }) => {
-            if (disposed) return;
-            if (payload === "toggle_tts" && isOpenedConfigPageRef.current === true) return;
-            runVrVoiceAction(payload);
-        });
         // VRパネルが先に起動していた場合に備えて、こちらからも一度送る
         emitState(entries, true);
 
         return () => {
-            disposed = true;
             isVrSettingsOpenRef.current = false;
             isOpenedByVrRef.current = false;
             unsubscribes.forEach(unsubscribe => { unsubscribe(); });
-            unlistenReady.then(f => f());
-            unlistenStdout.then(f => f());
-            unlistenConfigPage.then(f => f());
-            unlistenVoice.then(f => f());
         };
     }, [is_vr_panel_enabled]);
+    // The VR panel's events are heard only while it is on, by the latest render's handlers.
+    const listening = { enabled: is_vr_panel_enabled };
+    useTauriListener("vr-panel-ready", () => emitState(atomEntries(), true), listening);
+    // A backend request that the VR panel asks this window to send (ipcClient.ts in the VR panel's
+    // window), taken only in its shape (logics/ipc/codecs/vrPanel.ts); its path is checked against
+    // the relay list before anything is sent, and its value is the core's to check.
+    useTauriListener<unknown>("vr-panel-stdout", ({ payload }) => {
+        const request = vrPanelRequest.decode(payload);
+        if (!request.ok) {
+            console.warn("[vr-panel] a request of another shape from the VR panel was not sent:", request.error);
+            return;
+        }
+        const { path, value, languageRequest } = request.value;
+        if (!isRelayAllowed(path)) {
+            console.warn("[vr-panel] blocked request from the VR panel:", path);
+            rejectLanguageMutation(languageRequest, "blocked");
+            return;
+        }
+        // ウィンドウの開閉・呼び戻しと、ログの操作バー (固定先・ロック・不透明度) はメイン機能と関係ないので、
+        // 設定画面を開いている間も通す
+        const is_window_request = WINDOW_REQUEST_PATHS.includes(path);
+        const is_allowed = is_window_request || isVrSettingsOpenRef.current === true;
+        if (configPageOpen && !is_allowed) {
+            rejectLanguageMutation(languageRequest, "config-open");
+            // VRパネル側で pending にした表示を元に戻すため、状態を送り直す
+            emitState(atomEntries());
+            return;
+        }
+        sendCommand(path, value, { origin: "vr_panel", language: languageRequest }).then(sent => {
+            if (sent === false && isLanguageMutation(path)) emitState(atomEntries());
+        }).catch(console.error);
+    }, listening);
+    useTauriListener("vr-panel-config-page", ({ payload: is_opened }) => {
+        if (is_opened === true) {
+            isVrSettingsOpenRef.current = true;
+            // デスクトップが先に開いていたら、VR側を閉じてもデスクトップの設定画面は閉じない
+            if (!settingsShown) isOpenedByVrRef.current = true;
+            openSettings({}, { focus: false });
+            return;
+        }
+        isVrSettingsOpenRef.current = false;
+        // VRが開いたときだけ閉じる (VRの起動時などに届く false でデスクトップの設定画面を閉じない)
+        if (isOpenedByVrRef.current === true) {
+            isOpenedByVrRef.current = false;
+            if (settingsHaveAWindow()) closeSettingsWindow().catch(console.error);
+            else setIsOpenedConfigPage(false);
+        }
+    }, listening);
+    // The launcher's text to speech switch and stop (#1314, V-4) press the main window's own, with
+    // today's state and the same checks and notices. The switch waits while the settings page
+    // pauses the main features, as the launcher's other switches do; the stop always works.
+    useTauriListener<unknown>("vr-panel-voice", ({ payload }) => {
+        if (payload === "toggle_tts" && configPageOpen) return;
+        runVrVoiceAction(payload);
+    }, listening);
+    // The route window's presses (#1077) turn the main window's own switches and settings, with the
+    // same checks and notices. While the settings page pauses the main features, and while the app
+    // updates itself (the routes' state is not followed then, MainRuntimeControllers), only "stop
+    // all" is taken; the panel is sent its state again, so that nothing stays drawn as pressed.
+    const updating = currentIsSoftwareUpdating.data === true;
+    useTauriListener<unknown>("vr-panel-route", ({ payload }) => {
+        if (!runVrRouteAction(payload, configPageOpen || updating)) emitState(atomEntries());
+    }, listening);
 
     return null;
 };

@@ -1,6 +1,6 @@
-name: Bencher measures
+name: "Publish: Bencher measures"
 # The two measures pipeline-latency.yml sends, latency-p50 and latency-p95, in milliseconds
-# (#738; docs/voice-stack/pipeline-latency-tracking.md). Bencher's Console cannot create a measure,
+# (#738; docs/internals/pipeline-latency-tracking.md). Bencher's Console cannot create a measure,
 # and one Bencher makes from a first report has no units. Run this by hand on develop: it creates a
 # measure that is missing and gives both their units. It checks out nothing; the Bencher key
 # reaches one step, which runs bencher measure commands only.
@@ -17,7 +17,7 @@ jobs:
       BENCHER_PROJECT: ${{ vars.BENCHER_PROJECT }}
     steps:
       # The same CLI as pipeline-latency.yml.
-      - uses: bencherdev/bencher@7de3c69a85380826613050826b4bce062be2f07d # v0.6.16
+      - uses: bencherdev/bencher@b2484bc6734c8e6da4fad141bd13527a11da3988 # v0.6.17
       - name: Create the measures or give them their units
         env:
           BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}

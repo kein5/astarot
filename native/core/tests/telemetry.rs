@@ -15,7 +15,6 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::controller::Services;
 use astarot_ops::telemetry::Telemetry;
 use astarot_ops::telemetry::client::{INGEST_KEY, IngestClient};
 
@@ -99,12 +98,11 @@ fn start(saved: Value, forced_off: bool) -> Run {
     let receiver = Receiver::start();
     let url = receiver.url.clone();
     let forced = Arc::new(AtomicBool::new(forced_off));
-    let services = Services {
-        telemetry: Arc::new(move || Telemetry::new(IngestClient::with(&url, INGEST_KEY, Duration::from_secs(5)))),
-        telemetry_forced_off: Arc::new(move || forced.load(Ordering::SeqCst)),
-        speech_binary: Arc::new(|_| Err("no speech.cpp in the tests".into())),
-        ..common::Setup::default().services
-    };
+    let services = common::Setup::default().services.with(|s| {
+        s.ops.telemetry = Arc::new(move || Telemetry::new(IngestClient::with(&url, INGEST_KEY, Duration::from_secs(5))));
+        s.ops.telemetry_forced_off = Arc::new(move || forced.load(Ordering::SeqCst));
+        s.ops.speech_binary = Arc::new(|_| Err("no speech.cpp in the tests".into()));
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
     ui.ready();
     Run { ui, receiver }

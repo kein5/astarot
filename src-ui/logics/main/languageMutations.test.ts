@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { hooks, loadModule, fieldOf } from "../test/hookHarness.ts";
 import * as coordinator from "./languageMutationCoordinator.ts";
-import type { LanguageMutationState } from "./languageMutationCoordinator.ts";
+import type { LanguageMutationEndpoint, LanguageMutationState } from "./languageMutationCoordinator.ts";
 
 // The stand-in for jotai the adapter is given (made in setup): what it keeps per atom name, and
 // each value it set, in order.
@@ -45,9 +45,10 @@ async function setup() {
         "@store": Object.fromEntries(atomNames.map(name => [`Atom_${name}`, name])),
         i18next: { t: (key: string) => key },
         "./languageMutationCoordinator": coordinator,
+        "../common/inFlightRequests.ts": { REQUEST_REPLY_WAIT_MS: 30000 },
     });
     const request = (id = "first", source = "vr") => ({ requestId: id, source,
-        endpoint: "/set/data/selected_target_languages", expectedSnapshot: adapter.getLanguageSnapshot() });
+        endpoint: "/set/data/selected_target_languages" as const, expectedSnapshot: adapter.getLanguageSnapshot() });
     const calls: string[] = [];
     const send = async (endpoint: string) => { calls.push(endpoint); return true; };
     return { adapter, history, values, request, calls, send };
@@ -83,6 +84,20 @@ test("failure publishes resync ownership before its result and retains it until 
     } finally {adapter.resetLanguageMutations();}
 });
 
+// #1327: a refusal of another window's write to the same setting names that write's request_id,
+// so it neither reads the languages again nor ends this write.
+test("a refusal that names another write's request_id leaves this write in flight", async () => {
+    const {adapter,request,calls,send} = await setup();
+    try {
+        const write = request();adapter.beginLanguageMutation(write);
+        adapter.receiveLanguageMutation({endpoint:write.endpoint,status:500,request_id:"another-write"},send);
+        assert.deepEqual(calls,[]);
+        assert.equal(adapter.canChangeLanguageSettings(),false);
+        adapter.receiveLanguageMutation({endpoint:write.endpoint,status:500,request_id:write.requestId},send);
+        assert.equal(calls.length,5);
+    } finally {adapter.resetLanguageMutations();}
+});
+
 test("failed GETs block stale writes; a successful retry restores editing", async () => {
     const {adapter,values,request,send} = await setup();
     try {
@@ -102,17 +117,17 @@ test("failed GETs block stale writes; a successful retry restores editing", asyn
 
 test("timeout cannot start an old GET batch before a late failing write", async () => {
     const {adapter,values,request,calls,send} = await setup();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
+        // The write's wait ran out (inFlightRequests.ts, through ipcClient.ts).
         const write=request();adapter.beginLanguageMutation(write);
-        vi.advanceTimersByTime(adapter.LANGUAGE_RESPONSE_WAIT_MS);
+        adapter.languageMutationUnanswered(write.requestId);
         assert.equal(values.LanguageMutation.data.inFlight?.kind,"unconfirmed");
         assert.equal(calls.length,0);
         assert.equal(adapter.beginLanguageMutation(request("retry")),false);
         adapter.receiveLanguageMutation({endpoint:write.endpoint,status:500},send);
         assert.equal(calls.length,5);
         assert.equal(values.LanguageMutation.data.isResyncing,true);
-    } finally {adapter.resetLanguageMutations();vi.useRealTimers();}
+    } finally {adapter.resetLanguageMutations();}
 });
 
 test("uncertain write failures retain ownership without concurrent GETs", async () => {
@@ -137,6 +152,26 @@ test("missing backend is a failure and requires current state before retry", asy
         assert.equal(values.LanguageMutation.data.inFlight,null);
         assert.equal(values.LanguageMutation.data.lastVrResult?.kind,"failure");
         assert.equal(adapter.canChangeLanguageSettings(),false);
+    } finally {adapter.resetLanguageMutations();}
+});
+
+// The coordinator sends a write and the backend restarts (resetLanguageMutations) before the send
+// reports its failure, or the failure names a write that is no longer the one in flight.
+test("a send failure for a write that is not in flight changes nothing", async () => {
+    const { adapter, values, history, request } = await setup();
+    try {
+        const write = request();
+        adapter.beginLanguageMutation(write);
+        const before = history.length;
+        adapter.failLanguageMutationBeforeSend("another");
+        assert.equal(history.length, before);
+        assert.equal(values.LanguageMutation.data.inFlight?.requestId, write.requestId);
+        assert.equal(values.SelectedTargetLanguages.state, "pending");
+        adapter.resetLanguageMutations();
+        const afterReset = structuredClone(values);
+        adapter.failLanguageMutationBeforeSend(write.requestId);
+        assert.deepEqual(values, afterReset);
+        assert.equal(values.LanguageMutation.data.lastVrResult?.reason, "backend-restarted");
     } finally {adapter.resetLanguageMutations();}
 });
 
@@ -172,7 +207,7 @@ test("a VR request that went through the emit round trip is accepted by the main
 const pendingFields = (values: FakeStorage["values"]) => fields.filter(name => values[name].state === "pending");
 
 test("a language write marks as pending only the settings it changes", async () => {
-    const changes: Record<string, string[]> = {
+    const changes: Record<LanguageMutationEndpoint, string[]> = {
         "/set/data/selected_tab_no": ["SelectedPresetTabNumber"],
         "/set/data/selected_your_languages": ["SelectedYourLanguages"],
         "/set/data/selected_target_languages": ["SelectedTargetLanguages"],
@@ -180,12 +215,12 @@ test("a language write marks as pending only the settings it changes", async () 
         "/run/swap_your_language_and_target_language": ["SelectedYourLanguages", "SelectedTargetLanguages"],
     };
     assert.deepEqual(Object.keys(changes), [...coordinator.LANGUAGE_MUTATION_ENDPOINTS]);
-    for (const [endpoint, changed] of Object.entries(changes)) {
+    for (const endpoint of coordinator.LANGUAGE_MUTATION_ENDPOINTS) {
         const { adapter, values } = await setup();
         try {
             assert.equal(adapter.beginLanguageMutation({ requestId: endpoint, source: "vr", endpoint,
                 expectedSnapshot: adapter.getLanguageSnapshot() }), true, endpoint);
-            assert.deepEqual(pendingFields(values), changed, endpoint);
+            assert.deepEqual(pendingFields(values), changes[endpoint], endpoint);
         } finally { adapter.resetLanguageMutations(); }
     }
 });
@@ -202,31 +237,34 @@ test("only a refused write from the main window asks the user to try again", asy
     } finally { adapter.resetLanguageMutations(); }
 });
 
-test("a write leaves no timer behind once it is answered, fails before sending or is reset", async () => {
+// The write's wait is kept by the tracker of the requests in flight (inFlightRequests.ts), which says
+// when it ran out (languageMutationUnanswered): the adapter keeps no clock of its own (#1327).
+test("a write keeps no timer of its own, whichever way it ends", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-        for (const end of ["answered", "failed before sending", "reset"]) {
+        for (const end of ["answered", "failed before sending", "unanswered", "reset"]) {
             const { adapter, request } = await setup();
             try {
                 const write = request();
                 adapter.beginLanguageMutation(write);
-                assert.equal(vi.getTimerCount(), 1, end);
+                assert.equal(vi.getTimerCount(), 0, end);
                 if (end === "answered") adapter.receiveLanguageMutation({ endpoint: write.endpoint, status: 200 }, async () => true);
                 if (end === "failed before sending") adapter.failLanguageMutationBeforeSend(write.requestId);
+                if (end === "unanswered") adapter.languageMutationUnanswered(write.requestId);
                 if (end === "reset") adapter.resetLanguageMutations();
                 assert.equal(vi.getTimerCount(), 0, end);
-            } finally { adapter.resetLanguageMutations(); vi.clearAllTimers(); }
+            } finally { adapter.resetLanguageMutations(); }
         }
     } finally { vi.useRealTimers(); }
 });
 
 test("each way a write ends tells the VR panel why", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
+    {
         const timedOut = await setup();
         try {
-            timedOut.adapter.beginLanguageMutation(timedOut.request());
-            vi.advanceTimersByTime(timedOut.adapter.LANGUAGE_RESPONSE_WAIT_MS);
+            const write = timedOut.request();
+            timedOut.adapter.beginLanguageMutation(write);
+            timedOut.adapter.languageMutationUnanswered(write.requestId);
             assert.equal(timedOut.values.LanguageMutation.data.lastVrResult?.reason, "timeout");
         } finally { timedOut.adapter.resetLanguageMutations(); }
 
@@ -244,11 +282,10 @@ test("each way a write ends tells the VR panel why", async () => {
             restarted.adapter.resetLanguageMutations();
             assert.equal(restarted.values.LanguageMutation.data.lastVrResult?.reason, "backend-restarted");
         } finally { restarted.adapter.resetLanguageMutations(); }
-    } finally { vi.useRealTimers(); }
+    }
 });
 
-test("an unconfirmed write stops its own timer, and only its own", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+test("an unconfirmed write is said so only for its own request, and keeps its ownership", async () => {
     const { adapter, values, request } = await setup();
     try {
         const write = request();
@@ -256,14 +293,15 @@ test("an unconfirmed write stops its own timer, and only its own", async () => {
         // Read through a function: an assertion on the value would narrow its type for the rest.
         const lastResult = () => values.LanguageMutation.data.lastVrResult;
         adapter.languageMutationWriteUnconfirmed("another request");
-        assert.equal(vi.getTimerCount(), 1, "an answer for another request changes nothing");
-        assert.equal(lastResult(), null);
+        adapter.languageMutationUnanswered("another request");
+        assert.equal(lastResult(), null, "an end of another request changes nothing");
+        assert.equal(values.LanguageMutation.data.inFlight?.kind, "saving");
         adapter.languageMutationWriteUnconfirmed(write.requestId);
-        assert.equal(vi.getTimerCount(), 0);
         assert.equal(lastResult()?.reason, "write-unconfirmed");
-        vi.advanceTimersByTime(adapter.LANGUAGE_RESPONSE_WAIT_MS);
-        assert.equal(lastResult()?.reason, "write-unconfirmed");
-    } finally { adapter.resetLanguageMutations(); vi.useRealTimers(); }
+        assert.equal(values.LanguageMutation.data.inFlight?.requestId, write.requestId);
+        assert.equal(values.LanguageMutation.data.inFlight?.kind, "unconfirmed");
+        assert.equal(adapter.canChangeLanguageSettings(), false, "the write still owns the language settings");
+    } finally { adapter.resetLanguageMutations(); }
 });
 
 test("a resync announces itself at once, and a read it cannot send marks its setting as failed", async () => {

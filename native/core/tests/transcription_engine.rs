@@ -19,13 +19,11 @@ use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 
 fn start(asr: &FakeAsr, saved: Value) -> Ui {
-    let services = Services {
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Windows, ..Setup::default() });
     ui.ready();
     ui

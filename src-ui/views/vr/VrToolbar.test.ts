@@ -20,7 +20,7 @@ async function toolbar({ anchor = ok("LeftHand"), locked = ok(false), opacity = 
     const record = (name: string) => (...args: unknown[]) => { calls.push([name, ...args]); };
     const { VrToolbar } = await loadModule<typeof import("./VrToolbar.tsx")>(new URL("./VrToolbar.tsx", import.meta.url), hooks(), {
         "@useI18n": { useI18n: () => ({ t }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: record("send") }) },
+        "../../logics/common/ipcClient.ts": { sendCommand: record("send") },
         "@logics_configs": { useVr: () => ({
             currentOverlayVrPanelAnchor: anchor, setOverlayVrPanelAnchor: record("anchor"),
             currentOverlayVrPanelLocked: locked, toggleOverlayVrPanelLocked: record("lock"),

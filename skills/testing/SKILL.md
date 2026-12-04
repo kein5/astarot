@@ -32,7 +32,8 @@ Write the test in the smallest layer that fits what you want to check.
 
 The rules below come from the fixes for #861, which looked into flaky CI runs (#967, #989), and from how the tests have been built so far.
 
-- **Wait for events.** Do not sleep for a fixed number of seconds and then compare counts. Decide what to wait for (a window was created, a caption finished drawing, a session closed), and wait for it with a time limit. Make the limit long enough for a slow runner (a cold Windows runner).
+- **Wait for events.** Do not sleep for a fixed number of seconds and then compare counts. Decide what to wait for (a window was created, a caption finished drawing, a session closed), and wait for it with a time limit. Make the limit long enough for a slow runner (a cold Windows runner). In the core's tests, wait with `common::net::eventually` or `eventually_or`. In the integration tests, wait with Playwright's assertions that retry (`await expect(locator)...`, `expect.poll`), not with `page.waitForTimeout`. When the order of two events matters, make the stand-in hold its answer until the first event has happened: #1065 holds the stand-in translation's answer until the speech server has received its warm-up.
+- **Finish what is pending before you check that something does not happen.** To check that no second message or late answer comes, first wait until everything that was started has ended (the stand-in's count of requests, the state the core reports), then compare. If the check needs time to pass, advance a fake clock instead of sleeping.
 - **Show the state on failure.** When a wait times out, print what it was waiting for and what the state was at that moment (`common::net::eventually_or` in the core's tests). For a test that failed once in CI, the cause cannot be narrowed down without this output.
 - **Pass the time in.** Write code that depends on the time so that the time can be passed in from outside, and advance it from the test. In Vitest, use `vi.useFakeTimers({ toFake: [...] })` and `vi.advanceTimersByTime(ms)`.
 - **Use nothing external.** Do not use external services, a real microphone, inference models or the GPU in tests. Replace external services with fakes (`standIns.ts` in the integration tests, the core's fake `Services`), and check what reached them. `check` does not start the microphone, speech output or GPU inference.
@@ -56,7 +57,7 @@ The details of writing UI tests and Rust tests (stand-ins for `loadModule`, `onT
 
 2. When you write a new test, confirm once that it fails on the code before the fix. Running it with the fix taken out shows whether the test looks at what you fixed.
 3. Check a test you suspect of flaking by running it many times in a row with a workflow on a temporary branch (the record in #861). Do not merge the temporary branch.
-4. CI does not retry failed tests (#1028). Do not hide a flaky test by adding retries. Record it in issue #1073 by the steps of the ci-triage skill, and fix it.
+4. CI does not retry failed tests (#1028). Do not hide a flaky test by adding retries. The weekly count of CI failures lists each flaky test with an owner and a deadline. By the deadline, fix the test or quarantine it, and record which in `tools/flaky_tests.toml` ("Flaky tests" in the development guide). A failure you triage on a pull request goes in issue #1073 by the steps of the ci-triage skill.
 
 ## 4. Run mutation testing (#550)
 
@@ -64,7 +65,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 **In a pull request with changes**
 
-- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required.
+- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required.
 
   ```sh
   mise run mutation:changed -- --base astarot/develop   # when you fetch develop from a remote with another name
@@ -79,6 +80,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 - Before a stable release, run the whole UI side and the whole list of main Rust crates (the release skill). Do not run it for betas. The commands and the list of crates are in the table in "When to run mutation testing" in the development guide. To change the list, edit that table.
 - It takes a long time (40 minutes to two and a half hours locally for the UI side), so run it detached from the terminal.
 - Comment the results on the record issue. For now this is #550; after #550 is closed, open a record issue for each milestone. Do not write the results in the repository's documents. The figures change with the measurement conditions (version, parallelism, hardware), and in a document they are easily read as a guarantee of quality.
+- In the same comment, give the week-by-week counts of flaky tests since the previous stable release. `python3 tools/flaky_tests.py --trend` prints them ("Flaky tests" in the development guide).
 - Give the target range and the measurement conditions (version, parallelism, hardware) in the report, and do not present the score as a guarantee of quality.
 
 **Easy to get wrong**
@@ -118,7 +120,8 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 次の決まりはCIの揺らぎを調べた#861の直し（#967、#989）と、これまでの試験の作りから来ています。
 
-- **出来事を待ちます。** 固定の秒数だけ眠ってから数を比べません。待つものを決め（窓ができた、字幕を描き終えた、セッションが閉じた）、上限の時間を付けて待ちます。上限は遅いランナー（冷えたWindows）でも足りる長さにします。
+- **出来事を待ちます。** 固定の秒数だけ眠ってから数を比べません。待つものを決め（窓ができた、字幕を描き終えた、セッションが閉じた）、上限の時間を付けて待ちます。上限は遅いランナー（冷えたWindows）でも足りる長さにします。中核の試験では`common::net::eventually`か`eventually_or`で待ちます。結合テストでは、`page.waitForTimeout`でなく、Playwrightの繰り返し確かめる検査（`await expect(locator)...`、`expect.poll`）で待ちます。2つの出来事の順序が大事なときは、先の出来事が起きるまで偽物に答えを保留させます。#1065は、読み上げのサーバーがウォームアップを受け取るまで、偽の翻訳の答えを保留しています。
+- **起きないことを確かめる前に、途中のものを終わらせます。** 2通目のメッセージや遅れた答えが来ないことを確かめるときは、先に始めたものがすべて終わるのを待ち（偽物が受けた要求の数、中核が知らせる状態）、それから比べます。時間の経過が要る確かめ方なら、眠らずに偽の時計を進めます。
 - **落ちたときに状態を出します。** 待ちが時間切れになったら、何を待っていて、そのときの状態がどうだったかを出します（中核の試験の`common::net::eventually_or`）。CIで1回だけ落ちた試験は、この出力がないと原因を絞れません。
 - **時刻を渡します。** 時刻に頼る処理は、時刻を外から渡せる形にして、試験から進めます。Vitestでは`vi.useFakeTimers({ toFake: [...] })`と`vi.advanceTimersByTime(ms)`を使います。
 - **外のものを使いません。** 外のサービス、実際のマイク、推論のモデル、GPUを試験で使いません。外のサービスは偽物（結合テストの`standIns.ts`、中核の偽の`Services`）で置き換え、届いたものを確かめます。`check`はマイク、読み上げの出力、GPUの推論を始めません。
@@ -142,7 +145,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 2. 新しい試験を書いたら、直す前のコードで落ちることを一度確かめます。直しを外して流すと、試験が直したものを見ているかが分かります。
 3. 揺らぎを疑う試験は一時ブランチのワークフローで何度も続けて流して確かめます（#861の記録）。一時ブランチはマージしません。
-4. CIは失敗した試験を再試行しません（#1028）。揺らいだ試験は再試行を足して隠さず、ci-triageスキルの手順でIssue #1073に記録して直します。
+4. CIは失敗した試験を再試行しません（#1028）。揺らいだ試験は再試行を足して隠しません。CIの失敗の週ごとの集計が、揺らぐ試験を担当と期限を付けて一覧にします。期限までに試験を直すか隔離し、どちらにしたかを`tools/flaky_tests.toml`に書きます（開発の手順の「揺らぐ試験」）。PRで切り分けた失敗は、ci-triageスキルの手順でIssue #1073に記録します。
 
 ## 4. 変異テストを回す（#550）
 
@@ -150,7 +153,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 **変更したPRで**
 
-- 画面の論理（`src-ui/logics`、`src-ui/views`）かRustのクレートの`src/`を変えたPRでは、`mise run mutation:changed`を回すことを勧めます。必須ではありません。
+- 画面の論理（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）かRustのクレートの`src/`を変えたPRでは、`mise run mutation:changed`を回すことを勧めます。必須ではありません。
 
   ```sh
   mise run mutation:changed -- --base astarot/develop   # developを別の名前のremoteから取っているとき
@@ -165,6 +168,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 - 正式版の前に、画面の側の全体と、Rustの主なクレートの一覧の全体を回します（releaseスキル）。ベータ版では回しません。コマンドとクレートの一覧は開発の手順の「When to run mutation testing」の表にあります。一覧を変えるときは、その表を直します。
 - 長くかかる（画面の側は手元で40分から2時間半）ので、端末から切り離して流します。
 - 結果は記録のIssueにコメントします。いまは#550で、#550を閉じたあとは節目ごとに記録のIssueを作ります。結果はリポジトリの文書に書きません。数字は計測の条件（版、並列の数、機械）で変わり、文書に書くと品質の保証と読まれやすいためです。
+- 同じコメントに、前の正式版からの揺らぐ試験の週ごとの数を書きます。`python3 tools/flaky_tests.py --trend`が出します（開発の手順の「揺らぐ試験」）。
 - 報告には対象の範囲と計測の条件（版、並列の数、機械）を添え、率を品質の保証として示しません。
 
 **取り違えやすい点**

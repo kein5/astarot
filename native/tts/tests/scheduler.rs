@@ -287,7 +287,7 @@ fn real_timeout_still_cancels_its_own_utterance() {
     });
     assert!(bus.publish(chat("one"), None, None));
     until2(|| bus.status().errors == 1);
-    assert_eq!(tokens.lock().unwrap()[0].reason(), "request_timeout");
+    assert_eq!(tokens.lock().unwrap()[0].reason().code(), "request_timeout");
     assert_eq!(bus.status().last_error.as_deref(), Some("request_timeout"));
     assert!(sink.data.lock().unwrap().is_empty());
     close(&bus);
@@ -749,6 +749,37 @@ fn tts_goes_through_the_conversion_only_when_asked_and_when_one_runs() {
     assert_eq!(run_conversion("off", true), (1, 0, vec![false]));
 }
 
+/// In-app VOICEVOX with the conversion on: `(speech played on the device, played through the
+/// conversion, the leading near-silence dropped)`.
+fn run_in_app_conversion(style: &str) -> (usize, usize, bool) {
+    let device = Arc::new(Played { played: Mutex::default(), available: true });
+    let converted = Arc::new(Played { played: Mutex::default(), available: true });
+    let mut options = BusOptions::new(device.clone());
+    // 0.1 s of near-silence before one loud sample, as an AudioQuery's prePhonemeLength gives.
+    let speak: Speak = Arc::new(|_, _, _| Ok(Box::new([vec![0u8; 4800], vec![0x00, 0x40]].into_iter().map(|pcm| Ok(AudioFrame::mono(pcm, 24000).unwrap())))));
+    options.engine_factory = Some(Arc::new(move |engine: &str, url: &str| -> Result<Box<dyn Synthesizer>, TtsError> {
+        assert_eq!((engine, url), ("voicevox_core", ""), "in-app VOICEVOX has no URL");
+        Ok(Box::new(FnSynth(speak.clone())))
+    }));
+    options.converted_router = Some(converted.clone());
+    let settings = VoiceSettings { japanese_engine: "voicevox_core".into(), engine_voice_id: style.into(), conversion: "on".into(), ..original() };
+    let bus = VoiceEventBus::new(settings, options);
+    assert!(bus.publish(chat("e1"), None, None));
+    until2(|| bus.status().completed + bus.status().errors > 0);
+    close(&bus);
+    let played: Vec<(usize, bool)> = device.played.lock().unwrap().iter().chain(converted.played.lock().unwrap().iter()).cloned().collect();
+    let (device_count, converted_count) = (device.played.lock().unwrap().len(), converted.played.lock().unwrap().len());
+    (device_count, converted_count, played.iter().all(|(frames, _)| *frames == 1))
+}
+
+#[test]
+fn a_voicevox_character_whose_terms_forbid_conversion_plays_as_itself() {
+    // Zundamon (style 3) goes through the running conversion; Amehare Hau (style 10) carries
+    // `no_voice_conversion` in the catalog and plays on the device as is (ADR-019, ★3 (a)).
+    assert_eq!(run_in_app_conversion("3"), (0, 1, true));
+    assert_eq!(run_in_app_conversion("10"), (1, 0, true), "the near-silence before the voice is dropped too");
+}
+
 #[test]
 fn a_panicking_first_audio_readout_never_stops_speech() {
     let sink = Sink::default();
@@ -987,5 +1018,163 @@ fn speech_that_starts_stops_a_warm_up_under_way() {
     assert!(entered.wait(Some(Duration::from_secs(2))), "the warm-up started");
     assert!(bus.publish(mic_event("m-1", "Hello"), None, None));
     assert!(stopped.wait(Some(Duration::from_secs(2))), "the speech stopped the warm-up");
+    close(&bus);
+}
+
+/// A saved phrase's audio (#1746): one second of a 22.05 kHz stereo clip.
+fn clip() -> Arc<astarot_tts::Clip> {
+    Arc::new(astarot_tts::Clip::new([3u8, 0, 4, 0].repeat(22050), 22050, 2).unwrap())
+}
+
+#[test]
+fn a_saved_phrases_audio_plays_as_it_is_past_the_conversion_and_never_synthesizes() {
+    let device = Arc::new(Played { played: Mutex::default(), available: true });
+    let converted = Arc::new(Played { played: Mutex::default(), available: true });
+    let through: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let record = through.clone();
+    let mut options = BusOptions::new(device.clone());
+    options.provider_factory = provider(|_, _, _| panic!("a clip is not synthesized"));
+    options.converted_router = Some(converted.clone());
+    options.on_first_audio = Some(Arc::new(move |_: &SpeechMessageEvent, _: i64, via: bool, _: i64| record.lock().unwrap().push(via)));
+    let settings = VoiceSettings { conversion: "on".into(), ..original() };
+    let bus = VoiceEventBus::new(settings, options);
+    // Its text may be empty: a phrase can be only its audio.
+    assert!(bus.publish_clip(SpeechMessageEvent::new("clip-1", Source::Chat, ""), clip(), None));
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(*device.played.lock().unwrap(), vec![(1, false)], "played on the speech output");
+    assert!(converted.played.lock().unwrap().is_empty(), "never through the conversion");
+    assert_eq!(*through.lock().unwrap(), vec![false]);
+}
+
+#[test]
+fn a_saved_phrases_audio_reaches_the_output_in_its_own_format() {
+    let sink = Sink::default();
+    let (router, opens) = router(&sink);
+    let bus = VoiceEventBus::new(original(), BusOptions::new(router));
+    assert!(bus.publish_clip(chat("clip-1"), clip(), None));
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(*opens.lock().unwrap(), vec![("cable".to_owned(), 22050, 2)]);
+    assert_eq!(sink.bytes(), [3u8, 0, 4, 0].repeat(22050));
+}
+
+#[test]
+fn a_saved_phrases_audio_follows_the_rules_of_typed_chat() {
+    let sink = Sink::default();
+    // Speech off, muted, chat not read, an older generation, a microphone message and a repeat:
+    // nothing is queued.
+    let off = bus(original(), &sink, |o| o.enabled = false);
+    assert!(!off.publish_clip(chat("a"), clip(), None));
+    close(&off);
+    let muted = bus(original(), &sink, |_| {});
+    muted.set_muted(true);
+    assert!(!muted.publish_clip(chat("a"), clip(), None));
+    close(&muted);
+    let not_read = bus(VoiceSettings { mode: "off".into(), ..original() }, &sink, |_| {});
+    assert!(!not_read.publish_clip(chat("a"), clip(), None));
+    close(&not_read);
+    let bus = bus(original(), &sink, |_| {});
+    let generation = bus.generation();
+    bus.cancel();
+    assert!(!bus.publish_clip(chat("a"), clip(), Some(generation)));
+    assert!(!bus.publish_clip(mic("a"), clip(), None), "only chat plays a clip");
+    assert!(bus.publish_clip(chat("b"), clip(), Some(bus.generation())));
+    assert!(!bus.publish_clip(chat("b"), clip(), None), "each message plays once");
+    until2(|| bus.status().completed == 1);
+    close(&bus);
+    assert_eq!(sink.bytes().len(), 22050 * 4, "the clip played once, whole");
+}
+
+#[test]
+fn cancelling_one_message_leaves_the_rest_of_its_source() {
+    // Proxy conversation stops its own answer (#1746): the saved phrase the user pressed as it
+    // yields, queued behind the answer, plays.
+    let sink = Sink::default();
+    let entered = Event::new();
+    let bus = bus(original(), &sink, |o| o.provider_factory = blocking(entered.clone()));
+    assert!(bus.publish(chat("answer-1"), None, None));
+    assert!(entered.wait(Some(Duration::from_secs(1))), "the answer speaks");
+    assert!(bus.publish(chat("answer-2"), None, None));
+    assert!(bus.publish_clip(chat("phrase"), clip(), None));
+    // A queued message goes, and the one speaking speaks on.
+    bus.cancel_event(&Source::Chat, "answer-2");
+    // Another source's message of the same id, and an id nothing has, change nothing.
+    bus.cancel_event(&Source::Mic, "answer-1");
+    bus.cancel_event(&Source::Chat, "nothing");
+    let status = bus.status();
+    assert_eq!((status.dropped, status.cancelled, status.active, status.queued), (1, 0, true, 1));
+    // The one speaking stops, and what waits behind it plays.
+    bus.cancel_event(&Source::Chat, "answer-1");
+    until2(|| bus.status().completed == 1);
+    let status = bus.status();
+    assert_eq!((status.dropped, status.cancelled), (1, 1));
+    close(&bus);
+    assert_eq!(sink.bytes(), [3u8, 0, 4, 0].repeat(22050), "only the phrase was heard");
+}
+
+#[test]
+fn stop_cuts_a_saved_phrases_audio_short_and_it_may_play_longer_than_a_synthesis() {
+    // An output that takes the clip's first 50 blocks, then holds the next one until the speech is
+    // stopped: the clip plays on past the time a synthesis is given, until Stop.
+    struct Held(Sink, Event);
+    impl OutputSink for Held {
+        fn write(&mut self, pcm: &[u8], token: &CancelToken) -> Result<(), TtsError> {
+            if self.0.writes() == 50 {
+                self.1.set();
+                token.wait(Duration::from_secs(10));
+            }
+            self.0.write(pcm, token)
+        }
+        fn close(&mut self, drain: bool, token: &CancelToken) -> Result<(), TtsError> {
+            self.0.close(drain, token)
+        }
+    }
+    let (sink, held) = (Sink::default(), Event::new());
+    let (writing, holding) = (sink.clone(), held.clone());
+    let factory = move |_: &str, _: u32, _: u16| -> Result<Box<dyn OutputSink>, TtsError> { Ok(Box::new(Held(writing.clone(), holding.clone()))) };
+    let mut options = BusOptions::new(Arc::new(astarot_tts::playback::AudioRouter::new(Arc::new(factory))));
+    // A synthesis would be given 200 ms; the clip of two seconds is given its own length.
+    options.request_timeout = ms(200);
+    let bus = VoiceEventBus::new(original(), options);
+    let long = Arc::new(astarot_tts::Clip::new([1u8, 0].repeat(48000 * 2), 48000, 1).unwrap());
+    assert!(bus.publish_clip(chat("long"), long, None));
+    assert!(held.wait(Some(Duration::from_secs(5))), "the clip reached its 50th block");
+    thread::sleep(ms(400));
+    assert_eq!((bus.status().errors, bus.status().active), (0, true), "not ended by the synthesis' time limit");
+    bus.cancel();
+    until2(|| bus.status().cancelled == 1);
+    assert_eq!(sink.writes(), 50, "stopped before its end");
+    assert_eq!(*sink.closed.lock().unwrap(), vec![false], "what was queued is discarded");
+    close(&bus);
+}
+
+#[test]
+fn a_phrase_is_made_into_speech_as_written_without_playing_it_and_its_voice_is_checked_first() {
+    // #1746: recording a saved phrase. The words as written, in their language, whatever the mode.
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let record = asked.clone();
+    let sink = Sink::default();
+    let bus = bus(VoiceSettings { mode: "translated".into(), conversion: "on".into(), ..original() }, &sink, |o| {
+        o.provider_factory = provider(move |text, _, _| {
+            record.lock().unwrap().push(text.to_owned());
+            Ok(frames([1, 0].repeat(480)))
+        });
+    });
+    assert!(bus.can_synthesize("こんにちは", Some("Japanese")).is_ok());
+    let (made, convertible) = bus.synthesize("こんにちは", Some("Japanese"), &CancelToken::new()).unwrap();
+    assert_eq!(made.map(Result::unwrap).map(AudioFrame::into_pcm).collect::<Vec<_>>().concat(), [1u8, 0].repeat(480));
+    assert!(convertible, "the settings send it through the conversion");
+    assert_eq!(*asked.lock().unwrap(), vec!["こんにちは".to_owned()]);
+    assert_eq!((sink.writes(), bus.status().accepted), (0, 0), "nothing was played or queued");
+    close(&bus);
+    // A bundled server that does not run: the voice is not there, and nothing is asked.
+    let bundled = VoiceSettings { japanese_server: "bundled".into(), ..original() };
+    let bus = VoiceEventBus::new(bundled, {
+        let mut options = BusOptions::new(router(&sink).0);
+        options.resolve_server = Some(Arc::new(|_: &str| Err(TtsError::Speech(SpeechError::new(astarot_tts::Code::SpeechServerNotReady)))));
+        options
+    });
+    assert_eq!(bus.can_synthesize("こんにちは", Some("Japanese")).unwrap_err().failure_code(), "speech_server_not_ready");
     close(&bus);
 }

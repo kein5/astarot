@@ -12,12 +12,18 @@ first and the Japanese version after it.
 
 Both modes also compare the data with the Cargo packages of the repository and print a
 warning, without changing the exit code, for each package whose folder no entry names as its
-path. A new crate then shows up instead of silently missing from the map. The repository
-has no top-level Cargo workspace: the app (src-tauri) and each crate in native/ is a
-workspace of its own (CARGO_WORKSPACES in tools/dev.py). So the comparison reads Cargo.toml
-at the root, in src-tauri and in each folder of native/, plus the members that any of them
-lists under [workspace]. Code that is not a Cargo package, such as the UI or the C helper
+path. A new crate then shows up instead of silently missing from the map. The app
+(src-tauri) and the crates in native/ are the members of the root Cargo workspace (Cargo.toml,
+#1353). The comparison reads Cargo.toml at the root, in src-tauri and in each folder of
+native/, plus the members that any of them lists under [workspace], so a crate that is not yet
+a member is found too. Code that is not a Cargo package, such as the UI or the C helper
 programs in native/, is not found this way.
+
+Every package of the workspace, with or without a code name, is on the crate dependency page
+(docs/spec/reference/crate-dependencies.md, made by tools/spec_diagrams.py), so the warning here
+is about code names only. It stays for every package without an entry until the naming record
+decides the crates that wait for a name (decision 4 of #1391): a list of the crates that have no
+code name can then take its place.
 
 Only the standard library is used (tomllib needs Python 3.11). Messages are ASCII apart from
 quoted values, and stdout replaces what a Windows console cannot print.
@@ -63,7 +69,7 @@ WORDS = {
             "This page shows the components inside ASTAROT and the repositories kept outside it, by code name. "
             "The code names come from the naming record, [#689](https://github.com/kein5/astarot/issues/689). "
             "A code name is a secondary name: the UI, documents and public APIs use names that describe the "
-            "function ([Internal code names](../../voice-stack/project-rename.md#internal-code-names))."
+            "function ([Internal code names](../../internals/project-rename.md#internal-code-names))."
         ),
         "diagram": "Diagram",
         "description": "The components inside ASTAROT, the repositories kept outside it and the lines between them.",
@@ -82,7 +88,8 @@ WORDS = {
             "regenerate this page with `mise run component-map` (`python tools/component_map.py --write`). "
             "`check` fails while the page is out of date (`tests/devtools/test_component_map.py`). The tool also "
             "prints a warning for each Cargo package in the repository that no entry names, so that a new crate "
-            "does not go missing from the map."
+            "does not go missing from the map. Every package of the Cargo workspace, with or without a code name, "
+            "is on the [crate dependency page](crate-dependencies.md)."
         ),
     },
     "ja": {
@@ -91,7 +98,7 @@ WORDS = {
             "ASTAROTの中のコンポーネントと、ASTAROTの外に置くリポジトリを、コードネームで示します。"
             "コードネームは命名の記録（[#689](https://github.com/kein5/astarot/issues/689)）によります。"
             "コードネームは補助の名前で、画面、文書、公開するAPIでは、機能を説明する名前を使います"
-            "（[内部のコードネーム](../../voice-stack/project-rename.md#内部のコードネーム)）。"
+            "（[内部のコードネーム](../../internals/project-rename.md#内部のコードネーム)）。"
         ),
         "diagram": "図",
         "diagram_title": "ASTAROTの構成図",
@@ -111,6 +118,7 @@ WORDS = {
             "直したら、`mise run component-map`（`python tools/component_map.py --write`）でこのページを作り直します。"
             "ページが古いままだと`check`が失敗します（`tests/devtools/test_component_map.py`）。"
             "リポジトリの中のCargoのパッケージのうち、どの項目にもないものは、新しいクレートが構成図から漏れないように警告として表示します。"
+            "コードネームの有無にかかわらず、Cargoのワークスペースのパッケージはすべて[クレートの依存](crate-dependencies.md)のページにあります。"
         ),
     },
 }

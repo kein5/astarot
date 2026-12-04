@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, stubGlobals, unchecked, findIn, treeNode } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, stubGlobals, unchecked, findIn, treeNode, draw } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { flush } from "../../logics/test/bridgeHarness.ts";
 import * as lines from "../../logics/captionOverlay/lines.ts";
@@ -22,7 +22,8 @@ const findAll = (tree: unknown, match: (node: TreeNode) => boolean, found: TreeN
     return found;
 };
 
-async function setup(context: TestContext, snapshot: unknown) {
+// listen: the error the shell refuses the overlay's listener with.
+async function setup(context: TestContext, snapshot: unknown, { listen }: { listen?: Error } = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), properties = new Map<string, string>(), removed: string[] = [];
     // The overlay's own callback once it listens; calling it before that stops with a TypeError.
@@ -32,8 +33,12 @@ async function setup(context: TestContext, snapshot: unknown) {
     // On purpose: the notice carries nothing, so the test calls the overlay's callback with or
     // without an event; the bridge's declared callback always takes one.
     const bridge = unchecked<CaptionOverlayBridge>({
-        snapshot: async () => { reads++; return current; },
-        onChanged: async (callback: (event?: unknown) => void) => { callbacks.changed = callback; return () => removed.push("changed"); },
+        // A read that fails (the command refused it) is set as an Error.
+        snapshot: async () => { reads++; if (current instanceof Error) throw current; return current; },
+        onChanged: async (callback: (event?: unknown) => void) => {
+            if (listen) throw listen;
+            callbacks.changed = callback; return () => removed.push("changed");
+        },
     });
     const { CaptionOverlay } = await loadModule<typeof import("./CaptionOverlay.tsx")>(new URL("./CaptionOverlay.tsx", import.meta.url), runtime, {
         "../../logics/captionOverlay/bridge": { captionOverlayBridge: bridge },
@@ -182,4 +187,99 @@ test("while Ctrl is held over it the overlay outlines itself and shows the text 
 test("the outline never takes the mouse: the native side does the drag", async () => {
     const css = await readFile(new URL("./CaptionOverlay.css.ts", import.meta.url), "utf8");
     assert.match(styleOf(css, "adjust"), /pointerEvents: "none",/);
+});
+
+test("captions of another shape, or a read that fails, draw nothing new and only warn, without the words", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const line = { id: "a", kind: "received", text: "秘密の話", translations: ["a secret"], pending: false, until: 9000 };
+    // From the start: nothing is drawn.
+    const odd = await setup(context, { ...base, lines: "秘密の話" });
+    assert.deepEqual(odd.texts(), []);
+    assert.deepEqual(warn.mock.calls, [["Caption overlay got captions it cannot read"]]);
+    // Once drawn, the captions stay as they were.
+    const s = await setup(context, { ...base, lines: [line] });
+    assert.deepEqual(s.texts(), ["秘密の話", "a secret"]);
+    s.set({ ...base, position: "top", lines: [{ ...line, text: 42 }] });
+    await s.callbacks.changed();
+    await flush();
+    assert.deepEqual(s.texts(), ["秘密の話", "a secret"]);
+    assert.doesNotMatch(s.container().props.className, /is_top/);
+    const refused = new Error("the main window is gone");
+    s.set(refused);
+    await s.callbacks.changed();
+    await flush();
+    assert.deepEqual(s.texts(), ["秘密の話", "a secret"]);
+    assert.deepEqual(warn.mock.calls.slice(1), [["Caption overlay got captions it cannot read"], ["Caption overlay could not read its captions", refused]]);
+    assert.ok(!JSON.stringify(warn.mock.calls.flat().map(String)).includes("秘密"), "the words are never logged");
+});
+
+// The latest inputs as the main window hands them over (?flow=1 in docsScreenshots.spec.ts): a
+// spoken line that reached every output, the voice changer after the speech; a typed line whose
+// outputs were off; a spoken line still on its way.
+const flow = [
+    { id: "v1", input: "voice", label: "Mic", text: "こんにちは", rows: [
+        { kind: "stage", label: "Recognition", value: "120 ms" }, { kind: "stage", label: "Translation", value: "80 ms" },
+        { kind: "chatbox", label: "Chatbox", value: "5 ms" }, { kind: "speech", label: "Speech", value: "300 ms" },
+        { kind: "conversion", label: "Voice changer", value: "40 ms" }] },
+    { id: "c1", input: "chat", label: "Chat", text: "hi", rows: [
+        { kind: "stage", label: "Translation", value: "90 ms" }, { kind: "chatbox", label: "Chatbox", value: "-", off: true },
+        { kind: "speech", label: "Speech", value: "-", off: true }, { kind: "conversion", label: "Voice changer", value: "40 ms" }] },
+    { id: "v2", input: "voice", label: "Mic", text: "...", rows: [{ kind: "stage", label: "Recognition", value: "100 ms" }] },
+];
+
+// A step of the path: its class and its words (the step's name and its time).
+const chips = (tree: TreeNode) => findAll(tree, node => typeof node.props?.className === "string" && node.props.className.split(" ").includes("flow_chip"))
+    .map(chip => {
+        const words = chip.props.children;
+        return Array.isArray(words) ? [chip.props.className, words[0], words[1].props.children] : [chip.props.className, words];
+    });
+const arrows = (tree: TreeNode) => findAll(tree, node => node.props?.className === "flow_arrow").length;
+
+// #1645 ★2: an overlay the shell gives no listener never reads its captions. It says so in the
+// console and draws nothing, as it does before its first read.
+test("a listener the shell does not set up is warned about; the overlay reads nothing and draws no caption", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the shell refused the subscription");
+    const s = await setup(context, { ...base, lines: [{ id: "a", kind: "sent", text: "こんにちは", translations: [], pending: false, until: 7000 }] },
+        { listen: refused });
+    assert.deepEqual(warn.mock.calls, [["Caption overlay could not listen for changes to its captions", refused]]);
+    assert.equal(s.reads, 0, "the captions are not read");
+    assert.deepEqual(s.texts(), []);
+});
+
+test("beside the captions, the flow strip draws each input's path: its steps, then the outputs it reached, the voice changer after speech", async context => {
+    const s = await setup(context, { ...base, position: "top", lines: [], flow, flow_note: "Measured on this PC" });
+    const tree = s.render();
+    // The strip and the captions sit together, at the top of the monitor as the captions are.
+    assert.equal(tree.props.className, "with_flow is_top");
+    const [stripNode, captions] = tree.props.children;
+    assert.equal(captions.props.className, "container is_top");
+    const strip = draw(stripNode);
+    assert.equal(strip.props.className, "flow");
+    const [items, note] = strip.props.children;
+    assert.deepEqual(items.map((item: TreeNode) => item.props.className), ["flow_item flow_voice", "flow_item flow_chat", "flow_item flow_voice"]);
+    assert.deepEqual(items.map((item: TreeNode) => findIn(item, node => node.props?.className === "flow_text").props.children), ["こんにちは", "hi", "..."]);
+    const [spoken, typed, waiting] = items;
+    assert.deepEqual(chips(spoken), [["flow_chip flow_input", "Mic"], ["flow_chip", "Recognition", "120 ms"], ["flow_chip", "Translation", "80 ms"],
+        ["flow_chip flow_out_chatbox", "Chatbox", "5 ms"], ["flow_chip flow_out_speech", "Speech", "300 ms"],
+        ["flow_chip flow_out_conversion", "Voice changer", "40 ms"]]);
+    // An arrow before each step, one before the outputs, one before the voice changer.
+    assert.equal(arrows(spoken), 4);
+    // Outputs that were off are drawn as such, and nothing is converted after speech that was off.
+    assert.deepEqual(chips(typed), [["flow_chip flow_input", "Chat"], ["flow_chip", "Translation", "90 ms"],
+        ["flow_chip flow_out_chatbox flow_off", "Chatbox", "-"], ["flow_chip flow_out_speech flow_off", "Speech", "-"]]);
+    assert.equal(arrows(typed), 2);
+    // An input that has reached no output yet ends at its last step.
+    assert.deepEqual(chips(waiting), [["flow_chip flow_input", "Mic"], ["flow_chip", "Recognition", "100 ms"]]);
+    assert.deepEqual([arrows(waiting), findAll(waiting, node => node.props?.className === "flow_outputs").length], [1, 0]);
+    assert.deepEqual([note.type, note.props.className, note.props.children], ["p", "flow_note", "Measured on this PC"]);
+    // Without a note the strip ends with the paths.
+    assert.equal(findAll(draw(stripNode, { items: flow }), node => node.props?.className === "flow_note").length, 0);
+});
+
+test("the flow strip sits beside captions at the bottom too, and without inputs the captions are drawn alone", async context => {
+    const s = await setup(context, { ...base, lines: [], flow });
+    assert.equal(s.render().props.className, "with_flow");
+    const alone = await setup(context, { ...base, lines: [], flow: [] });
+    assert.equal(alone.render().props.className, "container");
 });

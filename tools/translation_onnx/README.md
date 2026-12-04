@@ -71,18 +71,19 @@ python tools/translation_onnx/publish.py catalog <フォルダ> --repo <持ち�
 - `stage` は、各ファイルを `manifest.json` と照らし合わせてから写し、モデルカード（`README.md`）を書きます。カードには、元のモデルとその版、ライセンス（変えたものも同じライセンス）、変えたこと、作り方、各ファイルの SHA-256 が入ります。CC-BY-NC-4.0 のモデルには非商用であることも書きます。MIT のモデルはライセンスの文を写しに付ける必要があるので、`--license-file` が要ります。
 - `upload` は、`HF_TOKEN` の書き込みのトークンでリポジトリを作り、公開用のフォルダを 1 つのコミットで上げて、そのコミットを表示します。
 - `catalog` は、そのコミットのファイルの大きさと SHA-256 を Hugging Face から読み（小さなファイルは取得して計算します）、`manifest.json` と食い違えば止めます。`--write` で `native/ops/data/translation_models.json` に項目を書きます。そのあと `CATALOG_VERSION` を上げます（`native/ops/data/README.md`）。確認の画面にそのモデルだけの文面を出すときは `--notice` に名前を渡します（`catalog.rs` の `TRANSLATION_NOTICES` にある名前。文面は `locales/` の `model_downloads.notice_<名前>`）。
-- 2026-11-19 に `kein5/m2m100_418M-onnx-int8` と `kein5/nllb-200-distilled-600M-onnx-int8` を公開しました（`docs/voice-stack/licensing.md` の「公開したモデル（2026-11-19、#687）」）。
-- 2026-11-21 に `kein5/nllb-200-distilled-1.3B-onnx-int8` を公開しました（`docs/voice-stack/licensing.md` の「NLLB-200 distilled 1.3Bの公開（2026-11-21）」）。
+- 2026-11-19 に `kein5/m2m100_418M-onnx-int8` と `kein5/nllb-200-distilled-600M-onnx-int8` を公開しました（`docs/internals/licensing.md` の「公開したモデル（2026-11-19、#687）」）。
+- 2026-11-21 に `kein5/nllb-200-distilled-1.3B-onnx-int8` を公開しました（`docs/internals/licensing.md` の「NLLB-200 distilled 1.3Bの公開（2026-11-21）」）。
+- 2026-12-03 に `kein5/m2m100_1.2B-onnx-int8` を公開しました（`docs/internals/licensing.md` の「M2M100 1.2Bの公開（2026-12-02）」）。書き出しと確認の結果は下の「M2M100 1.2B の書き出し直し（2026-12-02）」にあります。
 
 ## 旧バックエンドの CTranslate2 と比べる
 
 比較には「モデルを作る」で用意したPython環境を使います。CTranslate2とsacrebleuを含む依存の版は `tools/translation_onnx/requirements.txt` にあります。
 
 ```sh
-cargo build --release --manifest-path native/translate-onnx/Cargo.toml
+cargo build --profile release-lto --manifest-path native/translate-onnx/Cargo.toml
 python tools/translation_onnx/compare.py m2m100_418M \
     --onnx <出力先>/m2m100_418M-onnx-int8 \
-    --cli native/translate-onnx/target/release/astarot-translate \
+    --cli target/release-lto/astarot-translate \
     --out <結果>.json
 ```
 
@@ -96,7 +97,7 @@ CTranslate2 の側は、旧バックエンドが使っていた版のモデル�
 
 ```sh
 python tools/translation_onnx/regression.py \
-    --cli native/translate-onnx/target/release/astarot-translate \
+    --cli target/release-lto/astarot-translate \
     --before <変える前のバンドル> --after <変えた後のバンドル> --sentences 100 --out <結果>.json
 ```
 
@@ -195,7 +196,7 @@ ONNX 版のモデルの取得量を減らす方法を3つ比べました。受�
 
 ## 英語と日本語の確認（2026-11-20）
 
-NLLB の 3 つの大きさを、英→日と日→英で比べた記録です。3.3B の英語へ訳す方向（`docs/voice-stack/core-integration.md` の判断 77）を確かめ、1.3B も同じ方法で測りました。結果のファイルは `results/english-japanese/` にあります。ファイルには点数と件数と時間だけを書き、文章は書いていません。
+NLLB の 3 つの大きさを、英→日と日→英で比べた記録です。3.3B の英語へ訳す方向（`docs/internals/core-integration.md` の判断 77）を確かめ、1.3B も同じ方法で測りました。結果のファイルは `results/english-japanese/` にあります。ファイルには点数と件数と時間だけを書き、文章は書いていません。
 
 - 比べたもの：ONNX 版（int8）は `astarot-translate` で、CTranslate2 版（int8）は `compare.py` と同じ手順で訳しました。どちらも CPU の 4 スレッドです。
 - ONNX 版の 600M は公開したもの（`kein5/nllb-200-distilled-600M-onnx-int8`）です。1.3B と 3.3B は、2026-11-15 に書き出したフォルダです。
@@ -250,3 +251,17 @@ ONNX 版から CTranslate2 版を引いた BLEU の差です。どれも 95% 区
 - 短い文は、WMT20 の先頭 30 文より後ろで、原文が 6〜16 トークンの文を 30 文選びました。チャットの文に近い長さです。
 - メモリーは Linux の値です。アプリの目安（`native/ops/src/downloads/guidance.rs`）は Windows の作業集合で測っていて、600M は 1.39 GiB（Windows 11、Intel Core i7-1255U）です。同じ基準ではありません。
 - この PC での値で、ほかの PC での速さを保証するものではありません。
+
+## M2M100 1.2B の書き出し直し（2026-12-02）
+
+M2M100 1.2B の int8 を公開するために、今の `export.py` で書き出し直し、計測に使ったモデルと同じ訳を出すことを確かめた記録です（#565 の決まったこと 4）。結果のファイルは `results/m2m100-1.2B-republish/` にあります。ファイルには点数と件数とメモリだけを書き、文章は書いていません。
+
+2026-11-21 の計測（#565）に使ったのは 2026-11-15 の書き出しで、`Reshape` が `allowzero=1` のままでした。そのフォルダーはこの PC に残っていなかったので、出力 ID を直接は比べていません。
+
+- **書き出し**：元のモデルは、`export.py` が固定している `facebook/m2m100_1.2B`@`7b361841` を取り直しました。transformers の計算との最大の差は 8.1×10⁻⁶ でした（`verified_max_difference`）。`Reshape` はすべて `allowzero=0` です。
+- **2026-11-15 の書き出しとの違い**：`vocabulary.data`、`tokenizer.json`、`vocab.json` の SHA-256 は、`results/vocabulary-shared/m2m100_1.2B.json` の記録と一致しました。エンコーダーとデコーダーのグラフのファイルは、`allowzero` などの違いでバイト列が変わりました。
+- **計測に使ったモデルとの一致**：WMT20 の全文を今の `astarot-translate` で訳し、2026-11-21 の結果と比べました。英→日（1,000 文）は BLEU 35.17、chrF 30.01、日→英（993 文）は BLEU 14.19、chrF 41.00 で、どちらも小数第 2 位まで同じでした。日→英の 1 文は、256 トークンまでに終了トークンが出ませんでした。
+- **2026-11-15 の 50 文の記録との差**：英→日の先頭 50 文は、2026-11-15 の記録が BLEU 33.70、今の書き出しと今の `astarot-translate` が 33.88 でした。2026-11-15 と 2026-11-21 の間に実行部（`native/translate-onnx`）が変わっているので、その影響だと考えています。古い実行部では確かめていません。
+- **CTranslate2 との比較**（`compare.py`、8 方向の各 100 文、計 800 文）：ONNX から CTranslate2 を引いた BLEU の差は平均 +0.30（方向ごとに −0.03〜+0.80）、chrF の差は平均 +0.23 でした。訳文の完全一致は 312 文です。入力の ID とデコードの不一致は 0 件、256 トークンまでに終わらなかった文はどちらも 0 文でした。
+- **メモリ**：公開用のフォルダーを `astarot-translate` で読み込み、英日と日英の先頭各 30 文に短い文 61 文を足して、1 文ずつ訳しました。2 回の VmHWM は 2,401,570,816 バイトと 2,398,961,664 バイト（約 2.24 GiB）で、読み込みの間に達しました。2026-11-21 の記録（2.30 GiB）より少し小さい値です。アプリの目安（`guidance.rs`）には大きいほうを入れました。短い文は、1.3B のときのトークン数ではなく文字数（英語 20〜70 字、日本語 8〜25 字）で選びました。
+- 環境は Linux x86_64、AMD Ryzen 9 9950X3D、CPU の 4 スレッド、ONNX Runtime 1.32.0（PyPI）、ctranslate2 4.9.0、sacrebleu 2.6.0 です。ほかの作業と並べて動かしたので、時間は記録していません。

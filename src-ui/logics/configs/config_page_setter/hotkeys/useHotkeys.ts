@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
-import { store, useStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
+import { AWAIT_ANSWER, lineOf, requestCommand, sendCommand } from "../../../common/ipcClient.ts";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
 import { register, unregister, unregisterAll } from "@tauri-apps/plugin-global-shortcut";
@@ -11,8 +11,24 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { Window as AppWindow } from "@tauri-apps/api/window";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
-import { voiceActions } from "../../../voice/voiceActions.ts";
+import { voiceControls } from "../../../voice/useVoiceControls.ts";
+import { talkAiActions } from "../../../talk_ai/talkAiActions.ts";
+import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
+import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
 import type { Hotkeys } from "@store";
+import { registerReceivers } from "../../../state/domainReceivers.ts";
+import { featureHotkeyLabel, featureOfHotkey } from "../../../catalog/index.ts";
+
+// The keys the core keeps (/get/data/hotkeys) and the ones it saved (/set/data/hotkeys), registered
+// for the hotkeys (domainReceivers.ts, #1326).
+const hotkeyAnswers = {
+    updateHotkeys: (hotkeys: Hotkeys) => { updateStore_Hotkeys(hotkeys); },
+    setSuccessHotkeys: (hotkeys: Hotkeys) => { updateStore_Hotkeys(hotkeys); },
+};
+registerReceivers(getDefaultStore(), "hotkeys", {
+    "/get/data/hotkeys": hotkeyAnswers.updateHotkeys,
+    "/set/data/hotkeys": hotkeyAnswers.setSuccessHotkeys,
+});
 
 // What quick_chat_shortcut_platform answers (quick_chat.rs).
 type ShortcutPlatform = "wayland" | "xwayland" | "native";
@@ -82,6 +98,11 @@ const reconcileNative = <T>(operation: () => T | PromiseLike<T>): Promise<T> => 
     nativeRegistration = result.catch(() => {});
     return result;
 };
+// The plugin's unregisterAll can fail (unregister_all returns an error). Where nothing more can be
+// done about it, it is logged and the caller goes on.
+const releaseNativeShortcuts = () => reconcileNative(() => unregisterAll()).catch((error: unknown) => {
+    console.warn("Global shortcuts could not be unregistered", error);
+});
 // Remember that a bind may have reached Rust, even if its UI owner was disposed.
 let portalBound: boolean = import.meta.hot?.data.portalBound ?? false;
 let portalListener: PortalListener | null = null;
@@ -116,7 +137,7 @@ const ensurePortalListener = () => {
         listener.ready = Promise.allSettled([
             listen<PortalActivation>("portal-shortcut", ({ payload }) => {
                 if (portalListener === listener && !portalPaused && shortcutsEnabled() && portalHandler) {
-                    portalHandler(payload.id, payload.activation_token ?? null);
+                    void portalHandler(payload.id, payload.activation_token ?? null);
                 }
             }),
             listen("portal-shortcuts-lost", () => {
@@ -156,26 +177,28 @@ export const useHotkeys = () => {
             if (registrationOwner === owner) disposePortalListener();
         };
     }, [owner]);
-    const appWindow = store.appWindow;
+    const appWindow = windowContext.appWindow;
     // Each window's entry point sets it before anything draws; reading it without one stops
     // with a TypeError where the window is used, as calling a method of undefined did.
     const mainWindow = (): AppWindow => {
-        if (!appWindow) throw new TypeError("store.appWindow is not set");
+        if (!appWindow) throw new TypeError("windowContext.appWindow is not set");
         return appWindow;
     };
     const { t, i18n } = useI18n();
+    // The saved phrases' keys are bound only while their experimental feature is on (#445), and so
+    // is the proxy conversation's Resume (#1565).
+    const savedPhrasesOn = useExperimentalFeature("saved_phrases");
+    const proxyOn = useExperimentalFeature("talk_ai_proxy");
+    const bound = (actionKey: string) =>
+        (savedPhrasesOn || !isSavedPhraseId(actionKey)) && (proxyOn || actionKey !== "talk_ai_resume");
 
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentHotkeys, updateHotkeys, pendingHotkeys } = useStore_Hotkeys();
-    const {
-        toggleTranslation,
-        toggleTranscriptionSend,
-        toggleTranscriptionReceive,
-    } = useMainFunction();
+    // The main switches the core turns, pressed by their keys (the catalog's hotkey, #1580).
+    const { switches } = useMainFunction();
 
     const getHotkeys = () => {
         pendingHotkeys();
-        asyncStdoutToPython("/get/data/hotkeys");
+        void sendCommand("/get/data/hotkeys");
     };
     const { showNotification_Error, showNotification_Warning, closeNotification } = useNotificationStatus();
 
@@ -222,6 +245,11 @@ export const useHotkeys = () => {
     };
 
     const runAction: ActionRunner = async (actionKey, activationToken = null) => {
+        const feature = featureOfHotkey(actionKey);
+        if (feature?.toggle) {
+            switches[feature.id].toggle();
+            return;
+        }
         switch (actionKey) {
             case "open_quick_chat": {
                 await openQuickChat(activationToken);
@@ -251,7 +279,7 @@ export const useHotkeys = () => {
                         showNotification_Error(t("config_page.hotkeys.error_window_restore_failed"));
                         break;
                     }
-                    store.text_area_ref?.current?.focus();
+                    uiRefs.text_area_ref?.current?.focus();
                 } else {
                     try { await mainWindow().minimize(); }
                     catch (error) {
@@ -263,36 +291,50 @@ export const useHotkeys = () => {
                 }
                 break;
             }
-            case "toggle_translation": {
-                toggleTranslation();
-                break;
-            }
-            case "toggle_transcription_send": {
-                toggleTranscriptionSend();
-                break;
-            }
-            case "toggle_transcription_receive": {
-                toggleTranscriptionReceive();
-                break;
-            }
-            // The switches and the stop actions on the main page own these; see voiceActions.js.
+            // The same presses as the main page's switches and stop bar, with the state of the moment,
+            // whether the page is drawn or not (useVoiceControls.ts, #1329).
             case "stop_voice": {
-                voiceActions.stop?.();
+                voiceControls.pressStop();
                 break;
             }
             case "toggle_voice_mute": {
-                voiceActions.toggleMute?.();
+                voiceControls.toggleMute();
                 break;
             }
             case "toggle_tts": {
-                voiceActions.toggleTts?.();
+                voiceControls.toggleTts();
                 break;
             }
             case "toggle_rvc": {
-                voiceActions.toggleRvc?.();
+                voiceControls.toggleRvc();
+                break;
+            }
+            // Talk AI's (#1501): only an open conversation takes them, and none starts one.
+            case "talk_ai_stop": {
+                talkAiActions.stop?.();
+                break;
+            }
+            case "talk_ai_interrupt": {
+                talkAiActions.interrupt?.();
+                break;
+            }
+            case "talk_ai_end_turn": {
+                talkAiActions.endTurn?.();
+                break;
+            }
+            // A proxy session's Resume (#1565): only a proxy session that holds back or that its
+            // limit paused takes it.
+            case "talk_ai_resume": {
+                talkAiActions.resume?.();
                 break;
             }
             default: {
+                // A saved phrase's slot (#445): sent as typed text by the main window
+                // (SavedPhrasesController), which says so when the slot has no phrase.
+                if (isSavedPhraseId(actionKey)) {
+                    if (savedPhrasesOn) savedPhraseActions.send?.(actionKey);
+                    break;
+                }
                 console.warn(`No handler defined for action: ${actionKey}`);
                 break;
             }
@@ -300,11 +342,13 @@ export const useHotkeys = () => {
     };
 
     const registerPortalShortcuts = async (isCurrent: () => boolean) => {
-        await reconcileNative(() => unregisterAll());
+        // The desktop binds these keys, not the plugin. A plugin that cannot clear its own does not
+        // stop the bind; stopping here left no hotkey working, without a word.
+        await releaseNativeShortcuts();
         if (!isCurrent()) return;
         portalHandler = runAction;
         const shortcuts: Record<string, string[]> = {};
-        for (const [actionKey, keys] of Object.entries(currentHotkeys.data ?? {})) if (keys) shortcuts[actionKey] = keys;
+        for (const [actionKey, keys] of Object.entries(currentHotkeys.data)) if (keys && bound(actionKey)) shortcuts[actionKey] = keys;
         if (Object.keys(shortcuts).length || portalBound) await bindPortalShortcuts(shortcuts, isCurrent);
         // Whatever the bind came to, the keys the desktop has now work. After a failed bind, they
         // are the ones in force before it, which Rust binds again (Restore::Restored in
@@ -345,29 +389,29 @@ export const useHotkeys = () => {
         if (pendingEdits.get(targetActionKey)?.sent) return false;
         const acknowledged = () => getDefaultStore().get(Atom_Hotkeys).data;
         const initial = JSON.stringify(acknowledged()[targetActionKey]);
-        const session = store.backend_session;
+        const session = sessionRegistry.backend_session;
         const edit: PendingEdit = { keys: targetHotkey };
         const isCurrent = () => !disposed && owner.mounted && pendingEdits.get(targetActionKey) === edit &&
-            store.backend_session === session && JSON.stringify(acknowledged()[targetActionKey]) === initial;
-        const conflict = () => {
-            if (!targetHotkey) return false;
+            sessionRegistry.backend_session === session && JSON.stringify(acknowledged()[targetActionKey]) === initial;
+        // Whether another action has these keys; clearing a hotkey (null) takes none.
+        const conflict = (hotkey: string[]) => {
             const latest = [...Object.entries(acknowledged()), ...[...pendingEdits].map(([key, value]): [string, string[] | null] => [key, value.keys])];
-            return latest.some(([key, keys]) => key !== targetActionKey && keys && parseHotkey(keys) === parseHotkey(targetHotkey));
+            return latest.some(([key, keys]) => key !== targetActionKey && keys && parseHotkey(keys) === parseHotkey(hotkey));
         };
-        const reportConflict = () => {
+        const reportConflict = (hotkey: string[]) => {
             showNotification_Error(t("config_page.hotkeys.error_in_use", {
-                action_name: getHotkeyActionLabel(targetActionKey, t), hotkey: (targetHotkey ?? []).join(" + "),
+                action_name: getHotkeyActionLabel(targetActionKey, t), hotkey: hotkey.join(" + "),
             }));
             return false;
         };
-        if (conflict()) return reportConflict();
+        if (targetHotkey && conflict(targetHotkey)) return reportConflict(targetHotkey);
         // Reserve the proposed content before the first await, across hook instances.
         pendingEdits.set(targetActionKey, edit);
         try {
             if (targetHotkey) {
                 const platform = await currentPlatform();
                 if (!isCurrent() || (targetActionKey === "open_quick_chat" && !platform)) return false;
-                if (conflict()) return reportConflict();
+                if (conflict(targetHotkey)) return reportConflict(targetHotkey);
                 if (platform !== "wayland") {
                     try {
                         await reconcileNative(async () => {
@@ -379,17 +423,17 @@ export const useHotkeys = () => {
                     } catch (error) {
                         if (!isCurrent()) return false;
                         console.warn("Hotkey registration test failed:", error);
-                        return reportConflict();
+                        return reportConflict(targetHotkey);
                     }
                 }
             }
             if (!isCurrent()) return false;
-            if (conflict()) return reportConflict();
+            if (targetHotkey && conflict(targetHotkey)) return reportConflict(targetHotkey);
             pendingHotkeys();
             closeNotification();
             edit.sent = true;
-            const response = await asyncStdoutToPython("/set/data/hotkeys", { [targetActionKey]: targetHotkey });
-            return response !== false && (response === true || !response?.status || response.status === 200);
+            const response = lineOf(await requestCommand("/set/data/hotkeys", { [targetActionKey]: targetHotkey }, AWAIT_ANSWER));
+            return response !== false && (!response.status || response.status === 200);
         } finally {
             if (pendingEdits.get(targetActionKey) === edit) pendingEdits.delete(targetActionKey);
         }
@@ -415,7 +459,7 @@ export const useHotkeys = () => {
                 const failedHotkeys: { actionKey: string; hotkey: string }[] = [];
 
                 for (const [actionKey, hotkeyRaw] of hotkeyEntries) {
-                    if (!hotkeyRaw) continue;
+                    if (!hotkeyRaw || !bound(actionKey)) continue;
 
                     const shortcut = parseHotkey(hotkeyRaw);
                     try {
@@ -470,9 +514,10 @@ export const useHotkeys = () => {
         setHotkeys,
         setSuccessHotkeys,
         registerShortcuts,
+        // A key the plugin could not clear runs nothing: pauseShortcuts has made its registration stale.
         unregisterAll: async () => {
             pauseShortcuts();
-            await reconcileNative(() => unregisterAll());
+            await releaseNativeShortcuts();
         },
         openQuickChat,
     };
@@ -505,32 +550,27 @@ const parseHotkey = (hotkeyString: string[]) => {
 
 // アクション名（多言語対応）を取得する関数
 const getHotkeyActionLabel = (actionKey: string, t: TFunction) => {
+    // A main switch's key, named like its switch (the catalog, logics/catalog/features.ts).
+    const feature = featureOfHotkey(actionKey);
+    if (feature?.hotkey) {
+        const label = featureHotkeyLabel(feature.hotkey, feature.id);
+        return t(label.key, { [label.name]: t(label.nameKey) });
+    }
     switch (actionKey) {
         case "open_quick_chat":
             return t("quick_chat.label");
         case "toggle_vrct_visibility":
             return t("config_page.hotkeys.toggle_vrct_visibility.label");
-        case "toggle_translation":
-            return t("config_page.hotkeys.toggle_translation.label", {
-                translation: t("main_page.translation"),
-            });
-        case "toggle_transcription_send":
-            return t("config_page.hotkeys.toggle_transcription_send.label", {
-                transcription_send: t("main_page.transcription_send"),
-            });
-        case "toggle_transcription_receive":
-            return t("config_page.hotkeys.toggle_transcription_receive.label", {
-                transcription_receive: t("main_page.transcription_receive"),
-            });
         case "stop_voice":
             return t("config_page.hotkeys.stop_voice.label");
         case "toggle_voice_mute":
             return t("config_page.hotkeys.toggle_voice_mute.label");
-        case "toggle_tts":
-            return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.tts") });
-        case "toggle_rvc":
-            return t("config_page.hotkeys.toggle_voice_switch.label", { name: t("main_page.rvc") });
+        case "talk_ai_stop":
+        case "talk_ai_interrupt":
+        case "talk_ai_end_turn":
+        case "talk_ai_resume":
+            return t(`config_page.hotkeys.${actionKey}.label`);
         default:
-            return actionKey;
+            return isSavedPhraseId(actionKey) ? t("config_page.saved_phrases.hotkey_action", { number: savedPhraseNumber(actionKey) }) : actionKey;
     }
 };

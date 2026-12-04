@@ -12,6 +12,7 @@ export { Updater } from "./updater/Updater";
 export { Ocr } from "./ocr/Ocr";
 export { ExperimentalFeatures } from "./experimental_features/ExperimentalFeatures";
 export { TalkAi } from "./talk_ai/TalkAi";
+export { SavedPhrases } from "./saved_phrases/SavedPhrases";
 
 export { Tts } from "./tts/Tts";
 export { Rvc } from "./rvc/Rvc";

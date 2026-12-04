@@ -87,7 +87,14 @@ impl FakeTts {
                     socket.set_nonblocking(false).unwrap();
                     // As speech.cpp's own server does (#556, #738).
                     socket.set_nodelay(true).unwrap();
-                    let mut reader = BufReader::new(socket.try_clone().unwrap());
+                    // The request is read through the one handle the accept gave (#1663). A
+                    // second handle made by `try_clone` can be inherited on Windows
+                    // (rust-lang/rust#70719), and a child process takes every handle that can be:
+                    // a child a test starts while this thread runs (the RVC worker's stand-in,
+                    // `fake-speech-core`) would keep the connection open after the thread has
+                    // dropped it, and a client would wait for its read timeout instead of
+                    // hearing a crashed server.
+                    let mut reader = BufReader::new(&socket);
                     let mut line = String::new();
                     if reader.read_line(&mut line).is_err() {
                         return;

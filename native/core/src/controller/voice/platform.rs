@@ -12,7 +12,7 @@ use astarot_audio_routing::router::Output;
 use astarot_audio_routing::voice_route::{Gate, GatePair};
 use astarot_audio_routing::managed_vc::ManagedVcDevices;
 use astarot_audio_routing::windows_route::RouteDevices;
-use astarot_audio_routing::{Error, Result};
+use astarot_audio_routing::{Code, Error, Result};
 use astarot_ops::downloads::transport::Transport;
 use astarot_voice_conversion::DirectBackend;
 use astarot_voice_conversion::runtime::Target;
@@ -30,7 +30,7 @@ pub trait VoicePlatform: Send + Sync {
     fn gate(&self, app_dir: &Path) -> Arc<dyn Gate>;
     /// The microphone forwarded without conversion: to `output` (Windows) or into the managed
     /// route (Linux).
-    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> std::result::Result<Box<dyn DirectBackend>, String>;
+    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn DirectBackend>>;
     /// The capture and output devices of a conversion on a device route (Windows).
     fn route_devices(&self) -> Option<Arc<dyn RouteDevices>>;
     /// The capture of a conversion on the managed route and the managed VC input it plays into
@@ -40,6 +40,15 @@ pub trait VoicePlatform: Send + Sync {
     }
     /// The RVC worker the app ships (`build/astarot-rvc-worker`).
     fn rvc_worker(&self, app_dir: &Path) -> PathBuf;
+    /// The VOICEVOX worker the app ships (`build/astarot-voicevox-worker`, ADR-019), or `None` in a
+    /// package without it: in-app VOICEVOX is then not offered.
+    fn voicevox_worker(&self, _app_dir: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// How in-app VOICEVOX starts its worker: the owned child processes of the app.
+    fn voicevox_launcher(&self) -> Arc<dyn astarot_tts::in_app_voicevox::Launcher> {
+        Arc::new(astarot_tts::in_app_voicevox::OwnedLauncher)
+    }
     /// How the worker's runtime is downloaded.
     fn runtime_transport(&self) -> Arc<dyn Transport>;
     fn nvidia_driver(&self) -> bool;
@@ -64,16 +73,16 @@ pub struct NoGate;
 
 impl Gate for NoGate {
     fn inspect_pair(&self) -> Result<GatePair> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
     fn set_muted(&self, _: bool, _: (u64, u64)) -> Result<astarot_audio_routing::graph::GateState> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
     fn set_direct_muted(&self, _: bool, _: (u64, u64)) -> Result<astarot_audio_routing::graph::GateState> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
     fn resume(&self, _: (u64, u64), _: (u64, u64), _: bool) -> Result<GatePair> {
-        Err(Error::runtime("managed_endpoint_missing_or_invalid"))
+        Err(Error::new(astarot_audio_routing::Code::ManagedEndpointMissingOrInvalid))
     }
 }
 
@@ -86,12 +95,12 @@ impl VoicePlatform for NativeVoice {
         }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         {
-            let graph = astarot_audio_routing::pipewire::read_graph_data(true, None).map_err(|_| Error::runtime("source_bridge_graph_unavailable"))?;
+            let graph = astarot_audio_routing::pipewire::read_graph_data(true, None).map_err(|_| Error::new(astarot_audio_routing::Code::SourceBridgeGraphUnavailable))?;
             Ok(astarot_audio_routing::graph::sources(&graph))
         }
         #[cfg(not(any(windows, all(target_os = "linux", feature = "pipewire"))))]
         {
-            Err(Error::runtime("source_bridge_graph_unavailable"))
+            Err(Error::new(astarot_audio_routing::Code::SourceBridgeGraphUnavailable))
         }
     }
 
@@ -127,10 +136,10 @@ impl VoicePlatform for NativeVoice {
         }
     }
 
-    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> std::result::Result<Box<dyn DirectBackend>, String> {
+    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn DirectBackend>> {
         match output {
             Some(output) => {
-                let devices = self.route_devices().ok_or("source_bridge_linux_only")?;
+                let devices = self.route_devices().ok_or(Error::new(Code::SourceBridgeLinuxOnly))?;
                 Ok(Box::new(astarot_audio_routing::windows_route::WindowsBridge::new(output, devices, astarot_audio_routing::report::reporter())))
             }
             None => {
@@ -143,7 +152,7 @@ impl VoicePlatform for NativeVoice {
                 #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
                 {
                     let _ = app_dir;
-                    Err("source_bridge_linux_only".into())
+                    Err(Code::SourceBridgeLinuxOnly.into())
                 }
             }
         }
@@ -175,6 +184,10 @@ impl VoicePlatform for NativeVoice {
         crate::resources::locate(app_dir, &format!("build/{}", astarot_voice_conversion::worker::worker_name()))
     }
 
+    fn voicevox_worker(&self, app_dir: &Path) -> Option<PathBuf> {
+        Some(crate::resources::locate(app_dir, &format!("build/{}", astarot_voicevox::files::worker_name()))).filter(|path| path.is_file())
+    }
+
     fn runtime_transport(&self) -> Arc<dyn Transport> {
         Arc::new(astarot_ops::downloads::transport::Public {
             timeout: astarot_ops::downloads::transport::TIMEOUT,
@@ -202,8 +215,8 @@ struct SourceBridgeBackend(astarot_audio_routing::pipewire::bridge::SourceBridge
 
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 impl DirectBackend for SourceBridgeBackend {
-    fn start(&self, source: astarot_audio_routing::graph::Endpoint) -> std::result::Result<(), String> {
-        self.0.start(Some(source), None).map_err(|e| e.code)
+    fn start(&self, source: astarot_audio_routing::graph::Endpoint) -> astarot_voice_conversion::Result<()> {
+        Ok(self.0.start(Some(source), None)?)
     }
     fn stop(&self) {
         self.0.stop()

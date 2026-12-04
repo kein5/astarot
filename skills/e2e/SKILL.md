@@ -16,14 +16,14 @@ It covers these two E2E tests.
 
 The authoritative detailed steps are in each test's own documents. This skill does not copy the details of the steps, so that they are not maintained in two places.
 
-- The authoritative source for the real-app acceptance tests: [docs/voice-stack/linux-build-pipeline.md](../../docs/voice-stack/linux-build-pipeline.md), [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md), `python tools/native_acceptance.py --help`
+- The authoritative source for the real-app acceptance tests: [docs/internals/linux-build-pipeline.md](../../docs/internals/linux-build-pipeline.md), [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md), `python tools/native_acceptance.py --help`
 - The authoritative source for the SERGULATH real-machine suite: `README.md`, `docs/README.ja.md`, `docs/checks/e2e-suite.md` and `docs/checks/soak-and-upgrade.md` in the SERGULATH repository
 
 The E2E tests that CI runs automatically (the tests in `tests/integration/` that use Playwright and the real core, and the Windows installer update scenarios in `tests/installer/`) are handled by `voice-tests.yml` and `installer-update-tests.yml`, and are not part of this skill's steps.
 
 ## 1. When to run (how this connects to the release steps)
 
-Run the tests at the milestones below, together with the release steps ([skills/release/SKILL.md](../release/SKILL.md) and [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md)).
+Run the tests at the milestones below, together with the release steps ([skills/release/SKILL.md](../release/SKILL.md) and [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md)).
 
 | Occasion | What to run | Purpose |
 |---|---|---|
@@ -154,7 +154,7 @@ When you finish the E2E tests at a milestone, do not stop at posting the results
   - Once the results of a milestone's real-machine E2E tests are in (from the first SERGULATH check after `0.7.0-beta.1` was published onward), update the JSON for the E2E badge (pass or fail and the date of the last check) and the date of the last check, the counts and the record links in `docs/testing/overview.md` in a pull request.
   - Every value on the badge (passed, failed, the date checked) must be backed by a link to the record of an actual run. Do not count guesses or items that were not run as passed.
 - **Records of supported environments after a stable or hotfix version is published**
-  - To update the real-machine verification records in [docs/voice-stack/platform-verification.md](../../docs/voice-stack/platform-verification.md) and `site/en/guide/support.md` and `site/ja/guide/support.md`, follow "Update the support matrix after publishing" in [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md).
+  - To update the real-machine verification records in [docs/internals/platform-verification.md](../../docs/internals/platform-verification.md) and `site/en/guide/support.md` and `site/ja/guide/support.md`, follow "Update the support matrix after publishing" in [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md).
   - Use the URL of the issue or pull request comment where you posted the E2E results as the supporting link in the verification records.
 
 ---
@@ -170,14 +170,14 @@ When you finish the E2E tests at a milestone, do not stop at posting the results
 
 詳しい手順の正本はそれぞれの資料に置きます。このスキルに手順の細部を書き写して二重管理にしません。
 
-- 実アプリの受け入れテストの正本：[docs/voice-stack/linux-build-pipeline.md](../../docs/voice-stack/linux-build-pipeline.md)、[docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md)、`python tools/native_acceptance.py --help`
+- 実アプリの受け入れテストの正本：[docs/internals/linux-build-pipeline.md](../../docs/internals/linux-build-pipeline.md)、[docs/internals/release-candidates.md](../../docs/internals/release-candidates.md)、`python tools/native_acceptance.py --help`
 - SERGULATH実機スイートの正本：SERGULATHリポジトリの `README.md`、`docs/README.ja.md`、`docs/checks/e2e-suite.md`、`docs/checks/soak-and-upgrade.md`
 
 CIで自動実行するE2Eテスト（`tests/integration/` のPlaywright＋実コア試験、`tests/installer/` のWindowsインストーラー更新シナリオ）は `voice-tests.yml` と `installer-update-tests.yml` が受け持ち、このスキルの手順には含めません。
 
 ## 1. 実行する場面（リリース手順との接続）
 
-リリース手順（[skills/release/SKILL.md](../release/SKILL.md) と [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md)）と連動して、次の節目に実行します。
+リリース手順（[skills/release/SKILL.md](../release/SKILL.md) と [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md)）と連動して、次の節目に実行します。
 
 | 場面 | 対象 | 目的 |
 |---|---|---|
@@ -308,5 +308,5 @@ SERGULATHリポジトリのルートで実行します（ケース定義内の�
   - 節目の実機E2E（`0.7.0-beta.1` 公開後の初回SERGULATH確認以降）の結果がそろったら、E2Eシールド用のJSON（合否と最終確認日）と `docs/testing/overview.md` の最終確認日・件数・記録リンクをPRで更新します。
   - シールドに載せる値（合格・不合格・確認日）は、必ず実測の記録リンクを裏付けにします。推測や未実施の項目を合格に含めません。
 - **安定版・ホットフィックス公開後の対応環境記録**
-  - [docs/voice-stack/platform-verification.md](../../docs/voice-stack/platform-verification.md) の実機検証記録と、`site/en/guide/support.md`・`site/ja/guide/support.md` の更新手順は [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md) の「Update the support matrix after publishing」に従います。
+  - [docs/internals/platform-verification.md](../../docs/internals/platform-verification.md) の実機検証記録と、`site/en/guide/support.md`・`site/ja/guide/support.md` の更新手順は [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md) の「Update the support matrix after publishing」に従います。
   - E2Eテストの結果をポストしたIssueやPRのコメントURLを、検証記録の根拠リンクとして使います。

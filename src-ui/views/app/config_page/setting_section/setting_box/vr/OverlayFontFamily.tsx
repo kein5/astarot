@@ -21,7 +21,7 @@ export const OverlayFontFamily = () => {
 
     // Fonts can be added while the app runs; ask again each time the settings open.
     useEffect(() => {
-        if (currentIsOpenedConfigPage.data === true) getOverlayFontMissingLanguages();
+        if (currentIsOpenedConfigPage.data === true) void getOverlayFontMissingLanguages();
     }, [currentIsOpenedConfigPage.data]);
 
     const fonts = currentSelectableFontFamilyList.data ?? {};

@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-02",
+  "bundle": "m2m100_1.2B-onnx-int8",
+  "source": {
+    "repository": "facebook/m2m100_1.2B",
+    "revision": "7b36184180524c1a1bbfa37f120a608046250b98"
+  },
+  "files": {
+    "decoder_model_merged_quantized.onnx": "9f8abc001800df671e24687d35ba4d630f57a61dfc1e4f2454db80b046c8c4cd",
+    "encoder_model_quantized.onnx": "320d82d8ca70c3820d0986f45b654424b8feb16a445524d52da26d90e74b580f",
+    "tokenizer.json": "8829d6a6593a07e732769df78393f8724edbcd401a091afa8ae58944fffc91f6",
+    "vocab.json": "732227c79c616054e3111ac02aeac8fd134502c0a83a26f84c95ccd9bfc1f68a",
+    "vocabulary.data": "ad02d2373e9e957289da714d59e8421a7d19642fb7502bb76074d641b5ddb728"
+  },
+  "verified_max_difference": 8.106231689453125e-06,
+  "translator": "native/translate-onnx's astarot-translate (release-lto) on the CPU, built from develop 7b3a31f7e",
+  "environment": {
+    "system": "Linux",
+    "machine": "x86_64",
+    "processor": "AMD Ryzen 9 9950X3D 16-Core Processor",
+    "threads": 4,
+    "onnxruntime": "1.32.0 (PyPI wheel's libonnxruntime.so)",
+    "sacrebleu": "2.6.0"
+  },
+  "same_as_the_2026_11_15_export": {
+    "record": "results/vocabulary-shared/m2m100_1.2B.json (after)",
+    "identical_files": [
+      "vocabulary.data",
+      "tokenizer.json",
+      "vocab.json"
+    ],
+    "differing_files": [
+      "encoder_model_quantized.onnx",
+      "decoder_model_merged_quantized.onnx"
+    ]
+  },
+  "wmt20_full": {
+    "test_set": "WMT20 through sacrebleu 2.6.0, every sentence; BLEU char for Japanese, 13a for English; a failed translation counts as empty",
+    "measured_on_2026_11_21": {
+      "en-ja": {
+        "bleu": 35.17,
+        "chrf": 30.01
+      },
+      "ja-en": {
+        "bleu": 14.19,
+        "chrf": 41.0
+      }
+    },
+    "now": {
+      "en-ja": {
+        "sentences": 1000,
+        "bleu": 35.17,
+        "chrf": 30.01,
+        "failed": 0,
+        "errors": []
+      },
+      "ja-en": {
+        "sentences": 993,
+        "bleu": 14.19,
+        "chrf": 41.0,
+        "failed": 1,
+        "errors": [
+          "translation_unfinished"
+        ]
+      }
+    }
+  },
+  "memory": {
+    "method": "the staged folder loaded by astarot-translate; one sentence at a time, the first 30 WMT20 en-ja and ja-en sentences and 61 short ones after them (chosen by length: English 20 to 70 characters, Japanese 8 to 25); VmHWM read from /proc before the process closes; VmRSS sampled every 10 ms after the first sentence",
+    "runs": [
+      {
+        "vm_hwm": 2401570816,
+        "vm_hwm_after_first": 2401570816,
+        "rss_peak_while_translating": 2090979328,
+        "failed": 0,
+        "requests": 121
+      },
+      {
+        "vm_hwm": 2398961664,
+        "vm_hwm_after_first": 2397351936,
+        "rss_peak_while_translating": 2406776832,
+        "failed": 0,
+        "requests": 121
+      }
+    ]
+  }
+}

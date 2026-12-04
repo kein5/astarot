@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { atom, useAtom } from "jotai";
+import { createDomainStore } from "../../../logics/state/createDomainStore.ts";
 import { useI18n } from "@useI18n";
 import { useOthers } from "@logics_configs";
 import { useConsentDialog } from "../../../logics/common/useConsentDialog";
 import { TelemetryContents } from "../config_page/setting_section/setting_box/_components/telemetry/TelemetryContents";
 import * as styles from "../config_page/setting_section/setting_box/advanced_settings/VoiceSettings.css.ts";
-import * as dialogStyles from "../config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.css.ts";
+import * as dialogStyles from "../config_page/setting_section/setting_box/_components/app_dialog/AppDialog.css.ts";
 import * as noticeStyles from "./TelemetryNoticeController.css.ts";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../kit/index.ts";
+import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "astarot-segal";
 
 // Usage events are sent unless the user turns them off, but never before the user has
 // been told. This asks: why, what is sent, what is not, the event itself as this PC would
@@ -21,12 +21,20 @@ import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../k
 //
 // Put away for this run, outside the component: changing the UI language draws the main page
 // again (App.tsx), and a notice put away must not open again then (#563).
-const laterAtom = atom(false);
+const notice = createDomainStore("telemetryNotice", { later: false });
+
+// Whether the notice is settled for this run: answered (the backend has nothing pending), or put
+// away with "Decide later". The first-run setup opens by itself only after it (#1572, ★6 (a)).
+export const useTelemetryNoticeSettled = (): boolean => {
+    const { currentTelemetryNotice } = useOthers();
+    const later = notice.useValue("later");
+    return later || (currentTelemetryNotice.state === "ok" && currentTelemetryNotice.data?.pending === false);
+};
 
 export const TelemetryNoticeController = () => {
     const { t } = useI18n();
     const { currentTelemetryNotice, setTelemetryNotice, getTelemetry } = useOthers();
-    const [later, setLater] = useAtom(laterAtom);
+    const later = notice.useValue("later"), setLater = notice.setters.later;
     const pending = !later && currentTelemetryNotice.state === "ok" && currentTelemetryNotice.data?.pending === true;
     const { dialog } = useConsentDialog(pending);
     const [answered, setAnswered] = useState(false);
@@ -40,7 +48,7 @@ export const TelemetryNoticeController = () => {
         setAnswered(true);
         await setTelemetryNotice({ send });
         // The switch in the settings shows the same choice.
-        getTelemetry();
+        void getTelemetry();
     };
     // Not once an answer is on its way: that answer stands.
     const putAway = () => { if (!answered) setLater(true); };

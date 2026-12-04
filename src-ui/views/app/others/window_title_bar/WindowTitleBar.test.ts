@@ -8,11 +8,13 @@ import * as closeBehavior from "../../../../logics/common/closeBehavior.ts";
 
 async function titleBar(hides: boolean | null, inSettingsWindow = false, maximized = false) {
     const runtime = hooks(), calls: string[] = [];
+    // What the title bar asks with whether closing keeps the app in the tray; none for the usual question.
+    let asks: (() => Promise<unknown>) | undefined;
     const { WindowTitleBar } = await loadModule<typeof import("./WindowTitleBar.tsx")>(new URL("./WindowTitleBar.tsx", import.meta.url), runtime, {
         "@logics_common": { useWindow: () => ({ asyncCloseApp: () => calls.push("close"), asyncToggleMaximizeApp: () => calls.push("maximize"),
             asyncMinimizeApp: () => calls.push("minimize") }), useWindowMaximized: () => maximized },
         "../../../../logics/common/closeBehavior.ts": { closeButtonLabelKey: closeBehavior.closeButtonLabelKey,
-            useCloseHides: (ask?: () => Promise<unknown>) => { if (ask) calls.push("not asked"); return hides; } },
+            useCloseHides: (ask?: () => Promise<unknown>) => { asks = ask; if (ask) calls.push("not asked"); return hides; } },
         "../../../../logics/common/settingsWindow.ts": { isSettingsWindow: () => inSettingsWindow },
     });
     // The tooltip is drawn as an element named "tooltip" that keeps the bubble's words (hookHarness).
@@ -24,7 +26,7 @@ async function titleBar(hides: boolean | null, inSettingsWindow = false, maximiz
     const title = find(runtime.render(WindowTitleBar), node => node.type === "span")?.props.children;
     // The icon each button draws, by its class (the icons themselves are stand-ins).
     const icons = tips.map(tip => find(tip.button.props.children, node => typeof node.props?.className === "string")?.props.className);
-    return { tips, calls, title, icons };
+    return { tips, calls, title, icons, asks: () => asks };
 }
 
 test("each button of the title bar shows its name as a tooltip under it", async () => {
@@ -49,11 +51,15 @@ test("where closing keeps the app in the tray, the close button's tooltip says s
 // #1236: the settings window's title bar names it, and its close button closes only it, so it does
 // not ask whether closing keeps the app in the tray.
 test("the settings window's title bar names it, and its close button says it closes the settings", async () => {
-    const { tips, calls, title } = await titleBar(false, true);
+    const { tips, calls, title, asks } = await titleBar(false, true);
     assert.equal(title, "studio.settings_window_title");
     assert.equal(tips[2].words, "studio.close_settings");
     assert.ok(calls.includes("not asked"));
-    assert.equal((await titleBar(false)).title, "ASTAROT");
+    // Its own answer to the question: closing it never keeps the app in the tray.
+    assert.equal(await asks()?.(), false);
+    const main = await titleBar(false);
+    assert.equal(main.title, "ASTAROT");
+    assert.equal(main.asks(), undefined, "the main window asks the usual question");
 });
 
 // #1258: the middle button draws what pressing it does, as Windows does: a square while the window

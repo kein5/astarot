@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, draw, stubGlobals, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 
 // The word filter's registered words and the sent message format's other examples fold as the
 // rest of the settings do, with the app's one fold (#820): a bar for the list of words, the
@@ -18,7 +17,7 @@ async function wordFilter(context: Parameters<typeof stubGlobals>[0], words: str
     const store = { opened, updates: [] as boolean[] };
     let draft: string[] | null = null;
     const state = { currentMicWordFilterList: { data: words }, setMicWordFilterList() {} };
-    const { WordFilter } = await loadModule<typeof import("./word_filter/WordFilter.tsx")>(new URL("./word_filter/WordFilter.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    const { WordFilter } = await loadModule<typeof import("./word_filter/WordFilter.tsx")>(new URL("./word_filter/WordFilter.tsx", import.meta.url), runtime, { "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
         "@useI18n": { useI18n: () => ({ t }) },
         "@logics_configs": { useTranscription: () => state },
         "@store": { useStore_IsOpenedMicWordFilterList: () => ({ currentIsOpenedMicWordFilterList: { data: store.opened },
@@ -82,22 +81,26 @@ test("with no word the bar says 0 and, opened, that there is none; adding words 
 
 const defaults = { message: { prefix: "", suffix: "" }, separator: "\n", translation: { prefix: "", suffix: "", separator: "\n" }, translation_first: false };
 
-async function messageFormat(format_id: "send" | "received", shown: "Simplified" | "All", data = defaults) {
+// The received format's own default, told apart from the sent one's.
+const receivedDefaults = { ...defaults, separator: " ", translation: { prefix: "(", suffix: ")", separator: "\n" } };
+
+async function messageFormat(format_id: "send" | "received", shown: "Simplified" | "All", data = defaults, language = "ja") {
     const runtime = hooks();
     const views = { data: { send: shown, received: "Simplified" } }, updates: unknown[] = [], drafts: (typeof defaults)[] = [];
-    const { MessageFormat } = await loadModule<typeof import("./message_format/MessageFormat.tsx")>(new URL("./message_format/MessageFormat.tsx", import.meta.url), runtime, { "../../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    const { MessageFormat } = await loadModule<typeof import("./message_format/MessageFormat.tsx")>(new URL("./message_format/MessageFormat.tsx", import.meta.url), runtime, { "../field_problem/FieldProblem": { FieldProblem: "field-problem" },
         "react-i18next": { useTranslation: () => ({ t }) },
         "@store": { useStore_IsBreakPoint: () => ({ currentIsBreakPoint: { data: false } }),
             useStore_MessageFormat_ExampleViewFilter: () => ({ currentMessageFormat_ExampleViewFilter: views,
                 updateMessageFormat_ExampleViewFilter: (next: typeof views.data) => { updates.push(next); views.data = next; } }) },
-        "@logics_configs": { useAppearance: () => ({ currentUiLanguage: { data: "ja" } }) },
-        "@ui_configs": { ui_configs: { send_message_format_parts: defaults, received_message_format_parts: defaults } },
+        "@logics_configs": { useAppearance: () => ({ currentUiLanguage: { data: language } }) },
+        "@ui_configs": { ui_configs: { send_message_format_parts: defaults, received_message_format_parts: receivedDefaults } },
         "@common_components": { ResetButton: "reset" },
         [draftPath]: { useSettingsDraft: () => ({ draft: null, setDraft: (value: typeof defaults) => drafts.push(value), change: (value: typeof defaults) => drafts.push(value), submit() {}, commit() {}, navigationDialog: null }) },
         "../_atoms/_entry/_Entry": { _Entry: "entry" },
         "../fold/Fold": { Fold: "fold" },
     });
-    const props = { variable: { state: "ok", data }, setFunction: async () => true, format_id, label: "Format" };
+    // The form's writes go unanswered: the tests draw the page, and no core runs.
+    const props = { variable: { state: "ok", data }, setFunction: () => new Promise<never>(() => {}), format_id, label: "Format" };
     // ExampleComponent and InputComponent are private to MessageFormat: drawn with the props its parent gives them.
     const examples = () => draw(findIn(runtime.render(MessageFormat, props), node => componentName(node) === "ExampleComponent"));
     const input = () => draw(findIn(runtime.render(MessageFormat, props), node => componentName(node) === "InputComponent"));
@@ -148,4 +151,46 @@ test("the message format's swap names both parts in their order and swaps by poi
         assert.deepEqual(held, ["Enter", " "]);
         assert.deepEqual(s.drafts.map(draft => draft.translation_first), [!first, !first, !first]);
     }
+});
+
+const exampleTexts = (tree: TreeNode) => nodesIn(tree).filter(node => node.props?.className === "example_text").map(node => node.props.children);
+
+test("in English the examples start from English, and with the translation first it comes before the original", async () => {
+    const format = { message: { prefix: "[", suffix: "]" }, separator: " | ", translation: { prefix: "(", suffix: ")", separator: "/" }, translation_first: false };
+    const english = await messageFormat("send", "All", format, "en");
+    assert.deepEqual(exampleTexts(english.examples()), ["[Hello] | (こんにちは)", "[Hello] | (こんにちは/안녕하세요/Bonjour)",
+        "(こんにちは/안녕하세요/Bonjour)", "(こんにちは)", "[Hello]"]);
+    const first = await messageFormat("send", "All", { ...format, translation_first: true }, "en");
+    assert.deepEqual(exampleTexts(first.examples()), ["(こんにちは) | [Hello]", "(こんにちは/안녕하세요/Bonjour) | [Hello]",
+        "(こんにちは/안녕하세요/Bonjour)", "(こんにちは)", "[Hello]"]);
+    // Japanese starts from Japanese.
+    const japanese = await messageFormat("received", "Simplified", format);
+    assert.deepEqual(exampleTexts(japanese.examples()), ["[こんにちは] | (Hello)", "[こんにちは]", "(Hello)"]);
+});
+
+test("closing the sent format's other examples keeps them closed in the app's state", async () => {
+    const s = await messageFormat("send", "All");
+    findIn(s.examples(), node => node.type === "fold").props.onToggle({ currentTarget: { open: false } });
+    assert.deepEqual(s.updates, [{ send: "Simplified", received: "Simplified" }]);
+    assert.equal(findIn(s.examples(), node => node.type === "fold").props.open, false);
+});
+
+test("the format's texts take a typed \\n as a line break, an emptied text as empty, and the separator between the parts", async () => {
+    const s = await messageFormat("send", "Simplified", { ...defaults, message: { prefix: "[", suffix: "]" } });
+    const entry = (name: string) => findIn(s.input(), node => node.type === "entry"
+        && node.props["aria-label"] === `config_page.others.message_format_common.settings.${name}`);
+    entry("between").props.onChange({ target: { value: " \\n " } });
+    assert.equal(s.drafts.at(-1)?.separator, " \n ");
+    entry("before_original").props.onChange({ target: { value: "" } });
+    assert.deepEqual(s.drafts.at(-1)?.message, { prefix: "", suffix: "]" });
+    entry("between_translations").props.onChange({ target: { value: " / " } });
+    assert.deepEqual(s.drafts.at(-1)?.translation, { ...defaults.translation, separator: " / " });
+});
+
+test("the received format resets to the received default, not the sent one", async () => {
+    const s = await messageFormat("received", "Simplified", { ...defaults, separator: " | " });
+    findIn(s.input(), node => node.type === "reset").props.onClickFunction();
+    assert.deepEqual(s.drafts, [receivedDefaults]);
+    // The received format has no separator between translations.
+    assert.equal(find(s.input(), node => node.props?.["aria-label"] === "config_page.others.message_format_common.settings.between_translations"), null);
 });

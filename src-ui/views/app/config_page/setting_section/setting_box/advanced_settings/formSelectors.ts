@@ -1,4 +1,4 @@
-// The kit's parts (views/kit) draw themselves, so the settings forms' rules for their own native
+// The kit's parts (Segal, packages/segal) draw themselves, so the settings forms' rules for their own native
 // controls (VoiceSettings.css.ts) leave them alone: a button, a switch, a toggle or a toggle group's
 // item (all <button>s), a field, a textarea or a select named by the kit's data-slot, the options and
 // groups of the kit's select, and the focus ring and the dimming the kit's parts draw for themselves.

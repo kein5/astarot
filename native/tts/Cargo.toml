@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Speech synthesis requests, speech scheduling and PCM hand-off for ASTAROT (codename Forau)"
 edition = "2024"
 rust-version = "1.92"
-license = "MIT"
+license.workspace = true
 publish = false
 
 [lib]
@@ -13,19 +13,27 @@ name = "astarot_tts"
 [dependencies]
 # The names the app goes by outside its code (ADR-014): the timing record's variables.
 astarot-app-identity = { path = "../app-identity" }
-serde = { version = "1", features = ["derive"] }
+# The connections to the speech.cpp servers (#1343).
+astarot-net-transport = { path = "../net-transport" }
+# The macro that makes the table of the crate's codes (#1350). It has no dependencies.
+astarot-error-codes = { path = "../error-codes" }
+# In-app VOICEVOX (ADR-019): the worker's pipe contract, the characters' restrictions in the
+# catalog, and the owned child process the worker runs as.
+astarot-voicevox = { path = "../voicevox" }
+astarot-model-catalog = { path = "../model-catalog" }
+astarot-ops = { path = "../ops" }
+# The saved phrases' audio files (#1746): the WAV reader and writer the RVC worker already ships.
+hound = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 # arbitrary_precision keeps integer literals beyond u64 as integers, as Python's json does.
-serde_json = { version = "1", features = ["arbitrary_precision"] }
-uuid = { version = "1", features = ["v4"] }
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
+libc = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_IO", "Win32_System_Performance"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_Performance"] }
 
-[profile.dev]
-opt-level = 1
-
-# This crate is not part of any workspace (the application crate lives in src-tauri).
-[workspace]
+[dev-dependencies]
+tempfile = { workspace = true }

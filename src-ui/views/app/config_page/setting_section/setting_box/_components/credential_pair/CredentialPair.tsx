@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@useI18n";
-import { useStdoutToPython } from "@useStdoutToPython";
-import { useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
-import type { DraftState, DraftWriteValue } from "../../../../../../../logics/voice/useSettingsDraft";
+import { lineOf, requestCommand } from "../../../../../../../logics/common/ipcClient.ts";
+import type { WriteOptions } from "../../../../../../../logics/common/ipcClient.ts";
+import { ifDrafted, useSettingsDraft } from "../../../../../../../logics/voice/useSettingsDraft";
 import { endpointDescription, endpointNotices } from "../../../../../../../logics/common/endpointPrivacy";
 import { AuthKeyContainer, EntryWithSaveButtonContainer } from "../../_templates/Templates";
 import { useHintDescriptions } from "../hint/Hint";
-import { awaitInlineAnswer, refusalKeys } from "../../../../../../../logics/configs/fieldErrors.ts";
+import { saveFailureText } from "../../../../../../../logics/configs/saveMachine.ts";
+import { INLINE } from "../../../../../../../logics/errors/inlineSave.ts";
 import * as styles from "./CredentialPair.css.ts";
 
 // The endpoint and its key, saved together.
@@ -31,16 +32,9 @@ export interface CredentialPairProps<B extends string> {
     keepUrlDescription?: boolean;
 }
 
-const isCredential = (value: DraftWriteValue<Credential>): value is Credential =>
-    typeof value === "object" && value !== null && typeof value.url === "string" && typeof value.auth_key === "string";
-
-// The value of a field as the form saves it: the record the backend answered, or a copy of it.
-const isAnswer = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null;
-
 export const CredentialPair = <B extends string>({ settings, base, provider, section, keepUrlDescription = false }: CredentialPairProps<B>) => {
     const { t } = useI18n();
     const hints = useHintDescriptions() && !keepUrlDescription;
-    const { asyncStdoutToPython } = useStdoutToPython();
     const [error, updateError] = useState<unknown>(null);
     // Explicit input may equal the saved key; equality alone cannot prove reentry.
     const enteredKey = useRef<object | null>(null);
@@ -50,10 +44,9 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
     const ready = url.state !== "pending" && key.state !== "pending";
     const requiresKey = (value: Credential) => !!saved.auth_key && value.url.trim() !== saved.url.trim() && !value.auth_key.trim();
     const canSave = (value: Credential) => ready && !requiresKey(value);
-    const write = async (value: DraftWriteValue<Credential>) => {
-        // The form sends its draft, the pair.
-        if (!isCredential(value)) throw new TypeError("There is no pair of an endpoint and a key to save.");
-        if (!canSave(value)) return false;
+    // Sent only for a pair that can be saved: the form's commit and the fields' save check canSave
+    // first, on the same draft.
+    const write = async (value: Credential, given: WriteOptions) => {
         const submittedKey = enteredKey.current;
         const urlChanged = value.url.trim() !== saved.url.trim(), keyChanged = value.auth_key !== saved.auth_key;
         const pairChanged = urlChanged && (keyChanged || !!value.auth_key);
@@ -68,15 +61,11 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
             endpoint = `/${value.auth_key ? "set" : "delete"}/data/${provider}_auth_key`;
             data = value.auth_key || undefined;
         }
-        // The refusal of this save is said under the pair, not as a notice too (fieldErrors.ts).
-        const settle = awaitInlineAnswer(endpoint);
-        const response = await asyncStdoutToPython(endpoint, data);
-        const reply = typeof response === "object" && response !== null ? response : null;
-        if (!(reply?.status && reply.status !== 200)) settle();
-        if (reply?.status !== 200) {
-            updateError((isAnswer(reply?.result) ? reply.result.error_code : undefined) || "save_unconfirmed");
-            return response;
-        }
+        // The refusal of this save is said under the pair, not as a notice too (#1328).
+        const response = lineOf(await requestCommand(endpoint, data, { ...given, ...INLINE }));
+        const reply = typeof response === "object" ? response : null;
+        // A refusal is the form's failed save (saveMachine.ts), said under the pair below.
+        if (reply?.status !== 200) return response;
         if (enteredKey.current === submittedKey) enteredKey.current = null;
         // Object.assign copies what a spread copies, from any value.
         const canonical: Readonly<Record<string, unknown>> = pairChanged ? Object.assign({}, reply.result) : {
@@ -90,12 +79,13 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
         // Discard (including the leave dialog) restores this exact saved object.
         if (form.draft === saved) enteredKey.current = null;
     }, [form.draft, saved]);
-    if (!form.draft) return null;
-    // The draft of this render; the fields' handlers read the same one.
+    // The draft of this render; the fields' handlers read the same one. The saved pair is always
+    // there, so is the draft.
     const draft = form.draft;
-    // There is always a draft while the fields are shown: it is the saved pair until edited.
-    const edited = (name: CredentialField, value: string, restore: Partial<Credential>) => (previous: DraftState<Credential>) =>
-        previous && { ...previous, [name]: value, ...restore };
+    // The edit goes to the draft the hook holds, which it makes from the saved pair a render after the
+    // fields first show that pair; a missing one is left as it is (ifDrafted, #1655 ★4).
+    const edited = (name: CredentialField, value: string, restore: Partial<Credential>) =>
+        ifDrafted<Credential>(previous => ({ ...previous, [name]: value, ...restore }));
     const field = (name: CredentialField) => ({
         label: label(name), variable: draft[name], state: form.saving || !ready ? "pending" : "ok",
         onChangeFunction: (value: string) => {
@@ -114,13 +104,14 @@ export const CredentialPair = <B extends string>({ settings, base, provider, sec
             const keptKey = !draft.auth_key.trim() && !!saved.auth_key && draft.url.trim() === saved.url.trim();
             if (!keptKey) return form.commit();
             enteredKey.current = null;
-            form.change(previous => previous && { ...previous, auth_key: saved.auth_key });
+            form.change(ifDrafted(previous => ({ ...previous, auth_key: saved.auth_key })));
         },
         onRevert: () => { enteredKey.current = null; form.discard(); },
         remove_border_bottom: true,
     });
-    // A save the core refused, said under the pair in the words of its code.
-    const problem = form.saveState === "save_failed" && typeof error === "string" ? t(refusalKeys(error)) : null;
+    // A save the core refused, said under the pair in the words of its code, or one not sent or not
+    // answered in time, as every form says it (saveMachine.ts).
+    const problem = saveFailureText(t, form.failure);
     // On a page that keeps descriptions out of sight (#614) the URL's description is its hint,
     // and the warning about plain HTTP on the LAN stays under the label as a warning.
     const urlDescription = t(`config_page.${section}.${provider}_url.desc`);

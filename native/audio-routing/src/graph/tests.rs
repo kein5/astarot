@@ -1,3 +1,4 @@
+use crate::code::Code;
 use serde_json::json;
 
 use super::*;
@@ -69,7 +70,7 @@ fn ipc_identity_keeps_64_bit_serials_and_refuses_lookalikes() {
         json!({"cookie": "1", "serial": "2", "name": "", "media_class": "Audio/Source"}),
     ];
     for value in bad {
-        assert_eq!(parse_source(&value).unwrap_err(), Error::value("source_bridge_source_invalid"), "{value}");
+        assert_eq!(parse_source(&value).unwrap_err(), Error::new(Code::SourceBridgeSourceInvalid), "{value}");
     }
 }
 
@@ -104,7 +105,7 @@ fn default_output_reads_subject_zero_and_falls_back_to_configured() {
         json!([{"subject": 5, "key": "default.audio.sink", "value": {"name": "other"}}, {"subject": 0, "key": "default.configured.audio.sink", "value": "{\"name\":\"speakers\"}"}]),
     );
     assert_eq!(default_output(&data).unwrap(), "speakers");
-    assert_eq!(default_output(&graph()).unwrap_err(), Error::speech("output_missing"));
+    assert_eq!(default_output(&graph()).unwrap_err(), Error::new(Code::OutputMissing));
 }
 
 #[test]
@@ -141,7 +142,7 @@ fn managed_route_requires_every_endpoint_exactly_once() {
     for fault in faults {
         let mut data = managed();
         fault(&mut data);
-        assert_eq!(parse_managed(&data, false).unwrap_err(), Error::runtime("managed_endpoint_missing_or_invalid"));
+        assert_eq!(parse_managed(&data, false).unwrap_err(), Error::new(Code::ManagedEndpointMissingOrInvalid));
     }
 }
 
@@ -173,8 +174,8 @@ fn bridge_links_need_complete_owned_links() {
     let sink = vc_sink(&graph()).unwrap();
     let playback = bridge_links(&bridged(""), &source, &sink, "tag", 1234, true).unwrap();
     assert_eq!(playback.serial, 121);
-    assert_eq!(bridge_links(&bridged(""), &source, &sink, "tag", 1234, false).unwrap_err(), Error::runtime("source_bridge_mute_unconfirmed"));
-    assert_eq!(bridge_links(&bridged(""), &source, &sink, "tag", 99, true).unwrap_err(), Error::runtime("source_bridge_stream_owner_invalid"));
+    assert_eq!(bridge_links(&bridged(""), &source, &sink, "tag", 1234, false).unwrap_err(), Error::new(Code::SourceBridgeMuteUnconfirmed));
+    assert_eq!(bridge_links(&bridged(""), &source, &sink, "tag", 99, true).unwrap_err(), Error::new(Code::SourceBridgeStreamOwnerInvalid));
     for (fault, code) in [
         ("missing_link", "source_bridge_links_missing"),
         ("wrong_link", "source_bridge_links_invalid"),
@@ -182,11 +183,11 @@ fn bridge_links_need_complete_owned_links() {
         ("owner", "source_bridge_stream_owner_invalid"),
         ("state", "source_bridge_links_invalid"),
     ] {
-        assert_eq!(bridge_links(&bridged(fault), &source, &sink, "tag", 1234, true).unwrap_err(), Error::runtime(code), "{fault}");
+        assert_eq!(bridge_links(&bridged(fault), &source, &sink, "tag", 1234, true).unwrap_err().code(), code, "{fault}");
     }
     let mut replaced = bridged("");
     replaced[1]["info"]["props"]["object.serial"] = json!(999);
-    assert_eq!(bridge_links(&replaced, &source, &sink, "tag", 1234, true).unwrap_err(), Error::runtime("source_bridge_endpoint_changed"));
+    assert_eq!(bridge_links(&replaced, &source, &sink, "tag", 1234, true).unwrap_err(), Error::new(Code::SourceBridgeEndpointChanged));
 }
 
 #[test]

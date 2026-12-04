@@ -43,22 +43,21 @@ pub fn stand_ins(state: &Path) -> Services {
     audio.set_outputs(Some(&[(OUTPUT, OUTPUT)]));
     let voice = fake_voice::FakeVoice::new();
     voice.set_outputs(&[OUTPUT]);
-    Services {
+    Services::default().with(|s| {
         // OSC goes out through the real sender of the adapters crate, without mDNS.
-        osc: fake_osc::factory(false).0,
-        translation_transport: astarot_translation::http::loopback_only(),
-        transcription_transport: astarot_translation::http::loopback_only(),
-        translation_endpoints: astarot_translation::providers::Endpoints::all_at("http://provider.invalid"),
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at("http://provider.invalid"),
-        audio: audio.platform(),
-        vr: Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default()),
-        vr_panel_surface: None,
-        steamvr_poll: Duration::from_millis(200),
-        transcription_capture: fake_capture::FakeCapture::new().factory(),
-        voice: voice.platform(),
-        secret_store: astarot_core::config::secrets::MemoryStore::new().system_source(),
-        telemetry_forced_off: Arc::new(|| true),
-        translation_weight_available: Arc::new(move |weight| present.iter().any(|listed| listed == weight)),
-        ..Services::default()
-    }
+        s.adapters.osc = fake_osc::factory(false).0;
+        s.translation.transport = astarot_translation::http::loopback_only();
+        s.transcription.transport = astarot_translation::http::loopback_only();
+        s.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
+        s.audio = audio.platform();
+        s.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+        s.vr.panel_surface = None;
+        s.vr.steamvr_poll = Duration::from_millis(200);
+        s.transcription.capture = fake_capture::FakeCapture::new().factory();
+        s.voice = voice.platform();
+        s.secret_store = astarot_core::config::secrets::MemoryStore::new().system_source();
+        s.ops.telemetry_forced_off = Arc::new(|| true);
+        s.translation.weight_available = Arc::new(move |weight| present.iter().any(|listed| listed == weight));
+    })
 }

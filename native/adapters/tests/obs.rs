@@ -23,8 +23,9 @@ fn fixture(name: &str) -> String {
 }
 
 #[test]
-fn the_page_is_the_python_page_byte_for_byte() {
-    // Made by `_build_overlay_html` of the Python implementation with the same values.
+fn the_page_is_the_python_page_with_the_speakers() {
+    // Made by `_build_overlay_html` of the Python implementation with the same values, and the
+    // line of who spoke added since (#1035).
     assert_eq!(build_overlay_html(&ObsPageSettings::default(), "tok_EN-123"), fixture("obs_page_default.html"));
     let custom = ObsPageSettings {
         websocket_port: 9876,
@@ -55,7 +56,18 @@ fn an_open_page_refreshes_the_port_without_a_notification() {
     // The page's script runs under Node ([`test_obs_reconnect.py`] of the Python backend did the same).
     //
     // [`test_obs_reconnect.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/test/test_obs_reconnect.py
-    let script = format!("{}/tests/fixtures/obs_reconnect.mjs", env!("CARGO_MANIFEST_DIR"));
+    run_page_script("obs_reconnect.mjs");
+}
+
+#[test]
+fn the_page_says_who_spoke() {
+    // #1035: the labels of the voices, and the names when the message carries them.
+    run_page_script("obs_speakers.mjs");
+}
+
+/// Runs a fixture script under Node with the page on its input.
+fn run_page_script(name: &str) {
+    let script = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     if !std::path::Path::new(&script).exists() {
         return;
     }
@@ -236,12 +248,7 @@ fn the_connection_metadata_needs_a_bearer_token() {
     server.stop();
 }
 
-// Run on Windows for the first time in CI (#884), the reply to one of several requests in a row
-// came back as a connection reset (WSAECONNRESET) there; one request alone does not. Whether the
-// server closes a connection with data still unread on Windows is to be found out on a Windows
-// PC, as it could cost an OBS browser source its page. Until then these two are left out there.
 #[test]
-#[cfg_attr(windows, ignore = "connection reset on Windows when requests follow each other (#884)")]
 fn health_stays_public_and_other_paths_are_not_found() {
     let (server, port) = server_with(TOKEN);
     for query in ["", "?token=wrong"] {
@@ -312,6 +319,22 @@ fn closed(stream: &mut TcpStream) -> bool {
     }
 }
 
+/// A process that waits about 10 seconds, started the way the app starts its helpers. A child
+/// process on Windows takes every handle of ours that can be inherited.
+fn waiting_child() -> std::process::Child {
+    let mut command = if cfg!(windows) {
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "11", "127.0.0.1"]);
+        ping
+    } else {
+        let mut sleep = std::process::Command::new("sleep");
+        sleep.arg("10");
+        sleep
+    };
+    use std::process::Stdio;
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+}
+
 #[test]
 fn stop_retires_incomplete_request_lines_and_headers() {
     for prefix in ["", "GET /obs", "GET /obs HTTP/1.0\r\nHost: 127.0.0.1\r\n"] {
@@ -363,12 +386,7 @@ fn the_total_deadline_closes_a_client_that_drips_its_headers() {
     server.stop();
 }
 
-// Run on Windows for the first time in CI (#884), the reply to one of several requests in a row
-// came back as a connection reset (WSAECONNRESET) there; one request alone does not. Whether the
-// server closes a connection with data still unread on Windows is to be found out on a Windows
-// PC, as it could cost an OBS browser source its page. Until then these two are left out there.
 #[test]
-#[cfg_attr(windows, ignore = "connection reset on Windows when requests follow each other (#884)")]
 fn a_completed_request_releases_its_slot_and_the_server_restarts() {
     let (server, port) = server_with(TOKEN);
     for _ in 0..40 {
@@ -446,6 +464,47 @@ mod https {
         let _ = stream.read_to_end(&mut reply);
         assert!(!String::from_utf8_lossy(&reply).contains("secret-token"));
         assert!(!reply.starts_with(b"HTTP/1.0 200"));
+        server.stop();
+    }
+
+    // #1073: a process started while a request is open must not keep that request's connection.
+    // On Windows a child process takes every handle that can be inherited, and a socket's copy
+    // made by `try_clone` can be (rust-lang/rust#70719). The server closed its handles, but the
+    // connection stayed open in the child and was reset when the child exited, so a client
+    // reading the reply to its end failed with WSAECONNRESET (10054). The Node tests in this file
+    // start such children while other tests' requests are open. HTTPS is used only because a
+    // finished handshake shows that the server has taken the connection.
+    #[test]
+    fn a_child_process_started_during_a_request_does_not_keep_it_open() {
+        let (server, port, cert) = https_server();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let connection =
+            rustls::ClientConnection::new(common::client_config(&cert), ServerName::try_from("127.0.0.1").unwrap())
+                .unwrap();
+        let mut tls = rustls::StreamOwned::new(connection, tcp);
+        while tls.conn.is_handshaking() {
+            tls.conn.complete_io(&mut tls.sock).unwrap();
+        }
+        let mut child = waiting_child();
+        tls.write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+        let started = Instant::now();
+        let mut reply = Vec::new();
+        match tls.read_to_end(&mut reply) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && !reply.is_empty() => {}
+            Err(e) => panic!("the reply did not arrive: {e}"),
+        }
+        // The connection itself ends with the reply, not when the child exits.
+        let mut rest = [0u8; 16];
+        let end = tls.sock.read(&mut rest);
+        let waited = started.elapsed();
+        let child_running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(parse_response(&reply).status, 200);
+        assert!(matches!(end, Ok(0)), "the connection did not end with the reply: {end:?} after {waited:?}");
+        assert!(child_running, "the child exited before the connection ended, so nothing was checked");
         server.stop();
     }
 

@@ -35,10 +35,10 @@ const canvas = `--${token(read("MainPage.css.ts"), /backgroundColor:\s*vars\.(\w
 const tokens = (css: string) => css.replace(/\bvars\.(\w+)/g, "var(--$1)").replace(/backgroundColor:|background:/g, "background:").replace(/"&:(hover|active)": \{/g, "&:$1 {");
 const top = tokens(read("main_section/top_bar/right_side_components/_buttons/OpenQuickSettingButton.css.ts"));
 // The quick settings' rows are the kit's Toggle (D-27): its surface at rest and under the pointer.
-const toggle = tokens(read("../../kit/Toggle.css.ts"));
+const toggle = tokens(read("../../../../packages/segal/src/Toggle.css.ts"));
 const toggleBase = toggle.slice(toggle.indexOf("base: {"), toggle.indexOf("variants: {"));
 // The update modal's close button is the kit's plain Button (decided on 2026-11-25).
-const close = tokens(read("../../kit/Button.css.ts").split("plain: {")[1].split("quiet: {")[0]);
+const close = tokens(read("../../../../packages/segal/src/Button.css.ts").split("plain: {")[1].split("quiet: {")[0]);
 const off = token(top.split("is_disabled}`]: {")[1].split("}")[0], fg);
 const messages = tokens(read("main_section/message_container/log_box/message_container/MessageContainer.css.ts").split("export const category = style({")[1]);
 const pairs = [

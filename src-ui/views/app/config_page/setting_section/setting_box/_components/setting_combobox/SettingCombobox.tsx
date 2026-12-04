@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Combobox } from "../../../../../../kit/index.ts";
-import type { ComboboxGroup, ComboboxOption } from "../../../../../../kit/index.ts";
+import { Combobox } from "astarot-segal";
+import type { ComboboxGroup, ComboboxOption } from "astarot-segal";
 import * as styles from "./SettingCombobox.css.ts";
 
 // One choice of a settings row, by the row family's names, as RadioButton takes them: the id it
@@ -50,8 +50,7 @@ export const SettingCombobox = (props: SettingComboboxProps) => {
             <Combobox
                 value={typeof value === "string" ? value : undefined}
                 onValueChange={props.selectFunction}
-                groups={groups}
-                options={groups ? undefined : (props.options ?? []).map(optionOf)}
+                {...groups ? { groups } : { options: (props.options ?? []).map(optionOf) }}
                 placeholder={props.placeholder}
                 searchLabel={props.search_label}
                 searchPlaceholder={props.search_placeholder}

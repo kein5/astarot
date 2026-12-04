@@ -5,7 +5,7 @@ import { getDefaultStore } from "jotai";
 import type { Atom, WritableAtom } from "jotai";
 import { createRoot } from "react-dom/client";
 import i18n from "../../../locales/config";
-import { Atom_IoFlow, Atom_IoTraces, dynamicStoreRegistry } from "../../../src-ui/logics/store";
+import { Atom_IoFlow, Atom_IoTraces, dynamicStoreAtoms } from "../../../src-ui/logics/store";
 import "../../../src-ui/views/app/_index_css/root.css";
 import { VrIoFlowWindow } from "../../../src-ui/views/vr/VrIoFlowWindow";
 import layout from "../../../src-ui/views/vr/vr_layout.json";
@@ -14,8 +14,8 @@ import sample from "../../voice/fixtures/io_flow_sample.json";
 void i18n.changeLanguage(new URLSearchParams(location.search).get("lang") || "ja");
 const atoms = getDefaultStore();
 type Writable = WritableAtom<any, [any], void>;
-for (const [name, atom] of Object.entries(dynamicStoreRegistry)) {
-    if (name.startsWith("Atom_")) atoms.set(atom as Writable, { ...(atoms.get(atom as Atom<object>) as object), state: "ok" });
+for (const atom of Object.values(dynamicStoreAtoms)) {
+    atoms.set(atom as Writable, { ...(atoms.get(atom as Atom<object>) as object), state: "ok" });
 }
 atoms.set(Atom_IoFlow as unknown as Writable, { state: "ok", data: sample.flow });
 atoms.set(Atom_IoTraces as unknown as Writable, { state: "ok", data: sample.traces });

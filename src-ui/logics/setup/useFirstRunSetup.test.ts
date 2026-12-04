@@ -8,7 +8,7 @@ async function setup(context: TestContext) {
     context.onTestFinished(() => runtime.unmount());
     const sent: unknown[][] = [];
     const { useFirstRunSetup } = await loadModule<typeof import("./useFirstRunSetup.ts")>(new URL("./useFirstRunSetup.ts", import.meta.url), runtime, {
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (...args: unknown[]) => { sent.push(args); return true; } }) },
+        "../common/ipcClient.ts": { sendCommand: async (...args: unknown[]) => { sent.push(args); return true; } },
     });
     return { runtime, sent, render: () => runtime.render(useFirstRunSetup) };
 }
@@ -41,4 +41,24 @@ test("Don't show again ends the notice and tells the backend; reset forgets this
     s.render().reset();
     const reset = s.render();
     assert.deepEqual([reset.notice, reset.opened, reset.settled], [null, false, false]);
+});
+
+// #1572 (★6 (a)): on a new install it opens by itself once, on its first step; it does not open by
+// itself again, also when it is put away with Later, and the suggestion is not ended by that.
+test("opening by itself tells the backend once, opens on the uses, and keeps the suggestion", async context => {
+    const s = await setup(context);
+    s.render().updateNotice(true);
+    s.render().updateAutoOpen(true);
+    await s.render().openByItself();
+    let state = s.render();
+    assert.deepEqual([state.autoOpen, state.opened, state.step, state.notice], [false, true, "uses", true]);
+    assert.deepEqual(s.sent, [["/set/disable/first_run_setup_auto_open"]]);
+    state.showStep("prepare");
+    assert.equal(s.render().step, "prepare");
+    s.render().closeSetup();
+    // Opened again from the first screen: on its first step again.
+    s.render().openSetup();
+    state = s.render();
+    assert.deepEqual([state.opened, state.step, state.autoOpen], [true, "uses", false]);
+    assert.deepEqual(s.sent, [["/set/disable/first_run_setup_auto_open"]], "nothing else is sent");
 });

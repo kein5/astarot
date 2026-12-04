@@ -33,21 +33,21 @@ def test_build_metadata_and_launchers_agree_on_renamed_binaries():
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     lock = json.loads((ROOT / "package-lock.json").read_text(encoding="utf-8"))
     cargo = tomllib.loads((ROOT / "src-tauri/Cargo.toml").read_text(encoding="utf-8"))
-    cargo_lock = tomllib.loads((ROOT / "src-tauri/Cargo.lock").read_text(encoding="utf-8"))
+    cargo_lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
     # The packages are astarot (ADR-014, PR 12), and so is the executable (PR 6).
     assert package["name"] == lock["name"] == lock["packages"][""]["name"] == cargo["package"]["name"] == "astarot"
     assert any(p["name"] == "astarot" and p["version"] == cargo["package"]["version"] for p in cargo_lock["package"])
     conf = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     assert [b["name"] for b in cargo["bin"]] == ["astarot"] == [conf["mainBinaryName"]]
-    desktop = (ROOT / "packaging/appimage/astarot.desktop").read_text(encoding="utf-8")
+    desktop = (ROOT / "tools/appimage/astarot.desktop").read_text(encoding="utf-8")
     # Name is only shown in menus (ADR-011 P1); the file name, Exec, Icon and StartupWMClass identify the app.
     # Exec and StartupWMClass follow the executable (ADR-014, 2.6); the file name and the icon are
     # the Linux package's (2.7). All of them are astarot from 0.7.0.
-    assert not (ROOT / "packaging/appimage/vrct-vox.desktop").exists()
+    assert not (ROOT / "tools/appimage/vrct-vox.desktop").exists()
     assert "Name=ASTAROT\n" in desktop and "Exec=astarot\n" in desktop
     assert "Icon=astarot\n" in desktop and "StartupWMClass=astarot\n" in desktop
     # The AppImage starts the GUI only; the backend core runs inside it.
-    assert not (ROOT / "packaging/appimage/sidecar").exists()
+    assert not (ROOT / "tools/appimage/sidecar").exists()
     assert not (ROOT / "spec").exists(), "no PyInstaller build is left"
 
 
@@ -82,7 +82,7 @@ def test_installer_downloads_belong_to_fork():
 # release (Issue #534), so GitHub no longer forwards it. Shipped code and the release workflow
 # must name the current repository, or downloads newer than 0.5.0 return 404.
 OLD_REPOSITORY = re.compile(r"(github\.com|repos)/kein5/VRCT-VOX\b", re.IGNORECASE)
-SHIPPED = ("src-tauri", "native", "src-ui", "spec", "bat")
+SHIPPED = ("src-tauri", "native", "src-ui", "spec", "tools/build.bat")
 RELEASE_FILES = (".github/workflows/prepare-release.yml", ".github/workflows/release-draft-auto.yml",
                  ".github/workflows/release-back-merge.yml", "tools/release_candidate.py",
                  "tools/release_automation.py", "tools/updater_manifest.py", "tools/linux_packages.py")

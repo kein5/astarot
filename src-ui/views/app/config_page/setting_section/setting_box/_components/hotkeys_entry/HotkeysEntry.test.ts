@@ -184,3 +184,44 @@ test("the clear button names its action and waits while nothing is set or a key 
     const saving = await draw({ open_quick_chat: ["Ctrl", "Q"] }, "pending");
     assert.deepEqual([saving.props.disabled, saving.props.className], [true, "is_pending"]);
 });
+
+// The global shortcut parser names the Windows key (Meta) Super.
+test("the Windows key is recorded as Super", async () => {
+    const subject = await setup();
+    subject.field().onKeyDown({ key: "Meta", code: "MetaLeft", metaKey: true, preventDefault() {} });
+    assert.equal(subject.field().ui_variable, "Super");
+    subject.field().onKeyDown({ key: "k", code: "KeyK", metaKey: true, preventDefault() {} });
+    assert.equal(subject.field().ui_variable, "Super + K");
+    subject.field().onKeyUp({ key: "k", code: "KeyK" });
+    subject.field().onKeyUp({ key: "Meta", code: "MetaLeft" });
+    assert.deepEqual(subject.saves, [{ open_quick_chat: ["Super", "K"] }]);
+});
+
+test("a held key's repeats keep the chord, still type nothing, and save it once", async () => {
+    const subject = await setup();
+    subject.field().onKeyDown({ key: "Control", code: "ControlLeft", ctrlKey: true, preventDefault() {} });
+    subject.field().onKeyDown({ key: "w", code: "KeyW", ctrlKey: true, preventDefault() {} });
+    for (let repeat = 0; repeat < 3; repeat++) {
+        const event: KeyEvent = { key: "w", code: "KeyW", ctrlKey: true, repeat: true, defaultPrevented: false, stopped: false,
+            preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+        subject.field().onKeyDown(event);
+        assert.equal(event.defaultPrevented, true);
+        assert.equal(subject.field().ui_variable, "Ctrl + W");
+    }
+    subject.field().onKeyUp({ key: "w", code: "KeyW" });
+    subject.field().onKeyUp({ key: "Control", code: "ControlLeft" });
+    assert.deepEqual(subject.saves, [{ open_quick_chat: ["Ctrl", "W"] }]);
+});
+
+// Modifiers alone are no shortcut: releasing them saves nothing and shows the saved one again.
+for (const saved of [["Ctrl", "Q"], null]) test(`modifiers pressed and released alone save nothing and show ${saved ? "the saved shortcut" : "nothing"} again`, async () => {
+    const subject = await setup();
+    subject.props.value = { open_quick_chat: saved };
+    subject.field().onKeyDown({ key: "Control", code: "ControlLeft", ctrlKey: true, preventDefault() {} });
+    subject.field().onKeyDown({ key: "Shift", code: "ShiftLeft", ctrlKey: true, shiftKey: true, preventDefault() {} });
+    assert.equal(subject.field().ui_variable, "Ctrl + Shift");
+    subject.field().onKeyUp({ key: "Shift", code: "ShiftLeft", ctrlKey: true });
+    subject.field().onKeyUp({ key: "Control", code: "ControlLeft" });
+    assert.deepEqual(subject.saves, []);
+    assert.equal(subject.field().ui_variable, saved ? "Ctrl + Q" : "");
+});

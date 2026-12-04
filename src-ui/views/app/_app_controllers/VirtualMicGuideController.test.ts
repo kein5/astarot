@@ -2,16 +2,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, kitStandIns, loadModule, find, nodesIn } from "../../../logics/test/hookHarness.ts";
+import { componentName, draw, hooks, kitStandIns, loadModule, find, findIn, nodesIn } from "../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../logics/test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../logics/test/locales.ts";
 import * as shapes from "../../../logics/voice/virtualMic.ts";
 
 interface GuideSetup {
     notice?: boolean;
-    current?: object;
+    // The cables and the TTS output; null before they are read.
+    current?: object | null;
     opened?: boolean;
     check?: object;
+    // Inside the app (Tauri), where a link opens in the browser through the opener.
+    tauri?: boolean;
+    openUrl?: (url: string) => Promise<unknown>;
 }
 
 const id = (name: string) => JSON.stringify(["Windows WASAPI", name]);
@@ -20,15 +24,16 @@ const CABLE = { playback: id("CABLE Input (VB-Audio Virtual Cable)"), recording:
 const IDLE = { phase: "idle", playback: null, level: 0, result: null, error: null };
 const status = (extra: object = {}) => ({ supported: true, cables: [], error: null, tts_output: null, tts_output_is_cable: false, ...extra });
 
-async function setup(context: TestContext, { notice = true, current = status(), opened = true, check = IDLE }: GuideSetup = {}) {
+async function setup(context: TestContext, { notice = true, current = status(), opened = true, check = IDLE, tauri = false,
+    openUrl = async () => assert.fail("no link opens in this test") }: GuideSetup = {}) {
     const runtime = hooks(), calls: unknown[] = [];
     const state = { notice, status: current, check, opened,
         refreshStatus: () => calls.push("refresh"), startCheck: (playback: unknown) => calls.push(["check", playback]),
         resetCheck: () => calls.push("reset"),
         closeGuide: () => { calls.push("close"); state.opened = false; } };
     const { VirtualMicGuideController, VB_CABLE_URL } = await loadModule<typeof import("./VirtualMicGuideController.tsx")>(new URL("./VirtualMicGuideController.tsx", import.meta.url), runtime, {
-        "@tauri-apps/api/core": { isTauri: () => false },
-        "@tauri-apps/plugin-opener": { openUrl: () => assert.fail("no link opens in this test") },
+        "@tauri-apps/api/core": { isTauri: () => tauri },
+        "@tauri-apps/plugin-opener": { openUrl },
         "@store": {
             useStore_IsOpenedConfigPage: () => ({ updateIsOpenedConfigPage: (value: unknown) => calls.push(["opened", value]) }),
             useStore_SelectedConfigTabId: () => ({ updateSelectedConfigTabId: (value: unknown) => calls.push(["tab", value]) }),
@@ -167,6 +172,12 @@ test("while a check runs the meter follows it and the dialog cannot be put away"
     assert.ok(dialog);
     dialog.props.onOpenChange(false);
     assert.ok(!s.calls.includes("close"));
+    // TTS does not play into the cable: its settings wait too, as their button closes the guide and a
+    // check started after it would take the running check's late answer.
+    const unset = await setup(context, { notice: false, opened: true, current: status({ cables: [CABLE] }),
+        check: { ...IDLE, phase: "running", playback: CABLE.playback, level: 0.62 } });
+    const settings = unset.all(unset.render(), kitStandIns.Button).find(button => button.props.children === "virtual_mic.found.open_tts");
+    assert.equal(settings?.props.disabled, true);
 });
 
 for (const language of ["en", "ja"]) test(`${language}: the line about the output device says the state; the way to the settings is the button under it`, () => {
@@ -214,4 +225,81 @@ test("with several cables the cable is chosen with the kit's Select, which waits
     assert.ok(s.calls.includes("reset"), "a new choice starts the check over");
     s.state.check = { ...IDLE, phase: "running", playback: OTHER.playback, level: 0.4 };
     assert.equal(choice(s.render()).props.disabled, true);
+});
+
+// The status is read when the guide opens; until it comes, the guide looks for a cable as without one.
+test("before the devices are read it looks for a cable, and says when the list cannot be read", async context => {
+    const before = await setup(context, { current: null });
+    let tree = before.render();
+    assert.deepEqual(before.all(tree, "h4").map(text), ["virtual_mic.install.heading"]);
+    assert.equal(text(findIn(tree, node => node.props?.role === "status")), "virtual_mic.install.searching");
+    assert.ok(before.calls.includes("refresh"));
+    const failed = await setup(context, { current: status({ error: "audio_devices_unavailable" }) });
+    tree = failed.render();
+    assert.equal(text(findIn(tree, node => node.props?.role === "status")), "virtual_mic.install.list_error");
+});
+
+// Outside the app the link is an ordinary link to a new tab; in the app the opener opens it in the
+// browser, and when it cannot, the guide shows the address to open by hand.
+test("in the app the cable's page opens in the browser, and its address is shown when it cannot", async context => {
+    const event = () => { const prevented: boolean[] = []; return { prevented, preventDefault: () => { prevented.push(true); } }; };
+    const browser = await setup(context);
+    const plain = event();
+    await browser.all(browser.render(), "a")[0].props.onClick(plain);
+    assert.deepEqual(plain.prevented, [], "the browser follows the link itself");
+
+    const opened: string[] = [];
+    let refuse = false;
+    const s = await setup(context, { tauri: true, openUrl: async url => {
+        opened.push(url);
+        if (refuse) throw new Error("no browser");
+    } });
+    const link = event();
+    await s.all(s.render(), "a")[0].props.onClick(link);
+    assert.deepEqual([link.prevented, opened], [[true], [s.url]]);
+    const alert = (tree: unknown) => find(tree, node => node.props?.role === "alert");
+    assert.equal(alert(s.render()), null);
+    // The footer's button opens the same page; the opener fails, and the address is shown.
+    refuse = true;
+    await s.all(s.render(), kitStandIns.Button).find(button => button.props.children === "virtual_mic.install.open_page")?.props.onClick(event());
+    let tree = s.render();
+    const shown = alert(tree);
+    assert.ok(shown);
+    assert.equal(text(shown).trim(), "model_downloads.link_error");
+    assert.equal(findIn(shown, node => node.type === "code").props.children, s.url);
+    // Opened at a later try, the address goes.
+    refuse = false;
+    await s.all(tree, "a")[0].props.onClick(event());
+    tree = s.render();
+    assert.equal(alert(tree), null);
+    assert.deepEqual(opened, [s.url, s.url, s.url]);
+});
+
+// What the check found, under the meter: the outcomes useVirtualMic gives a check.
+test("the check's outcome says what was found, with the cable's names", async context => {
+    const s = await setup(context, { notice: false, current: status({ cables: [CABLE] }) });
+    const outcome = findIn(s.render(), node => componentName(node) === "CheckOutcome", "check outcome");
+    const labels = { playback: CABLE.playback_label, recording: CABLE.recording_label };
+    assert.deepEqual(outcome.props.labels, labels);
+    const at = (check: object) => draw(outcome, { check: { ...IDLE, ...check }, labels });
+    const result = (values: object) => ({ heard: false, stopped: false, peak_dbfs: null, recording: CABLE.recording, ...values });
+    assert.equal(at({}), null, "nothing before a check");
+    assert.equal(at({ phase: "running", playback: CABLE.playback, level: 0.3 }), null);
+    for (const code of ["virtual_mic_voice_muted", "virtual_mic_recording_unavailable", "virtual_mic_playback_unavailable",
+        "virtual_mic_missing", "virtual_mic_check_busy", "audio_devices_unavailable"]) {
+        const said = at({ phase: "failed", error: code });
+        assert.deepEqual([said.props.role, said.props.children], ["alert", `virtual_mic.test.error.${code}`]);
+    }
+    // A reply the app could not read, or a failure without a known code: the general words.
+    for (const code of ["invalid", "failed", "virtual_mic_unknown"]) {
+        assert.equal(at({ phase: "failed", error: code }).props.children, "virtual_mic.test.error.other", code);
+    }
+    const stopped = at({ phase: "done", result: result({ stopped: true }) });
+    assert.deepEqual([stopped.props.role, stopped.props.children], ["status", "virtual_mic.test.stopped"]);
+    const heard = at({ phase: "done", result: result({ heard: true, peak_dbfs: -12 }) });
+    assert.deepEqual([heard.props.role, heard.props.className, heard.props.children], ["status", "heard", "virtual_mic.test.heard"]);
+    const silent = at({ phase: "done", result: result({ peak_dbfs: -90 }) });
+    assert.equal(silent.props.role, "alert");
+    assert.deepEqual(nodesIn(silent).filter(node => node.type === "p" || node.type === "li").map(text),
+        ["virtual_mic.test.not_heard", "virtual_mic.test.hint_volume", "virtual_mic.test.hint_restart"]);
 });

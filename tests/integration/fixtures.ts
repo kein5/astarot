@@ -10,7 +10,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const BRIDGE = process.env.ASTAROT_INTEGRATION_BRIDGE ?? path.join(ROOT, "native/browser-core-bridge/target/debug",
+// The host builds into the Cargo workspace's target/ at the root (#1353).
+const BRIDGE = process.env.ASTAROT_INTEGRATION_BRIDGE ?? path.join(ROOT, "target/debug",
     process.platform === "win32" ? "astarot-browser-core-bridge.exe" : "astarot-browser-core-bridge");
 
 // What every test starts with: past the first-run setup, in English, sending nothing anywhere.

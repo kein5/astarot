@@ -13,7 +13,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 use astarot_audio_routing::manager::Topology;
 use astarot_audio_routing::snapshot::RawLists;
-use astarot_core::controller::Services;
 use std::sync::{Arc, Mutex};
 use astarot_audio_routing::identity::Device;
 use astarot_core::controller::audio_devices::{CaptureOwner, Reopened, Source};
@@ -29,7 +28,7 @@ fn pc() -> RawLists {
 }
 
 fn start_in(fake: &FakeAudio, saved: Option<Value>, dir: Option<&Path>) -> Ui {
-    let services = Services { audio: fake.platform(), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.audio = fake.platform());
     Ui::with(Setup { saved, services, dir: dir.map(Path::to_path_buf), ..Setup::default() })
 }
 

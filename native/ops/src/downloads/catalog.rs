@@ -1,17 +1,21 @@
 //! Reviewed public artifacts ([`catalog.py`]). Revision, size and hash change together, in a
 //! review, never at run time; a change bumps [`CATALOG_VERSION`] so a stale consent fails.
 //!
-//! The rules every entry keeps are checked by [`validate_catalog`]'s tests here, and
-//! `tests/catalog_policy.rs` checks that only reviewed public artifacts are offered.
+//! The speech, voice and chat-reading entries are written once, in the model catalog
+//! (`native/model-catalog`), which chat reading reads too (#1349). The recognizers come from
+//! speech.cpp's catalog ([`speechcpp`]) and the local translation models from
+//! `data/translation_models.json`. The rules every entry keeps are checked by
+//! [`validate_catalog`]'s tests here, and `tests/catalog_policy.rs` checks that only reviewed
+//! public artifacts are offered.
 //!
 //! [`catalog.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/catalog.py
 
 use serde::{Serialize, Serializer};
 
 use super::speechcpp;
-use crate::net::quote;
+use crate::url::quote;
 
-pub const CATALOG_VERSION: &str = "2026-11-21.1";
+pub const CATALOG_VERSION: &str = "2026-12-04.1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {
@@ -61,8 +65,12 @@ impl Model {
     }
 
     /// What the user acknowledges for this entry apart from the general consent
-    /// ([`restrictions_for`] its target and license).
+    /// ([`restrictions_for`] its target and license; for a VOICEVOX voice model, the
+    /// restrictions of its characters).
     pub fn restrictions(&self) -> Vec<&'static str> {
+        if self.target == VOICEVOX_TARGET {
+            return voicevox::find_pack(&self.id).map(|pack| pack.restrictions()).unwrap_or_default();
+        }
         restrictions_for(&self.target, &self.license)
     }
 }
@@ -80,11 +88,21 @@ pub fn restrictions_for(target: &str, license: &str) -> Vec<&'static str> {
 /// before a download starts (`acknowledged` of `/run/start_model_download`), in the order they
 /// are listed. `non_commercial`: a Creative Commons NonCommercial license (CC-BY-NC-4.0 and its
 /// -SA and -ND variants). `gemma_terms`: the Gemma Terms of Use, whose Prohibited Use Policy
-/// binds whoever uses the model, not only who distributes it (ADR-015). A new kind is added
-/// here, in [`catalog.py`]'s `RESTRICTIONS` and in the UI's texts.
-///
-/// [`catalog.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/catalog.py
-pub const RESTRICTIONS: [&str; 2] = ["non_commercial", "gemma_terms"];
+/// binds whoever uses the model, not only who distributes it (ADR-015). Then the kinds of the
+/// VOICEVOX characters' terms ([`voicevox::RESTRICTIONS`], ADR-019): `no_voice_conversion`, a
+/// character whose terms forbid audio that VOICEVOX did not generate directly, whose speech the app
+/// keeps out of the voice conversion; and the uses `TERMS.txt` restricts (Issue #1747):
+/// `personal_non_commercial`, `company_use_needs_permission`, `commercial_use_needs_permission` and
+/// `no_audio_works`. A new kind is added here and in the UI's texts.
+pub const RESTRICTIONS: [&str; 7] = [
+    "non_commercial",
+    "gemma_terms",
+    voicevox::NO_VOICE_CONVERSION,
+    voicevox::PERSONAL_NON_COMMERCIAL,
+    voicevox::COMPANY_USE_NEEDS_PERMISSION,
+    voicevox::COMMERCIAL_USE_NEEDS_PERMISSION,
+    voicevox::NO_AUDIO_WORKS,
+];
 
 /// The words of one part of a license string, in upper case.
 fn license_words(part: &str) -> Vec<String> {
@@ -102,58 +120,31 @@ pub fn license_restrictions(license: &str) -> Vec<&'static str> {
     let gemma = parts.iter().any(|words| words.concat().contains("GEMMATERMS") || words.as_slice() == ["GEMMA"]);
     RESTRICTIONS.into_iter().filter(|kind| match *kind {
         "non_commercial" => non_commercial,
-        _ => gemma,
+        "gemma_terms" => gemma,
+        // A character's terms, never a license string's (`Model::restrictions`).
+        _ => false,
     }).collect()
 }
 
-pub const IRODORI_REV: &str = "9db7da1bec3d1069ef8e29732e0497be60c7b047";
-pub const QWEN_REV: &str = "fd9df9364613a92a86b4137074bc281204823033";
-pub const RVC_REV: &str = "7a61b17e4f014fc5013a489f2b5cd3a7ee9e2b1a";
-/// The revision speech.cpp 0.10.0's own catalog pins for silero-vad.
-pub const SILERO_REV: &str = "7fcb7aa2a70c312f8579fc987b3e1cdecf9321ca";
-/// The files speech.cpp 0.10.0 names nemotron-3-diarization (docs/models/sortformer.md).
-pub const NEMOTRON_DIARIZATION_REV: &str = "9096d41cb78bba7ac882b96d453e25239eac692b";
-/// The revisions speech.cpp 0.10.0 and 0.11.0 both pin for irodori-tts, irodori-tts-large and
-/// qwen3-tts-1.7b.
-pub const IRODORI_SMALL_REV: &str = "66fe2cde1973fd44e7202fbe36df722103958188";
-pub const IRODORI_LARGE_REV: &str = "79cae5947a97e941c62912749e1387c8b35ec16b";
-pub const QWEN_17B_REV: &str = "a72e6c6575d67652488cdffc1c863215a9899978";
+// The targets and the chatbox detector's names are the model catalog's (`native/model-catalog`).
+//
+// The local translation models (`native/translate-onnx` folders, [`TRANSLATION_TARGET`]) are kept
+// apart from [`TARGETS`], which is Python's list: Python had no such entries. The entries are the
+// reviewed data of `data/translation_models.json` ([`translation_models`]); an entry is one folder
+// of `tools/translation_onnx/export.py`, its id `<model>-onnx-<variant>` in lower case with `_`
+// and `.` as `-` (`m2m100-418m-onnx-int8`), its `notice` `translation` (the UI's
+// `model_downloads.notice_translation`) unless the entry names one of [`TRANSLATION_NOTICES`],
+// and nothing goes into the settings when it is applied: the local translation finds verified
+// downloads by catalog id, as chat reading does.
+pub use astarot_model_catalog::{
+    kind, voicevox, Kind, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID, KINDS, TARGETS, TRANSLATION_TARGET, VOICEVOX_TARGET,
+};
 
-// OCR (chat reading): official PaddleOCR ONNX exports, Apache-2.0. det and rec live in separate
-// upstream repositories, so their files carry remote pins and are stored under local names.
-// RapidOCR needs the recogniser's character list, which PaddleOCR ships in inference.yml.
-// Changing any pin changes the files in <id>/<revision>/: change the id too.
-pub const OCR_DET_REPO: &str = "PaddlePaddle/PP-OCRv6_small_det_onnx";
-pub const OCR_DET_REV: &str = "28fe5895c24fd108c19eb3e8479f4ab385fbfc62";
-pub const OCR_REC_REPO: &str = "PaddlePaddle/PP-OCRv6_small_rec_onnx";
-pub const OCR_REC_REV: &str = "b8f84f0b80c529de40b4fbb3544b84fa7233a513";
-
-// VRCT-VOX's own chatbox detector (YOLOX-Tiny, MIT), trained from VRCT-VOX's own frames with
-// tools/chatbox_lab. It is not the upstream VRCT detector, which may never be offered here: the
-// file name differs on purpose. A new upload needs a new revision, size and hash here, and a
-// CATALOG_VERSION bump.
-pub const DETECTOR_MODEL_ID: &str = "vrct-vox-chatbox-detector";
-pub const DETECTOR_FILE_NAME: &str = "vrct_vox_chatbox_yolox_tiny.onnx";
-pub const DETECTOR_REPO: &str = "kein5/vrct-vox-chatbox-detector";
-pub const DETECTOR_REVISION: &str = "3febea9f3ad213738730177c7907cc434dca2267";
-pub const DETECTOR_SIZE: u64 = 20184371;
-pub const DETECTOR_SHA256: &str = "160c4a505bee87d101564c569dff7f0bacd416b9006ec5aa70f8c9d221470ffd";
-
-pub const TARGETS: [&str; 7] = ["japanese", "multilingual", "asr", "vad", "diarization", "rvc", "ocr"];
-
-/// The local translation models (`native/translate-onnx` folders). Kept apart from [`TARGETS`],
-/// which is Python's list: Python had no such entries. The entries are the reviewed data of
-/// `data/translation_models.json` ([`translation_models`]), which is empty until the models are
-/// published; an entry is one folder of `tools/translation_onnx/export.py`, its id
-/// `<model>-onnx-<variant>` in lower case with `_` and `.` as `-` (`m2m100-418m-onnx-int8`),
-/// its `notice` `translation` (the UI's `model_downloads.notice_translation`) unless the entry
-/// names one of [`TRANSLATION_NOTICES`], and nothing goes into the settings when it is applied:
-/// the local translation finds verified downloads by catalog id, as chat reading does.
-pub const TRANSLATION_TARGET: &str = "translation";
 /// The notices a translation entry may name (`model_downloads.notice_<notice>` in locales/):
-/// the general one, and one per model whose download review says more, such as the size and
-/// memory of an NLLB-200 model next to its non-commercial licence.
-pub const TRANSLATION_NOTICES: [&str; 3] = [TRANSLATION_TARGET, "translation_nllb_600m", "translation_nllb_1_3b"];
+/// the general one, and one per model whose download review says more, such as the memory of an
+/// NLLB-200 model next to its non-commercial licence, or of M2M100 1.2B, which is not the default.
+pub const TRANSLATION_NOTICES: [&str; 4] =
+    [TRANSLATION_TARGET, "translation_nllb_600m", "translation_nllb_1_3b", "translation_m2m100_1_2b"];
 /// The roles of a translation entry's files. `manifest` is required: it names the rest. `data`
 /// (the weights of a graph over 2 GB, `<graph>.onnx_data`) may come once per graph.
 pub const TRANSLATION_ROLES: [&str; 7] = ["manifest", "encoder", "decoder", "tokenizer", "vocabulary", "weights", "data"];
@@ -227,7 +218,7 @@ pub fn translation_models() -> Vec<Model> {
 
 /// Whether a catalog entry may name this target.
 pub fn known_target(target: &str) -> bool {
-    TARGETS.contains(&target) || target == TRANSLATION_TARGET
+    TARGETS.contains(&target) || target == TRANSLATION_TARGET || target == VOICEVOX_TARGET
 }
 
 /// Where an applied file goes: (speech server profile, settings field). RVC is separate.
@@ -242,6 +233,7 @@ pub fn speech_field(target: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn model(id: &str, target: &str, name: &str, provider: &str, repo: &str, revision: &str, license: &str, licenses: &[&str], notice: &str, artifacts: Vec<Artifact>) -> Model {
     Model {
@@ -262,345 +254,62 @@ fn artifact(filename: &str, size: u64, sha256: &str, role: &str) -> Artifact {
     Artifact { filename: filename.into(), size, sha256: sha256.into(), role: role.into(), remote: None }
 }
 
+#[cfg(test)]
 fn remote(filename: &str, size: u64, sha256: &str, role: &str, (repo, revision, path): (&str, &str, &str)) -> Artifact {
     Artifact { remote: Some(Remote { repo: repo.into(), revision: revision.into(), path: path.into() }), ..artifact(filename, size, sha256, role) }
 }
 
-/// The catalog in the order the backend lists it. Comments for single entries are in
+impl From<&astarot_model_catalog::Artifact> for Artifact {
+    fn from(file: &astarot_model_catalog::Artifact) -> Artifact {
+        let remote = file.remote.map(|r| Remote { repo: r.repo.into(), revision: r.revision.into(), path: r.path.into() });
+        Artifact { filename: file.filename.into(), size: file.size, sha256: file.sha256.into(), role: file.role.into(), remote }
+    }
+}
+
+impl From<&astarot_model_catalog::Model> for Model {
+    fn from(entry: &astarot_model_catalog::Model) -> Model {
+        Model {
+            id: entry.id.into(),
+            target: entry.target.into(),
+            name: entry.name.into(),
+            provider: entry.provider.into(),
+            repo: entry.repo.into(),
+            revision: entry.revision.into(),
+            license: entry.license.into(),
+            licenses: entry.licenses.iter().map(|s| s.to_string()).collect(),
+            notice: entry.notice.into(),
+            artifacts: entry.artifacts.iter().map(Artifact::from).collect(),
+        }
+    }
+}
+
+/// The catalog in the order the backend lists it: the entries of the model catalog
+/// (`native/model-catalog`, which chat reading reads too) with the recognizers of speech.cpp's
+/// catalog between them, then the local translation models. Comments for single entries are in
 /// [`catalog.py`]: Q8_0 for Qwen3-ASR and Nemotron is the file speech.cpp fetches for that name;
 /// the VAD and diarization entries apply to fields of the asr profile, not to its recognizer.
 ///
 /// [`catalog.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/catalog.py
 pub fn catalog() -> Vec<Model> {
-    let mut models = vec![
-        model(
-            "irodori-v41-f16",
-            "japanese",
-            "Irodori-TTS v4.1 Small MF · F16",
-            "Aratako / sakasegawa",
-            "sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF",
-            IRODORI_REV,
-            "MIT + Apache-2.0",
-            &[
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/blob/{IRODORI_REV}/README.md"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/blob/{IRODORI_REV}/LICENSE-MIT"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/blob/{IRODORI_REV}/LICENSE-APACHE-2.0"),
-            ],
-            "irodori",
-            vec![artifact("Irodori-TTS-866M-MF-v4.1-F16.gguf", 1920321792, "e237dc3eefe469b8bba87872beacf12fb7fe00dbdf85767edca8ec04ab910d13", "model")],
-        ),
-        model(
-            "qwen3-06b-q8",
-            "multilingual",
-            "Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0",
-            "Qwen / sakasegawa",
-            "sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF",
-            QWEN_REV,
-            "Apache-2.0",
-            &[&format!("https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/blob/{QWEN_REV}/README.md"), "https://www.apache.org/licenses/LICENSE-2.0"],
-            "qwen",
-            vec![artifact("Qwen3-TTS-12Hz-0.6B-CustomVoice-Q8_0.gguf", 1213534464, "f606ea3981aa42762b16db9a94826d2d560eb60f0b102001618f40d5a2f78cc6", "model")],
-        ),
-        model(
-            "rvc-saisho",
-            "rvc",
-            "Saisho Utane · RVC v2",
-            "Saisho Utane",
-            "Saisho-Utane/Saisho-Model-RVC",
-            RVC_REV,
-            "CC BY 4.0",
-            &[&format!("https://huggingface.co/Saisho-Utane/Saisho-Model-RVC/blob/{RVC_REV}/README.md"), "https://creativecommons.org/licenses/by/4.0/"],
-            "rvc",
-            vec![
-                artifact("model.pth", 57577658, "82312a29a3996a451aaa3d3776566cec85b47b5414fce53da82b2d66b04f3d35", "model"),
-                artifact("model.index", 278065619, "e9f7396e5db3077274c720d055e43abb8f1eac5609cbdf48b198ca4f4a35cad5", "index"),
-            ],
-        ),
-    ];
+    let mut models: Vec<Model> = astarot_model_catalog::BEFORE_RECOGNIZERS.iter().map(Model::from).collect();
     // Recognizers: every file of each offered speech.cpp name (data/speechcpp_asr.json,
     // speechcpp.rs). Ids made before keep their folders.
     models.extend(speechcpp::asr_models());
-    models.extend(vec![
-        model(
-            "silero-vad-v62",
-            "vad",
-            "Silero VAD v6.2 · F32",
-            "Silero Team / sakasegawa",
-            "sakasegawa/silero-vad-GGUF",
-            SILERO_REV,
-            "MIT",
-            &[&format!("https://huggingface.co/sakasegawa/silero-vad-GGUF/blob/{SILERO_REV}/README.md"), &format!("https://huggingface.co/sakasegawa/silero-vad-GGUF/blob/{SILERO_REV}/LICENSE")],
-            "silero",
-            vec![artifact("silero-vad-309K-v6.2-F32.gguf", 1238624, "2fc312514e5fc4fa4ffd02b25c76a4853fa4130e8fb9777d01502183b01238cb", "model")],
-        ),
-        model(
-            "nemotron-3-diarization-q8",
-            "diarization",
-            "Nemotron 3 Diarization · Q8_0 (up to 8 speakers)",
-            "NVIDIA / sakasegawa",
-            "sakasegawa/Nemotron-3-Diarization-GGUF",
-            NEMOTRON_DIARIZATION_REV,
-            "OpenMDW-1.1",
-            &[
-                &format!("https://huggingface.co/sakasegawa/Nemotron-3-Diarization-GGUF/blob/{NEMOTRON_DIARIZATION_REV}/README.md"),
-                &format!("https://huggingface.co/sakasegawa/Nemotron-3-Diarization-GGUF/blob/{NEMOTRON_DIARIZATION_REV}/LICENSE.OpenMDW-1.1"),
-            ],
-            "nemotron_diarization",
-            vec![artifact("Nemotron-3-Diarization-99M-Q8_0.gguf", 106179488, "336df6350dce2ea5ff06aa6e2b249d331a859ced13305fbb45c44bdb3c0abe20", "model")],
-        ),
-        model(
-            "irodori-v41-q8",
-            "japanese",
-            "Irodori-TTS v4.1 Small MF · Q8_0",
-            "Aratako / sakasegawa",
-            "sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF",
-            IRODORI_REV,
-            "MIT + Apache-2.0",
-            &[
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/blob/{IRODORI_REV}/README.md"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/blob/{IRODORI_REV}/LICENSE-MIT"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/blob/{IRODORI_REV}/LICENSE-APACHE-2.0"),
-            ],
-            "irodori",
-            vec![artifact("Irodori-TTS-866M-MF-v4.1-Q8_0.gguf", 1207133984, "2d161b0bbcd74f906f6b07e03d031075f8ae916db1b8bd4daf16cb37b451086a", "model")],
-        ),
-        model(
-            "qwen3-06b-q5",
-            "multilingual",
-            "Qwen3-TTS 12Hz 0.6B CustomVoice · Q5_K",
-            "Qwen / sakasegawa",
-            "sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF",
-            QWEN_REV,
-            "Apache-2.0",
-            &[&format!("https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/blob/{QWEN_REV}/README.md"), "https://www.apache.org/licenses/LICENSE-2.0"],
-            "qwen",
-            vec![artifact("Qwen3-TTS-12Hz-0.6B-CustomVoice-Q5_K.gguf", 873894144, "4bb9ba9e822ab614798c416c7f0187994f349be41221966fa911aca24f237930", "model")],
-        ),
-        // More speech.cpp TTS models (TTS_CATALOG in catalog.py): what speech.cpp 0.10.0 and 0.11.0 fetch
-        // for irodori-tts, irodori-tts-large and qwen3-tts-1.7b. drama-3 is left out.
-        model(
-            "irodori-v41-small-f16",
-            "japanese",
-            "Irodori-TTS v4.1 Small · F16",
-            "Aratako / sakasegawa",
-            "sakasegawa/Irodori-TTS-v4.1-Small-GGUF",
-            IRODORI_SMALL_REV,
-            "MIT + Apache-2.0",
-            &[
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-GGUF/blob/{IRODORI_SMALL_REV}/README.md"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-GGUF/blob/{IRODORI_SMALL_REV}/LICENSE-MIT"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-GGUF/blob/{IRODORI_SMALL_REV}/LICENSE-APACHE-2.0"),
-            ],
-            "irodori",
-            vec![artifact("Irodori-TTS-859M-v4.1-F16.gguf", 1905903936, "f334932bdf166579bada0a3c8bdabb7199af85682fdcefb6f1cb7e444f5c75b3", "model")],
-        ),
-        model(
-            "irodori-v4-large-q8",
-            "japanese",
-            "Irodori-TTS v4 Large · Q8_0",
-            "Aratako / sakasegawa",
-            "sakasegawa/Irodori-TTS-v4-Large-GGUF",
-            IRODORI_LARGE_REV,
-            "Gemma Terms of Use + MIT + Apache-2.0",
-            &[
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/blob/{IRODORI_LARGE_REV}/README.md"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/blob/{IRODORI_LARGE_REV}/GEMMA_TERMS_OF_USE.md"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/blob/{IRODORI_LARGE_REV}/GEMMA_PROHIBITED_USE_POLICY.md"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/blob/{IRODORI_LARGE_REV}/LICENSE-MIT"),
-                &format!("https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/blob/{IRODORI_LARGE_REV}/LICENSE-APACHE-2.0"),
-            ],
-            "irodori_large",
-            vec![artifact("Irodori-TTS-3.4B-v4-Q8_0.gguf", 3875154272, "836a2deda5115e4400d25674612ff30d704a358d0b16cf96a3eb510dc416bc4e", "model")],
-        ),
-        model(
-            "qwen3-17b-q8",
-            "multilingual",
-            "Qwen3-TTS 12Hz 1.7B CustomVoice · Q8_0",
-            "Qwen / sakasegawa",
-            "sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF",
-            QWEN_17B_REV,
-            "Apache-2.0",
-            &[&format!("https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF/blob/{QWEN_17B_REV}/README.md"), "https://www.apache.org/licenses/LICENSE-2.0"],
-            "qwen",
-            vec![artifact("Qwen3-TTS-12Hz-1.7B-CustomVoice-Q8_0.gguf", 2287780352, "1bc0ef69547c003507b6536639a6080c8856382f4d0963b15d4475528330592d", "model")],
-        ),
-        model(
-            "ppocrv6-small",
-            "ocr",
-            "PP-OCRv6 small · Japanese, English, Chinese, Latin",
-            "PaddlePaddle (PaddleOCR)",
-            "PaddlePaddle/PP-OCRv6_small_rec_onnx",
-            OCR_REC_REV,
-            "Apache-2.0",
-            &[
-                &format!("https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/blob/{OCR_REC_REV}/README.md"),
-                &format!("https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/blob/{OCR_DET_REV}/README.md"),
-                "https://www.apache.org/licenses/LICENSE-2.0",
-            ],
-            "ppocr",
-            vec![
-                remote("det.onnx", 9880512, "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e", "det", ("PaddlePaddle/PP-OCRv6_small_det_onnx", OCR_DET_REV, "inference.onnx")),
-                remote("rec.onnx", 21159378, "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634", "rec", ("PaddlePaddle/PP-OCRv6_small_rec_onnx", OCR_REC_REV, "inference.onnx")),
-                remote("rec.yml", 150579, "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1", "dict", ("PaddlePaddle/PP-OCRv6_small_rec_onnx", OCR_REC_REV, "inference.yml")),
-            ],
-        ),
-        model(
-            "ppocrv5-korean",
-            "ocr",
-            "PP-OCRv5 mobile · Korean",
-            "PaddlePaddle (PaddleOCR)",
-            "PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx",
-            "5c6f574b8e2230adf4287b33e736d71b9fabd28e",
-            "Apache-2.0",
-            &["https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/blob/5c6f574b8e2230adf4287b33e736d71b9fabd28e/README.md", "https://www.apache.org/licenses/LICENSE-2.0"],
-            "ppocr",
-            vec![
-                remote(
-                    "rec.onnx",
-                    13418787,
-                    "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08",
-                    "rec",
-                    ("PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx", "5c6f574b8e2230adf4287b33e736d71b9fabd28e", "inference.onnx"),
-                ),
-                remote(
-                    "rec.yml",
-                    96039,
-                    "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998",
-                    "dict",
-                    ("PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx", "5c6f574b8e2230adf4287b33e736d71b9fabd28e", "inference.yml"),
-                ),
-            ],
-        ),
-        model(
-            "ppocrv5-cyrillic",
-            "ocr",
-            "PP-OCRv5 mobile · Cyrillic",
-            "PaddlePaddle (PaddleOCR)",
-            "PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx",
-            "2cef88145434beb8afa9dd82d77d799eb1ad7b29",
-            "Apache-2.0",
-            &["https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx/blob/2cef88145434beb8afa9dd82d77d799eb1ad7b29/README.md", "https://www.apache.org/licenses/LICENSE-2.0"],
-            "ppocr",
-            vec![
-                remote(
-                    "rec.onnx",
-                    8048799,
-                    "5371ee1ddaa7983cc62d0818d99e982b6804638c85e4f960d59a574094e172e5",
-                    "rec",
-                    ("PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx", "2cef88145434beb8afa9dd82d77d799eb1ad7b29", "inference.onnx"),
-                ),
-                remote(
-                    "rec.yml",
-                    6991,
-                    "5c76cc91fa98410178a09f498db10050d0ec1634a660053d3005ab7be581f501",
-                    "dict",
-                    ("PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx", "2cef88145434beb8afa9dd82d77d799eb1ad7b29", "inference.yml"),
-                ),
-            ],
-        ),
-        model(
-            "ppocrv5-thai",
-            "ocr",
-            "PP-OCRv5 mobile · Thai",
-            "PaddlePaddle (PaddleOCR)",
-            "PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx",
-            "1d4adbbafb1034a2fd6618498575b81ea7b69f69",
-            "Apache-2.0",
-            &["https://huggingface.co/PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx/blob/1d4adbbafb1034a2fd6618498575b81ea7b69f69/README.md", "https://www.apache.org/licenses/LICENSE-2.0"],
-            "ppocr",
-            vec![
-                remote(
-                    "rec.onnx",
-                    7891015,
-                    "27618be66018f8598ac0a526a593f9f1cebf794e7eded93428e8fb016e537f5f",
-                    "rec",
-                    ("PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx", "1d4adbbafb1034a2fd6618498575b81ea7b69f69", "inference.onnx"),
-                ),
-                remote(
-                    "rec.yml",
-                    4667,
-                    "f6ba7fefc38ca1ff398ddafa75d67d16e0b3757c4e6c833adffee98a981766c9",
-                    "dict",
-                    ("PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx", "1d4adbbafb1034a2fd6618498575b81ea7b69f69", "inference.yml"),
-                ),
-            ],
-        ),
-        model(
-            "ppocrv5-arabic",
-            "ocr",
-            "PP-OCRv5 mobile · Arabic",
-            "PaddlePaddle (PaddleOCR)",
-            "PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx",
-            "14aaedcd75825982689ecf5cd64ab33ee083215a",
-            "Apache-2.0",
-            &["https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/blob/14aaedcd75825982689ecf5cd64ab33ee083215a/README.md", "https://www.apache.org/licenses/LICENSE-2.0"],
-            "ppocr",
-            vec![
-                remote(
-                    "rec.onnx",
-                    7998947,
-                    "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110",
-                    "rec",
-                    ("PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx", "14aaedcd75825982689ecf5cd64ab33ee083215a", "inference.onnx"),
-                ),
-                remote(
-                    "rec.yml",
-                    6165,
-                    "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6",
-                    "dict",
-                    ("PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx", "14aaedcd75825982689ecf5cd64ab33ee083215a", "inference.yml"),
-                ),
-            ],
-        ),
-        model(
-            "ppocrv5-devanagari",
-            "ocr",
-            "PP-OCRv5 mobile · Devanagari",
-            "PaddlePaddle (PaddleOCR)",
-            "PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx",
-            "251aec19e36739540d35e2cc943f6aa7503b98e5",
-            "Apache-2.0",
-            &["https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/blob/251aec19e36739540d35e2cc943f6aa7503b98e5/README.md", "https://www.apache.org/licenses/LICENSE-2.0"],
-            "ppocr",
-            vec![
-                remote(
-                    "rec.onnx",
-                    7912311,
-                    "cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986",
-                    "rec",
-                    ("PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx", "251aec19e36739540d35e2cc943f6aa7503b98e5", "inference.onnx"),
-                ),
-                remote(
-                    "rec.yml",
-                    5027,
-                    "9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54",
-                    "dict",
-                    ("PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx", "251aec19e36739540d35e2cc943f6aa7503b98e5", "inference.yml"),
-                ),
-            ],
-        ),
-        model(
-            "vrct-vox-chatbox-detector",
-            "ocr",
-            "VRCT-VOX chatbox detector · YOLOX-Tiny",
-            "VRCT-VOX",
-            "kein5/vrct-vox-chatbox-detector",
-            DETECTOR_REVISION,
-            "MIT",
-            &[
-                &format!("https://huggingface.co/kein5/vrct-vox-chatbox-detector/blob/{DETECTOR_REVISION}/README.md"),
-                &format!("https://huggingface.co/kein5/vrct-vox-chatbox-detector/blob/{DETECTOR_REVISION}/LICENSE"),
-            ],
-            "chatbox",
-            vec![artifact("vrct_vox_chatbox_yolox_tiny.onnx", 20184371, "160c4a505bee87d101564c569dff7f0bacd416b9006ec5aa70f8c9d221470ffd", "detector")],
-        ),
-    ]);
+    models.extend(astarot_model_catalog::AFTER_RECOGNIZERS.iter().map(Model::from));
     models.extend(translation_models());
+    // The VOICEVOX voice models of in-app VOICEVOX (ADR-019), last.
+    models.extend(voicevox::VOICE_PACKS.iter().map(|pack| Model::from(&pack.model)));
     models
 }
 
-/// `https://huggingface.co/<repo>/resolve/<revision>/<path>`, the path quoted.
+/// `https://huggingface.co/<repo>/resolve/<revision>/<path>`, the path quoted. A VOICEVOX voice
+/// model comes from its GitHub release instead: `https://github.com/<repo>/releases/download/
+/// <tag>/<filename>`, which answers with a redirect to `release-assets.githubusercontent.com`.
 pub fn artifact_url(model: &Model, artifact: &Artifact) -> String {
+    if model.target == VOICEVOX_TARGET {
+        let release = voicevox::find_pack(&model.id).map_or("", |pack| pack.release);
+        return format!("https://github.com/{}/releases/download/{}/{}", model.repo, quote(release, ""), quote(&artifact.filename, ""));
+    }
     let (repo, revision, path) = match &artifact.remote {
         Some(r) => (r.repo.as_str(), r.revision.as_str(), r.path.as_str()),
         None => (model.repo.as_str(), model.revision.as_str(), artifact.filename.as_str()),
@@ -641,8 +350,13 @@ pub fn validate_catalog(catalog: &[Model]) -> Result<(), &'static str> {
             return Err("catalog_invalid");
         }
         ids.insert(model.id.clone());
+        // A VOICEVOX voice model is one of the reviewed packs: they hold its release and characters.
+        if model.target == VOICEVOX_TARGET && voicevox::find_pack(&model.id).is_none_or(|pack| Model::from(&pack.model) != *model || pack.release.is_empty()) {
+            return Err("catalog_invalid");
+        }
         let (suffixes, roles): (&[&str], &[&str]) = match model.target.as_str() {
             "ocr" => (&["onnx", "yml"], &["det", "rec", "dict", "detector"]),
+            VOICEVOX_TARGET => (&["vvm"], &["model"]),
             // Graphs over 2 GB keep their weights in `<graph>.onnx_data` (or `.data`).
             TRANSLATION_TARGET => (&["onnx", "json", "onnx_data", "data"], &TRANSLATION_ROLES),
             _ => (&["gguf", "pth", "index"], &["model", "index"]),
@@ -791,10 +505,16 @@ mod translation_tests {
             assert!(restrictions_for(target, "Gemma Terms of Use + MIT").is_empty(), "{target}");
         }
         // So none of the speech, voice and chat-reading models the catalog offers carries one,
-        // Irodori-TTS v4 Large included, though its license still names the Gemma terms.
-        let restricted: Vec<(String, Vec<&str>)> =
-            catalog().into_iter().filter(|m| m.target != TRANSLATION_TARGET && !m.restrictions().is_empty()).map(|m| (m.id.clone(), m.restrictions())).collect();
-        assert_eq!(restricted, []);
+        // Irodori-TTS v4 Large included, though its license still names the Gemma terms. The
+        // VOICEVOX voice models carry their characters' restrictions instead.
+        let restricted: Vec<(String, Vec<&str>)> = catalog()
+            .into_iter()
+            .filter(|m| m.target != TRANSLATION_TARGET && !m.restrictions().is_empty())
+            .map(|m| (m.id.clone(), m.restrictions()))
+            .collect();
+        let packs: Vec<(String, Vec<&str>)> =
+            voicevox::VOICE_PACKS.iter().map(|pack| (pack.model.id.to_owned(), pack.restrictions())).filter(|(_, kinds)| !kinds.is_empty()).collect();
+        assert_eq!(restricted, packs);
         let irodori = catalog().into_iter().find(|m| m.id == "irodori-v4-large-q8").unwrap();
         assert_eq!(license_restrictions(&irodori.license), ["gemma_terms"]);
         assert_eq!(irodori.restrictions(), Vec::<&str>::new());
@@ -890,3 +610,55 @@ mod validation_tests {
     }
 }
 
+/// The VOICEVOX voice models (ADR-019): GitHub releases, `.vvm` files, the reviewed packs only.
+#[cfg(test)]
+mod voicevox_tests {
+    use super::*;
+
+    fn pack() -> Model {
+        catalog().into_iter().find(|m| m.id == "voicevox-vvm-0").unwrap()
+    }
+
+    #[test]
+    fn the_voice_model_comes_from_its_github_release() {
+        let entry = pack();
+        assert_eq!(entry.target, VOICEVOX_TARGET);
+        assert_eq!(artifact_url(&entry, &entry.artifacts[0]), "https://github.com/VOICEVOX/voicevox_vvm/releases/download/0.17.1/0.vvm");
+        assert_eq!(validate_catalog(&catalog()), Ok(()));
+        assert!(!license_restrictions(&entry.license).contains(&voicevox::NO_VOICE_CONVERSION), "a character's terms, not a license string");
+    }
+
+    #[test]
+    fn only_a_reviewed_pack_may_name_the_target() {
+        let entry = pack();
+        // An entry the packs do not hold, or one that differs from its pack, is refused: the
+        // release and the characters come from the pack.
+        assert_eq!(validate_catalog(&[Model { id: "voicevox-vvm-99".into(), ..entry.clone() }]), Err("catalog_invalid"));
+        let mut changed = entry.clone();
+        changed.artifacts[0].size += 1;
+        assert_eq!(validate_catalog(&[changed]), Err("catalog_invalid"));
+        let mut other_file = entry.clone();
+        other_file.artifacts[0].filename = "0.onnx".into();
+        assert_eq!(validate_catalog(&[other_file]), Err("catalog_invalid"));
+        assert_eq!(validate_catalog(&[entry]), Ok(()));
+    }
+
+    // Every pack comes from the same release by its own file, and carries the restrictions of its
+    // characters, which the download asks for apart from the consent (Issue #1747).
+    #[test]
+    fn every_pack_comes_from_the_release_with_its_characters_restrictions() {
+        let entries: Vec<Model> = catalog().into_iter().filter(|m| m.target == VOICEVOX_TARGET).collect();
+        assert_eq!(entries.len(), voicevox::VOICE_PACKS.len());
+        for entry in &entries {
+            let file = &entry.artifacts[0].filename;
+            assert_eq!(artifact_url(entry, &entry.artifacts[0]), format!("https://github.com/VOICEVOX/voicevox_vvm/releases/download/0.17.1/{file}"));
+            assert!(entry.restrictions().iter().all(|kind| RESTRICTIONS.contains(kind)), "{}", entry.id);
+        }
+        let mixed = entries.iter().find(|m| m.id == "voicevox-vvm-15").unwrap();
+        assert_eq!(mixed.restrictions(), [voicevox::COMPANY_USE_NEEDS_PERMISSION, voicevox::NO_AUDIO_WORKS]);
+        assert!(license_restrictions(&mixed.license).is_empty(), "the characters' terms, not the license string");
+        for kind in voicevox::RESTRICTIONS {
+            assert!(RESTRICTIONS.contains(&kind), "{kind}");
+        }
+    }
+}

@@ -21,11 +21,29 @@ test("only a well-formed answer is read", () => {
     assert.equal(readGpuMemory({ state: "ready", gpus: null }), null);
     assert.equal(readGpuMemory(answer([gpu({ app: { speech: -1, conversion: 0, other: 0 } })])), null);
     assert.equal(readGpuMemory(answer([gpu({ name: 3 })])), null);
+    // A GPU that is not an object turns the whole answer away.
+    assert.equal(readGpuMemory(answer([gpu(), null])), null);
+    assert.equal(readGpuMemory(answer(["Test GPU"])), null);
     // Numbers the driver does not tell are null, not zero.
     const read = readGpuMemory(answer([gpu({ total: null, used: "x", app_shared: undefined })]));
     assert.ok(read);
     const unknown = read.gpus[0];
     assert.deepEqual([unknown.total, unknown.used, unknown.app_shared], [null, null, null]);
+});
+
+test("before the backend has measured, the answer has no age and is shown as it is", () => {
+    // The backend has not read the GPUs yet (gpu_memory.rs: no measurement, no age).
+    assert.deepEqual(readGpuMemory(answer([], { state: "measuring", age_ms: null })), { state: "measuring", gpus: [], age_ms: null });
+    assert.equal(readGpuMemory(answer([gpu()], { age_ms: undefined }))?.age_ms, null);
+});
+
+test("on Linux, where the driver does not tell the shared memory, an integrated GPU counts only the app's own parts", () => {
+    // The Linux readers leave app_shared out (null): it counts as none.
+    const igpu = gpu({ name: "Integrated", total: 128 * MB, used: 0, app: { speech: 0, conversion: 0, other: 0 }, app_shared: null });
+    assert.deepEqual(shownGpus(answer([igpu])), []);
+    const busy = { ...igpu, app: { speech: 96 * MB, conversion: 0, other: 0 } };
+    const [row] = gpuRows(answer([busy]), t);
+    assert.deepEqual([row.memory, row.app], ["shared", "96 MB"]);
 });
 
 test("a reading left from an earlier opening of the panel is not shown", () => {

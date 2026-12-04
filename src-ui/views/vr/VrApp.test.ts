@@ -20,9 +20,9 @@ test("closed log region is inert and unpainted while the receiver keeps its data
         } },
         jotai: { getDefaultStore: () => ({ set: (atom: unknown, value: unknown) => atoms.set(atom,
             typeof value === "function" ? value(atoms.get(atom)) : value) }) },
-        "@store": { dynamicStoreRegistry: { Atom_MessageLogs: "logs" },
+        "@store": { dynamicStoreAtoms: { Atom_MessageLogs: "logs" },
             useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: false } }) },
-        "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: false } }) },
+        "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: false } }), useSettingsOpen: () => ({ settingsOpen: false }) },
         "../app/_app_controllers": { UiLanguageController: () => null, FontFamilyController: () => null, ThemeController: () => null },
         "@logics_configs": { useVr: () => ({ currentVrPanelLayout: { data: layout } }) },
         "./VrLauncher": { VrLauncher }, "./VrLogWindow": { VrLogWindow }, "./VrPopupWindow": { VrPopupWindow: () => null },
@@ -70,7 +70,8 @@ test("closed log region is inert and unpainted while the receiver keeps its data
     emitted.length = 0;
     await Promise.resolve();
     assert.deepEqual(emitted.map(([name]) => name), ["vr-panel-ready"]);
-    channel.onmessage({ MessageLogs: wire.encodeOrdered({ state: "ok", data: [{ id: "new", status: "pending" }] }) });
+    const row = { id: "new", status: "pending", messages: { original: { message: "new", transliteration: [] }, translations: [] } };
+    channel.onmessage({ MessageLogs: wire.encodeOrdered({ state: "ok", data: [row] }) });
     // The receiver writes the decoded log to the log atom.
     assert.equal(fieldOf(atoms.get("logs"), "data", "0", "id"), "new");
 });

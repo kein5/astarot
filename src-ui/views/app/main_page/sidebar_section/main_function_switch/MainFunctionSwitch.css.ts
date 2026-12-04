@@ -1,7 +1,7 @@
-import { keyframes, style } from "@vanilla-extract/css";
+import { globalStyle, keyframes, style } from "@vanilla-extract/css";
 import { vars } from "../../../../theme/vars.css.ts";
 import { loader as loaderRule } from "../../../../common_css/mixins.ts";
-import { focusRing } from "../../../../kit/shared.css.ts";
+import { focusRing } from "astarot-segal/styles";
 
 // The states the switch's parts share (MainFunctionSwitch.tsx gives them to each part).
 export const is_active = style({});
@@ -16,7 +16,8 @@ const PENDING_LABEL_COLOR = vars.dark_500_color;
 
 // The first-run setup leads to a switch by the part to press (#955): a ring of a Lilac gradient
 // round its toggle, which blinks three times in 4.8 seconds, so it stops by itself within five
-// (WCAG 2.2.2), then stays until the switch is turned on. Under reduced motion it stays without
+// (WCAG 2.2.2), then stays until one of the switches led to is turned on or a short while has
+// passed (#1526). Under reduced motion it stays without
 // blinking. Only the ring is painted (a mask): the kit's switch inside keeps its own look, so it
 // still reads as off.
 const leadBlink = keyframes({ "50%": { opacity: .3 } });
@@ -120,8 +121,10 @@ export const switch_row = style({
 export const settings_button = style({ flex: "none", marginLeft: ".4rem" });
 
 // Read by screen readers as the description of a disabled switch; shown as its tooltip. The icon
-// rail's switch too: focused and read, its row drawn in its place.
-export const visually_hidden = style({
+// rail's switch too: focused and read, its row drawn in its place. A state line with no words and
+// no room to keep, the switch's name before a state's words, and the icon rail's state line too
+// (switch_status).
+const hiddenFromSight = {
     position: "absolute",
     width: ".1rem",
     height: ".1rem",
@@ -130,7 +133,8 @@ export const visually_hidden = style({
     overflow: "hidden",
     clipPath: "inset(50%)",
     whiteSpace: "nowrap",
-});
+} as const;
+export const visually_hidden = style(hiddenFromSight);
 
 // The state's line (switch_status) is the only part that wraps; it sits right under the name, as
 // the short name in brackets does, so a row that keeps one line for it is as tall as a two-line
@@ -175,19 +179,54 @@ export const switch_label_abbr = style({
     },
 });
 
-// A state of the switch's own, such as the TTS server starting. Why no switch can be used (the
+// A state of the switch's own, such as a bundled server starting. Why no switch can be used (the
 // engine is gone) is not a line here: the rail says it once at its head (EngineReadout).
 // The switch's state in words, on a line of its own under its name (#1314, M-5): beside the name it
 // squeezed a short name onto two lines. A row that knows every state it may say keeps the lines the
 // longest of them needs, empty until then (statusWords, StableWords, #1364).
+// A wait for a server says what it does, then how long it usually takes, each on a line of its own
+// (serverWait.ts, #1393): the words break where they say.
+// The icon rail has no room for the line and shows its words in the switch's tooltip: there the
+// line is out of sight, still read and told when it changes (#1366).
 export const switch_status = style({
     flexBasis: "100%",
     fontSize: "1.2rem",
     lineHeight: 1.3,
+    whiteSpace: "pre-line",
     color: PENDING_LABEL_COLOR,
     selectors: {
-        [`&.${is_compact_mode}`]: { display: "none" },
+        [`&.${is_compact_mode}`]: hiddenFromSight,
     },
+});
+
+// Mic input's small meter while its captions listen (#1516), at the end of the line of its state,
+// the last of the words. Its room is kept in every state, so the words wrap the same and the rows do
+// not move when the meter comes or goes.
+const LEVEL_WIDTH = "3rem";
+export const has_level = style({
+    position: "relative",
+});
+globalStyle(`${has_level} > ${switch_status}`, { paddingInlineEnd: `calc(${LEVEL_WIDTH} + 0.6rem)` });
+
+export const switch_level = style({
+    position: "absolute",
+    insetInlineEnd: 0,
+    // Level with the middle of the state's line (1.2rem at a line height of 1.3).
+    insetBlockEnd: "calc(0.78rem - 0.2rem)",
+    inlineSize: LEVEL_WIDTH,
+    blockSize: "0.4rem",
+    borderRadius: "0.2rem",
+    background: vars.dark_800_color,
+    overflow: "hidden",
+});
+
+export const switch_level_fill = style({
+    display: "block",
+    blockSize: "100%",
+    inlineSize: "calc(var(--level, 0) * 100%)",
+    background: vars.primary_400_color,
+    transition: "inline-size 0.3s ease",
+    "@media": { "(prefers-reduced-motion: reduce)": { transition: "none" } },
 });
 
 export const switch_svg = style({

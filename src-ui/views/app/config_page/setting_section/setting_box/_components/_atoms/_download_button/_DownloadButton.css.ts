@@ -1,8 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "../../../../../../../theme/vars.css.ts";
 
-export const status = style({ position: "absolute", width: ".1rem", height: ".1rem", padding: 0, overflow: "hidden", clipPath: "inset(50%)", whiteSpace: "nowrap" });
-
 export const download_container = style({
     display: "flex",
     alignItems: "center",
@@ -37,29 +35,6 @@ export const download_button_label = style({
     minWidth: 0,
     whiteSpace: "normal",
     overflowWrap: "anywhere",
-});
-
-export const progress_wrapper = style({
-    position: "relative",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "3rem",
-    height: "3rem",
-    flexShrink: 0,
-});
-
-export const progress_label = style({
-    position: "absolute",
-    top: "50%",
-    left: "50%",
-    transform: "translate(-50%, -50%)",
-    fontSize: "1.2rem",
-    lineHeight: 1,
-    textAlign: "center",
-    userSelect: "none",
-    pointerEvents: "none",
-    whiteSpace: "nowrap",
 });
 
 export const default_badge = style({

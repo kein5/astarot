@@ -12,6 +12,7 @@
 //!
 //! [`ocr_pipeline.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/ocr/ocr_pipeline.py
 
+use astarot_error_codes::UiErrorCode;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -57,23 +58,30 @@ pub enum StartError {
 }
 
 impl StartError {
-    /// The error code the UI and the IPC contract use.
-    pub fn code(self) -> &'static str {
+    /// The error code the UI and the IPC contract use. Every reason has its own, so a reason
+    /// added here does not build until it has one.
+    pub fn code(self) -> UiErrorCode {
         match self {
-            StartError::EngineUnavailable => "OCR_DISABLED_ENGINE_UNAVAILABLE",
-            StartError::ModelLoadFailed => "OCR_DISABLED_MODEL_LOAD_FAILED",
-            StartError::UnsupportedLanguage => "OCR_DISABLED_UNSUPPORTED_LANGUAGE",
-            StartError::ModelMissing => "OCR_DISABLED_MODEL_MISSING",
-            StartError::WindowNotFound => "OCR_DISABLED_WINDOW_NOT_FOUND",
-            StartError::CaptureUnavailable => "OCR_DISABLED_CAPTURE_UNAVAILABLE",
-            StartError::Unknown => "OCR_DISABLED_UNKNOWN",
+            StartError::EngineUnavailable => UiErrorCode::OcrDisabledEngineUnavailable,
+            StartError::ModelLoadFailed => UiErrorCode::OcrDisabledModelLoadFailed,
+            StartError::UnsupportedLanguage => UiErrorCode::OcrDisabledUnsupportedLanguage,
+            StartError::ModelMissing => UiErrorCode::OcrDisabledModelMissing,
+            StartError::WindowNotFound => UiErrorCode::OcrDisabledWindowNotFound,
+            StartError::CaptureUnavailable => UiErrorCode::OcrDisabledCaptureUnavailable,
+            StartError::Unknown => UiErrorCode::OcrDisabledUnknown,
         }
+    }
+}
+
+impl From<StartError> for UiErrorCode {
+    fn from(error: StartError) -> Self {
+        error.code()
     }
 }
 
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.code())
+        f.write_str(self.code().as_str())
     }
 }
 
@@ -141,7 +149,7 @@ impl Detector for crate::chatbox::ChatboxDetector {
         crate::chatbox::ChatboxDetector::load_model(self).map_err(|e| Failure::from(&e))
     }
     fn detect(&mut self, frame: &BgrImage) -> std::result::Result<Vec<Candidate>, Failure> {
-        crate::chatbox::ChatboxDetector::detect(self, frame).map_err(|e| Failure::new("OcrDetectorError", e.to_string()))
+        crate::chatbox::ChatboxDetector::detect(self, frame).map_err(|e| Failure::from(&e))
     }
     fn settings(&self) -> String {
         format!("{}|{}|{}|{}|{}", self.model_path.display(), self.image_size, self.confidence, self.crop_padding, self.nms_iou)
@@ -176,7 +184,7 @@ pub struct RuntimeStatus {
     /// "waiting", "reading", "retrying" or "stopped".
     pub state: &'static str,
     pub stage: Option<&'static str>,
-    pub error_code: Option<&'static str>,
+    pub error_code: Option<UiErrorCode>,
     pub detector: Option<String>,
 }
 
@@ -701,7 +709,7 @@ impl PipelineCore {
                 self.log.info(&format!("OCR pipeline: detector {:?} unavailable, reading the region instead", candidate.name()));
                 replacement = None;
             } else if let Err(failure) = candidate.load_model() {
-                self.log.error(&format!("OCR pipeline: {}: {}", failure.kind, failure.message));
+                self.log.error(&format!("OCR pipeline: {failure}"));
                 self.log.info("OCR pipeline: bubble detector model load failed, reading the region instead");
                 replacement = None;
             }
@@ -1246,7 +1254,7 @@ impl OcrPipeline {
         }
         if let Some(detector) = core.detector_mut() {
             if let Err(failure) = detector.load_model() {
-                self.log.error(&format!("OCR pipeline: {}: {}", failure.kind, failure.message));
+                self.log.error(&format!("OCR pipeline: {failure}"));
                 self.log.info("OCR pipeline: bubble detector model load failed");
                 return Err(StartError::ModelLoadFailed);
             }
@@ -1412,7 +1420,7 @@ struct EngineReader(Mutex<crate::engine::Engine>);
 
 impl Reader for EngineReader {
     fn read(&self, crop: &BgrImage, min_confidence: f64) -> std::result::Result<Vec<Word>, Failure> {
-        let mut engine = self.0.lock().map_err(|_| Failure::new("RuntimeError", "OCR engine lock poisoned"))?;
+        let mut engine = self.0.lock().map_err(|_| Failure::new("ocr.engine", "lock_poisoned"))?;
         engine.read(crop, min_confidence).map_err(|e| Failure::from(&e))
     }
 }
@@ -1432,5 +1440,19 @@ impl ReaderFactory for EngineReaders {
             cache.insert(key, reader.clone());
         }
         Ok(reader)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn box_overlap_is_the_intersection_over_the_union() {
+        assert_eq!(box_overlap((0, 0, 10, 10), (0, 0, 10, 10)), 1.0);
+        assert_eq!(box_overlap((0, 0, 10, 10), (5, 0, 10, 10)), 50.0 / 150.0);
+        assert_eq!(box_overlap((0, 0, 10, 10), (20, 0, 10, 10)), 0.0);
+        // A box without area shares nothing, not even with itself (no 0 / 0).
+        assert_eq!(box_overlap((5, 5, 0, 0), (5, 5, 0, 0)), 0.0);
     }
 }

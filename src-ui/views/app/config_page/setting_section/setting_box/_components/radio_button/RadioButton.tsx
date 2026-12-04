@@ -15,6 +15,8 @@ export interface RadioOption {
     disabled?: boolean;
     // A size beside the label, such as a model's.
     capacity?: ReactNode;
+    // A mark after the label, such as the badge of the option recommended (#1514).
+    mark?: ReactNode;
 }
 
 export interface RadioGroup<O extends RadioOption> {
@@ -99,6 +101,7 @@ export const RadioButton = <O extends RadioOption>(props: RadioButtonProps<O>) =
                         />
                         <div className={styles.label_heading_wrapper}>
                             <p className={styles.radio_button_label}>{option.label}</p>
+                            {option.mark}
                             {option.capacity && (
                                 <span className={styles.capacity_label}>{option.capacity}</span>
                             )}

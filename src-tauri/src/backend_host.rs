@@ -5,13 +5,13 @@
 //! window may start or stop it, as only the main window could spawn the sidecar. The lines reach
 //! the UI through a channel, in order; the end of a run is sent as its exit code.
 //!
-//! The settings window (#1236) joins the main window's run: it may attach its own channels,
-//! which then get every line too, in the same order, and it may write requests. So both windows
-//! read every answer, and a setting changed in one is changed in the other. When the run ends, the
-//! settings window hears it and joins the next run the main window starts.
+//! The settings window (#1236) may write requests to the main window's run; it reads the core
+//! through the shell's view of it (`ui_state`, #1325): the core's snapshot when it opens, and the
+//! lines that change what it shows and those that answer it, numbered. It is not sent the other
+//! lines, which are the main window's.
 //!
 //! The core is the only backend: the packages carry no Python
-//! (`docs/voice-stack/core-integration.md`).
+//! (`docs/internals/core-integration.md`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -20,82 +20,13 @@ use tauri::ipc::Channel;
 use tauri::Manager;
 use astarot_core::config::{Environment, Platform};
 use astarot_core::dispatch::SETTINGS_WINDOW_ORIGIN;
+use astarot_core::ui_snapshot::UiSnapshot;
 use astarot_core::{Backend, Options, Sink};
+use crate::code::{Code, failed};
 
 #[derive(Default)]
 pub struct BackendHost {
     session: Mutex<Option<(String, Backend)>>,
-    // The run the settings window may join, and its channels while it has joined (#1236).
-    joining: Mutex<Joining<Attached>>,
-}
-
-struct Attached {
-    lines: Channel<String>,
-    exit: Channel<i32>,
-}
-
-/// The settings window's part in the runs (#1236). A run that has ended stays the session until the
-/// main window starts the next one; the settings window may not join it then, as it would read
-/// nothing more and write to nothing. Every run's lines and end go to the channels that joined that
-/// run, never to those of the next one: a run stopped late, after the next one started, says
-/// nothing to it.
-struct Joining<C> {
-    // The session whose run is going.
-    live: Option<String>,
-    attached: Option<(String, C)>,
-}
-
-impl<C> Default for Joining<C> {
-    fn default() -> Self {
-        Self { live: None, attached: None }
-    }
-}
-
-impl<C> Joining<C> {
-    /// The run of `session` has started. Answers the channels of a run before it that are still
-    /// attached: that run is over, and they hear its end.
-    fn begin(&mut self, session: &str) -> Option<C> {
-        self.live = Some(session.to_string());
-        match self.attached.take() {
-            Some((id, channels)) if id != session => Some(channels),
-            other => {
-                self.attached = other;
-                None
-            }
-        }
-    }
-
-    /// The settings window joins the run that is going: answers its session.
-    fn join(&mut self, channels: C) -> Result<String, String> {
-        let Some(session) = self.live.clone() else {
-            return Err("backend_not_running".into());
-        };
-        self.attached = Some((session.clone(), channels));
-        Ok(session)
-    }
-
-    /// The channels that joined the run of `session`.
-    fn of(&self, session: &str) -> Option<&C> {
-        self.attached.as_ref().filter(|(id, _)| id == session).map(|(_, channels)| channels)
-    }
-
-    /// The run of `session` has ended: answers the channels that joined it, which hear its end.
-    fn end(&mut self, session: &str) -> Option<C> {
-        if self.live.as_deref() == Some(session) {
-            self.live = None;
-        }
-        match self.attached.take() {
-            Some((id, channels)) if id == session => Some(channels),
-            other => {
-                self.attached = other;
-                None
-            }
-        }
-    }
-
-    fn detach(&mut self) {
-        self.attached = None;
-    }
 }
 
 /// How long the stop before an update may take. The graceful stop saves the settings first and
@@ -104,6 +35,8 @@ pub const UPDATE_STOP_LIMIT: Duration = Duration::from_secs(10);
 /// How long a new run waits for the failed one it replaces to stop. Past this it starts anyway,
 /// as before.
 const RETRY_STOP_LIMIT: Duration = Duration::from_secs(10);
+/// Where a start fails, in the app's log.
+const ORIGIN: &str = "app.backend";
 
 impl BackendHost {
     /// Stops the run when the application ends.
@@ -127,23 +60,22 @@ impl BackendHost {
     }
 }
 
-fn main_only(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" { Ok(()) } else { Err("backend_forbidden".into()) }
+fn main_only(window: &tauri::WebviewWindow) -> Result<(), Code> {
+    if window.label() == "main" { Ok(()) } else { Err(Code::BackendForbidden) }
 }
 
 /// The windows that may write requests: the main window, and the settings window (#1236).
-fn writer(window: &tauri::WebviewWindow) -> Result<(), String> {
-    if window.label() == "main" || window.label() == crate::settings_window::LABEL { Ok(()) } else { Err("backend_forbidden".into()) }
+fn writer(window: &tauri::WebviewWindow) -> Result<(), Code> {
+    if window.label() == "main" || window.label() == crate::settings_window::LABEL { Ok(()) } else { Err(Code::BackendForbidden) }
 }
 
 impl BackendHost {
-    fn joining(&self) -> std::sync::MutexGuard<'_, Joining<Attached>> {
-        self.joining.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// The settings window went away: its channels get no more lines.
-    pub fn detach(&self) {
-        self.joining().detach();
+    /// The session of the run and the core's snapshot (`ui_snapshot`), read now; `None` before the
+    /// main window has started a run. With `settings`, and once the core is ready, every read the
+    /// settings window shows. Read outside the session's lock.
+    pub fn snapshot(&self, settings: bool) -> Option<(String, UiSnapshot)> {
+        let (session, backend) = self.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()?;
+        Some((session, backend.ui_snapshot(settings)))
     }
 }
 
@@ -265,7 +197,7 @@ pub async fn backend_start(
     session: String,
     lines: Channel<String>,
     exit: Channel<i32>,
-) -> Result<(), String> {
+) -> Result<(), Code> {
     main_only(&window)?;
     let _starting = STARTING.lock().await;
     let host = app.state::<BackendHost>();
@@ -278,13 +210,13 @@ pub async fn backend_start(
             previous.kill_and_wait(RETRY_STOP_LIMIT);
         })
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(failed(Code::BackendStartFailed, ORIGIN, "stop_previous"))?;
     }
     let target = app.clone();
     // A start that panics answers as one that never reported back did on the main thread.
     tauri::async_runtime::spawn_blocking(move || start_run(&target, session, lines, exit, continue_logs))
         .await
-        .unwrap_or_else(|_| Err("backend_start_failed".into()))
+        .unwrap_or_else(|error| Err(failed(Code::BackendStartFailed, ORIGIN, "start")(error)))
 }
 
 /// The start itself, on a blocking worker thread.
@@ -294,32 +226,20 @@ fn start_run(
     lines: Channel<String>,
     exit: Channel<i32>,
     continue_logs: bool,
-) -> Result<(), String> {
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    // Every line to the main window, and to the settings window while it has joined this run (#1236).
-    let line_app = app.clone();
-    let exit_app = app.clone();
-    let line_session = session.clone();
-    let exit_session = session.clone();
+) -> Result<(), Code> {
+    let executable = std::env::current_exe().map_err(failed(Code::BackendStartFailed, ORIGIN, "current_exe"))?;
+    // Every line to the main window. The settings window hears the run through the shell's view
+    // of it (ui_state).
     let sink = Sink {
         line: std::sync::Arc::new(move |line| {
-            if let Some(attached) = line_app.state::<BackendHost>().joining().of(&line_session) {
-                let _ = attached.lines.send(line.clone());
-            }
             let _ = lines.send(line);
         }),
         exit: std::sync::Arc::new(move |code| {
-            // The run is over for the settings window too: it hears the end, and joins the next
-            // run when the main window starts one.
-            let ended = exit_app.state::<BackendHost>().joining().end(&exit_session);
-            if let Some(attached) = ended {
-                let _ = attached.exit.send(code);
-            }
             let _ = exit.send(code);
         }),
     };
     if cfg!(debug_assertions) {
-        // A development build runs from src-tauri/target; the files a package ships in
+        // A development build runs from the workspace's target/; the files a package ships in
         // `_internal` (build/speechcpp, the helper programs) are staged in the checkout's build/.
         // Before the environment, which looks for the ONNX Runtime library.
         astarot_core::resources::use_development_checkout(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
@@ -327,33 +247,34 @@ fn start_run(
     let mut options = Options::new(environment(&executable, app.package_info().version.to_string()));
     // A run started again keeps the failed run's record in process.log.
     options.continue_logs = continue_logs;
-    options.services.retire_legacy_translation_weights = CORE_IS_DEFAULT;
+    // The windows read the core's state through the shell's copy, which takes this run's changes
+    // from now on, numbered after the last run's (ui_state, #1352).
+    options.first_generation = app.state::<crate::ui_state::UiState>().begin_run(&session);
+    options.ui_observer = Some(crate::ui_state::observer(app.clone(), session.clone()));
+    options.services.translation.retire_legacy_weights = CORE_IS_DEFAULT;
     // The update endpoints use the update page's updater (app_update.rs; decision 20).
     options.services.software_updates = std::sync::Arc::new(crate::app_update::CoreUpdates::new(app.clone()));
     #[cfg(target_os = "linux")]
     {
-        options.services.talk_screen = std::sync::Arc::new(crate::portal_screencast::open_talk_screen);
+        options.services.talk_ai.screen = std::sync::Arc::new(crate::portal_screencast::open_talk_screen);
     }
+    // The VR panel's page, which the app hands over when it makes the page (#1491).
+    let page: std::sync::Arc<dyn astarot_core::vr_overlay::surface::PanelSurface> = app.state::<crate::VrPanelPage>().0.clone();
+    options.services.vr.panel_surface = Some(page);
     let backend = Backend::start(options, sink);
     let host = app.state::<BackendHost>();
     let id = session.clone();
     *host.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((session, backend));
-    // After the session, so that a settings window that joins it can write at once.
-    let stale = host.joining().begin(&id);
-    // A settings window still on the run this one replaced (its stop took too long to be heard)
-    // hears that run's end. Then it may join this one.
-    if let Some(attached) = stale {
-        let _ = attached.exit.send(-1);
-    }
-    crate::settings_window::run_started(app);
+    // After the session, so that the settings window can write to it at once.
+    app.state::<crate::ui_state::UiState>().announce_run(&id);
     Ok(())
 }
 
-fn with_session<T>(host: &BackendHost, session: &str, action: impl FnOnce(&Backend) -> T) -> Result<T, String> {
+fn with_session<T>(host: &BackendHost, session: &str, action: impl FnOnce(&Backend) -> T) -> Result<T, Code> {
     let current = host.session.lock().unwrap();
     match current.as_ref() {
         Some((id, backend)) if id == session => Ok(action(backend)),
-        _ => Err("backend_session_ended".into()),
+        _ => Err(Code::BackendSessionEnded),
     }
 }
 
@@ -361,7 +282,7 @@ fn with_session<T>(host: &BackendHost, session: &str, action: impl FnOnce(&Backe
 /// window's lines are named its own here, whatever the page wrote, so the core answers them so and
 /// each window tells its answers from the other's (#1236).
 #[tauri::command]
-pub fn backend_write(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String, line: String) -> Result<(), String> {
+pub fn backend_write(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String, line: String) -> Result<(), Code> {
     writer(&window)?;
     let line = if window.label() == crate::settings_window::LABEL { with_origin(&line, SETTINGS_WINDOW_ORIGIN) } else { line };
     with_session(&host, &session, |backend| backend.write_line(&line))
@@ -379,26 +300,9 @@ fn with_origin(line: &str, origin: &str) -> String {
     }
 }
 
-/// The settings window joins the run the main window started (#1236): from now on its channels
-/// get every line and the run's end. Answers the session, which its requests name. A run that
-/// is not there yet (the main window is still starting it), or that has ended, answers
-/// `backend_not_running`: the settings window asks again, and joins the next run when it starts.
-#[tauri::command]
-pub fn backend_attach(
-    window: tauri::WebviewWindow,
-    host: tauri::State<'_, BackendHost>,
-    lines: Channel<String>,
-    exit: Channel<i32>,
-) -> Result<String, String> {
-    if window.label() != crate::settings_window::LABEL {
-        return Err("backend_forbidden".into());
-    }
-    host.joining().join(Attached { lines, exit })
-}
-
 /// Ends the session's run, as killing the sidecar did.
 #[tauri::command]
-pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String) -> Result<(), String> {
+pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String) -> Result<(), Code> {
     main_only(&window)?;
     let mut current = host.session.lock().unwrap();
     match current.take() {
@@ -415,43 +319,16 @@ pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, Backend
 
 #[cfg(test)]
 mod tests {
-    use super::{Joining, with_origin};
+    use super::{BackendHost, Code, with_origin, with_session};
     use serde_json::{Value, json};
 
+    /// A request line names its run. Before the main window has started one, or once it has been
+    /// ended, the line is refused, and the page that wrote it hears that the run is over.
     #[test]
-    fn the_settings_window_joins_only_a_run_that_is_going() {
-        let mut joining = Joining::<&str>::default();
-        // No run yet: the main window is still starting it.
-        assert_eq!(joining.join("early"), Err("backend_not_running".into()));
-        assert_eq!(joining.begin("a"), None);
-        assert_eq!(joining.join("window"), Ok("a".into()));
-        assert_eq!(joining.of("a"), Some(&"window"));
-        // The run ends: the window hears it, and may not join the run that has ended.
-        assert_eq!(joining.end("a"), Some("window"));
-        assert_eq!(joining.of("a"), None);
-        assert_eq!(joining.join("again"), Err("backend_not_running".into()));
-        // The next run: the window joins it, and the first run's end, heard late, is not its.
-        assert_eq!(joining.begin("b"), None);
-        assert_eq!(joining.join("window"), Ok("b".into()));
-        assert_eq!(joining.end("a"), None);
-        assert_eq!(joining.of("a"), None);
-        assert_eq!(joining.of("b"), Some(&"window"));
-        // Closed, the window gets no more lines.
-        joining.detach();
-        assert_eq!(joining.of("b"), None);
-    }
-
-    #[test]
-    fn a_run_started_over_a_window_still_on_the_last_one_ends_that_one_for_it() {
-        let mut joining = Joining::<&str>::default();
-        joining.begin("a");
-        assert_eq!(joining.join("window"), Ok("a".into()));
-        // The main window started again before the end of "a" was heard.
-        assert_eq!(joining.begin("b"), Some("window"));
-        assert_eq!(joining.of("a"), None);
-        // The end of "a", heard after, ends nothing of "b".
-        assert_eq!(joining.end("a"), None);
-        assert_eq!(joining.join("window"), Ok("b".into()));
+    fn a_request_for_a_run_that_is_not_there_is_refused() {
+        let host = BackendHost::default();
+        let written = with_session(&host, "0b3c9f2e", |_| unreachable!("there is no run to write to"));
+        assert_eq!(written, Err::<(), _>(Code::BackendSessionEnded));
     }
 
     #[test]

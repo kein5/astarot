@@ -1,18 +1,18 @@
-import { atom, useAtom } from "jotai";
+import { createDomainStore } from "../state/createDomainStore.ts";
 import { useVr } from "@logics_configs";
 import { overlayToggle } from "./overlayQuickToggle.ts";
 import type { OverlayPair } from "./overlayQuickToggle.ts";
 
 // Which overlays the quick toggle turned off, for its next press; for this run only (the
 // overlays' own settings are saved by the core).
-const keptAtom = atom<OverlayPair | null>(null);
+const quickToggle = createDomainStore<{ kept: OverlayPair | null }>("overlayQuickToggle", { kept: null });
 
 // The quick settings' subtitle overlay (#939): on when either overlay in VR is on; a press
 // switches them in place (overlayQuickToggle.ts). Pending while either is being switched.
 export const useOverlayQuickToggle = () => {
     const { currentIsEnabledOverlaySmallLog: small, currentIsEnabledOverlayLargeLog: large,
         toggleIsEnabledOverlaySmallLog, toggleIsEnabledOverlayLargeLog } = useVr();
-    const [kept, setKept] = useAtom(keptAtom);
+    const kept = quickToggle.useValue("kept"), setKept = quickToggle.setters.kept;
     const now = { small: small.data === true, large: large.data === true };
     const pending = small.state === "pending" || large.state === "pending";
     const toggle = () => {

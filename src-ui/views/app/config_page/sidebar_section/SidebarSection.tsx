@@ -1,5 +1,6 @@
 import * as styles from "./SidebarSection.css.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import type { ReactElement } from "react";
 import clsx from "clsx";
 import { useI18n } from "@useI18n";
 import {
@@ -22,6 +23,8 @@ import RefreshSvg from "@images/refresh.svg?react";
 import ChatTranscribeSvg from "@images/chat_transcribe.svg?react";
 import DocumentScannerSvg from "@images/mui_document_scanner.svg?react";
 import TalkAiSvg from "@images/talk_ai.svg?react";
+import SendMessageSvg from "@images/send_message.svg?react";
+import ArrowDownSvg from "@images/narrow_arrow_down.svg?react";
 
 import vrct_vox_icon from "@images/brand/icon-small.svg";
 
@@ -29,10 +32,12 @@ import { VersionLabel } from "../version_label/VersionLabel";
 import { splitFeatureLabel } from "../../../../logics/common/featureLabel.ts";
 import { isTabAvailable, visibleMenuGroups } from "../../../../logics/configs/settingsMenu.ts";
 import { isExperimentalFeatureEnabled } from "../../../../logics/configs/experimentalFeatures.ts";
-import { isTabShown, pickedPresets } from "../../../../logics/configs/usagePresets.ts";
+import { TUCKED_TABS, isTabShown, isTabTucked, pickedPresets } from "../../../../logics/configs/usagePresets.ts";
+import { surfacedPages } from "../../../../logics/configs/presetSurfaces.ts";
 import { UsagePresetSelector } from "./usage_presets/UsagePresetSelector.tsx";
 import type { SettingsMenuGroup } from "../../../../logics/configs/settingsMenu.ts";
-import { Tooltip } from "../../../common_components/tooltip/Tooltip";
+import { isSettingsPageId, type SettingsPageId } from "../../../../logics/catalog/index.ts";
+import { Tooltip } from "astarot-segal";
 
 // Keyboard focus expands the rail; focus from a click or from opening the page does
 // not, or the rail would stay over the page after the pointer left. A focus counts as
@@ -65,10 +70,19 @@ export const SidebarSection = () => {
     const { currentUsagePresets } = useUsagePresets();
     const { currentSelectedConfigTabId, updateSelectedConfigTabId } = useStore_SelectedConfigTabId();
     const picked = pickedPresets(currentUsagePresets.data);
-    // A page of an experimental feature is in the menu only while the feature is on (#969, decision 2).
+    // A page of an experimental feature is in the menu only while the feature is on (#969, decision 2;
+    // settingsMenu.ts, FEATURE_TABS, none now).
     const { data: features, state: featuresState } = useSettingValue("ExperimentalFeatures");
     const available = (tab: string) => isTabAvailable(tab, id => isExperimentalFeatureEnabled(features, id));
-    const groups = visibleMenuGroups(tab => available(tab) && isTabShown(picked, tab, tab === currentSelectedConfigTabId.data));
+    // Under specific purposes, Advanced and Experimental are behind 「ほかのページ」 at the menu's foot
+    // (#1570, ★4); one that holds a setting the user turned on or changed stays in the menu. Shown
+    // or not, it is not saved and changes no setting.
+    const surfaced = useSurfacedPages();
+    const [showMorePages, setShowMorePages] = useState(false);
+    const kept = (tab: string) => tab === currentSelectedConfigTabId.data || surfaced.includes(tab);
+    const groups = visibleMenuGroups(tab => available(tab)
+        && isTabShown(picked, tab, kept(tab) || (showMorePages && isTabTucked(picked, tab))));
+    const tuckedCount = TUCKED_TABS.filter(tab => available(tab) && isTabTucked(picked, tab) && !kept(tab)).length;
     // The page open now went away with its feature: the menu opens the page with the feature's switch.
     const gone = featuresState === "ok" && typeof currentSelectedConfigTabId.data === "string" && !available(currentSelectedConfigTabId.data);
     useEffect(() => { if (gone) updateSelectedConfigTabId("experimental_features"); }, [gone]);
@@ -89,6 +103,10 @@ export const SidebarSection = () => {
                         {groups.map(group => (
                             <TabGroup key={group.id} group={group} isSmall={currentIsBreakPoint.data} isHovered={isHovered} />
                         ))}
+                        {tuckedCount > 0 && (
+                            <MorePagesButton count={tuckedCount} expanded={showMorePages} isCompact={isCompact}
+                                onToggle={() => setShowMorePages(value => !value)} />
+                        )}
                     </nav>
                 </div>
                 <VersionLabel isCompact={isCompact} />
@@ -97,31 +115,73 @@ export const SidebarSection = () => {
     );
 };
 
+// The pages that hold a setting the user turned on or changed (presetSurfaces.ts): those behind
+// 「ほかのページ」, and the VR page while the VR UI is on (#1077).
+const useSurfacedPages = (): string[] => {
+    const websocket = useSettingValue("EnableWebsocket").data;
+    const obsBrowserSource = useSettingValue("EnableObsBrowserSource").data;
+    const autoExportLogs = useSettingValue("EnableAutoExportMessageLogs").data;
+    const oscIpAddress = useSettingValue("OscIpAddress").data;
+    const oscPort = useSettingValue("OscPort").data;
+    const oscQuery = useSettingValue("EnableOscQuery").data;
+    const rvcBlockMs = useSettingValue("RvcBlockMs").data;
+    const experimentalFeatures = useSettingValue("ExperimentalFeatures").data;
+    const vrPanel = useSettingValue("IsEnabledOverlayVrPanel").data;
+    return surfacedPages({ websocket, obsBrowserSource, autoExportLogs, oscIpAddress, oscPort, oscQuery, rvcBlockMs, experimentalFeatures, vrPanel });
+};
+
+// Shows or hides the pages the purposes picked leave behind it (Advanced and Experimental, ★4): a
+// quiet row at the menu's foot, shaped like a page's row so that the icon rail keeps its column.
+// The pages it shows come in their own group, in the menu's order. What it does is its tooltip and
+// its accessible description; the icon rail has no tooltip, as for the uses (D-21), since the rail
+// widens as soon as the pointer or the focus reaches it.
+export const MorePagesButton = ({ count, expanded, isCompact, onToggle }: { count: number; expanded: boolean; isCompact: boolean; onToggle: () => void }) => {
+    const { t } = useI18n();
+    const label = expanded ? t("config_page.more_pages_hide") : t("config_page.more_pages", { number: count });
+    const hint = t("config_page.more_pages_hint");
+    const hintId = useId();
+    return (
+        <Tooltip bare placement="right" title={isCompact ? undefined : hint}>
+            <button type="button" className={styles.more_pages} aria-expanded={expanded}
+                aria-label={label} aria-describedby={hintId} data-more-pages onClick={onToggle}>
+                <span className={styles.tab_icon_wrapper} aria-hidden="true">
+                    <ArrowDownSvg className={clsx(styles.more_pages_svg, { [styles.is_open]: expanded })} />
+                </span>
+                <span className={clsx(styles.tab_text, styles.more_pages_text, { [styles.hide]: isCompact })} aria-hidden="true">{label}</span>
+                <span id={hintId} hidden>{hint}</span>
+            </button>
+        </Tooltip>
+    );
+};
+
 type TabIconProps = {
     tab_id: string;
     className?: string;
 };
 
-export const TabIcon = ({ tab_id, className }: TabIconProps) => {
-    switch (tab_id) {
-        case "tts": return <TtsSpeakerSvg className={className} />;
-        case "rvc": return <VoiceConversionSvg className={className} />;
-        case "device": return <MicSvg className={className} />;
-        case "appearance": return <AppearanceSvg className={clsx(className, styles.mui_icon)} />;
-        case "translation": return <TranslationSvg className={className} />;
-        case "transcription": return <GraphicEqSvg className={clsx(className, styles.mui_icon)} />;
-        case "vrchat": return <ChatTranscribeSvg className={clsx(className, styles.mui_icon, styles.ocr_icon)} />;
-        case "ocr": return <DocumentScannerSvg className={clsx(className, styles.mui_icon)} />;
-        case "talk_ai": return <TalkAiSvg className={clsx(className, styles.mui_icon)} />;
-        case "vr": return <HMDSvg className={clsx(className, styles.mui_icon)} />;
-        case "hotkeys": return <KeyboardAltSvg className={clsx(className, styles.mui_icon)} />;
-        case "advanced_settings": return <CodeBlocksSvg className={clsx(className, styles.mui_icon)} />;
-        case "experimental_features": return <ScienceSvg className={clsx(className, styles.mui_icon)} />;
-        case "updater": return <RefreshSvg className={clsx(className, styles.updater_icon)} />;
-        case "about_vrct": return <img alt="" src={vrct_vox_icon} className={clsx(className, styles.about_vrct_icon)} />;
-        default: return null;
-    }
+// Each page's icon (the catalog's pages, logics/catalog/settingsPages.ts); a page the catalog adds
+// does not compile until it has one.
+const TAB_ICONS: Readonly<Record<SettingsPageId, (className: string | undefined) => ReactElement>> = {
+    tts: className => <TtsSpeakerSvg className={className} />,
+    rvc: className => <VoiceConversionSvg className={className} />,
+    device: className => <MicSvg className={className} />,
+    appearance: className => <AppearanceSvg className={clsx(className, styles.mui_icon)} />,
+    translation: className => <TranslationSvg className={className} />,
+    transcription: className => <GraphicEqSvg className={clsx(className, styles.mui_icon)} />,
+    vrchat: className => <ChatTranscribeSvg className={clsx(className, styles.mui_icon, styles.ocr_icon)} />,
+    ocr: className => <DocumentScannerSvg className={clsx(className, styles.mui_icon)} />,
+    talk_ai: className => <TalkAiSvg className={clsx(className, styles.mui_icon)} />,
+    vr: className => <HMDSvg className={clsx(className, styles.mui_icon)} />,
+    hotkeys: className => <KeyboardAltSvg className={clsx(className, styles.mui_icon)} />,
+    // The saved phrases (#445) are sent as the main screen's send button sends.
+    saved_phrases: className => <SendMessageSvg className={className} />,
+    advanced_settings: className => <CodeBlocksSvg className={clsx(className, styles.mui_icon)} />,
+    experimental_features: className => <ScienceSvg className={clsx(className, styles.mui_icon)} />,
+    updater: className => <RefreshSvg className={clsx(className, styles.updater_icon)} />,
+    about_vrct: className => <img alt="" src={vrct_vox_icon} className={clsx(className, styles.about_vrct_icon)} />,
 };
+
+export const TabIcon = ({ tab_id, className }: TabIconProps) => isSettingsPageId(tab_id) ? TAB_ICONS[tab_id](className) : null;
 
 // One group of the menu: its heading, then its pages. The icon rail has no room for the
 // heading's words; a thin rule stands for it there, and the group keeps its name for

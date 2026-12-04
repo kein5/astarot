@@ -7,7 +7,7 @@ description: Steps for checking ASTAROT on a real Windows PC after a beta or sta
 
 [日本語版](#windows実機確認の手順日本語版)
 
-After a beta or a stable release is published, these steps check the following on a real Windows PC: installing the release files, carrying over existing data, the migration at first start, the update channels and how the settings screen works. They connect the post-release checks of the release steps ([skills/release/SKILL.md](../release/SKILL.md) and [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md)) with the E2E tests ([skills/e2e/SKILL.md](../e2e/SKILL.md)).
+After a beta or a stable release is published, these steps check the following on a real Windows PC: installing the release files, carrying over existing data, the migration at first start, the update channels and how the settings screen works. They connect the post-release checks of the release steps ([skills/release/SKILL.md](../release/SKILL.md) and [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md)) with the E2E tests ([skills/e2e/SKILL.md](../e2e/SKILL.md)).
 
 ## 1. Checks before you start and avoiding conflicts
 
@@ -57,7 +57,64 @@ Start the installed `astarot.exe`, and check the migration of the settings and w
 - **The saved version is updated**: `NEWEST_SAVING_VERSION` in `config.json` has been updated to the version you check.
 - **Check the error log**: check whether `error.log` exists in the log folder. If it exists, read its contents and timestamps, and record whether the errors come from this start or from an old log.
 - **The UI language carries over**: the UI language set before installing (Japanese, English and so on) stays the same after the first start.
+- **The WebView2 Runtime version**: note the major version of the WebView2 Runtime on the PC (step 1 of [Taking the WebView2 net log again](#taking-the-webview2-net-log-again) reads it). If it differs from the version of the last net log (158), take the net log again by those steps, because a Runtime update may make `--disable-background-networking` stop working.
 - **When to check the copy of the credentials**: copying the credential entries to the new name in the OS credential store (the migration of ADR-013 / ADR-014) applies only where `secrets.json` exists in the settings folder. Without `secrets.json` in the settings folder, ASTAROT by design does not read from or migrate to the OS store at all, so record this item as **not applicable** and do not count it as a failure.
+
+### Taking the WebView2 net log again
+
+These steps repeat the measurement in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic): the installed app runs for 150 seconds with an empty WebView2 data folder while WebView2 writes its net log. Run them in a new PowerShell window and close it at the end: the variables that step 2 sets then exist only in that window, and any values your own environment gives them stay as they were.
+
+1. Read the WebView2 Runtime's version. Microsoft documents it as the `pv` value under these keys: the first holds a per-machine install and the second a per-user one, so at least one of them answers.
+
+   ```powershell
+   $runtime = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+   (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$runtime" -ErrorAction SilentlyContinue).pv
+   (Get-ItemProperty "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$runtime" -ErrorAction SilentlyContinue).pv
+   ```
+
+2. Quit ASTAROT. Make a working folder whose path has no spaces, with empty folders for the settings and the WebView2 data, and start the installed app with the net log on.
+
+   ```powershell
+   $d = "C:\astarot-netlog\$(Get-Date -Format yyyyMMdd-HHmm)"
+   New-Item -ItemType Directory -Force "$d\state", "$d\webview" | Out-Null
+   $env:ASTAROT_CONFIG_DIR = "$d\state"
+   $env:WEBVIEW2_USER_DATA_FOLDER = "$d\webview"
+   $env:ASTAROT_TELEMETRY = "off"
+   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--log-net-log=$d\netlog.json"
+   & "$env:LOCALAPPDATA\ASTAROT\astarot.exe"
+   ```
+
+   - `WEBVIEW2_USER_DATA_FOLDER` takes the place of the folder the app passes, so WebView2 starts from an empty folder and the user's own WebView2 data stays as it is. `ASTAROT_CONFIG_DIR` does the same for the settings and the logs. [Start the Windows package before publishing](../../docs/internals/release-candidates.md#start-the-windows-package-before-publishing) separates the two folders the same way.
+   - WebView2 appends `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` after the app's own arguments, so `--disable-background-networking` stays on. The value is one string of arguments, which is why the path must not contain spaces.
+   - `ASTAROT_TELEMETRY=off` keeps the app from sending usage data while it runs with the empty settings.
+
+3. Leave the app for 150 seconds without typing or audio. Then quit it with Quit in the tray icon's menu, so that WebView2 finishes the file.
+4. Check the file and list the requests. After the first line, which holds the constants, each line of the file holds one event, and the start of a request (`URL_REQUEST_START_JOB`) carries its URL and its time. The commands below count the requests by host, list the component update checks with the seconds since the first event and their paths, and keep every request in `requests.csv`. A file that is missing, empty or without request events means the measurement failed, not that nothing was sent: the commands then stop with an error, and you start again from step 2.
+
+   ```powershell
+   $file = "$d\netlog.json"
+   $log = @(if (Test-Path $file) { Get-Content $file })
+   $start = if ($log.Count -gt 2) { [regex]::Match($log[0], '"URL_REQUEST_START_JOB":(\d+)').Groups[1].Value }
+   $requests = @(if ($start) {
+     $t0 = [long][regex]::Match($log[2], '"time":"(\d+)"').Groups[1].Value
+     $log | ForEach-Object {
+       if ($_ -match ('"type":' + $start + '},?$') -and $_ -match '"url":"([^"]+)"') {
+         $url = [uri]$Matches[1]
+         $null = $_ -match '"time":"(\d+)"'
+         [pscustomobject]@{ Seconds = [math]::Round(([long]$Matches[1] - $t0) / 1000, 1); Host = $url.Host; Path = $url.AbsolutePath }
+       }
+     }
+   })
+   if ($requests.Count -eq 0) {
+     Write-Error "No requests in $file (missing, empty or without request events): the measurement failed."
+   } else {
+     $requests | Export-Csv "$d\requests.csv" -NoTypeInformation
+     $requests | Group-Object Host | Sort-Object Count -Descending | Format-Table Count, Name
+     $requests | Where-Object Path -like '/componentupdater/*' | Format-Table Seconds, Host, Path
+   }
+   ```
+
+5. Compare the results with the table in [WebView2 network traffic](../../docs/spec/external-interfaces.md#webview2-network-traffic). `config.edge.skype.com` should be absent. The component update checks are the `/componentupdater/` requests to `edge.microsoft.com` (the host also serves other requests), and they should come only a few times in the first seconds. If `config.edge.skype.com` appears, or update checks come later in the 150 seconds, the switch no longer works: write it under "Remaining concerns and defects" in the report. Either way, put the Runtime version, the counts by host and the rows of the update checks in the report. Keep `netlog.json` and `requests.csv` in the working folder and do not attach them to public text, because they list every address WebView2 reached. After a measurement on a new major version, a pull request replaces 158 above and the results in the spec.
 
 ## 6. Checking the update channels (SERGULATH CLI)
 
@@ -132,7 +189,7 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 
 # Windows実機確認の手順（日本語版）
 
-ベータ版と安定版を公開したあと、Windowsの実機で配布物の導入、既存データの引き継ぎ、初回起動時の移行、更新チャネル、設定画面の動作を確かめる手順です。リリース手順（[skills/release/SKILL.md](../release/SKILL.md) と [docs/voice-stack/release-candidates.md](../../docs/voice-stack/release-candidates.md)）の公開後確認と、E2Eテスト（[skills/e2e/SKILL.md](../e2e/SKILL.md)）の間をつなぎます。
+ベータ版と安定版を公開したあと、Windowsの実機で配布物の導入、既存データの引き継ぎ、初回起動時の移行、更新チャネル、設定画面の動作を確かめる手順です。リリース手順（[skills/release/SKILL.md](../release/SKILL.md) と [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md)）の公開後確認と、E2Eテスト（[skills/e2e/SKILL.md](../e2e/SKILL.md)）の間をつなぎます。
 
 ## 1. 着手前の確認と競合回避
 
@@ -182,7 +239,64 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 - **保存版数の更新**：`config.json` の `NEWEST_SAVING_VERSION` が対象版へ更新されていること。
 - **エラーログの確認**：ログフォルダー内の `error.log` の有無を確認します。存在する場合は内容とタイムスタンプを読み、今回起動のエラーか過去ログかを区別して記録します。
 - **UI言語の引き継ぎ**：導入前に設定していたUI言語（日本語・英語など）が初回起動後もそのまま保たれていること。
+- **WebView2 Runtimeの版**：PCのWebView2 Runtimeのメジャー版を記録します（[WebView2のnet logを取り直す](#webview2のnet-logを取り直す)の1で読めます）。前回にnet logを取ったときの版（158）から変わっていたら、その手順でnet logを取り直します。Runtimeの更新で `--disable-background-networking` が効かなくなることがあるためです。
 - **資格情報のコピー確認の条件**：OS資格情報ストアでの登録名コピー（ADR-013 / ADR-014 の移行）は、設定フォルダーに `secrets.json` が存在する環境でのみ対象になります。`secrets.json` が無い設定フォルダーではOSストアへの参照・移行自体が起きない仕様のため、この項目は **対象なし** と記録し、失敗には数えません。
+
+### WebView2のnet logを取り直す
+
+[WebView2の通信](../../docs/spec/external-interfaces.md#webview2の通信)の計測をもう一度行う手順です。インストールしたアプリを、空のWebView2のデータフォルダーで150秒動かし、その間にWebView2がnet logを書きます。新しいPowerShellのウィンドウで実行し、最後にそのウィンドウを閉じます。2で設定する変数はそのウィンドウの中だけにあり、利用者の環境がその変数に与えている値はそのまま残ります。
+
+1. WebView2 Runtimeの版を読みます。Microsoftの文書では、次のキーの `pv` の値が版です。1つ目はPC全体へのインストール、2つ目は利用者ごとのインストールのキーなので、少なくともどちらか一方が答えます。
+
+   ```powershell
+   $runtime = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+   (Get-ItemProperty "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$runtime" -ErrorAction SilentlyContinue).pv
+   (Get-ItemProperty "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$runtime" -ErrorAction SilentlyContinue).pv
+   ```
+
+2. ASTAROTを終了します。パスに空白を含まない作業用のフォルダーを作り、その中に設定とWebView2のデータの空のフォルダーを作って、net logを有効にしてインストールしたアプリを起動します。
+
+   ```powershell
+   $d = "C:\astarot-netlog\$(Get-Date -Format yyyyMMdd-HHmm)"
+   New-Item -ItemType Directory -Force "$d\state", "$d\webview" | Out-Null
+   $env:ASTAROT_CONFIG_DIR = "$d\state"
+   $env:WEBVIEW2_USER_DATA_FOLDER = "$d\webview"
+   $env:ASTAROT_TELEMETRY = "off"
+   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--log-net-log=$d\netlog.json"
+   & "$env:LOCALAPPDATA\ASTAROT\astarot.exe"
+   ```
+
+   - `WEBVIEW2_USER_DATA_FOLDER` は、アプリが渡すフォルダーの代わりに使われます。そのためWebView2は空のフォルダーから始まり、利用者のWebView2のデータはそのまま残ります。`ASTAROT_CONFIG_DIR` は、設定とログについて同じことをします。[公開前にWindowsのパッケージを起動して確かめる](../../docs/internals/release-candidates.md#公開前にwindowsのパッケージを起動して確かめる)も、同じように2つのフォルダーを分けています。
+   - WebView2は `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` をアプリの起動引数の後ろに足すので、`--disable-background-networking` は有効なままです。値は起動引数を並べた1つの文字列なので、パスに空白を含めません。
+   - `ASTAROT_TELEMETRY=off` にすると、空の設定で動かしている間、アプリは利用状況を送りません。
+
+3. 文字の入力も音声も使わずに、アプリを150秒そのままにします。そのあと、トレイアイコンのメニューの「終了」で終了し、WebView2にファイルを書き終えさせます。
+4. ファイルを確かめ、要求を一覧にします。ファイルは、定数を収めた1行目のあとに、1行に1つの出来事を収めています。要求の開始（`URL_REQUEST_START_JOB`）の行に、そのURLと時刻があります。次のコマンドは、要求を宛先のホストごとに数え、コンポーネントの更新の確認を最初の出来事からの秒数とパスとともに並べ、すべての要求を `requests.csv` に残します。ファイルが無い、空、または要求の出来事を含まないときは、何も送られなかったのではなく、計測が失敗しています。そのときコマンドはエラーで止まるので、2からやり直します。
+
+   ```powershell
+   $file = "$d\netlog.json"
+   $log = @(if (Test-Path $file) { Get-Content $file })
+   $start = if ($log.Count -gt 2) { [regex]::Match($log[0], '"URL_REQUEST_START_JOB":(\d+)').Groups[1].Value }
+   $requests = @(if ($start) {
+     $t0 = [long][regex]::Match($log[2], '"time":"(\d+)"').Groups[1].Value
+     $log | ForEach-Object {
+       if ($_ -match ('"type":' + $start + '},?$') -and $_ -match '"url":"([^"]+)"') {
+         $url = [uri]$Matches[1]
+         $null = $_ -match '"time":"(\d+)"'
+         [pscustomobject]@{ Seconds = [math]::Round(([long]$Matches[1] - $t0) / 1000, 1); Host = $url.Host; Path = $url.AbsolutePath }
+       }
+     }
+   })
+   if ($requests.Count -eq 0) {
+     Write-Error "No requests in $file (missing, empty or without request events): the measurement failed."
+   } else {
+     $requests | Export-Csv "$d\requests.csv" -NoTypeInformation
+     $requests | Group-Object Host | Sort-Object Count -Descending | Format-Table Count, Name
+     $requests | Where-Object Path -like '/componentupdater/*' | Format-Table Seconds, Host, Path
+   }
+   ```
+
+5. 結果を[WebView2の通信](../../docs/spec/external-interfaces.md#webview2の通信)の表と比べます。`config.edge.skype.com` は出ないはずです。コンポーネントの更新の確認は、`edge.microsoft.com` への `/componentupdater/` の要求です（このホストはほかの要求にも使われます）。最初の数秒に数回だけ出るはずです。`config.edge.skype.com` が出たときや、150秒の後のほうにも更新の確認が出るときは、スイッチが効かなくなっています。報告の「残っている懸念・不具合」に書きます。どちらの場合も、Runtimeの版、ホストごとの回数、更新の確認の行を報告に書きます。`netlog.json` と `requests.csv` は作業用のフォルダーに残し、公開する文章に添付しません。WebView2がつないだ宛先がすべて載っているためです。新しいメジャー版で計測したあとは、PRで上の158と仕様の結果を書き換えます。
 
 ## 6. 更新チャネルの確認（SERGULATH CLI）
 

@@ -27,7 +27,8 @@ async function page(id: string, transcription: Values = {}, translation: Values 
     const { VrSettingsWindow } = await loadModule<typeof import("./VrSettingsWindow.tsx")>(new URL("./VrSettingsWindow.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, variables?: object) => variables ? `${key} ${JSON.stringify(variables)}` : key, i18n: { language: "en" } }) },
         "../../logics/common/languageNames.ts": { createLanguageNames: () => ({}) },
-        "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: true } }), useIsOscAvailable: settings(), useVolume: settings() },
+        "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: true } }), useSettingsOpen: () => ({ settingsOpen: true }),
+            useIsOscAvailable: settings(), useVolume: settings() },
         "@logics_configs": { useAppearance: settings(), useDevice: settings(), useOcr: settings(), useOthers: settings(),
             useTranscription: settings(transcription), useTranslation: settings(translation), useVr: settings() },
         "@store": { useStore_IsOpenedSettingsWindow: () => ({ currentIsOpenedSettingsWindow: { data: false } }),

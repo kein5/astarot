@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use astarot_ocr_runtime::capture::portal::{frame_from_pixels, parse_header, SharedWindowCapture};
+use astarot_ocr_runtime::capture::portal::{frame_from_pixels, frame_path, parse_header, SharedWindowCapture, DIRECTORY_ENV};
 use astarot_ocr_runtime::capture::{is_frame_blank, probe_capture, OcrCapture, Platform, SharedState, SharedWindow, VrCapture, WindowCapture, BACKEND_NONE, BACKEND_OPENVR, BACKEND_PORTAL, BACKEND_X11};
 use astarot_ocr_runtime::detection::Surface;
 use astarot_ocr_runtime::failure::{Clock, Failure, Log};
@@ -203,6 +203,26 @@ fn a_file_left_by_a_killed_helper_is_not_a_stream() {
     assert!(astarot_ocr_runtime::capture::portal::writer_alive((std::process::id() as u64) << 32 | 7));
 }
 
+/// Without a path of its own, the shared window is read from the folder the app announces in
+/// `ASTAROT_VR_PANEL_DIR`.
+#[test]
+fn the_shared_window_is_read_where_the_app_announces_it() {
+    let path = frame_file("announced");
+    let bgr = picture(6, 5, 0);
+    write(&path, &bgr, BGRX, 0, 2, INSTANCE);
+    // SAFETY: the other tests of this binary read the environment only through std, and none
+    // of them reads this variable (their shared windows have paths of their own).
+    unsafe { std::env::set_var(DIRECTORY_ENV, path.parent().unwrap()) };
+    assert_eq!(frame_path(), Some(path.clone()));
+    assert_eq!(SharedWindowCapture::new(None).with_alive_check(alive).capture().unwrap(), Some(bgr));
+    // An empty value announces nothing.
+    unsafe { std::env::set_var(DIRECTORY_ENV, "") };
+    assert_eq!(frame_path(), None);
+    assert!(!SharedWindowCapture::new(None).with_alive_check(alive).is_active());
+    unsafe { std::env::remove_var(DIRECTORY_ENV) };
+    assert_eq!(frame_path(), None);
+}
+
 #[test]
 fn other_files_are_not_frames() {
     let path = frame_file("other");
@@ -227,7 +247,7 @@ fn other_files_are_not_frames() {
 fn an_unknown_pixel_layout_is_an_error_not_a_wrong_picture() {
     let path = frame_file("layout9");
     write(&path, &picture(6, 5, 0), 9, 0, 2, INSTANCE);
-    assert_eq!(shared(&path).capture().unwrap_err().kind, "SharedWindowError");
+    assert_eq!(shared(&path).capture().unwrap_err().cause().reason(), "pixel_layout_unsupported");
     assert_eq!(frame_from_pixels(2, 2, 8, 9, &[0; 16]), None);
     assert_eq!(frame_from_pixels(2, 2, 8, BGRX, &[0; 15]), None);
 }
@@ -252,6 +272,7 @@ struct WindowState {
     captures: usize,
     exists: bool,
     closes: usize,
+    find_failure: Option<Failure>,
 }
 
 struct FakeWindow(Arc<Mutex<WindowState>>);
@@ -269,7 +290,8 @@ impl WindowCapture for FakeWindow {
         }
     }
     fn find(&mut self) -> Result<bool, Failure> {
-        Ok(self.0.lock().unwrap().exists)
+        let state = self.0.lock().unwrap();
+        state.find_failure.map_or(Ok(state.exists), Err)
     }
     fn close(&mut self) {
         self.0.lock().unwrap().closes += 1;
@@ -281,6 +303,7 @@ struct VrState {
     available: bool,
     frame: Option<BgrImage>,
     captures: usize,
+    closes: usize,
 }
 
 struct FakeVr(Arc<Mutex<VrState>>);
@@ -297,7 +320,9 @@ impl VrCapture for FakeVr {
     fn failure_active(&self) -> bool {
         false
     }
-    fn close(&mut self) {}
+    fn close(&mut self) {
+        self.0.lock().unwrap().closes += 1;
+    }
 }
 
 struct Rig {
@@ -431,7 +456,7 @@ fn when_the_shared_window_goes_and_nothing_replaces_it_that_is_a_failure() {
             assert_eq!(capture.shared_window(), Some(SharedState::Ended));
             assert!(capture.failure_active());
         }
-        assert!(rig.logs.errors.lock().unwrap()[0].contains("SharedWindowEnded"));
+        assert!(rig.logs.errors.lock().unwrap()[0].contains("shared_window_ended"));
     }
 }
 
@@ -470,7 +495,7 @@ fn an_unreadable_frame_is_reported_like_other_capture_errors() {
     write(&rig.path, &picture(6, 5, 0), 9, 0, 2, INSTANCE);
     let mut capture = rig.capture();
     assert_eq!(capture.get(), None);
-    assert!(rig.logs.errors.lock().unwrap()[0].contains("SharedWindowError"));
+    assert!(rig.logs.errors.lock().unwrap()[0].contains("ocr.capture.portal: pixel_layout_unsupported"));
 }
 
 #[test]
@@ -507,6 +532,12 @@ fn the_probe_accepts_a_shared_window_and_otherwise_asks_the_window() {
     assert_eq!(probe_capture(rig.platform(true)), CaptureStatus::WindowNotFound);
     rig.window.lock().unwrap().exists = true;
     assert_eq!(probe_capture(rig.platform(true)), CaptureStatus::Ok);
+    // A lookup that fails says nothing about the window: capture is what is unavailable.
+    rig.window.lock().unwrap().find_failure = Some(Failure::new("ocr.capture.x11", "query_tree_failed"));
+    assert_eq!(probe_capture(rig.platform(true)), CaptureStatus::CaptureUnavailable);
+    rig.window.lock().unwrap().find_failure = None;
+    // Without a shared window (Windows), the window is asked.
+    assert_eq!(probe_capture(rig.platform(false)), CaptureStatus::Ok);
     // The headset view needs no window.
     *rig.steamvr.lock().unwrap() = true;
     rig.vr.lock().unwrap().available = true;
@@ -519,12 +550,49 @@ fn the_vr_frame_is_used_when_available() {
     let rig = Rig::new("vr");
     *rig.steamvr.lock().unwrap() = true;
     let vr = picture(8, 8, 11);
-    *rig.vr.lock().unwrap() = VrState { available: true, frame: Some(vr.clone()), captures: 0 };
+    *rig.vr.lock().unwrap() = VrState { available: true, frame: Some(vr.clone()), ..Default::default() };
     let mut capture = rig.capture();
     assert_eq!(capture.get(), Some(vr));
     assert_eq!(capture.backend(), BACKEND_OPENVR);
     assert_eq!(capture.source(), Some(Surface::Vr));
     assert_eq!(rig.window.lock().unwrap().captures, 0);
+}
+
+#[test]
+fn steamvr_without_a_readable_headset_view_reads_the_window() {
+    let rig = Rig::new("novr");
+    *rig.steamvr.lock().unwrap() = true;
+    let mut capture = rig.capture();
+    assert_eq!(capture.get(), Some(rig.x11_frame()));
+    assert_eq!(capture.backend(), BACKEND_X11);
+    assert_eq!(rig.vr.lock().unwrap().captures, 0);
+}
+
+#[test]
+fn when_steamvr_quits_the_headset_view_is_closed_and_the_window_read() {
+    let rig = Rig::new("vrquits");
+    *rig.steamvr.lock().unwrap() = true;
+    let vr = picture(8, 8, 11);
+    *rig.vr.lock().unwrap() = VrState { available: true, frame: Some(vr.clone()), ..Default::default() };
+    let mut capture = rig.capture();
+    assert_eq!(capture.get(), Some(vr));
+    *rig.steamvr.lock().unwrap() = false;
+    rig.clock.advance(5.0);
+    assert_eq!(capture.get(), Some(rig.x11_frame()));
+    assert_eq!(capture.source(), Some(Surface::Window));
+    assert_eq!(rig.vr.lock().unwrap().closes, 1);
+}
+
+#[test]
+fn close_also_closes_the_headset_view() {
+    let rig = Rig::new("vrclose");
+    *rig.steamvr.lock().unwrap() = true;
+    *rig.vr.lock().unwrap() = VrState { available: true, frame: Some(picture(8, 8, 11)), ..Default::default() };
+    let mut capture = rig.capture();
+    assert!(capture.get().is_some());
+    capture.close();
+    assert_eq!(rig.vr.lock().unwrap().closes, 1);
+    assert_eq!((capture.backend().as_str(), capture.source()), (BACKEND_NONE, None));
 }
 
 #[test]
@@ -547,7 +615,7 @@ fn only_a_truly_uniform_vr_frame_is_dropped() {
     let rig = Rig::new("uniform");
     *rig.steamvr.lock().unwrap() = true;
     let mut dark = BgrImage::filled(64, 36, 0);
-    *rig.vr.lock().unwrap() = VrState { available: true, frame: Some(dark.clone()), captures: 0 };
+    *rig.vr.lock().unwrap() = VrState { available: true, frame: Some(dark.clone()), ..Default::default() };
     assert_eq!(rig.capture().get(), None);
     dark.data[700] = 1; // a night world: one pixel off uniform is still a scene
     rig.vr.lock().unwrap().frame = Some(dark.clone());
@@ -557,7 +625,7 @@ fn only_a_truly_uniform_vr_frame_is_dropped() {
 #[test]
 fn backend_failures_are_suppressed_and_only_a_frame_means_recovery() {
     let rig = Rig::new("failures");
-    rig.window.lock().unwrap().failure = Some(Failure::new("RuntimeError", "window lookup failed"));
+    rig.window.lock().unwrap().failure = Some(Failure::new("RuntimeError", "window_lookup_failed"));
     let mut capture = OcrCapture::new(rig.platform(false), rig.logs.clone(), rig.clock.clone());
     for _ in 0..81 {
         rig.clock.advance(0.75);
@@ -565,7 +633,7 @@ fn backend_failures_are_suppressed_and_only_a_frame_means_recovery() {
     }
     assert_eq!(rig.logs.errors(), 1);
     assert_eq!(rig.logs.count("suppressed"), 1);
-    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad frame"));
+    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad_frame"));
     capture.get();
     assert_eq!(rig.logs.errors(), 2);
     {
@@ -579,7 +647,7 @@ fn backend_failures_are_suppressed_and_only_a_frame_means_recovery() {
     assert!(capture.get().is_some());
     capture.get();
     assert_eq!(rig.logs.count("recovered"), 1);
-    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad frame"));
+    rig.window.lock().unwrap().failure = Some(Failure::new("ValueError", "bad_frame"));
     capture.get();
     capture.close();
     rig.clock.advance(5.0);
@@ -602,6 +670,7 @@ fn black_and_uniform_frames_are_blank_but_a_dark_scene_with_text_is_not() {
     assert!(!is_frame_blank(Some(&scene)));
     assert!(!is_frame_blank(Some(&picture(2575, 1455, 0))));
     assert!(is_frame_blank(None));
+    assert!(is_frame_blank(Some(&BgrImage::filled(0, 0, 0))));
 }
 
 // ---- X11 pieces (Linux) ---------------------------------------------------------------------
@@ -619,6 +688,8 @@ mod x11 {
         assert_eq!(frame_from_ximage(1, 1, 4, 32, 0xFF, 0xFF0000, true, &[30, 20, 10, 0]).unwrap().data, vec![10, 20, 30]);
         // Big-endian XRGB.
         assert_eq!(frame_from_ximage(1, 1, 4, 32, 0xFF0000, 0xFF, false, &[0, 30, 20, 10]).unwrap().data, vec![10, 20, 30]);
+        // Big-endian XBGR.
+        assert_eq!(frame_from_ximage(1, 1, 4, 32, 0xFF, 0xFF0000, false, &[0, 10, 20, 30]).unwrap().data, vec![10, 20, 30]);
         // Unsupported layouts give nothing.
         assert!(frame_from_ximage(1, 1, 2, 16, 0xF800, 0x1F, true, &[0, 0]).is_none());
         assert!(frame_from_ximage(2, 1, 4, 32, 0xFF0000, 0xFF, true, &[0; 4]).is_none());

@@ -126,6 +126,13 @@ test("a part of the translation review's catalog is not folded: its heading and 
     assert.equal(find(tree, node => node.type === "fold"), null);
     assert.deepEqual(findIn(tree, node => node.type === "h4").props, { id: "model-catalog-translation", children: "Translation" });
     assert.ok(find(tree, node => node.type === "p" && node.props.children === "What it is for"));
+    // The chat reading models inside the fix of a failed start (OcrModels.tsx) are a part at level 3,
+    // unfolded: an h3 that names the section, with no id of its own given.
+    const fix = runtime.render(module.CatalogSection, { title: "Chat reading models", help: [], level: 3, fold: false, children: "card" });
+    const heading = findIn(fix, node => node.type === "h3");
+    assert.equal(heading.props.children, "Chat reading models");
+    assert.equal(fix.props["aria-labelledby"], heading.props.id);
+    assert.ok(!find(fix, node => node.type === "h4" || node.type === "p"), "no help, no lines");
 });
 
 // The state badges of every catalog share these rules (VoiceSettings.css.ts): a model on the PC

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useArgs } from "storybook/preview-api";
 import { useI18n } from "@useI18n";
-import { Switch, type SwitchProps } from "../kit/index.ts";
+import { Switch, type SwitchProps } from "astarot-segal";
 import { Example } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

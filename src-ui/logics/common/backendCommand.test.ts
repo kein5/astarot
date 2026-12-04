@@ -94,3 +94,13 @@ test("a session over the core reaches initialization and reports an unexpected e
     assert.deepEqual(exits, [{ code: 0, signal: null }]);
     assert.equal(states.at(-1), "stopped");
 });
+
+test("a line or an end that no one listens for is dropped without stopping the session", async () => {
+    const core = fakeCore();
+    const command = createCoreBackendCommand({ invoke: core.invoke, Channel: FakeChannel, newSessionId: () => "s2" });
+    const child = await command.spawn();
+    assert.doesNotThrow(() => core.line('{"status":200}'));
+    assert.equal(await child.write('{"endpoint":"/get/data/version"}'), true);
+    assert.doesNotThrow(() => core.exit(1));
+    assert.deepEqual(core.calls.map(([name]) => name), ["backend_start", "backend_write"]);
+});

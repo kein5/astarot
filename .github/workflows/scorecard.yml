@@ -1,0 +1,58 @@
+# OpenSSF Scorecard checks the repository's supply-chain practices (pinned dependencies, token
+# permissions, branch protection, code review and others). This publishes the score that the
+# README badge shows (https://scorecard.dev/viewer/?uri=github.com/kein5/astarot) and uploads the
+# findings to code scanning. It follows the setup that ossf/scorecard-action describes.
+#
+# The Scorecard API accepts the published results only from a workflow that keeps its rules;
+# otherwise the run fails. No env or defaults at the top or in the job, no write permission at
+# the top, id-token in this job only, a runner label from its list (ubuntu-latest, not
+# ubuntu-24.04), and only checkout, scorecard-action, upload-artifact and upload-sarif in the job,
+# so no run steps. It also takes results for the default branch only, which is develop here.
+# tests/voice/test_security_regressions.py pins these.
+name: "Publish: OpenSSF Scorecard"
+on:
+  # For the Branch-Protection check: runs again when a branch protection rule changes.
+  branch_protection_rule:
+  push:
+    branches: [develop]
+  # For the Maintained check, which needs a run now and then.
+  schedule:
+    - cron: "41 2 * * 3"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analysis:
+    # The API refuses results from other branches and from forks.
+    if: github.repository == 'kein5/astarot' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      # Uploads the findings to code scanning.
+      security-events: write
+      # Signs the published results with GitHub's OIDC token.
+      id-token: write
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the analysis
+        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      # Anyone can read the results in the run's artifacts for 5 days, to see why a check scored
+      # low; code scanning shows them only to people with write access.
+      - name: Keep the results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+      - name: Upload the findings to code scanning
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        with:
+          sarif_file: results.sarif

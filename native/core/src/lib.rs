@@ -1,6 +1,6 @@
 //! The backend core of ASTAROT, in Rust (Issue #285).
 //!
-//! Codename: Ayperos (#689; the table is in `docs/voice-stack/project-rename.md`).
+//! Codename: Ayperos (#689; the table is in `docs/internals/project-rename.md`).
 //!
 //! It takes over what the Python sidecar's [`mainloop.py`], [`controller.py`] and [`config.py`] did:
 //! the requests from the UI and their answers ([`protocol`], [`dispatch`]), the error codes
@@ -30,6 +30,7 @@ pub mod protocol;
 pub mod resources;
 pub mod shipped_libraries;
 pub mod storage;
+pub mod ui_snapshot;
 pub mod voice_settings;
 
 pub use backend::{Backend, Options, STARTUP_FAILED_EXIT, STARTUP_LIMIT, STARTUP_TIMEOUT_EXIT, Sink};

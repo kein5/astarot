@@ -1,4 +1,4 @@
-import { cloneElement, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement, RefObject } from "react";
 import { Virtualizer } from "virtua";
 import type { VirtualizerHandle } from "virtua";
@@ -49,9 +49,19 @@ export function VrPickerList<T>({ options, children, scrollRef, navigationRef, c
     const rows = useMemo(() => Array.from({ length: Math.ceil(options.length / columns) },
         (_, index) => options.slice(index * columns, (index + 1) * columns)), [options, columns]);
 
+    // The scroll box is the owner's. When the box appears in the same commit as this list (the
+    // language window draws both when its picker opens), React attaches the box's ref only after
+    // the list's layout effects have run, so the measuring finds no box. Once the commit is done,
+    // a box that the measuring did not see makes it run again.
+    const measuredBox = useRef<HTMLElement | null>(null);
+    const [boxAttached, setBoxAttached] = useState(0);
+    useEffect(() => {
+        if (scrollRef.current && scrollRef.current !== measuredBox.current) setBoxAttached(count => count + 1);
+    });
     useLayoutEffect(() => {
         const list = scrollRef.current, element = container.current;
         if (!list || !element) return;
+        measuredBox.current = list;
         const measure = () => {
             const bounds = list.getBoundingClientRect();
             if (!bounds.height) return;
@@ -64,8 +74,11 @@ export function VrPickerList<T>({ options, children, scrollRef, navigationRef, c
         // Headers/helpers can wrap after a locale or font change. Observe them,
         // never poll, and do not observe the virtualizer's changing total height.
         for (let previous = element.previousElementSibling; previous; previous = previous.previousElementSibling) observer.observe(previous);
-        return () => observer.disconnect();
-    }, [scrollRef]);
+        return () => {
+            observer.disconnect();
+            measuredBox.current = null;
+        };
+    }, [scrollRef, boxAttached]);
 
     const scrollToIndex = (index: number, { focus = false }: { focus?: boolean } = {}) => {
         if (index < 0 || index >= options.length) return;
@@ -92,6 +105,8 @@ export function VrPickerList<T>({ options, children, scrollRef, navigationRef, c
         queueMicrotask(() => {
             if (cancelled || initialized.current) return;
             initialized.current = true;
+            /* v8 ignore else -- the list is measured only once the box is attached, and the box stays
+               attached while the list is drawn in it; the ref's type allows null. */
             if (scrollRef.current) scrollRef.current.scrollTop = 0;
             scrollToIndex(initialIndex);
         });

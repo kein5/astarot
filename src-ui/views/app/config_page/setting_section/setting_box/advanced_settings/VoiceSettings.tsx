@@ -7,6 +7,7 @@ import { GenerationOptions, currentModelOptions, validGenerationOptions } from "
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { createLanguageNames } from "../../../../../../logics/common/languageNames.ts";
 import { TtsEngine, validCoeiroinkOptions, validAudioQueryOptions } from "../tts/TtsEngine";
+import { InAppVoicevoxSetup, VOICEVOX_CORE, useInAppVoicevoxOffered } from "../tts/InAppVoicevox";
 import { VoiceRouteSummary } from "../device/VoiceRouteSettings";
 import { SectionLabelComponent } from "../_components/section_label_component/SectionLabelComponent";
 import { StatusLine } from "./StatusLine";
@@ -17,12 +18,12 @@ import { Description } from "../_components/description/Description";
 import { FormRow } from "../_components/form_row/FormRow";
 import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import { VirtualMicEntry } from "../tts/VirtualMicEntry";
-import { voiceErrorText } from "../../../../../../logics/voice/voiceErrorText.ts";
+import { voiceErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { AdvancedSection } from "../_components/advanced_section/AdvancedSection";
 import { EngineCatalog } from "./EngineCatalog";
 import { useCatalogLayout } from "./catalogLayout";
 import type { TtsModelVoice, VoiceModelRole, VoiceSettings as VoiceSettingsValue } from "../../../../../../logics/voice/useVoice";
-import { Button, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
+import { Button, Select, SelectOption, TextField } from "astarot-segal";
 
 // The speech.cpp roles, each with its server and its voice.
 const ROLES: readonly VoiceModelRole[] = ["japanese", "multilingual"];
@@ -49,14 +50,16 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
     const { state: speechServers } = useSpeechServers();
     // The engines' list shares the catalogs' layout (#831).
     const layout = useCatalogLayout();
+    // Whether the package ships the VOICEVOX worker: without it, nothing of in-app VOICEVOX is set up here.
+    const inAppVoicevoxOffered = useInAppVoicevoxOffered();
     // Saves by itself (#1111, decided 3): a choice at once, a slider when let go, typed text when
     // focus leaves the form or on Enter.
     const form = useSettingsDraft(settings, error, updateError, {
-        write: value => send("/set/data/voice_settings", value), canSave: validVoiceSettings, patch: true });
+        patch: (value, write) => send("/set/data/voice_settings", value, write), canSave: validVoiceSettings });
     const { draft, setDraft, saving } = form;
     useEffect(() => {
-        send("/get/data/voice_settings");
-        send("/get/data/voice_output_devices");
+        void send("/get/data/voice_settings");
+        void send("/get/data/voice_output_devices");
     }, [send]);
     if (!draft) return <div>
         <p role="status">{error ? t("voice.error") : t("voice.loading")}</p>
@@ -108,7 +111,10 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
     const micSpeechOn = draft.mic_mode === "original" || draft.mic_mode === "translated";
     // What the external part holds: an engine installed for Japanese, and the languages read by a
     // speech.cpp server of the user's own.
-    const japaneseEngine = !speechcpp("japanese");
+    // In-app VOICEVOX (ADR-019) is not an external engine: its voice is with the choice above, and
+    // its runtime and voice packs are with the models of this PC.
+    const inAppVoicevox = draft.japanese_engine === VOICEVOX_CORE;
+    const japaneseEngine = !speechcpp("japanese") && !inAppVoicevox;
     const externalRoles = ROLES.filter(role => speechcpp(role) && serverOf(role) !== "bundled");
     // A reading turned on needs where it plays (the core refuses the settings without one): said
     // under the output device, not at the page's end (#1111, #1266 TT-1).
@@ -159,6 +165,7 @@ export const VoiceSettings = ({ setup }: { setup?: ReactNode } = {}) => {
             <div data-setting-id="local_section">
                 <SectionLabelComponent sub label={t("config_page.tts.local_section.label")} desc={t("config_page.tts.local_section.desc")} />
             </div>
+            {inAppVoicevox && inAppVoicevoxOffered && <InAppVoicevoxSetup />}
             {setup}
         </div>
         <div className={styles.part} data-tts-part="external">
@@ -248,11 +255,11 @@ export const TtsOutputDeviceSettings = ({ title }: { title: string }) => {
     const { settings, devices, error, send, updateError } = useVoice();
     // Saves by itself (#1111): the device is a choice, saved at once.
     const form = useSettingsDraft(settings, error, updateError, {
-        write: value => send("/set/data/voice_settings", value), canSave: validVoiceSettings, patch: true });
+        patch: (value, write) => send("/set/data/voice_settings", value, write), canSave: validVoiceSettings });
     const { draft, setDraft, saving } = form;
     useEffect(() => {
-        send("/get/data/voice_settings");
-        send("/get/data/voice_output_devices");
+        void send("/get/data/voice_settings");
+        void send("/get/data/voice_output_devices");
     }, [send]);
     const deviceList = devices.devices || [];
     return <section className={styles.container} aria-label={title} data-setting-id="tts_output_device">

@@ -1,3 +1,4 @@
+import { CORE_RUNTIME_ROLES } from "../../../../../../logics/test/coreAnswers.ts";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, kitStandIns, loadModule, find, nodesIn } from "../../../../../../logics/test/hookHarness.ts";
@@ -15,7 +16,7 @@ interface VcRuntimes {
 // once one is set up.
 const load = async (runtime: HookRuntime, vc: VcRuntimes, refreshed: string[]) => (await loadModule<typeof import("./TranslationGpuRuntimes.tsx")>(new URL("./TranslationGpuRuntimes.tsx", import.meta.url), runtime, {
     "@logics_configs": { useTranslation: () => ({ getSelectableTranslationComputeDeviceList: () => refreshed.push("list") }) },
-    "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => vc },
+    "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ ...vc, catalog: vc.catalog && { ...vc.catalog, roles: CORE_RUNTIME_ROLES } }) },
     "../advanced_settings/VcRuntimeSetup": { VcRuntimeSetup: "runtime-setup" },
     "../_components": { SectionLabelComponent: "section-label" },
 })).TranslationGpuRuntimes;
@@ -117,7 +118,7 @@ test("a build that cannot run is named, and a plain badge says what it needs", a
     const { TranslationGpuRuntimes } = await loadModule<typeof import("./TranslationGpuRuntimes.tsx")>(new URL("./TranslationGpuRuntimes.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, options?: object) => options ? `${key} ${JSON.stringify(options)}` : key }) },
         "@logics_configs": { useTranslation: () => ({ getSelectableTranslationComputeDeviceList: () => undefined }) },
-        "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => vc },
+        "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ ...vc, catalog: vc.catalog && { ...vc.catalog, roles: CORE_RUNTIME_ROLES } }) },
         "../advanced_settings/VcRuntimeSetup": { VcRuntimeSetup: "runtime-setup" },
         "../_components": { SectionLabelComponent: "section-label" },
     });

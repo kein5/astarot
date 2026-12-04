@@ -12,7 +12,10 @@
 
 // Callbacks and factories are spelled out where they are used.
 #![allow(clippy::type_complexity)]
+// Two rows of the code table with the same wire string make an arm of `Code::from_wire` unreachable.
+#![deny(unreachable_patterns)]
 
+pub mod code;
 pub mod error;
 pub mod graph;
 pub mod graph_source;
@@ -34,8 +37,10 @@ pub mod sync;
 pub mod tracker;
 pub mod virtual_mic;
 pub mod voice_route;
+pub mod volume;
 #[cfg(windows)]
 pub mod wasapi;
 pub mod windows_route;
 
+pub use code::{Code, Group};
 pub use error::{Error, Kind, Result};

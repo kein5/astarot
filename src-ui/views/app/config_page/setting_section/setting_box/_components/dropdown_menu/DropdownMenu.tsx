@@ -2,7 +2,7 @@ import clsx from "clsx";
 import type { ChangeEvent, ComponentType, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { useI18n } from "@useI18n";
 import * as styles from "./DropdownMenu.css.ts";
-import { Select, SelectOption } from "../../../../../../kit/index.ts";
+import { Select, SelectOption } from "astarot-segal";
 
 // The choices of a select field, { id: words }. [] until a list the backend sends arrives
 // (SettingOptions).

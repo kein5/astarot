@@ -10,7 +10,7 @@
 //! - [`audition`]: a short sample converted by a worker of its own, for the voice audition of
 //!   the RVC catalog (#415).
 //!
-//! Nothing here logs audio, text or paths; failures are fixed codes.
+//! Nothing here logs audio, text or paths; failures are fixed codes ([`code`], [`Error`]).
 //!
 //! [`direct_voice.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/direct_voice.py
 //! [`process.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/voice_conversion/process.py
@@ -21,15 +21,20 @@
 
 // Callbacks and factories are spelled out where they are used.
 #![allow(clippy::type_complexity)]
+// The table of codes: a duplicate wire string would be an unreachable arm of its lookup.
+#![deny(unreachable_patterns)]
 
 pub mod archive;
 pub mod audition;
-mod child;
+pub mod code;
 pub mod direct;
+pub mod error;
 pub mod process;
 pub mod protocol;
 pub mod runtime;
 pub mod worker;
 
+pub use code::{Code, Stage};
 pub use direct::{DirectBackend, DirectHealth, DirectVoice};
-pub use process::{DeviceRoute, Health, ManagedRoute, PreparedRvc, SpeakFailure, VcProcess, VcRoute};
+pub use error::{Error, Result};
+pub use process::{DeviceRoute, Health, ManagedRoute, MicrophoneTap, PreparedRvc, SpeakFailure, VcProcess, VcRoute};

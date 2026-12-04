@@ -16,9 +16,11 @@ evidence:
 
 Status: Accepted (2026-11-15). The setup support in the app (4.2) was implemented in 0.4.0. Submitting to the Store (4.1) is work for the time of submission.
 Date: 2026-11-15
-Related: [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-008](adr-008-external-speech-engines.md), [Platform constraints](../voice-stack/platform-constraints.md), Issue #321
+Related: [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-008](adr-008-external-speech-engines.md), [Platform constraints](../internals/platform-constraints.md), Issue #321
 
-In a comment on Issue #321 on 2026-11-15, the user decided on approach A+B. This ADR records that approach and the reasons for it.
+> **Term note** (2026-12-03): The sentence below that names who decided on approach A+B said "the user". It meant the maintainer, so it now says "the maintainer". The rest of the body was not changed.
+
+In a comment on Issue #321 on 2026-11-15, the maintainer decided on approach A+B. This ADR records that approach and the reasons for it.
 
 ## 1. Background
 
@@ -26,13 +28,13 @@ VRCT-VOX delivers the audio of text to speech (TTS) and voice conversion (RVC) t
 
 On Linux, a PipeWire loopback can create a virtual microphone without a driver. VRCT-VOX creates it automatically when the user asks for it (ADR-005).
 
-On Windows, VRCT-VOX cannot create a virtual microphone. At present, users install a virtual cable such as VB-CABLE themselves, choose the cable's playback side (for example CABLE Input) as the TTS output, and choose its recording side (for example CABLE Output) as VRChat's microphone ([Windows local setup](../voice-stack/local-setup-windows.md)). A user who has not installed a cable gets no voice into VRChat and does not know where things went wrong.
+On Windows, VRCT-VOX cannot create a virtual microphone. At present, users install a virtual cable such as VB-CABLE themselves, choose the cable's playback side (for example CABLE Input) as the TTS output, and choose its recording side (for example CABLE Output) as VRChat's microphone ([Windows local setup](../internals/local-setup-windows.md)). A user who has not installed a cable gets no voice into VRChat and does not know where things went wrong.
 
 Distribution through the Microsoft Store is also being considered for the future. This ADR decides how the Store version handles this dependency.
 
 ## 2. Platform constraints
 
-The details are in sections 2 and 3 of [Platform constraints](../voice-stack/platform-constraints.md). These 4 constraints bear on this decision.
+The details are in sections 2 and 3 of [Platform constraints](../internals/platform-constraints.md). These 4 constraints bear on this decision.
 
 1. **MSIX cannot install drivers.** There is no manifest extension that installs a driver either. There is no way to bundle a virtual microphone driver with the Store version (MSIX).
 2. **A microphone endpoint that other apps can choose can only be created by a kernel-mode driver.** There is no user-mode API. Loading a driver of your own needs Microsoft's signature, and that needs a Hardware Dev Center account (an EV code signing certificate and verification that the organization exists).
@@ -49,7 +51,7 @@ The details are in sections 2 and 3 of [Platform constraints](../voice-stack/pla
 | Build our own driver and bundle it | Develop a virtual microphone driver, sign it and distribute it | Rejected. At present this project does not meet the Hardware Dev Center registration needed for signing (an EV code signing certificate and verification that the organization exists). MSIX cannot bundle a driver, so the Store version would still need a separate installation |
 | Bundle an existing driver | Put VB-CABLE or a similar driver in the installer | Rejected. It needs a contract with the provider. MSIX cannot bundle a driver |
 | Ship only a configuration without a virtual microphone to the Store | Remove the features that rely on a virtual microphone from the Store version | Rejected. TTS and voice conversion could not reach VRChat, so the product would not meet its purpose |
-| Give up on the Store | Do not ship to the Store; distribute only through GitHub Releases | Rejected. The Store version has an advantage: the Store re-signs it, which avoids the warning for an unsigned installer ([Constraints](../voice-stack/platform-constraints.md), section 1). While disclosure may still get the dependency accepted, keep the Store open as an option |
+| Give up on the Store | Do not ship to the Store; distribute only through GitHub Releases | Rejected. The Store version has an advantage: the Store re-signs it, which avoids the warning for an unsigned installer ([Constraints](../internals/platform-constraints.md), section 1). While disclosure may still get the dependency accepted, keep the Store open as an option |
 | **Rely on an external driver and disclose it (A), and support setup in the app (B)** | Section 4 below | **Adopted** |
 
 ## 4. Decision
@@ -106,9 +108,9 @@ A user who uses another virtual mixer, such as Voicemeeter, can choose that devi
 
 ## 8. References
 
-- [Platform constraints](../voice-stack/platform-constraints.md) (collects the sources of this ADR's premises)
+- [Platform constraints](../internals/platform-constraints.md) (collects the sources of this ADR's premises)
 - [Microsoft Store Policies](https://learn.microsoft.com/windows/apps/publish/store-policies) (10.2.4 Dependencies, 10.2.9)
-- [Windows local setup](../voice-stack/local-setup-windows.md)
+- [Windows local setup](../internals/local-setup-windows.md)
 - Issue #321 (the comment of 2026-11-15 titled "仮想マイクの扱い（Store を見据えた方針 A+B）", on handling the virtual microphone with approach A+B and the Store in view)
 
 ---
@@ -117,9 +119,11 @@ A user who uses another virtual mixer, such as Voicemeeter, can choose that devi
 
 Status: 採用（2026-11-15）。アプリ側の導入支援（4.2）は 0.4.0 で実装した。Store への申請（4.1）は、申請するときの作業とする。
 Date: 2026-11-15
-Related: [ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-008](adr-008-external-speech-engines.md)、[プラットフォームの制約](../voice-stack/platform-constraints.md)、Issue #321
+Related: [ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-008](adr-008-external-speech-engines.md)、[プラットフォームの制約](../internals/platform-constraints.md)、Issue #321
 
-Issue #321 への 2026-11-15 のコメントで、利用者が方針 A+B を決めた。この ADR はその方針と理由を記録する。
+> **呼び名の注記**（2026-12-03）：方針 A+B を決めた人を書いた下の文は「利用者」と書いていた。保守担当者のことなので「保守担当者」に直した。ほかの本文は変えていない。
+
+Issue #321 への 2026-11-15 のコメントで、保守担当者が方針 A+B を決めた。この ADR はその方針と理由を記録する。
 
 ## 1. 背景
 
@@ -127,13 +131,13 @@ VRCT-VOX は、読み上げ（TTS）や声の変換（RVC）の音声を VRChat 
 
 Linux では、PipeWire のループバックでドライバなしに仮想マイクを作れる。VRCT-VOX は利用者の操作で自動作成する（ADR-005）。
 
-Windows では、VRCT-VOX は仮想マイクを作れない。今は、利用者が VB-CABLE などの仮想ケーブルを自分で入れ、TTS の出力にケーブルの再生側（例: CABLE Input）を、VRChat のマイクに録音側（例: CABLE Output）を選ぶ（[Windows のローカル準備](../voice-stack/local-setup-windows.md)）。ケーブルを入れていない利用者は、どこでつまずいたかが分からないまま、VRChat に声が届かない。
+Windows では、VRCT-VOX は仮想マイクを作れない。今は、利用者が VB-CABLE などの仮想ケーブルを自分で入れ、TTS の出力にケーブルの再生側（例: CABLE Input）を、VRChat のマイクに録音側（例: CABLE Output）を選ぶ（[Windows のローカル準備](../internals/local-setup-windows.md)）。ケーブルを入れていない利用者は、どこでつまずいたかが分からないまま、VRChat に声が届かない。
 
 将来、Microsoft Store で配布することも考えている。Store 版でこの依存をどう扱うかを、ここで決める。
 
 ## 2. プラットフォームの制約
 
-詳しくは[プラットフォームの制約](../voice-stack/platform-constraints.md)の 2 節と 3 節にある。この判断に効くのは次の 4 つである。
+詳しくは[プラットフォームの制約](../internals/platform-constraints.md)の 2 節と 3 節にある。この判断に効くのは次の 4 つである。
 
 1. **MSIX はドライバをインストールできない。** ドライバを入れるマニフェスト拡張もない。Store 版（MSIX）に仮想マイクのドライバを同梱する方法はない。
 2. **他のアプリから選べるマイクの端点は、カーネルモードのドライバでしか作れない。** ユーザーモードの API はない。自前のドライバを読み込ませるには Microsoft の署名が要り、それには Hardware Dev Center のアカウント（EV コード署名証明書と組織の実在確認）が要る。
@@ -150,7 +154,7 @@ Windows では、VRCT-VOX は仮想マイクを作れない。今は、利用者
 | 自前のドライバを作って同梱する | 仮想マイクのドライバを開発し、署名して配布する | 採らない。署名に要る Hardware Dev Center の登録（EV コード署名証明書と組織の実在確認）を、このプロジェクトは今は満たしていない。MSIX には同梱できないので、Store 版では別に導入してもらう点も変わらない |
 | 既存のドライバを同梱する | VB-CABLE などをインストーラーに入れる | 採らない。提供元との契約が要る。MSIX には同梱できない |
 | 仮想マイクのない構成だけを Store に出す | 仮想マイクに頼る機能を Store 版から外す | 採らない。読み上げと声の変換を VRChat に届けられず、製品の目的を満たさない |
-| Store を諦める | Store には出さず、GitHub Releases だけで配布する | 採らない。Store 版には、Store が再署名するので署名なしのインストーラーの警告を避けられるという利点がある（[制約](../voice-stack/platform-constraints.md) 1 節）。開示で認められる可能性があるうちは、選択肢を残す |
+| Store を諦める | Store には出さず、GitHub Releases だけで配布する | 採らない。Store 版には、Store が再署名するので署名なしのインストーラーの警告を避けられるという利点がある（[制約](../internals/platform-constraints.md) 1 節）。開示で認められる可能性があるうちは、選択肢を残す |
 | **外部のドライバに頼り、開示する（A）と、アプリで導入を支える（B）** | 下の 4 章 | **採る** |
 
 ## 4. 決定
@@ -207,7 +211,7 @@ Voicemeeter など別の仮想ミキサーを使っている利用者は、TTS �
 
 ## 8. 参考資料
 
-- [プラットフォームの制約](../voice-stack/platform-constraints.md)（この ADR の前提の出典をまとめている）
+- [プラットフォームの制約](../internals/platform-constraints.md)（この ADR の前提の出典をまとめている）
 - [Microsoft Store Policies](https://learn.microsoft.com/windows/apps/publish/store-policies)（10.2.4 依存関係、10.2.9）
-- [Windows のローカル準備](../voice-stack/local-setup-windows.md)
+- [Windows のローカル準備](../internals/local-setup-windows.md)
 - Issue #321（2026-11-15 のコメント「仮想マイクの扱い（Store を見据えた方針 A+B）」）

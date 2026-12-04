@@ -10,24 +10,35 @@
 //! [`SpeechServers::on_end`], [`SpeechServers::on_listener`] (TTS: a request to a started
 //! server ends with its run), [`SpeechServers::hub`] and [`SpeechServers::start_options`].
 //!
+//! With [`START_AT_LAUNCH`] on, the launch also starts the servers the switches would start, so
+//! that the first switch turned on does not wait for its model (#1154). No switch turns on.
+//!
 //! [`src-python/controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::Environment;
-use crate::errors;
+use crate::errors::{self, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::{SpeechServerStart, SpeechServerStop};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
-use astarot_speech_server::settings::{normalize_settings, start_options};
-use astarot_speech_server::{Code, Profile, StartOptions, builds, codes, devices};
+use astarot_speech_server::settings::Settings;
+use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, devices};
+use crate::config::{Setting, keys};
 
-const SETTINGS_KEY: &str = "SPEECH_SERVER_SETTINGS";
-const REQUEST_INVALID: &str = "speech_server_request_invalid";
-const START_FAILED: &str = "speech_server_start_failed";
+const SETTINGS_KEY: Setting<Settings> = keys::SPEECH_SERVER_SETTINGS;
+/// Whether the launch starts the bundled servers of the features set up to use them, before any
+/// switch is turned on (#1154, "B" of the model decided on 2026-11-28). Off by default: loading a
+/// model is heavy for a session that does not use the feature. It turns no switch on.
+pub(crate) const START_AT_LAUNCH: Setting<bool> = keys::START_SPEECH_SERVERS_AT_LAUNCH;
+/// How long the launch waits for one server before it starts the next. A started server
+/// enforces its own start timeout; this only bounds the wait.
+const LAUNCH_WAIT: Duration = Duration::from_secs(120 + 5);
 /// How long the shutdown waits for every owned server to end (`speech_servers.close(timeout=3)`).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -40,6 +51,18 @@ pub fn bundled_launch(env: &Environment) -> Launch {
     Launch::bundles(bundle_folders(env))
 }
 
+/// [`SpeechServers::wait_stage`] of the awaited servers' states and stages (None for a server the
+/// hub does not know).
+fn wait_stage(rows: impl Iterator<Item = Option<(State, Option<Stage>)>>) -> &'static str {
+    let stage = |row: Option<(State, Option<Stage>)>| match row {
+        Some((State::Ready, _)) => None,
+        Some((State::Preparing, Some(stage))) => Some(stage),
+        // Not started yet, or on its way to fail or stop, which the switch reports next.
+        _ => Some(Stage::Launching),
+    };
+    rows.filter_map(stage).min().map_or("connecting", Stage::name)
+}
+
 /// The folders of the bundled speech.cpp builds, for the servers and for the hardware probe:
 /// `build/speechcpp` (the Vulkan build; Windows ships only this one) and, on Linux,
 /// `build/speechcpp-cpu` (the CPU build). Each bundle's `bundle.json` says which build it is.
@@ -47,7 +70,9 @@ pub fn bundle_folders(env: &Environment) -> Vec<PathBuf> {
     BUNDLES.iter().map(|relative| crate::resources::locate(&env.app_dir, relative)).collect()
 }
 
-/// The bundle folders inside the shipped files, the Vulkan build first.
+/// The bundle folders inside the shipped files, the Vulkan build first. Why one fails its check
+/// goes to `error.log` under the folder's name, which `astarot-speech-server` knows by these names
+/// (`bundle::origin`).
 pub const BUNDLES: [&str; 2] = ["build/speechcpp", "build/speechcpp-cpu"];
 
 /// A server ended. `run` names the start that ended (`None` when a Stop found none); `stopped`
@@ -69,7 +94,7 @@ struct Subscribers {
     ended: Vec<EndListener>,
     listeners: Vec<ListenerHook>,
     /// The last run of each profile whose end was told.
-    told: [Option<u64>; 4],
+    told: HashMap<Profile, u64>,
 }
 
 /// The servers of the app and who hears of them.
@@ -89,11 +114,10 @@ fn tell_ended(subscribers: &Mutex<Subscribers>, ended: Ended) {
     let listeners = {
         let mut subscribers = subscribers.lock().unwrap();
         if let Some(run) = ended.run {
-            let told = &mut subscribers.told[profile_index(ended.profile)];
-            if told.is_some_and(|told| run <= told) {
+            if subscribers.told.get(&ended.profile).is_some_and(|told| run <= *told) {
                 return;
             }
-            *told = Some(run);
+            subscribers.told.insert(ended.profile, run);
         }
         subscribers.ended.clone()
     };
@@ -114,7 +138,7 @@ impl SpeechServers {
                 let heard = Arc::clone(&on_listener);
                 Hooks {
                     // A failure is reported as one fixed code; nothing the server printed.
-                    on_failure: Some(Box::new(|code| errors::report_failure("speech_server", code))),
+                    on_failure: Some(Box::new(|code| errors::report_failure(errors::Area::SpeechServer, code.as_str()))),
                     on_listener: Some(Box::new(move |listener| {
                         let hooks = heard.lock().unwrap().listeners.clone();
                         for hook in hooks {
@@ -150,18 +174,26 @@ impl SpeechServers {
     /// Whether the profile's server is preparing, ready or still stopping. A model file in its
     /// settings may not be replaced then (`model_target_busy`).
     pub fn is_running(&self, profile: Profile) -> bool {
-        let state = &self.hub.state()[profile_index(profile)].1.health.state;
+        let state = self.hub.profile_state(profile).health.state;
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
-    /// The options a start of `profile` would use, with its files checked.
+    /// The options a start of `profile` would use, with its files checked. Every start comes here
+    /// first (a switch, the launch, an audition, Settings' Start): a file the check refuses is
+    /// marked when it is a catalog download, so that its card offers to get it again (#517).
     pub fn start_options(&self, core: &Core, profile: Profile) -> Result<StartOptions, Code> {
-        start_options(&core.config().get(SETTINGS_KEY), profile)
+        let settings = core.config().read(SETTINGS_KEY);
+        let options = settings.start_options(profile);
+        if options.as_ref().is_err_and(|code| *code == Code::SpeechServerModelInvalid) {
+            core.mark_unusable_downloads(profile, &settings);
+        }
+        options
     }
 
     /// Puts a downloaded model file into a profile's settings (`applyModelDownload`): refused
     /// with `model_target_busy` while its server runs, and with `settings_changed` when the
-    /// field no longer holds `expected`.
+    /// field no longer holds `expected` (or holds no file of the profile's own row,
+    /// [`Settings::file_mut`]).
     pub fn replace_model_file(
         &self,
         core: &Core,
@@ -172,15 +204,23 @@ impl SpeechServers {
     ) -> Result<(), &'static str> {
         let _settings = self.settings_lock.lock().unwrap();
         if self.is_running(profile) {
-            return Err("model_target_busy");
+            return Err(UiErrorCode::ModelTargetBusy.as_str());
         }
-        let mut settings = core.config().get(SETTINGS_KEY);
-        let slot = &mut settings["profiles"][profile.name()][field];
-        if slot.as_str() != Some(expected) {
-            return Err("settings_changed");
-        }
-        *slot = json!(path);
-        core.config().set(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| codes::SETTINGS_INVALID)
+        let mut settings = core.config().read(SETTINGS_KEY);
+        let Some(slot) = settings.file_mut(profile, field).filter(|slot| slot.as_str() == expected) else {
+            return Err(UiErrorCode::SettingsChanged.as_str());
+        };
+        *slot = path.to_owned();
+        core.config().write(SETTINGS_KEY, settings).map(|_| ()).map_err(|_| Code::SpeechServerSettingsInvalid.as_str())
+    }
+
+    /// What a main switch that waits for the bundled servers of `profiles` says of its wait
+    /// (#1393): the stage of the least advanced of them, `launching` while one is not up yet or
+    /// its process does not run, `loading` while one loads its model, and `connecting` once all
+    /// are ready and the switch is about to use them.
+    pub fn wait_stage(&self, profiles: &[Profile]) -> &'static str {
+        let rows = self.hub.state();
+        wait_stage(profiles.iter().map(|profile| rows.iter().find(|(p, _)| p == profile).map(|(_, row)| (row.health.state, row.health.stage))))
     }
 
     /// The state of each profile, as the Settings page polls it.
@@ -191,17 +231,17 @@ impl SpeechServers {
             let mut row = Map::new();
             row.insert("state".into(), json!(health.state.name()));
             row.insert("base_url".into(), json!(health.base_url));
-            row.insert("error_code".into(), json!(health.error_code));
+            row.insert("error_code".into(), json!(health.error_code.map(Code::as_str)));
             if let Some(standby) = &health.low_latency {
                 row.insert(
                     "low_latency".into(),
-                    json!({ "state": standby.state, "completed": standby.completed, "error_code": standby.error_code }),
+                    json!({ "state": standby.state, "completed": standby.completed, "error_code": standby.error_code.map(Code::as_str) }),
                 );
             }
             // Only when a start runs other than asked (the CPU build after the Vulkan build
             // did not start).
             if let Some(notice) = health.notice {
-                row.insert("notice".into(), json!(notice));
+                row.insert("notice".into(), json!(notice.as_str()));
             }
             row.insert("generation".into(), json!(state.generation));
             result.insert(profile.name().into(), Value::Object(row));
@@ -258,28 +298,9 @@ impl SpeechServers {
     }
 }
 
-fn profile_index(profile: Profile) -> usize {
-    Profile::ALL.iter().position(|listed| *listed == profile).expect("every profile is listed")
-}
-
 /// A 400 or 409 answer with only a code, as Python answered these endpoints.
 fn refused(status: u16, code: &str) -> Reply {
     Reply::status(status, json!({ "error_code": code }))
-}
-
-/// `{"profile": ...}`, with `"generation"` for a start (`_speechRequest`).
-fn request(data: &Value, start: bool) -> Result<Profile, &'static str> {
-    let object = data.as_object().ok_or(REQUEST_INVALID)?;
-    let keys: &[&str] = if start { &["profile", "generation"] } else { &["profile"] };
-    if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
-        return Err(REQUEST_INVALID);
-    }
-    let profile = object["profile"].as_str().and_then(|name| Profile::from_name(name).ok()).ok_or(REQUEST_INVALID)?;
-    // A whole number of zero or more; `true` and `1.0` are other types.
-    if start && !object["generation"].is_u64() {
-        return Err(REQUEST_INVALID);
-    }
-    Ok(profile)
 }
 
 impl Core {
@@ -294,60 +315,205 @@ impl Core {
             self.step("[speech] owned server shutdown unconfirmed");
         }
     }
+
+    /// With [`START_AT_LAUNCH`] on, starts the bundled servers the switches would start now, on a
+    /// thread of its own once the endpoints are open (#1154): Mic input's and Listening's ASR
+    /// servers, then the TTS servers of the languages TTS would read. Each one is held for the
+    /// switch that uses it, which takes it over when it is turned on; from then on the server
+    /// stops with that switch, as one the switch started (#1396).
+    pub(crate) fn start_speech_servers_at_launch(self: &Arc<Self>) {
+        if !self.config().read(START_AT_LAUNCH) {
+            return;
+        }
+        let core = Arc::clone(self);
+        let spawned = std::thread::Builder::new().name("speech_servers_at_launch".into()).spawn(move || core.speech_servers_at_launch());
+        if spawned.is_err() {
+            self.step("[speech] the servers' start at launch could not be started");
+        }
+    }
+
+    /// One server after another: two models loading at once would contend for the GPU's memory,
+    /// and the first switch waits for its own server only.
+    fn speech_servers_at_launch(&self) {
+        self.step("[speech] starting the bundled servers at launch");
+        for server in self.asr_servers_at_launch() {
+            if self.shutdown_requested() {
+                return;
+            }
+            let started = self.start_asr_server_at_launch(server);
+            self.wait_at_launch(server, started);
+        }
+        let Some(voice) = self.voice() else { return };
+        let servers = match voice.servers_at_launch(self) {
+            Ok(servers) => servers,
+            Err(code) => {
+                self.step(&format!("[speech] no TTS server to start at launch ({code})"));
+                return;
+            }
+        };
+        for server in servers {
+            if self.shutdown_requested() {
+                return;
+            }
+            let started = voice.start_server_at_launch(self, server).map_err(str::to_owned);
+            self.wait_at_launch(server, started);
+        }
+    }
+
+    /// Records the catalog download whose file the server of `profile` could not read (#517), so
+    /// that the downloads answer it in `unreadable` and its card offers to download it again,
+    /// which asks for the consent. It reads the server's last failure: only
+    /// [`Code::SpeechServerModelUnreadable`] with the field speech.cpp named counts, and only a
+    /// file the manager published for an entry (a model of one's own marks nothing). Called
+    /// whenever a server ends by itself ([`add`]) and by the switches that wait for one, which may
+    /// see the failure first; recording twice is harmless. Only the entry's id is logged, never
+    /// the path.
+    /// Returns the id when this call recorded it.
+    /// The file is the one run `run` was started with, not the one the settings name now: they may
+    /// have changed since the run failed.
+    pub(crate) fn unreadable_download(&self, profile: Profile, run: u64) -> Option<String> {
+        let path = self.speech.hub.unreadable_file(profile, run)?;
+        self.mark_download(profile, &path)
+    }
+
+    /// The catalog downloads among the files of `profile`'s settings that the start's check
+    /// refused (#517): gone, or not beginning as GGUF, as a download cut off at its start or
+    /// damaged there leaves it. Files of one's own are left to their settings.
+    fn mark_unusable_downloads(&self, profile: Profile, settings: &Settings) {
+        let row = settings.profile(profile);
+        let model = if profile == Profile::AsrListening { &row.listening_model } else { &row.model };
+        for path in [model, &row.vad_model, &row.diarization_model, &row.voice_file] {
+            if !path.is_empty() && !astarot_speech_server::settings::usable_gguf(path) {
+                self.mark_download(profile, path);
+            }
+        }
+    }
+
+    /// Marks the download whose file is `path`, if the catalog published it, and logs its id
+    /// (never the path) the first time.
+    fn mark_download(&self, profile: Profile, path: &str) -> Option<String> {
+        let id = self.ops().downloads.mark_unreadable(std::path::Path::new(path))?;
+        self.step(&format!("[speech] the {} server cannot use the file of {id}; it can be downloaded again", profile.name()));
+        Some(id)
+    }
+
+    /// Waits while a server the launch started (`started`) loads its model. A server that was up
+    /// already, or that did not start, is not waited for; why it did not is logged as its code.
+    fn wait_at_launch(&self, server: Profile, started: Result<Option<u64>, String>) {
+        let run = match started {
+            Ok(Some(run)) => run,
+            Ok(None) => return,
+            Err(code) => {
+                self.step(&format!("[speech] the {} server was not started at launch ({code})", server.name()));
+                return;
+            }
+        };
+        let deadline = Instant::now() + LAUNCH_WAIT;
+        while !self.shutdown_requested() && Instant::now() < deadline {
+            let row = self.speech.hub.profile_state(server);
+            if row.generation != run || row.health.state != astarot_speech_server::State::Preparing {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 fn get_settings(core: &Core) -> Reply {
-    ok(core.config().get(SETTINGS_KEY))
+    let mut settings = core.config().read_json(SETTINGS_KEY);
+    settings["profile_order"] = json!(Profile::SETTINGS.map(Profile::name));
+    ok(settings)
 }
 
-fn set_settings(core: &Core, data: &Value) -> Reply {
-    let Ok(settings) = normalize_settings(data) else {
-        return refused(400, codes::SETTINGS_INVALID);
+/// The settings the page sent, read at the boundary ([`crate::protocol::input`]): `None` when
+/// they were refused.
+fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
+    let Some(settings) = settings else {
+        return refused(400, Code::SpeechServerSettingsInvalid.as_str());
     };
     let vad = core.vad_available();
     {
         let _settings = core.speech.settings_lock.lock().unwrap();
-        if core.config().set(SETTINGS_KEY, settings.to_json()).is_err() {
-            return refused(400, codes::SETTINGS_INVALID);
+        if core.config().write(SETTINGS_KEY, settings).is_err() {
+            return refused(400, Code::SpeechServerSettingsInvalid.as_str());
         }
     }
     core.vad_available_since(vad);
     get_settings(core)
 }
 
-fn start(core: &Core, data: &Value) -> Reply {
-    let profile = match request(data, true) {
-        Ok(profile) => profile,
-        Err(code) => return refused(400, code),
+/// A start a request asked for, read at the boundary ([`crate::protocol::input`]): `None` when it
+/// was refused there.
+fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
+    let Some(SpeechServerStart { profile, generation }) = start else {
+        return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());
     };
     // The files are checked before the hub is asked; the hub checks the generation after it,
     // so a Stop that came meanwhile is not undone.
     let options = match core.speech.start_options(core, profile) {
         Ok(options) => options,
-        Err(code) => return refused(400, code),
+        Err(code) => return refused(400, code.as_str()),
     };
-    let generation = data["generation"].as_u64().expect("checked above");
     if let Err(code) = core.speech.hub.start(profile, options, generation) {
-        let code = if [codes::CLOSED, codes::STALE_START, codes::BUSY].contains(&code) { code } else { START_FAILED };
+        let code = if [Code::SpeechServerClosed, Code::SpeechServerStaleStart, Code::SpeechServerBusy].contains(&code) { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() };
         return refused(409, code);
     }
     ok(core.speech.state())
 }
 
-fn stop(core: &Core, data: &Value) -> Reply {
-    let Ok(profile) = request(data, false) else {
-        return refused(400, REQUEST_INVALID);
+/// A stop, read at the boundary as [`start`] is.
+fn stop(core: &Core, stop: Option<SpeechServerStop>) -> Reply {
+    let Some(SpeechServerStop(profile)) = stop else {
+        return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());
     };
     core.speech.stop(profile);
     ok(core.speech.state())
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
+    // A server that ended because speech.cpp could not read a model file: the download of that
+    // file is marked, whoever started the server (a switch, the launch, Settings) (#517).
+    let weak = Arc::downgrade(b.core);
+    b.core.speech_servers().on_end(Arc::new(move |ended| {
+        if !ended.stopped
+            && let (Some(core), Some(run)) = (weak.upgrade(), ended.run)
+        {
+            core.unreadable_download(ended.profile, run);
+        }
+    }));
     b.with("/get/data/speech_server_settings", OPEN, |core, _| get_settings(core));
-    b.with("/set/data/speech_server_settings", OPEN, |core, data| set_settings(core, data));
+    b.command("/set/data/speech_server_settings", OPEN, |core, settings| set_settings(core, settings));
     b.with("/get/data/speech_server_devices", OPEN, |core, _| ok(core.speech.devices()));
     b.with("/get/data/speech_server_state", OPEN, |core, _| ok(core.speech.state()));
-    b.with("/run/start_speech_server", OPEN, |core, data| start(core, data));
+    b.command("/run/start_speech_server", OPEN, |core, request| start(core, request));
     // Answered as it arrives (`IMMEDIATE_ENDPOINTS`): it never waits behind a busy worker.
-    b.with("/run/stop_speech_server", OPEN, |core, data| stop(core, data));
+    b.command("/run/stop_speech_server", OPEN, |core, request| stop(core, request));
+    b.switch("start_speech_servers_at_launch", START_AT_LAUNCH, true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wait_says_the_stage_of_its_least_advanced_server() {
+        let stage = |rows: &[Option<(State, Option<Stage>)>]| wait_stage(rows.iter().copied());
+        let (launching, loading, ready) =
+            (Some((State::Preparing, Some(Stage::Launching))), Some((State::Preparing, Some(Stage::Loading))), Some((State::Ready, None)));
+        assert_eq!(stage(&[launching]), "launching");
+        assert_eq!(stage(&[loading]), "loading");
+        assert_eq!(stage(&[ready]), "connecting");
+        assert_eq!(stage(&[loading, launching]), "launching");
+        assert_eq!(stage(&[ready, loading]), "loading");
+        // A server not started yet, or failing or stopping, has not come far.
+        for row in [None, Some((State::Stopped, None)), Some((State::Failed, None)), Some((State::Stopping, None))] {
+            assert_eq!(stage(&[loading, row]), "launching", "{row:?}");
+        }
+    }
+
+    #[test]
+    fn a_bundle_folder_that_fails_its_check_is_logged_under_its_own_name() {
+        let origins = BUNDLES.map(|relative| astarot_speech_server::bundle::origin(std::path::Path::new(relative)));
+        assert_eq!(origins, ["speech_server.bundle.speechcpp", "speech_server.bundle.speechcpp-cpu"]);
+    }
 }

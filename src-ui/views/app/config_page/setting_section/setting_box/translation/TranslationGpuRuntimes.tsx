@@ -6,24 +6,22 @@ import { VcRuntimeSetup } from "../advanced_settings/VcRuntimeSetup";
 import { SectionLabelComponent } from "../_components";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import * as pair from "./TranslationGpuRuntimes.css.ts";
-import { Badge } from "../../../../../kit/index.ts";
+import { Badge } from "astarot-segal";
 
 // The GPU builds of ONNX Runtime for the local translation (core-integration, decision 2 (c)).
 // The packages ship the CPU build only. These are fetched after the user's consent, where they
 // can run: the CUDA build with an NVIDIA driver, the DirectML build on Windows. The backend
 // offers only those, so this renders nothing elsewhere.
-const CUDA = "onnxruntime-cuda", DIRECTML = "onnxruntime-directml";
-export const TRANSLATION_RUNTIMES = [CUDA, DIRECTML];
 const CUDA_NAME = "ONNX Runtime · CUDA"; // i18n-exempt: the build's name, as the catalog names it
 
 // Which build fits the GPU (#945). The two are one choice: the user needs the one their GPU runs.
 // The core offers CUDA only where an NVIDIA driver is and DirectML only on Windows, so with CUDA
 // offered it is the one (DirectML is not needed then), and on Windows without it DirectML is,
 // while CUDA would need an NVIDIA GPU. Off Windows CUDA is the only build: no choice to show.
-export const runtimeChoice = (offered: readonly string[]) => {
-    const fitting = offered.includes(CUDA) ? CUDA : offered[0] ?? null;
+const runtimeChoice = (offered: readonly string[], cuda?: string, directml?: string) => {
+    const fitting = offered[0] ?? null;
     const others = offered.filter(id => id !== fitting);
-    const needsNvidia = offered.includes(DIRECTML) && !offered.includes(CUDA);
+    const needsNvidia = !!directml && offered.includes(directml) && !(cuda && offered.includes(cuda));
     return { fitting, others, needsNvidia, choice: others.length > 0 || needsNvidia };
 };
 
@@ -32,18 +30,20 @@ export const TranslationGpuRuntimes = () => {
     const { catalog, state, send } = useVcRuntimes();
     const { getSelectableTranslationComputeDeviceList } = useTranslation();
     useEffect(() => {
-        send("/get/data/vc_runtime_catalog"); send("/get/data/vc_runtime_state");
+        void send("/get/data/vc_runtime_catalog"); void send("/get/data/vc_runtime_state");
     }, [send]);
     // A build set up here joins the device list, to be chosen for the next start.
-    const installed = TRANSLATION_RUNTIMES.filter(id => state.installed[id]).join(",");
+    const roles = catalog?.roles;
+    const runtimes = roles ? [roles.onnx_cuda, roles.onnx_directml] : [];
+    const installed = runtimes.filter(id => state.installed[id]).join(",");
     const seen = useRef(installed);
     useEffect(() => {
         if (installed === seen.current) return;
         seen.current = installed;
-        getSelectableTranslationComputeDeviceList?.();
+        void getSelectableTranslationComputeDeviceList?.();
     }, [installed, getSelectableTranslationComputeDeviceList]);
-    const offered = TRANSLATION_RUNTIMES.filter(id => catalog?.runtimes?.some(row => row.id === id));
-    const { fitting, others, needsNvidia, choice } = runtimeChoice(offered);
+    const offered = runtimes.filter(id => catalog?.runtimes?.some(row => row.id === id));
+    const { fitting, others, needsNvidia, choice } = runtimeChoice(offered, roles?.onnx_cuda, roles?.onnx_directml);
     if (!fitting) return null;
     // The runtime setup's controls and consent dialog take their look from the voice settings' container.
     // The part has its name as a subheading; what the builds are for is the heading's hint on a page

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { eventTarget, find, hooks, loadModule, unchecked, findIn, drawWith } from "../../logics/test/hookHarness.ts";
+import { eventTarget, find, hooks, loadModule, findIn, drawWith } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
+import { mainSwitchesStandIn } from "../../logics/test/mainSwitches.ts";
 import * as switchBlocks from "../../logics/main/switchBlocks.ts";
 
 async function launcher(context: TestContext) {
@@ -26,14 +27,14 @@ async function launcher(context: TestContext) {
             useVrPanelLogOutOfView: () => ({ currentVrPanelLogOutOfView: { data: false } }),
             useVrPanelLauncherIntro: () => ({ currentVrPanelLauncherIntro: { data: "idle" } }),
         },
-        "@logics_main": { useMainFunction: () => ({}) },
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn() }) },
         "@store": { useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: {} } }), useStore_MicCaptureWaiting: () => ({ currentMicCaptureWaiting: { data: false } }),
             useStore_VrVoiceControls: () => ({ currentVrVoiceControls: { data: { tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } } } }) },
         "../../logics/common/vrPanelSend": { sendToMain: async () => {} },
         "./VrLauncherIcons": { StopSvg: "stop-svg", WindowsSvg: "windows-svg" },
         "../../logics/main/switchBlocks": switchBlocks,
         "../../logics/transcription/micCaptureWait": { micWaitSystem: () => "windows" },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (path: string) => calls.push(path) }) },
+        "../../logics/common/ipcClient.ts": { sendCommand: (path: string) => calls.push(path) },
         "@images/brand/icon-small.svg": "icon",
         "@images/brand/logo.svg": "logo",
         "./VrTooltip": { VrTooltipButton: "button" },
@@ -135,19 +136,16 @@ async function functionButtons({ blocks = {}, statuses = {}, configOpen = false 
             useVrPanelLogOutOfView: () => ({ currentVrPanelLogOutOfView: { data: false } }),
             useVrPanelLauncherIntro: () => ({ currentVrPanelLauncherIntro: { data: "idle" } }),
         },
-        "@logics_main": { useMainFunction: () => ({
-            toggleTranslation: () => calls.push("translation"), currentTranslationStatus: status("translation"),
-            toggleTranscriptionSend: () => calls.push("transcription_send"), currentTranscriptionSendStatus: status("transcription_send"),
-            toggleTranscriptionReceive: () => calls.push("transcription_receive"), currentTranscriptionReceiveStatus: status("transcription_receive"),
-            toggleOcrCapture: () => calls.push("ocr"), currentOcrCaptureStatus: status("ocr"),
-        }) },
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn(
+            Object.fromEntries(["translation", "transcription_send", "transcription_receive", "ocr"].map(id => [id, status(id)])),
+            (id, press) => { if (press === "toggle") calls.push(id); }) }) },
         "@store": { useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: blocks } }), useStore_MicCaptureWaiting: () => ({ currentMicCaptureWaiting: { data: false } }),
             useStore_VrVoiceControls: () => ({ currentVrVoiceControls: { data: { tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } } } }) },
         "../../logics/common/vrPanelSend": { sendToMain: async () => {} },
         "./VrLauncherIcons": { StopSvg: "stop-svg", WindowsSvg: "windows-svg" },
         "../../logics/main/switchBlocks": switchBlocks,
         "../../logics/transcription/micCaptureWait": { micWaitSystem: () => "windows" },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (path: string) => calls.push(path) }) },
+        "../../logics/common/ipcClient.ts": { sendCommand: (path: string) => calls.push(path) },
         "@images/brand/icon-small.svg": "icon",
         "@images/brand/logo.svg": "logo",
         "./VrTooltip": { VrTooltipButton: "button" },
@@ -208,14 +206,9 @@ test("an open settings page explains the lock before a missing setup", async () 
 
 test("the VR panel has a text for every block its buttons can show", async () => {
     const { readFile } = await import("node:fs/promises");
-    const shown = ["translation", "transcription_send", "transcription_receive", "ocr"] as const;
-    // Test data: needs with only the fields the blocks read.
-    const blocks = switchBlocks.switchBlocks(unchecked<Parameters<typeof switchBlocks.switchBlocks>[0]>({
-        needs: [{ id: "translation", weight: "m" }, { id: "transcription" }],
-        ocr: { language_supported: true, missing_models: ["a"] },
-    }));
-    const reasons = new Set(shown.map(id => blocks[id]?.reason).filter(Boolean));
-    reasons.add("translation_downloading").add("translation_unavailable").add("ocr_language");
+    // The reasons the core gives the switches the launcher shows (native/core/src/controller/readiness.rs).
+    const reasons = new Set(switchBlocks.SWITCH_BLOCK_REASONS.filter(reason => /^(translation|asr|ocr)_/.test(reason)));
+    assert.equal(reasons.size, 6);
     for (const lang of ["en", "ja"]) {
         const text = await readFile(new URL(`../../../locales/${lang}.yml`, import.meta.url), "utf8");
         const section = text.slice(text.indexOf("\n    switch_blocked:", text.indexOf("\nvr_panel:")));

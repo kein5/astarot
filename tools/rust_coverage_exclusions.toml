@@ -1,0 +1,601 @@
+# Rust lines that no test runs, on purpose, each with the reason. The plan to raise the Rust
+# coverage (2026-12-01) decided to keep such a ledger rather than leave lines out of the
+# measurement: the main table of tools/rust_coverage.py still counts these lines, and a second
+# table gives the line figures without them.
+#
+# A line goes here only when a test cannot reach it, or should not try to:
+#
+# - "unreachable": no input reaches the lines.
+# - "guard": only an input that the crate's own callers never pass reaches the lines.
+# - "not-found": an input might reach the lines, but neither the recorded cases nor a random
+#   search found one. The reason says what was searched. The second table leaves these lines out
+#   too, but counts them in a column of their own, because a search that failed proves nothing
+#   (decision of 2026-12-02).
+# - "model": the lines need a downloaded model and ONNX Runtime, or the ONNX Runtime library alone,
+#   which the tests do not load.
+# - "wrapper": the lines only pass a call on (decision of 2026-12-01: thin wrappers get no test of
+#   their own in Rust).
+#
+# Each entry names the crate folder, the file under it, the function and the lines, with the
+# fingerprint of those lines: the first 12 hex digits of the SHA-256 of their text, each line
+# trimmed, joined by line feeds. When the file changes so that the function no longer holds the
+# lines or their text differs, the entry is stale: its lines count again, and
+# `python tools/rust_coverage.py --check-ledger` (also run by the developer CLI tests) warns and says
+# which entry, with the new lines when the same text moved. Bring the entry up to date in the
+# change that moved the lines. The same command gives the fingerprint of a new entry's lines when
+# the field is left out. A wrong form (a missing field, an unknown kind, lines out of order, or
+# the same line in two entries) is an error.
+
+# ---- native/ocr-runtime: image processing (cv/) ------------------------------------------------
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/resize.rs"
+function = "generic_linear"
+lines = "84"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `sx >= sw_i - 1` inside `sx + 1 >= sw_i`, which already implies it. OpenCV's code makes the same test."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/resize.rs"
+function = "area_fast"
+lines = "205-206, 230-252"
+fingerprint = "b1d62bb18b16"
+kind = "unreachable"
+reason = "A destination row past the source, and the tail for a partial block at the right or bottom edge. `resize` calls `area_fast` only when the source is an exact whole multiple of the destination, so neither happens."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/warp.rs"
+function = "bicubic_table"
+lines = "148-149"
+fingerprint = "a36df88a665e"
+kind = "unreachable"
+reason = "The table is built from constants, and none of its 1,024 entries needs this correction. Every warp builds the whole table."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/warp.rs"
+function = "warp_perspective_cubic_replicate"
+lines = "172"
+fingerprint = "f39fd8c5525f"
+kind = "guard"
+reason = "An empty destination. `engine::rotate_crop` never asks for one, because detected boxes are more than 3 px across. OpenCV reads a zero size as the source's size, so there is no result to compare with."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/geometry.rs"
+function = "convex_hull"
+lines = "124"
+fingerprint = "1bad6b8cf971"
+kind = "unreachable"
+reason = "It needs both lower halves of the hull to hold one point each, which only identical points give, and those return earlier."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/geometry.rs"
+function = "convex_hull"
+lines = "127-128"
+fingerprint = "9cd94ed7fa61"
+kind = "not-found"
+reason = "OpenCV's correction when the two halves of a degenerate hull meet at the same point. Neither the 600 recorded cases nor 2,000,000 random sets of 1 to 40 points (collinear sets included) reach it (2026-12-02)."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "clip_line"
+lines = "15"
+fingerprint = "dabbdf16b820"
+kind = "guard"
+reason = "An image with no pixels. The only caller of `fill_poly`, `det::box_score_fast`, passes a mask of at least 1 x 1."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "fill_poly"
+lines = "116"
+fingerprint = "8beaabe25ab7"
+kind = "guard"
+reason = "A polygon with no points. `det::box_score_fast` always passes four."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "fill_edge_collection"
+lines = "214"
+fingerprint = "42af036c7404"
+kind = "unreachable"
+reason = "The sentinel edge after the sorted edges has the largest `y0`, so the branch before this one is always taken."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/cv/draw.rs"
+function = "fill_edge_collection"
+lines = "219"
+fingerprint = "c055741d1ccd"
+kind = "not-found"
+reason = "Two active edges in the wrong order on a scanline. Neither the 400 recorded polygons nor 500,000 random polygons of 3 to 8 points, many of them self-intersecting, reach it (2026-12-02)."
+
+# ---- native/ocr-runtime: box offset, detection and recognition -------------------------------
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "polygon_area"
+lines = "21"
+fingerprint = "33f075e12911"
+kind = "guard"
+reason = "A single point. `det.rs` always passes the four corners of a box."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "area"
+lines = "61"
+fingerprint = "33f075e12911"
+kind = "unreachable"
+reason = "Fewer than three points: `offset_round` returns before it calls `area` for those."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "unit_normal"
+lines = "74"
+fingerprint = "6b56439fc5cb"
+kind = "unreachable"
+reason = "Two equal points: `offset_round` removes repeated points, the closing one included, before it computes the normals."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "offset_round"
+lines = "142-144"
+fingerprint = "daad92b50503"
+kind = "guard"
+reason = "A concave corner. The pipeline offsets only the rectangles of `minAreaRect`, and Clipper's union of a concave offset is not reproduced (the function handles one convex ring)."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/unclip.rs"
+function = "clean"
+lines = "168"
+fingerprint = "9ca59c726f57"
+kind = "not-found"
+reason = "A ring whose last point rounds onto its first. None of the 1,500 recorded offsets gives one (2026-12-02)."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/det.rs"
+function = "postprocess"
+lines = "173"
+fingerprint = "0bf37874b7af"
+kind = "unreachable"
+reason = "An offset with no points. The offset of a box at least 3 px across always has points."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/detection.rs"
+function = "otsu"
+lines = "241"
+fingerprint = "762adcecf7f5"
+kind = "unreachable"
+reason = "No values: `looks_like_chatbox` returns before it calls `otsu` without pixels."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/detection.rs"
+function = "mean_f32"
+lines = "309"
+fingerprint = "510af34cfe2a"
+kind = "unreachable"
+reason = "No values: `looks_like_chatbox` checks that both the bright and the dark pixels are there first."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/image.rs"
+function = "BgrImage::read_png"
+lines = "99"
+fingerprint = "f0665b0609b2"
+kind = "unreachable"
+reason = "The decoder's EXPAND turns a palette into RGB before the colour type is read."
+
+# ---- native/ocr-runtime: the chatbox detector ---------------------------------------------------
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/chatbox.rs"
+function = "ChatboxDetector::load_model, ChatboxDetector::detect"
+lines = "116-131, 162-192"
+fingerprint = "329e78321e08"
+kind = "model"
+reason = "Loading and running the chatbox detector's graph. The model is a download and is not in the repository; the local reference's conformance test runs these lines."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/chatbox.rs"
+function = "build_chatbox_detector"
+lines = "204-209"
+fingerprint = "51e7d746dfd4"
+kind = "model"
+reason = "A download that matches the catalog's size and SHA-256, which only the real model file has."
+
+[[exclusions]]
+crate = "native/ocr-runtime"
+file = "src/chatbox.rs"
+function = "is_detector_installed"
+lines = "197-199"
+fingerprint = "8117e54008b7"
+kind = "wrapper"
+reason = "Passes the detector's catalog id to `models::is_installed`, which tests/models.rs tests."
+
+# ---- native/voice-conversion: direct voice and the conversion's contract -----------------------
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/direct.rs"
+function = "DirectBackend::speak"
+lines = "33-40"
+fingerprint = "9b86e6513704"
+kind = "guard"
+reason = "The trait's own `speak`, which refuses. Direct voice asks `speaking_available` first, false by default, so only a backend that says it takes speech without taking it would get here. The one backend that takes speech, `VcProcess`, has its own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/direct.rs"
+function = "VcProcess::start, VcProcess::stop, VcProcess::close, VcProcess::health, VcProcess::set_monitor_muted, VcProcess::set_direct_suppressed, VcProcess::speaking_available, VcProcess::speak"
+lines = "44-46, 47-49, 50-52, 53-55, 56-58, 59-61, 62-64, 65-72"
+fingerprint = "e9457b0a1291"
+kind = "wrapper"
+reason = "`VcProcess` as a direct voice backend: each method passes the call to the `VcProcess` method of the same name, which process.rs tests. The core runs direct voice with these."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/direct.rs"
+function = "WindowsBridge::start, WindowsBridge::stop, WindowsBridge::close, WindowsBridge::health, WindowsBridge::set_monitor_muted"
+lines = "76-78, 79-81, 82-84, 85-88, 89-91"
+fingerprint = "0b287b067dce"
+kind = "wrapper"
+reason = "audio-routing's `WindowsBridge` as a direct voice backend: each method passes the call to the bridge, which audio-routing tests, and `health` copies the bridge's five fields into a `Health`."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "DeviceRoute::new, DeviceRoute::gates_output, DeviceRoute::drops_late_blocks, DeviceRoute::ready_timeout, DeviceRoute::input_blocks, DeviceRoute::bind, DeviceRoute::output, DeviceRoute::capture, DeviceRoute::monitor_factory, DeviceRoute::max_age_ns"
+lines = "86-88, 92-94, 95-97, 98-100, 101-103, 104-106, 107-109, 110-112, 113-115, 116-118"
+fingerprint = "605ffd852ad6"
+kind = "wrapper"
+reason = "The device route the core builds on Windows: each method passes the call to audio-routing's `WindowsRoute` or `RouteDevices`, or returns one of its constants. The crate's tests use routes of their own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "ManagedRoute::new, ManagedRoute::gates_output, ManagedRoute::drops_late_blocks, ManagedRoute::ready_timeout, ManagedRoute::input_blocks, ManagedRoute::bind, ManagedRoute::output, ManagedRoute::capture, ManagedRoute::monitor_factory"
+lines = "130-132, 136-138, 139-141, 142-144, 145-147, 148-150, 151-153, 154-156, 157-159"
+fingerprint = "bd343c4ef250"
+kind = "wrapper"
+reason = "The managed route the core builds on Linux: each method passes the call to audio-routing's `ManagedVcDevices`, or returns one of `managed_vc`'s constants. The crate's tests use routes of their own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/worker.rs"
+function = "worker_name"
+lines = "37-43"
+fingerprint = "472984ef0898"
+kind = "wrapper"
+reason = "The worker's file name for the OS, a constant. The core finds the worker in build/ by it, where tools/build_rvc_worker.py puts the binary under the same name; a test would only repeat the two strings."
+
+# ---- native/voice-conversion: sessions, the runtime setup and the unit tests' stand-ins ----------
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "audio"
+lines = "715-716"
+fingerprint = "22b17b498c07"
+kind = "unreachable"
+reason = "`input_info` refuses a session id that is not 32 hex digits, a sequence of 2^63 or more, and a start of 0 or less or so late that the block would end past `i64::MAX`. Here the session id comes from `new_session`, the sequence counts blocks from 0, and the start is at least one past the previous block's, from 1, on a clock that would take 292 years to get near `i64::MAX`."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "offer_monitor"
+lines = "846"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some(tee)`: the lines above have just made the tee when there was none, or returned."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "run"
+lines = "884"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Err(error) = result`: `session` returns only with an error, since its loop ends only through `?`. A stop is its `cancelled` error."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/process.rs"
+function = "Unbound::ready_timeout, Unbound::output, Unbound::capture"
+lines = "1113-1115, 1126-1128, 1129-1131"
+fingerprint = "32d8c3dc9933"
+kind = "unreachable"
+reason = "The unit tests' route refuses every bind, so no session on it gets as far as its ready time, its output or its capture. The sessions of tests/session.rs run on routes of their own."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "RuntimeSetup::cancel"
+lines = "991"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some(cancel)`: a job is active only after a start, which sets the cancel flag under the same lock as the job, and nothing takes the flag away."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::update"
+lines = "1111"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some((_, job))`: the steps update only the runtime being set up, whose job its start added. A start replaces a runtime's job under the same lock and nothing removes one."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::fetch"
+lines = "1135"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some(parent)`: every target is a file in a runtime's `downloads/` or `assets/`, which has a parent."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::fetch"
+lines = "1162"
+fingerprint = "d10b36aa74a5"
+kind = "guard"
+reason = "The other side of `if progress`: both callers, the libraries' step and the networks', count what they receive."
+
+[[exclusions]]
+crate = "native/voice-conversion"
+file = "src/runtime.rs"
+function = "Shared::install"
+lines = "1449"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some((_, job))` at the end of a setup: as in `Shared::update`, the job of the runtime being set up is always there."
+
+# ---- src-tauri: lines no input reaches, or none the app passes ------------------------------------
+# CI does not measure src-tauri; `python tools/rust_coverage.py --crate src-tauri` does.
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/app_update.rs"
+function = "detect_install"
+lines = "139-140"
+fingerprint = "c5f523408189"
+kind = "unreachable"
+reason = "What follows the Windows branch and the Linux branch, each of which returns. Only a build for another OS gets here, and the app is built for Windows and Linux only."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_shortcut_worker.rs"
+function = "LatePortal::alive"
+lines = "636"
+fingerprint = "fe92df21e507"
+kind = "unreachable"
+reason = "The test's stand-in is asked whether it is alive only before a later bind on the same connection or after a bind that held, and its one bind is cancelled."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/vr_panel_state.rs"
+function = "recording"
+lines = "118"
+fingerprint = "0e4a1f3cf097"
+kind = "unreachable"
+reason = "The tests' channel takes JSON values, which Tauri always sends as JSON text, so the arm for raw bytes is not taken."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/window_placement.rs"
+function = "rect"
+lines = "140-142"
+fingerprint = "289318d675b1"
+kind = "unreachable"
+reason = "A `const fn` the tests call only in `const` items, which the compiler evaluates: it never runs, but llvm-cov counts its lines."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/ui_state.rs"
+function = "slices, with_slices"
+lines = "142-143, 152"
+fingerprint = "9ee1c785484a"
+kind = "guard"
+reason = "A manager without the shell's view of the core reads the saved settings here. The app manages `UiState` before it makes a window or answers a command (`run` in lib.rs), and the tests make their apps on Tauri's mock runtime with it, as the app does."
+
+# ---- src-tauri: commands and glue that only pass a call on ------------------------------------------
+# Thin wrappers get no test of their own (decision of 2026-12-01). The window and app types of Tauri's
+# default runtime (`WebviewWindow`, `AppHandle`), which these take, cannot be made in a unit test;
+# Tauri's mock runtime (the `test` feature) makes only those of code generic over `Runtime`.
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/app_update.rs"
+function = "replaced_appimage, clean_up_after_updates"
+lines = "391-393, 631-635"
+fingerprint = "08b7f3116bdb"
+kind = "wrapper"
+reason = "The AppImage an install replaces, and the removal at start of what a stopped replacement left beside it: they pass `install_kind` and `$APPIMAGE` on to `remove_appimage_leftovers` and `replace_appimage`, which the tests check. The tests are a debug build, which `detect_install` makes a development copy, so neither has an AppImage to give."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/backend_host.rs"
+function = "BackendHost::snapshot"
+lines = "73-76"
+fingerprint = "7afbe4548b3d"
+kind = "wrapper"
+reason = "The run's session and the core's snapshot of it: it clones the session and passes the call to the core's `Backend::ui_snapshot`. A run is a started core, which a unit test does not start."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/backend_host.rs"
+function = "settle_folders"
+lines = "107-115"
+fingerprint = "5dc5c123987f"
+kind = "wrapper"
+reason = "Settles the folders once, through `resolve`, and passes on its line for the start-up log; `run` calls it first. The folders are settled once per process, and the test of `startup_log_path` settles them for the tests."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/companion.rs"
+function = "sender, companion_hexagram_supported, companion_show_main, companion_status, companion_panel_hide"
+lines = "501-503, 1241-1246, 1655-1658, 1757-1761, 1803-1806"
+fingerprint = "e5e65707f665"
+kind = "wrapper"
+reason = "Commands of the panel, the hexagram and the settings page, and `sender`, which they share: each checks the window with `sender_is`, `from_main` or `settings_window::main_or_settings`, which the tests check, and passes the call on to the window, the state, `status_now` or `hexagram_supported`."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/companion.rs"
+function = "log"
+lines = "1407-1411"
+fingerprint = "e5e87b04440c"
+kind = "wrapper"
+reason = "Writes a failed call of the tray's menu to the start-up log, and nothing else."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_screencast.rs"
+function = "Screencast::cancel, Screencast::take, Screencast::active"
+lines = "90-96, 98-100, 102-104"
+fingerprint = "df0d1d9d84a2"
+kind = "wrapper"
+reason = "The one window share: its stop flag set, the share taken out to wait for it, and whether its thread still runs. Only `screencast_start`, which needs the XDG ScreenCast portal on the session bus, makes a share."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_shortcut_worker.rs"
+function = "ThreadWake::wake, ThreadWake::wake_by_ref"
+lines = "57, 58"
+fingerprint = "2ec3767957aa"
+kind = "wrapper"
+reason = "Pass a wake-up on to `Thread::unpark`. The tests' futures are ready at once or never, so none wakes the thread; `wait_until` polls again within 25 ms whether woken or not."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/portal_shortcuts.rs"
+function = "failure, next"
+lines = "90-92, 338-340"
+fingerprint = "3d288bd692d1"
+kind = "wrapper"
+reason = "`failure` gives the closure that turns a D-Bus error into the portal's code, and `next` waits for a stream's next item. The calls and the signal streams that use them need the GlobalShortcuts portal on the session bus."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/quick_chat.rs"
+function = "context_changed"
+lines = "51-53"
+fingerprint = "feaa24f2450c"
+kind = "wrapper"
+reason = "Tells the Quick Chat window to read its context again, an event with nothing in it."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/ui_state.rs"
+function = "observer, tell_windows"
+lines = "158-163, 166-173"
+fingerprint = "0817c06de451"
+kind = "wrapper"
+reason = "The core's observer: it passes each change to `UiState::take`, which the tests check, and tells the windows that show a changed slice through `quick_chat::context_changed` and `companion::snapshot_changed`."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/vr_panel_state.rs"
+function = "vr_panel_send, vr_panel_state_subscribe, vr_panel_state_push"
+lines = "82-86, 89-95, 98-104"
+fingerprint = "e5985722e210"
+kind = "wrapper"
+reason = "The VR panel's commands: each passes the window's label and the call to `check_panel_event`, `VrPanelState::subscribe` or `VrPanelState::push`, which the tests check, and `vr_panel_send` sends the checked event to the main window."
+
+[[exclusions]]
+crate = "src-tauri"
+file = "src/window_placement.rs"
+function = "monitor, apply"
+lines = "100-109, 113-115"
+fingerprint = "cf6dcf3b07a6"
+kind = "wrapper"
+reason = "`monitor` copies a Tauri monitor's bounds, work area and scale into this module's `Monitor`, which `place` takes and the tests check; `apply` places the main window with `apply_saved`. Both need Tauri's monitors and windows."
+
+# ---- native/translate-onnx: the graphs on ONNX Runtime -------------------------------------------
+# The tests load no ONNX Runtime library (tests/load.rs makes sure of that) and have no model, so
+# loading stops at the first session with `translation_runtime_missing`. tests/real.rs runs these
+# lines when its variables name real models and a library.
+
+[[exclusions]]
+crate = "native/translate-onnx"
+file = "src/model.rs"
+function = "session"
+lines = "57-69"
+fingerprint = "dffa038cdcb4"
+kind = "model"
+reason = "The session of one graph: its options on the provider, and the graph read from its file. The tests reach the line before, where the missing library stops them."
+
+[[exclusions]]
+crate = "native/translate-onnx"
+file = "src/model.rs"
+function = "Translator::load"
+lines = "177-181, 183-199"
+fingerprint = "a988b64c5442"
+kind = "model"
+reason = "The decoder's session, the check of a provider other than the CPU after it starts (decision 76), and the translator: all of it follows the encoder's session."
+
+[[exclusions]]
+crate = "native/translate-onnx"
+file = "src/model.rs"
+function = "Translator::backend, Translator::fallback, Translator::variant, Translator::translate_ids, Translator::translate"
+lines = "203-205, 209-211, 213-215, 235, 240-251, 255-259"
+fingerprint = "9ad9db576ec9"
+kind = "model"
+reason = "What a loaded translator says and does: where it runs, its variant, and translation, which runs the encoder and the beam search on the decoder."
+
+[[exclusions]]
+crate = "native/translate-onnx"
+file = "src/model.rs"
+function = "encode, check, cached_step_options, Steps::new, Steps::probe_vocabulary, Steps::tensor, Steps::run, Steps::vocabulary, Steps::step"
+lines = "107-118, 126-153, 295-303, 310-324, 329-334, 336-338, 340-420, 426-428, 430-432"
+fingerprint = "077b9c948d20"
+kind = "model"
+reason = "Running the graphs: the encoder, the decoder's steps with their cache, and the short run that checks a provider after it starts. Each takes a session."
+
+[[exclusions]]
+crate = "native/translate-onnx"
+file = "src/runtime.rs"
+function = "has, available_providers"
+lines = "21-36, 43"
+fingerprint = "7026b3236367"
+kind = "model"
+reason = "Asks the loaded ONNX Runtime library which execution providers it was built with. Without a library, `available_providers` stops at the line before with `translation_runtime_missing`, which tests/load.rs checks."
+
+# ---- native/translate-onnx: lines that only pass a call on ----------------------------------------
+
+[[exclusions]]
+crate = "native/translate-onnx"
+file = "src/bundle.rs"
+function = "Bundle::dir"
+lines = "166-168"
+fingerprint = "4a0e0da835d5"
+kind = "wrapper"
+reason = "Returns the folder the bundle was opened from. Nothing in the workspace calls it."
+
+[[exclusions]]
+crate = "native/translate-onnx"
+file = "src/lib.rs"
+function = "Error::fmt"
+lines = "75-77"
+fingerprint = "889b2248b6ef"
+kind = "wrapper"
+reason = "Writes the error's code, the text `std::error::Error` asks for. The core reads the code itself."

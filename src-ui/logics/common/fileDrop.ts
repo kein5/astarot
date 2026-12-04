@@ -59,19 +59,19 @@ const publish = (next: Readonly<DragState>): void => {
     watchers.forEach(watch => { watch(drag); });
 };
 
-const hit = (position: Point | undefined): DropZone | null => position ?
-    zoneAt({ x: position.x / (window.devicePixelRatio || 1), y: position.y / (window.devicePixelRatio || 1) }, [...zones]) : null;
+const hit = (position: Point): DropZone | null =>
+    zoneAt({ x: position.x / window.devicePixelRatio, y: position.y / window.devicePixelRatio }, [...zones]);
 
 // One Tauri drag-and-drop event (exported for tests).
 export function handleDragDrop(payload: DragDropEvent | null | undefined): void {
-    if (payload?.type === "enter") publish({ active: true, paths: payload.paths ?? [], over: hit(payload.position) });
+    if (payload?.type === "enter") publish({ active: true, paths: payload.paths, over: hit(payload.position) });
     else if (payload?.type === "over") {
         const over = hit(payload.position);
         if (!drag.active || over !== drag.over) publish({ ...drag, active: true, over });
     } else if (payload?.type === "drop") {
         const zone = hit(payload.position);
         publish(idle);
-        zone?.drop(payload.paths ?? []);
+        zone?.drop(payload.paths);
     } else publish(idle);
 }
 
@@ -87,7 +87,7 @@ function stopListening(): void {
     if (zones.size || !listening) return;
     const pending = listening;
     listening = null;
-    pending.then(unlisten => unlisten?.());
+    void pending.then(unlisten => unlisten?.());
 }
 
 // Returns the function that removes the zone.

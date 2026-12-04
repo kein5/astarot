@@ -3,7 +3,7 @@
 //!
 //! Python cut phrases with Silero VAD when the switch was on (`audio_vad.VadSegmenter`) and with
 //! the energy listener otherwise. Here Silero VAD runs in speech.cpp, as its GGUF model
-//! (decision 13 in `docs/voice-stack/core-integration.md`): [`crate::server_vad`] is the engine.
+//! (decision 13 in `docs/internals/core-integration.md`): [`crate::server_vad`] is the engine.
 //! A VAD engine implements [`VadEngine`]; the recorder then asks it for a [`Segmenter`] per
 //! device format, handing it the energy listener it would have used, and the transcriber treats
 //! what it cuts as Python's VAD path did ([`crate::phrases::Phrases::segmented`]).

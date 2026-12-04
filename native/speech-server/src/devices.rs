@@ -1,14 +1,16 @@
-//! Which device a server is told to use, from what the bundled speech.cpp lists.
+//! Which device a server is told to use, from what the bundled speech.cpp lists. The rules every
+//! server of the app follows are in `astarot-server-runner` (#1478) and re-exported here.
 
-use std::ffi::OsString;
-use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use astarot_ops::process::{run, Keep};
+use astarot_server_runner::command;
+use astarot_server_runner::devices::kind;
 use serde_json::Value;
 
-use crate::settings::is_named_gpu;
+pub use astarot_server_runner::devices::{not_a_compute_gpu, preferred_gpu, selectable};
+pub use astarot_server_runner::Environment;
 
 /// A GPU in the text `speech devices` prints.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,53 +50,6 @@ pub fn parse_devices(text: &str) -> Vec<Gpu> {
     text.lines().filter_map(parse_line).collect()
 }
 
-/// Vulkan devices that are not a GPU of this PC to compute on: a software rasterizer, and
-/// Microsoft's mapping of Vulkan onto Direct3D 12, on which models load and the first
-/// compute fails.
-pub fn not_a_compute_gpu(description: &str) -> bool {
-    let text = description.to_ascii_lowercase();
-    ["llvmpipe", "lavapipe", "swiftshader", "direct3d 12", "direct3d12", "microsoft basic"]
-        .iter()
-        .any(|name| text.contains(name))
-}
-
-fn kind(row: &Value) -> Option<&str> {
-    row.get("kind")?.as_str().filter(|kind| matches!(*kind, "gpu" | "igpu"))
-}
-
-/// Whether a GPU is one the servers may be started on: a separate GPU. The settings offer
-/// only the CPU and separate GPUs; an integrated GPU shares the PC's memory with everything
-/// else and is not a choice, not even for "auto" and "gpu".
-pub fn selectable(kind: &str) -> bool {
-    kind == "gpu"
-}
-
-/// The Vulkan device "auto" and "gpu" mean, from `speech devices --json` rows, or None.
-///
-/// speech.cpp takes the first GPU it lists, and lists an integrated GPU first on a PC with
-/// both. Only a separate GPU is chosen ([`selectable`]), the one with the most memory. AMD,
-/// Intel and NVIDIA are treated alike.
-pub fn preferred_gpu(rows: &[Value]) -> Option<String> {
-    let mut best: Option<(u64, &str)> = None;
-    for row in rows {
-        let (Some(kind), Some(name)) = (kind(row), row.get("name").and_then(Value::as_str)) else { continue };
-        let description = match row.get("description") {
-            None => String::new(),
-            Some(Value::String(text)) => text.clone(),
-            Some(other) => other.to_string(),
-        };
-        if !selectable(kind) || !is_named_gpu(name) || not_a_compute_gpu(&description) {
-            continue;
-        }
-        let rank = row.get("memory_total").and_then(Value::as_u64).unwrap_or(0);
-        // The first of equals, as speech.cpp lists them.
-        if best.is_none_or(|(held, _)| rank > held) {
-            best = Some((rank, name));
-        }
-    }
-    best.map(|(_, name)| name.to_owned())
-}
-
 /// What to pass to `--device`: a chosen Vulkan device for "auto" and "gpu", else unchanged.
 ///
 /// "auto" stays "auto" when the PC shows no GPU, so speech.cpp uses the CPU as before. When
@@ -114,69 +69,15 @@ pub fn resolve_device(device: &str, rows: Option<&[Value]>) -> String {
     }
 }
 
-/// What a child of this app is started with besides `NO_COLOR`: None inherits this
-/// process's environment, Some replaces it (a packaged app passes the one it had
-/// before its own loader changed the library paths).
-pub type Environment = Option<Vec<(OsString, OsString)>>;
-
-pub(crate) fn command(binary: &Path, environment: &Environment) -> Command {
-    let mut command = Command::new(binary);
-    match environment {
-        Some(environment) => {
-            command.env_clear().envs(environment.iter().map(|(key, value)| (key, value)));
-        }
-        // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
-        None => {
-            astarot_app_identity::appimage::restore_host_environment(&mut command);
-        }
-    }
-    command.env("NO_COLOR", "1").stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    command
-}
-
 /// The output of `speech devices [--json]`, both streams, or None on any failure.
 fn run_devices(binary: &Path, environment: &Environment, json: bool) -> Option<(Vec<u8>, Vec<u8>)> {
     let mut command = command(binary, environment);
-    command.arg("devices").stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.arg("devices");
     if json {
         command.arg("--json");
     }
-    let mut child = command.spawn().ok()?;
-    let readers: Vec<_> = [
-        child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-        child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .map(|stream| {
-        std::thread::spawn(move || {
-            let mut data = Vec::new();
-            if let Some(stream) = stream {
-                let _ = stream.take(1024 * 1024).read_to_end(&mut data);
-            }
-            data
-        })
-    })
-    .collect();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let mut output = readers.into_iter().map(|reader| reader.join().unwrap_or_default());
-    let (stdout, stderr) = (output.next()?, output.next()?);
-    status.filter(|status| status.success()).map(|_| (stdout, stderr))
+    let output = run(command, Keep::First(1024 * 1024), Keep::First(1024 * 1024), Duration::from_secs(15)).ok()?;
+    output.status.success().then_some((output.stdout.bytes, output.stderr.bytes))
 }
 
 /// The GPUs a server can be told to use, by the names the bundled speech.cpp prints.

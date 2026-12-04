@@ -24,7 +24,7 @@ export const TelemetryContents = ({ with_sent = false }: { with_sent?: boolean }
     const rows = event ? telemetryRows(event, t)
         : ALWAYS.map(key => ({ key, label: t(`telemetry_contents.fields.${key}`), value: "…" }));
 
-    return <Fold data-asks-on-open className={styles.contents} onToggle={toggled => { if (toggled.currentTarget.open) getTelemetryPreview(); }}
+    return <Fold data-asks-on-open className={styles.contents} onToggle={toggled => { if (toggled.currentTarget.open) void getTelemetryPreview(); }}
         summary={t("telemetry_contents.show")}>
         {!event && !waiting
             ? <p role="status">{t("telemetry_contents.unavailable")}</p>

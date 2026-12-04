@@ -1,26 +1,28 @@
 //! Endpoints that read or write one setting, with the checks and error codes of their Python
 //! handlers.
 
-use super::{Core, error, ok, python_float, python_int};
-use crate::errors::ErrorReply;
+use super::{Core, error, ok};
+use crate::config::{Setting, keys};
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
+use crate::protocol::input::{FromRequest, Int, Measure, ObjectSetting, Text};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// `{"status": 200, "result": config.X}`.
-pub fn get(core: &Arc<Core>, key: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn get<T: 'static>(core: &Arc<Core>, key: Setting<T>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
-    move |_| ok(core.config().get(key))
+    move |_| ok(core.config().read_json(key))
 }
 
 /// `setEnableX` / `setDisableX` of a plain switch.
-pub fn switch(core: &Arc<Core>, key: &'static str, on: bool) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn switch(core: &Arc<Core>, key: Setting<bool>, on: bool) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |_| {
-        if core.config().get_bool(key) != on {
-            let _ = core.config().set(key, json!(on));
+        if core.config().read(key) != on {
+            let _ = core.config().write(key, on);
         }
-        ok(core.config().get(key))
+        ok(core.config().read_json(key))
     }
 }
 
@@ -29,38 +31,50 @@ pub fn switch(core: &Arc<Core>, key: &'static str, on: bool) -> impl Fn(&Value) 
 /// connection (decision 88, [`Core::vad_server_unreachable`]); without it the answer is
 /// `VAD_UNAVAILABLE` with the saved value, which stays as it was, and the reason. Turning it off
 /// always works.
-pub fn vad_switch(core: &Arc<Core>, key: &'static str, on: bool) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn vad_switch(core: &Arc<Core>, key: Setting<bool>, on: bool) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |_| {
         let refused = || core.vad_unavailable_reason().or_else(|| core.vad_server_unreachable());
         if let Some(reason) = on.then(refused).flatten() {
-            return Reply::error(ErrorReply::new("VAD_UNAVAILABLE", core.config().get(key)).details(json!({ "reason": reason })));
+            return Reply::error(ErrorReply::new(UiErrorCode::VadUnavailable, core.config().read_json(key)).details(json!({ "reason": reason })));
         }
-        if core.config().get_bool(key) != on {
-            let _ = core.config().set(key, json!(on));
+        if core.config().read(key) != on {
+            let _ = core.config().write(key, on);
         }
-        ok(core.config().get(key))
+        ok(core.config().read_json(key))
     }
 }
 
 /// A value stored through its check; a refusal answers `code` with the current value
 /// (`_configValidationErrorResponse`).
-pub fn store(core: &Arc<Core>, key: &'static str, code: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn store<T: 'static>(core: &Arc<Core>, key: Setting<T>, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
-    move |data| match core.config().set(key, data.clone()) {
+    move |data| match core.config().write_json(key, data.clone()) {
         Ok(value) => ok(value),
-        Err(_) => error(code, core.config().get(key)),
+        Err(_) => error(code, core.config().read_json(key)),
+    }
+}
+
+/// A setting whose value is an object, from its typed input ([`ObjectSetting`]): the value the
+/// input makes of the saved one, stored through the key's check. A refused input, or a value the
+/// check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with the saved value, as the check's
+/// refusal of the request's object did.
+pub fn store_object(core: &Core, key: Setting<Value>, input: Option<impl ObjectSetting>) -> Reply {
+    let config = core.config();
+    match input.and_then(|input| config.write_json(key, input.setting(&config.read_json(key))).ok()) {
+        Some(value) => ok(value),
+        None => error(UiErrorCode::ValidationConfigValueInvalid, config.read_json(key)),
     }
 }
 
 /// `str(data)` stored through its check (release channel, compute type).
-pub fn store_text(core: &Arc<Core>, key: &'static str, code: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn store_text(core: &Arc<Core>, key: Setting<String>, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let text = python_str(data);
-        match core.config().set(key, json!(text)) {
+        let Text(text) = Text::from_request(data);
+        match core.config().write_json(key, json!(text)) {
             Ok(value) => ok(value),
-            Err(_) => error(code, core.config().get(key)),
+            Err(_) => error(code, core.config().read_json(key)),
         }
     }
 }
@@ -68,69 +82,64 @@ pub fn store_text(core: &Arc<Core>, key: &'static str, code: &'static str) -> im
 /// An integer through `int(data)`, a range test of the handler, and the setting's own check.
 pub fn integer(
     core: &Arc<Core>,
-    key: &'static str,
-    code: &'static str,
+    key: Setting<i64>,
+    code: UiErrorCode,
     allowed: impl Fn(i64, &Core) -> bool + Send + Sync + 'static,
 ) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let stored = python_int(data).filter(|v| allowed(*v, &core)).and_then(|v| core.config().set(key, json!(v)).ok());
+        let Int(value) = Int::from_request(data);
+        let stored = value.filter(|v| allowed(*v, &core)).and_then(|v| core.config().write_json(key, json!(v)).ok());
         match stored {
             Some(value) => ok(value),
-            None => error(code, core.config().get(key)),
+            None => error(code, core.config().read_json(key)),
         }
     }
 }
 
 /// `setTransparency` and its kind: `int(data)` or a general error with a message.
-pub fn integer_or_message(core: &Arc<Core>, key: &'static str, message: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn integer_or_message(core: &Arc<Core>, key: Setting<i64>, message: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
-    move |data| match python_int(data) {
-        Some(value) => match core.config().set(key, json!(value)) {
+    move |data| match Int::from_request(data).0 {
+        Some(value) => match core.config().write_json(key, json!(value)) {
             Ok(value) => ok(value),
             Err(_) => Reply::status(500, "Internal error"),
         },
-        None => Reply::error(crate::errors::ErrorReply::new("GENERAL_EXCEPTION", core.config().get(key)).message(message)),
+        None => Reply::error(crate::errors::ErrorReply::new(UiErrorCode::GeneralException, core.config().read_json(key)).message(message)),
     }
 }
 
 /// An ASR threshold: `float(data)`, never a boolean, then the setting's range.
-pub fn threshold(core: &Arc<Core>, key: &'static str, message: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn threshold(core: &Arc<Core>, key: Setting<f64>, message: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let stored = (!data.is_boolean()).then(|| python_float(data)).flatten().and_then(|v| core.config().set(key, json!(v)).ok());
+        let Measure(value) = Measure::from_request(data);
+        let stored = value.and_then(|v| core.config().write_json(key, json!(v)).ok());
         match stored {
             Some(value) => ok(value),
-            None => Reply::error(crate::errors::ErrorReply::new("VALIDATION_CONFIG_VALUE_INVALID", core.config().get(key)).message(message)),
+            None => Reply::error(crate::errors::ErrorReply::new(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(key)).message(message)),
         }
     }
 }
 
 /// A transcription API model: offered by the service, else `MODEL_TRANSCRIPTION_INVALID`.
-pub fn transcription_model(core: &Arc<Core>, list: &'static str, key: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+pub fn transcription_model(
+    core: &Arc<Core>,
+    list: Setting<Vec<Value>>,
+    key: Setting<Option<String>>,
+) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let name = json!(python_str(data));
-        let offered = core.config().get(list).as_array().is_some_and(|l| l.contains(&name));
-        if offered && core.config().set(key, name).is_ok() {
-            if key == "SELECTED_DEEPGRAM_MODEL" && core.config().get_str("SELECTED_TRANSCRIPTION_ENGINE") == "Deepgram" {
+        let name = json!(Text::from_request(data).0);
+        let offered = core.config().read(list).contains(&name);
+        if offered && core.config().write_json(key, name).is_ok() {
+            if key == keys::SELECTED_DEEPGRAM_MODEL && core.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default() == "Deepgram" {
                 core.fallback_unsupported_transcription_languages("Deepgram");
                 core.notify("selectable_language_list", json!(core.language_and_country_list()));
             }
-            return ok(core.config().get(key));
+            return ok(core.config().read_json(key));
         }
-        error("MODEL_TRANSCRIPTION_INVALID", core.config().get(key))
-    }
-}
-
-/// Python's `str(value)` for the values the UI sends.
-pub fn python_str(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Null => "None".into(),
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        other => other.to_string(),
+        error(UiErrorCode::ModelTranscriptionInvalid, core.config().read_json(key))
     }
 }
 
@@ -139,10 +148,10 @@ pub fn vr_panel_font_size(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send +
     move |data| {
         let valid = (data.is_i64() || data.is_u64()) && data.as_i64().is_some_and(|v| (14..=28).contains(&v));
         if !valid {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get("OVERLAY_VR_PANEL_FONT_SIZE"));
+            return error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OVERLAY_VR_PANEL_FONT_SIZE));
         }
-        let _ = core.config().set("OVERLAY_VR_PANEL_FONT_SIZE", data.clone());
-        ok(core.config().get("OVERLAY_VR_PANEL_FONT_SIZE"))
+        let _ = core.config().write_json(keys::OVERLAY_VR_PANEL_FONT_SIZE, data.clone());
+        ok(core.config().read_json(keys::OVERLAY_VR_PANEL_FONT_SIZE))
     }
 }
 
@@ -150,11 +159,11 @@ pub fn compute_device(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send + Syn
     let core = Arc::clone(core);
     move |data| {
         // Python let a refused device raise: 500.
-        if core.config().set("SELECTED_TRANSLATION_COMPUTE_DEVICE", data.clone()).is_err() {
+        if core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE, data.clone()).is_err() {
             return Reply::status(500, "Internal error");
         }
-        let _ = core.config().set("SELECTED_TRANSLATION_COMPUTE_TYPE", json!("auto"));
-        core.notify("selected_translation_compute_type", core.config().get("SELECTED_TRANSLATION_COMPUTE_TYPE"));
-        ok(core.config().get("SELECTED_TRANSLATION_COMPUTE_DEVICE"))
+        let _ = core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, json!("auto"));
+        core.notify("selected_translation_compute_type", core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE));
+        ok(core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE))
     }
 }

@@ -7,6 +7,8 @@
 //!
 //! [`src-python/models/audio_routing/devices_windows.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/audio_routing/devices_windows.py
 
+use crate::snapshot::LOOPBACK_SUFFIX;
+
 /// Drivers that connect a playback device straight to a recording device.
 const CABLE_DRIVERS: [&str; 4] = ["cable", "virtual", "steam streaming", "voicemeeter"];
 /// Streams a headset's audio. Its microphone is the headset's, not a loop of its speakers.
@@ -95,6 +97,22 @@ pub fn same_output(first: &str, second: &str) -> bool {
 /// captioning other players from the headphones one listens on is a normal setup.
 pub fn carries_own_voice(endpoint: &str, output: &str) -> bool {
     !output.is_empty() && is_virtual_cable(output) && (same_output(endpoint, output) || same_virtual_cable(endpoint, output))
+}
+
+/// Whether the device the app listens to the people around on (`Source::Speaker`) is the cable
+/// that one of the app's voices plays into: speech into the virtual microphone, or the converted
+/// voice. The talk AI's proxy answers through those voices (#1561), so listening there would hear
+/// each answer as someone else speaking and answer it again. `voice_outputs` are the outputs the
+/// voices play into; an empty one plays nowhere. A loop through the room or through another
+/// player's microphone has no device to tell it by: the proxy refuses what it hears while it
+/// speaks and what repeats its own answers.
+///
+/// The recorder listens on an output's loopback, which WASAPI lists under the output's name with
+/// [`LOOPBACK_SUFFIX`]: the loopback of the cable's playback end records what plays into it.
+pub fn listening_hears_voice(listening: &str, voice_outputs: &[&str]) -> bool {
+    let name = device_name(listening);
+    let name = name.strip_suffix(LOOPBACK_SUFFIX).unwrap_or(&name);
+    !name.is_empty() && voice_outputs.iter().any(|output| carries_own_voice(name, output))
 }
 
 /// A stable 32-bit cookie for a Windows identity (`zlib.crc32` of its UTF-8 bytes).
@@ -208,6 +226,42 @@ mod tests {
         assert!(!carries_own_voice("", ""));
         let headphones = output_identity("Windows WASAPI", "Headphones (Realtek)");
         assert!(!carries_own_voice(&headphones, &headphones));
+    }
+
+    #[test]
+    fn the_proxy_refuses_to_listen_on_the_cable_its_answers_play_into() {
+        // #1561: the listening device against speech's output and the converted voice's.
+        let speech = output_identity(WASAPI_HOST, "CABLE Input (VB-Audio Virtual Cable)");
+        let converted = output_identity(WASAPI_HOST, "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)");
+        let pairs = [
+            ("CABLE Output (VB-Audio Virtual Cable)", true),
+            ("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)", true),
+            ("CABLE Input (VB-Audio Virtual Cable)", true),
+            // The recorder's speaker rows are loopbacks, listed with the suffix.
+            ("CABLE Input (VB-Audio Virtual Cable) [Loopback]", true),
+            ("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO) [Loopback]", true),
+            // The headphones the user hears VRChat on are where the people around are.
+            ("Headphones (Realtek Audio)", false),
+            ("Headphones (Realtek Audio) [Loopback]", false),
+            ("CABLE-A Input (VB-Audio Cable A) [Loopback]", false),
+            (" [Loopback]", false),
+            ("Speakers (Steam Streaming Speakers)", false),
+            ("CABLE-A Output (VB-Audio Cable A)", false),
+            ("", false),
+        ];
+        for (listening, expected) in pairs {
+            assert_eq!(listening_hears_voice(listening, &[&speech, &converted]), expected, "{listening}");
+            if !listening.is_empty() {
+                let identity = output_identity(WASAPI_HOST, listening);
+                assert_eq!(listening_hears_voice(&identity, &[&speech, &converted]), expected, "{listening}");
+            }
+        }
+        // Steam's microphone cable: the voice played into it comes back.
+        let steam = output_identity(WASAPI_HOST, "Speakers (Steam Streaming Microphone)");
+        assert!(listening_hears_voice("Microphone (Steam Streaming Microphone)", &[&steam]));
+        // A voice that plays nowhere, or into headphones, loops through no cable.
+        assert!(!listening_hears_voice("CABLE Output (VB-Audio Virtual Cable)", &[]));
+        assert!(!listening_hears_voice("CABLE Output (VB-Audio Virtual Cable)", &["", "Headphones (Realtek Audio)"]));
     }
 
     #[test]

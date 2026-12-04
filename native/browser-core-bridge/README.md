@@ -2,11 +2,11 @@
 
 ブラウザに出したアプリの画面と、中核（`native/core`）をつなぐ試験の道具です。結合テスト（`tests/integration/`、[ADR-017](../../docs/adr/adr-017-integration-tests-through-the-core.md)）が、試験ごとに 1 つ起動します。アプリにも配布物にも入りません。
 
-アプリの中の IPC とイベントの配送（Scirlin の候補。[project-rename.md](../../docs/voice-stack/project-rename.md) の「内部のコードネーム」）とは別のものです。
+アプリの中の IPC とイベントの配送（Scirlin の候補。[project-rename.md](../../docs/internals/project-rename.md) の「内部のコードネーム」）とは別のものです。
 
 ```sh
 cargo build --locked --manifest-path native/browser-core-bridge/Cargo.toml
-native/browser-core-bridge/target/debug/astarot-browser-core-bridge --state <設定のフォルダー> [--port <ポート>]
+target/debug/astarot-browser-core-bridge --state <設定のフォルダー> [--port <ポート>]
 ```
 
 - `127.0.0.1` で待ち受け、準備ができたら `ws://127.0.0.1:<ポート>` を 1 行出します。

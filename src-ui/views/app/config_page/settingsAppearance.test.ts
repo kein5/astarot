@@ -51,10 +51,10 @@ for (const [name, oldFg, oldBg, fg, bg, minimum] of pairs) {
 test("the repaired selectors use the measured tokens; shared token values are the brand palette's", () => {
     assert.match(read(box + "advanced_settings/VoiceSettings.css.ts"), /inForm\("button:hover:enabled"\), \{ background: vars\.vox_secondary_hover \}/);
     // The OCR page's reset, share and refresh are the kit's plain Button, which hovers on the same token.
-    assert.match(read("../../kit/Button.css.ts"), /plain: \{[\s\S]*?"&:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\)": \{ background: vars\.vox_secondary_hover \}/);
+    assert.match(read("../../../../packages/segal/src/Button.css.ts"), /plain: \{[\s\S]*?"&:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\)": \{ background: vars\.vox_secondary_hover \}/);
     // The word filter's delete and Add are the kit's danger and primary Buttons: red words, and
     // Dark Plum words on Lilac.
-    const kitButton = read("../../kit/Button.css.ts");
+    const kitButton = read("../../../../packages/segal/src/Button.css.ts");
     assert.match(kitButton, /danger: \{[^}]*color: vars\.vox_state_failed,/);
     assert.match(kitButton, /primary: \{\s*background: vars\.primary_600_color,\s*color: vars\.vox_on_primary,/);
     for (const [token, expected] of Object.entries({
@@ -166,7 +166,7 @@ test("word-filter input/Add wraps within the actual available width and auto-exp
     assert.match(word, /globalStyle\(`\$\{entry_section_wrapper\} > :first-child`, \{ flex: "1 1 18rem", minWidth: 0, maxWidth: "30rem" \}\)/);
     // Add keeps its width beside the entry; the kit's Button wraps long words inside itself.
     assert.match(styleOf(word, "add_button"), /flexShrink: 0/);
-    assert.match(read("../../kit/Button.css.ts"), /maxWidth: "100%",[\s\S]*?overflowWrap: "anywhere",/);
+    assert.match(read("../../../../packages/segal/src/Button.css.ts"), /maxWidth: "100%",[\s\S]*?overflowWrap: "anywhere",/);
     const shared = read(box + "shared_items/SharedItems.tsx");
     assert.match(shared, /export const AutoExportMessageLogsContainer = \(\) => \{[\s\S]*?<SwitchContainer[\s\S]*?setting_id="auto_export_message_logs"/);
     for (const [scroller, rem] of [[672, 20], [344, 10]]) {
@@ -238,7 +238,7 @@ test("search and every top-bar action occupy disjoint shared-grid areas with aut
     // words (D-10, D-27); the bar lets a queue count or the muted badge go under them.
     assert.match(styleOf(top, "stop"), /flexWrap: "wrap"/);
     for (const part of ["Button", "Toggle"]) {
-        const kit = read(`../../kit/${part}.css.ts`);
+        const kit = read(`../../../../packages/segal/src/${part}.css.ts`);
         const base = kit.slice(kit.indexOf("base: {"), kit.indexOf("variants: {"));
         assert.match(base, /maxWidth: "100%",[\s\S]*whiteSpace: "normal",/, part);
     }
@@ -282,14 +282,15 @@ test("header width budgets leave search usable even with queued/muted actions at
     assert.ok(wideSave > 10 + 2 * (5 * 1.4 + 2 * 1.4) + 1.6 + 2);
 });
 
-test("the forms' primary action is Lilac: the plain class name primary is matched globally", () => {
+test("the forms' primary action is the kit's Lilac Button: the forms have no primary class of their own", () => {
     const css = read(box + "advanced_settings/VoiceSettings.css.ts");
-    // The forms write className="primary", so the rule names the plain class: a style() class
-    // would be given a generated name and never match.
+    // The catalogs' Use, the last form button marked className="primary", is the kit's primary
+    // Button (#1636 ★2), so the forms' rule for that class name went with it (#1667 ★1).
     assert.doesNotMatch(css, /export const primary\b/);
-    assert.match(css, /inForm\("button\.primary"\), \{ background: "var\(--primary_600_color/);
-    // Agreeing to a download stays the primary action, now the kit's (D-23).
-    const downloads = read(box + "advanced_settings/ModelDownloads.tsx");
+    assert.doesNotMatch(css, /button\.primary/, "no primary class of the forms' own");
+    // Agreeing to a download stays the primary action, now the kit's (D-23), in the review the model
+    // catalogs share (#1332).
+    const downloads = read(box + "advanced_settings/catalogCard.tsx");
     assert.match(downloads, /<Button tone="primary" disabled=\{!agreed \|\| busy\}/, "agreeing to a download is the primary action");
 });
 
@@ -305,11 +306,11 @@ test("the saved chat reading language is named like the list's entries, so auto 
 test("#436: the settings rows' select is the kit's field, as the forms' select is, so an empty one still shows", () => {
     // D-14 (decided 2026-11-25): the rows' select fields are the kit's Select, a native <select>.
     const row = read(box + "_components/dropdown_menu/DropdownMenu.tsx");
-    assert.match(row, /import \{ Select, SelectOption \} from "(\.\.\/)+kit\/index\.ts";/);
+    assert.match(row, /import \{ Select, SelectOption \} from "astarot-segal";/);
     assert.match(row, /<Select\n/);
     const form = read(box + "advanced_settings/VoiceSettings.css.ts");
     assert.match(form, /inForm\("input", "select"\), \{\s*width: "100%",\s*minWidth: 0,\s*background: "var\(--vox_surface, #18253b\)",\s*border: "\.1rem solid var\(--vox_field_border, #5e6570\)",\s*\}\);/);
-    const field = read("../../kit/Field.css.ts");
+    const field = read("../../../../packages/segal/src/Field.css.ts");
     assert.match(field, /minHeight: "4rem"/, "the field keeps its height without a value");
     assert.match(field, /background: vars\.vox_surface/);
     assert.match(field, /border: `\.1rem solid \$\{vars\.vox_field_border\}`/);
@@ -341,12 +342,12 @@ test("the settings search is the same field as the other inputs, with InputGroup
     // Hover makes the edge lighter, never darker than the field border.
     assert.match(field, /"&:hover": \{ borderColor: vars\.dark_550_color \}/);
     // The search stays hand-built (D-36), in the kit's field look: with the focus in the input,
-    // the kit's focus ring and the Lilac border of a focused field (kit/Field.css.ts), and the
+    // the kit's focus ring and the Lilac border of a focused field (packages/segal/src/Field.css.ts), and the
     // kit's colour transitions.
     assert.match(field, /"&:has\(> input:focus-visible\)": \{ \.\.\.focusRing, borderColor: vars\.primary_600_color \}/);
-    assert.match(read("../../kit/Field.css.ts"), /"&:focus-visible": \{ \.\.\.focusRing, borderColor: vars\.primary_600_color \}/);
+    assert.match(read("../../../../packages/segal/src/Field.css.ts"), /"&:focus-visible": \{ \.\.\.focusRing, borderColor: vars\.primary_600_color \}/);
     assert.match(field, /transition: colourTransition,/);
-    assert.match(css, /import \{ colourTransition, focusRing \} from "\.\.\/\.\.\/\.\.\/kit\/shared\.css\.ts";/);
+    assert.match(css, /import \{ colourTransition, focusRing \} from "astarot-segal\/styles";/);
     // D-40: the details inside the field stay: the .8rem sides, the 1.5rem magnifier, the 1.3rem words.
     assert.match(field, /padding: "0 0\.8rem",\s*gap: "0\.7rem",/);
     assert.match(styleOf(css, "search_icon"), /width: "1\.5rem",\s*height: "1\.5rem",/);
@@ -391,7 +392,7 @@ test("the slider draws its filled part on a .6rem groove, as shadcn/ui's Slider 
 test("the forms' select draws the kit select's chevron, at its size and place", () => {
     // Both are shadcn/ui's NativeSelect: a 1.6rem chevron 1.4rem from the right edge.
     const form = read(box + "advanced_settings/VoiceSettings.css.ts");
-    const kit = group(/<path d="([^"]+)"/, read("../../kit/Select.tsx"));
+    const kit = group(/<path d="([^"]+)"/, read("../../../../packages/segal/src/Select.tsx"));
     const selectRule = /globalStyle\(inForm\("select"\), \{[^}]*\}/.exec(form);
     assert.ok(selectRule);
     const select = selectRule[0];
@@ -411,22 +412,26 @@ test("the kit's select in a settings row keeps the forms' compact width, set on 
     assert.match(own[0], compact);
     assert.match(kit[1], compact);
     assert.equal(kit[1].trim().split("\n").length, 4, "the place and the width only");
-    assert.match(read("../../kit/Select.tsx"), /<span className=\{selectWrap\} data-slot="native-select-wrapper">/);
+    assert.match(read("../../../../packages/segal/src/Select.tsx"), /<span className=\{selectWrap\} data-slot="native-select-wrapper">/);
     assert.match(read(box + "_components/form_row/FormRow.css.ts"),
         /globalStyle\(`\$\{control\} > select, \$\{control\} > \[data-slot="native-select-wrapper"\]`, \{ width: "fit-content", minWidth: "min\(20rem, 100%\)", maxWidth: "min\(32rem, 100%\)" \}\);/);
 });
 test("download dialogs write byte counts in the display language", () => {
+    // The voice and chat reading pages share their review (catalogCard.tsx, #1332).
+    const review = read(`${box}advanced_settings/catalogCard.tsx`);
+    assert.doesNotMatch(review, /\} bytes/);
+    assert.match(review, /t\("model_downloads\.exact_bytes"/);
     for (const page of ["advanced_settings/ModelDownloads.tsx", "ocr/OcrModels.tsx"]) {
         const source = read(box + page);
         assert.doesNotMatch(source, /\} bytes/, page);
-        assert.match(source, /t\("model_downloads\.exact_bytes"/, page);
+        assert.match(source, /modelReview\(\{ t, dialog, onClose: close, selected/, page);
     }
 });
 test("a modal dialog dims the window with shadcn/ui's 50% black, written as a colour", () => {
     // The forms' and the app's dialogs are the kit's Dialog, which dims the window so (Dialog.test.ts):
     // none of their styles draws a frame or a backdrop of its own any more.
     for (const file of ["advanced_settings/VoiceSettings.css.ts", "translation/Translation.css.ts",
-        "_components/download_models/LegacyModelDownloadDialog.css.ts"]) {
+        "_components/app_dialog/AppDialog.css.ts"]) {
         assert.doesNotMatch(read(box + file), /backdrop|borderRadius: "1\.2rem"/, file);
     }
 });

@@ -1,9 +1,9 @@
 # After a release pull request is merged into main, gets the Linux and Windows candidates built at
-# the merge commit and starts "Prepare verified ASTAROT release draft" with their run IDs
+# the merge commit and starts "Release: verified draft" with their run IDs
 # (tools/release_automation.py, issue #417). That workflow keeps every check (successful manual runs,
 # hashes, build provenance) and makes a draft only; publishing stays with a maintainer.
 # Run it by hand on main to try again, or on develop to prepare a beta's draft the same way.
-name: Start ASTAROT release draft
+name: "Release: automatic draft"
 on:
   pull_request:
     types: [closed]

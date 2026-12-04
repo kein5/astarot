@@ -4,7 +4,10 @@ import { hooks, loadModule, unchecked } from "../test/hookHarness.ts";
 import * as captions from "./realtimeCaptionState.ts";
 import type { CaptionMessage, CaptionSource, MessageLogRow, RealtimeCaptionLog, RealtimeCaptionPayload, RealtimeSession, RealtimeSessions } from "./realtimeCaptionState.ts";
 import { keepRecentLogs } from "../common/messageLogLimit.ts";
+import { receiverOf } from "../state/domainReceivers.ts";
 import type { RealtimeAsrSettings } from "./useRealtimeASR.ts";
+import { replyOf } from "../test/featureAnswers.ts";
+import type { FeatureAnswer } from "../test/featureAnswers.ts";
 
 const owner: RealtimeSession = { generation: 4, requested: true, state: "ready", namespace: "session" };
 // The message log, as the store holds it.
@@ -118,13 +121,15 @@ test("production realtime and message hooks preserve logs on polls and handle ca
         useStore_MessageLogs: () => ({ currentMessageLogs: runtime.store.get(Atom_MessageLogs),
             updateMessageLogs(update: (value: MessageLogs) => MessageLogRow[]) { runtime.store.set(Atom_MessageLogs, value => ({ ...value, data: update(value) })); } }),
         useStore_MessageInputValue: () => ({ currentMessageInputValue: { data: "" }, updateMessageInputValue() {} }),
+        // The log's answers update it outside React (#1326).
+        updateStore_MessageLogs(update: (value: MessageLogs) => MessageLogRow[]) { runtime.store.set(Atom_MessageLogs, value => ({ ...value, data: update(value) })); },
     };
     const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
-        "@store": storeImports, "./realtimeCaptionState": captions,
+        "@store": storeImports, "./realtimeCaptionState": captions, "../common/ipcClient.ts": { sendCommand: async () => true },
     });
     const { useMessage } = await loadModule<typeof import("../common/useMessage.ts")>(new URL("../common/useMessage.ts", import.meta.url), runtime, {
         "@store": storeImports, "../transcription/useRealtimeASR": realtime,
-        "../transcription/realtimeCaptionState": captions, "./messageLogLimit": { keepRecentLogs },
+        "../transcription/realtimeCaptionState": captions, "./messageLogLimit": { keepRecentLogs }, i18next: {},
     });
     const render = () => runtime.render(() => ({ asr: realtime.useRealtimeASR(), messages: useMessage() }));
     const logs = () => runtime.store.get(Atom_MessageLogs);
@@ -192,6 +197,138 @@ test("production realtime and message hooks preserve logs on polls and handle ca
     render().messages.updateRealtimeCaption({ ...payload, generation: 6, namespace: "restart", revision: 3, state: "outcome", outcome: "delivered" });
     assert.equal(logs(), lostLogs);
     unsubscribe();
+});
+
+// #1622: a microphone final the core left for the user to send goes into the message box once, when
+// its outcome settles the row; another outcome, or the same one again, adds nothing.
+test("a held microphone final goes into the message box once, after what the box holds", async () => {
+    const runtime = hooks(), Atom_MessageLogs = runtime.jotai.atom<MessageLogs>({ state: "ok", data: [] });
+    const Atom_MessageInputValue = runtime.jotai.atom({ state: "ok", data: "Typed" });
+    const storeImports = {
+        Atom_MessageLogs, store: {},
+        useStore_MessageLogs: () => ({ currentMessageLogs: runtime.store.get(Atom_MessageLogs), updateMessageLogs() {} }),
+        useStore_MessageInputValue: () => ({ currentMessageInputValue: runtime.store.get(Atom_MessageInputValue), updateMessageInputValue() {} }),
+        updateStore_MessageLogs() {},
+        updateStore_MessageInputValue(update: (value: { data: string }) => string) {
+            runtime.store.set(Atom_MessageInputValue, value => ({ ...value, data: update(value) }));
+        },
+    };
+    const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
+        "@store": storeImports, "./realtimeCaptionState": captions, "../common/ipcClient.ts": { sendCommand: async () => true },
+    });
+    const { useMessage } = await loadModule<typeof import("../common/useMessage.ts")>(new URL("../common/useMessage.ts", import.meta.url), runtime, {
+        "@store": storeImports, "../transcription/useRealtimeASR": realtime,
+        "../transcription/realtimeCaptionState": captions, "./messageLogLimit": { keepRecentLogs }, i18next: {},
+    });
+    const render = () => runtime.render(() => ({ asr: realtime.useRealtimeASR(), messages: useMessage() }));
+    const box = () => runtime.store.get(Atom_MessageInputValue).data;
+    render().asr.updateState({ mic: { ...owner }, speaker: { ...owner } });
+    render().messages.updateRealtimeCaption({ ...payload, revision: 2, state: "final", text: "こんにちは" });
+    render().messages.updateRealtimeCaption({ ...payload, revision: 4, state: "outcome", outcome: "not_delivered", reason: "held" });
+    assert.equal(box(), "Typed こんにちは");
+    assert.equal(runtime.store.get(Atom_MessageLogs).data[0].status, "not_sent");
+    render().messages.updateRealtimeCaption({ ...payload, revision: 5, state: "outcome", outcome: "not_delivered", reason: "held" });
+    assert.equal(box(), "Typed こんにちは", "an outcome settles a row once");
+    render().messages.updateRealtimeCaption({ ...payload, item_id: "two", revision: 2, state: "final", text: "noise" });
+    render().messages.updateRealtimeCaption({ ...payload, item_id: "two", revision: 4, state: "outcome", outcome: "not_delivered", reason: "quiet" });
+    assert.equal(box(), "Typed こんにちは", "noise is not put in the box");
+    assert.equal(captions.heldCaptionText(
+        { rows: runtime.store.get(Atom_MessageLogs).data, retired: [] },
+        { ...payload, source: "speaker", state: "outcome", outcome: "not_delivered", reason: "held" }), null, "only the microphone's");
+});
+
+// The realtime recognition's store alone: what it sent, and whether the next command is sent.
+async function loadRealtime() {
+    const runtime = hooks(), Atom_MessageLogs = runtime.jotai.atom<MessageLogs>({ state: "ok", data: [] });
+    const sent: string[] = [];
+    // How the core answers each request, which waits for it and says its own refusal (#1328).
+    let answer: FeatureAnswer = true;
+    const realtime = await loadModule<typeof import("./useRealtimeASR.ts")>(new URL("./useRealtimeASR.ts", import.meta.url), runtime, {
+        "@store": { Atom_MessageLogs }, "./realtimeCaptionState": captions,
+        "../common/ipcClient.ts": {
+            sendCommand: async (endpoint: string) => { sent.push(endpoint); return answer !== false; },
+            requestCommand: async (endpoint: string) => { sent.push(endpoint); return replyOf(endpoint, answer); },
+        },
+    });
+    // An answer as the receive routes hand it over.
+    const receive = (endpoint: string, value: unknown) => receiverOf(runtime.store, endpoint)?.receive(value, endpoint);
+    return { asr: () => runtime.render(realtime.useRealtimeASR), sent, receive, answer: (value: FeatureAnswer) => { answer = value; },
+        logs: () => runtime.store.get(Atom_MessageLogs).data,
+        setLogs: (data: MessageLogRow[]) => { runtime.store.set(Atom_MessageLogs, { state: "ok", data }); } };
+}
+
+test("the built-in terms, each source's devices and the models are kept as the core answers them; another shape is left out", async () => {
+    const s = await loadRealtime();
+    assert.equal(s.asr().builtinVocabulary, null, "unknown until the core answers");
+    s.receive("/get/data/builtin_vocabulary", { terms: ["VRChat", "Quest"] });
+    assert.deepEqual(s.asr().builtinVocabulary, ["VRChat", "Quest"]);
+    for (const odd of [{ terms: ["Booth", 3] }, { terms: "VRChat" }, null, "VRChat"]) {
+        s.receive("/get/data/builtin_vocabulary", odd);
+        assert.deepEqual(s.asr().builtinVocabulary, ["VRChat", "Quest"], JSON.stringify(odd));
+    }
+    const speaker = { source: "speaker", endpoints: [{ name: "Speakers" }], error_code: null };
+    s.receive("/get/data/realtime_asr_endpoints", speaker);
+    const mic = { source: "mic", endpoints: [], error_code: "capture_unavailable" };
+    s.receive("/get/data/realtime_asr_endpoints", mic);
+    for (const odd of [{ source: "camera", endpoints: [] }, { endpoints: [] }, null]) s.receive("/get/data/realtime_asr_endpoints", odd);
+    assert.deepEqual(s.asr().endpoints, { speaker, mic });
+    const models = { models: [{ id: "reazonspeech-v2", languages: ["ja"] }], server: "bundled" };
+    s.receive("/get/data/realtime_asr_models", models);
+    assert.deepEqual(s.asr().models, models);
+});
+
+test("a change to one source's own settings stops only that source's captions", async () => {
+    const s = await loadRealtime();
+    // Test data: settings with only what the hook compares.
+    const settings = unchecked<RealtimeAsrSettings>({ server: "bundled", model: "first", mic: { language: "ja" }, speaker: { language: "en" } });
+    s.receive("/get/data/realtime_asr_settings", settings);
+    s.asr().updateState({ mic: { ...owner }, speaker: { ...owner, generation: 2 } });
+    s.receive("/set/data/realtime_asr_settings", { ...settings, speaker: { language: "ko" } });
+    assert.deepEqual([s.asr().state.mic?.state, s.asr().state.speaker?.state, s.asr().state.speaker?.requested], ["ready", "stopping", false]);
+    assert.equal(s.asr().settings?.speaker.language, "ko");
+    // The same settings again stop nothing more.
+    s.receive("/get/data/realtime_asr_settings", { ...settings, speaker: { language: "ko" } });
+    assert.equal(s.asr().state.mic?.state, "ready");
+});
+
+test("a request that cannot be sent says the core is not there; the next request clears it, the poll does not", async () => {
+    const s = await loadRealtime();
+    s.answer(false);
+    assert.equal(await s.asr().send("/run/start_realtime_asr", { source: "mic" }), false);
+    assert.equal(s.asr().error, "backend_unavailable");
+    s.answer(true);
+    await s.asr().send("/get/data/realtime_asr_state");
+    assert.equal(s.asr().error, "backend_unavailable");
+    await s.asr().send("/run/start_realtime_asr", { source: "mic" });
+    assert.equal(s.asr().error, null);
+    assert.deepEqual(s.sent, ["/run/start_realtime_asr", "/get/data/realtime_asr_state", "/run/start_realtime_asr"]);
+});
+
+// #1328: realtime recognition reads a refusal from its request's own answer and says it on its page.
+// A save the core failed (500), which may have been made in part, reads the settings again.
+test("a refused request is said on the page, and a failed save reads the settings again", async () => {
+    const s = await loadRealtime();
+    s.answer({ status: 409, result: { error_code: "realtime_model_missing" } });
+    assert.equal(await s.asr().send("/run/start_realtime_asr", { source: "mic" }), true, "it was sent");
+    assert.equal(s.asr().error, "realtime_model_missing");
+    s.answer({ status: 500, result: "Internal error" });
+    await s.asr().send("/set/data/realtime_asr_settings", {});
+    assert.equal(s.asr().error, "realtime_request_failed");
+    assert.deepEqual(s.sent.slice(1), ["/set/data/realtime_asr_settings", "/get/data/realtime_asr_settings"]);
+});
+
+test("a reset forgets the sessions and settings and drops the captions still being heard", async () => {
+    const s = await loadRealtime();
+    const active = { mic: owner };
+    const heard = captions.applyRealtimeCaption({ rows: [], retired: [] }, { ...payload, item_id: "done", state: "final" }, active);
+    const hearing = captions.applyRealtimeCaption(heard, { ...payload, item_id: "partial" }, active);
+    s.setLogs(hearing.rows);
+    s.asr().updateState({ mic: { ...owner } });
+    s.receive("/get/data/realtime_asr_settings", unchecked<RealtimeAsrSettings>({ server: "bundled", mic: {}, speaker: {} }));
+    s.asr().updateError("capture_unavailable");
+    s.asr().reset();
+    assert.deepEqual([s.asr().state, s.asr().settings, s.asr().error], [{}, null, null]);
+    assert.deepEqual(s.logs().map(row => row.realtime?.item_id), ["done"]);
 });
 
 const empty = (): RealtimeCaptionLog => ({ rows: [], retired: [] });
@@ -299,4 +436,53 @@ test("session states: both sources update together, negative generations are ref
     assert.equal(captions.mergeRealtimeState({}, { mic: { ...owner, generation: 0 } }).mic?.generation, 0);
     const connecting = { mic: { ...owner, state: "connecting" } };
     assert.equal(captions.mergeRealtimeState(connecting, { mic: { ...owner, state: "starting" } }).mic?.state, "starting");
+});
+
+// #1516: Mic input says that its captions listen, and how loud the microphone is on the threshold
+// meter's scale; Listening, named for what it does, says neither.
+test("Mic input says that its captions listen, with how loud the microphone is", () => {
+    const ready: RealtimeSession = { generation: 1, state: "ready", level: 500 };
+    assert.equal(captions.captionSwitchStatus(ready, "mic"), "realtime.state_hearing");
+    assert.equal(captions.captionSwitchStatus(ready, "speaker"), null);
+    assert.equal(captions.captionSwitchStatus(ready), null);
+    assert.equal(captions.captionSwitchStatus({ generation: 1, state: "starting" }, "mic"), "realtime.state_starting");
+    assert.equal(captions.captionSwitchStatus({ generation: 1, state: "failed" }, "mic"), "realtime.switch_failed");
+    assert.equal(captions.captionSwitchStatus(undefined, "mic"), null);
+    assert.deepEqual(captions.MIC_SWITCH_STATUSES, [...captions.CAPTION_SWITCH_STATUSES, "realtime.state_hearing"]);
+    assert.equal(captions.listeningLevel(ready), 0.25, "on the 2000 of the threshold meter");
+    assert.equal(captions.listeningLevel(ready, 1000), 0.5);
+    assert.equal(captions.listeningLevel({ ...ready, level: 9000 }), 1);
+    assert.equal(captions.listeningLevel({ ...ready, level: -3 }), 0);
+    assert.equal(captions.listeningLevel({ ...ready, level: 0 }), 0);
+    for (const session of [undefined, { ...ready, state: "starting" }, { ...ready, level: null }, { ...ready, level: Number.NaN },
+        { ...ready, level: "500" }] as (RealtimeSession | undefined)[]) {
+        assert.equal(captions.listeningLevel(session), null, JSON.stringify(session));
+    }
+    assert.equal(captions.listeningLevel(ready, 0), null);
+});
+
+// #1622: Mic input on the recorder, in place of realtime captions, says the same words and shows the
+// same meter, from the level the recorder reports; realtime captions that run say how they listen.
+test("Mic input says that the recorder hears the microphone, with how loud it is", () => {
+    const ready: RealtimeSession = { generation: 1, state: "ready", level: 500 };
+    assert.deepEqual(captions.recorderLevelsOf({ mic: 1000, speaker: null }), { mic: 1000 });
+    for (const value of [null, undefined, "x", { mic: "1000" }, { mic: -1 }, { mic: Number.NaN }, { speaker: Number.POSITIVE_INFINITY }]) {
+        assert.deepEqual(captions.recorderLevelsOf(value), {}, JSON.stringify(value));
+    }
+    assert.equal(captions.micInputStatus(undefined, 1000), "realtime.state_hearing");
+    assert.equal(captions.micInputStatus(undefined, 0), "realtime.state_hearing");
+    assert.equal(captions.micInputStatus(undefined, null), null);
+    assert.equal(captions.micInputStatus(undefined, undefined), null);
+    assert.equal(captions.micInputStatus({ generation: 1, state: "idle" }, 1000), "realtime.state_hearing");
+    assert.equal(captions.micInputStatus({ generation: 1, state: "starting" }, 1000), "realtime.state_starting");
+    assert.equal(captions.micInputStatus({ generation: 1, state: "failed" }, 1000), "realtime.switch_failed");
+    assert.equal(captions.micInputStatus(ready, null), "realtime.state_hearing");
+    assert.equal(captions.micInputLevel(undefined, 1000), 0.5, "on the 2000 of the threshold meter");
+    assert.equal(captions.micInputLevel(undefined, 9000), 1);
+    assert.equal(captions.micInputLevel(undefined, 0), 0);
+    assert.equal(captions.micInputLevel(undefined, 1000, 4000), 0.25);
+    assert.equal(captions.micInputLevel(undefined, 1000, 0), null);
+    assert.equal(captions.micInputLevel(undefined, null), null);
+    assert.equal(captions.micInputLevel({ generation: 1, state: "starting" }, 1000), null, "the captions say how they start");
+    assert.equal(captions.micInputLevel(ready, 2000), 0.25, "the captions' own level while they listen");
 });

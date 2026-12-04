@@ -10,13 +10,20 @@ const DEFAULT_SETTINGS = { position: "bottom", font_size: 28, display_duration: 
 interface Options {
     settings?: typeof DEFAULT_SETTINGS;
     placement?: { x: number | null; y: number | null };
+    flow?: { desktop: boolean; count: number };
+    // What the shell answers when asked whether the overlay window exists here.
+    supported?: () => Promise<unknown>;
 }
 
-async function setup(context: TestContext, { settings = DEFAULT_SETTINGS, placement = { x: null, y: null } }: Options = {}) {
+async function setup(context: TestContext, { settings = DEFAULT_SETTINGS, placement = { x: null, y: null }, flow = { desktop: false, count: 1 },
+    supported = async () => true }: Options = {}) {
     const runtime = hooks(), saved: [string, unknown][] = [];
     const { DesktopCaptionOverlay } = await loadModule<typeof import("./DesktopCaptionOverlay.tsx")>(new URL("./DesktopCaptionOverlay.tsx", import.meta.url), runtime, {
-        "@tauri-apps/api/core": { invoke: async () => true },
-        "@useI18n": { useI18n: () => ({ t: (key: string) => key }) },
+        "@tauri-apps/api/core": { invoke: async (command: string) => {
+            assert.equal(command, "caption_overlay_supported");
+            return supported();
+        } },
+        "@useI18n": { useI18n: () => ({ t: (key: string, values?: object) => values ? `${key}:${JSON.stringify(values)}` : key }) },
         "@ui_configs": { ui_configs: {
             overlay_desktop_default_settings: DEFAULT_SETTINGS,
             overlay_desktop_default_placement: { x: null, y: null },
@@ -28,8 +35,8 @@ async function setup(context: TestContext, { settings = DEFAULT_SETTINGS, placem
             setOverlayDesktopSettings: async (value: unknown) => saved.push(["settings", value]),
             currentOverlayDesktopPlacement: { data: placement, state: "ok" },
             setOverlayDesktopPlacement: async (value: unknown) => saved.push(["placement", value]),
-            currentIoFlowOverlaySettings: { data: { desktop: false, count: 1 }, state: "ok" },
-            setIoFlowOverlaySettings: () => {},
+            currentIoFlowOverlaySettings: { data: flow, state: "ok" },
+            setIoFlowOverlaySettings: (value: unknown) => saved.push(["flow", value]),
         }) },
         "../_components": { SectionLabelComponent: "section" },
         "../_templates/Templates": { ActionButtonContainer: "action", SwitchContainer: "switch",
@@ -38,7 +45,7 @@ async function setup(context: TestContext, { settings = DEFAULT_SETTINGS, placem
         "@images/redo.svg?react": "redo", "@images/check_mark.svg?react": "check",
     });
     // Where the captions sit and how they look are the "details" part, in 「詳細設定」 (#554).
-    const render = () => runtime.render(DesktopCaptionOverlay, { part: "details" });
+    const render = (part: "enable" | "details" = "details") => runtime.render(DesktopCaptionOverlay, { part });
     render(); await flush();
     context.onTestFinished(() => runtime.unmount());
     // The row the test reads next: one that is not there fails here, as reading it did.
@@ -47,7 +54,7 @@ async function setup(context: TestContext, { settings = DEFAULT_SETTINGS, placem
         assert.ok(node);
         return node;
     };
-    return { saved, item, runtime, DesktopCaptionOverlay };
+    return { saved, item, render, runtime, DesktopCaptionOverlay };
 }
 
 test("the desktop captions are turned on by a switch of their own, under their heading (K-02)", async context => {
@@ -92,4 +99,61 @@ test("choosing an edge for a window that was never dragged saves only the edge",
     // The controls are explained where they are set.
     assert.equal(s.item("desktop_overlay_position").props.desc, "config_page.vr.desktop_overlay_position.desc");
     assert.equal(s.item("desktop_overlay_font_size").props.desc, "config_page.vr.desktop_overlay_font_size.desc");
+});
+
+// Where the overlay window does not exist (or the shell cannot say), nobody is offered a switch
+// that does nothing.
+test("the section is not offered where the overlay window does not exist", async context => {
+    for (const supported of [async () => false, async () => { throw new Error("no such command"); }]) {
+        const s = await setup(context, { supported });
+        assert.equal(s.render("enable"), null);
+        assert.equal(s.render("details"), null);
+    }
+});
+
+test("an answer that comes after the section is gone shows nothing", async context => {
+    let answer: (value: unknown) => void = () => {};
+    const s = await setup(context, { supported: () => new Promise(resolve => { answer = resolve; }) });
+    assert.equal(s.render(), null, "nothing is offered before the shell answers");
+    s.runtime.unmount();
+    answer(true);
+    await flush();
+    assert.equal(s.render(), null, "the section that is gone keeps no answer");
+});
+
+test("the size, how long a caption stays and how opaque it is are saved with the other settings", async context => {
+    const s = await setup(context);
+    const size = s.item("desktop_overlay_font_size");
+    assert.deepEqual([size.props.variable, size.props.min, size.props.max, size.props.step], [28, 16, 72, 2]);
+    size.props.setterFunction(40);
+    const duration = s.item("desktop_overlay_display_duration");
+    assert.equal(duration.props.variable, 6);
+    assert.equal(duration.props.valueLabelFormat(10), 'config_page.common.duration_seconds:{"count":10}');
+    duration.props.setterFunction(10);
+    // The slider counts in percent; the setting keeps a fraction.
+    const opacity = s.item("desktop_overlay_opacity");
+    assert.equal(opacity.props.variable, 60);
+    opacity.props.setterFunction(35);
+    assert.deepEqual(s.saved, [
+        ["settings", { ...DEFAULT_SETTINGS, font_size: 40 }],
+        ["settings", { ...DEFAULT_SETTINGS, display_duration: 10 }],
+        ["settings", { ...DEFAULT_SETTINGS, opacity: 0.35 }],
+    ]);
+});
+
+test("the flow strip on the caption window is turned on and off and shows one to three rows", async context => {
+    const off = await setup(context);
+    const strip = off.item("io_flow_overlay");
+    assert.deepEqual(strip.props.variable, { data: false, state: "ok" });
+    strip.props.toggleFunction();
+    const count = off.item("io_flow_overlay_count");
+    assert.deepEqual(count.props.options.map((option: { id: number; label: string }) => [option.id, option.label]),
+        [1, 2, 3].map(rows => [rows, `io_flow.settings.count_value:{"count":${rows}}`]));
+    assert.deepEqual(count.props.checked_variable, { data: 1, state: "ok" });
+    count.props.selectFunction(3);
+    assert.deepEqual(off.saved, [["flow", { desktop: true, count: 1 }], ["flow", { desktop: false, count: 3 }]]);
+
+    const on = await setup(context, { flow: { desktop: true, count: 2 } });
+    on.item("io_flow_overlay").props.toggleFunction();
+    assert.deepEqual(on.saved, [["flow", { desktop: false, count: 2 }]]);
 });

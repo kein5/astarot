@@ -105,7 +105,7 @@ test("a language button keeps its own look in the kit's tokens: the accent fill,
     assert.match(rule, /"&:hover": \{ backgroundColor: vars\.vox_secondary_hover \}/);
     assert.match(rule, /"&:active": \{ backgroundColor: vars\.dark_925_color \}/);
     assert.match(rule, /"&:focus-visible": focusRing,/);
-    assert.match(css, /import \{ colourTransition, focusRing \} from "\.\.\/\.\.\/\.\.\/\.\.\/kit\/shared\.css\.ts";/);
+    assert.match(css, /import \{ colourTransition, focusRing \} from "astarot-segal\/styles";/);
     // The filter's own look is the kit's: the screen keeps only its width.
     assert.match(css, /export const filter = style\(\{ maxWidth: "32rem" \}\);/);
 });

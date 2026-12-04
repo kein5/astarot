@@ -52,6 +52,7 @@ async function vrPage(context: TestContext, options: PageOptions = {}) {
         "./DesktopCaptionOverlay": { DesktopCaptionOverlay: "desktop-caption" },
         "./OverlayFontFamily": { OverlayFontFamily: "overlay-font" },
         "./SteamVrAutoLaunch": { SteamVrAutoLaunch: "steamvr-auto-launch" },
+        "./VrPanelSettings": { VrPanelSettings: "vr-panel-settings" },
         "../../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
     });
     // Draws one of the module's components with the runtime given (a new one unless given).
@@ -107,9 +108,9 @@ test("the page turns each caption overlay on, and its advanced line says whether
     assert.equal(findIn(tree, node => node.type === "advanced").props.status,
         `config_page.advanced_status.vr {"only":"config_page.advanced_status.on","typing":"config_page.advanced_status.off"}`);
     assert.equal(findIn(tree, node => node.props?.["data-setting-id"] === "vr_overlay").type, "div");
-    const pointer = findIn(tree, node => node.type === "page-pointer").props;
-    assert.deepEqual([pointer.label, pointer.description, pointer.tab, pointer.action], ["config_page.vr.vr_panel_pointer.label", "config_page.vr.vr_panel_pointer.desc",
-        "experimental_features", "config_page.vr.vr_panel_pointer.action"]);
+    // The VR UI is VR's own setting again (#1077, decision 9 (a)): its section, no row to another page.
+    assert.equal(ofType(tree, "vr-panel-settings").length, 1);
+    assert.equal(ofType(tree, "page-pointer").length, 0);
     const quiet = await vrPage(context, { values: { currentOverlayShowOnlyTranslatedMessages: ok(false), currentVoiceTypingMode: ok(true) } });
     assert.equal(findIn(quiet.drawPage(), node => node.type === "advanced").props.status,
         `config_page.advanced_status.vr {"only":"config_page.advanced_status.off","typing":"config_page.advanced_status.on"}`);
@@ -222,7 +223,8 @@ test("a save shows what the backend kept, goes back to the saved settings when r
         await Promise.resolve();
         await Promise.resolve();
         assert.equal(findIn(e.draw(), node => componentName(node) === "PositionControls").props.settings.x_pos, expected, JSON.stringify(reply));
-        assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...saved, x_pos: 0.3 }]);
+        // The save waits for its answer (AWAIT_ANSWER, #1327), which it reads.
+        assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...saved, x_pos: 0.3 }, {}]);
     }
 });
 
@@ -247,7 +249,7 @@ test("the editor's rows: the axes with their switch, the sample text, the other 
         [{ id: "HMD", label: "config_page.vr.hmd" }, { id: "LeftHand", label: "config_page.vr.left_hand" }, { id: "RightHand", label: "config_page.vr.right_hand" }],
         { data: "HMD" }, true]);
     radio.selectFunction("RightHand");
-    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...saved, tracker: "RightHand" }], "a tracker is sent at once");
+    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...saved, tracker: "RightHand" }, {}], "a tracker is sent at once");
     assert.deepEqual(findIn(e.draw(), node => node.type === "radio").props.checked_variable, { data: "RightHand" });
 });
 

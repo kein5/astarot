@@ -1,38 +1,41 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { useI18n } from "@useI18n";
+import { resolveErrorText } from "../../../../../../logics/errors/errorText.ts";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
+import { useDownloadWorkflow } from "../../../../../../logics/voice/downloadWorkflow.ts";
 import { modelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import type { ModelAdvice } from "../../../../../../logics/voice/modelHardwareAdvice";
 import { hardwareWarning, translationDeviceMode } from "../../../../../../logics/voice/modelHardwareWarning";
-import { RESTRICTIONS, canStart, restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
-import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, variantLabel } from "../../../../../../logics/voice/modelCatalog";
+import { limitedCharacters, restrictionsOf, startRequest } from "../../../../../../logics/voice/modelRestrictions";
+import { catalogFamilies, showsValidation, downloadStatus, firstVariant, familyLabel, isPrepared, isSpeechKind, kindsOf, userModelFiles, variantLabel } from "../../../../../../logics/voice/modelCatalog";
 import * as styles from "./VoiceSettings.css.ts";
 import * as cardPress from "./catalogLayout.css.ts";
 import { Fold } from "../_components/fold/Fold";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
-import { Hint, useHintDescriptions } from "../_components/hint/Hint";
+import { useHintDescriptions } from "../_components/hint/Hint";
 import { catalogHeading } from "./catalogHeading";
-import { CatalogFacts, CatalogLayoutSwitch, CatalogList, CatalogSection, CatalogState, useCatalogLayout } from "./catalogLayout";
-import { Badge, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, Progress, Select, SelectOption } from "../../../../../kit/index.ts";
+import { CatalogLayoutSwitch, CatalogList, CatalogSection, useCatalogLayout } from "./catalogLayout";
+import { fileSize, gib, jobProgress, modelCard, modelReview, useLanguageList, voicesOf } from "./catalogCard";
+import { Badge, Button, Select, SelectOption, Tooltip } from "astarot-segal";
 import { useConsentDialog } from "../../../../../../logics/common/useConsentDialog";
-import { createLanguageNames } from "../../../../../../logics/common/languageNames";
 import { EngineCatalog } from "./EngineCatalog";
 import { UserModelCards, UserModelRegistration } from "./UserModels";
 import { AuditionButton, AuditionNote } from "./VoiceAudition";
 import { InputChoice } from "./InputChoice";
-import { Button, Dialog, DialogFooter, DialogHeader, DialogTitle } from "../../../../../kit/index.ts";
-import { USER_MODEL_FILES, userModelStatus } from "../../../../../../logics/voice/modelCatalog";
+import { userModelStatus } from "../../../../../../logics/voice/modelCatalog";
 import type { CatalogFamily, DownloadStatus } from "../../../../../../logics/voice/modelCatalog";
-import type { ModelCatalogRow, ModelDownloadJob } from "../../../../../../logics/voice/useModelDownloads";
+import type { ModelCatalogRow, ModelDownloadJob, Sent } from "../../../../../../logics/voice/useModelDownloads";
 import type { HardwareWarning, TranslationDevice } from "../../../../../../logics/voice/modelHardwareWarning";
-import type { Translate } from "../../../../../../logics/voice/voiceErrorText.ts";
 import type { RvcAudition } from "../../../../../../logics/voice/voiceAudition";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
-import { sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
+import { answerAsk, sourceOutcome } from "../../../../../../logics/transcription/listeningModel";
 import type { SourceAsk } from "../../../../../../logics/transcription/listeningModel";
+import { useUsagePresets } from "@logics_configs";
+import { catalogRecommendations } from "../../../../../../logics/voice/recommendedModels";
+import { RecommendedBadge } from "../_components/recommended/Recommended";
 
 // Why the Apply of a ready download waits: the page is busy, or the field it writes was edited.
 export type DownloadBlock = false | "busy" | "edited";
@@ -41,41 +44,18 @@ export type ExpectedPaths = Readonly<Partial<Record<string, { readonly model?: s
 // A file under review: its catalog row and the catalog version the user saw. Only a download is
 // reviewed: a model already on the PC is used from its card (#1263).
 type SelectedModel = ModelCatalogRow & { catalog_version: string };
-// The restrictions the dialog has words for, as names to compare with any kind.
-const RESTRICTION_KINDS: readonly string[] = RESTRICTIONS;
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 const activePhases = ["queued", "downloading", "verifying", "cancelling"];
 // The time of a reading in the display language, not the system's (\4:19:57 AM\ in a Japanese UI).
 export const measuredTime = (ms: number, language?: string) => new Date(ms).toLocaleTimeString(language);
-const bytes = (value: number, t: Translate) => `${t("model_downloads.exact_bytes", { bytes: Number(value).toLocaleString("en-US") })} (${(value / 1073741824).toFixed(2)} GiB)`;
-// The page lists sizes in GiB; the consent dialog keeps the exact byte counts.
-const gib = (value: number) => `${(value / 1073741824).toFixed(2)} GiB`;
-// A file's size in the facts: one under 0.01 GiB (a voice activity model) in MiB, not "0.00 GiB".
-const fileSize = (value: number) => value < 0.01 * 1073741824 ? `${(value / 1048576).toFixed(1)} MiB` : gib(value);
+// The page lists sizes in GiB, a small file in MiB, and the consent dialog keeps the exact byte
+// counts (catalogCard.tsx, which chat reading's models share).
 
 const reserveBytes = (reserve: string) => (reserve === 'vr' ? 2 : .5) * 1024 ** 3;
 // The local translation runs on its own device (translationDeviceMode), mostly the CPU: the
 // advice on free GPU memory for the speech models says nothing of it.
 const NO_ADVICE: ModelAdvice = { recommended: null, reason: "unknown", device: null, multiple: false };
-
-// Language codes as names in the UI language, joined the way that language lists things.
-// A long list shows its first few and how many more there are.
-const useLanguageList = () => {
-    const { t, i18n } = useI18n();
-    const language = i18n?.language || "en";
-    const names = createLanguageNames(language);
-    let list: Intl.ListFormat | null;
-    try { list = new Intl.ListFormat(language, { type: "conjunction" }); }
-    catch { list = null; }
-    return (codes: readonly string[], limit = Infinity) => {
-        // A code is its own fallback, so every label is a string.
-        const labels = codes.slice(0, limit).map(code => names.fromCode(code, code) ?? code);
-        const more = codes.length - labels.length;
-        const text = list ? list.format(labels) : labels.join(", ");
-        return more > 0 ? t("model_catalog.languages_more", { languages: text, count: more }) : text;
-    };
-};
 
 // One GPU/memory reading for a page with several TTS engines: the headroom
 // choice, the refresh action and the measured device. Each engine's
@@ -105,8 +85,8 @@ export const HardwareReadout = ({ reserve, setReserve }: HardwareReadoutProps) =
             <SelectOption value="alone">{t('model_downloads.headroom_alone')}</SelectOption>
         </Select></label>
         <div className={` ${styles.control_column}`}>
-            <button type="button" disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
-                {t('model_downloads.hardware_refresh')}</button>
+            <Button disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
+                {t('model_downloads.hardware_refresh')}</Button>
             {hardware.phase === 'probing' && <span aria-busy="true">{t('model_downloads.hardware_probing')}</span>}
         </div>
         {(reading.device || hardware.measured_at_ms) && <EnvReadout live={false}>
@@ -118,50 +98,6 @@ export const HardwareReadout = ({ reserve, setReserve }: HardwareReadoutProps) =
             <p>{t('model_downloads.memory_boundary')}</p>
         </Fold>
     </div>;
-};
-
-// What a user compares before choosing (the catalog row's `profile`, docs/voice-stack/model-downloads.md):
-// languages, download size, hardware and whom it is suggested for. Rows outside speech.cpp
-// (RVC) have no profile and show their size and terms only.
-// guidance: the measured memory and where it was checked, as the hardware term's hint (#614): the
-// value says only how heavy the model is and how it runs (#1266, A-6).
-// part: the whole table, or a grid card's two parts of it: "key", the size and the hardware (and a
-// translation model's memory), on the card; "rest", the languages and the terms, in its fold.
-type FactsPart = "all" | "key" | "rest";
-const ModelFacts = ({ entry, guidance, part = "all", className }: { entry: ModelCatalogRow; guidance?: readonly string[]; part?: FactsPart; className?: string }) => {
-    const { t } = useI18n();
-    const languages = useLanguageList();
-    const profile = entry.profile;
-    const supported = profile?.languages ?? entry.speech?.languages ?? [];
-    const hardware = profile && [
-        profile.tier && t(`model_catalog.tier.${profile.tier}`),
-        t(`model_catalog.cpu.${profile.cpu}`, { defaultValue: "" }),
-        t(`model_catalog.gpu.${profile.gpu}`, { defaultValue: "" }),
-    ].filter(Boolean).join(" · ");
-    // A translation model says the memory it needs while translating (guidance.rs), or that it
-    // has not been measured: never a figure made up for it.
-    const referenceMemory = entry.guidance?.reference_memory_bytes;
-    const translationMemory = entry.target === "translation" && (isNumber(referenceMemory)
-        ? t("model_catalog.translation_memory", { memory: gib(referenceMemory) })
-        : t("model_catalog.translation_memory_unknown"));
-    const key = part !== "rest", rest = part !== "key";
-    return <dl className={className ? `${styles.facts} ${className}` : styles.facts}>
-        {rest && supported.length > 0 && <div><dt>{t("model_catalog.languages")}</dt><dd>{languages(supported, 12)}</dd></div>}
-        {key && <div><dt>{t("model_catalog.size")}</dt><dd>{fileSize(entry.total_bytes)}</dd></div>}
-        {key && hardware && <div><dt>{guidance?.length ? <span className={styles.hinted} data-hint-host><span>{t("model_catalog.hardware")}</span>
-            <Hint text={guidance.join("\n")} focusable /></span> : t("model_catalog.hardware")}</dt><dd>{hardware}</dd></div>}
-        {key && translationMemory && <div><dt>{t("model_catalog.memory_needed")}</dt><dd>{translationMemory}</dd></div>}
-        {rest && <div><dt>{t("model_catalog.terms")}</dt><dd>{entry.provider} · {entry.license}</dd></div>}
-    </dl>;
-};
-
-// A short word on the card's head for the state of the shown file; the readout below says more.
-// It ends the name's line, in the same place on every card.
-// A recognition model in use says by which inputs (#1308 ★1): Mic input, Listening, or both.
-const StatusBadge = ({ status, sources = [] }: { status: DownloadStatus; sources?: readonly CaptionSource[] }) => {
-    const { t } = useI18n();
-    const text = status === "in_use" && sources.length ? t(`model_catalog.status.in_use_${sources.length > 1 ? "both" : sources[0]}`) : t(`model_catalog.status.${status}`);
-    return <CatalogState state={status}>{text}</CatalogState>;
 };
 
 
@@ -183,20 +119,22 @@ const WarningNote = ({ warning }: { warning: HardwareWarning }) => {
     </p>;
 };
 
-// What a model's license restricts (modelRestrictions.ts), said before the consent: marked
-// like a warning, and naming the license. The checkbox under the consent acknowledges it.
-const RestrictionNote = ({ kind, license, id }: { kind: string; license: string; id: string }) => {
+// The files of a model on the PC checked on the user's press alone (#517): their SHA-256, for a file
+// damaged without its size changing, which the state's look at the sizes cannot see. Nothing is
+// downloaded, changed or applied. What it does is the app's tooltip, on the pointer and on keyboard
+// focus, and the button's description, as the audition's is; its name names the model, as the
+// card's main action's does.
+const VerifyFiles = ({ name, disabled, onVerify }: { name: string; disabled: boolean; onVerify: () => void }) => {
     const { t } = useI18n();
-    const key = RESTRICTION_KINDS.includes(kind) ? kind : "other";
-    // The title on its own line, so the two sentences need no joining rule per language; the
-    // space between them is kept for the text a screen reader reads.
-    return <p id={id} className={styles.restriction}>
-        <span className={styles.warning_mark} aria-hidden="true" />
-        <span className={styles.restriction_text}>
-            <strong>{t(`model_downloads.restriction.${key}.title`)}</strong>{" "}
-            <span>{t(`model_downloads.restriction.${key}.note`, { license })}</span>
-        </span>
-    </p>;
+    const aboutId = useId();
+    const about = t("model_catalog.verify_tooltip");
+    return <Tooltip bare title={about}>
+        <Button data-verify-model aria-label={t("model_catalog.verify_named", { name })} aria-describedby={aboutId} disabled={disabled}
+            onClick={onVerify}>
+            {t("model_catalog.verify")}
+            <span id={aboutId} hidden>{about}</span>
+        </Button>
+    </Tooltip>;
 };
 
 // Every downloadable model of one use (a target), one card per model with its file types.
@@ -215,6 +153,11 @@ const RestrictionNote = ({ kind, license, id }: { kind: string; license: string;
 // the user chooses to use, for a caller that goes on once that model is there (the switch that
 // asked for the translation model, #1015). Such a caller applies what is ready itself (the
 // recognition fix); without one, a model chosen to use is applied here once its files are checked.
+// It is handed the answer of that start or check as well, which names the job the core accepted:
+// the recognition fix follows that job and no other (#517).
+// applySource: "speaker" when the caller fixes Listening's own recognition model (#1242, #517): a
+// ready download's Apply on the card then writes Listening's field, which `expected` names, not
+// Mic input's.
 // reviewAtOnce: with `only`, the review of that one model opens at once when its card would offer
 // it, so the one press that asked reaches the consent (#1266 T-3); onReviewDone hears how it ended,
 // started or not, for a caller that closes with it.
@@ -238,7 +181,8 @@ export interface ModelDownloadsProps {
     // What an RVC card's audition uses (#415): the RVC form's pitch and index rate, and the input
     // chosen on the page, which the user's voice is recorded from.
     audition?: RvcAudition | null;
-    onStart?: (id: string) => void;
+    onStart?: (id: string, started: Promise<Sent>) => void;
+    applySource?: "speaker";
     reviewAtOnce?: boolean;
     onReviewDone?: (started: boolean) => void;
     chooseIn?: readonly string[];
@@ -246,7 +190,7 @@ export interface ModelDownloadsProps {
     inputs?: { readonly paths: { readonly mic: string; readonly speaker: string }; readonly running: boolean };
 }
 
-export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode = 'auto', reserve: sharedReserve, engines = false, only, translationDevice, usable, audition, onStart, reviewAtOnce = false, onReviewDone, chooseIn, usedBy, inputs }: ModelDownloadsProps) => {
+export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode = 'auto', reserve: sharedReserve, engines = false, only, translationDevice, usable, audition, onStart, applySource, reviewAtOnce = false, onReviewDone, chooseIn, usedBy, inputs }: ModelDownloadsProps) => {
     const { t, i18n } = useI18n();
     const hints = useHintDescriptions();
     const languages = useLanguageList();
@@ -257,26 +201,35 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const restrictionId = useId();
     const [linkError, setLinkError] = useState<string | null>(null);
     const [choices, setChoices] = useState<Readonly<Record<string, string>>>({}), [ownReserve, setReserve] = useState('vr');
-    // The models on the PC the user chose to use (#1263), with the job each had before: once its
-    // check is ready, it is applied, with no review in between.
-    const [using, setUsing] = useState<Readonly<Record<string, string | null>>>({});
-    // The VAD taken with a recognition model (#1266): by the recognition model's id, the VAD's,
-    // the catalog version the review showed, whether the VAD is on the PC already (it is then
-    // checked, not downloaded), and the recognition model's job before its download. The VAD
-    // follows once that download is done; its card's progress shows on the recognition model's.
-    const [following, setFollowing] = useState<Readonly<Record<string, { id: string; version: string; onPc: boolean; before: string | null }>>>({});
-    const [paired, setPaired] = useState<Readonly<Record<string, string>>>({});
+    // What follows a download or a check asked for here (downloadWorkflow.ts, #1332): a model on the
+    // PC the user chose to use (#1263) and a download taken here (#1308 ★3) are applied once ready,
+    // and a recognition model's VAD (#1266) follows its download, in the logic, whether this page
+    // stays open or not. `paired`: the VAD taken with a recognition model, whose progress its card shows;
+    // `missed`: the VAD that could not be started with it, which its card says (#517).
+    const { paired, missed, follow, holdApplies } = useDownloadWorkflow();
+    // While the page holds them (a field an Apply writes is edited, the page is busy), a ready
+    // download of its uses is not applied by itself: its card offers the Apply, with the reason.
+    const owner = useId();
+    const targetsKey = targets.join(",");
+    const holding = !!blocked;
+    useEffect(() => {
+        const held = targetsKey.split(",");
+        holdApplies(owner, held, holding);
+        return () => holdApplies(owner, held, false);
+    }, [owner, targetsKey, holding, holdApplies]);
     // The recognition model on the PC the user chose for an input from its card, checked before it
     // is applied for that input, as the fields above check theirs: one at a time.
     const [assigning, setAssigning] = useState<SourceAsk | null>(null);
     const shared = sharedReserve !== undefined, reserve = shared ? sharedReserve : ownReserve;
     const [, setNow] = useState(Date.now());
-    const ttsTargets = targets.filter(target => ['japanese', 'multilingual'].includes(target));
+    // What the core does with each target's models (#1579): the voices of text to speech among them.
+    const kinds = kindsOf(catalog);
+    const ttsTargets = targets.filter(target => isSpeechKind(kinds, target));
     const hasTTS = ttsTargets.length > 0;
     const section = useRef<HTMLElement>(null);
     const { dialog, close: closeDialog } = useConsentDialog(!!selected, section);
     useEffect(() => {
-        send("/get/data/model_download_catalog"); send("/get/data/model_download_state"); send("/get/data/user_models");
+        void send("/get/data/model_download_catalog"); void send("/get/data/model_download_state"); void send("/get/data/user_models");
     }, [send]);
     // Every catalog reads the probe: the per-model warnings need it, not only the TTS advice.
     useEffect(() => { ensureHardware(); }, [hardware.phase, ensureHardware]);
@@ -302,16 +255,17 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         try { await openUrl(url); setLinkError(null); }
         catch { setLinkError(url); }
     };
-    // A file in the model's repository is named by its file name (GEMMA_TERMS_OF_USE.md,
-    // LICENSE-MIT…), so several terms of one model can be told apart.
-    const linkLabel = (model: SelectedModel, url: string, i: number) => i === 0 ? t("model_downloads.model_card")
-        : url.startsWith("https://huggingface.co/") ? url.split("/").pop() : `${model.license} (${i})`;
     const request = (endpoint: string, entry: ModelCatalogRow, job: ModelDownloadJob) => send(endpoint, { id: entry.id, job_id: job.job_id });
-    const failure = (code: string) => t(`model_downloads.errors.${code}`, { defaultValue: t("model_downloads.errors.download_failed") });
     const matching = catalog?.models.filter(entry => targets.includes(entry.target) && (!only || only.includes(entry.id))) ?? [];
     const advice = Object.fromEntries(targets.map(target => [target, target === "translation" ? NO_ADVICE
         : modelAdvice(matching.filter(entry => entry.target === target), hardware, { now: Date.now(), deviceMode, reserveBytes: reserveBytes(reserve) })]));
     const memory = (value: number | null) => isNumber(value) ? `${(value / 1024 ** 3).toFixed(2)} GiB` : t('model_downloads.hardware_unknown');
+    // The models the app recommends (#1514): the setup's for the screen's language and the uses
+    // chosen, and the built-in translation model. Their cards carry the mark first in their line of
+    // badges, and their file in the list of files says it.
+    const { currentUsagePresets } = useUsagePresets();
+    // The recognition recommended is the strongest this PC runs (#517), on the engine's device.
+    const recommendations = catalogRecommendations(catalog, i18n?.language, currentUsagePresets?.data, { hardware, deviceMode });
     // A model chosen for each input is in use by the inputs whose saved file it is (#1308 ★1).
     const chosenElsewhere = (target: string) => !!chooseIn?.includes(target);
     const sourcesOf = (entry: ModelCatalogRow): readonly CaptionSource[] => {
@@ -319,8 +273,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         return path ? usedBy?.[path] ?? [] : [];
     };
     const status = (entry: ModelCatalogRow): DownloadStatus => {
-        if (!chosenElsewhere(entry.target)) return downloadStatus(entry, state.jobs[entry.id], state.downloaded, expected?.[entry.target]);
-        const shown = downloadStatus(entry, state.jobs[entry.id], state.downloaded, undefined);
+        if (!chosenElsewhere(entry.target)) return downloadStatus(entry, state.jobs[entry.id], state.downloaded, expected?.[entry.target], state.unreadable);
+        const shown = downloadStatus(entry, state.jobs[entry.id], state.downloaded, undefined, state.unreadable);
         return shown === "downloaded" && sourcesOf(entry).length ? "in_use" : shown;
     };
     // A download taken here is applied once it is ready (#1308 ★3, decided on 2026-11-28), as the
@@ -331,15 +285,12 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     const warningOf = (entry: ModelCatalogRow) => entry.target !== "translation" ? hardwareWarning(entry, hardware, { deviceMode })
         : translationMode === null ? null : hardwareWarning(entry, hardware, { deviceMode: translationMode });
     const selectedWarning = selected && warningOf(selected);
-    const selectedRestrictions = restrictionsOf(selected);
     // The bundled speech recognition server needs a VAD model too (decided on 2026-11-27, #1266):
     // a recognition model taken here takes the VAD with it, as the first-run setup does, while no
     // VAD is set. A caller that goes on by itself (onStart, the recognition fix) prepares its own.
     const vadRow = targets.includes("vad") && !onStart ? catalog?.models.find(entry => entry.target === "vad") ?? null : null;
     const vadNeeded = !!vadRow && !String(expected?.vad?.model ?? "").trim() && status(vadRow) !== "in_use" && restrictionsOf(vadRow).length === 0;
     const companion = selected?.target === "asr" && vadNeeded ? vadRow : null;
-    // The consent and every restriction ticked: only then may the review start.
-    const agreed = !!selected && canStart(selected, consent, acknowledged);
     // The cards' layout: chosen on the heading's line, except for one model asked about (the
     // translation review), which stays a list.
     const chosenLayout = useCatalogLayout();
@@ -349,60 +300,34 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // downloaded, and no review or consent comes in between; the consent was given when it was
     // downloaded. A caller that goes on once the model is there applies it itself.
     const use = (entry: ModelCatalogRow, version: string) => {
-        if (!onStart) setUsing(previous => ({ ...previous, [entry.id]: state.jobs[entry.id]?.job_id ?? null }));
-        send("/run/check_model_download", { id: entry.id, catalog_version: version });
-        onStart?.(entry.id);
+        const savedPaths = expected?.[entry.target];
+        const started = send("/run/check_model_download", { id: entry.id, catalog_version: version });
+        if (!onStart && savedPaths) follow({ id: entry.id, job: null, target: entry.target, apply: savedPaths }, started);
+        onStart?.(entry.id, started);
     };
-    // A checked model is applied once its check is ready; a check that failed says why on its card.
-    // A ready check that cannot be applied now (the field was edited, a server runs) stays ready,
-    // with its Apply button and the reason, as a finished download does.
-    useEffect(() => {
-        for (const [id, before] of Object.entries(using)) {
-            const job = state.jobs[id];
-            if (!job || job.job_id === before || activePhases.includes(job.phase)) continue;
-            const entry = catalog?.models.find(model => model.id === id);
-            const savedPaths = entry ? expected?.[entry.target] : undefined;
-            if (job.phase === "ready" && savedPaths && !blocked) {
-                if (pending) continue;
-                send("/run/apply_model_download", { id, job_id: job.job_id, expected: savedPaths });
-            }
-            setUsing(({ [id]: _done, ...rest }) => rest);
-        }
-    }, [using, state.jobs, catalog, expected, blocked, pending, send]);
     // A model chosen for an input is applied for it once its check is ready, with the saved file
     // of that input; a check that failed or was stopped applies nothing and says why on its card.
-    const assigned = sourceOutcome(assigning, state.jobs, inputs?.paths ?? { mic: "", speaker: "" });
+    // Only the check asked for here is applied: the wait follows the job the core accepted for it (#1820).
+    const assigned = sourceOutcome(assigning, state, inputs?.paths ?? { mic: "", speaker: "" });
     useEffect(() => {
         if (!assigned) return;
         setAssigning(null);
-        if (assigned !== "ended") send("/run/apply_model_download", assigned);
+        if (assigned !== "ended") void send("/run/apply_model_download", assigned);
     }, [assigned === "ended" ? "ended" : assigned?.job_id]);
     const assign = (entry: ModelCatalogRow, version: string, source: CaptionSource) => {
-        setAssigning({ id: entry.id, before: state.jobs[entry.id]?.job_id ?? null, source });
-        send("/run/check_model_download", { id: entry.id, catalog_version: version });
+        const ask = { id: entry.id, job: null, source };
+        setAssigning(ask);
+        void send("/run/check_model_download", { id: entry.id, catalog_version: version }).then(reply => setAssigning(answerAsk(ask, reply)));
     };
+    // The user asks for the files of a model on the PC to be checked (#517). The job says how it went
+    // on the card: the files match, or they do not and the card offers the download's review, which
+    // gets them again. A caller that goes on once a model is there (onStart: the recognition fix, the
+    // translation review) asks about the model it needs and offers no such check.
+    const verify = (entry: ModelCatalogRow, version: string) => void send("/run/verify_model_download", { id: entry.id, catalog_version: version });
     // Why no input can take a model now, said in the card's menu: a recognition server keeps its
     // model (the fields above wait for it too), or the page holds the paths it would replace.
     const inputsWait = inputs?.running ? t("source_models.running")
         : blocked ? t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked") : null;
-    // The VAD follows the recognition model's download, one download at a time: a VAD on the PC is
-    // checked, another downloaded with the consent given in the review; either is applied once
-    // ready (using, above). A download that failed or was stopped takes no VAD with it.
-    useEffect(() => {
-        for (const [id, next] of Object.entries(following)) {
-            const job = state.jobs[id];
-            if (!job || job.job_id === next.before || activePhases.includes(job.phase)) continue;
-            const vad = catalog?.models.find(model => model.id === next.id);
-            if (["ready", "applied"].includes(job.phase) && vad) {
-                if (pending || Object.values(state.jobs).some(other => activePhases.includes(other.phase))) continue;
-                setUsing(previous => ({ ...previous, [vad.id]: state.jobs[vad.id]?.job_id ?? null }));
-                if (next.onPc) send("/run/check_model_download", { id: vad.id, catalog_version: next.version });
-                else send("/run/start_model_download", { id: vad.id, consent: true, catalog_version: next.version });
-            }
-            setFollowing(({ [id]: _done, ...rest }) => rest);
-        }
-    }, [following, state.jobs, catalog, pending, send]);
-
     // The model a caller asks about (reviewAtOnce, `only`): its review opens once the catalog is
     // here, when the model is one file not on the PC, as its card's 「取得内容を確認」 would open it.
     // A model with several files keeps its card, where the file is chosen first.
@@ -420,13 +345,21 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
     // One card: the chosen file of a model, its facts and its download. `version` is the catalog's.
     const card = (target: string, family: CatalogFamily<ModelCatalogRow>, version: string) => {
         const hint = advice[target];
+        // A file a server could not use is shown first, as the one in use is: it is the one to get again (#517).
         const current = family.rows.find(entry => entry.id === choices[family.key])
-            ?? firstVariant(family.rows, hint.recommended, entry => status(entry) === "in_use");
+            ?? firstVariant(family.rows, hint.recommended, entry => ["in_use", "unreadable"].includes(status(entry)));
         const job = state.jobs[current.id];
         const shownStatus = status(current);
         const downloaded = ["downloaded", "in_use"].includes(shownStatus);
+        // A check or a verification of the files on the PC found them changed: getting them again is
+        // a download, reviewed, even for the model in use (#517).
+        const changed = job?.phase === "failed" && ["model_files_changed", "model_not_downloaded"].includes(job.error_code ?? "");
         // Ready to use: nothing to check or prepare, so no button offers it (#947).
-        const prepared = isPrepared(current.target, shownStatus, !!usable?.includes(current.id));
+        const prepared = !changed && isPrepared(kinds, current.target, shownStatus, !!usable?.includes(current.id));
+        // Its files are on the PC and no job of it runs or waits to be applied: they can be checked (#517).
+        const verifiable = !onStart && !!state.downloaded?.[current.id] && !activePhases.includes(job?.phase) && job?.phase !== "ready";
+        // A verification that passed leaves nothing to do: the card reads as it did before it.
+        const settled = !job || job.phase === "verified";
         // A download of another file of this model keeps its progress and actions in view.
         const others = family.rows.filter(entry => entry.id !== current.id &&
             (activePhases.includes(state.jobs[entry.id]?.phase) || state.jobs[entry.id]?.phase === "ready"));
@@ -434,26 +367,23 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         const label = familyLabel(current);
         const warning = warningOf(current);
         const fits = !!hint.recommended && family.rows.some(entry => entry.id === hint.recommended);
+        const recommendation = family.rows.map(entry => recommendations.get(entry.id)).find(item => item !== undefined);
         const jobView = (entry: ModelCatalogRow, own: boolean) => {
             const job = state.jobs[entry.id], active = activePhases.includes(job?.phase);
             if (!job) return null;
             const savedPaths = expected?.[entry.target];
             return <div key={entry.id} className={styles.download_entry}>
-                <EnvReadout tone={job.phase === "ready" ? "active" : job.phase === "failed" ? "failed" : "neutral"}
-                    progress={active && job.phase !== "cancelling" ? "working" : ["ready", "applied"].includes(job.phase) ? "done" : undefined}>
-                    <p>{!own && `${entry.name}: `}{t(`model_downloads.phase_${job.phase}`)}{active && ` · ${gib(job.received_bytes)} / ${gib(job.total_bytes)}`}</p>
-                </EnvReadout>
-                {/* The bar spans the card under its readout; the actions share one row below. */}
-                {active && <Progress aria-label={t("model_downloads.progress")} value={job.received_bytes} max={job.total_bytes} />}
-                {job.error_code && <p role="alert">{failure(job.error_code)}</p>}
+                {jobProgress(t, job, own ? undefined : entry.name)}
                 {job.phase === "ready" && <p>{t(!chosenElsewhere(entry.target) ? "model_downloads.apply_hint"
                     : inputs ? "model_catalog.choose_input" : "model_catalog.choose_above")}</p>}
+                {/* The kit's buttons, as chat reading's cards have (#1636 ★2): Cancel plain, Apply primary. */}
                 {(active || job.phase === "ready") && <div className={styles.actions}>
-                    {active && <button type="button" disabled={job.phase === "cancelling" || !!pending?.some(request =>
+                    {active && <Button disabled={job.phase === "cancelling" || !!pending?.some(request =>
                         request.endpoint !== "/run/apply_model_download" || request.id !== entry.id || request.job_id !== job.job_id)}
-                        onClick={() => request("/run/cancel_model_download", entry, job)}>{t("model_downloads.cancel")}</button>}
-                    {job.phase === "ready" && !chosenElsewhere(entry.target) && <button type="button" className="primary" disabled={busy || !!blocked || !savedPaths}
-                        onClick={() => send("/run/apply_model_download", { id: entry.id, job_id: job.job_id, expected: savedPaths })}>{t("model_downloads.apply")}</button>}
+                        onClick={() => request("/run/cancel_model_download", entry, job)}>{t("model_downloads.cancel")}</Button>}
+                    {job.phase === "ready" && !chosenElsewhere(entry.target) && <Button tone="primary" disabled={busy || !!blocked || !savedPaths}
+                        onClick={() => send("/run/apply_model_download", { id: entry.id, job_id: job.job_id, expected: savedPaths,
+                            ...(applySource && { source: applySource }) })}>{t("model_downloads.apply")}</Button>}
                 </div>}
                 {job.phase === "ready" && blocked && <p>{t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked")}</p>}
             </div>;
@@ -467,7 +397,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         // hardware's value (DESIGN.md "Components", #1266 A-6).
         const profileMemory = current.profile && isNumber(current.profile.memory_bytes) ? t("model_catalog.memory",
             { memory: gib(current.profile.memory_bytes), device: current.profile.memory_measured_on }) : null;
-        const checks = record && showsValidation(current) ? [
+        const checks = record && showsValidation(kinds, current) ? [
             // A tier's own wording where the speech models' (a GPU, a provider's figure) does not fit.
             measured !== null && `${t(`model_downloads.tier_${record.tier}`)} · ${t([`model_downloads.memory_reference_${record.tier}`, 'model_downloads.memory_reference'])}: ${memory(measured)}`,
             // A check that names no device (the voice changer's) says what it covered in its scope.
@@ -492,7 +422,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 <Select aria-label={t("model_catalog.variant_of", { model: label })} value={current.id}
                     onChange={event => setChoices(previous => ({ ...previous, [family.key]: event.target.value }))}>
                     {family.rows.map(entry => <SelectOption key={entry.id} value={entry.id}>
-                        {[variantLabel(entry), gib(entry.total_bytes), entry.speech?.default && t("model_downloads.asr_type_default"),
+                        {[variantLabel(entry), fileSize(entry.total_bytes), entry.speech?.default && t("model_downloads.asr_type_default"),
+                            recommendations.has(entry.id) && t("recommended.file"),
                             ["downloaded", "in_use"].includes(status(entry)) && t(`model_catalog.status.${status(entry)}`),
                             warningOf(entry) && t("model_catalog.hardware_warning.option")].filter(Boolean).join(" · ")}
                     </SelectOption>)}
@@ -500,13 +431,15 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             {/* One file: its type as the first fact, in the terms' column and the values'. */}
             {family.rows.length === 1 && variantLabel(current) !== current.name &&
                 <p className={styles.variant}><span>{t("model_catalog.variant")}</span><span>{variantLabel(current)}</span></p>}
+            {/* A VOICEVOX voice pack: the characters it holds (ADR-019), and those whose terms limit
+                how the voice may be used (Issue #1747), which its review asks about. */}
+            {voicesOf(current).length > 0 && <p>{t("model_catalog.voicevox_characters", { names: voicesOf(current).map(voice => voice.name).join(", ") })}</p>}
+            {limitedCharacters(current).length > 0 && <p>{t("model_catalog.voicevox_limited", { names: limitedCharacters(current).join(", ") })}</p>}
         </>;
         const factsGuidance = guidanceHint ? guidance : undefined;
         // Only after the user picks another file; the file in use shown first is not a choice.
         const manualChoice = choices[family.key] && hint.recommended && family.rows.some(entry => entry.id === hint.recommended) && current.id !== hint.recommended &&
             <p>{t('model_downloads.manual_choice')}</p>;
-        // A check of the files on the PC found them changed: getting them again is a download, reviewed.
-        const changed = job?.phase === "failed" && ["model_files_changed", "model_not_downloaded"].includes(job.error_code ?? "");
         // A model chosen for each input (#1308 ★1): in its input's field above, and, with `inputs`,
         // from its card, for the input the user picks.
         const choosesAbove = chosenElsewhere(current.target);
@@ -514,7 +447,9 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
         // Its card chooses it for an input while it is on the PC (or checked and not applied) and
         // an input does not use it yet: its "Use this model" opens the menu of the two inputs.
         const choosesInput = choosesAbove && !!inputs && !changed && (downloaded || shownStatus === "ready") && usedFor.length < 2;
-        const useHint = downloaded && !prepared && !job && (!choosesAbove || shownStatus === "downloaded") &&
+        // A server could not use its file (#517): its download, reviewed, gets it again in the same place.
+        const unreadableHint = shownStatus === "unreadable" && <p>{t("model_catalog.unreadable")}</p>;
+        const useHint = downloaded && !prepared && settled && (!choosesAbove || shownStatus === "downloaded") &&
             <p>{t(!choosesAbove ? "model_catalog.use_hint" : inputs ? "model_catalog.choose_input" : "model_catalog.choose_above")}</p>;
         // The card's main action is pressed anywhere on it (#1254): a model on the PC is used (a
         // recognition model, for the input chosen in its menu), one that is not has its download
@@ -528,6 +463,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             {guidance.map(line => <p key={line}>{line}</p>)}
         </Fold>;
         // What runs comes first, with its own actions; the card's actions follow, as before.
+        const missedVad = String(expected?.vad?.model ?? "").trim() ? undefined : family.rows.map(entry => missed[entry.id])
+            .find(item => !!item && (state.jobs[item.id]?.job_id ?? null) === item.before);
         const run = <>
             {jobView(current, true)}
             {others.map(entry => jobView(entry, false))}
@@ -537,67 +474,51 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 const vadJob = vad && state.jobs[vad.id];
                 return vad && vadJob && (activePhases.includes(vadJob.phase) || vadJob.phase === "ready" || vadJob.phase === "failed") ? jobView(vad, false) : null;
             })()}
+            {/* The VAD that could not be started with a file of this model (#517), whichever file the card
+                shows now: why, and where to get it, while no VAD is set and the VAD has no job of its own since. */}
+            {missedVad && <p role="alert">{t("model_downloads.with_vad_failed", { reason: resolveErrorText(t, missedVad.code, "model_download"),
+                section: t("model_catalog.group.vad") })}</p>}
             <div className={styles.actions}>
                 {choosesInput ? <InputChoice name={label} id={current.id} used={usedFor} waiting={inputsWait} disabled={busy}
                     className={press} onChoose={source => assign(current, version, source)} />
                 : !prepared && !(choosesAbove && downloaded && !changed) && (downloaded && !changed
                     // On the PC: used at once, with its files checked (#1263). Its Apply needs the
-                    // saved paths and an unchanged field, as a download's does.
-                    ? <button type="button" className={press ? `primary ${press}` : "primary"} data-use-model={current.id}
+                    // saved paths and an unchanged field, as a download's does. Both are the kit's
+                    // buttons, as chat reading's cards have (#1636 ★2): Use primary, the review plain.
+                    ? <Button tone="primary" className={press} data-use-model={current.id}
                         aria-label={t("model_catalog.use_named", { name: label })}
                         disabled={busy || (!onStart && (!!blocked || !expected?.[current.target]))}
-                        onClick={() => use(current, version)}>{t("model_catalog.use")}</button>
-                    : <button type="button" className={press} aria-label={t("model_catalog.review_named", { name: label })} disabled={busy} onClick={() => {
+                        onClick={() => use(current, version)}>{t("model_catalog.use")}</Button>
+                    : <Button className={press} aria-label={t("model_catalog.review_named", { name: label })} disabled={busy} onClick={() => {
                         setConsent(false);
                         setAcknowledged([]);
                         setSelected({ ...current, catalog_version: version });
-                    }}>{t("model_downloads.review")}</button>)}
+                    }}>{t("model_downloads.review")}</Button>)}
                 {/* The TTS models: a short sentence on the monitor output only; the RVC models: that sentence converted (#415). */}
                 <AuditionButton target={target} status={shownStatus} entry={current.id} values={audition?.values} input={audition?.input} />
+                {/* Last: it only reads the files, and is seldom needed (#517). */}
+                {verifiable && <VerifyFiles name={label} disabled={busy} onVerify={() => verify(current, version)} />}
             </div>
             {/* Why Use waits, as a ready download's Apply says it. */}
-            {!prepared && downloaded && !changed && !onStart && blocked && !job && !choosesAbove &&
+            {!prepared && downloaded && !changed && !onStart && blocked && settled && !choosesAbove &&
                 <p>{t(blocked === "edited" ? "model_downloads.blocked_edited" : "model_downloads.blocked")}</p>}
         </>;
         const auditionNote = <AuditionNote target={target} status={shownStatus} entry={current.id} values={audition?.values} input={audition?.input} />;
-        // The card's parts in the order they are read (#614): what it is, its state and a warning,
-        // the file and its facts, then what runs and what can be done. In the grid a card keeps
-        // what it is, its size and hardware, and what can be done; the file's choice, the
-        // languages, the terms and the notes are in its fold.
-        return <Card as="li" key={family.key} data-model-download tabIndex={-1} role="group" aria-label={label}
-            active={shownStatus === "in_use"} data-status={shownStatus} className={pressable ? cardPress.pressable : undefined}>
-            <CardHeader>
-                {/* The name and the state on one line, so every card's state is at the same place;
-                    what speaks for or against the model under it. */}
-                <div className={styles.card_head}>
-                    <CardTitle>{label}</CardTitle>
-                    <StatusBadge status={shownStatus} sources={sourcesOf(current)} />
-                </div>
-                {(suggested.length > 0 || fits || warning) && <div className={styles.card_badges}>
-                    {suggested.length > 0 && <Badge tone="accent">{recommended}</Badge>}
-                    {fits && <Badge tone="accent">{t("model_catalog.fits_memory")}</Badge>}
-                    {warning && <WarningBadge />}
-                </div>}
-                {current.profile?.summary && <CardDescription>{t(`model_downloads.summary.${current.profile.summary}`)}</CardDescription>}
-                {!grid && warning && <WarningNote warning={warning} />}
-            </CardHeader>
-            {grid && <ModelFacts entry={current} guidance={factsGuidance} part="key" className={styles.card_key} />}
-            {grid
-                ? <CatalogFacts layout="grid" summary={variantLabel(current) !== current.name
-                    ? t("model_catalog.layout.facts_of", { file: variantLabel(current) }) : undefined}>
-                    {warning && <WarningNote warning={warning} />}
-                    {file}<ModelFacts entry={current} part="rest" />{manualChoice}{useHint}
-                    {auditionNote}
-                    {guidanceFold}
-                </CatalogFacts>
-                : <CardContent>{file}<ModelFacts entry={current} guidance={factsGuidance} />{manualChoice}</CardContent>}
-            <CardFooter>
-                {run}
-                {!grid && useHint}
-                {!grid && auditionNote}
-                {!grid && guidanceFold}
-            </CardFooter>
-        </Card>;
+        // The card's parts in the order they are read (#614), laid out as chat reading's are
+        // (catalogCard.tsx): in the grid, the file's choice, the languages, the terms and the notes
+        // are in its fold. A model the app recommends (#1514) carries the mark first in its badges.
+        return modelCard({ id: family.key, name: label, entry: current, status: shownStatus, sources: sourcesOf(current), layout, pressable,
+            // The badges are the line's own items, the recommendation's first.
+            badges: (recommendation || suggested.length > 0 || fits || warning) && [
+                recommendation && <RecommendedBadge key="recommended" reason={recommendation.reason} />,
+                suggested.length > 0 && <Badge key="suggested" tone="accent">{recommended}</Badge>,
+                fits && <Badge key="fits" tone="accent">{t("model_catalog.fits_memory")}</Badge>,
+                warning && <WarningBadge key="warning" />,
+            ],
+            description: current.profile?.summary && t(`model_downloads.summary.${current.profile.summary}`),
+            warning: warning && <WarningNote warning={warning} />, guidance: factsGuidance,
+            factsSummary: variantLabel(current) !== current.name ? t("model_catalog.layout.facts_of", { file: variantLabel(current) }) : undefined,
+            before: file, after: manualChoice, run, notes: <>{unreadableHint}{useHint}{auditionNote}{guidanceFold}</> });
     };
 
     return <section ref={section} tabIndex={-1} className={styles.container} aria-label={t("model_downloads.title")}>
@@ -609,14 +530,15 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 <SelectOption value="alone">{t('model_downloads.headroom_alone')}</SelectOption>
             </Select></label>
             <div className={` ${styles.control_column}`}>
-                <button type="button" disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
-                    {t('model_downloads.hardware_refresh')}</button>
+                <Button disabled={hardware.phase === 'probing'} onClick={() => send('/run/refresh_model_download_hardware', {})}>
+                    {t('model_downloads.hardware_refresh')}</Button>
                 {hardware.phase === 'probing' && <span aria-busy="true">{t('model_downloads.hardware_probing')}</span>}
             </div>
         </>}
         {catalog && targets.map(target => {
             const families = catalogFamilies(matching.filter(entry => entry.target === target));
-            const own = !!USER_MODEL_FILES[target];
+            const roles = userModelFiles(kinds, target);
+            const own = roles.length > 0;
             if (!families.length && !own) return null;
             const hint = advice[target], tts = ttsTargets.includes(target);
             const heading = `model-catalog-${target}`;
@@ -645,7 +567,7 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 {/* The models of one's own sit in the same list, after the reviewed ones (#403). */}
                 <CatalogList layout={layout}>
                     {families.map(family => card(target, family, catalog.catalog_version))}
-                    {own && <UserModelCards target={target} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
+                    {own && <UserModelCards target={target} roles={roles} expected={expected} blocked={blocked} busy={busy} layout={layout} audition={audition} />}
                 </CatalogList>
                 {own && <UserModelRegistration target={target} busy={busy} />}
             </CatalogSection>;
@@ -654,60 +576,32 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             <p>{t('model_downloads.memory_boundary')}</p>
         </Fold>}
         {engines && targets.includes("japanese") && <EngineCatalog layout={layout} />}
-        {/* Named by its title, without a description, as before the kit (D-23, D-43). */}
-        {selected && <Dialog ref={dialog} open={!!selected} onOpenChange={close} aria-describedby={undefined}>
-            <DialogHeader>
-                <DialogTitle>{t("model_downloads.warning_title")}</DialogTitle>
-                {/* One line per file: its name, license and size (decided on 2026-11-27, #1266). */}
-                {[selected, ...(companion ? [companion] : [])].map(model =>
-                    <p key={model.id}>{[model.name, model.license, fileSize(model.total_bytes)].filter(Boolean).join(" · ")}</p>)}
-                {companion && <p>{t("model_downloads.with_vad")}</p>}
-                {selectedRestrictions.map(kind => <RestrictionNote key={kind} kind={kind} license={selected.license} id={`${restrictionId}-${kind}`} />)}
-                {selectedWarning && <WarningNote warning={selectedWarning} />}
-                <p>{t(`model_downloads.notice_${selected.notice}`)}</p>
-                {selected.target === "rvc" && <p>{t("model_downloads.rvc_requirements")}</p>}
-                {selected.target === "vad" && <p>{t("model_downloads.vad_requirements")}</p>}
-                {selected.target === "diarization" && <p>{t("model_downloads.diarization_requirements")}</p>}
-                <p>{t("model_downloads.connection_notice")}</p>
-                {/* The rest is in the breakdown (#1266): who provides it, its pages, where it goes,
-                    each file's exact size, and what the download does not do. */}
-                <Fold size="link" summary={t("model_downloads.breakdown")}>
-                    {[selected, ...(companion ? [{ ...companion, catalog_version: selected.catalog_version }] : [])].map(model => <div key={model.id}>
-                        {companion && <p><strong>{model.name}</strong></p>}
-                        {model.provider && <p>{t("model_downloads.provider", { provider: model.provider })}</p>}
-                        <p>{t("model_downloads.source")}: <a href={model.source} onClick={event => openLink(event, model.source)} target="_blank" rel="noreferrer">{model.repo}</a></p>
-                        <p>{t("model_downloads.license_links")}: {model.licenses.map((url, i) => <span key={url}> <a href={url} onClick={event => openLink(event, url)} target="_blank" rel="noreferrer">{linkLabel(model, url, i)}</a> </span>)}</p>
-                        <p>{t("model_downloads.destination")}: <code style={{ overflowWrap: "anywhere" }}>{model.destination}</code></p>
-                        <ul className={styles.dialog_files}>{model.artifacts.map(file => <li key={file.filename}>{file.filename} · {bytes(file.size, t)}</li>)}</ul>
-                    </div>)}
-                    <p>{t("model_downloads.no_start")}</p>
-                </Fold>
-                {linkError && <div role="alert"><p>{t("model_downloads.link_error")}</p><code style={{ overflowWrap: "anywhere" }}>{linkError}</code></div>}
-            </DialogHeader>
-            <label className={styles.checkLabel}><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />{t("model_downloads.consent")}</label>
-            {/* One more checkbox per restriction, each ticked on its own (#411). */}
-            {selectedRestrictions.filter(kind => RESTRICTION_KINDS.includes(kind)).map(kind => <label key={kind} className={styles.checkLabel}>
-                <input type="checkbox" checked={acknowledged.includes(kind)} aria-describedby={`${restrictionId}-${kind}`}
-                    onChange={event => acknowledge(kind, event.target.checked)} />
-                {t(`model_downloads.restriction.${kind}.acknowledge`, { license: selected.license })}</label>)}
-            <DialogFooter>
-                <Button autoFocus onClick={close}>{t("model_downloads.back")}</Button>
-                <Button tone="primary" disabled={!agreed || busy} onClick={() => {
-                    if (!agreed || busy) return;
-                    if (appliesOnceReady(selected)) setUsing(previous => ({ ...previous, [selected.id]: state.jobs[selected.id]?.job_id ?? null }));
-                    send("/run/start_model_download", startRequest(selected, acknowledged)); onStart?.(selected.id);
-                    if (askedReview.current) askedReview.current = "started";
-                    // The VAD follows with the same consent (#1266).
-                    if (companion) {
-                        setFollowing(previous => ({ ...previous, [selected.id]: { id: companion.id, version: selected.catalog_version,
-                            onPc: status(companion) === "downloaded", before: state.jobs[selected.id]?.job_id ?? null } }));
-                        setPaired(previous => ({ ...previous, [selected.id]: companion.id }));
-                    }
-                    close();
-                }}>{t("model_downloads.start")}</Button>
-            </DialogFooter>
-        </Dialog>}
-        {error && <p role="alert">{t([`user_models.errors.${error}`, `model_downloads.errors.${error}`, "model_downloads.errors.download_failed"])}</p>}
-        {!catalog && <button type="button" onClick={() => send("/get/data/model_download_catalog")}>{t("voice.retry")}</button>}
+        {/* The review, as chat reading's (catalogCard.tsx), with what this page's uses add: the VAD
+            that comes with a recognition model, a warning that the model may be too heavy, what the use
+            requires and what the download does not do. */}
+        {selected && modelReview({ t, dialog, onClose: close, selected, companion,
+            withFiles: companion && <p>{t("model_downloads.with_vad")}</p>,
+            warning: selectedWarning && <WarningNote warning={selectedWarning} />,
+            requirements: ["rvc", "vad", "diarization"].includes(selected.target) && <p>{t(`model_downloads.${selected.target}_requirements`)}</p>,
+            breakdownEnd: <p>{t("model_downloads.no_start")}</p>,
+            consent, setConsent, acknowledged, acknowledge, restrictionId, language: i18n?.language, linkError, openLink, busy,
+            onStart: () => {
+                const savedPaths = expected?.[selected.target];
+                const started = send("/run/start_model_download", startRequest(selected, acknowledged));
+                onStart?.(selected.id, started);
+                if (askedReview.current) askedReview.current = "started";
+                // Applied once ready, and the VAD follows with the same consent (#1266): only the
+                // job the core accepted for this start (#1820).
+                const apply = appliesOnceReady(selected) ? savedPaths : undefined;
+                if (apply || companion) follow({ id: selected.id, job: null, target: selected.target, ...(apply && { apply }),
+                    ...(companion && { companion: { id: companion.id, version: selected.catalog_version,
+                        onPc: status(companion) === "downloaded", ...(expected?.vad && { expected: expected.vad }) } }) }, started);
+                close();
+            } })}
+        {error && <p role="alert">{resolveErrorText(t, error, "user_model")}</p>}
+        {/* In a row of its own, so the kit's Button keeps its width in the section's grid. */}
+        {!catalog && <div className={styles.actions}>
+            <Button onClick={() => send("/get/data/model_download_catalog")}>{t("model_downloads.reload_catalog")}</Button>
+        </div>}
     </section>;
 };

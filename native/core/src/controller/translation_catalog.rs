@@ -21,40 +21,27 @@
 
 use super::languages::LOCAL_ENGINE;
 use super::routes::{Builder, OPEN, WAIT};
+use super::translation_registry as registry;
 use super::{Core, ok};
 use crate::config::Kept;
+use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
+use crate::protocol::input::{Text, WeightChoice};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
 use astarot_ops::downloads::translation_catalog::{self as catalog, TranslationCatalog, codes};
 use astarot_translation::providers::Provider;
+use crate::config::keys;
 
 /// The engine the API entries switch.
 const COMPATIBLE_ENGINE: &str = "OpenAI_Compatible";
-/// An OpenAI-compatible entry needs a key, as the engine it switches does.
-pub const KEY_REQUIRED: &str = "translation_catalog_key_required";
-/// The entry's key is neither in memory nor in the secret store.
-pub const KEY_MISSING: &str = "translation_catalog_key_missing";
-/// The secret store could not be read now (locked, not running, a file it cannot read): the
-/// key may well be there, so nothing is changed.
-pub const KEY_UNREADABLE: &str = "translation_catalog_key_unreadable";
-/// The entry cannot be used now: its folder is gone or its runtime or protocol is unknown.
-pub const UNUSABLE: &str = "translation_catalog_unusable";
-/// The engine entry is the selected local model: choose another before removing it.
-pub const IN_USE: &str = "translation_catalog_in_use";
-/// The address did not answer, or did not accept the key.
-pub const CONNECT_FAILED: &str = "translation_catalog_connect_failed";
-/// Switching the local model failed.
-pub const USE_FAILED: &str = "translation_catalog_use_failed";
-/// The API entry's model is not in the endpoint's list; another model was chosen.
-pub const MODEL_NOT_LISTED: &str = "translation_catalog_model_not_listed";
-/// The codes answered with 409: the request may pass once the state changes.
-const CONFLICTS: [&str; 4] = [IN_USE, UNUSABLE, KEY_UNREADABLE, codes::EXISTS];
-
+/// A refusal with its status ([`crate::errors::refusal_status`]): 409 for a state that may pass
+/// (`translation_catalog_in_use`, `translation_catalog_unusable`,
+/// `translation_catalog_key_unreadable` and `codes::EXISTS`), 400 otherwise.
 fn failure(code: &str) -> Reply {
-    Reply::status(if CONFLICTS.contains(&code) { 409 } else { 400 }, json!({ "error_code": code }))
+    Reply::status(crate::errors::refusal_status(code), json!({ "error_code": code }))
 }
 
 fn code_of(error: Error) -> &'static str {
@@ -67,30 +54,17 @@ fn key_entry(id: &str) -> String {
 }
 
 /// The runtimes this build can run: `onnx` with the `onnx-translation` feature, and `llamacpp`
-/// where llama.cpp's server can be set up (Windows and Linux on x86-64, ADR-015).
+/// where llama.cpp's server can be set up (Windows and Linux on x86-64, ADR-015), as each
+/// registered runtime says ([`super::translation_registry`]).
 fn runtimes() -> Vec<&'static str> {
-    catalog::RUNTIMES
-        .into_iter()
-        .filter(|runtime| if *runtime == catalog::LLAMACPP { super::translation_llama::offered() } else { cfg!(feature = "onnx-translation") })
-        .collect()
+    catalog::RUNTIMES.into_iter().filter(|name| (registry::runtime(name).offered)()).collect()
 }
 
-/// Checks an engine entry's folder or file before it is added (`onnx`: the folder holds a model with a
-/// language the entry offers; `llamacpp`: the file is a Gemma 3 GGUF file).
+/// Checks an engine entry's folder or file before it is added, as its runtime does (`onnx`: the
+/// folder holds a model with a language the entry offers; `llamacpp`: the file is a Gemma 3 GGUF
+/// file).
 fn inspect_engine(row: &Value) -> Result<(), &'static str> {
-    if row["runtime"] == catalog::LLAMACPP {
-        return super::translation_llama::inspect(row);
-    }
-    #[cfg(feature = "onnx-translation")]
-    {
-        let folder = std::path::Path::new(row["folder"].as_str().unwrap_or_default());
-        super::translation_onnx::inspect(folder, row)
-    }
-    #[cfg(not(feature = "onnx-translation"))]
-    {
-        let _ = row;
-        Err(codes::RUNTIME_UNSUPPORTED)
-    }
+    (registry::runtime(row["runtime"].as_str().unwrap_or_default()).inspect)(row)
 }
 
 fn entry_weight(id: &str) -> String {
@@ -110,9 +84,9 @@ impl Core {
     pub(crate) fn translation_catalog_view(&self) -> Value {
         let config = self.config();
         let state = self.translation_catalog().state();
-        let selected = config.get_str("CTRANSLATE2_WEIGHT_TYPE");
-        let present = config.get("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT");
-        let weights = config.get("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST");
+        let selected = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);
+        let present = config.read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
+        let weights = config.read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST);
         let entries = state["entries"].as_array().cloned().unwrap_or_default();
 
         let mut engine: Vec<Value> = weights
@@ -124,7 +98,7 @@ impl Core {
             .map(|weight| {
                 json!({
                     "id": weight, "weight": weight, "origin": "builtin",
-                    "name": weight, "runtime": "onnx",
+                    "name": weight, "runtime": registry::runtimes()[0].name,
                     "non_commercial": super::lifecycle::non_commercial(weight),
                     "available": present[weight] == true, "in_use": weight == selected,
                 })
@@ -145,9 +119,9 @@ impl Core {
             engine.push(Value::Object(item));
         }
 
-        let status = config.get("SELECTABLE_TRANSLATION_ENGINE_STATUS");
+        let status = config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
         let mut api: Vec<Value> = config
-            .get("SELECTABLE_TRANSLATION_ENGINE_LIST")
+            .read_json(keys::SELECTABLE_TRANSLATION_ENGINE_LIST)
             .as_array()
             .into_iter()
             .flatten()
@@ -161,9 +135,9 @@ impl Core {
                 })
             })
             .collect();
-        let url = config.get_str("OPENAI_COMPATIBLE_URL");
-        let model = config.get("SELECTED_OPENAI_COMPATIBLE_MODEL");
-        let keyed = config.get("AUTH_KEYS")[COMPATIBLE_ENGINE].as_str().is_some_and(|k| !k.is_empty());
+        let url = config.read(keys::OPENAI_COMPATIBLE_URL);
+        let model = config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
+        let keyed = config.read(keys::AUTH_KEYS).has(COMPATIBLE_ENGINE);
         for entry in entries.iter().filter(|e| e["group"] == "api") {
             let mut item = entry.as_object().cloned().unwrap_or_default();
             let same_model = entry["model"] == "" || entry["model"] == model;
@@ -195,21 +169,21 @@ impl Core {
         let config = self.config();
         let env = config.environment();
         let ids = super::translation::weight_ids(env);
-        let before = config.get("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT");
+        let before = config.read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
         let dict: Map<String, Value> = ids
             .iter()
             .map(|id| {
                 // A built-in weight keeps what start-up and the downloads found.
                 let present = if id.starts_with("user:") || before.get(id).is_none() {
-                    (self.services().translation_weight_available)(id) || super::translation::default_weight_available(env, id)
+                    (self.services().translation.weight_available)(id) || super::translation::default_weight_available(env, id)
                 } else {
                     before[id] == true
                 };
                 (id.clone(), json!(present))
             })
             .collect();
-        config.put("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST", json!(ids));
-        config.put("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT", Value::Object(dict));
+        config.store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST, json!(ids));
+        config.store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, Value::Object(dict));
     }
 
     /// Adds an entry. Engine: `{group, name, runtime, folder, languages?}` (`llamacpp`: `file` in
@@ -242,7 +216,7 @@ impl Core {
                 return failure(codes::URL_INVALID);
             }
             if key.is_none() {
-                return failure(KEY_REQUIRED);
+                return failure(UiErrorCode::TranslationCatalogKeyRequired.as_str());
             }
         } else if let Err(code) = inspect_engine(&row) {
             return failure(code);
@@ -273,8 +247,8 @@ impl Core {
         let Some(id) = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("id")).and_then(Value::as_str) else {
             return failure(codes::INVALID);
         };
-        if self.config().get_str("CTRANSLATE2_WEIGHT_TYPE") == entry_weight(id) {
-            return failure(IN_USE);
+        if self.config().read(keys::CTRANSLATE2_WEIGHT_TYPE) == entry_weight(id) {
+            return failure(UiErrorCode::TranslationCatalogInUse.as_str());
         }
         let removed = match self.translation_catalog().remove(data) {
             Ok((removed, _)) => removed,
@@ -301,37 +275,37 @@ impl Core {
             Err(error) => return failure(code_of(error)),
         };
         if catalog::view(&entry)["status"] != "ok" {
-            return failure(UNUSABLE);
+            return failure(UiErrorCode::TranslationCatalogUnusable.as_str());
         }
         if entry["group"] == "engine" {
             let weight = entry_weight(id);
             self.refresh_translation_weights();
-            if self.config().get("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT")[&weight] != true {
-                return failure(UNUSABLE);
+            if self.config().read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT)[&weight] != true {
+                return failure(UiErrorCode::TranslationCatalogUnusable.as_str());
             }
-            if self.set_weight_type(&json!(weight)).status != 200 {
-                return failure(USE_FAILED);
+            if self.set_weight_type(WeightChoice { weight: weight.to_string(), accepted: false }).status != 200 {
+                return failure(UiErrorCode::TranslationCatalogUseFailed.as_str());
             }
             return ok(self.translation_catalog_view());
         }
         // The key held in memory when the store did not take it, else the store's.
         let key = match self.config().secret(&key_entry(id)) {
             Ok(Some(key)) => key,
-            Ok(None) => return failure(KEY_MISSING),
+            Ok(None) => return failure(UiErrorCode::TranslationCatalogKeyMissing.as_str()),
             // Locked or not answering: a temporary failure, not a missing key (ADR-013).
-            Err(_) => return failure(KEY_UNREADABLE),
+            Err(_) => return failure(UiErrorCode::TranslationCatalogKeyUnreadable.as_str()),
         };
         let url = entry["url"].clone();
         if self.set_compatible_key_and_url(&json!({ "url": url, "auth_key": key })).status != 200 {
-            return failure(CONNECT_FAILED);
+            return failure(UiErrorCode::TranslationCatalogConnectFailed.as_str());
         }
         // The connection chose a model already (the saved one if listed, else the first); the
         // entry's model replaces it when the endpoint lists it.
         let model = entry["model"].as_str().unwrap_or_default();
-        let listed = model.is_empty() || self.set_model(Provider::OpenAiCompatible, &json!(model)).status == 200;
+        let listed = model.is_empty() || self.set_model(Provider::OpenAiCompatible, Text(model.to_string())).status == 200;
         let mut view = self.translation_catalog_view();
         if !listed {
-            view["warning"] = json!(MODEL_NOT_LISTED);
+            view["warning"] = json!(UiErrorCode::TranslationCatalogModelNotListed.as_str());
         }
         ok(view)
     }

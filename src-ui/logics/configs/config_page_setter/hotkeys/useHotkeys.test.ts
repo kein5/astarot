@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test, vi } from "vitest";
-import { hooks, loadModule } from "../../../test/hookHarness.ts";
+import { hooks, loadModule, unchecked, windowState } from "../../../test/hookHarness.ts";
 import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
+import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
+import type { IpcReply } from "../../../common/inFlightRequests.ts";
 
 // The stand-ins' shared state (made in setup below), as the tests script and read it.
 type Handler = (event: { payload: unknown }) => void;
@@ -41,6 +43,8 @@ interface StubState {
     registerGate?: unknown;
     unregisterGate?: unknown;
     listenGate?: Promise<unknown> | null;
+    // The core's answer to a key write: true (or none) for one it took, false for one that could not
+    // be sent, or how the request ended (IpcReply).
     writeGate?: unknown;
     bind?: (args: unknown) => unknown;
     minimized?: boolean;
@@ -49,6 +53,10 @@ interface StubState {
     minimizeFails?: boolean;
     unminimizeFails?: boolean;
     unregisterFails?: boolean;
+    // The saved phrases' experimental feature (#445).
+    savedPhrasesOn?: boolean;
+    // The proxy conversation's experimental feature (#1565).
+    proxyOn?: boolean;
     restoreFails?: boolean;
     platformFails?: boolean;
     showFails?: boolean;
@@ -93,7 +101,7 @@ async function setup() {
     const state: StubState = { ready: true, settings: false, updating: false, actions: [], notices: [],
         registered: new Map(), removed: [], writes: [], calls: [], plugin: [], events: [],
         handlers: new Set(), lostHandlers: new Set(), notRestoredHandlers: new Set(),
-        warnings: [], removals: 0, cleanups: [], disposers: [], hotkeys: { open_quick_chat: ["Ctrl", "Q"] } };
+        warnings: [], removals: 0, cleanups: [], disposers: [], hotkeys: { open_quick_chat: ["Ctrl", "Q"] }, savedPhrasesOn: true };
     // Vite's hot module replacement: what a module instance leaves for the next one.
     const hot = { data: {}, dispose: (callback: (data: unknown) => void) => state.disposers.push(callback) };
     // With a runtime (owner below) the hook runs inside a drawing; without one it runs once, outside
@@ -121,7 +129,7 @@ async function setup() {
             if (state.platformFails) throw "platform_unknown";
             return state.platformGate ?? "wayland";
         }
-        if (command === "portal_shortcuts_bind") return state.bind?.(args) ?? {};
+        if (command === "portal_shortcuts_bind") return state.bind ? state.bind(args) : {};
         if (command === "quick_chat_show") {
             if (state.showFails) throw "show_failed";
             state.actions.push("quick-chat");
@@ -152,21 +160,25 @@ async function setup() {
     const imports = {
         react,
         jotai: { getDefaultStore: () => ({ get: (atom: string) => ({ data: Reflect.get(state, atom) }) }) },
-        "@store": { store, Atom_IsOpenedConfigPage: "settings", Atom_IsHotkeysPageOpen: "hotkeysPage", Atom_IsBackendReady: "ready", Atom_IsSoftwareUpdating: "updating", Atom_Hotkeys: "hotkeys",
+        "@store": { ...windowState(store), Atom_IsOpenedConfigPage: "settings", Atom_IsHotkeysPageOpen: "hotkeysPage", Atom_IsBackendReady: "ready", Atom_IsSoftwareUpdating: "updating", Atom_Hotkeys: "hotkeys",
             useStore_Hotkeys: () => ({ currentHotkeys: { data: state.hotkeys },
                 updateHotkeys: (value: Record<string, string[] | null>) => { state.hotkeys = value; },
                 pendingHotkeys: () => { state.events.push("pending"); } }) },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: async (endpoint: string, hotkeys: Record<string, string[] | null>) => {
-            state.events.push(endpoint);
-            if (hotkeys === undefined) return true;
-            state.writes.push([endpoint, hotkeys]);
-            return state.writeGate ?? true;
-        } }) },
+        "../../../common/ipcClient.ts": {
+            sendCommand: async (endpoint: string) => { state.events.push(endpoint); return true; },
+            requestCommand: async (endpoint: string, hotkeys: Record<string, string[] | null>): Promise<IpcReply> => {
+                state.events.push(endpoint);
+                state.writes.push([endpoint, hotkeys]);
+                const answer = await state.writeGate;
+                if (answer === undefined || answer === true) return { ok: true, endpoint, status: 200, result: hotkeys };
+                return answer === false ? { ok: false, reason: "not_sent" } : unchecked<IpcReply>(answer);
+            },
+        },
         "@logics_common": { useNotificationStatus: () => ({
             showNotification_SaveSuccess: () => { state.events.push("saved"); }, closeNotification: () => { state.events.push("notification closed"); },
             showNotification_Error: (...args: unknown[]) => state.notices.push(args), showNotification_Warning: (...args: unknown[]) => state.warnings.push(args) }) },
-        "@logics_main": { useMainFunction: () => ({ toggleTranslation: () => state.actions.push("translation"),
-            toggleTranscriptionSend: () => state.actions.push("send"), toggleTranscriptionReceive: () => state.actions.push("receive") }) },
+        "@logics_main": { useMainFunction: () => ({ switches: { translation: { toggle: () => state.actions.push("translation") },
+            transcription_send: { toggle: () => state.actions.push("send") }, transcription_receive: { toggle: () => state.actions.push("receive") } } }) },
         "@tauri-apps/plugin-global-shortcut": {
             register: async (key: string, callback: (event: { state: string }) => unknown) => {
                 state.plugin.push(`register ${key}`);
@@ -186,7 +198,9 @@ async function setup() {
         "@tauri-apps/api/core": { invoke },
         "@tauri-apps/api/event": { listen },
         "@useI18n": { useI18n: () => ({ t, i18n: { exists: (key: string) => localeAt(english, key) !== undefined } }) },
-        "../../../voice/voiceActions.ts": { voiceActions: Object.fromEntries(["stop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
+        "../../useExperimentalFeature.ts": { useExperimentalFeature: (id: string) => (id === "saved_phrases" && state.savedPhrasesOn) || (id === "talk_ai_proxy" && state.proxyOn) },
+        "../../../voice/useVoiceControls.ts": { voiceControls: Object.fromEntries(["pressStop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
+        "../../../talk_ai/talkAiActions.ts": { talkAiActions: Object.fromEntries(["stop", "interrupt", "endTurn", "resume"].map(name => [name, () => state.actions.push(`talk_ai:${name}`)])) },
         [HOT_DEPENDENCY]: hot,
     };
     // Each load runs the module's top level again: a new instance, as hot module replacement makes.
@@ -421,7 +435,7 @@ test("VR window command checks the injected calling window before any mutation o
     const source = await readFile(new URL("../../../../../src-tauri/src/lib.rs", import.meta.url), "utf8");
     const command = source.slice(source.indexOf("async fn set_vr_panel_window("), source.indexOf("use font_kit"));
     assert.match(command, /window: tauri::WebviewWindow/);
-    assert.match(command, /\{\s*if window\.label\(\) != "main" \{\s*return Err\("vr_panel_forbidden"\.into\(\)\);\s*\}\s*let _guard = VR_PANEL_LOCK\.lock\(\)\.await;/);
+    assert.match(command, /\{\s*if window\.label\(\) != "main" \{\s*return Err\(Code::VrPanelForbidden\);\s*\}\s*let _guard = VR_PANEL_LOCK\.lock\(\)\.await;/);
 });
 
 async function owner(platform = "native") {
@@ -431,7 +445,9 @@ async function owner(platform = "native") {
     const useHotkeys = await subject.importHook();
     let latest: ReturnType<typeof useHotkeys> | undefined;
     const { GlobalHotKeyController } = await loadModule<typeof import("../../../../views/app/_app_controllers/GlobalHotKeyController.tsx")>(new URL("../../../../views/app/_app_controllers/GlobalHotKeyController.tsx", import.meta.url), runtime, {
-        "@logics_configs": { useHotkeys: () => { latest = useHotkeys(); return latest; } },
+        "@logics_configs": { useHotkeys: () => { latest = useHotkeys(); return latest; },
+            useExperimentalFeature: (id: string) => (id === "saved_phrases" && subject.state.savedPhrasesOn === true)
+                || (id === "talk_ai_proxy" && subject.state.proxyOn === true) },
         "@logics_common": {
             useIsBackendReady: () => ({ currentIsBackendReady: { data: subject.state.ready } }),
             useIsSoftwareUpdating: () => ({ currentIsSoftwareUpdating: { data: subject.state.updating } }),
@@ -710,6 +726,69 @@ test("a registration that fails before any key is bound says no hotkey works", a
     assert.deepEqual(state.notices, [["config_page.hotkeys.error_failed_to_register_all", { hide_duration: 10000 }]]);
 });
 
+// What is logged each time the plugin cannot clear its keys and nothing more is done about it.
+const UNREGISTER_FAILED = "Global shortcuts could not be unregistered";
+
+// On Wayland the desktop binds the keys, not the plugin: a plugin that cannot clear its own is
+// logged and the bind goes on (decided on 2026-12-01). Before, the registration stopped there and
+// no hotkey worked, without a word.
+test("on Wayland a plugin that cannot clear its keys is logged, and the desktop still binds them", async () => {
+    const subject = await setup(), { state } = subject;
+    state.unregisterFails = true;
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.calls.filter(([command]) => command === "portal_shortcuts_bind").map(([, args]) => args?.shortcuts),
+        [{ open_quick_chat: ["Ctrl", "Q"] }]);
+    assert.deepEqual(warned.mock.calls.map(([message]) => message), [UNREGISTER_FAILED]);
+    assert.deepEqual(state.notices, []);
+    subject.emit();
+    await flush();
+    assert.deepEqual(state.actions, ["quick-chat"]);
+});
+
+// A pause is asked for by no one who could answer its failure, so it is logged; the keys still wait.
+test("a pause whose plugin cannot clear its keys is logged, and a press still does nothing", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    const press = state.registered.get("Control+Q");
+    assert.ok(press);
+    state.unregisterFails = true;
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await hook.unregisterAll();
+    assert.deepEqual(warned.mock.calls.map(([message]) => message), [UNREGISTER_FAILED]);
+    assert.deepEqual(state.notices, []);
+    // The plugin kept the key, but a press while the keys wait runs nothing.
+    await press({ state: "Released" });
+    assert.deepEqual(state.actions, []);
+});
+
+test("on Wayland the keys work again after Settings closes, though the plugin cannot clear its own", async () => {
+    const subject = await owner("wayland");
+    subject.state.unregisterFails = true;
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const binds = () => subject.state.calls.filter(([name]) => name === "portal_shortcuts_bind").length;
+    await subject.render();
+    assert.equal(binds(), 1);
+    subject.state.settings = true;
+    await subject.render();
+    subject.emit();
+    assert.deepEqual(subject.state.actions, []);
+    subject.state.settings = false;
+    await subject.render();
+    assert.equal(binds(), 2);
+    subject.emit();
+    await flush();
+    assert.deepEqual(subject.state.actions, ["quick-chat"]);
+    subject.runtime.unmount();
+    await flush();
+    // Each failed clear, whether a registration's or a pause's, is logged once.
+    const clears = subject.state.plugin.filter(call => call === "unregisterAll").length;
+    assert.deepEqual(warned.mock.calls.map(([message]) => message), Array(clears).fill(UNREGISTER_FAILED));
+});
+
 test("on Wayland a window the hotkey cannot restore is told, and the next press tries again", async () => {
     const subject = await setup();
     const { state } = subject;
@@ -760,7 +839,93 @@ test("the voice hotkeys press the controls the main window published", async () 
         for (const callback of state.handlers) callback({ payload: { id } });
         await flush();
     }
-    assert.deepEqual(state.actions, ["stop", "toggleMute", "toggleTts", "toggleRvc"]);
+    assert.deepEqual(state.actions, ["pressStop", "toggleMute", "toggleTts", "toggleRvc"]);
+});
+
+// #1501: Talk AI's hotkeys act on the open conversation through the session's handlers; none starts one.
+// #1565 (PR #1644 ★1 (b)): Resume goes to the proxy's own handler, while the proxy conversation's
+// experimental feature is on.
+test("Talk AI's hotkeys end the conversation, stop the answer, end the turn and resume a proxy session", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.proxyOn = true;
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_interrupt: ["Ctrl", "6"], talk_ai_end_turn: ["Ctrl", "7"], talk_ai_resume: ["Ctrl", "8"] };
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    await flush();
+    const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+    assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume"]);
+    for (const id of ["talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume", "talk_ai_stop"]) {
+        for (const callback of state.handlers) callback({ payload: { id } });
+        await flush();
+    }
+    assert.deepEqual(state.actions, ["talk_ai:interrupt", "talk_ai:endTurn", "talk_ai:resume", "talk_ai:stop"]);
+});
+
+// #1565: with the proxy conversation's experimental feature off, its Resume key is kept but not bound.
+test("the proxy's Resume key is not bound while its experimental feature is off", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_resume: ["Ctrl", "8"] };
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    await flush();
+    const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+    assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["talk_ai_stop"]);
+});
+
+// #445: a saved phrase's key asks the main window's sender for its slot; an unknown action does not.
+test("a saved phrase's hotkey sends that slot's phrase through the main window's sender", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { saved_phrase_1: ["Ctrl", "Alt", "1"], saved_phrase_8: ["Ctrl", "Alt", "8"] };
+    const sent: string[] = [];
+    savedPhraseActions.send = id => { sent.push(id); return true; };
+    try {
+        const hook = await subject.load();
+        await hook.registerShortcuts();
+        await flush();
+        const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+        assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["saved_phrase_1", "saved_phrase_8"]);
+        for (const id of ["saved_phrase_8", "saved_phrase_1", "saved_phrase_9"]) subject.press(id);
+        await flush();
+        assert.deepEqual(sent, ["saved_phrase_8", "saved_phrase_1"]);
+        assert.deepEqual(state.actions, []);
+    } finally {
+        savedPhraseActions.send = null;
+    }
+});
+
+test("while the saved phrases are off, their keys are not bound and send nothing", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.savedPhrasesOn = false;
+    state.hotkeys = { stop_voice: ["Ctrl", "1"], saved_phrase_1: ["Ctrl", "Alt", "1"] };
+    const sent: string[] = [];
+    savedPhraseActions.send = id => { sent.push(id); return true; };
+    try {
+        const hook = await subject.load();
+        await hook.registerShortcuts();
+        await flush();
+        const bound = state.calls.find(([command]) => command === "portal_shortcuts_bind")?.[1];
+        assert.deepEqual(Object.keys(bound?.shortcuts ?? {}), ["stop_voice"]);
+        subject.press("saved_phrase_1");
+        await flush();
+        assert.deepEqual(sent, []);
+    } finally {
+        savedPhraseActions.send = null;
+    }
+});
+
+test("a saved phrase's key taken elsewhere is named by its slot in the notice", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { stop_voice: ["Ctrl", "1"] };
+    const hook = await subject.load();
+    assert.equal(await hook.setHotkeys({ saved_phrase_3: ["Ctrl", "1"] }), false);
+    assert.deepEqual(state.notices, [[
+        "config_page.hotkeys.error_in_use(action_name=config_page.saved_phrases.hotkey_action(number=3), hotkey=Ctrl + 1)"]]);
+    assert.deepEqual(state.writes, []);
 });
 
 test("a portal that goes away is said and the keys are bound again once; a second loss soon after is left to the user", async () => {
@@ -1090,6 +1255,55 @@ test("keys other applications hold at launch are told with their actions, and th
     assert.deepEqual([...state.registered.keys()], ["Control+Enter"]);
 });
 
+test("the Talk AI keys and an action this copy does not know are named in the launch notices", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    // An action saved by a newer version is kept, and named as it is saved.
+    state.hotkeys = { talk_ai_stop: ["Ctrl", "5"], talk_ai_interrupt: ["Ctrl", "6"], talk_ai_end_turn: ["Ctrl", "7"], future_action: ["Ctrl", "8"] };
+    state.refused = ["Control+5", "Control+6", "Control+7", "Control+8"];
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.notices.map(([text]) => text), [
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_stop.label, hotkey=Ctrl + 5)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_interrupt.label, hotkey=Ctrl + 6)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=config_page.hotkeys.talk_ai_end_turn.label, hotkey=Ctrl + 7)",
+        "config_page.hotkeys.error_failed_to_register_at_launch(action_name=future_action, hotkey=Ctrl + 8)",
+    ]);
+    // Each label the notices name is in the locales.
+    for (const id of ["talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn"]) {
+        assert.equal(typeof localeAt(english, `config_page.hotkeys.${id}.label`), "string", id);
+    }
+});
+
+test("outside Wayland a new key is tried with the plugin first; a key another application holds is refused and not saved", async () => {
+    const subject = await setup(), { state } = subject;
+    state.platformGate = "native";
+    state.hotkeys = { open_quick_chat: ["Ctrl", "Q"], toggle_translation: null, toggle_tts: null };
+    const hook = await subject.load();
+    assert.equal(await hook.setHotkeys({ toggle_translation: ["Ctrl", "T"] }), true);
+    assert.deepEqual(state.plugin, ["register Control+T", "unregister Control+T"]);
+    assert.deepEqual(state.writes, [["/set/data/hotkeys", { toggle_translation: ["Ctrl", "T"] }]]);
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    state.refused = ["Control+3"];
+    assert.equal(await hook.setHotkeys({ toggle_tts: ["Ctrl", "3"] }), false);
+    assert.deepEqual(state.notices, [[
+        "config_page.hotkeys.error_in_use(action_name=config_page.hotkeys.toggle_voice_switch.label(name=main_page.tts), hotkey=Ctrl + 3)"]]);
+    assert.equal(warned.mock.calls[0]?.[0], "Hotkey registration test failed:");
+    assert.equal(state.writes.length, 1, "the refused key is not saved");
+});
+
+test("a bind the desktop answers with nothing tells nothing, and the keys work", async () => {
+    const subject = await setup(), { state } = subject;
+    state.bind = () => null;
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    assert.deepEqual(state.notices, []);
+    subject.press("open_quick_chat");
+    await flush();
+    assert.ok(state.actions.includes("quick-chat"));
+});
+
 test("a key refused after the registration was dropped is not told", async () => {
     const subject = await setup(), gate = deferred(), { state } = subject;
     state.platformGate = "native";
@@ -1271,11 +1485,11 @@ test("a key is written after the hotkeys are marked pending and the last notice 
 });
 
 for (const [write, answer, saved] of [
-    ["sent with no reply of its own", true, true],
-    ["that could not be sent", false, false],
-    ["answered with status 200", { endpoint: "/set/data/hotkeys", status: 200, result: { toggle_translation: ["Ctrl", "T"] } }, true],
-    ["answered with status 400", { endpoint: "/set/data/hotkeys", status: 400, result: "invalid" }, false],
-] satisfies [string, unknown, boolean][]) {
+    ["that could not be sent", { ok: false, reason: "not_sent" }, false],
+    ["whose answer did not come in time", { ok: false, reason: "unconfirmed" }, false],
+    ["answered with status 200", { ok: true, endpoint: "/set/data/hotkeys", status: 200, result: { toggle_translation: ["Ctrl", "T"] } }, true],
+    ["answered with status 400", { ok: false, reason: "refused", endpoint: "/set/data/hotkeys", status: 400, result: "invalid" }, false],
+] satisfies [string, IpcReply, boolean][]) {
     test(`a key write ${write} is ${saved ? "" : "not "}taken as saved`, async () => {
         const subject = await setup(), { state } = subject;
         state.hotkeys = { toggle_translation: null };

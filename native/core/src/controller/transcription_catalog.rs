@@ -15,33 +15,22 @@
 use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, ok};
 use crate::config::Kept;
+use crate::errors::UiErrorCode;
 use crate::net_policy::validate_api_url;
 use crate::protocol::Reply;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use astarot_ops::downloads::Error;
 use astarot_ops::downloads::transcription_catalog::{self as catalog, TranscriptionCatalog, codes};
+use crate::config::keys;
 
 /// The engine an entry points.
 const ENGINE: &str = "Custom_Whisper";
-/// An entry needs a key, as the custom Whisper server engine does.
-pub const KEY_REQUIRED: &str = "transcription_catalog_key_required";
-/// The entry's key is neither in memory nor in the secret store.
-pub const KEY_MISSING: &str = "transcription_catalog_key_missing";
-/// The secret store could not be read now (locked, not running, a file it cannot read): the key
-/// may well be there, so nothing is changed.
-pub const KEY_UNREADABLE: &str = "transcription_catalog_key_unreadable";
-/// The entry names a protocol this version cannot use.
-pub const UNUSABLE: &str = "transcription_catalog_unusable";
-/// The address did not answer, or did not accept the key.
-pub const CONNECT_FAILED: &str = "transcription_catalog_connect_failed";
-/// The entry's model is not in the endpoint's list; another model was chosen.
-pub const MODEL_NOT_LISTED: &str = "transcription_catalog_model_not_listed";
-/// The codes answered with 409: the request may pass once the state changes.
-const CONFLICTS: [&str; 4] = [UNUSABLE, KEY_UNREADABLE, codes::EXISTS, codes::UNREADABLE];
-
+/// A refusal with its status ([`crate::errors::refusal_status`]): 409 for a state that may pass
+/// (`transcription_catalog_unusable`, `transcription_catalog_key_unreadable`, `codes::EXISTS`
+/// and `codes::UNREADABLE`), 400 otherwise.
 fn failure(code: &str) -> Reply {
-    Reply::status(if CONFLICTS.contains(&code) { 409 } else { 400 }, json!({ "error_code": code }))
+    Reply::status(crate::errors::refusal_status(code), json!({ "error_code": code }))
 }
 
 fn code_of(error: Error) -> &'static str {
@@ -64,9 +53,9 @@ impl Core {
     pub(crate) fn transcription_catalog_view(&self) -> Value {
         let config = self.config();
         let state = self.transcription_catalog().state();
-        let url = config.get_str("TRANSCRIPTION_CUSTOM_URL");
-        let model = config.get("SELECTED_CUSTOM_WHISPER_MODEL");
-        let keyed = config.get("TRANSCRIPTION_AUTH_KEYS")[ENGINE].as_str().is_some_and(|k| !k.is_empty());
+        let url = config.read(keys::TRANSCRIPTION_CUSTOM_URL);
+        let model = config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL);
+        let keyed = config.read(keys::TRANSCRIPTION_AUTH_KEYS).has(ENGINE);
         let api: Vec<Value> = state["entries"]
             .as_array()
             .into_iter()
@@ -110,7 +99,7 @@ impl Core {
         if validate_api_url(row["url"].as_str().unwrap_or_default(), false).is_err() {
             return failure(codes::URL_INVALID);
         }
-        let Some(key) = key else { return failure(KEY_REQUIRED) };
+        let Some(key) = key else { return failure(UiErrorCode::TranscriptionCatalogKeyRequired.as_str()) };
         let catalog = self.transcription_catalog();
         let id = match catalog.add(row) {
             Ok((id, _)) => id,
@@ -152,31 +141,31 @@ impl Core {
             Err(error) => return failure(code_of(error)),
         };
         if catalog::view(&entry)["status"] != "ok" {
-            return failure(UNUSABLE);
+            return failure(UiErrorCode::TranscriptionCatalogUnusable.as_str());
         }
         // The key held in memory when the store did not take it, else the store's.
         let key = match self.config().secret(&key_entry(id)) {
             Ok(Some(key)) => key,
-            Ok(None) => return failure(KEY_MISSING),
+            Ok(None) => return failure(UiErrorCode::TranscriptionCatalogKeyMissing.as_str()),
             // Locked or not answering: a temporary failure, not a missing key (ADR-013).
-            Err(_) => return failure(KEY_UNREADABLE),
+            Err(_) => return failure(UiErrorCode::TranscriptionCatalogKeyUnreadable.as_str()),
         };
         if self.set_custom_whisper_key_and_url(&json!({ "url": entry["url"], "auth_key": key })).status != 200 {
-            return failure(CONNECT_FAILED);
+            return failure(UiErrorCode::TranscriptionCatalogConnectFailed.as_str());
         }
         // The connection chose a model already (the saved one if listed, else the first); the
         // entry's model replaces it when the endpoint lists it.
         let model = entry["model"].as_str().unwrap_or_default();
         let config = self.config();
         let listed = model.is_empty()
-            || (config.get("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST").as_array().is_some_and(|list| list.contains(&json!(model)))
-                && config.set("SELECTED_CUSTOM_WHISPER_MODEL", json!(model)).is_ok());
+            || (config.read_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST).as_array().is_some_and(|list| list.contains(&json!(model)))
+                && config.write_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!(model)).is_ok());
         if listed && !model.is_empty() {
             self.notify("selected_custom_whisper_model", json!(model));
         }
         let mut view = self.transcription_catalog_view();
         if !listed {
-            view["warning"] = json!(MODEL_NOT_LISTED);
+            view["warning"] = json!(UiErrorCode::TranscriptionCatalogModelNotListed.as_str());
         }
         ok(view)
     }

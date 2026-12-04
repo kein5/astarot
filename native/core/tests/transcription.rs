@@ -26,7 +26,6 @@ use std::time::{Duration, Instant};
 use astarot_adapters::osc::{OscArg, PARAMETER_MUTE_SELF, decode_packet};
 use astarot_audio_routing::manager::Topology;
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 use astarot_transcription::capture::Source;
 
 const VRCHAT: &str = "127.0.0.1";
@@ -62,14 +61,13 @@ fn start_waiting(saved: Value, lists: astarot_audio_routing::snapshot::RawLists,
     saved["OSC_IP_ADDRESS"] = json!(VRCHAT);
     saved["OSC_PORT"] = json!(chatbox.local_addr().unwrap().port());
     let (osc, opened) = common::fake_osc::factory(false);
-    let services = Services {
-        osc,
-        audio: audio.platform(),
-        transcription_capture: capture.factory(),
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-        recorder_stop_wait: stop_wait,
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = osc;
+        s.audio = audio.platform();
+        s.transcription.capture = capture.factory();
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+        s.transcription.recorder_stop_wait = stop_wait;
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Windows, ..Setup::default() });
     ui.ready();
     Run { ui, capture, asr, audio, chatbox, osc: opened }
@@ -90,6 +88,7 @@ impl Run {
     }
 
     fn process_log(&self) -> String {
+        self.ui.flush_log();
         std::fs::read_to_string(self.ui.dir.join("logs").join("process.log")).unwrap_or_default()
     }
 
@@ -178,6 +177,31 @@ fn a_recognised_utterance_reaches_the_ui_the_chatbox_and_the_log_but_not_the_dia
     let log = run.process_log();
     assert!(!log.contains("[latency][mic]") && !log.contains("[ASR-stats]"), "{log}");
     assert!(!log.contains("こんにちは"), "recognised text reached process.log");
+    run.ui.stop();
+}
+
+#[test]
+fn a_recognised_utterance_waits_for_the_message_box_while_lines_are_checked_before_they_are_sent() {
+    // #1622: the recorder's line goes to the UI as a row that says it waits in the message box,
+    // untranslated, and nowhere else. The speaker is not held.
+    let run = start(cloud_and(json!({ "MIC_CONFIRM_BEFORE_SEND": true, "LOGGER_FEATURE": true })));
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[quiet(200), speech(900), quiet(1200)]);
+    let message = run.heard(mark, "/run/transcription_send_mic_message")["result"].clone();
+    assert_eq!(message, json!({
+        "original": { "message": "こんにちは", "transliteration": [] }, "translations": [], "delivery_reason": "held",
+    }));
+    assert_eq!(run.chatbox_text(Duration::from_millis(500)), None, "a held line reached the chatbox");
+    assert!(run.ui.on(mark, "/run/io_trace").is_empty(), "a held line went on through the outputs");
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+
+    assert_eq!(run.ui.ok("/set/enable/transcription_receive", None), true);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Speaker, &[quiet(200), speech(900), quiet(1200)]);
+    let received = run.heard(mark, "/run/transcription_receive_speaker_message")["result"].clone();
+    assert_eq!(received["original"]["message"], "こんにちは");
+    assert!(received.get("delivery_reason").is_none(), "{received}");
     run.ui.stop();
 }
 
@@ -300,6 +324,28 @@ fn the_volume_meter_reports_levels_and_needs_a_device() {
     let mark = run.ui.send("/set/enable/check_mic_threshold", None);
     assert_eq!(run.ui.wait_endpoint(mark, "/set/enable/check_mic_threshold")["result"], false);
     assert_eq!(error_code(&run.heard(mark, "/run/error_device")), "DEVICE_NO_MIC");
+    run.ui.stop();
+}
+
+#[test]
+fn mic_input_reports_how_loud_the_recorder_hears_the_microphone() {
+    // #1622: Mic input's meter on the recorder, as realtime captions report theirs (#1516): the
+    // loudest audio of the last half second, on the volume meter's scale, while it recognises.
+    let run = start(cloud());
+    let levels = || run.ui.ok("/get/data/recorder_level", None);
+    assert_eq!(levels(), json!({ "mic": null, "speaker": null }));
+    // The volume meter alone recognises nothing: no level here, the meter has its own.
+    assert_eq!(run.ui.ok("/set/enable/check_mic_threshold", None), true);
+    assert_eq!(levels()["mic"], Value::Null);
+    assert_eq!(run.ui.ok("/set/disable/check_mic_threshold", None), false);
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    assert_eq!(levels()["mic"], 0, "nothing heard yet");
+    run.capture.hear(Source::Mic, &[speech(900), quiet(1200)]);
+    eventually("the speech's level", || levels()["mic"] == 3000);
+    eventually("quiet again", || levels()["mic"] == 0);
+    assert_eq!(levels()["speaker"], Value::Null);
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    assert_eq!(levels(), json!({ "mic": null, "speaker": null }));
     run.ui.stop();
 }
 

@@ -7,8 +7,8 @@ test.use({ settings: { UI_LANGUAGE: "en", OVERLAY_VR_PANEL: true, MIC_AUTOMATIC_
 test("a UI language set from the VR panel's settings says the open settings page in it", async ({ app }) => {
     const page = app.page;
     await app.openSettings("Device");
-    await app.unfold(page.locator("input[aria-label='Mic sensitivity']"));
-    await expect(page.getByRole("textbox", { name: "Mic sensitivity", exact: true })).toHaveValue("Auto");
+    await app.unfold(page.locator("input[aria-label='Microphone sensitivity']"));
+    await expect(page.getByRole("textbox", { name: "Microphone sensitivity", exact: true })).toHaveValue("Auto");
     await expect(page.getByRole("textbox", { name: "Speaker sensitivity", exact: true })).toHaveValue("Auto");
 
     // What the VR panel sends: its settings window opens, and the language is set there.
@@ -20,6 +20,6 @@ test("a UI language set from the VR panel's settings says the open settings page
     // The automatic thresholds are said in the new language, on the page that stayed as it was:
     // the same page, with its fold still open.
     await expect(page.getByRole("button", { name: "デバイス", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("textbox", { name: "マイクの入力感度", exact: true })).toHaveValue("自動");
-    await expect(page.getByRole("textbox", { name: "スピーカーの入力感度", exact: true })).toHaveValue("自動");
+    await expect(page.getByRole("textbox", { name: "マイクの感度", exact: true })).toHaveValue("自動");
+    await expect(page.getByRole("textbox", { name: "スピーカーの感度", exact: true })).toHaveValue("自動");
 });

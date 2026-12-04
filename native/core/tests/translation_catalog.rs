@@ -48,6 +48,7 @@ fn start_in(dir: &Path, services: Services) -> Ui {
 }
 
 fn process_log(ui: &Ui) -> String {
+    ui.flush_log();
     std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default()
 }
 
@@ -63,7 +64,7 @@ fn user_entries(catalog: &Value, group: &str) -> Vec<Value> {
 /// The app's key store over `secrets.json`, with `vault` standing in for the OS credential store,
 /// and the providers at `fake`.
 fn api_services(fake: &FakeProviders, vault: &Arc<MemoryStore>) -> Services {
-    Services { translation_endpoints: Endpoints::all_at(&fake.url()), secret_store: vault.system_source(), ..Setup::default().services }
+    Setup::default().services.with(|s| { s.translation.endpoints = Endpoints::all_at(&fake.url()); s.secret_store = vault.system_source(); })
 }
 
 /// An API entry's key in the stand-in OS store, under the id `secrets.json` gives this settings
@@ -305,7 +306,7 @@ fn an_engine_entry_is_a_local_weight_with_the_languages_it_offers() {
     write_model(&marian, "marian", &["en"]);
     // A model placed in the folder earlier versions read is not listed (#597).
     write_model(&temp.path().join("data").join("translation-models").join("old-folder-model"), "m2m100", &["en", "ja"]);
-    let services = Services { telemetry_forced_off: Arc::new(|| true), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.ops.telemetry_forced_off = Arc::new(|| true));
     let ui = start_in(temp.path(), services);
 
     let catalog = ui.ok("/get/data/translation_catalog", None);
@@ -377,7 +378,7 @@ fn a_translation_llm_entry_waits_for_llama_cpps_server() {
     use astarot_voice_conversion::runtime::{llama_server_name, llamacpp_runtime, version_of, Target};
     let temp = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
-    let services = Services { telemetry_forced_off: Arc::new(|| true), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.ops.telemetry_forced_off = Arc::new(|| true));
     let ui = start_in(temp.path(), services);
     let register = "/run/register_translation_catalog_entry";
     let request = |name: &str, file: &Path, device: &str| json!({ "group": "engine", "name": name, "runtime": "llamacpp", "file": file.to_string_lossy(), "languages": ["ja", "en"], "device": device });
@@ -425,7 +426,7 @@ fn an_engine_entry_is_found_again_at_start_and_reported_when_its_folder_breaks()
     let outside = tempfile::tempdir().unwrap();
     let model = outside.path().join("mine");
     write_model(&model, "m2m100", &["en", "ja"]);
-    let services = || Services { telemetry_forced_off: Arc::new(|| true), ..Setup::default().services };
+    let services = || Setup::default().services.with(|s| s.ops.telemetry_forced_off = Arc::new(|| true));
     let ui = start_in(temp.path(), services());
     let request = json!({ "group": "engine", "name": "Mine", "runtime": "onnx", "folder": model.to_string_lossy() });
     let id = user_entries(&ui.ok("/run/register_translation_catalog_entry", Some(request)), "engine")[0]["id"].as_str().unwrap().to_string();

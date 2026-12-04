@@ -3,7 +3,7 @@
 # updater-channels, which the update Worker serves at /beta/latest.json. A stable release newer
 # than every beta is what the beta channel gets too. Run it by hand once to start the branch.
 # It writes only that branch, and nothing when the file is already the one it would write.
-name: Point the ASTAROT beta update channel
+name: "Release: beta update channel"
 on:
   release:
     types: [published]

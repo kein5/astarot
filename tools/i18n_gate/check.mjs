@@ -20,7 +20,8 @@ import { compareBaseline, countFindings } from "./baseline.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const LANGUAGES = ["en", "ja"];
-const SOURCE_ROOT = "src-ui";
+// The UI and Segal, its kit (packages/segal), which the UI draws with.
+const SOURCE_ROOTS = ["src-ui", "packages/segal/src"];
 const SOURCE_FILE = /\.(jsx?|tsx?)$/;
 const SKIPPED_FILE = /\.(test|spec)\.[jt]sx?$|\.d\.ts$/;
 
@@ -61,7 +62,7 @@ const listSources = (root, paths) => {
             }
         }
     };
-    walk(join(root, SOURCE_ROOT));
+    for (const source of SOURCE_ROOTS) walk(join(root, source));
     return files.sort();
 };
 

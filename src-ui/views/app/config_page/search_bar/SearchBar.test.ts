@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, setRef, stubGlobals, eventTarget } from "../../../../logics/test/hookHarness.ts";
-import * as searchTargets from "../../../../logics/configs/config_page_setter/_aux/configSearchTargets.ts";
 import * as revealSettingModule from "../../../../logics/configs/revealSetting.ts";
 
 const key = (name: string) => ({ key: name, defaultPrevented: false,
@@ -27,7 +26,15 @@ async function setup(t: TestContext, { reducedMotion = false, control = true, de
     } };
     let cleanup: (() => void) | undefined;
     t.onTestFinished(() => cleanup?.());
-    stubGlobals(t, { document, window, CSS: { escape: (value: string) => value.replaceAll('"', '\\"') } });
+    // The page's watchers (revealSetting.ts watches the page for a setting not drawn yet, #1336).
+    const heard: (() => void)[] = [];
+    class MutationObserver {
+        readonly callback: () => void;
+        constructor(callback: () => void) { this.callback = callback; }
+        observe() { heard.push(this.callback); }
+        disconnect() { heard.splice(heard.indexOf(this.callback), 1); }
+    }
+    stubGlobals(t, { document, window, MutationObserver, CSS: { escape: (value: string) => value.replaceAll('"', '\\"') } });
     const ancestors = { tagName: "DETAILS", open: false, parentElement: { tagName: "DETAILS", open: false } };
     const destination = { matches: (selector: string) => selector.startsWith("input,"), closest: () => null, getClientRects: () => [1],
         focus: () => { assert.equal(ancestors.open, true); document.activeElement = destination; } };
@@ -39,18 +46,18 @@ async function setup(t: TestContext, { reducedMotion = false, control = true, de
         getAttribute: (name: string) => attributes.get(name) ?? null, setAttribute: (name: string, value: string) => attributes.set(name, value),
         removeAttribute: (name: string) => attributes.delete(name), focus: () => { document.activeElement = row; } };
     let available = !delayed;
-    document.querySelector = selector => available && selector.includes('data-setting-id="osc"') ? row : null;
+    document.querySelector = selector => available && selector.includes('data-setting-id="osc_port"') ? row : null;
     const hookRuntime = hooks(), tabs: string[] = [];
     const { useConfigSearch } = await loadModule<typeof import("../../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts")>(new URL("../../../../logics/configs/config_page_setter/_aux/useConfigSearch.ts", import.meta.url), hookRuntime, {
         "@useI18n": { useI18n: () => ({ t: (name: string) => name, i18n: { language: "ja" } }) },
         "@store": { useStore_SelectedConfigTabId: () => ({ currentSelectedConfigTabId: { data: "appearance" }, updateSelectedConfigTabId: (tab: string) => tabs.push(tab) }) },
         "@logics_configs": { useOcr: () => ({ currentSelectableOcrSourceLanguageList: { data: {} }, currentOcrSourceLanguage: { data: "ja" } }) },
         "../../../transcription/useRealtimeASR": { useRealtimeASR: () => ({ models: {}, settings: {} }) },
-        "../../../common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (name: string) => name }) },
-        
-        "@ui_configs": { ui_configs: {} },
-        "./configSearchTargets.ts": searchTargets, "../../revealSetting.ts": revealSettingModule,
-        "@root/locales/config.ts": { getResource: () => ({ config_page: { advanced_settings: { osc: { label: "OSC", desc: "OSC port" } } } }) },
+        "../../../common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (name: string) => name, searchText: () => "" }) },
+        "@ui_configs": { ui_configs: { selectable_ui_languages: [] } },
+        "../../revealSetting.ts": revealSettingModule,
+        // A declared setting (logics/catalog/settings.ts) with texts of the test's own.
+        "@root/locales/config.ts": { getResource: () => ({ config_page: { advanced_settings: { osc_port: { label: "OSC", desc: "OSC port" } } } }) },
     });
     const runtime = hooks();
     let hook = hookRuntime.render(useConfigSearch);
@@ -74,7 +81,8 @@ async function setup(t: TestContext, { reducedMotion = false, control = true, de
     search.focus(); render().props.onFocus();
     cleanup = () => { runtime.unmount(); hookRuntime.unmount(); };
     return { render, search, document, ancestors, destination, row, scrolls, classes, attributes, tabs,
-        setAvailable: () => { available = true; }, navigate: hook.navigateToSetting };
+        // The page draws the setting: what watches the page hears it.
+        setAvailable: () => { available = true; for (const callback of [...heard]) callback(); }, navigate: hook.navigateToSetting };
 }
 
 for (const reducedMotion of [false, true]) test(`search Enter opens ancestors and focuses destination (reduced motion: ${reducedMotion})`, async t => {
@@ -83,7 +91,7 @@ for (const reducedMotion of [false, true]) test(`search Enter opens ancestors an
     s.render().props.onKeyDown(key("Enter"));
     assert.equal(s.document.activeElement, s.search); // Keep focus until the destination is mounted.
     vi.advanceTimersByTime(60);
-    s.setAvailable(); vi.advanceTimersByTime(40);
+    s.setAvailable();
     assert.deepEqual(s.tabs, ["advanced_settings"]);
     assert.equal(s.ancestors.open, true); assert.equal(s.ancestors.parentElement.open, true);
     assert.equal(s.document.activeElement, s.destination);

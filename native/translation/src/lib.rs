@@ -1,7 +1,7 @@
 //! Translation providers and readings for ASTAROT (#277), moved from
 //! `src-python/models/translation/` and `src-python/models/transliteration/`.
 //!
-//! Codename: Hael (#689; the table is in `docs/voice-stack/project-rename.md`).
+//! Codename: Hael (#689; the table is in `docs/internals/project-rename.md`).
 //!
 //! - [`providers`]: DeepL, Google Cloud Translation, Papago (NAVER Cloud Platform), Plamo,
 //!   Gemini, OpenAI, Groq, OpenRouter, an OpenAI-compatible endpoint, LM Studio and Ollama, one
@@ -21,6 +21,7 @@ pub mod fake;
 pub mod http;
 pub mod prompt;
 pub mod providers;
-pub mod proxy;
+/// The proxy of the environment or of Windows' Internet Settings, now the shared transport's (#1343).
+pub use astarot_net_transport::proxy;
 pub mod translategemma;
 pub mod transliteration;

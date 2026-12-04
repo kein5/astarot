@@ -11,8 +11,9 @@
 mod common;
 
 use common::fake_asr::{FakeAsr, RealtimeFault, recognition_model};
-use common::fake_capture::{FakeCapture, speech};
-use common::net::eventually;
+use common::fake_audio::{FakeAudio, windows};
+use common::fake_capture::{FakeCapture, Sound, speech};
+use common::net::{eventually, eventually_or};
 use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::net::UdpSocket;
@@ -25,7 +26,7 @@ use astarot_core::config::Platform;
 use astarot_core::controller::{RealtimeLimits, Services};
 use astarot_core::vr_overlay::runtime::fake::FakeVr;
 use astarot_translation::fake::FakeProviders;
-use astarot_transcription::capture::Source;
+use astarot_transcription::capture::{CaptureError, Code as CaptureCode, Source};
 
 const TRANSLATE: &str = "/deepl-free/v2/translate";
 
@@ -102,13 +103,13 @@ fn start_changed(
     if configure {
         saved["REALTIME_ASR_SETTINGS"] = settings(&asr);
     }
-    let mut services = Services { transcription_capture: capture.factory(), realtime_limits: limits, ..Setup::default().services };
+    let mut services = Setup::default().services.with(|s| { s.transcription.capture = capture.factory(); s.transcription.realtime_limits = limits; });
     if let Some(vr) = vr {
         common::warm_system_fonts();
-        services.vr = Arc::new(vr);
+        services.vr.runtime = Arc::new(vr);
     }
     if let Some(providers) = providers {
-        services.translation_endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
+        services.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
     }
     change(&mut services);
     let ui = Ui::with(Setup { saved: Some(saved), services, platform, ..Setup::default() });
@@ -154,6 +155,7 @@ impl Run {
     }
 
     fn process_log(&self) -> String {
+        self.ui.flush_log();
         std::fs::read_to_string(self.ui.dir.join("logs").join("process.log")).unwrap_or_default()
     }
 }
@@ -192,6 +194,20 @@ fn endpoints_and_models_come_from_the_devices_and_the_server() {
     );
     let answer = run.ui.request("/get/data/realtime_asr_endpoints", Some(json!({ "source": "both" })));
     assert_eq!((answer["status"].clone(), error_code(&answer)), (json!(400), "realtime_source_invalid"));
+
+    // A list the system cannot give says why beside no endpoints (#1796): a system without capture
+    // says so, and any other failure is a graph that could not be read, the route's own included.
+    let listed = |error: CaptureError| {
+        run.capture.fail_listing(Source::Mic, Some(error));
+        run.ui.ok("/get/data/realtime_asr_endpoints", Some(json!({ "source": "mic" })))
+    };
+    let unlisted = |code: &str| json!({ "source": "mic", "endpoints": [], "error_code": code });
+    assert_eq!(listed(CaptureCode::RealtimePlatformUnsupported.into()), unlisted("realtime_platform_unsupported"));
+    assert_eq!(listed(CaptureCode::RealtimeGraphUnavailable.into()), unlisted("realtime_graph_unavailable"));
+    let route = astarot_audio_routing::Error::new(astarot_audio_routing::Code::WasapiUnavailable);
+    assert_eq!(listed(route.into()), unlisted("realtime_graph_unavailable"));
+    run.capture.fail_listing(Source::Mic, None);
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_endpoints", Some(json!({ "source": "mic" }))), endpoints);
 
     let models = run.ui.ok("/get/data/realtime_asr_models", None);
     assert_eq!(models["error_code"], Value::Null);
@@ -278,7 +294,7 @@ fn a_final_that_reached_the_chatbox_is_delivered_though_it_expires_after() {
     // Decision 15 (`output_progress`): once the chatbox has it, a final is delivered, even when
     // its 2 seconds run out while the outputs after the chatbox (here the clipboard) still run.
     let run = start_changed(Platform::Linux, json!({ "ENABLE_CLIPBOARD": true }), true, None, None, RealtimeLimits::default(), |services| {
-        services.clipboard = Arc::new(|_: &str| {
+        services.messages.clipboard = Arc::new(|_: &str| {
             std::thread::sleep(Duration::from_millis(2300));
             true
         });
@@ -441,6 +457,133 @@ fn the_vocabulary_puts_right_what_the_model_wrote() {
 }
 
 #[test]
+fn a_final_that_writes_the_vocabulary_hint_back_is_discarded() {
+    // #1508: with nothing to hear, a model given the vocabulary as its prompt can write the hint
+    // back ("VRChat用語: VRChat、VRC、…"). It is not shown as a caption, and nothing goes out.
+    let run = start(Platform::Linux, json!({}), true);
+    *run.asr.behaviour.models.lock().unwrap() = json!({ "data": [recognition_model("qwen3-asr", &["ja", "en"], true, &["prompt"])] });
+    run.asr.behaviour.realtime_reads_prompt.store(true, Ordering::SeqCst);
+    let mut wanted = settings(&run.asr);
+    wanted["model"] = json!("qwen3-asr");
+    run.ui.ok("/set/data/realtime_asr_settings", Some(wanted));
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let discarded = run.caption(mark, "discarded");
+    assert_eq!(discarded["text"], "", "{discarded}");
+    assert_eq!(run.chatbox_text(Duration::from_secs(1)), None, "the hint reached the chatbox");
+    let captions = run.ui.on(mark, "/run/realtime_caption");
+    assert!(captions.iter().all(|line| !line.to_string().contains("VRChat用語")), "the hint was shown: {captions:?}");
+    assert!(captions.iter().all(|line| line["result"]["state"] != "final"), "{captions:?}");
+    run.ui.stop();
+}
+
+#[test]
+fn a_quiet_room_goes_to_the_server_as_silence_and_opens_no_utterance() {
+    // #1508: audio under the floor is sent as silence, so a detection that opens an utterance on
+    // any sound opens none on a quiet room, and the model is given nothing to write for it.
+    let run = start(Platform::Linux, json!({}), true);
+    // The fake's tone is at half the device's rate: at 16 kHz the rate conversions keep about a
+    // quarter of it, enough to be heard and still under the floor (at 48 kHz they keep none).
+    run.capture.set_format(Source::Mic, 16000, 1);
+    run.asr.behaviour.realtime_hears_sound.store(true, Ordering::SeqCst);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    let before = run.asr.appends.load(Ordering::SeqCst);
+    run.capture.hear(Source::Mic, &[Sound { level: 20, duration: Duration::from_millis(2000) }]);
+    eventually("the quiet room was sent", || run.asr.appends.load(Ordering::SeqCst) >= before + 110);
+    assert_eq!(run.chatbox_text(Duration::from_millis(500)), None, "an utterance opened on the quiet room");
+    assert!(run.ui.on(mark, "/run/realtime_caption").is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"), "speech still goes out");
+    run.ui.stop();
+}
+
+#[test]
+fn a_microphone_final_too_quiet_to_be_speech_is_shown_and_not_sent() {
+    // #1516: a hum louder than silence but never 0.3 s as loud as the microphone threshold (300)
+    // is recognised as words now and then. Its final is shown as not sent, with the reason, as the
+    // energy listener drops such a phrase; speech after it goes out. The state reports the level.
+    let run = start(Platform::Linux, json!({}), true);
+    // The fake's tone is at half the device's rate: at 16 kHz the rate conversions keep about a
+    // quarter of it (a hum of 600 arrives at about 150, speech of 3000 at about 780).
+    run.capture.set_format(Source::Mic, 16000, 1);
+    run.asr.behaviour.realtime_places.store(true, Ordering::SeqCst);
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["level"], Value::Null, "no level before a session");
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[Sound { level: 600, duration: Duration::from_millis(1500) }]);
+    eventually("the hum's level", || {
+        run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["level"].as_u64().is_some_and(|level| (100..300).contains(&level))
+    });
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("quiet")), "{outcome}");
+    assert_eq!(run.caption(mark, "final")["text"], "こんにちは", "the final is shown");
+    assert_eq!(run.chatbox_text(Duration::from_millis(300)), None, "the hum's final reached the chatbox");
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"), "speech still goes out");
+    run.ui.stop();
+}
+
+#[test]
+fn a_microphone_final_waits_for_the_message_box_while_lines_are_checked_before_they_are_sent() {
+    // #1622: while the user checks each line before it is sent, a microphone's final is shown and
+    // settled as not delivered with the reason "held"; the screen puts it in the message box, and
+    // nothing reaches the chatbox. A line the word filter takes is filtered as before. With the
+    // setting off again, speech goes out.
+    let run = start(Platform::Linux, json!({ "MIC_CONFIRM_BEFORE_SEND": true }), true);
+    assert_eq!(run.ui.ok("/get/data/mic_confirm_before_send", None), true);
+    let mark = run.ui.lines().len();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the capture opened", || !run.capture.opened().is_empty());
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("held")), "{outcome}");
+    assert_eq!(run.caption(mark, "final")["text"], "こんにちは", "the final is shown");
+    assert!(run.ui.on(mark, "/run/realtime_caption").iter().all(|l| l["result"]["state"] != "translated"), "a held final was processed");
+    assert_eq!(run.chatbox_text(Duration::from_millis(300)), None, "a held final reached the chatbox");
+
+    run.ui.ok("/set/data/mic_word_filter", Some(json!(["こんにちは"])));
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let outcome = run.caption(mark, "outcome");
+    assert_eq!(outcome["reason"], "filtered", "{outcome}");
+
+    run.ui.ok("/set/data/mic_word_filter", Some(json!([])));
+    assert_eq!(run.ui.ok("/set/disable/mic_confirm_before_send", None), false);
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"), "speech goes out again");
+    run.ui.stop();
+}
+
+#[test]
+fn a_microphone_final_the_word_filter_took_as_it_arrived_stays_filtered_while_lines_are_checked() {
+    // #1622: while lines are checked, whether a microphone's final waits in the message box or the
+    // word filter takes it is decided once, as it arrives. One the filter took that waits behind
+    // another final's translation stays filtered when the filter changes before its turn, and does
+    // not go out unchecked.
+    let providers = FakeProviders::start();
+    let run = start_translating(&providers);
+    let (_, _, release) = a_final_waiting_for_translation(&run, &providers);
+    run.ui.ok("/set/data/mic_word_filter", Some(json!(["こんにちは"])));
+    assert_eq!(run.ui.ok("/set/enable/mic_confirm_before_send", None), true);
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(2000)]);
+    let item = run.caption(mark, "final")["item_id"].as_str().unwrap().to_string();
+    run.ui.ok("/set/data/mic_word_filter", Some(json!([])));
+    release.send(()).unwrap();
+    drop(release);
+
+    let outcome = run.caption_of(mark, &item, "outcome");
+    assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("filtered")), "{outcome}");
+    assert!(!run.ui.on(mark, "/run/word_filter").is_empty(), "the log was not told that the filter took it");
+    run.ui.stop();
+}
+
+#[test]
 fn the_chosen_silence_ends_utterances_with_at_most_half_of_it_as_padding() {
     // #556: a shorter silence gives the result sooner; left out, it is the default of 400 ms,
     // and a chosen one is kept, the former default of 500 ms too. The padding is at most half
@@ -490,6 +633,152 @@ fn the_chosen_speech_detection_threshold_is_sent_and_none_otherwise() {
     let mut settings = run.ui.ok("/get/data/realtime_asr_settings", None);
     settings["vad_threshold"] = json!(1.5);
     assert_eq!(error_code(&run.ui.request("/set/data/realtime_asr_settings", Some(settings))), "realtime_settings_invalid");
+    run.ui.stop();
+}
+
+/// The objects realtime recognition's requests take (#1476): its settings, the source a request
+/// names and the main switches' requests. What each is answered, refused with and saved as; the
+/// answers and the saved value are compared as text, so the order of the fields counts too.
+#[test]
+fn the_realtime_requests_are_answered_and_saved_field_by_field() {
+    // Linux, where the main switches run realtime recognition.
+    let run = start(Platform::Linux, json!({}), true);
+    let send = |endpoint: &str, data: Option<Value>| {
+        let answer = run.ui.request(endpoint, data);
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"].to_string())
+    };
+    let taken = |result: &str| (200, result.to_string());
+    let base = run.asr.base();
+
+    // The settings: a missing field takes its default, not the saved value, and the fields take
+    // the settings' order. `start_server`, which the versions before #1396 saved, is read for its
+    // shape and left out; a null silence, threshold or vocabulary is none. An unknown or misplaced
+    // field, or one of the wrong type or out of its range, refuses the object.
+    let settings_endpoint = "/set/data/realtime_asr_settings";
+    let every = json!({
+        "speaker": {
+            "follow_devices": true, "endpoint": { "serial": "101", "name": "alsa.out", "media_class": "Audio/Sink", "cookie": "7" },
+            "language": "en", "follow_default": false,
+        },
+        "vad_threshold": 0.3, "silence_duration_ms": 600,
+        "vocabulary": { "terms": ["猫=ねこ", "猫=ねこ"], "builtin": false },
+        "mic": { "language": "ja-JP" },
+        "model": "haas-ja", "base_url": base, "start_server": false, "server": "external", "version": 1,
+    });
+    let changed = format!(
+        r#"{{"version":1,"server":"external","base_url":"{base}","model":"haas-ja","vocabulary":{{"builtin":false,"terms":["猫=ねこ"]}},"silence_duration_ms":600,"vad_threshold":0.3,"mic":{{"language":"ja-JP","endpoint":null,"follow_default":true}},"speaker":{{"language":"en","endpoint":{{"cookie":"7","serial":"101","name":"alsa.out","media_class":"Audio/Sink"}},"follow_default":false,"follow_devices":true}}}}"#
+    );
+    assert_eq!(send(settings_endpoint, Some(every)), taken(&changed));
+    let defaults = format!(
+        r#"{{"version":1,"server":"external","base_url":"{base}","model":"","vocabulary":{{"builtin":true,"terms":[]}},"mic":{{"language":"ja","endpoint":null,"follow_default":true}},"speaker":{{"language":"auto","endpoint":null,"follow_default":true}}}}"#
+    );
+    let nulls = json!({ "base_url": base, "silence_duration_ms": null, "vad_threshold": null, "vocabulary": null });
+    assert_eq!(send(settings_endpoint, Some(nulls)), taken(&defaults));
+    let settings_refused = (400, r#"{"error_code":"realtime_settings_invalid"}"#.to_string());
+    let with = |name: &str, value: Value| json!({ "base_url": base, name: value });
+    for bad in [
+        None,
+        Some(json!("external")),
+        Some(json!([])),
+        Some(json!({ "running": true })),
+        Some(json!({ "version": 2 })),
+        Some(json!({ "version": 1.0 })),
+        Some(json!({ "version": "1" })),
+        Some(json!({ "server": "cloud" })),
+        Some(json!({ "server": null })),
+        Some(json!({ "start_server": "yes" })),
+        Some(json!({ "base_url": 8080 })),
+        Some(json!({ "base_url": "http://192.168.0.2:8080" })),
+        Some(with("model", json!(5))),
+        Some(with("model", json!("a\nb"))),
+        Some(with("vocabulary", json!([]))),
+        Some(with("vocabulary", json!({ "builtin": "yes" }))),
+        Some(with("silence_duration_ms", json!(99))),
+        Some(with("silence_duration_ms", json!(600.0))),
+        Some(with("vad_threshold", json!(1.5))),
+        Some(with("vad_threshold", json!("0.3"))),
+        Some(with("listening", json!({}))),
+        Some(with("mic", json!(null))),
+        Some(with("mic", json!({ "device": "USB Mic" }))),
+        Some(with("mic", json!({ "follow_default": "yes" }))),
+        Some(with("mic", json!({ "follow_devices": 1 }))),
+        Some(with("mic", json!({ "language": "Japanese" }))),
+        Some(with("mic", json!({ "endpoint": { "cookie": "7" } }))),
+        Some(with("speaker", json!({ "endpoint": { "cookie": "7", "serial": "101", "name": "alsa.out", "media_class": "Audio/Source" } }))),
+    ] {
+        assert_eq!(send(settings_endpoint, bad.clone()), settings_refused, "{bad:?}");
+    }
+    assert_eq!(send("/get/data/realtime_asr_settings", None), taken(&defaults), "a refused object changes nothing");
+    let saved = format!(
+        r#"{{"version":1,"server":"external","base_url":"{base}","model":"haas-ja","vocabulary":{{"builtin":true,"terms":["猫=ねこ"]}},"mic":{{"language":"ja","endpoint":null,"follow_default":true}},"speaker":{{"language":"ja","endpoint":null,"follow_default":true}}}}"#
+    );
+    assert_eq!(send(settings_endpoint, Some(settings(&run.asr))), taken(&saved));
+
+    // The source a request names: `{"source": "mic"}` or `{"source": "speaker"}`, whose other
+    // fields are not read. Anything else is refused, except by the models' list, which answers
+    // with Mic input's server for a request that names no source.
+    let source_refused = (400, r#"{"error_code":"realtime_source_invalid"}"#.to_string());
+    let start_refused = (400, r#"{"error_code":"realtime_start_invalid"}"#.to_string());
+    let mic = json!({ "source": "mic" });
+    let speaker = json!({ "source": "speaker", "other": 1 });
+    let mic_endpoints = r#"{"source":"mic","endpoints":[{"endpoint":{"cookie":"7","serial":"100","name":"alsa.mic","media_class":"Audio/Source"},"label":"USB Mic"}],"error_code":null}"#;
+    let speaker_endpoints = r#"{"source":"speaker","endpoints":[{"endpoint":{"cookie":"7","serial":"101","name":"alsa.out","media_class":"Audio/Sink"},"label":"Speakers"}],"error_code":null}"#;
+    assert_eq!(send("/get/data/realtime_asr_endpoints", Some(mic.clone())), taken(mic_endpoints));
+    assert_eq!(send("/get/data/realtime_asr_endpoints", Some(speaker.clone())), taken(speaker_endpoints));
+    let models = format!(
+        r#"{{"server":"external","configured_url":"{base}","base_url":"{base}","server_generation":null,"models":[{{"id":"haas-ja","languages":["ja"],"accepts_language":true,"detects_language":false,"options":["keywords","language"]}}],"error_code":null}}"#
+    );
+    let unnamed = [None, Some(json!("speaker")), Some(json!([])), Some(json!({})), Some(json!({ "source": null }))];
+    for asked in [Some(mic.clone()), Some(speaker.clone())].iter().chain(&unnamed) {
+        assert_eq!(send("/get/data/realtime_asr_models", asked.clone()), taken(&models), "{asked:?}");
+    }
+    let misnamed = [
+        Some(json!({ "source": "Mic" })),
+        Some(json!({ "source": "both" })),
+        Some(json!({ "source": "" })),
+        Some(json!({ "source": 1 })),
+        Some(json!({ "source": ["mic"] })),
+    ];
+    for bad in unnamed.iter().chain(&misnamed) {
+        assert_eq!(send("/get/data/realtime_asr_endpoints", bad.clone()), source_refused, "{bad:?}");
+        assert_eq!(send("/run/stop_realtime_asr", bad.clone()), source_refused, "{bad:?}");
+        assert_eq!(send("/run/start_realtime_asr", bad.clone()), start_refused, "{bad:?}");
+    }
+    for bad in &misnamed {
+        assert_eq!(send("/get/data/realtime_asr_models", bad.clone()), source_refused, "{bad:?}");
+    }
+    // A start's generation is the one the queue stamps (`_realtime_generation`), whatever the
+    // request held.
+    let requested = |endpoint: &str, data: Value, source: &str| {
+        let answer = run.ui.request(endpoint, Some(data));
+        (answer["status"].as_u64().unwrap_or_default(), answer["result"][source]["requested"].clone())
+    };
+    assert_eq!(requested("/run/start_realtime_asr", json!({ "source": "mic", "_realtime_generation": "x" }), "mic"), (200, json!(true)));
+    assert_eq!(requested("/run/stop_realtime_asr", json!({ "source": "mic", "other": 1 }), "mic"), (200, json!(false)));
+    assert_eq!(requested("/run/start_realtime_asr", json!({ "source": "speaker", "_realtime_generation": 999 }), "speaker"), (200, json!(true)));
+    assert_eq!(requested("/run/stop_realtime_asr", json!({ "source": "speaker" }), "speaker"), (200, json!(false)));
+
+    // The main switches: whatever else a request holds, an ON starts its source and an OFF stops
+    // it, and an ON's generation is the queue's. What Settings' pause and resume do is in
+    // `realtime_servers.rs`.
+    for data in [
+        None,
+        Some(json!("settings_resume")),
+        Some(json!([])),
+        Some(json!({ "reason": "settings_resume" })),
+        Some(json!({ "reason": 1 })),
+        Some(json!({ "_realtime_generation": "x" })),
+        Some(json!({ "_realtime_generation": 999, "other": 1 })),
+    ] {
+        assert_eq!(send("/set/enable/transcription_send", data.clone()), taken("true"), "{data:?}");
+        assert_eq!(send("/set/disable/transcription_send", data.clone()), taken("false"), "{data:?}");
+    }
+    assert_eq!(send("/set/disable/transcription_receive", Some(json!({ "reason": "settings_pause" }))), taken("false"));
+    assert_eq!(send("/set/enable/transcription_receive", Some(json!({ "reason": "settings_resume" }))), taken("true"));
+    assert_eq!(send("/set/disable/transcription_receive", None), taken("false"));
+
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["REALTIME_ASR_SETTINGS"].to_string(), saved);
     run.ui.stop();
 }
 
@@ -634,6 +923,103 @@ fn listening_on_auto_is_refused_with_the_models_languages() {
 }
 
 #[test]
+fn the_captions_listen_to_the_device_pages_microphone_unless_overridden() {
+    // #1510: one microphone choice. The Device page chose the headset (Auto Select off), so the
+    // captions open the headset's endpoint, found under its name, as the recorder would open it.
+    let fake = FakeAudio::with(windows(&[("USB Mic", "{u}"), ("Headset Mic", "{h}"), ("Desk Mic", "{d}")], Some("{u}"), &[], None));
+    let saved = json!({ "AUTO_MIC_SELECT": false, "SELECTED_MIC_HOST": "Windows WASAPI", "SELECTED_MIC_DEVICE": "Headset Mic",
+        "SELECTED_MIC_DEVICE_ID": "mic:Windows WASAPI:{h}" });
+    let run = start_changed(Platform::Linux, saved, true, None, None, RealtimeLimits::default(), |s| s.audio = fake.platform());
+    run.capture.add_endpoint(Source::Mic, "alsa.headset", "Headset Mic");
+    let switch = |on: bool| {
+        let endpoint = if on { "/set/enable/transcription_send" } else { "/set/disable/transcription_send" };
+        let mark = run.ui.send(endpoint, None);
+        run.ui.wait_from(mark, "the answer", |l| l["endpoint"] == endpoint)
+    };
+    let first = switch(true);
+    assert_eq!(first["result"], true, "{first}");
+    eventually("the headset opened", || run.capture.opened() == vec![(Source::Mic, "alsa.headset".to_string())]);
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["device"], "Headset Mic");
+
+    // ★2 (b) of PR #1671: choosing another microphone while the captions run starts them again on
+    // it, and the switch stays on meanwhile.
+    let mark = run.ui.lines().len();
+    run.ui.ok("/set/data/selected_mic_device", Some(json!("USB Mic")));
+    eventually("the captions moved to the USB microphone", || {
+        run.capture.opened().last() == Some(&(Source::Mic, "alsa.mic".to_string())) && run.capture.running(Source::Mic) == 1
+    });
+    eventually("the state names it", || run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["device"] == "USB Mic");
+    assert!(run.ui.on(mark, "/set/disable/transcription_send").is_empty(), "the switch stayed on");
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["requested"], true);
+    // One it cannot find among its inputs stops the captions and says why on the switch.
+    let mark = run.ui.lines().len();
+    run.ui.ok("/set/data/selected_mic_device", Some(json!("Desk Mic")));
+    let told = run.ui.wait_from(mark, "the switch told why it stopped", |l| {
+        l["endpoint"] == "/set/enable/transcription_send" && l["result"]["details"]["reason"] == "realtime_device_missing"
+    });
+    assert_eq!(error_code(&told), "TRANSCRIPTION_SEND_NOT_READY", "{told}");
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+
+    // Started again on it, the row is still refused, not guessed.
+    let answer = switch(true);
+    assert_eq!(error_code(&answer), "TRANSCRIPTION_SEND_NOT_READY", "{answer}");
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_device_missing");
+
+    // An override in "Realtime captions" wins: the system default here.
+    let mut value = run.ui.ok("/get/data/realtime_asr_settings", None);
+    value["mic"]["follow_devices"] = json!(false);
+    value["mic"]["follow_default"] = json!(true);
+    let written = run.ui.ok("/set/data/realtime_asr_settings", Some(value));
+    assert_eq!(written["mic"]["follow_devices"], false, "{written}");
+    let overridden = switch(true);
+    assert_eq!(overridden["result"], true, "{overridden}");
+    eventually("the default opened", || run.capture.opened().last() == Some(&(Source::Mic, "alsa.mic".to_string())));
+    switch(false);
+    run.ui.stop();
+}
+
+#[test]
+fn a_switch_turned_off_during_a_restart_goes_off_without_a_reason() {
+    // ★1 (a) of PR #1702: the captions start again on another microphone (#1510), and the user
+    // turns the switch off while that start waits for the model list. The stop made the start
+    // stale, which is no failure: the switch goes off as asked, with no `realtime_stale_start`
+    // error after it.
+    let fake = FakeAudio::with(windows(&[("USB Mic", "{u}"), ("Headset Mic", "{h}")], Some("{u}"), &[], None));
+    let saved = json!({ "AUTO_MIC_SELECT": false, "SELECTED_MIC_HOST": "Windows WASAPI", "SELECTED_MIC_DEVICE": "Headset Mic",
+        "SELECTED_MIC_DEVICE_ID": "mic:Windows WASAPI:{h}" });
+    // The held list ends with the stop, not with its own wait.
+    let limits = RealtimeLimits { models: Duration::from_secs(10), ..RealtimeLimits::default() };
+    let run = start_changed(Platform::Linux, saved, true, None, None, limits, |s| s.audio = fake.platform());
+    run.capture.add_endpoint(Source::Mic, "alsa.headset", "Headset Mic");
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the headset opened", || run.capture.opened() == vec![(Source::Mic, "alsa.headset".to_string())]);
+
+    run.asr.behaviour.models_silent.store(true, Ordering::SeqCst);
+    let listed = run.asr.requested("GET /v1/models");
+    run.ui.ok("/set/data/selected_mic_device", Some(json!("USB Mic")));
+    eventually("the restart asks for the models", || run.asr.requested("GET /v1/models") == listed + 1);
+    let off = run.ui.send("/set/disable/transcription_send", None);
+    // The answer to the request, and the restart's own word once its start has ended, in either
+    // order.
+    let told = |run: &Run| {
+        let lines = run.ui.lines();
+        let switch = |l: &&Value| matches!(l["endpoint"].as_str(), Some("/set/enable/transcription_send" | "/set/disable/transcription_send"));
+        lines.iter().skip(off).filter(switch).cloned().collect::<Vec<_>>()
+    };
+    eventually_or("the switch was told twice", || told(&run).len() >= 2, || format!("{:#?}", told(&run)));
+    let off = json!({ "endpoint": "/set/disable/transcription_send", "status": 200, "result": false });
+    let told: Vec<Value> = told(&run)
+        .into_iter()
+        .map(|l| json!({ "endpoint": l["endpoint"], "status": l["status"], "result": l["result"] }))
+        .collect();
+    assert_eq!(told, vec![off.clone(), off], "the switch went off with no reason");
+    assert_eq!(run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["requested"], false);
+    eventually("the capture stopped", || run.capture.running(Source::Mic) == 0);
+    assert_eq!(run.capture.opened().len(), 1, "the stale start opened no device");
+    run.ui.stop();
+}
+
+#[test]
 fn a_switch_says_what_is_missing() {
     let run = start(Platform::Linux, json!({}), true);
     let details = |run: &Run| {
@@ -664,7 +1050,12 @@ fn a_switch_says_what_is_missing() {
     assert_eq!(details(&run), json!({ "reason": "realtime_language_unsupported", "languages": ["ja"] }));
     set(&run, &|s| s["mic"]["language"] = json!("auto"));
     assert_eq!(details(&run), json!({ "reason": "realtime_language_auto_unsupported", "languages": ["ja"] }));
-    set(&run, &|s| s["mic"]["follow_default"] = json!(false));
+    // An override that chose no input (#1510): without follow_devices off, a source with no device
+    // pinned follows the Device page instead.
+    set(&run, &|s| {
+        s["mic"]["follow_default"] = json!(false);
+        s["mic"]["follow_devices"] = json!(false);
+    });
     assert_eq!(not_ready(&run), "realtime_endpoint_required");
     set(&run, &|s| s["server"] = json!("bundled"));
     // Stopped, and the server needs its model files first.
@@ -849,10 +1240,11 @@ fn a_microphone_whose_open_waits_is_reported_as_waiting() {
 
 #[test]
 fn a_microphone_windows_holds_or_refuses_is_told_as_such() {
-    // The reason Mic input's switch gives when its microphone's open fails with `code`.
-    let reason = |code: &str| {
+    // The reason Mic input's switch gives when its microphone's open fails with `code`, as
+    // WASAPI fails it: a code of the audio route's table.
+    let reason = |code: astarot_audio_routing::Code| {
         let run = start(Platform::Linux, json!({}), true);
-        run.capture.refuse_with("alsa.mic", code);
+        run.capture.refuse_with("alsa.mic", astarot_audio_routing::Error::new(code));
         let mark = run.ui.lines().len();
         assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
         let failed = run.ui.wait_from(mark, "the failure", |l| l["endpoint"] == "/set/enable/transcription_send" && l["status"] == 400);
@@ -860,10 +1252,11 @@ fn a_microphone_windows_holds_or_refuses_is_told_as_such() {
         run.ui.stop();
         failed["result"]["details"]["reason"].as_str().unwrap_or_default().to_string()
     };
-    assert_eq!(reason("asr_capture_start_timeout"), "asr_capture_start_timeout");
-    assert_eq!(reason("asr_capture_stream_create_failed"), "asr_capture_stream_create_failed");
+    use astarot_audio_routing::Code as Route;
+    assert_eq!(reason(Route::AsrCaptureStartTimeout), "asr_capture_start_timeout");
+    assert_eq!(reason(Route::AsrCaptureStreamCreateFailed), "asr_capture_stream_create_failed");
     // Another failure to open is still a capture that stopped.
-    assert_eq!(reason("asr_capture_endpoint_missing"), "realtime_capture_failed");
+    assert_eq!(reason(Route::AsrCaptureEndpointMissing), "realtime_capture_failed");
 }
 
 #[test]
@@ -936,15 +1329,14 @@ fn both_switches_turned_on_together_share_one_bundled_server_start() {
     capture.set_default(Source::Mic, Some("alsa.mic"));
     capture.set_default(Source::Speaker, Some("alsa.out"));
     let fake = env!("CARGO_BIN_EXE_fake-speech-core");
-    let services = Services {
-        transcription_capture: capture.factory(),
-        speech_server_launch: std::sync::Arc::new(move |_| {
+    let services = Setup::default().services.with(|s| {
+        s.transcription.capture = capture.factory();
+        s.speech_server_launch = std::sync::Arc::new(move |_| {
             let mut launch = astarot_speech_server::server::Launch::fixed(fake);
             launch.start_timeout = Duration::from_secs(10);
             launch
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "REALTIME_ASR_SETTINGS": realtime, "SPEECH_SERVER_SETTINGS": speech_settings });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Linux, ..Setup::default() });
     ui.ready();
@@ -984,7 +1376,7 @@ fn a_switch_without_the_bundled_server_says_the_bundle_is_missing() {
     capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
     capture.set_default(Source::Mic, Some("alsa.mic"));
     // The app's own launch: the bundle is looked for beside the app, and the test's app folder has none.
-    let services = Services { transcription_capture: capture.factory(), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.transcription.capture = capture.factory());
     let saved = json!({ "OSC_IP_ADDRESS": "127.0.0.2", "REALTIME_ASR_SETTINGS": realtime, "SPEECH_SERVER_SETTINGS": speech_settings });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Linux, ..Setup::default() });
     ui.ready();
@@ -1006,5 +1398,43 @@ fn shutdown_closes_running_sessions() {
     eventually("every capture stopped", || run.capture.running(Source::Mic) + run.capture.running(Source::Speaker) == 0);
     let state = run.ui.ok("/get/data/realtime_asr_state", None);
     assert_eq!((state["mic"]["requested"].clone(), state["speaker"]["requested"].clone()), (json!(false), json!(false)));
+    run.ui.stop();
+}
+
+#[test]
+fn a_settings_change_moves_on_the_sources_whose_session_it_changes() {
+    // What a session is started with (the server, its address, the model, the dictionary, the
+    // silence and the threshold) moves both sources on: a session of either is stale. A change of
+    // one source's input moves that source only, and the same settings move neither (#1477).
+    let run = start(Platform::Windows, json!({}), false);
+    let base = settings(&run.asr);
+    run.ui.ok("/set/data/realtime_asr_settings", Some(base.clone()));
+    let generations = || {
+        let state = run.ui.ok("/get/data/realtime_asr_state", None);
+        [state["mic"]["generation"].as_u64().unwrap(), state["speaker"]["generation"].as_u64().unwrap()]
+    };
+    let moved = |change: &dyn Fn(&mut Value)| {
+        let mut sent = base.clone();
+        change(&mut sent);
+        let before = generations();
+        run.ui.ok("/set/data/realtime_asr_settings", Some(sent));
+        let after = generations();
+        run.ui.ok("/set/data/realtime_asr_settings", Some(base.clone()));
+        [after[0] > before[0], after[1] > before[1]]
+    };
+    assert_eq!(moved(&|_| {}), [false, false], "the same settings");
+    let both: [(&str, Value); 6] = [
+        ("server", json!("bundled")),
+        ("base_url", json!(format!("http://127.0.0.1:{}", common::net::free_port()))),
+        ("model", json!("haas-en")),
+        ("vocabulary", json!({ "builtin": false, "terms": ["猫=ねこ"] })),
+        ("silence_duration_ms", json!(600)),
+        ("vad_threshold", json!(0.3)),
+    ];
+    for (field, value) in both {
+        assert_eq!(moved(&|sent| sent[field] = value.clone()), [true, true], "{field}");
+    }
+    assert_eq!(moved(&|sent| sent["mic"]["language"] = json!("en")), [true, false], "the microphone's language");
+    assert_eq!(moved(&|sent| sent["speaker"]["follow_default"] = json!(false)), [false, true], "the speaker's default");
     run.ui.stop();
 }

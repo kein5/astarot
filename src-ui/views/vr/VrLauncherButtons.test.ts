@@ -3,6 +3,7 @@ import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { draw, drawWith, find, findIn, hooks, loadModule, stubGlobals } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
+import { mainSwitchesStandIn } from "../../logics/test/mainSwitches.ts";
 import * as switchBlocks from "../../logics/main/switchBlocks.ts";
 import { readFileSync } from "node:fs";
 import { LAUNCHER_BUTTON, LAUNCHER_PADDING, launcherContentWidth } from "./launcherSizes.ts";
@@ -61,12 +62,9 @@ async function launcher(context: TestContext, { windows = { log: false, popup: n
             useVrPanelLogOutOfView: () => ({ currentVrPanelLogOutOfView: { data: outOfView } }),
             useVrPanelLauncherIntro: () => ({ currentVrPanelLauncherIntro: { data: intro } }),
         },
-        "@logics_main": { useMainFunction: () => ({
-            toggleTranslation: record("translation"), currentTranslationStatus: status("translation"),
-            toggleTranscriptionSend: record("transcription_send"), currentTranscriptionSendStatus: status("transcription_send"),
-            toggleTranscriptionReceive: record("transcription_receive"), currentTranscriptionReceiveStatus: status("transcription_receive"),
-            toggleOcrCapture: record("ocr"), currentOcrCaptureStatus: status("ocr"),
-        }) },
+        "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn(
+            Object.fromEntries(["translation", "transcription_send", "transcription_receive", "ocr"].map(id => [id, status(id)])),
+            (id, press) => { if (press === "toggle") record(id)(); }) }) },
         "@store": { useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: blocks } }),
             useStore_MicCaptureWaiting: () => ({ currentMicCaptureWaiting: { data: micWaiting } }),
             useStore_VrVoiceControls: () => ({ currentVrVoiceControls: { data: voice } }) },
@@ -74,7 +72,7 @@ async function launcher(context: TestContext, { windows = { log: false, popup: n
         "./VrLauncherIcons": { StopSvg: "stop-svg", WindowsSvg: "windows-svg" },
         "../../logics/main/switchBlocks": switchBlocks,
         "../../logics/transcription/micCaptureWait": { micWaitSystem: () => system },
-        "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: record("send") }) },
+        "../../logics/common/ipcClient.ts": { sendCommand: record("send") },
         "@images/brand/icon-small.svg": "icon.svg",
         "@images/brand/logo.svg": "logo.svg",
         "./VrTooltip": { VrTooltipButton: "tip-button" },

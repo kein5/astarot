@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { recognitionState, recommendedAsr, recommendedListening, vadEntry, setupPlan, planModels, planBytes, nextAction, stepState,
+import { recognitionState, localRecognitionState, recommendedAsr, recommendedListening, vadEntry, setupPlan, planModels, planBytes, nextAction, stepState,
     setupSuggested, setupWork, hasSetupWork, setupSources, recommendedRecognizer, onPcModels, missingRecognition, BOTH_SOURCES } from "./firstRunSetup.ts";
 import type { RunView, SetupCatalog, SetupEntry } from "./firstRunSetup.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -32,6 +32,18 @@ test("the recognition is ready only with the bundled server and both models; ano
     assert.equal(recognitionState({ engine: "SpeechCpp", server: undefined, paths: empty }), "unknown");
 });
 
+test("with no engine chosen, Local (speech.cpp) needs the setup only on the bundled server without both models (#1365)", () => {
+    assert.equal(localRecognitionState({ server: "bundled", paths: empty }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "/m/a.gguf", vad_model: "" } }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "", vad_model: "/m/v.gguf" } }), "needs_setup");
+    assert.equal(localRecognitionState({ server: "bundled", paths: { model: "/m/a.gguf", vad_model: "/m/v.gguf" } }), "ready");
+    // The models of a server of one's own are the server's.
+    assert.equal(localRecognitionState({ server: "external", paths: empty }), "own_server");
+    // The speech settings not arrived yet: no guess.
+    assert.equal(localRecognitionState({ server: undefined, paths: empty }), "unknown");
+    assert.equal(localRecognitionState({ server: "bundled", paths: null }), "unknown");
+});
+
 test("the recommended model follows the UI language, with English's as the fallback", () => {
     assert.equal(recommendedAsr(catalog, "ja")?.id, "reazon-q8");
     assert.equal(recommendedAsr(catalog, "ja-JP")?.id, "reazon-q8");
@@ -39,6 +51,24 @@ test("the recommended model follows the UI language, with English's as the fallb
     assert.equal(recommendedAsr(catalog, "tlh")?.id, "qwen-q8");
     assert.equal(recommendedAsr(null, "ja"), null);
     assert.equal(vadEntry(catalog)?.id, "silero");
+    // The UI language not known yet (i18n?.language): English's.
+    assert.equal(recommendedAsr(catalog, undefined)?.id, "qwen-q8");
+});
+
+test("a recognition model without a profile is never the one recommended", () => {
+    // Test data: a catalog row that says nothing about the languages it suits (profile is optional).
+    const bare = unchecked<SetupEntry>({ id: "bare", target: "asr", name: "bare", total_bytes: 5, speech: { name: "bare", detects: true } });
+    const withBare = unchecked<NonNullable<SetupCatalog>>({ models: [bare, ...(catalog.models ?? [])] });
+    assert.equal(recommendedAsr(withBare, "en")?.id, "qwen-q8");
+    assert.equal(recommendedAsr(unchecked<NonNullable<SetupCatalog>>({ models: [bare] }), "en"), null);
+    // Nor Listening's own: it tells the language, but is recommended for none.
+    const reazon = (catalog.models ?? [])[2];
+    assert.equal(recommendedListening(unchecked<NonNullable<SetupCatalog>>({ models: [bare, reazon] }), reazon), null);
+});
+
+test("no plan yet means nothing to download and no size", () => {
+    // setupPlan is null until the catalog and the saved paths have arrived.
+    assert.deepEqual([planModels(null), onPcModels(null), planBytes(null)], [[], [], 0]);
 });
 
 test("the plan keeps paths the user set and lists what it downloads", () => {
@@ -93,6 +123,9 @@ test("a download that fails or is cancelled stops the run at its step, and a new
     assert.equal(stepState(steps(), 0, failed, 0), "failed");
     const cancelled = view({ started: { "reazon-q8": null }, jobs: { "reazon-q8": { job_id: "j1", phase: "cancelled" } } });
     assert.deepEqual(nextAction(steps(), cancelled), { kind: "failed", step: 0, code: "cancelled" });
+    // A failure the core gave no code for.
+    const uncoded = view({ started: { "reazon-q8": null }, jobs: { "reazon-q8": { job_id: "j1", phase: "failed" } } });
+    assert.deepEqual(nextAction(steps(), uncoded), { kind: "failed", step: 0, code: "download_failed" });
     // "やり直す": a new run with nothing asked yet starts the same model again.
     assert.deepEqual(nextAction(steps(), view({ jobs: failed.jobs })), { kind: "start", entry: entryAt(0) });
     // A model already verified by an earlier run is applied without downloading again.
@@ -194,10 +227,14 @@ test("Listening's own model is applied for Listening, into its own field", () =>
 // #1308 ★2 (decided on 2026-11-28): the setup recommends what the chosen uses need. Both inputs:
 // as before. One input alone: one model that tells the language, so one model is enough.
 test("the inputs in use come from the uses chosen; none known counts as both", () => {
-    assert.deepEqual(setupSources(["basic"]), { mic: true, speaker: true });
+    assert.deepEqual(setupSources(["translation"]), { mic: true, speaker: true });
     assert.deepEqual(setupSources(["nonverbal"]), { mic: false, speaker: true }, "the silent use listens only");
-    assert.deepEqual(setupSources(["voice_changer"]), { mic: true, speaker: false });
-    assert.deepEqual(setupSources(["nonverbal", "voice_changer"]), { mic: true, speaker: true });
+    assert.deepEqual(setupSources(["accessibility"]), { mic: false, speaker: true }, "captions and reading support listen only");
+    // The voice changer recognizes no speech of its own (#1569): neither input, so both, as before
+    // the uses are known.
+    assert.deepEqual(setupSources(["voice_changer"]), BOTH_SOURCES);
+    assert.deepEqual(setupSources(["nonverbal", "voice_changer"]), { mic: false, speaker: true });
+    assert.deepEqual(setupSources(["translation", "accessibility"]), { mic: true, speaker: true });
     assert.deepEqual(setupSources(["all"]), BOTH_SOURCES);
     assert.deepEqual(setupSources(null), BOTH_SOURCES);
 });

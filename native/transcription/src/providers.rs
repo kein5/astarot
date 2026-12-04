@@ -14,6 +14,7 @@
 //! [`transcription_openai_compatible.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/transcription_openai_compatible.py
 //! [`transcription_deepgram.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/transcription_deepgram.py
 
+use astarot_error_codes::UiErrorCode;
 use crate::Transcript;
 use crate::pcm;
 use serde_json::{Value, json};
@@ -68,12 +69,12 @@ pub enum ApiError {
 }
 
 impl ApiError {
-    pub fn code(self) -> &'static str {
+    pub fn code(self) -> UiErrorCode {
         match self {
-            ApiError::Auth => "TRANSCRIPTION_API_AUTH_FAILED",
-            ApiError::RateLimited => "TRANSCRIPTION_API_RATE_LIMITED",
-            ApiError::Timeout => "TRANSCRIPTION_API_TIMEOUT",
-            ApiError::Server => "TRANSCRIPTION_API_SERVER_ERROR",
+            ApiError::Auth => UiErrorCode::TranscriptionApiAuthFailed,
+            ApiError::RateLimited => UiErrorCode::TranscriptionApiRateLimited,
+            ApiError::Timeout => UiErrorCode::TranscriptionApiTimeout,
+            ApiError::Server => UiErrorCode::TranscriptionApiServerError,
         }
     }
 

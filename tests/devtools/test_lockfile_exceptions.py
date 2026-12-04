@@ -1,29 +1,50 @@
-"""What an exception in osv-scanner.toml rests on, checked in the lock files and manifests.
+"""What an exception in osv-scanner.toml, or an override in package.json, rests on, checked in the
+lock files and manifests.
 
 chrono (RUSTSEC-2026-0543) stays an exception after #879 only because Cargo keeps an unused
-optional dependency in a lock file: no crate of this repository uses chrono, and the Tauri app's
+optional dependency in a lock file: no crate of this repository uses chrono, and the workspace's
 lock file lists it as an optional dependency of serde_with that nothing turns on. These tests fail
 when chrono comes back into the build, so that the exception does not hide it.
 
-glob 13 and minimatch 10 (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249) stay exceptions only while they
-come, as development dependencies, through the one Storybook plugin that the component catalog does
-not load. An exception covers the advisory wherever it appears, so these tests fail when a package
-with the advisory comes in another way.
+glob is not an exception: package.json overrides it to 14.0.6, the first release with the fix for
+GHSA-qxr8-q827-836c, for the one package that asks for it, the Storybook plugin
+@joshwooding/vite-plugin-react-docgen-typescript (development only). The plugin asks for glob ^13,
+and no glob 13 release has the fix. npm keeps an override quietly after the package it is for has
+gone, so a test fails once the plugin no longer asks for glob 13 (Storybook 11 no longer depends on
+it): then the override goes.
+
+cross-spawn is not an exception either: package.json overrides it to 7.1.2 for npm-run-all2, and
+site/motion/package.json for execa (Remotion's renderer), both development only. 7.1.0 fixed
+GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, and 7.1.1 fixed GHSA-w3gc-668g-rf8f. Both parents ask
+for ^7.0, which still lets a lock file rebuilt with npm's --before (the 14-day rule,
+docs/development.md) go back to 7.0.6. A test fails once a parent asks only for releases with the
+fixes, or no longer asks for cross-spawn: then its override goes.
 """
 import json
 from pathlib import Path
+import re
 import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-APP_LOCK = ROOT / "src-tauri/Cargo.lock"
+# The root Cargo workspace's one lock file (#1353).
+CARGO_LOCK = ROOT / "Cargo.lock"
 NPM_LOCK = ROOT / "package-lock.json"
-STORYBOOK_MAIN = ROOT / ".storybook/main.ts"
-DOCGEN_PLUGIN = "node_modules/@joshwooding/vite-plugin-react-docgen-typescript"
+PACKAGE_JSON = ROOT / "package.json"
+DOCGEN_PLUGIN = "@joshwooding/vite-plugin-react-docgen-typescript"
+# The first glob release with the fix for GHSA-qxr8-q827-836c.
+GLOB_FIXED = (14, 0, 6)
+# The npm projects that override cross-spawn (the folder of their package.json), each with the
+# package the override is for.
+CROSS_SPAWN_PARENTS = {"": "npm-run-all2", "site/motion": "execa"}
+# The first cross-spawn release with the fixes for GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh (both
+# 7.1.0) and GHSA-w3gc-668g-rf8f (7.1.1).
+CROSS_SPAWN_FIXED = (7, 1, 1)
 
 
 def lock_files():
-    return sorted(path for path in [APP_LOCK, *ROOT.glob("native/*/Cargo.lock")] if path.is_file())
+    return sorted(path for path in [CARGO_LOCK, *ROOT.glob("src-tauri/Cargo.lock"), *ROOT.glob("native/*/Cargo.lock")]
+                  if path.is_file())
 
 
 def manifests():
@@ -65,11 +86,11 @@ def asked_for(manifest):
 
 
 class ChronoStaysOutTests(unittest.TestCase):
-    def test_only_the_apps_lock_file_lists_chrono_and_only_for_serde_with(self):
-        self.assertTrue(lock_files())
+    def test_only_the_workspaces_lock_file_lists_chrono_and_only_for_serde_with(self):
+        self.assertEqual(lock_files(), [CARGO_LOCK], "the members keep no lock files of their own (#1353)")
         for lock in lock_files():
             with self.subTest(lock=str(lock.relative_to(ROOT))):
-                if lock == APP_LOCK:
+                if lock == CARGO_LOCK:
                     self.assertLessEqual(dependents(lock, "chrono"), {"serde_with"})
                 else:
                     self.assertNotIn("chrono", {package["name"] for package in packages(lock)})
@@ -83,57 +104,56 @@ class ChronoStaysOutTests(unittest.TestCase):
 
 
 def version(text):
-    """A release's numbers, without a pre-release part: "13.0.7" is (13, 0, 7)."""
+    """A release's numbers, without a pre-release part: "14.0.6" is (14, 0, 6)."""
     return tuple(int(part) for part in text.split("-")[0].split("."))
 
 
-def resolve(packages, path, name):
-    """The entry of package-lock.json that `name` resolves to for the package at `path`: the nearest
-    node_modules folder that has it, from the package's own up to the root's."""
-    where = path
-    while True:
-        candidate = f"{where}/node_modules/{name}" if where else f"node_modules/{name}"
-        if candidate in packages:
-            return candidate
-        if not where:
-            return None
-        cut = where.rfind("/node_modules/")
-        where = where[:cut] if cut >= 0 else ""
-
-
-def npm_dependents(packages, entry):
-    """The packages of package-lock.json whose dependencies resolve to `entry`."""
-    name = entry.rsplit("node_modules/", 1)[1]
-    return {path for path, package in packages.items()
-            if any(dependency == name and resolve(packages, path, dependency) == entry
-                   for table in ("dependencies", "optionalDependencies", "peerDependencies")
-                   for dependency in package.get(table, {}))}
-
-
-class StorybookAdvisoriesStayUnusedTests(unittest.TestCase):
-    # The first release of each that has the fix.
-    FIXED = {"glob": (14, 0, 2), "minimatch": (11, 0, 1)}
-
+class GlobOverrideTests(unittest.TestCase):
     def setUp(self):
         self.packages = json.loads(NPM_LOCK.read_text(encoding="utf-8"))["packages"]
+        self.overrides = json.loads(PACKAGE_JSON.read_text(encoding="utf-8")).get("overrides", {})
 
-    def with_advisory(self, name):
-        return {path for path, package in self.packages.items()
-                if path.rsplit("node_modules/", 1)[-1] == name and version(package["version"]) < self.FIXED[name]}
+    def test_the_override_stays_only_while_the_docgen_plugin_asks_for_glob_13(self):
+        plugin = self.packages.get(f"node_modules/{DOCGEN_PLUGIN}", {})
+        asked = plugin.get("dependencies", {}).get("glob", "")
+        self.assertTrue(asked.startswith("^13"), f"{DOCGEN_PLUGIN} no longer asks for glob 13 (it asks for "
+                        f"{asked or 'nothing'}): remove its glob override from package.json")
+        self.assertGreaterEqual(version(self.overrides[DOCGEN_PLUGIN]["glob"]), GLOB_FIXED)
 
-    def test_glob_and_minimatch_with_the_advisories_come_only_through_the_docgen_plugin(self):
-        globs = self.with_advisory("glob")
-        for entry in globs:
-            self.assertEqual(npm_dependents(self.packages, entry), {DOCGEN_PLUGIN}, entry)
-        for entry in self.with_advisory("minimatch"):
-            self.assertLessEqual(npm_dependents(self.packages, entry), globs, entry)
-        for entry in {DOCGEN_PLUGIN} | globs | self.with_advisory("minimatch"):
-            if entry in self.packages:
-                self.assertTrue(self.packages[entry].get("dev"), f"{entry} is not a development dependency")
+    def test_every_glob_in_the_lock_file_has_the_fix(self):
+        globs = {path: package["version"] for path, package in self.packages.items()
+                 if path.rsplit("node_modules/", 1)[-1] == "glob"}
+        for path, release in globs.items():
+            self.assertGreaterEqual(version(release), GLOB_FIXED, path)
 
-    def test_the_catalog_does_not_load_the_docgen_plugin(self):
-        # @storybook/react-vite imports the plugin only for reactDocgen: "react-docgen-typescript".
-        self.assertRegex(STORYBOOK_MAIN.read_text(encoding="utf-8"), r"\breactDocgen: false\b")
+
+class CrossSpawnOverrideTests(unittest.TestCase):
+    def project(self, folder):
+        """The lock file's packages and the manifest's overrides of an npm project."""
+        packages = json.loads((ROOT / folder / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+        overrides = json.loads((ROOT / folder / "package.json").read_text(encoding="utf-8")).get("overrides", {})
+        return packages, overrides
+
+    def test_the_overrides_stay_only_while_a_parent_accepts_a_release_without_the_fixes(self):
+        for folder, parent in CROSS_SPAWN_PARENTS.items():
+            with self.subTest(project=folder or "(root)"):
+                packages, overrides = self.project(folder)
+                asked = packages.get(f"node_modules/{parent}", {}).get("dependencies", {}).get("cross-spawn", "")
+                lowest = re.search(r"\d+\.\d+\.\d+", asked)
+                manifest = (ROOT / folder / "package.json").relative_to(ROOT)
+                self.assertTrue(lowest and version(lowest.group()) < CROSS_SPAWN_FIXED,
+                                f"{parent} no longer accepts a cross-spawn without the fixes (it asks for "
+                                f"{asked or 'nothing'}): remove its cross-spawn override from {manifest}")
+                self.assertGreaterEqual(version(overrides[parent]["cross-spawn"]), CROSS_SPAWN_FIXED)
+
+    def test_every_cross_spawn_in_the_lock_files_has_the_fixes(self):
+        for folder in CROSS_SPAWN_PARENTS:
+            packages, _ = self.project(folder)
+            releases = {path: package["version"] for path, package in packages.items()
+                        if path.rsplit("node_modules/", 1)[-1] == "cross-spawn"}
+            for path, release in releases.items():
+                with self.subTest(project=folder or "(root)", path=path):
+                    self.assertGreaterEqual(version(release), CROSS_SPAWN_FIXED)
 
 
 if __name__ == "__main__":

@@ -1,60 +1,46 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 
-import { store, useStore_IsBreakPoint, useStore_SelectedConfigTabId } from "@store";
-import { useReceiveRoutes } from "@useReceiveRoutes";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { windowContext, sessionRegistry, useStore_IsBreakPoint, useStore_SelectedConfigTabId } from "@store";
+import { useLineHandling } from "@useReceiveRoutes";
 import { useI18n } from "@useI18n";
 import { useIsBackendReady, useIsOpenedConfigPage, WindowGeometryController } from "@logics_common";
 import { useAppearance, useOcrSharedWindow } from "@logics_configs";
-import { createSidecarSessionOwner } from "../../logics/common/sidecarSession.ts";
-import type { SidecarPhase, SidecarSessionHandlers } from "../../logics/common/sidecarSession.ts";
-import { createAttachedBackendCommand } from "../../logics/common/backendCommand.ts";
-import { createRunJoiner, layoutSettled, placeOf, SETTINGS_BACKEND_RUN, SETTINGS_NAVIGATE, takeSettingsNavigation } from "../../logics/common/settingsWindow.ts";
+import { openSettingsView } from "../../logics/common/settingsView.ts";
+import type { SettingsViewHandlers } from "../../logics/common/settingsView.ts";
+import { layoutSettled, placeOf, SETTINGS_NAVIGATE, takeSettingsNavigation } from "../../logics/common/settingsWindow.ts";
 import type { SettingsPlace } from "../../logics/common/settingsWindow.ts";
 import { showSetting } from "../../logics/common/showSetting.ts";
+import { useTauriListener } from "../../logics/common/useTauriListener.ts";
+import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 
-import {
-    KeyEventController,
-    UiLanguageController,
-    UiSizeController,
-    FontFamilyController,
-    ThemeController,
-    TransparencyController,
-    CornerRadiusController,
-} from "../app/_app_controllers";
 import { useAsyncFetchFonts } from "../app/_app_controllers/StartPythonController";
 import { VirtualMicGuideController } from "../app/_app_controllers/VirtualMicGuideController";
+import { TalkAiViewController } from "../app/_app_controllers/TalkAiController";
+import { TalkAiIndicator } from "../app/others/talk_ai_indicator/TalkAiIndicator";
 import { ConfigPage } from "../app/config_page/ConfigPage";
-import { WindowTitleBar, SnackbarController, AppErrorBoundary } from "../app/others";
+import { WindowTitleBar } from "../app/others";
+import { WindowShell } from "../app/window_shell/WindowShell";
 import { EnvReadout } from "../app/config_page/setting_section/setting_box/_components/env_readout/EnvReadout";
 import * as styles from "../app/App.css.ts";
 import * as windowStyles from "./SettingsWindowApp.css.ts";
-import { useAppear } from "../kit/index.ts";
+import { useAppear } from "astarot-segal";
 
 // The settings window (#1236). It shows the settings pages as the main window showed them before:
 // the same pages, read from the same backend run. The main window keeps what runs the app (the
-// hotkeys, Quick Chat, the VR panel, the tray); this window has the settings and the dialogs its
-// pages open.
+// core's run and every line it sends, the polls, the hotkeys, Quick Chat, the VR panel, the tray);
+// this window shows what the core holds and has the dialogs its pages open, in the shell every
+// window shares (WindowShell). Its error screen closes only this window: the engine is the main
+// window's, and keeps running (#1335).
 export const SettingsWindowApp = () => (
-    <div className={styles.container}>
-        <AppErrorBoundary>
-            <KeyEventController />
-            <SettingsBackendController />
-            <SettingsNavigationController />
-            <SharedWindowFollower />
-            <SettingsWindowTitle />
-            <UiLanguageController waitForEngine />
-            <UiSizeController />
-            <FontFamilyController />
-            <ThemeController />
-            <TransparencyController />
-            <CornerRadiusController />
-            <Contents />
-            <SnackbarController />
-        </AppErrorBoundary>
-    </div>
+    <WindowShell closes="window">
+        <SettingsViewController />
+        <SettingsNavigationController />
+        <SharedWindowFollower />
+        <SettingsWindowTitle />
+        <TalkAiViewController />
+        <Contents />
+    </WindowShell>
 );
 
 // The pages wait for the settings: until the snapshot has come, only the title bar is drawn, and
@@ -82,6 +68,9 @@ const Contents = () => {
         <>
             <WindowGeometryController saveGeometry={drawn.current && connected} />
             <WindowTitleBar />
+            {/* While Talk AI sends, the same band as over the main window says so and ends it
+                (ADR-018, #1498): the conversation is started on this window's Talk AI page. */}
+            {drawn.current && <TalkAiIndicator />}
             {disconnected && (
                 <EnvReadout tone="warning" className={windowStyles.disconnected}>
                     <p data-settings-disconnected="">{t("studio.settings_disconnected")}</p>
@@ -97,63 +86,36 @@ const Contents = () => {
     );
 };
 
-// Joins the main window's run (backend_attach) and asks for the settings as they are now. The main
-// window started the run and keeps it: it feeds its watchdog, says why it stopped and starts it
-// again. When the run ends, or cannot be joined, this window stays and says the engine is not
-// connected (Contents); it joins the next run the main window starts (settings-backend-run).
-const SettingsBackendController = () => {
-    const { receiveRoutes, backendStopped } = useReceiveRoutes();
+// Shows what the core holds (settingsView.ts, #1325): reads the core's snapshot when the window
+// opens, and takes the changes the shell sends after it. The main window started the run and
+// keeps it: it feeds its watchdog, says why it stopped, starts it again and asks again what a line
+// calls for. When the run ends, this window stays and says the engine is not connected
+// (Contents); it takes the next run's start-up when the main window starts one.
+const SettingsViewController = () => {
+    const { receiveRoutes, backendStopped, applyStart } = useLineHandling({ view: true });
     const { updateIsBackendReady } = useIsBackendReady();
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { asyncFetchFonts } = useAsyncFetchFonts();
-    const joiner = useRef<ReturnType<typeof createRunJoiner> | null>(null);
-    joiner.current ??= createRunJoiner(store);
-    const runs = joiner.current;
-    const ended = (phase: SidecarPhase) => {
-        if (phase !== "failed" && phase !== "stopped") return;
-        updateIsBackendReady(false);
-        runs.ended();
-    };
-    const handlers: SidecarSessionHandlers = {
-        receiveRoutes,
-        backendStopped,
-        feedWatchdog: () => {},
-        beginStartup: () => updateIsBackendReady(false),
-        setStartupState: ended,
-        started: isCurrent => {
-            runs.joined();
-            asyncStdoutToPython("/run/settings_snapshot");
-            void asyncFetchFonts(isCurrent);
+    const handlers: SettingsViewHandlers = {
+        applyStart,
+        receive: receiveRoutes,
+        stopped: () => {
+            updateIsBackendReady(false);
+            backendStopped();
         },
-        unexpectedExit: () => {},
-        stderr: line => console.error("stderr", line),
     };
-    const handlersRef = useRef(handlers);
-    handlersRef.current = handlers;
+    const latest = useRef({ handlers, asyncFetchFonts });
+    latest.current = { handlers, asyncFetchFonts };
 
     useEffect(() => {
-        store.backend_session_owner ??= createSidecarSessionOwner({
-            store,
-            createCommand: () => createAttachedBackendCommand({
-                invoke,
-                Channel,
-                sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
-            }),
-            setInterval,
-            clearInterval,
-            rejoins: true,
-        });
-        const detach = store.backend_session_owner.attach(() => handlersRef.current);
-        let disposed = false;
-        let unlisten: (() => void) | null = null;
-        listen(SETTINGS_BACKEND_RUN, () => joiner.current?.runStarted()).then(stop => {
-            if (disposed) stop();
-            else unlisten = stop;
-        }, error => console.error("The next run of the engine cannot be heard", error));
+        let gone = false;
+        let close: (() => void) | null = null;
+        openSettingsView({ invoke, Channel, store: sessionRegistry, handlers: () => latest.current.handlers })
+            .then(closeView => { if (gone) closeView(); else close = closeView; })
+            .catch(error => console.error("The settings window could not read the engine", error));
+        void latest.current.asyncFetchFonts(() => !gone);
         return () => {
-            disposed = true;
-            unlisten?.();
-            detach();
+            gone = true;
+            close?.();
         };
     }, []);
     return null;
@@ -175,19 +137,13 @@ const SettingsNavigationController = () => {
     // The settings page is what this window shows: it is open from the start.
     useEffect(() => { latest.current.updateIsOpenedConfigPage(true); }, []);
 
+    const taking = useLatestAsync();
     useEffect(() => {
-        let disposed = false, unlisten: (() => void) | null = null;
-        takeSettingsNavigation().then(taken => { if (!disposed && taken) setPlace(placeOf(taken)); },
+        void taking.run(takeSettingsNavigation, taken => { if (taken) setPlace(placeOf(taken)); },
             error => console.error("The settings window could not read where to go", error));
-        listen<unknown>(SETTINGS_NAVIGATE, ({ payload }) => setPlace(placeOf(payload))).then(stop => {
-            if (disposed) stop();
-            else unlisten = stop;
-        }, error => console.error("The settings window cannot be sent to a page", error));
-        return () => {
-            disposed = true;
-            unlisten?.();
-        };
-    }, []);
+    }, [taking]);
+    useTauriListener<unknown>(SETTINGS_NAVIGATE, ({ payload }) => setPlace(placeOf(payload)),
+        { onError: error => console.error("The settings window cannot be sent to a page", error) });
 
     useEffect(() => {
         if (!ready || !place) return;
@@ -203,20 +159,11 @@ const SettingsNavigationController = () => {
 // here it is only kept up to date.
 const SharedWindowFollower = () => {
     const { refresh, ended } = useOcrSharedWindow();
-    const latest = useRef({ refresh, ended });
-    latest.current = { refresh, ended };
-    useEffect(() => {
-        void latest.current.refresh();
-        let disposed = false, unlisten: (() => void) | null = null;
-        listen("screencast-ended", () => latest.current.ended()).then(stop => {
-            if (disposed) stop();
-            else unlisten = stop;
-        }, () => {});
-        return () => {
-            disposed = true;
-            unlisten?.();
-        };
-    }, []);
+    const latest = useRef({ refresh });
+    latest.current = { refresh };
+    useEffect(() => { void latest.current.refresh(); }, []);
+    // Not running inside the app (browser preview): there is no desktop to share from.
+    useTauriListener("screencast-ended", () => ended(), { onError: () => {} });
     return null;
 };
 
@@ -227,7 +174,7 @@ const SettingsWindowTitle = () => {
     const title = t("studio.settings_window_title");
     useEffect(() => {
         document.title = title;
-        store.appWindow?.setTitle(title).catch(error => console.warn("The settings window's title could not be set", error));
+        windowContext.appWindow?.setTitle(title).catch(error => console.warn("The settings window's title could not be set", error));
     }, [title]);
     return null;
 };

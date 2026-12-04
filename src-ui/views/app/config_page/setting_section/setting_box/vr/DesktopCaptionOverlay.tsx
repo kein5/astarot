@@ -50,8 +50,8 @@ export const DesktopCaptionOverlay = ({ part }: DesktopCaptionOverlayProps) => {
     const unplace = () => setOverlayDesktopPlacement(ui_configs.overlay_desktop_default_placement);
     // Choosing an edge puts a dragged window back on it, so the choice is seen to work.
     const choosePosition = (value: string) => {
-        change("position", value);
-        if (moved) unplace();
+        void change("position", value);
+        if (moved) void unplace();
     };
     // Undoes what Ctrl and a drag or + / - changed; the edge and the other settings stay.
     const resetAdjustment = async () => {

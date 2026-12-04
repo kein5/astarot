@@ -13,6 +13,13 @@ empty, temporary model folder, so it reads no model and fetches nothing.
 
 Only what does not depend on the PC is kept: each file's URL is the pinned Hugging Face URL the
 download catalog derives itself, and the local path and "fetched" are dropped.
+
+A name whose repository and files (types, file names, sizes and SHA-256) are the same as in the
+snapshot already written keeps the revision that snapshot pins. speech.cpp moves a name's
+revision when only its model card changes (0.11.4 did so for six recognizers), while the app
+publishes a download in `<root>/<id>/<revision>/` and the license review rests on the pinned
+revision's card: a new revision of the same files would make a model already on the PC look
+missing. A name whose files changed takes speech.cpp's revision.
 """
 import argparse
 import json
@@ -25,7 +32,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'native/ops/data/speechcpp_models.json'
-MANIFEST = ROOT / 'docs/voice-stack/speechcpp-bundle-artifacts.json'
+MANIFEST = ROOT / 'tools/speechcpp-bundle-artifacts.json'
 
 
 def _require(condition, what):
@@ -69,6 +76,22 @@ def normalize(data, version):
     return {'version': version, 'models': models}
 
 
+def _files(model):
+    """A name's files as a comparison sees them: in any order."""
+    return sorted((row['type'], row['file'], row['size'], row['sha256']) for row in model['files'])
+
+
+def keep_revisions(snapshot, previous):
+    """`snapshot` with the revision `previous` pins for each name whose repository and files are
+    unchanged, in whatever order they come (see the module's description)."""
+    pinned = {model['name']: model for model in (previous or {}).get('models') or ()}
+    for model in snapshot['models']:
+        old = pinned.get(model['name'])
+        if old and old['repository'] == model['repository'] and _files(old) == _files(model):
+            model['revision'] = old['revision']
+    return snapshot
+
+
 def render(snapshot):
     return json.dumps(snapshot, ensure_ascii=True, indent=1) + '\n'
 
@@ -104,7 +127,13 @@ def main(argv=None):
             return 1
         return 0
     data = from_speech(args.speech) if args.speech else json.loads(args.json.read_text(encoding='utf-8'))
-    OUTPUT.write_text(render(normalize(data, version)), encoding='utf-8', newline='\n')
+    # The snapshot already written holds the reviewed revisions; one that is not well formed is
+    # refused rather than taken as having none.
+    previous = None
+    if OUTPUT.exists():
+        previous = current()
+        previous = normalize(previous, previous.get('version') if isinstance(previous, dict) else None)
+    OUTPUT.write_text(render(keep_revisions(normalize(data, version), previous)), encoding='utf-8', newline='\n')
     return 0
 
 

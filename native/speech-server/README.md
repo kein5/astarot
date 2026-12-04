@@ -14,7 +14,7 @@ speech.cpp の実行ファイルは従来どおり別プロセスです。この
 |---|---|
 | [`settings.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/settings.py)（`normalize_settings`、`start_options`） | `settings` |
 | [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `bundled_binary` | `bundle::bundled_binary` |
-| [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `parse_devices`、`preferred_gpu`、`resolve_device`、`list_gpus` | `devices` |
+| [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `parse_devices`、`preferred_gpu`、`resolve_device`、`list_gpus` | `devices`（`preferred_gpu` は `native/server-runner` にあり、ここからも使える） |
 | [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `SpeechServer` | `server::SpeechServer` |
 | [`runtime.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/runtime.py) の `SpeechServers` | `servers::SpeechServers` |
 | [`warmup.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/speech_server/warmup.py) | `warmup` |
@@ -34,7 +34,7 @@ speech.cpp の実行ファイルは従来どおり別プロセスです。この
 
 ## 同梱のビルドの選び方
 
-speech.cpp はアプリに同梱し、実行時には取得しません。Windows は Vulkan 版の1つだけを、Linux は CPU 版と Vulkan 版の2つを同梱します（`docs/voice-stack/core-integration.md` の「判断が要ること」の 5）。`server::Launch::bundles` に同梱のフォルダを渡すと、起動のたびに各フォルダを固定のハッシュで確かめ、`bundle.json` の variant の末尾（`-cpu`、`-vulkan`）でどちらのビルドかを決めます。フォルダの名前では決めません。
+speech.cpp はアプリに同梱し、実行時には取得しません。Windows は Vulkan 版の1つだけを、Linux は CPU 版と Vulkan 版の2つを同梱します（`docs/internals/core-integration.md` の「判断が要ること」の 5）。`server::Launch::bundles` に同梱のフォルダを渡すと、起動のたびに各フォルダを固定のハッシュで確かめ、`bundle.json` の variant の末尾（`-cpu`、`-vulkan`）でどちらのビルドかを決めます。フォルダの名前では決めません。
 
 | 設定の `device` | 2つのビルドがあるとき（Linux） | 1つのビルドのとき（Windows） |
 |---|---|---|
@@ -49,15 +49,7 @@ speech.cpp はアプリに同梱し、実行時には取得しません。Window
 
 ## llama.cpp のサーバー（翻訳の LLM）
 
-`llama` は、TranslateGemma のような翻訳の LLM を動かす llama.cpp の `llama-server` を、speech.cpp のサーバーと同じ形で所有します（ADR-015）。実行ファイルは同梱せず、利用者が同意したあとで固定のリリースを取得します（`native/voice-conversion` の `runtime.rs`）。
-
-- 起動は `--host 127.0.0.1 --port 0` で、サーバーが出す `listening on http://127.0.0.1:<port>` の行からポートを読みます。`/health` が `{"status":"ok"}` を返すまで待ちます。読み込み中の 503 は待ちます。
-- 起動ごとに API キーを作り、環境変数 `LLAMA_API_KEY` で渡します。コマンドラインには出しません。`/health` 以外はこのキーがないと答えません。Web の画面は `--no-webui` で止めます。
-- 翻訳は1文ずつ独立しているので、プロンプトのキャッシュは `--cache-ram 0` で切ります。llama.cpp の既定では RAM を最大 8 GiB まで使い、計測では 800 文でプロセスのメモリーが約 11 GB まで増えました。
-- 機器の指定は speech.cpp のサーバーと同じ言葉です（`cpu`、`auto`、`gpu`、`Vulkan1` など）。`auto` と `gpu` は speech.cpp が選ぶ GPU（独立した GPU のうちメモリーが最も多いもの）を、llama.cpp の `--list-devices` の一覧で名前と説明から探します。2つの番号が違っても同じ GPU になります。
-- 失敗はモデルを読めない（`llama_server_model_invalid`）、メモリー不足、起動の時間切れ、終了などの固定のコードだけで知らせます。サーバーが出した行、モデルのパス、キー、文章はログにも戻り値にも入れません。
-
-試験は `tests/llama.rs` が、llama.cpp の代わりをする `tests/fixture/fake_llama.rs` を実際に起動して確かめます。モデルも GPU も使いません。
+翻訳の LLM を動かす llama.cpp の `llama-server` は、`native/llama-server`（`astarot-llama-server`）が所有します（#1349）。ループバックの通信（`http`）、起動の環境（`command`）、サーバーの状態（`State`）、機器の決まり（`devices`）は、どちらのクレートも `native/server-runner`（`astarot-server-runner`）のものを使います（#1478）。
 
 ## ログとデータ
 
@@ -72,6 +64,8 @@ python tools/dev.py check --scope rust
 ```
 
 試験は、speech.cpp の代わりをする小さな実行ファイル（`tests/fixture/fake_speech.rs`）を実際に起動して、プロセスの起動から終了までを確かめます。モデルも GPU も使いません。この実行ファイルはアプリのビルドには含まれません。`tests/builds.rs` は、この実行ファイルの写しを Linux と同じ2つの同梱フォルダと Windows と同じ1つのフォルダに置き、写しのハッシュで固定して、ビルドの選び方と CPU 版への切り替えを確かめます。
+
+停止の待ちのあとにもプロセスが残る停止（#1786）は、負荷をかけて作りません。`Launch::slow_end` で、試験が解くまで、代わりのサーバーのプロセスが後始末のあとも残っていることにします。それで、あとでなくなったのを見つける経路と、上限（`Launch::end_check_limit`）を過ぎても確かめられない経路を確かめます。
 
 実物の speech.cpp とモデルで確かめるときは、環境変数を指定します。指定がなければ、この試験は何もせずに通ります。
 

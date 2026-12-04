@@ -6,9 +6,12 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+pub use astarot_voicevox::protocol::Device;
+
 use crate::error::TtsError;
 use crate::events::{Source, SpeechMessageEvent};
 use crate::model_options::{SynthesisOptions, SAFE_SEED_MAX};
+use crate::code::Code;
 
 /// A settings or request problem. The message is for developers only; it never
 /// reaches status, logs or the UI, because a caller may have put input in it.
@@ -159,9 +162,14 @@ impl Platform {
 /// Gives a running bundled server's base URL for a role.
 pub type ServerResolver<'a> = &'a dyn Fn(&str) -> Result<String, TtsError>;
 
-/// Engines that can read Japanese (ADR-008). The app only connects to an
-/// installed engine on this PC; it never installs, starts or bundles one.
-pub const ENGINES: &[&str] = &["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox"];
+/// Engines that can read Japanese. The installed engines (ADR-008): the app only connects to
+/// one on this PC; it never installs, starts or bundles one. And in-app VOICEVOX
+/// ([`VOICEVOX_CORE`], ADR-019), which runs VOICEVOX CORE in the app's own worker.
+pub const ENGINES: &[&str] = &["speechcpp", "voicevox", "coeiroink", "aivis", "sharevox", VOICEVOX_CORE];
+
+/// In-app VOICEVOX (ADR-019): VOICEVOX CORE in `astarot-voicevox-worker`, with the runtime and the
+/// voice models downloaded after consent. Not an installed engine: it has no URL.
+pub const VOICEVOX_CORE: &str = "voicevox_core";
 
 /// The speech.cpp engine.
 pub const SPEECHCPP: &str = "speechcpp";
@@ -220,8 +228,9 @@ const COEIROINK_RANGES: [(&str, f64, f64); 6] = [
     ("coeiroink_post_phoneme", 0.0, 1.5),
 ];
 
-/// The engines with the VOICEVOX API, whose reading is set with their AudioQuery's Scale fields.
-pub const AUDIO_QUERY_ENGINES: [&str; 3] = ["voicevox", "aivis", "sharevox"];
+/// The engines whose reading is set with the Scale fields of an AudioQuery: those with the VOICEVOX
+/// API, and in-app VOICEVOX.
+pub const AUDIO_QUERY_ENGINES: [&str; 4] = ["voicevox", "aivis", "sharevox", VOICEVOX_CORE];
 
 /// How an engine with the VOICEVOX API reads: the Scale fields of its AudioQuery, the only part
 /// of the query the app may change (ADR-008 5.2). The defaults are the engine's own, and a field
@@ -293,11 +302,20 @@ pub struct SpeechRequest {
     pub coeiroink: Option<CoeiroinkParams>,
     /// How an engine with the VOICEVOX API reads, when one is the engine.
     pub audio_query: Option<AudioQueryScales>,
+    /// Where in-app VOICEVOX synthesizes, when it is the engine.
+    pub voicevox_device: Option<Device>,
 }
 
 impl SpeechRequest {
+    /// Whether the voice's terms keep its speech out of the voice conversion: an in-app VOICEVOX
+    /// character with the catalog restriction `no_voice_conversion` (decision ★3 (a) of
+    /// 2026-11-29, ADR-019). The speech then plays in the voice itself.
+    pub fn conversion_forbidden(&self) -> bool {
+        self.engine == VOICEVOX_CORE && self.voice.parse::<u32>().ok().is_some_and(voicevox_conversion_forbidden)
+    }
+
     fn speechcpp(url: String, voice: &str, language: &'static str, text: String) -> Self {
-        Self { url, voice: voice.to_owned(), language, text, engine: SPEECHCPP, engine_voice: None, coeiroink: None, audio_query: None }
+        Self { url, voice: voice.to_owned(), language, text, engine: SPEECHCPP, engine_voice: None, coeiroink: None, audio_query: None, voicevox_device: None }
     }
 }
 
@@ -350,8 +368,9 @@ voice_settings! {
     monitor_device = "",           // "" is the OS default output
     monitor_volume = "100",        // 0-100 percent, attenuation only
     conversion = "off",            // off | on: speak through the running voice conversion (ADR-007)
-    // Which engine reads Japanese, its URL, and the voice chosen in it (ADR-008).
-    japanese_engine = "speechcpp", // speechcpp | voicevox | coeiroink | aivis | sharevox
+    // Which engine reads Japanese, its URL, and the voice chosen in it (ADR-008), or in-app
+    // VOICEVOX (ADR-019), whose voice id is a VOICEVOX style id.
+    japanese_engine = "speechcpp", // speechcpp | voicevox | coeiroink | aivis | sharevox | voicevox_core
     voicevox_url = "http://127.0.0.1:50021",
     coeiroink_url = "http://127.0.0.1:50032",
     aivis_url = "http://127.0.0.1:10101",
@@ -381,6 +400,13 @@ voice_settings! {
     sharevox_volume = "1.0",
     sharevox_pitch = "0.0",
     sharevox_intonation = "1.0",
+    // In-app VOICEVOX (ADR-019): where it synthesizes, gpu (DirectML, on Windows; the default,
+    // decided 2026-11-29) or cpu, and how it reads.
+    voicevox_core_device = "gpu",
+    voicevox_core_speed = "1.0",
+    voicevox_core_volume = "1.0",
+    voicevox_core_pitch = "0.0",
+    voicevox_core_intonation = "1.0",
 }
 
 /// The managed route's TTS input (`astarot_audio_routing::graph::TTS_SINK`, which this crate does
@@ -408,6 +434,15 @@ impl VoiceSettings {
     }
 
     pub fn from_value_on(value: &Value, platform: Platform) -> Result<Self, SettingsError> {
+        let settings = Self::read_fields(value)?;
+        settings.validate(platform)?;
+        Ok(settings)
+    }
+
+    /// The fields of a settings object, each a string this type names, the missing ones at their
+    /// defaults, without the platform's rules: settings that passed [`VoiceSettings::from_value_on`]
+    /// before, read back as they are (the core's saved settings, checked by its own platform).
+    pub fn read_fields(value: &Value) -> Result<Self, SettingsError> {
         let object = value.as_object().ok_or(SettingsError("Invalid voice settings"))?;
         if object.keys().any(|key| !Self::FIELDS.contains(&key.as_str())) {
             return Err(SettingsError("Invalid voice settings"));
@@ -417,7 +452,6 @@ impl VoiceSettings {
             let value = value.as_str().ok_or(SettingsError("Voice settings must be strings"))?;
             settings.set(key, value.to_owned());
         }
-        settings.validate(platform)?;
         Ok(settings)
     }
 
@@ -456,6 +490,9 @@ impl VoiceSettings {
         }
         if !ENGINES.contains(&self.japanese_engine.as_str()) {
             return Err(SettingsError("Unknown speech engine"));
+        }
+        if !matches!(self.voicevox_core_device.as_str(), "gpu" | "cpu") {
+            return Err(SettingsError("Invalid in-app VOICEVOX device"));
         }
         for url in [&self.voicevox_url, &self.coeiroink_url, &self.aivis_url, &self.sharevox_url] {
             local_url(url)?;
@@ -546,6 +583,10 @@ impl VoiceSettings {
             ("aivis", "volume") => &self.aivis_volume,
             ("aivis", "pitch") => &self.aivis_pitch,
             ("aivis", _) => &self.aivis_intonation,
+            (VOICEVOX_CORE, "speed") => &self.voicevox_core_speed,
+            (VOICEVOX_CORE, "volume") => &self.voicevox_core_volume,
+            (VOICEVOX_CORE, "pitch") => &self.voicevox_core_pitch,
+            (VOICEVOX_CORE, _) => &self.voicevox_core_intonation,
             (_, "speed") => &self.sharevox_speed,
             (_, "volume") => &self.sharevox_volume,
             (_, "pitch") => &self.sharevox_pitch,
@@ -553,8 +594,8 @@ impl VoiceSettings {
         }
     }
 
-    /// How an engine with the VOICEVOX API (`voicevox`, `aivis`, `sharevox`) reads. Validated
-    /// settings always parse; anything else is the default.
+    /// How an engine with the VOICEVOX API (`voicevox`, `aivis`, `sharevox`) or in-app VOICEVOX
+    /// reads. Validated settings always parse; anything else is the default.
     pub fn audio_query_scales(&self, engine: &str) -> AudioQueryScales {
         let defaults = AudioQueryScales::default();
         let number = |name: &str, fallback: f64| {
@@ -580,6 +621,12 @@ impl VoiceSettings {
     /// Whether a role (`japanese` or `multilingual`) speaks through a speech.cpp server.
     pub fn uses_speechcpp(&self, role: &str) -> bool {
         role != "japanese" || self.japanese_engine == SPEECHCPP
+    }
+
+    /// Where in-app VOICEVOX synthesizes: the GPU route is DirectML, so it is the saved choice on
+    /// Windows and the CPU elsewhere (Linux has no GPU route, ADR-019).
+    pub fn voicevox_device_on(&self, platform: Platform) -> Device {
+        if platform == Platform::Windows && self.voicevox_core_device == "gpu" { Device::Gpu } else { Device::Cpu }
     }
 
     /// The saved URL of an installed engine (`voicevox`, `coeiroink`, `aivis`, `sharevox`).
@@ -657,15 +704,36 @@ impl VoiceSettings {
         let language = language_tag(language.unwrap_or(""))?;
         let japanese = language == "ja";
         let engine = self.engine_for(language)?;
+        if engine == VOICEVOX_CORE {
+            if self.engine_voice_id.is_empty() {
+                return Err(crate::error::SpeechError::new(crate::code::Code::TtsEngineVoiceUnset).into());
+            }
+            // A VOICEVOX style id; a COEIROINK voice chosen before is not one.
+            if self.engine_voice_id.parse::<u32>().is_err() {
+                return Err(crate::error::SpeechError::new(crate::code::Code::TtsEngineVoiceMissing).into());
+            }
+            let voice = EngineVoice { id: self.engine_voice_id.clone(), speaker: self.engine_voice_speaker.clone(), style: self.engine_voice_style.clone() };
+            return Ok(SpeechRequest {
+                url: String::new(),
+                voice: voice.id.clone(),
+                language,
+                text,
+                engine,
+                engine_voice: Some(voice),
+                coeiroink: None,
+                audio_query: Some(self.audio_query_scales(engine)),
+                voicevox_device: Some(self.voicevox_device_on(Platform::current())),
+            });
+        }
         if engine != SPEECHCPP {
             if self.engine_voice_id.is_empty() {
                 // A safe code the user can act on.
-                return Err(crate::error::SpeechError::new("tts_engine_voice_unset").into());
+                return Err(crate::error::SpeechError::new(Code::TtsEngineVoiceUnset).into());
             }
             let voice = EngineVoice { id: self.engine_voice_id.clone(), speaker: self.engine_voice_speaker.clone(), style: self.engine_voice_style.clone() };
             let coeiroink = (engine == "coeiroink").then(|| self.coeiroink_params());
             let audio_query = AUDIO_QUERY_ENGINES.contains(&engine).then(|| self.audio_query_scales(engine));
-            return Ok(SpeechRequest { url: local_url(self.engine_url(engine))?, voice: voice.id.clone(), language, text, engine, engine_voice: Some(voice), coeiroink, audio_query });
+            return Ok(SpeechRequest { url: local_url(self.engine_url(engine))?, voice: voice.id.clone(), language, text, engine, engine_voice: Some(voice), coeiroink, audio_query, voicevox_device: None });
         }
         let (server, voice) = if japanese { (&self.japanese_server, &self.japanese_voice) } else { (&self.multilingual_server, &self.multilingual_voice) };
         if server == "bundled" {
@@ -684,6 +752,13 @@ impl VoiceSettings {
         }
         Ok(SpeechRequest::speechcpp(self.multilingual_url.clone(), voice, language, text))
     }
+}
+
+/// Whether in-app VOICEVOX style `style` belongs to a character whose terms forbid passing its
+/// voice through the voice conversion (`no_voice_conversion` in the catalog).
+pub fn voicevox_conversion_forbidden(style: u32) -> bool {
+    use astarot_model_catalog::voicevox::{character_of_style, NO_VOICE_CONVERSION};
+    character_of_style(style).is_some_and(|(_, character)| character.restrictions.contains(&NO_VOICE_CONVERSION))
 }
 
 /// The saved form of valid settings, or `None` (Python's `normalize_settings`).
@@ -784,7 +859,7 @@ mod tests {
         assert_eq!(bundled.request_for(&chat("x", "ja"), Some(&resolve)).unwrap().url, "http://127.0.0.1:9000");
         let remote = |_: &str| -> Result<String, TtsError> { Ok("http://example.com".into()) };
         assert!(matches!(bundled.request_for(&chat("x", "ja"), Some(&remote)), Err(TtsError::Unavailable(_))));
-        let stopped = |_: &str| -> Result<String, TtsError> { Err(crate::SpeechError::new("speech_server_not_ready").into()) };
+        let stopped = |_: &str| -> Result<String, TtsError> { Err(crate::SpeechError::new(Code::SpeechServerNotReady).into()) };
         assert_eq!(bundled.request_for(&chat("x", "ja"), Some(&stopped)).unwrap_err().failure_code(), "speech_server_not_ready");
     }
 
@@ -867,6 +942,19 @@ mod tests {
         assert!(VoiceSettings::from_value_on(&json!({"mic_mode": "translated", "output_device": "cable"}), Platform::Windows).is_ok());
         let external = settings(json!({"mic_mode": "translated", "direct_policy": "mix", "output_device": "cable"}));
         assert_eq!(external.playback_device(), "cable");
+    }
+
+    #[test]
+    fn saved_settings_read_back_without_the_platforms_rules() {
+        // Checked on Windows, these settings read back as they are on any platform.
+        let windows = VoiceSettings::from_value_on(&json!({"mic_mode": "translated", "output_device": "cable"}), Platform::Windows).unwrap();
+        assert_eq!(VoiceSettings::read_fields(&windows.to_value()), Ok(windows.clone()));
+        assert!(VoiceSettings::from_value_on(&windows.to_value(), Platform::Other).is_err());
+        // A missing field is its default; a field that is not a string, or not one of these, is refused.
+        assert_eq!(VoiceSettings::read_fields(&json!({"mode": "original"})).map(|s| (s.mode, s.routing)), Ok(("original".into(), "external".into())));
+        for bad in [json!(null), json!({"mode": 1}), json!({"unknown": "x"})] {
+            assert!(VoiceSettings::read_fields(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -19,6 +19,11 @@
 //! given. Which execution providers exist depends on the library that is loaded (the CPU build,
 //! the CUDA build, the DirectML build, ...).
 //!
+//! A GPU build needs other libraries loaded before it from its own folder, because the system's
+//! loader does not look for them beside it. [`Build`] is the one table of them, for the app
+//! ([`use_build`]) and for the RVC worker, which loads them in a process of its own
+//! ([`preload_build`], #1347).
+//!
 //! Nothing here logs. An error carries ONNX Runtime's message, never model input or output.
 
 use std::ffi::OsString;
@@ -78,6 +83,85 @@ pub fn library_name() -> String {
     format!("{}onnxruntime{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX)
 }
 
+/// The CUDA provider's library, beside ONNX Runtime's in a CUDA build; a CPU build has none.
+pub const CUDA_PROVIDER: &str = if cfg!(windows) { "onnxruntime_providers_cuda.dll" } else { "libonnxruntime_providers_cuda.so" };
+
+/// DirectML itself, beside ONNX Runtime's library in the DirectML build.
+pub const DIRECTML_LIBRARY: &str = "DirectML.dll";
+
+/// NVIDIA's CUDA 13 and cuDNN 9 libraries that the CUDA provider of ONNX Runtime 1.31 needs, in an
+/// order that loads each after those it links to.
+#[cfg(windows)]
+const CUDA_LIBRARIES: &[&str] = &[
+    "cudart64_13.dll",
+    "cublasLt64_13.dll",
+    "cublas64_13.dll",
+    "curand64_10.dll",
+    "nvrtc-builtins64_134.dll",
+    "nvrtc64_130_0.dll",
+    "cudnn64_9.dll",
+    "cudnn_graph64_9.dll",
+    "cudnn_ops64_9.dll",
+    "cudnn_heuristic64_9.dll",
+    "cudnn_cnn64_9.dll",
+    "cudnn_adv64_9.dll",
+    "cudnn_ext64_9.dll",
+    "cudnn_engines_precompiled64_9.dll",
+    "cudnn_engines_runtime_compiled64_9.dll",
+    "cudnn_engines_tensor_ir64_9.dll",
+];
+#[cfg(not(windows))]
+const CUDA_LIBRARIES: &[&str] = &[
+    "libcudart.so.13",
+    "libcublasLt.so.13",
+    "libcublas.so.13",
+    "libcurand.so.10",
+    "libnvrtc-builtins.so.13.4",
+    "libnvrtc.so.13",
+    "libcudnn.so.9",
+    "libcudnn_graph.so.9",
+    "libcudnn_ops.so.9",
+    "libcudnn_heuristic.so.9",
+    "libcudnn_cnn.so.9",
+    "libcudnn_adv.so.9",
+    "libcudnn_ext.so.9",
+    "libcudnn_engines_precompiled.so.9",
+    "libcudnn_engines_runtime_compiled.so.9",
+    "libcudnn_engines_tensor_ir.so.9",
+];
+
+/// A build of ONNX Runtime in a folder of its own, by what it needs loaded before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Build {
+    /// The CPU build, the one the packages ship: nothing.
+    Cpu,
+    /// The CUDA build: NVIDIA's CUDA and cuDNN libraries.
+    Cuda,
+    /// The DirectML build (Windows): `DirectML.dll`.
+    DirectMl,
+}
+
+impl Build {
+    /// The libraries in the build's folder to load before ONNX Runtime, by file name.
+    pub fn dependencies(self) -> &'static [&'static str] {
+        match self {
+            Build::Cpu => &[],
+            Build::Cuda => CUDA_LIBRARIES,
+            Build::DirectMl => &[DIRECTML_LIBRARY],
+        }
+    }
+
+    /// ONNX Runtime's library in `folder`.
+    pub fn library_in(self, folder: &Path) -> PathBuf {
+        folder.join(library_name())
+    }
+
+    /// [`Build::dependencies`] in `folder`.
+    pub fn dependencies_in(self, folder: &Path) -> Vec<PathBuf> {
+        self.dependencies().iter().map(|name| folder.join(name)).collect()
+    }
+}
+
 static SHIPPED_LIBRARY: OnceLock<PathBuf> = OnceLock::new();
 static DEPENDENCIES: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
@@ -96,6 +180,11 @@ pub fn use_library_with(path: PathBuf, dependencies: Vec<PathBuf>) {
     if SHIPPED_LIBRARY.set(path).is_ok() {
         let _ = DEPENDENCIES.set(dependencies);
     }
+}
+
+/// [`use_library_with`] for the build in `folder`: its library, and the libraries it needs first.
+pub fn use_build(folder: &Path, build: Build) {
+    use_library_with(build.library_in(folder), build.dependencies_in(folder));
 }
 
 /// The libraries to load before ONNX Runtime: those of [`use_library_with`], unless the variable
@@ -121,6 +210,14 @@ fn preload(mut pending: Vec<PathBuf>) -> Vec<PathBuf> {
         }
     }
     pending
+}
+
+/// Loads the libraries the build in `folder` needs ([`Build::dependencies`]), for a process that
+/// then loads exactly that build ([`load`]): the RVC worker. Returns those that could not be
+/// loaded; the provider that needs one then fails to start.
+#[cfg(feature = "load-dynamic")]
+pub fn preload_build(folder: &Path, build: Build) -> Vec<PathBuf> {
+    preload(build.dependencies_in(folder))
 }
 
 static NOT_PRELOADED: OnceLock<usize> = OnceLock::new();
@@ -256,6 +353,33 @@ mod tests {
         // A folder is not a library.
         assert!(!present(&dir, None));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_build_names_the_libraries_it_needs_first_in_its_own_folder() {
+        let folder = Path::new("/runtimes/onnxruntime-cuda/lib");
+        assert!(Build::Cpu.dependencies().is_empty());
+        assert_eq!(Build::DirectMl.dependencies(), ["DirectML.dll"]);
+        let cuda = Build::Cuda.dependencies();
+        assert_eq!(cuda.len(), 16);
+        // The CUDA runtime first; every name once; none of ONNX Runtime's own.
+        assert!(cuda[0].contains("cudart"), "{cuda:?}");
+        assert_eq!(cuda.iter().collect::<std::collections::BTreeSet<_>>().len(), cuda.len());
+        assert!(cuda.iter().all(|name| !name.contains("onnxruntime") && name.contains(if cfg!(windows) { ".dll" } else { ".so." })), "{cuda:?}");
+        for build in [Build::Cpu, Build::Cuda, Build::DirectMl] {
+            assert_eq!(build.library_in(folder), folder.join(library_name()));
+            assert_eq!(build.dependencies_in(folder), build.dependencies().iter().map(|name| folder.join(name)).collect::<Vec<_>>());
+        }
+        assert!(CUDA_PROVIDER.contains("onnxruntime_providers_cuda") && CUDA_PROVIDER.ends_with(if cfg!(windows) { ".dll" } else { ".so" }));
+    }
+
+    #[cfg(feature = "load-dynamic")]
+    #[test]
+    fn a_build_whose_libraries_are_not_there_loads_none_of_them() {
+        let folder = std::env::temp_dir().join(format!("astarot-onnx-runtime-build-{}", std::process::id()));
+        assert_eq!(preload_build(&folder, Build::Cuda), Build::Cuda.dependencies_in(&folder), "every one is reported");
+        assert_eq!(preload_build(&folder, Build::DirectMl), [folder.join(DIRECTML_LIBRARY)]);
+        assert!(preload_build(&folder, Build::Cpu).is_empty(), "the CPU build needs nothing");
     }
 
     #[test]

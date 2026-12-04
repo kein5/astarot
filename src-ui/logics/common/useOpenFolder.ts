@@ -1,43 +1,42 @@
-import { useStdoutToPython } from "@useStdoutToPython";
-import { useNotificationStatus } from "@logics_common";
-import { useI18n } from "@useI18n";
+import { getDefaultStore } from "jotai";
+import i18next from "i18next";
+import { sendCommand } from "./ipcClient.ts";
+import { notices } from "./useNotificationStatus.ts";
+import { registerReceivers } from "../state/domainReceivers.ts";
+
+// The core opened a folder the settings asked for: a short notice says so. Registered for the
+// folders (domainReceivers.ts, #1326).
+const openedFolder = () => {
+    notices.success(i18next.t("config_page.notifications.opened_folder"), {
+        category_id: "opened_folder",
+        hide_duration: 2000,
+        to_hide_progress_bar: true,
+    });
+};
+const folders = {
+    openedFolder_MessageLogs: () => { openedFolder(); },
+    openedFolder_ConfigFile: () => { openedFolder(); },
+    // The folder the term dictionary is written out to (#792); the settings page asks for it.
+    openedFolder_VocabularyExports: () => { openedFolder(); },
+};
+registerReceivers(getDefaultStore(), "openFolder", {
+    "/run/open_filepath_logs": folders.openedFolder_MessageLogs,
+    "/run/open_filepath_vocabulary_exports": folders.openedFolder_VocabularyExports,
+    "/run/open_filepath_config_file": folders.openedFolder_ConfigFile,
+});
 
 export const useOpenFolder = () => {
-    const { asyncStdoutToPython } = useStdoutToPython();
-    const { showNotification_Success } = useNotificationStatus();
-    const { t } = useI18n();
 
     const openFolder_MessageLogs = () => {
-        asyncStdoutToPython("/run/open_filepath_logs");
+        void sendCommand("/run/open_filepath_logs");
     };
-    const openedFolder_MessageLogs = () => {
-        showNotification_Success(t("config_page.notifications.opened_folder"), {
-            category_id: "opened_folder",
-            hide_duration: 2000,
-            to_hide_progress_bar: true,
-        });
-    };
-
     const openFolder_ConfigFile = () => {
-        asyncStdoutToPython("/run/open_filepath_config_file");
+        void sendCommand("/run/open_filepath_config_file");
     };
-    const openedFolder_ConfigFile = () => {
-        showNotification_Success(t("config_page.notifications.opened_folder"), {
-            category_id: "opened_folder",
-            hide_duration: 2000,
-            to_hide_progress_bar: true,
-        });
-    };
-
-    // The folder the term dictionary is written out to (#792); the settings page asks for it.
-    const openedFolder_VocabularyExports = openedFolder_ConfigFile;
 
     return {
         openFolder_MessageLogs,
         openFolder_ConfigFile,
-
-        openedFolder_MessageLogs,
-        openedFolder_ConfigFile,
-        openedFolder_VocabularyExports,
+        ...folders,
     };
 };

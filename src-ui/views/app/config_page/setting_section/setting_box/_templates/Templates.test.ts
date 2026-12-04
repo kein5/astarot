@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
+import { createElement } from "react";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, componentNamed, draw, drawWith, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 
@@ -69,6 +70,18 @@ for (const name of ["RadioButton", "DownloadModels"]) test(`${name} exposes a la
     assert.equal(group.props["aria-describedby"], label.props.description_id);
     assert.ok(find(group, node => node.type === "label"));
     assert.equal(findIn(group, node => node.type === "input").props.name, "engine");
+});
+
+// #1514: an option can carry a mark after its name, such as the badge of the option recommended,
+// inside its label so it is read with it; an option without one draws nothing there.
+test("a radio option's mark follows its name inside its label", async () => {
+    const s = await setup();
+    const tree = s.render("RadioButtonContainer", { label: "Recognition engine", name: "engine", selectFunction: () => {},
+        checked_variable: { state: "ok", data: "a" }, options: [{ id: "a", label: "Engine A", mark: createElement("recommended-badge") }, { id: "b", label: "Engine B" }] });
+    const labels = all(draw(tree.props.children[1]), node => node.type === "label");
+    const heading = (label: TreeNode) => findIn(label, node => node.props?.className === "label_heading_wrapper");
+    assert.deepEqual([heading(labels[0]).props.children].flat().filter(Boolean).map(node => node.type), ["p", "recommended-badge"]);
+    assert.deepEqual([heading(labels[1]).props.children].flat().filter(Boolean).map(node => node.type), ["p"]);
 });
 
 test("a radio choice that waits on the engine keeps its radios focusable but ignores presses until it settles", async () => {
@@ -152,6 +165,28 @@ test("FormRow preserves a field's error relation while adding its description", 
     assert.equal(input.props["aria-describedby"], `error ${description.props.id}`);
     assert.equal(input.props["aria-invalid"], true);
     assert.equal(findIn(tree, node => node.type === "label").props.htmlFor, input.props.id);
+});
+
+test("FormRow without a description points its control at nothing, and keeps the id the control brings", async () => {
+    const runtime = hooks();
+    const { FormRow } = await loadModule<typeof import("../_components/form_row/FormRow.tsx")>(new URL(base + "form_row/FormRow.tsx", import.meta.url), runtime, {
+        "../description/Description": { Description: "description" }, ...hintModule(false),
+    });
+    const label = runtime.api.createElement("span", {}, "Port");
+    const tree = runtime.render(FormRow, { label, children: runtime.api.createElement("input", { id: "port-field" }) });
+    const input = findIn(tree, node => node.type === "input");
+    assert.equal(input.props.id, "port-field");
+    assert.equal(input.props["aria-describedby"], undefined, "no empty description reference");
+    assert.equal(findIn(tree, node => node.type === "label").props.htmlFor, "port-field");
+    // The settings search reads a row's label from data-setting-label; a label that is not text gives none.
+    assert.equal(tree.props["data-setting-label"], undefined);
+    assert.ok(!find(tree, node => node.type === "description"));
+    // Text in place of a control is drawn as it is, and the label points at the row's own id.
+    const text = runtime.render(FormRow, { label: "Version", children: "1.2.3" });
+    const control = findIn(text, node => node.props?.className === "control");
+    assert.equal(control.props.children[0], "1.2.3");
+    assert.equal(text.props["data-setting-label"], "Version");
+    assert.match(findIn(text, node => node.type === "label").props.htmlFor, /^test-/);
 });
 
 // K-02 (decided on 2026-11-25): a setting turned on and off is the settings' switch, at the row's
@@ -361,4 +396,64 @@ test("a checkbox beside its name carries its description as the hint after the n
     assert.ok(!find(plainLabel, node => node.type === "hint"));
     assert.equal(plainBelow.type, "description");
     assert.equal(findIn(plainLabel, node => node.type === "input").props["aria-describedby"], plainBelow.props.id);
+});
+
+test("a checkbox without a description is described by nothing and draws nothing under it", async () => {
+    const runtime = hooks();
+    const { HintCheck } = await loadModule<typeof import("../_components/hint/HintCheck.tsx")>(new URL(base + "hint/HintCheck.tsx", import.meta.url), runtime, {
+        "../description/Description": { Description: "description" }, "./Hint": { Hint: "hint", useHintDescriptions: () => true },
+    });
+    const [label, below] = runtime.render(HintCheck, { label: "Low latency" }).props.children;
+    assert.equal(findIn(label, node => node.type === "input").props["aria-describedby"], undefined);
+    assert.equal(label.props["data-hint-host"], undefined);
+    assert.ok(!find(label, node => node.type === "hint"));
+    assert.equal(below, undefined);
+});
+
+test("a label's description that is not text stays a paragraph under it, and a page link opens the row's page", async () => {
+    const s = await setup(true);
+    const desc = s.components.LabelComponent({ label: "Key", label_id: "key-label", desc: ["See ", "the guide"], description_id: "key-help" });
+    const paragraph = findIn(desc, node => node.props?.id === "key-help");
+    assert.deepEqual([paragraph.type, paragraph.props.className, paragraph.props.children], ["p", "desc", ["See ", "the guide"]]);
+    assert.ok(!find(desc, node => node.type === "hint"), "only text becomes a hint");
+    const note = s.components.LabelComponent({ label: "Key", note: "Saved", note_id: "key-note" });
+    assert.deepEqual([findIn(note, node => node.props?.id === "key-note").props.className, findIn(note, node => node.props?.id === "key-note").props.children], ["note", "Saved"]);
+    const linked = s.components.LabelComponent({ label: "Key", webpage_url: "https://example.com/keys", open_webpage_label: "Get a key" });
+    const button = findIn(linked, node => node.type === "webpage");
+    assert.deepEqual([button.props.webpage_url, button.props.open_webpage_label], ["https://example.com/keys", "Get a key"]);
+    assert.ok(!find(s.components.LabelComponent({ label: "Key" }), node => node.type === "webpage"), "no link without a page");
+});
+
+test("a radio choice with no labelled-by is named by its label; a size shows beside an option's name", async () => {
+    const s = await setup();
+    const props = { name: "model", label: "Model", checked_variable: { state: "ok", data: "a" }, selectFunction: () => {},
+        options: [{ id: "a", label: "Small", capacity: "1.2 GB" }, { id: "b", label: "Large" }] };
+    const group = s.components.RadioButton(props);
+    assert.deepEqual([group.props.role, group.props["aria-label"], group.props["aria-labelledby"]], ["radiogroup", "Model", undefined]);
+    const sizes = all(group, node => node.props?.className === "capacity_label");
+    assert.deepEqual(sizes.map(node => node.props.children), ["1.2 GB"], "only the option that has a size shows one");
+    // Named by the row's label element when given: the label is then not repeated as aria-label.
+    const labelled = s.components.RadioButton({ ...props, "aria-labelledby": "row-label" });
+    assert.deepEqual([labelled.props["aria-labelledby"], labelled.props["aria-label"]], ["row-label", undefined]);
+});
+
+test("a grouped radio choice that waits on the engine shows the loader once, above its groups", async () => {
+    const s = await setup();
+    const groups = [{ id: "local", label: "On your PC", options: [{ id: "a", label: "Engine A" }] },
+        { id: "api", label: "API", options: [{ id: "b", label: "Engine B" }] }];
+    const choice = (state: string) => s.components.RadioButton({ name: "engine", label: "Engine", groups, selectFunction: () => {},
+        checked_variable: { state, data: "a" } });
+    const loaders = (tree: TreeNode) => all(tree, node => node.props?.className === "loader");
+    assert.equal(loaders(choice("pending")).length, 1);
+    assert.equal(choice("pending").props.children[0].props.className, "loader");
+    assert.equal(loaders(choice("ok")).length, 0);
+});
+
+test("a row whose label is not text gives the settings search no label to read", async () => {
+    const s = await setup();
+    const label = s.runtime.api.createElement("span", {}, "Device");
+    const row = drawWith(s.runtime, s.render("SwitchContainer", { label, setting_id: "device", variable: { state: "ok", data: true } }));
+    assert.deepEqual([row.props["data-setting-id"], row.props["data-setting-label"]], ["device", undefined]);
+    const text = drawWith(s.runtime, s.render("SwitchContainer", { label: "Device", setting_id: "device", variable: { state: "ok", data: true } }));
+    assert.equal(text.props["data-setting-label"], "Device");
 });

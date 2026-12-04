@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import { applyInitializationFields, createInitializationValidators, initialLanguages } from "./initializationFields.ts";
+import { coreAnswerOf } from "../test/coreAnswers.ts";
 
 const PLACEMENT = "/get/data/overlay_desktop_placement";
 const validators = createInitializationValidators([
@@ -26,8 +27,11 @@ test("the caption window place accepts the band and refuses half or broken place
 });
 
 const slot = (enable = true) => ({ language: "Japanese", country: "Japan", enable });
+// The saved phrases' slots are hotkeys too (#445).
 const HOTKEYS = ["open_quick_chat", "toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send",
-    "toggle_transcription_receive", "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc"];
+    "toggle_transcription_receive", "stop_voice", "toggle_voice_mute", "toggle_tts", "toggle_rvc",
+    "talk_ai_stop", "talk_ai_interrupt", "talk_ai_end_turn", "talk_ai_resume",
+    ...Array.from({ length: 8 }, (_, index) => `saved_phrase_${index + 1}`)];
 
 test("the language selections start empty, with only the first slot of each tab on", () => {
     const empty = (enable: boolean) => ({ language: "", country: "", enable });
@@ -90,14 +94,43 @@ test("the start-up values that no setting describes have their own checks", () =
     assert.deepEqual(["1", "3", "4", 1].map(value => check("selected_tab_no", value)), [true, true, false, false]);
     assert.equal(check("main_window_geometry", { x_pos: 0, y_pos: 0, width: 800, height: 600 }), true);
     assert.equal(check("main_window_geometry", { x_pos: 0, y_pos: 0, width: 800 }), false);
+    assert.deepEqual([check("settings_window_geometry", { x_pos: 0, y_pos: 0, width: 800, height: 600 }),
+        check("settings_window_geometry", { x_pos: 0, y_pos: 0, width: 800 })], [true, false]);
     assert.deepEqual([check("virtual_mic_notice", true), check("virtual_mic_notice", 1)], [true, false]);
     assert.deepEqual([check("version", "1.0"), check("version", 1)], [true, false]);
     assert.deepEqual([check("message_box_ratio", 0.5), check("message_box_ratio", Number.NaN)], [true, false]);
-    for (const name of ["voice_settings", "voice_status", "voice_route", "voice_output_devices", "tts_model_options",
-        "direct_voice_state", "direct_voice_sources", "speech_server_settings", "speech_server_state",
-        "realtime_asr_settings", "realtime_asr_state", "realtime_asr_models", "realtime_asr_endpoints",
-        "model_download_catalog", "model_download_state", "model_download_hardware", "user_models"]) {
-        assert.deepEqual([check(name, {}), check(name, [])], [true, false], name);
+    // Realtime recognition's sessions are checked row by row where they are taken.
+    assert.deepEqual([check("realtime_asr_state", {}), check("realtime_asr_state", [])], [true, false]);
+    // The answers the UI checks wherever they come (logics/ipc/codecs, #1334): the core's own passes,
+    // a list does not, and neither does an object without the fields the pages read.
+    for (const name of ["voice_settings", "direct_voice_state", "speech_server_settings", "realtime_asr_settings", "model_download_catalog",
+        "voice_status", "voice_route", "voice_output_devices", "direct_voice_sources", "speech_server_state", "speech_server_devices",
+        "realtime_asr_endpoints", "model_download_state", "model_download_hardware", "user_models", "translation_catalog",
+        "transcription_catalog", "vc_runtime_state", "tts_model_options"]) {
+        assert.deepEqual([check(name, coreAnswerOf(`/get/data/${name}`)), check(name, [])], [true, false], name);
+    }
+    for (const name of ["speech_server_settings", "realtime_asr_settings", "model_download_catalog", "voice_output_devices",
+        "direct_voice_sources", "realtime_asr_endpoints", "model_download_state", "model_download_hardware", "user_models",
+        "translation_catalog", "transcription_catalog", "vc_runtime_state", "tts_model_options"]) {
+        assert.equal(check(name, {}), false, name);
+    }
+});
+
+test("the usage presets, the catalogs' layout and the theme are kept only in the shape the UI reads", () => {
+    // The theme's own rule is that of its setting (ipc/codecs/settings.ts), whatever its default.
+    const valid = createInitializationValidators([{ base_endpoint_name: "theme", logics_template_id: "get_set", default_value: {} }]);
+    const check = (name: string, value: unknown) => valid[`/get/data/${name}`](value);
+    // Preset ids the UI does not know are kept here; the UI filters them itself.
+    assert.deepEqual([["basic", "nonverbal"], [], ["future_preset"]].map(value => check("usage_presets", value)), [true, true, true]);
+    assert.deepEqual([["basic", 2], "basic", null].map(value => check("usage_presets", value)), [false, false, false]);
+    assert.deepEqual(["grid", "list", "table", "", null].map(value => check("catalog_layout", value)), [true, true, false, false, false]);
+    const theme = { preset: "midnight", custom: { base: "#14203A", accent: "#6ea8fe" } };
+    assert.equal(check("theme", theme), true);
+    assert.equal(check("theme", { ...theme, preset: "a_preset_from_a_newer_version" }), true, "an unknown preset is kept");
+    for (const bad of [null, [], { ...theme, preset: 1 }, { ...theme, custom: null },
+        { ...theme, custom: { ...theme.custom, base: "#14203" } }, { ...theme, custom: { ...theme.custom, accent: "rgb(1,2,3)" } },
+        { ...theme, custom: { base: "#14203a" } }]) {
+        assert.equal(check("theme", bad), false, JSON.stringify(bad));
     }
 });
 

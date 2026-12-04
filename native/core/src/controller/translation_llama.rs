@@ -1,5 +1,5 @@
 //! The local translation of a decoder-only translation LLM (TranslateGemma) on llama.cpp's
-//! server (ADR-015, stage 3 of docs/voice-stack/translation-llm-runtime-plan.md).
+//! server (ADR-015, stage 3 of docs/records/translation-llm-runtime-plan.md).
 //!
 //! The user adds the model as an engine entry of the translation catalog with the runtime
 //! `llamacpp`: one GGUF file of Gemma 3's architecture, whose source and licence the user answers
@@ -9,29 +9,26 @@
 //! `llamacpp-vulkan`, which also runs on the CPU). It starts when the model loads (translation turned on,
 //! or a message translated with it), never on its own, and stops when another model loads.
 //!
-//! [`Routed`] is the app's [`LocalTranslation`]: it hands every other weight to the ONNX
-//! translation it wraps, and keeps one model loaded at a time across both. Texts, translations,
-//! the file's path and the server's key never reach the log.
+//! [`LlamaTranslation`] is the runtime [`RUNTIME`] registers among the local translation's
+//! runtimes (`super::translation_registry`, #1349), which keep one model loaded at a time across
+//! them. Texts, translations, the file's path and the server's key never reach the log.
 
 use super::translation::{LocalError, LocalSetup, LocalTranslation, Placement};
+use super::translation_registry::{LocalRuntime, LocalTranslationBackend};
 use crate::config::Environment;
+use crate::errors::UiErrorCode;
 use serde_json::{Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use astarot_ops::downloads::translation_catalog::{self, TranslationCatalog, LLAMACPP, LLAMACPP_DEVICE};
-use astarot_speech_server::llama::{self, choose_device, list_devices, Device, LlamaServer, Options};
-use astarot_speech_server::server::State;
+use astarot_llama_server::{self as llama, choose_device, list_devices, Device, LlamaServer, Options, State};
 use astarot_translation::http::Transport;
 use astarot_translation::providers::Error as ProviderError;
 use astarot_translation::translategemma;
 use astarot_voice_conversion::runtime::{llama_server, Target};
 
-/// The file is not a GGUF file of Gemma 3's architecture (TranslateGemma's).
-pub const GGUF_INVALID: &str = "translation_catalog_gguf_invalid";
-/// None of the language codes the entry names is one TranslateGemma's template knows.
-pub const LANGUAGES_UNKNOWN: &str = "translation_languages_unknown";
 /// TranslateGemma's architecture in its GGUF files.
 const ARCHITECTURE: &str = "gemma3";
 /// The fixed description sent with a GPU memory failure (`TRANSLATION_VRAM_*`).
@@ -130,16 +127,18 @@ fn model_of(row: &Value) -> Result<LlamaModel, &'static str> {
         return Err(translation_catalog::codes::FILE_MISSING);
     }
     if gguf_architecture(&file).as_deref() != Some(ARCHITECTURE) {
-        return Err(GGUF_INVALID);
+        // Not a GGUF file of Gemma 3's architecture (TranslateGemma's).
+        return Err(UiErrorCode::TranslationCatalogGgufInvalid.as_str());
     }
     let named: Vec<String> = row["languages"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
     let known: Vec<String> = named.iter().filter(|code| translategemma::language_name(code).is_some()).cloned().collect();
     if !named.is_empty() && known.is_empty() {
-        return Err(LANGUAGES_UNKNOWN);
+        // None of the language codes the entry names is one TranslateGemma's template knows.
+        return Err(UiErrorCode::TranslationLanguagesUnknown.as_str());
     }
     let languages = translategemma::language_table(&known);
     if languages["source"].as_object().is_none_or(Map::is_empty) {
-        return Err(LANGUAGES_UNKNOWN);
+        return Err(UiErrorCode::TranslationLanguagesUnknown.as_str());
     }
     Ok(LlamaModel {
         weight: format!("user:{}", row["id"].as_str().unwrap_or_default()),
@@ -171,6 +170,27 @@ pub fn registered(env: &Environment) -> (Vec<LlamaModel>, Vec<(String, &'static 
 /// The weights of the `llamacpp` entries that can run.
 pub fn weight_ids(env: &Environment) -> Vec<String> {
     registered(env).0.into_iter().map(|model| model.weight).collect()
+}
+
+/// The `llamacpp` entries refused, by id.
+fn refused(env: &Environment) -> Vec<(String, &'static str)> {
+    registered(env).1
+}
+
+/// llama.cpp's server among the local translation's runtimes: the translation LLMs the user adds.
+pub const RUNTIME: LocalRuntime = LocalRuntime {
+    name: LLAMACPP,
+    families: &["llamacpp:translategemma"],
+    offered,
+    inspect,
+    weight_ids,
+    weight_available,
+    refused,
+    make,
+};
+
+fn make(env: &Environment) -> Arc<dyn LocalTranslationBackend> {
+    Arc::new(LlamaTranslation::new(env))
 }
 
 /// The llama.cpp server set up for this PC (its Vulkan build), if any.
@@ -209,11 +229,10 @@ struct Loaded {
     placement: Placement,
 }
 
-/// The app's local translation: llama.cpp's server for the `llamacpp` weights, the wrapped
-/// translation (ONNX Runtime) for every other one, never two models loaded at once.
-pub struct Routed {
+/// The local translation on llama.cpp's server, for the weights of the `llamacpp` entries. One
+/// server runs at a time: a load stops the one of the model before.
+pub struct LlamaTranslation {
     env: Environment,
-    inner: Arc<dyn LocalTranslation>,
     models: Mutex<Vec<LlamaModel>>,
     loaded: Mutex<Option<Loaded>>,
     transport: Transport,
@@ -221,16 +240,15 @@ pub struct Routed {
     start_timeout: Duration,
 }
 
-impl Routed {
-    pub fn new(env: &Environment, inner: Arc<dyn LocalTranslation>) -> Routed {
+impl LlamaTranslation {
+    pub fn new(env: &Environment) -> LlamaTranslation {
         let bundled = env.clone();
         let speech_rows: SpeechRows = Arc::new(move || {
             let binary = super::speech::bundled_launch(&bundled).builds().vulkan?;
             astarot_speech_server::devices::device_rows(&binary, &None)
         });
-        Routed {
+        LlamaTranslation {
             env: env.clone(),
-            inner,
             models: Mutex::new(registered(env).0),
             loaded: Mutex::new(None),
             transport: astarot_translation::http::direct(),
@@ -269,7 +287,7 @@ impl Routed {
             Ok(base) => base,
             Err(code) => {
                 server.close(CLOSE_TIMEOUT);
-                return Err(if code == llama::codes::OUT_OF_MEMORY { LocalError::OutOfMemory(OUT_OF_MEMORY.into()) } else { LocalError::LoadFailed });
+                return Err(if code == llama::Code::LlamaServerOutOfMemory { LocalError::OutOfMemory(OUT_OF_MEMORY.into()) } else { LocalError::LoadFailed });
             }
         };
         let placement = match &device {
@@ -312,56 +330,50 @@ impl Routed {
     }
 }
 
-impl Drop for Routed {
+impl Drop for LlamaTranslation {
     fn drop(&mut self) {
         self.stop();
     }
 }
 
-impl LocalTranslation for Routed {
+impl LocalTranslationBackend for LlamaTranslation {
+    fn runs(&self, weight: &str) -> bool {
+        self.model(weight).is_some()
+    }
+}
+
+impl LocalTranslation for LlamaTranslation {
     fn load(&self, setup: &LocalSetup) -> Result<(), LocalError> {
-        // Never two models at once: the old one goes first, even if the new one fails.
+        // The old server goes first, even if the new one fails.
         self.stop();
-        let Some(model) = self.model(&setup.weight) else { return self.inner.load(setup) };
-        self.inner.unload();
+        let model = self.model(&setup.weight).ok_or(LocalError::Missing)?;
         let loaded = self.start(setup, &model)?;
         *self.loaded.lock().unwrap() = Some(loaded);
         Ok(())
     }
 
     fn loaded(&self) -> Option<LocalSetup> {
-        match self.loaded.lock().unwrap().as_ref() {
-            Some(loaded) => Some(loaded.setup.clone()),
-            None => self.inner.loaded(),
-        }
+        self.loaded.lock().unwrap().as_ref().map(|loaded| loaded.setup.clone())
     }
 
     fn translate(&self, text: &str, source: &str, target: &str) -> Result<String, LocalError> {
-        if self.loaded.lock().unwrap().is_some() {
-            return self.translate_on_server(text, source, target);
-        }
-        self.inner.translate(text, source, target)
+        self.translate_on_server(text, source, target)
     }
 
     fn placement(&self) -> Option<Placement> {
-        match self.loaded.lock().unwrap().as_ref() {
-            Some(loaded) => Some(loaded.placement.clone()),
-            None => self.inner.placement(),
-        }
+        self.loaded.lock().unwrap().as_ref().map(|loaded| loaded.placement.clone())
     }
 
     fn languages(&self, weight: &str) -> Option<Value> {
-        self.model(weight).map(|model| model.languages).or_else(|| self.inner.languages(weight))
+        self.model(weight).map(|model| model.languages)
     }
 
     fn refresh(&self) {
         *self.models.lock().unwrap() = registered(&self.env).0;
-        self.inner.refresh();
     }
 
     fn unload(&self) {
         self.stop();
-        self.inner.unload();
     }
 }
 
@@ -416,9 +428,9 @@ mod tests {
         assert_eq!((model.weight.as_str(), model.device.as_str()), ("user:tr-1", "cpu"));
         assert_eq!(model.languages["source"], serde_json::json!({ "English": "en", "Japanese": "ja" }));
         assert_eq!(model_of(&row(serde_json::json!([]))).unwrap().languages["target"].as_object().unwrap().len(), translategemma::APP_LANGUAGES.len());
-        assert_eq!(model_of(&row(serde_json::json!(["jpn_Jpan"]))).unwrap_err(), LANGUAGES_UNKNOWN);
+        assert_eq!(model_of(&row(serde_json::json!(["jpn_Jpan"]))).unwrap_err(), UiErrorCode::TranslationLanguagesUnknown.as_str());
         std::fs::write(&file, gguf(&[("general.architecture", "llama")])).unwrap();
-        assert_eq!(model_of(&row(serde_json::json!([]))).unwrap_err(), GGUF_INVALID);
+        assert_eq!(model_of(&row(serde_json::json!([]))).unwrap_err(), UiErrorCode::TranslationCatalogGgufInvalid.as_str());
         std::fs::remove_file(&file).unwrap();
         assert_eq!(model_of(&row(serde_json::json!([]))).unwrap_err(), translation_catalog::codes::FILE_MISSING);
     }

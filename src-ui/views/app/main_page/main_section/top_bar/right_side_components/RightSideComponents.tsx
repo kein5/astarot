@@ -18,14 +18,14 @@ import {
     useOthers,
 } from "@logics_configs";
 import { useOverlayQuickToggle } from "../../../../../../logics/configs/useOverlayQuickToggle";
+import { usePresetScope } from "../../../../../../logics/configs/usePresetScope.ts";
 import { useOpenSettings } from "../../../../../../logics/common/useOpenSettings.ts";
 import { pageLinkLabel } from "../../../../config_page/setting_section/setting_box/_components/page_pointer/PagePointer";
 import { useMainFunction } from "@logics_main";
 import { useIoFlow } from "../../../../../../logics/flow/useIoFlow";
 import { OpenQuickSettingButton } from "./_buttons/OpenQuickSettingButton";
 import { VrchatPresence } from "../../../../others/vrchat_presence/VrchatPresence";
-import { Tooltip } from "../../../../../common_components/tooltip/Tooltip";
-import { Button, Popover, PopoverContent, PopoverTrigger } from "../../../../../kit/index.ts";
+import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from "astarot-segal";
 
 import { generateLocalizedDocumentUrl } from "@ui_configs";
 
@@ -71,6 +71,10 @@ const QuickSettingsMenu = () => {
     const { currentIsOscAvailable, oscUnavailableLabelKey } = useIsOscAvailable();
     const { currentEnableVrcMicMuteSync, toggleEnableVrcMicMuteSync } = useOthers();
     const overlay = useOverlayQuickToggle();
+    // The subtitle overlay is SteamVR's: on the desktop (#1571) its toggle and the link to its look
+    // are left out unless it is on or being switched, so it can always be turned off here.
+    const scope = usePresetScope();
+    const vrOverlay = scope.vr || overlay.on || overlay.pending;
     const openSettings = useOpenSettings();
     const [open, setOpen] = useState(false);
     // Closed to open the settings: the focus does not come back to this button, which they cover.
@@ -122,14 +126,14 @@ const QuickSettingsMenu = () => {
                         note={sync_available ? null : t(oscUnavailableLabelKey)}
                         onClickFunction={() => { if (sync_available) toggleEnableVrcMicMuteSync(); }}
                     />
-                    <OpenQuickSettingButton
+                    {vrOverlay && <OpenQuickSettingButton
                         label={t("config_page.vr.section_label_overlay")}
                         variable={overlay.on}
                         is_pending={overlay.pending}
                         onClickFunction={overlay.toggle}
-                    />
-                    <button type="button" className={styles.menu_link} onClick={openOverlaySettings}>
-                        {pageLinkLabel(t, "vr", t("main_page.overlay_settings_action"))}</button>
+                    />}
+                    {vrOverlay && <button type="button" className={styles.menu_link} onClick={openOverlaySettings}>
+                        {pageLinkLabel(t, "vr", t("main_page.overlay_settings_action"))}</button>}
                     {/* Within reach of the conversation: can a message sent now arrive in VRChat? */}
                     <VrchatPresence className={styles.menu_readout} />
                 </div>

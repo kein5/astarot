@@ -17,10 +17,14 @@ the project's final native-library inventory and redistribution audit before pub
   https://github.com/tauri-apps/linuxdeploy-plugin-gtk/tree/dda522bce37387f1b853d9095713bfaa924c8423
 - AppImageKit: top-level MIT license and its file/subdirectory exceptions
   reproduced here. https://github.com/AppImage/AppImageKit
+- libpipewire (`libpipewire-0.3.so.0`, PipeWire): the file the GUI links on the build host, in
+  `usr/lib/fallback/libpipewire-0.3.so.0/`. The launcher uses it only on a host without its own
+  libpipewire (#1205). MIT license reproduced here (`PipeWire-pipewire-COPYING`, from the 1.6.10
+  tag that the Linux CI builds). https://gitlab.freedesktop.org/pipewire/pipewire
 - appimagetool 1.9.1 is a build tool, not shipped as a tool in this candidate.
   https://github.com/AppImage/appimagetool/tree/1.9.1
 
 Exact downloaded build-tool hashes, asset IDs and URLs are recorded in
-`docs/voice-stack/appimage-tools.json` and the external AppImage manifest.
+`tools/appimage/appimage-tools.json` and the external AppImage manifest.
 The project supplies its own AppRun/sidecar scripts. No update information,
 signing credential or automatic publisher is embedded by this build.

@@ -116,16 +116,15 @@ impl World {
         let options = Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) };
         let probes = Arc::clone(&self.probes);
         let busy = Arc::clone(&self.busy);
-        Services {
-            model_downloads: Arc::new(move |root: &Path| Downloads::with(root, entries(), Arc::clone(&transport), options.clone())),
-            speech_binary: Arc::new(move |_| {
+        common::Setup::default().services.with(|s| {
+            s.ops.model_downloads = Arc::new(move |root: &Path| Downloads::with(root, entries(), Arc::clone(&transport), options.clone()));
+            s.ops.speech_binary = Arc::new(move |_| {
                 probes.fetch_add(1, Ordering::SeqCst);
                 Err("no speech.cpp in the tests".into())
-            }),
-            model_target_idle: Arc::new(move |target| !busy.lock().unwrap().iter().any(|t| t == target)),
-            telemetry_forced_off: Arc::new(|| true),
-            ..common::Setup::default().services
-        }
+            });
+            s.ops.model_target_idle = Arc::new(move |target| !busy.lock().unwrap().iter().any(|t| t == target));
+            s.ops.telemetry_forced_off = Arc::new(|| true);
+        })
     }
 
     fn start(&self) -> Ui {
@@ -203,10 +202,79 @@ fn the_catalog_lists_each_entry_with_its_size_destination_and_sources() {
         assert_eq!(row["total_bytes"], sizes);
         let destination = PathBuf::from(row["destination"].as_str().unwrap());
         assert_eq!(destination, root.join(row["id"].as_str().unwrap()).join(row["revision"].as_str().unwrap()));
-        assert!(row["source"].as_str().unwrap().starts_with("https://huggingface.co/"));
-        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with("https://huggingface.co/")));
+        // A VOICEVOX voice model comes from its GitHub release (ADR-019), the rest from Hugging Face.
+        let host = if row["target"] == "voicevox" { "https://github.com/VOICEVOX/voicevox_vvm/releases/tag/" } else { "https://huggingface.co/" };
+        assert!(row["source"].as_str().unwrap().starts_with(host), "{row}");
+        assert!(row["sources"].as_array().unwrap().iter().all(|s| s.as_str().unwrap().starts_with(host)));
     }
+    let voicevox = models.iter().find(|row| row["id"] == "voicevox-vvm-0").expect("the representative pack");
+    assert_eq!(voicevox["restrictions"], json!(["no_voice_conversion"]));
+    let voices = voicevox["voices"].as_array().unwrap();
+    assert_eq!(voices.iter().map(|v| v["credit"].as_str().unwrap()).collect::<Vec<_>>(), ["VOICEVOX:四国めたん", "VOICEVOX:ずんだもん", "VOICEVOX:春日部つむぎ", "VOICEVOX:雨晴はう"]);
+    assert_eq!(voices[3]["restrictions"], json!(["no_voice_conversion"]));
+    assert_eq!(voices[1]["styles"][0], json!({ "id": 3, "name": "ノーマル" }));
+    // A pack with characters whose terms restrict their use (Issue #1747): the row carries the kinds
+    // of its characters, and each voice its own.
+    let mixed = models.iter().find(|row| row["id"] == "voicevox-vvm-15").expect("the pack of 青山龍星 and もち子さん");
+    assert_eq!(mixed["restrictions"], json!(["company_use_needs_permission", "no_audio_works"]));
+    let kinds: Vec<(&str, &Value)> = mixed["voices"].as_array().unwrap().iter().map(|v| (v["name"].as_str().unwrap(), &v["restrictions"])).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("ずんだもん", &json!([])),
+            ("青山龍星", &json!(["company_use_needs_permission"])),
+            ("もち子さん", &json!(["company_use_needs_permission", "no_audio_works"])),
+            ("小夜/SAYO", &json!([])),
+        ]
+    );
+    assert_eq!(mixed["voices"][2]["credit"], "VOICEVOX:もち子(cv 明日葉よもぎ)");
     assert!(!root.exists(), "listing creates no folder");
+    ui.stop();
+}
+
+/// A VOICEVOX pack that holds a character whose terms restrict its use downloads only with each of
+/// its kinds acknowledged (Issue #1747). A refused start fetches and writes nothing.
+#[test]
+fn a_voice_pack_with_restricted_characters_asks_for_each_of_their_restrictions() {
+    let ui = Ui::start();
+    let acknowledging = |acknowledged: Value| json!({ "id": "voicevox-vvm-15", "consent": true, "catalog_version": CATALOG_VERSION, "acknowledged": acknowledged });
+    for (data, code) in [
+        (consent("voicevox-vvm-15"), "model_download_restriction_unacknowledged"),
+        (acknowledging(json!(["company_use_needs_permission"])), "model_download_restriction_unacknowledged"),
+        (acknowledging(json!(["no_audio_works"])), "model_download_restriction_unacknowledged"),
+        // A kind of another pack's characters is not this pack's.
+        (acknowledging(json!(["company_use_needs_permission", "no_audio_works", "personal_non_commercial"])), "download_request_invalid"),
+    ] {
+        assert_eq!(failure(&ui.request("/run/start_model_download", Some(data.clone()))), (400, code), "{data}");
+    }
+    assert_eq!(jobs(&ui), json!({}));
+    assert!(!root(&ui).exists(), "a refused start writes nothing");
+    ui.stop();
+}
+
+/// The kinds of model the catalog sends (#1579) are what the core does with each: a voice of text
+/// to speech has a synthesis server of its name, a model of one's own takes the files the
+/// registration checks, and a kind that holds no path is applied without one.
+#[test]
+fn the_catalog_sends_the_kinds_the_core_works_with() {
+    use astarot_ops::downloads::{catalog, user_models};
+    use astarot_speech_server::profiles::{Capability, PROFILES};
+    let ui = Ui::start();
+    let catalog_answer = ui.ok("/get/data/model_download_catalog", None);
+    let kinds = catalog_answer["kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), catalog::KINDS.len());
+    for (sent, kind) in kinds.iter().zip(&catalog::KINDS) {
+        assert_eq!(sent["id"], kind.id);
+        let synthesis = PROFILES.iter().any(|spec| spec.name == kind.id && spec.capability == Capability::Synthesis);
+        assert_eq!(sent["speech"], synthesis, "{}: a voice has a synthesis server of its name", kind.id);
+        if synthesis {
+            assert_eq!(catalog::speech_field(kind.id), Some((kind.id, "model")), "{}", kind.id);
+        }
+        let files: Vec<(&str, &str)> = sent["user_files"].as_array().unwrap().iter().map(|f| (f["role"].as_str().unwrap(), f["suffix"].as_str().unwrap())).collect();
+        assert_eq!(files, user_models::suffixes(kind.id), "{}", kind.id);
+        assert_eq!(sent["pathless"], kind.pathless);
+        assert_eq!(kind.pathless, catalog::speech_field(kind.id).is_none() && kind.id != "rvc", "{}: a kind with a path has a field for it", kind.id);
+    }
     ui.stop();
 }
 
@@ -634,21 +702,13 @@ fn bad_user_model_requests_fail_with_a_code_and_write_nothing() {
     assert!(!ui.dir.join("user_models.json").exists());
     ui.stop();
 }
-/// Chat reading resolves its models from a table of its own (`astarot_ocr_runtime::models::CATALOG`),
-/// which repeats the OCR entries of the download catalog: the same models, revisions and files.
-/// Python's catalog was the reference until 0.6.0 (`ocr-runtime/tests/models.rs` compared them);
-/// the download catalog is now.
+/// Chat reading resolves its models from the `ocr` entries of the model catalog, which the download
+/// catalog offers (#1349; until then chat reading kept a copy of their pins, compared here). It
+/// finds every OCR entry the downloads list, and only those, under the same detector.
 #[test]
-fn chat_reading_s_table_repeats_the_ocr_entries_of_the_download_catalog() {
-    let downloads: Vec<Value> = astarot_ops::downloads::catalog::catalog()
-        .into_iter()
-        .filter(|m| m.target == "ocr")
-        .map(|m| json!([m.id, m.revision, m.artifacts.iter().map(|a| json!([a.filename, a.size, a.sha256, a.role])).collect::<Vec<_>>()]))
-        .collect();
-    let reading: Vec<Value> = astarot_ocr_runtime::models::CATALOG
-        .iter()
-        .map(|e| json!([e.id, e.revision, e.artifacts.iter().map(|a| json!([a.filename, a.size, a.sha256, a.role])).collect::<Vec<_>>()]))
-        .collect();
+fn chat_reading_finds_the_ocr_entries_the_download_catalog_offers() {
+    let downloads: Vec<(String, String)> = astarot_ops::downloads::catalog::catalog().into_iter().filter(|m| m.target == "ocr").map(|m| (m.id, m.revision)).collect();
+    let reading: Vec<(String, String)> = astarot_ocr_runtime::models::catalog().map(|e| (e.id.to_string(), e.revision.to_string())).collect();
     assert!(!reading.is_empty());
     assert_eq!(reading, downloads);
     assert_eq!(
@@ -691,5 +751,41 @@ fn a_model_on_the_pc_is_checked_without_consent_and_applied_and_a_changed_one_is
     // A request with a consent is not a check.
     let consented = ui.request("/run/check_model_download", Some(consent("voice-ja")));
     assert_eq!(failure(&consented), (400, "download_request_invalid"));
+    ui.stop();
+}
+
+// #517: the files of a model on the PC are verified on the user's press, for bytes that changed
+// while the size did not. Nothing is applied after it, and nothing is downloaded.
+fn verify(ui: &Ui, id: &str) -> Value {
+    ui.request("/run/verify_model_download", Some(json!({ "id": id, "catalog_version": CATALOG_VERSION })))
+}
+
+#[test]
+fn a_model_on_the_pc_is_verified_on_request_and_nothing_is_applied() {
+    let world = World::default();
+    let ui = world.start();
+    // Not on the PC: refused, and nothing starts.
+    assert_eq!(failure(&verify(&ui, "voice-ja")), (409, "model_not_downloaded"));
+    let downloaded = download(&ui, "voice-ja");
+    let saved = speech_settings(&ui)["profiles"]["japanese"]["model"].clone();
+    // The files match: the job ends verified and the settings stay as they were.
+    let answer = verify(&ui, "voice-ja");
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(answer["result"]["jobs"]["voice-ja"]["action"], "verify");
+    let job = wait_phase(&ui, "voice-ja", &["verified", "failed"]);
+    assert_eq!((job["phase"].as_str(), job["paths"].clone()), (Some("verified"), json!({})));
+    assert_eq!(world.opened().len(), 1, "a verification downloads nothing");
+    assert_eq!(failure(&apply(&ui, "voice-ja", &job, json!({ "model": "" }))), (409, "download_not_ready"));
+    assert_eq!(speech_settings(&ui)["profiles"]["japanese"]["model"], saved);
+    // Of its size, other bytes: it fails and says so, and the file is left for a download.
+    let published = PathBuf::from(downloaded["paths"]["model"].as_str().unwrap());
+    std::fs::write(&published, [b'z'; 64]).unwrap();
+    assert_eq!(verify(&ui, "voice-ja")["status"], 200);
+    let job = wait_phase(&ui, "voice-ja", &["verified", "failed"]);
+    assert_eq!((job["phase"].as_str(), job["error_code"].as_str()), (Some("failed"), Some("model_files_changed")));
+    assert_eq!(std::fs::read(&published).unwrap(), [b'z'; 64]);
+    assert_eq!(world.opened().len(), 1);
+    // A request with a consent is not a verification.
+    assert_eq!(failure(&ui.request("/run/verify_model_download", Some(consent("voice-ja")))), (400, "download_request_invalid"));
     ui.stop();
 }

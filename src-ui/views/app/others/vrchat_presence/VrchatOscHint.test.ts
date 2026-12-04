@@ -10,17 +10,19 @@ import { hooks, loadModule, stubGlobals } from "../../../../logics/test/hookHarn
 interface Situation {
     presence: unknown;
     sends: boolean | undefined;
+    check: boolean;
     osc_query: boolean;
 }
 
-async function setup(context: TestContext, { presence = null, sends = true, osc_query = true }: Partial<Situation> = {}) {
+async function setup(context: TestContext, { presence = null, sends = true, check = true, osc_query = true }: Partial<Situation> = {}) {
     const runtime = hooks(), asked: boolean[] = [], timers: { ms: number; cleared: boolean }[] = [];
-    const state: Situation = { presence, sends, osc_query };
+    const state: Situation = { presence, sends, check, osc_query };
     stubGlobals(context, { setInterval: (_: () => void, ms: number) => { timers.push({ ms, cleared: false }); return timers.length - 1; },
         clearInterval: (id: number) => { timers[id].cleared = true; } });
     const presenceModule = await loadModule<typeof import("./VrchatPresence.tsx")>(new URL("./VrchatPresence.tsx", import.meta.url), runtime, {
         "@logics_configs": { useOthers: () => ({ currentVrchatOscPresence: { data: state.presence },
-            currentEnableSendMessageToVrc: { data: state.sends }, getVrchatOscPresence: () => asked.push(true) }),
+            currentEnableSendMessageToVrc: { data: state.sends }, currentEnableVrchatPresenceCheck: { data: state.check },
+            getVrchatOscPresence: () => asked.push(true) }),
         useAdvancedSettings: () => ({ currentEnableOscQuery: { data: state.osc_query } }) },
         "../../config_page/setting_section/setting_box/_components/env_readout/EnvReadout": { EnvReadout: () => null },
     });
@@ -53,7 +55,7 @@ test("until VRChat's presence is answered the line is not drawn, so it does not 
     assert.ok(s.draw(), "VRChat was closed, or its OSC turned off");
 });
 
-test("with sending off or OSCQuery off, VRChat is not asked about and the line is not drawn", async context => {
+test("with sending off, the check off or OSCQuery off, VRChat is not asked about and the line is not drawn", async context => {
     // The last answer may still be "not found": it says nothing once the app no longer asks.
     const off = await setup(context, { presence: "not_found", sends: false });
     assert.equal(off.draw(), null);
@@ -61,6 +63,10 @@ test("with sending off or OSCQuery off, VRChat is not asked about and the line i
     const noQuery = await setup(context, { presence: "not_found", osc_query: false });
     assert.equal(noQuery.draw(), null);
     assert.equal(noQuery.asked.length, 0);
+    // #1662: the check turned off in Settings, for uses outside VRChat.
+    const noCheck = await setup(context, { presence: "not_found", check: false });
+    assert.equal(noCheck.draw(), null);
+    assert.equal(noCheck.asked.length, 0);
 });
 
 test("on screen it asks again every five seconds, as the readout does, and stops when it leaves", async context => {

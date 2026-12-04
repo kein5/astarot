@@ -1,5 +1,4 @@
 import * as routeState from "./routeState.ts";
-import * as voiceErrorTextModule from "./voiceErrorText.ts";
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
@@ -8,7 +7,7 @@ import { hooks, loadModule, stubGlobals, eventTarget, find, componentNamed, isRe
 import type { HookRuntime } from "../test/hookHarness.ts";
 import { flush } from "../test/bridgeHarness.ts";
 import { rebaseDraft } from "./draftRebase.ts";
-import { createSettingsWriteResponses } from "../common/settingsWriteResponses.ts";
+import { createWriteAnswers } from "../test/writeAnswers.ts";
 
 interface Request {
     endpoint: string;
@@ -20,7 +19,7 @@ async function setup(context: TestContext) {
     const runtimes: HookRuntime[] = [];
     context.onTestFinished(() => runtimes.forEach(runtime => { runtime.unmount(); }));
     stubGlobals(context, { window: eventTarget() });
-    const owners = createSettingsWriteResponses(), requests: Request[] = [], forms: (() => ReactElement)[] = [];
+    const owners = createWriteAnswers(), requests: Request[] = [], forms: (() => ReactElement)[] = [];
     // What useVoice answers, as far as the two forms read it.
     const state: { settings: Record<string, unknown>; error: unknown; [key: string]: unknown } = {
         settings: { routing: "external", output_device: "output-a", monitor_volume: "35" }, error: null,
@@ -29,8 +28,6 @@ async function setup(context: TestContext) {
             if (!endpoint.startsWith("/set/")) return true;
             const owner = owners.begin(endpoint);
             requests.push({ endpoint, data });
-            // A write while none is owned stops here, as reading its response did.
-            assert.ok(owner);
             return owner.response;
         },
     };
@@ -49,7 +46,7 @@ async function setup(context: TestContext) {
             "../tts/GenerationOptions": { validGenerationOptions: () => true, currentModelOptions: () => null },
             "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ state: {} }) },
             "./EngineCatalog": { EngineCatalog: "engine-catalog" }, "./catalogLayout": { useCatalogLayout: () => "list" },
-            "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (code: string) => code }) }, "../tts/TtsEngine": { TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true }, "../device/VoiceRouteSettings": {}, "../tts/VirtualMicEntry": { VirtualMicEntry: () => null }, "./StopVoiceButton": { StopVoiceButton: "stop-voice" }, "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorTextModule, "../../../../../../logics/configs/revealSetting.ts": { revealSetting: () => {} },
+            "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (code: string) => code }) }, "../tts/InAppVoicevox": { InAppVoicevoxSetup: "in-app-voicevox-setup", VOICEVOX_CORE: "voicevox_core" }, "../tts/TtsEngine": { TTS_ENGINES: {}, AUDIO_QUERY_ENGINES: [], validCoeiroinkOptions: () => true, validAudioQueryOptions: () => true }, "../device/VoiceRouteSettings": {}, "../tts/VirtualMicEntry": { VirtualMicEntry: () => null }, "./StopVoiceButton": { StopVoiceButton: "stop-voice" }, "../../../../../../logics/configs/revealSetting.ts": { revealSetting: () => {} },
             "./StatusLine": {}, "../_components/description/Description": {},
             "../_components/section_label_component/SectionLabelComponent": { SectionLabelComponent: "heading" },
             "../_components/env_readout/EnvReadout": {}, "../_components/form_row/FormRow": { FormRow: "row" },

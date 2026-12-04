@@ -34,7 +34,7 @@ fn rig() -> (Arc<FakeClock>, Arc<Logs>, FailureLog) {
 }
 
 fn broken() -> Result<Vec<String>, Failure> {
-    Err(Failure::new("RuntimeError", "broken reader"))
+    Err(Failure::new("RuntimeError", "broken_reader"))
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn repeated_reader_failures_are_summarized_and_recovery_is_logged_once() {
         }
     }
     assert_eq!(logs.errors.lock().unwrap().len(), 1);
-    assert!(logs.errors.lock().unwrap()[0].contains("RuntimeError: broken reader"));
+    assert!(logs.errors.lock().unwrap()[0].contains("RuntimeError: broken_reader"));
     let infos = logs.infos.lock().unwrap().clone();
     assert_eq!(infos.iter().filter(|m| m.contains("suppressed")).count(), 1);
     assert!(infos[0].contains("suppressed 480 repeated failures"));
@@ -63,9 +63,29 @@ fn repeated_reader_failures_are_summarized_and_recovery_is_logged_once() {
 fn a_new_kind_or_message_logs_a_fresh_error() {
     let (_clock, logs, mut log) = rig();
     for failure in [Failure::new("RuntimeError", "one"), Failure::new("RuntimeError", "one"), Failure::new("RuntimeError", "two"), Failure::new("ValueError", "two")] {
-        assert!(read_or_empty(|| Err::<Vec<String>, _>(failure.clone()), &mut log).is_empty());
+        assert!(read_or_empty(|| Err::<Vec<String>, _>(failure), &mut log).is_empty());
     }
     let errors = logs.errors.lock().unwrap();
     assert_eq!(errors.len(), 3);
     assert!(errors[2].contains("ValueError: two"));
+}
+
+#[test]
+fn a_failure_keeps_the_error_s_kind_never_its_text() {
+    use astarot_ocr_runtime::Error;
+    let private = "/home/taro/models/det.onnx: the text on the screen";
+    for (error, logged) in [
+        (Error::Io(std::io::Error::other(private)), "ocr: io (io Other)"),
+        (Error::Format { kind: "ONNX model", detail: private.into() }, "ocr.format: onnx_model"),
+        (Error::Unsupported { kind: "PNG", detail: private.into() }, "ocr.unsupported: png"),
+        // A kind without a name of its own is logged as it is.
+        (Error::Format { kind: "zip", detail: private.into() }, "ocr.format: zip"),
+        (Error::Invalid(private.into()), "ocr: invalid_input"),
+        (Error::Backend(private.into()), "ocr: backend"),
+        (Error::ModelsMissing(vec![private.into()]), "ocr: models_missing"),
+        (Error::ModelsInvalid(private.into()), "ocr: models_invalid"),
+        (Error::Capture(private.into()), "ocr: capture_failed"),
+    ] {
+        assert_eq!(Failure::from(&error).to_string(), logged);
+    }
 }

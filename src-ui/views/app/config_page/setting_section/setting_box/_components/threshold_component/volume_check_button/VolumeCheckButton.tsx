@@ -2,7 +2,7 @@ import React from "react";
 import type { ComponentType, SVGProps } from "react";
 import { useI18n } from "@useI18n";
 import * as styles from "./VolumeCheckButton.css.ts";
-import { Toggle } from "../../../../../../../kit/index.ts";
+import { Toggle } from "astarot-segal";
 
 export interface VolumeCheckButtonProps {
     // Whether the check runs, as the store holds it: "pending" while the engine answers.

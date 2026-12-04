@@ -162,14 +162,13 @@ impl OcrPlatform for Platform {
 
 fn services(fake: &Arc<Fake>) -> Services {
     let sink = Arc::clone(fake);
-    Services {
-        ocr: Arc::new(Platform(Arc::clone(fake))),
-        ocr_message: Arc::new(move |_core, message: &OcrMessage, current: &Guard| {
+    Setup::default().services.with(|s| {
+        s.ocr.platform = Arc::new(Platform(Arc::clone(fake)));
+        s.ocr.delivery = Arc::new(move |_core, message: &OcrMessage, current: &Guard| {
             sink.delivered.lock().unwrap().push((message.text.clone(), message.language.clone(), message.id.clone(), current()));
             sink.guards.lock().unwrap().push(Arc::clone(current));
-        }),
-        ..Setup::default().services
-    }
+        });
+    })
 }
 
 /// A run with the fake platform; ticks every 100 ms.
@@ -323,7 +322,7 @@ fn a_read_line_is_told_to_the_ui_through_the_message_pipeline() {
     // The application's delivery: the message pipeline with the OCR direction.
     let fake = Fake::new();
     *fake.lines.lock().unwrap() = vec!["line-one"];
-    let services = Services { ocr: Arc::new(Platform(Arc::clone(&fake))), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.ocr.platform = Arc::new(Platform(Arc::clone(&fake))));
     let saved = json!({ "OCR_POLL_INTERVAL_MS": 100, "OCR_CHATBOX_FILTER": false });
     let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
     ui.ready();
@@ -342,6 +341,7 @@ fn a_read_line_is_told_to_the_ui_through_the_message_pipeline() {
     assert_eq!(told[0]["result"]["original"]["message"], "line-one");
     assert_eq!(told[0]["result"]["source"], "ocr");
     assert!(told[0]["result"]["id"].as_str().unwrap().starts_with("transcription-ocr-"));
+    ui.flush_log();
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("line-one"), "read text stays out of the log");
     ui.ok("/set/disable/ocr_capture", None);
@@ -388,9 +388,9 @@ fn the_message_pipeline_watches_a_read_line_with_the_guard_it_came_with() {
     let revoke_after_first_check = Arc::new(AtomicBool::new(true));
     let finished = Arc::new(AtomicUsize::new(0));
     let (revoke, done) = (Arc::clone(&revoke_after_first_check), Arc::clone(&finished));
-    let services = Services {
-        ocr: Arc::new(Platform(Arc::clone(&fake))),
-        ocr_message: Arc::new(move |core, message: &OcrMessage, current: &Guard| {
+    let services = Setup::default().services.with(|s| {
+        s.ocr.platform = Arc::new(Platform(Arc::clone(&fake)));
+        s.ocr.delivery = Arc::new(move |core, message: &OcrMessage, current: &Guard| {
             let guard: Guard = if revoke.load(Ordering::SeqCst) {
                 let (given, asked) = (Arc::clone(current), Arc::new(AtomicUsize::new(0)));
                 Arc::new(move || asked.fetch_add(1, Ordering::SeqCst) == 0 && given())
@@ -399,9 +399,8 @@ fn the_message_pipeline_watches_a_read_line_with_the_guard_it_came_with() {
             };
             pipeline_delivery(core, message, &guard);
             done.fetch_add(1, Ordering::SeqCst);
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let saved = json!({ "OCR_POLL_INTERVAL_MS": 100, "OCR_CHATBOX_FILTER": false });
     let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
     ui.ready();
@@ -515,6 +514,7 @@ fn read_lines_reach_the_message_pipeline_and_settings_reach_the_running_reader()
     ui.ok("/run/shutdown", None);
 
     // Recognised text never reaches the logs.
+    ui.flush_log();
     let logs = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap();
     assert!(logs.contains("OCR pipeline: started"), "the runtime's diagnostics are logged");
     for line in ["line-one", "line-two", "line-three"] {

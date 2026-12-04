@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::Endpoint;
 use astarot_core::config::{Environment, Platform};
 use astarot_core::{Backend, Options, Sink};
-use astarot_transcription::capture::{Capture, CapturePlatform, OnAudio, OnError, Source, Target};
+use astarot_transcription::capture::{Capture, CaptureError, CapturePlatform, Code, OnAudio, OnError, Source, Target};
 use astarot_transcription::realtime;
 
 const RATE: u32 = 48000;
@@ -119,9 +119,9 @@ fn endpoint() -> Endpoint {
 }
 
 impl CapturePlatform for Player {
-    fn open(&self, source: Source, _: &Target, _: Duration, mut on_audio: OnAudio, _: OnError) -> Result<Box<dyn Capture>, String> {
+    fn open(&self, source: Source, _: &Target, _: Duration, mut on_audio: OnAudio, _: OnError) -> Result<Box<dyn Capture>, CaptureError> {
         if source != Source::Mic {
-            return Err("asr_capture_endpoint_missing".into());
+            return Err(Code::AsrCaptureEndpointMissing.into());
         }
         self.opened.store(true, Ordering::SeqCst);
         let stop = Arc::new(AtomicBool::new(false));
@@ -180,12 +180,12 @@ impl CapturePlatform for Player {
         Ok(Box::new(Running { stop, thread: Some(thread) }))
     }
 
-    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, String> {
+    fn endpoints(&self, source: Source) -> Result<Vec<(Endpoint, String)>, CaptureError> {
         Ok(if source == Source::Mic { vec![(endpoint(), "Live microphone".into())] } else { Vec::new() })
     }
 
-    fn default_endpoint(&self, source: Source) -> Result<Endpoint, String> {
-        if source == Source::Mic { Ok(endpoint()) } else { Err("realtime_default_endpoint_missing".into()) }
+    fn default_endpoint(&self, source: Source) -> Result<Endpoint, CaptureError> {
+        if source == Source::Mic { Ok(endpoint()) } else { Err(Code::RealtimeDefaultEndpointMissing.into()) }
     }
 }
 
@@ -359,7 +359,7 @@ fn main() {
             };
             let mut options = Options::new(environment);
             let platform = player.clone();
-            options.services.transcription_capture = Arc::new(move |_| Arc::new(platform.clone()) as Arc<dyn CapturePlatform>);
+            options.services.transcription.capture = Arc::new(move |_| Arc::new(platform.clone()) as Arc<dyn CapturePlatform>);
             let backend = Backend::start(options, sink);
             let core = backend.core().clone();
             std::thread::spawn(move || {

@@ -10,7 +10,7 @@
 //!   and the `/run/enable_osc_query` notifications.
 //! - [`servers`]: the WebSocket server, its token and certificate, and the OBS page.
 //!
-//! What reaches the network goes through [`Osc`] (replaceable in [`super::Services`]) and the
+//! What reaches the network goes through [`Osc`] (replaceable in [`super::AdapterPorts`]) and the
 //! servers of the adapters crate, which listen on the address the user chose. Log lines are
 //! fixed strings: no text, token, path or address goes into the log.
 //!
@@ -27,11 +27,12 @@ use crate::dispatch::Output;
 use serde_json::Value;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
-use astarot_adapters::osc::{OscError, OscHandler, Target};
+use astarot_adapters::osc::{AVATAR_PARAMETERS, OscArg, OscError, OscHandler, Target};
+use crate::config::keys;
 
-pub(crate) use osc::MuteState;
+pub(crate) use osc::{AVATAR_CHANGE, MuteState};
 pub(crate) use servers::{ObsSlot, StartupNotices};
 
 /// How long the shutdown waits for each adapter to stop (`_SHUTDOWN_SERVICE_STOP_TIMEOUT_SEC`).
@@ -45,6 +46,8 @@ pub trait Osc: Send + Sync {
     fn set_ip_address(&self, ip_address: &str) -> Result<(), OscError>;
     fn set_port(&self, port: u16) -> Result<(), OscError>;
     fn send_typing(&self, typing: bool) -> io::Result<()>;
+    /// Sends one avatar parameter's value to its address (#382).
+    fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()>;
     /// Sends chatbox text; `current` is asked right before sending. True when sent.
     fn send_message(&self, text: &str, notification: bool, current: Option<&dyn Fn() -> bool>) -> io::Result<bool>;
     /// Starts receiving `targets` (and OSCQuery) when the destination is this PC and OSCQuery
@@ -77,6 +80,10 @@ impl Osc for OscHandler {
 
     fn send_typing(&self, typing: bool) -> io::Result<()> {
         OscHandler::send_typing(self, typing)
+    }
+
+    fn send_parameter(&self, address: &str, value: OscArg) -> io::Result<()> {
+        OscHandler::send_parameter(self, address, value)
     }
 
     fn send_message(&self, text: &str, notification: bool, current: Option<&dyn Fn() -> bool>) -> io::Result<bool> {
@@ -113,13 +120,53 @@ impl Osc for OscHandler {
     }
 }
 
-/// Opens an OSC link for an address and a port ([`super::Services::osc`]).
+/// Opens an OSC link for an address and a port ([`super::AdapterPorts::osc`]).
 pub type OpenOsc = Arc<dyn Fn(&str, u16) -> io::Result<Arc<dyn Osc>> + Send + Sync>;
 
 /// Opens the real OSC link (`OSCHandler(config.OSC_IP_ADDRESS, config.OSC_PORT)`).
 pub fn open_osc(ip_address: &str, port: u16) -> io::Result<Arc<dyn Osc>> {
     Ok(Arc::new(OscHandler::new(ip_address, port)?))
 }
+
+/// What mic mute sync tells the microphone's recognition (#1355). The core wires the
+/// recognition's own hooks to the adapters when it makes them ([`Core::new`] does not change the
+/// services afterwards); [`super::AdapterPorts::mic_mute`] hears the same after it.
+///
+/// Both are called under the mute lock: they must not block or call back into the adapters.
+#[derive(Clone)]
+pub struct MicMuteHooks {
+    /// VRChat's mute holds the microphone back (`true`) or lets it go: on each change only.
+    pub held_back: Arc<dyn Fn(bool) + Send + Sync>,
+    /// Mute sync was lost: the microphone's recognition turns off (`setDisableTranscriptionSend`).
+    pub sync_lost: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl MicMuteHooks {
+    /// Hooks that do nothing.
+    pub fn none() -> Self {
+        Self { held_back: Arc::new(|_| {}), sync_lost: Arc::new(|| {}) }
+    }
+
+    /// These hooks, then `after`'s.
+    pub(crate) fn then(self, after: &MicMuteHooks) -> Self {
+        let (held_back, after_held_back) = (self.held_back, Arc::clone(&after.held_back));
+        let (sync_lost, after_sync_lost) = (self.sync_lost, Arc::clone(&after.sync_lost));
+        Self {
+            held_back: Arc::new(move |held| {
+                held_back(held);
+                after_held_back(held);
+            }),
+            sync_lost: Arc::new(move || {
+                sync_lost();
+                after_sync_lost();
+            }),
+        }
+    }
+}
+
+/// What hears VRChat's avatar parameters and avatar changes for the avatar link (#382): the
+/// address and its arguments, on OSC's receive thread. It must not block.
+pub(crate) type AvatarHook = Arc<dyn Fn(&str, &[OscArg]) + Send + Sync>;
 
 /// The default OSC destination (`OSC_IP_ADDRESS`): VRChat on this PC.
 const DEFAULT_OSC_IP: &str = "127.0.0.1";
@@ -128,7 +175,10 @@ const DEFAULT_OSC_IP: &str = "127.0.0.1";
 pub(crate) struct Adapters {
     config: Arc<Config>,
     output: Arc<dyn Output>,
-    services: super::Services,
+    /// Opens the OSC link for a destination ([`super::AdapterPorts::osc`]).
+    open_osc: OpenOsc,
+    /// What mute sync tells the microphone's recognition, then the services' hook.
+    mic_mute: MicMuteHooks,
     /// `None` when the saved destination could not be opened; a new destination opens it.
     osc: Mutex<Option<Arc<dyn Osc>>>,
     /// The saved destination could not be opened at start-up: told to the UI after the start.
@@ -143,14 +193,16 @@ pub(crate) struct Adapters {
     websocket: Mutex<Option<Arc<astarot_adapters::websocket::WebSocketServer>>>,
     obs: Mutex<Option<ObsSlot>>,
     startup: Mutex<StartupNotices>,
+    /// The avatar link's ear (#382), set once the core has made it.
+    avatar: RwLock<Option<AvatarHook>>,
 }
 
 impl Adapters {
-    fn new(core: &Core) -> Arc<Self> {
+    fn new(core: &Core, open_osc: OpenOsc, mic_mute: MicMuteHooks) -> Arc<Self> {
         let config = Arc::clone(core.config());
-        let ip = config.get_str("OSC_IP_ADDRESS");
-        let port = config.get("OSC_PORT").as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(9000);
-        let (osc, osc_unopened) = match (core.services().osc)(&ip, port) {
+        let ip = config.read(keys::OSC_IP_ADDRESS);
+        let port = config.read_json(keys::OSC_PORT).as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(9000);
+        let (osc, osc_unopened) = match open_osc(&ip, port) {
             Ok(osc) => (Some(osc), false),
             Err(_) => {
                 // Python could not start at all here (a hand-edited `config.json`, say). The
@@ -158,23 +210,24 @@ impl Adapters {
                 // the UI is told once it has the settings (#394).
                 core.step("OSC: the saved destination could not be opened");
                 let fallback = (ip != DEFAULT_OSC_IP)
-                    .then(|| (core.services().osc)(DEFAULT_OSC_IP, port).ok())
+                    .then(|| open_osc(DEFAULT_OSC_IP, port).ok())
                     .flatten();
                 if fallback.is_some() {
-                    let _ = config.set("OSC_IP_ADDRESS", serde_json::json!(DEFAULT_OSC_IP));
+                    let _ = config.write_json(keys::OSC_IP_ADDRESS, serde_json::json!(DEFAULT_OSC_IP));
                     core.step("OSC: the destination moved back to this PC");
                 }
                 (fallback, true)
             }
         };
         // OSCQuery turned off in the settings (#559) never starts, not even at start-up.
-        if let Some(osc) = osc.as_ref().filter(|_| !config.get_bool("OSC_QUERY")) {
+        if let Some(osc) = osc.as_ref().filter(|_| !config.read(keys::OSC_QUERY)) {
             let _ = osc.set_query_allowed(false);
         }
         Arc::new(Self {
             config,
             output: Arc::clone(&core.output),
-            services: core.services().clone(),
+            open_osc,
+            mic_mute,
             osc: Mutex::new(osc),
             osc_unopened: AtomicBool::new(osc_unopened),
             osc_control: Mutex::new(()),
@@ -184,6 +237,7 @@ impl Adapters {
             websocket: Mutex::new(None),
             obs: Mutex::new(None),
             startup: Mutex::new(StartupNotices::default()),
+            avatar: RwLock::new(None),
         })
     }
 
@@ -200,6 +254,27 @@ impl Adapters {
         self.osc.lock().unwrap().clone()
     }
 
+    /// Lets the avatar link hear VRChat's avatar parameters and avatar changes (#382).
+    pub(crate) fn set_avatar_hook(&self, hook: AvatarHook) {
+        *self.avatar.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+    }
+
+    fn hear_avatar(&self, address: &str, args: &[OscArg]) {
+        let hook = self.avatar.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if let Some(hook) = hook {
+            hook(address, args);
+        }
+    }
+
+    /// Sends one avatar parameter, `name` below `/avatar/parameters/` (#382). False when there is
+    /// no OSC link, the run is ending or the packet could not go out.
+    pub(crate) fn send_avatar_parameter(&self, name: &str, value: OscArg) -> bool {
+        if self.shutting_down() {
+            return false;
+        }
+        self.osc().is_some_and(|osc| osc.send_parameter(&format!("{AVATAR_PARAMETERS}{name}"), value).is_ok())
+    }
+
     fn shutting_down(&self) -> bool {
         self.osc_shutdown.load(Ordering::SeqCst)
     }
@@ -208,7 +283,10 @@ impl Adapters {
 /// Registers the endpoints of the adapters (an entry of `routes::AREAS`).
 pub(crate) fn add(b: &mut Builder<'_>) {
     let core = Arc::clone(b.core);
-    let adapters = Adapters::new(&core);
+    // Mute sync tells the microphone's recognition first, then the services' hook.
+    let ports = &core.services().adapters;
+    let mic_mute = core.transcription.mic_mute_hooks().then(&ports.mic_mute);
+    let adapters = Adapters::new(&core, Arc::clone(&ports.osc), mic_mute);
     if core.adapters.set(Arc::clone(&adapters)).is_err() {
         return;
     }
@@ -224,7 +302,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 }
 
 impl Core {
-    fn adapters(&self) -> Option<&Arc<Adapters>> {
+    pub(crate) fn adapters(&self) -> Option<&Arc<Adapters>> {
         self.adapters.get()
     }
 
@@ -304,4 +382,35 @@ fn stop_within(adapters: &Adapters, label: &'static str, stop: impl FnOnce() + S
 /// `int(value)` for a port already checked by `is_valid_port`.
 fn port_of(value: &Value) -> u16 {
     value.as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MicMuteHooks;
+    use std::sync::{Arc, Mutex};
+
+    fn recording(name: &'static str, heard: &Arc<Mutex<Vec<String>>>) -> MicMuteHooks {
+        let (held, lost) = (Arc::clone(heard), Arc::clone(heard));
+        MicMuteHooks {
+            held_back: Arc::new(move |on| held.lock().unwrap().push(format!("{name} held {on}"))),
+            sync_lost: Arc::new(move || lost.lock().unwrap().push(format!("{name} lost"))),
+        }
+    }
+
+    /// The recognition hears mute sync before the services' hook (#1355): a test that records
+    /// the hook sees what the recognition has already done.
+    #[test]
+    fn chained_hooks_tell_the_first_then_the_second() {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hooks = recording("recognition", &heard).then(&recording("services", &heard));
+        (hooks.held_back)(true);
+        (hooks.sync_lost)();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["recognition held true", "services held true", "recognition lost", "services lost"]
+        );
+        let none = MicMuteHooks::none();
+        (none.held_back)(false);
+        (none.sync_lost)();
+    }
 }

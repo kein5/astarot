@@ -3,13 +3,15 @@ date: 2026-11-22
 status: accepted
 era: rust-core
 validity: current
+validity_note: speech.cppは0.11.0から音声だけの対話モデル（Haru）を持つ。2026-12-04にv0.12.0が加えたHaru-122B-A10B-Previewを確かめたが、画像を受け取らず、GPUとRAMを合わせて55〜80GBを使うので、6の見直す条件（画像と音声を受けて日本語の声で返すモデルが24GB級より小さい資源で動く）を満たさない。
 implementation_status: partial
-implementation_checked: 2026-11-26
-implementation_note: 接続の部品（native/talk-ai）、中核の設定、同意、音声、画面の送信（native/core/src/controller/talk_ai.rs）、設定の「おしゃべりAI」のページと送っている間の帯（src-ui）が入っている。Gemini Liveの部品は中核のカタログにまだ載っていない。マニュアルとライセンス台帳の文書（段階7）は、まだない。
+implementation_checked: 2026-12-03
+implementation_note: 接続の部品（native/talk-ai）、中核の設定、同意、音声、画面の送信（native/core/src/controller/talk_ai.rs）、設定の「おしゃべりAI」のページと送っている間の帯（src-ui）が入っている。Gemini Liveの部品も中核のカタログに載った（#1559）。ライセンス台帳には、Qwen3-Omni、MiniCPM-o 4.5、vLLM-Omniを記録した（docs/internals/licensing.md、2026-12-03）。マニュアル（段階7）は、まだない。
 evidence:
   - docs/adr/adr-018-talk-ai-through-external-services.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
   - docs/adr/adr-013-secret-store.md
+  - docs/internals/licensing.md
   - native/talk-ai
   - native/core/src/controller/talk_ai.rs
   - src-ui/views/app/config_page/setting_section/setting_box/talk_ai/TalkAi.tsx
@@ -20,7 +22,7 @@ evidence:
 [日本語版](#adr-018-おしゃべりaiは外部の対話サービスにつなぎアプリは対話のモデルを動かさない日本語版)
 
 Decision owners: The repository's maintainers
-Related: Issue #388, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../voice-stack/licensing.md)
+Related: Issue #388, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-013](adr-013-secret-store.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../internals/licensing.md)
 Status: Accepted (2026-11-22). The decision is recorded under "What was decided" in PR #969. Implementation proceeds from stage 1 (the connection component that talks in the OpenAI Realtime form).
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011). The layout at the time of writing is that of 0.6.0, in which the Rust core runs inside the app process (`rust-core`).
@@ -86,7 +88,7 @@ The scope of the feature, the source the screen is captured from, the interval a
 # ADR-018: おしゃべりAIは外部の対話サービスにつなぎ、アプリは対話のモデルを動かさない（日本語版）
 
 Decision owners: リポジトリの保守担当者
-Related: Issue #388、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-013](adr-013-secret-store.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../voice-stack/licensing.md)
+Related: Issue #388、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-013](adr-013-secret-store.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../internals/licensing.md)
 Status: 採用（2026-11-22）。決定は PR #969 の「決まったこと」に記録した。実装は段階 1（OpenAI Realtime の形で話す接続の部品）から進める。
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）である。書いた時点の構成は、Rust の中核がアプリのプロセスの中で動く 0.6.0 の構成（`rust-core`）である。

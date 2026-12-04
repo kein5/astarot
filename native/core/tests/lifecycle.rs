@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 
 #[test]
@@ -35,25 +34,6 @@ fn start_up_sends_its_notifications_in_order_and_then_opens_every_endpoint() {
     ui.stop();
 }
 
-// #1236: the settings window, opened after the start-up, asks for the same answers, read now.
-#[test]
-fn the_settings_window_reads_what_the_start_up_sent_as_it_is_now() {
-    let ui = Ui::start();
-    let snapshot = ui.ready();
-    assert_eq!(ui.ok("/set/data/ui_language", Some(json!("ja"))), json!("ja"));
-    // The settings window's request names it, and so does the answer (the shell names what that
-    // window writes).
-    let from = ui.send_raw(r#"{"endpoint": "/run/settings_snapshot", "origin": "settings"}"#);
-    let answer = ui.wait_from(from, "the settings window's snapshot", |line| line["endpoint"] == "/run/settings_snapshot");
-    assert_eq!((answer["status"].clone(), answer["origin"].clone()), (json!(200), json!("settings")));
-    let now = answer["result"].clone();
-    let keys = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(keys(&now), keys(&snapshot), "the same endpoints as the start-up's");
-    assert_eq!(now["/get/data/ui_language"], "ja", "read when asked, not at the start-up");
-    assert!(now.get("/get/data/available_releases").is_none());
-    ui.stop();
-}
-
 #[test]
 fn without_the_local_translation_model_ai_models_are_reported_off() {
     let ui = Ui::start();
@@ -62,10 +42,9 @@ fn without_the_local_translation_model_ai_models_are_reported_off() {
     assert_eq!(ui.on(0, "/run/translation_engines").last().unwrap()["result"], json!([]), "no engine is offered");
     ui.stop();
 
-    let services = Services {
-        translation_weight_available: Arc::new(|weight| weight == "m2m100_418M-ct2-int8"),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(|weight| weight == "m2m100_418M-ct2-int8");
+    });
     let ui = Ui::with(Setup { services, ..Setup::default() });
     let snapshot = ui.ready();
     assert_eq!(ui.on(0, "/run/enable_ai_models")[0]["result"], true);
@@ -141,10 +120,9 @@ fn the_backend_stops_itself_when_the_watchdog_is_not_fed() {
 
 #[test]
 fn a_start_up_that_panics_ends_the_run_so_the_ui_can_say_it_could_not_start() {
-    let services = Services {
-        translation_weight_available: Arc::new(|_| panic!("a start-up step failed")),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(|_| panic!("a start-up step failed"));
+    });
     let dir = tempfile::tempdir().unwrap();
     let ui = Ui::with(Setup { services, dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_FAILED_EXIT));
@@ -161,13 +139,12 @@ fn a_start_up_that_panics_ends_the_run_so_the_ui_can_say_it_could_not_start() {
 
 #[test]
 fn a_start_up_that_does_not_end_in_time_ends_the_run_and_never_opens() {
-    let services = Services {
-        translation_weight_available: Arc::new(|_| {
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(|_| {
             std::thread::sleep(Duration::from_millis(1500));
             false
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let ui = Ui::with(Setup { services, startup_limit: Some(Duration::from_millis(200)), ..Setup::default() });
     assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
     // The start-up that ends later does not open the endpoints of a run that is over.
@@ -180,15 +157,14 @@ fn a_start_up_past_its_deadline_starts_nothing_once_it_goes_on() {
     // #427: the stop ran first; the start-up then went on and started the servers, the overlay
     // and the usage events, which nothing stopped any more.
     let slow = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let services = Services {
-        translation_weight_available: Arc::new(move |_| {
+    let services = Setup::default().services.with(|s| {
+        s.translation.weight_available = Arc::new(move |_| {
             if slow.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(1000));
             }
             false
-        }),
-        ..Setup::default().services
-    };
+        });
+    });
     let dir = tempfile::tempdir().unwrap();
     let ui = Ui::with(Setup { services, startup_limit: Some(Duration::from_millis(200)), dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
@@ -204,6 +180,95 @@ fn a_start_up_past_its_deadline_starts_nothing_once_it_goes_on() {
     assert!(!ui.backend.dispatcher().is_open());
 }
 
+// #1797: the log writes on a thread of its own. The end of a run waits for what it was handed,
+// so the cause of a failure just before the app exits is in error.log when the UI hears the end,
+// even when the disk is slow to take it.
+#[test]
+fn a_line_handed_to_the_log_just_before_the_end_is_in_the_file_when_the_end_is_heard() {
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("The last failure before the end");
+    let backend = ui.backend.clone();
+    let (read, at_end) = std::sync::mpsc::channel();
+    // `kill` returns once the end has been heard.
+    std::thread::spawn(move || {
+        backend.kill();
+        let _ = read.send(std::fs::read_to_string(errors).unwrap_or_default());
+    });
+    // A write that stalls for a while.
+    std::thread::sleep(Duration::from_millis(200));
+    drop(held);
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(-1));
+    let text = at_end.recv_timeout(common::TIMEOUT).expect("the run ended");
+    assert!(text.contains("The last failure before the end"), "{text}");
+}
+
+#[test]
+fn wait_gives_the_exit_code_only_once_the_log_is_written() {
+    // A host may end the process as soon as `wait` answers.
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("The last failure before the end");
+    let killer = ui.backend.clone();
+    std::thread::spawn(move || killer.kill());
+    // The end has begun, and waits for the log.
+    std::thread::sleep(Duration::from_millis(100));
+    let waiter = ui.backend.clone();
+    let (read, at_end) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let code = waiter.wait(common::TIMEOUT);
+        let _ = read.send((code, std::fs::read_to_string(errors).unwrap_or_default()));
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    drop(held);
+    let (code, text) = at_end.recv_timeout(common::TIMEOUT).expect("the run ended");
+    assert_eq!(code, Some(-1));
+    assert!(text.contains("The last failure before the end"), "{text}");
+}
+
+#[test]
+fn a_log_that_cannot_write_holds_the_end_up_for_its_limit_at_most() {
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("A line the disk does not take");
+    let began = Instant::now();
+    // The stop that waits says that the old run's lines are not all written.
+    assert!(!ui.backend.kill_and_wait(Duration::from_secs(1)));
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(-1));
+    let took = began.elapsed();
+    assert!(took >= astarot_core::log::FLUSH_LIMIT && took < common::TIMEOUT, "the end took {took:?}");
+    drop(held);
+    assert!(log.flush(common::TIMEOUT), "the line is written once the disk takes it");
+}
+
+#[test]
+fn a_stop_that_waits_gives_the_log_the_rest_of_its_limit() {
+    let ui = Ui::start();
+    ui.ready();
+    let log = Arc::clone(ui.backend.core().log());
+    let errors = ui.dir.join("logs").join("error.log");
+    let held = log.hold_files().expect("the run writes its logs");
+    log.error("A line the disk takes late");
+    let stopper = ui.backend.clone();
+    let (told, stopped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = told.send(stopper.kill_and_wait(common::TIMEOUT));
+    });
+    // Longer than the end of the run waits for the log.
+    std::thread::sleep(astarot_core::log::FLUSH_LIMIT + Duration::from_millis(500));
+    drop(held);
+    assert_eq!(stopped.recv_timeout(common::TIMEOUT), Ok(true), "the old run's lines were written within the limit");
+    assert!(std::fs::read_to_string(errors).unwrap_or_default().contains("A line the disk takes late"));
+}
+
 #[test]
 fn a_run_started_again_waits_for_the_old_stop_and_keeps_its_log() {
     // #427: the retry started the new run while the old one was still stopping (two settings
@@ -217,12 +282,14 @@ fn a_run_started_again_waits_for_the_old_stop_and_keeps_its_log() {
 
     let second = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), continue_logs: true, ..Setup::default() });
     second.ready();
+    second.flush_log();
     assert_eq!(log().matches("Start Initialization").count(), 2, "both runs are in process.log");
     second.stop();
 
     // A normal start still begins with an empty process.log.
     let third = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), ..Setup::default() });
     third.ready();
+    third.flush_log();
     assert_eq!(log().matches("Start Initialization").count(), 1);
     third.stop();
 }
@@ -281,6 +348,7 @@ fn settings_of_an_older_version_are_migrated_and_the_user_is_told() {
     assert_eq!(snapshot["/get/data/ui_language"], "en");
     assert_eq!(snapshot["/get/data/hotkeys"]["toggle_translation"], json!(["Ctrl", "T"]));
     assert_eq!(snapshot["/get/data/hotkeys"]["toggle_tts"], Value::Null, "new actions are added unset");
+    assert_eq!(snapshot["/get/data/hotkeys"]["saved_phrase_8"], Value::Null, "a saved phrase's key is added unset (#445)");
 
     let url = ui.wait_endpoint(0, "/set/data/lmstudio_url");
     assert_eq!((url["status"].clone(), error_code(&url)), (json!(400), "CONNECTION_LMSTUDIO_URL_INVALID"));
@@ -490,13 +558,14 @@ fn the_end_of_the_run_waits_five_seconds_at_most_for_the_local_model_to_stop() {
     let dir = tempfile::tempdir().unwrap();
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     let local = Arc::new(StuckUnload(Arc::clone(&release)));
-    let services = Services { local_translation: Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>));
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services, ..Setup::default() });
     ui.ready();
     let began = Instant::now();
     assert_eq!(ui.ok("/run/shutdown", None), true);
     let took = began.elapsed();
     assert!((Duration::from_millis(4900)..Duration::from_secs(9)).contains(&took), "the end took {took:?}");
+    ui.flush_log();
     let log = std::fs::read_to_string(dir.path().join("logs").join("process.log")).unwrap_or_default();
     assert!(log.contains("shutdown: the local translation did not stop in time"), "{log}");
     *release.0.lock().unwrap() = true;

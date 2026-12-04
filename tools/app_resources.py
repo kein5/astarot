@@ -11,7 +11,7 @@ whole, also removes the Python runtime of an older version.
 
 `stage` copies from the build folder (build/speechcpp from speechcpp_bundle.py, and on Linux
 build/speechcpp-cpu beside it: the Vulkan build and the CPU build ship together; the RVC worker
-from build_rvc_worker.py, the Rust license texts from rust_licenses.py, the Linux helpers from
+from build_rvc_worker.py, the VOICEVOX worker from build_voicevox_worker.py, the Rust license texts from rust_licenses.py, the Linux helpers from
 build_voice_gate.py, the readings' dictionary from sudachi_dictionary.py, ONNX
 Runtime and the OpenVR client library from runtime_libraries.py) and the
 repository (LICENSE, NOTICE.md, the NScurl notices). It downloads
@@ -49,7 +49,7 @@ def required(platform):
     """The paths inside `_internal` a package of `platform` cannot do without."""
     names = [name for bundle in SPEECH_BUNDLES[platform]
              for name in (f'build/{bundle}/{_exe("speech", platform)}', f'build/{bundle}/bundle.json')]
-    names += [f'build/{_exe("astarot-rvc-worker", platform)}',
+    names += [f'build/{_exe("astarot-rvc-worker", platform)}', f'build/{_exe("astarot-voicevox-worker", platform)}',
               'licenses/VRCT/LICENSE', 'licenses/VRCT/NOTICE.md', 'licenses/rust/crates.json']
     # ONNX Runtime for chat reading and local translation, and the OpenVR client library for the
     # VR overlay and the headset view (tools/runtime_libraries.py, issue #509).
@@ -87,7 +87,7 @@ def pairs(platform, build=ROOT / 'build', root=ROOT):
         file = build / name
         if file.is_file():
             result.append((file, name))
-    helpers = ['astarot-rvc-worker'] + (list(LINUX_HELPERS) if platform == 'linux' else [])
+    helpers = ['astarot-rvc-worker', 'astarot-voicevox-worker'] + (list(LINUX_HELPERS) if platform == 'linux' else [])
     for name in helpers:
         file = build / _exe(name, platform)
         if file.is_file():

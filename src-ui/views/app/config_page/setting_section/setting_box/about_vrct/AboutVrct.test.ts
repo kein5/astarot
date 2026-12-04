@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { hooks, loadModule, findIn, nodesIn, componentName, draw, stubGlobals, eventTarget, kitStandIns, unchecked } from "../../../../../../logics/test/hookHarness.ts";
 import { readLocale, localeAt, textAt, branchAt } from "../../../../../../logics/test/locales.ts";
 import { astarot_discord_invite_url } from "../../../../../../logics/ui_configs.ts";
+import { coreAnswerOf } from "../../../../../../logics/test/coreAnswers.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
 import type { ColorEntryWithSaveButtonProps } from "../_components/color_entry_with_save_button/ColorEntryWithSaveButton.tsx";
 
@@ -116,6 +117,7 @@ for (const language of ["en", "ja"]) {
             "./DesktopCaptionOverlay": { DesktopCaptionOverlay: "desktop" },
             "./OverlayFontFamily": { OverlayFontFamily: "font" },
             "./SteamVrAutoLaunch": { SteamVrAutoLaunch: "steamvr-auto-launch" },
+            "./VrPanelSettings": { VrPanelSettings: "vr-panel-settings" },
             "@logics_configs": { useVr: () => ({ currentOverlaySmallLogSettings: { data: settings }, currentOverlayLargeLogSettings: {} }) },
             "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: true } }) },
         });
@@ -140,6 +142,18 @@ for (const language of ["en", "ja"]) {
         }
     });
 }
+
+// ADR-019 (Decision, item 6 (c)): "About ASTAROT" carries the credit of every character the
+// catalog offers (native/model-catalog/src/voicevox.rs), each as its terms write it.
+for (const language of ["en", "ja"]) test(`${language}: About carries the credit of every VOICEVOX character the catalog offers`, () => {
+    const catalog = coreAnswerOf("/get/data/model_download_catalog") as { models: { target: string; voices?: { credit: string }[] }[] };
+    const credits = [...new Set(catalog.models.filter(model => model.target === "voicevox").flatMap(model => (model.voices ?? []).map(voice => voice.credit)))];
+    assert.ok(credits.includes("VOICEVOX:ユーレイちゃん(CV:神崎零)"), "the packs with restricted characters are in the catalog");
+    const about = textAt(readLocale(language), "config_page.about_vrct.voicevox");
+    const separator = language === "ja" ? "、" : ", ";
+    const listed = about.slice(about.indexOf("VOICEVOX:")).replace(/[.。]$/, "").split(separator);
+    assert.deepEqual(listed, credits);
+});
 
 test("all new locale keys exist in both files without relying on fallback", () => {
     const flatten = (value: object, prefix = ""): string[] => Object.entries(value).flatMap(([key, child]) => typeof child === "object"

@@ -4,7 +4,27 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
+
+/// `<MODEL>.held`: written when a mode below holds a request without answering it, so that a test
+/// knows the request waits (#1342).
+static HELD: OnceLock<String> = OnceLock::new();
+/// The standby requests answered so far (`irodori_standby_hold`).
+static STANDBY_ANSWERED: AtomicUsize = AtomicUsize::new(0);
+/// How many standby requests `irodori_standby_hold` answers before it holds the next one.
+const STANDBY_ANSWERS: usize = 2;
+
+/// Reads nothing more and answers nothing: the request waits on its read until the app gives up
+/// or ends this process. The connection stays open meanwhile.
+fn hold(stream: TcpStream) {
+    if let Some(path) = HELD.get() {
+        let _ = std::fs::write(path, b"");
+    }
+    std::thread::sleep(Duration::from_secs(30));
+    drop(stream);
+}
 
 fn stem(path: Option<&String>) -> String {
     path.and_then(|path| Path::new(path).file_stem())
@@ -92,6 +112,14 @@ fn handle(mut stream: TcpStream, mode: &str, diarization: bool) {
     }
     if line.starts_with("POST /v1/audio/speech ") {
         let text = String::from_utf8_lossy(body);
+        // `warm_hold` holds every sentence, the warm-up's first; `irodori_standby_hold` answers
+        // the warm-up and the first standby requests, then holds the next standby request.
+        let standby = text.contains("あ。");
+        if mode == "warm_hold"
+            || (mode == "irodori_standby_hold" && standby && STANDBY_ANSWERED.fetch_add(1, Ordering::SeqCst) >= STANDBY_ANSWERS)
+        {
+            return hold(stream);
+        }
         // The standby's one-syllable request names seed 0; no request names a voice.
         let valid = text.contains(r#""voice":"none""#) && (!text.contains("あ。") || text.contains(r#""seed":0"#));
         let pcm = [1u8, 0].repeat(480);
@@ -147,11 +175,18 @@ fn main() {
     }
     without_loader();
     let mode = stem(args.get(2));
+    if let Some(model) = args.get(2) {
+        let _ = HELD.set(format!("{model}.held"));
+    }
     let diarization = stem(args.get(4)) == "diarization";
     let fail = |message: &str, newline: bool| -> ! {
         eprint!("{message}{}", if newline { "\n" } else { "" });
         std::process::exit(1);
     };
+    // A VAD model cut short, in the words of speech.cpp 0.11.2 and 0.11.4 (#517).
+    if stem(args.get(3)) == "vad_cut" {
+        fail(&format!("speech: model_file: cannot read the tensor encoder.2.weight of {}; the file is shorter than its header says", args[3]), true);
+    }
     match mode.as_str() {
         "crash" => std::process::exit(1),
         "oom" => fail("speech: out_of_memory: cannot allocate /private/model.gguf on Vulkan0", true),
@@ -161,6 +196,10 @@ fn main() {
         "oom_unterminated" => fail("speech: out_of_memory: cannot allocate /private/model.gguf on Vulkan0", false),
         "device" => fail("speech: device: the device Vulkan0 failed to compute a graph: /private/model.gguf", true),
         "device_option" => fail("speech: device (--device): no device is named /private/Vulkan9", true),
+        // A failure with no code of its own in the app: a file speech.cpp cannot open.
+        "io" => fail("speech: io: cannot open /private/model.gguf; check the path and that the file can be read", true),
+        // The words of speech.cpp 0.11.2 and 0.11.4 for a model file that is not GGUF (#517).
+        "unreadable" => fail(&format!("speech: model_file: cannot read {} as a GGUF file; check that it is a model file and that the download is complete", args[2]), true),
         "wait" => {
             std::thread::sleep(Duration::from_secs(30));
             return;

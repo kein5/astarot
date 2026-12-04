@@ -1,0 +1,109 @@
+# The one Cargo workspace of the repository (#1353): the Tauri app (src-tauri), the native crates
+# it is built from, the RVC worker's crate, the integration tests' host and the stand-ins the
+# crates' tests share (native/test-fakes). They share one Cargo.lock and target/ at the
+# repository's root.
+#
+# Build and test a crate with its own package selected (`--manifest-path <crate>/Cargo.toml` or
+# `-p <package>`), as tools/dev.py and CI do. Cargo then turns on only the features that crate and
+# its dependencies ask for, as it did when each crate was a workspace of its own. A command for the
+# whole workspace (`--workspace`) unifies the features of every member: `ort`'s, for one, gets
+# both the static ONNX Runtime of the crates' own tests and the run-time loading of the app.
+[workspace]
+resolver = "3"
+# tests/devtools/test_cargo_workspace.py keeps this list equal to tools/dev.py's crates.
+members = [
+    "src-tauri",
+    "native/adapters",
+    "native/app-identity",
+    "native/audio-routing",
+    "native/browser-core-bridge",
+    "native/core",
+    "native/error-codes",
+    "native/llama-server",
+    "native/model-catalog",
+    "native/net-transport",
+    "native/ocr-runtime",
+    "native/onnx-runtime",
+    "native/openvr-client",
+    "native/ops",
+    "native/rvc-runtime",
+    "native/server-runner",
+    "native/speech-server",
+    "native/talk-ai",
+    "native/test-fakes",
+    "native/transcription",
+    "native/translate-onnx",
+    "native/translation",
+    "native/tts",
+    "native/voice-conversion",
+    "native/voicevox",
+    "native/vr-overlay",
+]
+# `cargo build` and `cargo run` at the root mean the app.
+default-members = ["src-tauri"]
+
+# What every member's [package] takes from the workspace (`license.workspace = true`). The members
+# are this repository's code under its LICENSE; none is published (`publish = false`), and
+# package.json states the same license.
+[workspace.package]
+license = "MIT"
+
+# The dependencies that more than one member uses, at one version. A member names it with
+# `workspace = true` and adds the features it needs; the features stay the member's own. Versions
+# follow the 14-day rule (docs/development.md).
+[workspace.dependencies]
+base64 = "=0.23.1"
+httparse = "=1.10.1"
+# WAV files: the RVC worker's samples and the saved phrases' audio (#1746).
+hound = "=3.5.1"
+jiff = "=1.0.0"
+libc = "=0.2.191"
+# The version `ort` loads ONNX Runtime with.
+libloading = "=0.9.1"
+# Every crate that runs ONNX graphs uses the same binding and version. It is a release candidate
+# because `ort` 2.0 has no stable release yet (2.0.0-rc.15 was the newest on 2026-12-03). How far
+# it can move is bound by the DirectML build of ONNX Runtime, which ends at 1.24.4: see the
+# DirectML folder under "Application worker" in native/rvc-runtime/README.md.
+ort = { version = "=2.0.0-rc.15", default-features = false }
+proptest = { version = "=1.12.0", default-features = false }
+rcgen = { version = "=0.14.10", default-features = false }
+rustls = { version = "=0.23.46", default-features = false }
+serde = "=1.0.229"
+serde_json = "=1.0.154"
+sha2 = "=0.11.1"
+tempfile = "=3.27.0"
+thiserror = "=2.0.21"
+# Already locked through tauri-build (cargo_toml). The tests of the state machines read their
+# definitions (tools/state_machines/) with it.
+toml = "=1.2.1"
+tungstenite = { version = "=0.30.0", default-features = false }
+uuid = "=1.29.2"
+windows = "=0.62.2"
+windows-sys = "=0.61.2"
+x11rb = { version = "=0.14.0", default-features = false }
+zbus = "=6.3.0"
+
+# The profiles the crates below had when each was a workspace of its own. Cargo reads profiles
+# only here now.
+#
+# Their own tests and tools ran optimized (translate-onnx's tests that run real models take minutes
+# unoptimized). Now only the crate itself is, as a dependency in the app's debug build too; the
+# crates' tests took as long as before (#1353).
+[profile.dev.package.astarot-ocr-runtime]
+opt-level = 2
+
+[profile.dev.package.astarot-rvc-runtime]
+opt-level = 2
+
+[profile.dev.package.astarot-translate-onnx]
+opt-level = 2
+
+[profile.dev.package.astarot-tts]
+opt-level = 1
+
+# Thin LTO for the RVC worker the packages ship (tools/build_rvc_worker.py) and the release builds
+# of the native crates' own tools, as their release profiles had it. The app keeps Cargo's
+# `release` profile.
+[profile.release-lto]
+inherits = "release"
+lto = "thin"

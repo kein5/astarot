@@ -8,9 +8,10 @@
 
 use super::Core;
 use crate::dispatch::{Dispatcher, Routes};
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::languages::{RETIRED_TRANSLATION_WEIGHTS, RETIRED_TRANSLATION_WEIGHT_RESET, TRANSLATION_WEIGHTS};
 use serde_json::{Map, Value, json};
+use crate::config::keys;
 
 /// Left out of `/run/initialization_complete`: they reach the network, a device or a server, or
 /// they describe what runs. The UI asks for them itself (`_INIT_MAPPING_EXCLUDED_ENDPOINTS`).
@@ -47,17 +48,17 @@ impl Core {
         self.notify("connected_network", Value::Null);
         self.notify("initialization_progress", json!(1));
 
-        let weight = config.get_str("CTRANSLATE2_WEIGHT_TYPE");
-        let available = (self.services().translation_weight_available)(&weight)
+        let weight = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);
+        let available = (self.services().translation.weight_available)(&weight)
             || super::translation::default_weight_available(config.environment(), &weight);
         self.set_translation_available(available);
-        let uses_local = config.get("SELECTED_TRANSLATION_ENGINES")[config.get_str("SELECTED_TAB_NO")] == "CTranslate2";
+        let uses_local = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&config.read(keys::SELECTED_TAB_NO)) == "CTranslate2";
         self.notify("enable_ai_models", json!(!(uses_local && !available)));
 
         self.step("Init Translation Engine Status");
         // Every engine is checked as Python checked it (keys, servers, models), at the same time.
         let status = self.check_translation_engines(available);
-        config.put("SELECTABLE_TRANSLATION_ENGINE_STATUS", Value::Object(status));
+        config.store_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, Value::Object(status));
 
         self.step("Init Transcription Engine Status");
         // Checked as Python checked them (keys and model lists), at the same time.
@@ -67,7 +68,7 @@ impl Core {
                 self.forget_failed_engine(engine);
             }
         }
-        config.put("SELECTABLE_TRANSCRIPTION_ENGINE_STATUS", Value::Object(status));
+        config.store_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, Value::Object(status));
         self.notify("initialization_progress", json!(2));
 
         self.step("Set Translation Engine");
@@ -79,13 +80,13 @@ impl Core {
         // The saved selection named a model of the retired `translation-models` folder (#597):
         // the setting went back to the default model. A fixed code only; the folder's name is
         // the user's data.
-        let saved = config.saved_at_start("CTRANSLATE2_WEIGHT_TYPE");
+        let saved = config.saved_at_start(keys::CTRANSLATE2_WEIGHT_TYPE);
         if saved.as_str().is_some_and(|w| w.starts_with(super::translation::RETIRED_WEIGHT_PREFIX)) {
             self.step(&format!("Translation model selection reset to the default ({})", super::translation::RETIRED_SELECTION_RESET));
         }
         let mut weights = Map::new();
         let candidates: Vec<String> = config
-            .get("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST")
+            .read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST)
             .as_array()
             .map(|list| list.iter().filter_map(|w| w.as_str().map(str::to_string)).collect())
             .unwrap_or_else(|| TRANSLATION_WEIGHTS.iter().map(|w| w.to_string()).collect());
@@ -93,12 +94,12 @@ impl Core {
             let present = if *candidate == weight {
                 available
             } else {
-                (self.services().translation_weight_available)(candidate)
+                (self.services().translation.weight_available)(candidate)
                     || super::translation::default_weight_available(config.environment(), candidate)
             };
             weights.insert(candidate.clone(), json!(present));
         }
-        config.put("SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT", Value::Object(weights));
+        config.store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, Value::Object(weights));
         self.update_translation_engine_and_list();
         self.step("Set Transcription Engine");
         self.update_transcription_engine(None);
@@ -119,6 +120,7 @@ impl Core {
         self.sync_overlay_running();
         self.start_steamvr_watch();
         self.start_adapters();
+        self.start_avatar_link();
         self.start_audio_devices();
 
         self.step("Revalidate Selected Models");
@@ -131,7 +133,12 @@ impl Core {
         }
 
         self.step("Update settings");
-        self.notify("initialization_complete", Value::Object(self.snapshot_of(dispatcher.routes())));
+        let settings = self.snapshot_of(dispatcher.routes());
+        // What the switches show from now on: the watch sends it again only when it changes.
+        if let Some(readiness) = settings.get(super::readiness::ENDPOINT) {
+            self.readiness.sent(readiness.clone());
+        }
+        self.notify("initialization_complete", Value::Object(settings));
         self.notify_adapters_started();
         self.notify_after_start();
     }
@@ -159,7 +166,8 @@ impl Core {
     /// The answers of the `/get/data/...` endpoints the UI needs at start (`updateConfigSettings`).
     /// A getter that fails gives `null`; the rest still go out.
     /// The answers of every `/get/data/` endpoint of `routes` but [`INIT_EXCLUDED`]: what
-    /// `/run/initialization_complete` carries, and `/run/settings_snapshot` answers (#1236).
+    /// `/run/initialization_complete` carries, and what the core's snapshot gives the settings window
+    /// when it opens (`Backend::ui_snapshot`, #1236, #1352).
     pub(crate) fn snapshot_of(&self, routes: &Routes) -> Map<String, Value> {
         let mut settings = Map::new();
         for endpoint in routes.endpoints() {
@@ -184,26 +192,26 @@ impl Core {
     /// Notices the UI shows once it is ready.
     fn notify_after_start(&self) {
         let config = self.config();
-        let weight = config.get_str("CTRANSLATE2_WEIGHT_TYPE");
-        if !config.get_bool("CTRANSLATE2_LICENSE_NOTICE_SHOWN") && non_commercial(&weight) {
-            let error = ErrorReply::new("WEIGHT_CTRANSLATE2_NON_COMMERCIAL_NOTICE", json!({ "weight_type": weight, "license": "CC-BY-NC-4.0" }));
+        let weight = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);
+        if !config.read(keys::CTRANSLATE2_LICENSE_NOTICE_SHOWN) && non_commercial(&weight) {
+            let error = ErrorReply::new(UiErrorCode::WeightCtranslate2NonCommercialNotice, json!({ "weight_type": weight, "license": "CC-BY-NC-4.0" }));
             self.run(400, super::run_endpoint("ctranslate2_license_notice"), error.into_body());
-            let _ = config.set("CTRANSLATE2_LICENSE_NOTICE_SHOWN", json!(true));
+            let _ = config.write(keys::CTRANSLATE2_LICENSE_NOTICE_SHOWN, true);
         }
         // The saved choice named a weight the app no longer offers (#565): it failed the list's
         // check and the default is used. Said once: the file then holds the default.
-        let saved = config.saved_at_start("CTRANSLATE2_WEIGHT_TYPE");
+        let saved = config.saved_at_start(keys::CTRANSLATE2_WEIGHT_TYPE);
         if let Some(retired) = saved.as_str().filter(|w| RETIRED_TRANSLATION_WEIGHTS.contains(w)) {
-            let data = json!({ "weight_type": retired, "selected": config.get_str("CTRANSLATE2_WEIGHT_TYPE") });
+            let data = json!({ "weight_type": retired, "selected": config.read(keys::CTRANSLATE2_WEIGHT_TYPE) });
             let error = ErrorReply::new(RETIRED_TRANSLATION_WEIGHT_RESET, data);
             self.run(400, super::run_endpoint("translation_model_retired"), error.into_body());
         }
         for key in config.invalid_saved_api_urls() {
             let (endpoint, code) = match key.as_str() {
-                "LMSTUDIO_URL" => ("/set/data/lmstudio_url", "CONNECTION_LMSTUDIO_URL_INVALID"),
-                "OLLAMA_URL" => ("/set/data/ollama_url", "CONNECTION_OLLAMA_URL_INVALID"),
-                "OPENAI_COMPATIBLE_URL" => ("/set/data/openai_compatible_url", "CONNECTION_OPENAI_COMPATIBLE_URL_INVALID"),
-                _ => ("/set/data/custom_whisper_url", "CONNECTION_TRANSCRIPTION_CUSTOM_URL_INVALID"),
+                name if name == keys::LMSTUDIO_URL.name() => ("/set/data/lmstudio_url", UiErrorCode::ConnectionLmstudioUrlInvalid),
+                name if name == keys::OLLAMA_URL.name() => ("/set/data/ollama_url", UiErrorCode::ConnectionOllamaUrlInvalid),
+                name if name == keys::OPENAI_COMPATIBLE_URL.name() => ("/set/data/openai_compatible_url", UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid),
+                _ => ("/set/data/custom_whisper_url", UiErrorCode::ConnectionTranscriptionCustomUrlInvalid),
             };
             self.notify_error(endpoint, ErrorReply::new(code, json!("")));
         }
@@ -223,17 +231,22 @@ impl Core {
         let kind = config.secret_store().kind();
         config.set_secret_callback(std::sync::Arc::new(move |operation, entries, reason| {
             let data = json!({ "operation": operation, "entries": entries, "reason": reason, "store": kind });
-            let body = ErrorReply::new("SECRET_STORE_FAILED", data).into_body();
+            let body = ErrorReply::new(UiErrorCode::SecretStoreFailed, data).into_body();
             output.answer(400, Some(super::run_endpoint("secret_store_failed")), &body);
         }));
         self.step("End Initialization");
     }
 
     /// Work after the endpoints opened.
-    pub fn after_init(&self) {
-        if self.services().retire_legacy_translation_weights {
+    pub fn after_init(self: &std::sync::Arc<Self>) {
+        // Each change of what the switches need goes out from now on (#1333).
+        if self.readiness.start(std::sync::Arc::downgrade(self)).is_err() {
+            self.log().error("The feature readiness watch could not be started");
+        }
+        if self.services().translation.retire_legacy_weights {
             self.retire_legacy_translation_weights();
         }
+        self.start_speech_servers_at_launch();
     }
 
     /// Removes the Python backend's CTranslate2 weights, after start-up and off the request
@@ -263,18 +276,12 @@ impl Core {
     /// are kept, as in Python: a failed check cannot tell a refused key from a network that is
     /// down. The translation engines are handled by `check_translation_engines`.
     pub(crate) fn forget_failed_engine(&self, engine: &str) {
-        let (list, selected) = match engine {
-            "Groq_Whisper" => ("SELECTABLE_GROQ_WHISPER_MODEL_LIST", "SELECTED_GROQ_WHISPER_MODEL"),
-            "OpenAI_Whisper" => ("SELECTABLE_OPENAI_WHISPER_MODEL_LIST", "SELECTED_OPENAI_WHISPER_MODEL"),
-            "Custom_Whisper" => ("SELECTABLE_CUSTOM_WHISPER_MODEL_LIST", "SELECTED_CUSTOM_WHISPER_MODEL"),
-            "Deepgram" => ("SELECTABLE_DEEPGRAM_MODEL_LIST", "SELECTED_DEEPGRAM_MODEL"),
-            _ => return,
-        };
+        let Some((list, selected)) = super::transcription::model_keys(engine) else { return };
         let config = self.config();
-        config.put(list, json!([]));
+        config.store_json(list, json!([]));
         if engine == "Deepgram" {
-            config.put("DEEPGRAM_MODEL_LANGUAGES", json!({}));
+            config.store_json(keys::DEEPGRAM_MODEL_LANGUAGES, json!({}));
         }
-        let _ = config.set(selected, Value::Null);
+        let _ = config.write_json(selected, Value::Null);
     }
 }

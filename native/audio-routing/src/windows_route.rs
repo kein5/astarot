@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::error::{Error, Kind, Result};
+use crate::code::{Code, Group};
 use crate::graph::{Endpoint, SourceId};
 use crate::naming::same_virtual_cable;
 use crate::report::Reporter;
@@ -44,53 +45,15 @@ pub trait Capture: Send {
     }
 }
 
-/// The fixed codes a capture fails with (`_ERRORS` of [`capture_pipewire.py`]): those of the
-/// `vrct-asr-capture` helper of 0.5.x, which the captures of this crate kept, and those of its owner.
+/// `capture_error_code`: a capture's code if it is one of the fixed codes a capture fails with
+/// ([`Group::Capture`] in the table of [`Code`]: `_ERRORS` of [`capture_pipewire.py`], those of
+/// the `vrct-asr-capture` helper of 0.5.x, which the captures of this crate kept, and those of its
+/// owner), else `asr_capture_failed`. Anything else a capture says (a driver's text) is never
+/// shown.
 ///
 /// [`capture_pipewire.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/transcription/capture_pipewire.py
-pub const CAPTURE_CODES: [&str; 36] = [
-    "asr_capture_owner_gone",
-    "asr_capture_stalled",
-    "asr_capture_core_changed",
-    "asr_capture_core_error",
-    "asr_capture_stream_disconnected",
-    "asr_capture_clock_changed",
-    "asr_capture_latency_removed",
-    "asr_capture_format_removed",
-    "asr_capture_format_invalid",
-    "asr_capture_latency_invalid",
-    "asr_capture_latency_changed",
-    "asr_capture_stream_identity_invalid",
-    "asr_capture_clock_snapshot_inconsistent",
-    "asr_capture_clock_position_missing",
-    "asr_capture_clock_invalid",
-    "asr_capture_buffer_corrupted",
-    "asr_capture_discontinuity",
-    "asr_capture_buffer_invalid",
-    "asr_capture_timestamp_invalid",
-    "asr_capture_stale_buffer",
-    "asr_capture_pipe_blocked",
-    "asr_capture_endpoint_changed",
-    "asr_capture_unexpected_link",
-    "asr_capture_endpoint_removed",
-    "asr_capture_link_removed",
-    "asr_capture_endpoint_missing",
-    "asr_capture_stream_create_failed",
-    "asr_capture_stream_connect_failed",
-    "asr_capture_pipewire_version_unsupported",
-    "asr_capture_single_use",
-    "asr_capture_start_timeout",
-    "asr_capture_stopped",
-    "asr_capture_consumer_busy",
-    "asr_capture_consumer_closed",
-    "asr_capture_helper_closed",
-    "asr_capture_failed",
-];
-
-/// `capture_error_code`: a capture's code if it is one of [`CAPTURE_CODES`], else
-/// `asr_capture_failed`. Anything else a capture says (a driver's text) is never shown.
 pub fn capture_code(code: &str) -> &'static str {
-    CAPTURE_CODES.iter().find(|known| **known == code).copied().unwrap_or("asr_capture_failed")
+    Code::from_wire(code).filter(|known| known.group() == Group::Capture).unwrap_or(Code::AsrCaptureFailed).as_str()
 }
 
 /// What a capture reports. `on_audio` returns `false` to end the capture.
@@ -129,10 +92,10 @@ type Clock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
 fn check_devices(devices: &dyn RouteDevices, source: &Endpoint, output: &str) -> Result<()> {
     if !devices.outputs(&[output.to_owned()])?.iter().any(|id| id == output) {
-        return Err(Error::runtime("vc_output_missing"));
+        return Err(Error::new(Code::VcOutputMissing));
     }
     if same_virtual_cable(&source.name, output) {
-        return Err(Error::runtime("vc_feedback_blocked"));
+        return Err(Error::new(Code::VcFeedbackBlocked));
     }
     Ok(())
 }
@@ -249,7 +212,7 @@ impl QueuedOutput {
             }
             *lock(&worker_state.output) = Some(output);
         })
-        .map_err(|_| Error::speech("vc_output_failed"))?;
+        .map_err(|_| Error::new(Code::VcOutputFailed))?;
         Ok(Self { state, worker, clock })
     }
 
@@ -266,11 +229,11 @@ impl Output for QueuedOutput {
     fn write(&mut self, pcm: &[u8], token: &dyn PlaybackToken) -> Result<()> {
         token.check()?;
         if self.is_failed() {
-            return Err(Error::speech("vc_output_failed"));
+            return Err(Error::new(Code::VcOutputFailed));
         }
         if let Err(item) = self.state.queue.try_push(Some(pcm.to_vec())) {
             if (self.clock)() - *lock(&self.state.written) > OUTPUT_STALL_S {
-                return Err(Error::speech("vc_output_failed"));
+                return Err(Error::new(Code::VcOutputFailed));
             }
             self.state.queue.replace_oldest(item);
         }
@@ -411,13 +374,13 @@ impl WindowsBridge {
     pub fn start(&self, source: Endpoint) -> Result<()> {
         let mut state = lock(&self.shared.state);
         if state.worker.is_some() || self.shared.token.is_set() {
-            return Err(Error::runtime("source_bridge_stopping"));
+            return Err(Error::new(Code::SourceBridgeStopping));
         }
         state.source = Some(source.clone());
         state.requested = true;
         state.pending = true;
         let shared = self.shared.clone();
-        let worker = Worker::spawn("astarot-windows-bridge", move || run(&shared, &source)).map_err(|_| Error::runtime("source_bridge_output_failed"))?;
+        let worker = Worker::spawn("astarot-windows-bridge", move || run(&shared, &source)).map_err(|_| Error::new(Code::SourceBridgeOutputFailed))?;
         state.worker = Some(worker);
         Ok(())
     }
@@ -528,7 +491,12 @@ fn run(shared: &Arc<BridgeShared>, source: &Endpoint) {
         }
     })();
     if let Err(error) = result {
-        let code = if error.kind == Kind::Runtime && (error.code.starts_with("vc_") || error.code.starts_with("source_bridge_")) { error.code } else { "source_bridge_output_failed".to_owned() };
+        let code = if error.kind() == Kind::Control && matches!(error.group(), Group::Conversion | Group::SourceBridge) {
+            error.code().to_owned()
+        } else {
+            crate::report::shown_as("audio_routing.windows_route", "source_bridge_output_failed", &error);
+            "source_bridge_output_failed".to_owned()
+        };
         fail(shared, &code);
     }
     stop(shared);

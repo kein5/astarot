@@ -2,7 +2,7 @@
 //! split mode C, the analysis Python ran through SudachiPy.
 //!
 //! The dictionary is a file shipped beside the app (`system.dic` of SudachiDict full, core or
-//! small; decision 3 in `docs/voice-stack/core-integration.md`). It is memory-mapped, so only
+//! small; decision 3 in `docs/internals/core-integration.md`). It is memory-mapped, so only
 //! the pages a text touches are read. The settings and the character definitions are the ones
 //! built into sudachi.rs, the same files SudachiPy ships.
 

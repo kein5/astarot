@@ -79,6 +79,22 @@ export const VrcMicMuteSyncContainer = () => {
         />
     );
 };
+// Whether the app looks for VRChat on this PC (#1662). Off for uses outside VRChat, such as a
+// Discord call: the readouts say the check is off, and no message says "VRChat not found".
+export const VrchatPresenceCheckContainer = () => {
+    const { t } = useI18n();
+    const { currentEnableVrchatPresenceCheck, toggleEnableVrchatPresenceCheck } = useOthers();
+
+    return (
+        <SwitchContainer
+            setting_id="vrchat_presence_check"
+            label={t("config_page.others.vrchat_presence_check.label")}
+            desc={t("config_page.others.vrchat_presence_check.desc")}
+            variable={currentEnableVrchatPresenceCheck}
+            toggleFunction={toggleEnableVrchatPresenceCheck}
+        />
+    );
+};
 export const SendMessageToVrcContainer = () => {
     const { t } = useI18n();
     const { currentEnableSendMessageToVrc, toggleEnableSendMessageToVrc } = useOthers();

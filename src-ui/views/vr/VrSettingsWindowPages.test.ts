@@ -55,6 +55,7 @@ async function settingsWindow(values: Record<string, unknown> = {}, { ready = tr
         "@useI18n": { useI18n: () => ({ t: translate, i18n }) },
         "../../logics/common/languageNames.ts": languageNames,
         "@logics_common": { useIsOpenedConfigPage: () => ({ currentIsOpenedConfigPage: { data: configOpen } }),
+            useSettingsOpen: () => ({ settingsOpen: configOpen === true || settingsWindowOpen === true }),
             useIsOscAvailable: () => ({ currentIsOscAvailable: { data: osc }, oscUnavailableLabelKey: "config_page.others.osc_unavailable" }),
             useVolume: hook() },
         "@logics_configs": { useAppearance: hook(), useDevice: hook(), useOcr: hook(), useOthers: hook(), useTranscription: hook(), useTranslation: hook(), useVr: hook() },

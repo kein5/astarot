@@ -609,6 +609,30 @@ test("with three recipients, a language that is not one of them cannot be added"
     assert.equal(view.status(), c("settings_updated", {}));
 });
 
+// A refused change keeps the list open (the backend's state is taken as it comes back), unless what
+// came back leaves the list nothing to do (#1676): a third recipient added elsewhere in the meantime
+// leaves no room for a fourth, so the list that adds one goes back to the main screen, which still
+// says the addition was refused.
+test("after a refused addition that left three recipients, the window goes back to the main screen and says it was refused", async context => {
+    const view = await languageWindow(context, presets({ targets: { 1: [EN, KO] } }));
+    openAdd(view);
+    view.choice(DE).props.onClick();
+    view.render();
+    assert.equal(view.calls.length, 1);
+    // The backend refuses it: a third recipient was added on the PC first.
+    view.model.isResyncing = true;
+    view.model.targets = { 1: [EN, KO, FR] };
+    view.answer("error");
+    view.model.isResyncing = false;
+    const main = view.settle();
+    assert.equal(view.picker(main), null, "the list that adds is closed");
+    assert.equal(view.status(main), c("error"));
+    assert.equal(view.add(main), undefined, "the main screen offers no fourth");
+    // The add button is gone: the last recipient takes the focus.
+    assert.equal(view.focused.at(-1), `${c("change_target", { n: 3 })}: ${labelOf(FR)}`);
+    assert.equal(view.calls.length, 1, "nothing more is sent");
+});
+
 test("removing a recipient keeps the order and focuses the recipient now in its place; the last one cannot be removed", async context => {
     const view = await languageWindow(context, presets({ targets: { 1: [EN, KO, FR] } }));
     const removes = view.removeButtons();
@@ -1037,20 +1061,7 @@ test("a short list is drawn whole; the choices are keyed by language and marked 
     assert.deepEqual([classesOf(english).includes("is_selected"), classesOf(japanese).includes("is_selected")], [true, false]);
 });
 
-test("after a refused add that left three recipients, the add list offers no fourth", async context => {
-    const view = await languageWindow(context);
-    openAdd(view);
-    view.choice(DE).props.onClick();
-    view.render();
-    view.model.isResyncing = true;
-    view.answer("error");
-    view.model.targets = { ...(view.model.targets ?? {}), 1: [EN, KO, FR] };
-    view.settle();
-    view.model.isResyncing = false;
-    view.settle();
-    assert.ok(view.picker());
-    assert.deepEqual([view.choice(DE).props.disabled, view.choice(JA).props.disabled], [true, true]);
-    // A recipient's list with three recipients still replaces one.
+test("a recipient's list with three recipients still replaces one", async context => {
     const replace = await languageWindow(context, presets({ targets: { 1: [EN, KO, FR] } }));
     openTarget(replace, 0);
     assert.equal(replace.choice(DE).props.disabled, false);
@@ -1119,7 +1130,9 @@ test("a read that fails after the window opened moves the focus to the retry", a
     assert.equal(view.focused.at(-1), c("retry_sync"));
 });
 
-test("after a refused change that left fewer recipients, the list of a recipient that is gone sends nothing", async context => {
+// #1676: as after a refused addition that left three recipients, a recipient's list whose
+// recipient the backend no longer has goes back to the main screen, which says the change was refused.
+test("after a refused change that left fewer recipients, the list of a recipient that is gone goes back to the main screen", async context => {
     const view = await languageWindow(context, presets({ targets: { 1: [EN, KO, FR] } }));
     openTarget(view, 2);
     view.choice(DE).props.onClick();
@@ -1129,8 +1142,8 @@ test("after a refused change that left fewer recipients, the list of a recipient
     view.model.targets = { ...(view.model.targets ?? {}), 1: [EN, KO] };
     view.settle();
     view.model.isResyncing = false;
-    view.settle();
-    assert.ok(view.picker(), "the list stays open after its own refusal");
-    view.choice(JA).props.onClick();
+    const main = view.settle();
+    assert.equal(view.picker(main), null, "the list of recipient 3 is closed");
+    assert.equal(view.status(main), c("error"));
     assert.deepEqual(view.calls.map(([name]) => name), ["setTargetLanguagesInOrder"], "only the refused change was sent");
 });

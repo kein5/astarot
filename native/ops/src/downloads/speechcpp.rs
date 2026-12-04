@@ -20,6 +20,15 @@ struct Reviewed {
     offers: Vec<Offer>,
     id_prefixes: std::collections::BTreeMap<String, String>,
     tiers: Vec<(String, u64)>,
+    /// Recognizer name -> the offered recognizers measured more accurate on the same test set in
+    /// their pinned model cards, the most accurate first (#517). The app offers the first of them
+    /// that the PC can run in place of the name speech.cpp suggests.
+    stronger: std::collections::BTreeMap<String, Vec<String>>,
+    /// Language -> the offered recognizer recommended for the talk AI's proxy conversation, which
+    /// hears the people around the user through Listening's recognition (decided on 2026-12-04,
+    /// PR #1800). The app recommends it there for the screen's language; it does not change which
+    /// model a source uses.
+    talk_ai: std::collections::BTreeMap<String, String>,
     profiles: std::collections::BTreeMap<String, Profile>,
 }
 
@@ -89,6 +98,16 @@ fn profiles() -> &'static std::collections::BTreeMap<String, Profile> {
 
 fn tiers() -> &'static [(String, u64)] {
     &reviewed().tiers
+}
+
+/// The recognizers measured more accurate than `name`, the most accurate first ([`Reviewed::stronger`]).
+fn stronger(name: &str) -> &'static [String] {
+    reviewed().stronger.get(name).map_or(&[], Vec::as_slice)
+}
+
+/// The languages for which `name` is the talk AI's recognizer ([`Reviewed::talk_ai`]).
+fn talk_ai_languages(name: &str) -> Vec<&'static str> {
+    reviewed().talk_ai.iter().filter(|(_, other)| other.as_str() == name).map(|(code, _)| code.as_str()).collect()
 }
 
 fn snapshot() -> &'static Snapshot {
@@ -190,10 +209,16 @@ pub fn model_profile(id: &str) -> Json {
             let memory = profile.memory.as_ref().and_then(|m| m.get(&file.kind)).copied();
             let tier = memory.map(|bytes| tiers().iter().find(|(_, limit)| bytes <= *limit).map_or("heavy", |(name, _)| name.as_str()));
             let start = if file.kind == model.kind { words(profile.recommended_for.as_ref().unwrap_or(&model.start)) } else { Vec::new() };
+            // Like the recommendation, on the file the name fetches first (#517).
+            let better = if file.kind == model.kind { words(stronger(name)) } else { Vec::new() };
+            // The talk AI's recommendation too.
+            let talk_ai: Vec<Json> = if file.kind == model.kind { talk_ai_languages(name).into_iter().map(Json::from).collect() } else { Vec::new() };
             return Object::new()
                 .with("summary", profile.summary.as_str())
                 .with("languages", words(&model.languages))
                 .with("recommended_for", start)
+                .with("stronger", better)
+                .with("talk_ai", talk_ai)
                 .with("memory_bytes", memory)
                 .with("memory_measured_on", memory.and(profile.memory_measured_on.as_deref()))
                 .with("tier", tier)
@@ -233,8 +258,87 @@ pub fn speech_model(id: &str) -> Json {
 
 #[cfg(test)]
 mod tests {
-    use super::{asr_models, speech_model, type_slug};
+    use super::{asr_models, model_profile, offered, reviewed, speech_model, talk_ai_languages, type_slug};
     use crate::json::Json;
+
+    // #517: a model offered as more accurate is an offered recognizer that takes every language of
+    // the one it stands in for, so taking it loses no language; and the list names each once.
+    #[test]
+    fn a_stronger_recognizer_is_offered_and_takes_every_language_of_the_one_it_replaces() {
+        let model = |name: &str| offered().into_iter().map(|(_, model)| model).find(|model| model.name == name);
+        assert!(!reviewed().stronger.is_empty());
+        for (name, better) in &reviewed().stronger {
+            let base = model(name).unwrap_or_else(|| panic!("{name} is offered"));
+            assert!(!better.is_empty(), "{name}");
+            for (at, other) in better.iter().enumerate() {
+                assert!(other != name && !better[..at].contains(other), "{name}: {other} once, and not itself");
+                let other = model(other).unwrap_or_else(|| panic!("{other} is offered"));
+                assert!(base.languages.iter().all(|code| other.languages.contains(code)), "{} takes every language of {name}", other.name);
+            }
+        }
+    }
+
+    // The list goes with the file the name fetches first, as the recommendation does.
+    #[test]
+    fn the_stronger_recognizers_are_on_the_file_the_name_fetches_first() {
+        let words = |id: &str, key: &str| match model_profile(id).get(key) {
+            Some(Json::Array(rows)) => rows.iter().map(|row| row.as_str().unwrap().to_string()).collect::<Vec<_>>(),
+            other => panic!("{id}: {key} is {other:?}"),
+        };
+        assert_eq!(words("reazonspeech-v2-q8", "stronger"), ["parakeet-tdt_ctc-0.6b-ja-dialogue", "parakeet-tdt_ctc-0.6b-ja"]);
+        assert_eq!(words("qwen3-asr-06b-q8", "stronger"), ["qwen3-asr-1.7b"]);
+        assert!(words("reazonspeech-v2-f16", "stronger").is_empty(), "not the file the name fetches first");
+        assert!(words("qwen3-asr-17b-q8", "stronger").is_empty(), "none measured more accurate");
+        assert!(words("silero-vad-v62", "stronger").is_empty());
+    }
+
+    // The talk AI's recognizer (decided on 2026-12-04, PR #1800) is an offered recognizer that takes
+    // the language it is recommended for, and the list goes with the file its name fetches first.
+    #[test]
+    fn the_talk_ai_recognizer_is_offered_takes_its_language_and_is_on_the_file_the_name_fetches_first() {
+        assert!(!reviewed().talk_ai.is_empty());
+        for (code, name) in &reviewed().talk_ai {
+            let (_, model) = offered().into_iter().find(|(_, model)| &model.name == name).unwrap_or_else(|| panic!("{name} is offered"));
+            assert!(model.languages.contains(code), "{name} takes {code}");
+            assert_eq!(talk_ai_languages(name), [code.as_str()], "{name}: one language each");
+        }
+        let words = |id: &str| match model_profile(id).get("talk_ai") {
+            Some(Json::Array(rows)) => rows.iter().map(|row| row.as_str().unwrap().to_string()).collect::<Vec<_>>(),
+            other => panic!("{id}: talk_ai is {other:?}"),
+        };
+        assert_eq!(words("parakeet-tdt-ctc-06b-ja-dialogue-q8"), ["ja"]);
+        assert!(words("parakeet-tdt-ctc-06b-ja-dialogue-f16").is_empty(), "not the file the name fetches first");
+        assert!(words("parakeet-tdt-ctc-06b-ja-q8").is_empty());
+        assert!(words("silero-vad-v62").is_empty());
+    }
+
+    // The dialogue model's entries (decided on 2026-12-04, PR #1800): one per file of speech.cpp's
+    // catalog, at the reviewed revision, the license of its model card, and the memory its card
+    // measured in GiB.
+    #[test]
+    fn parakeet_ja_dialogue_is_offered_at_its_reviewed_revision() {
+        let rows: Vec<_> = asr_models().into_iter().filter(|row| row.repo == "sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF").collect();
+        let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["parakeet-tdt-ctc-06b-ja-dialogue-q8", "parakeet-tdt-ctc-06b-ja-dialogue-f16", "parakeet-tdt-ctc-06b-ja-dialogue-q6",
+            "parakeet-tdt-ctc-06b-ja-dialogue-q5", "parakeet-tdt-ctc-06b-ja-dialogue-q4"]);
+        for row in &rows {
+            assert_eq!(row.revision, "e61a8410766c464040e5c03bdafa75e39f885548", "{}", row.id);
+            assert_eq!((row.license.as_str(), row.notice.as_str()), ("CC BY 4.0", "parakeet_ja_dialogue"), "{}", row.id);
+            assert_eq!(row.licenses, [
+                "https://huggingface.co/sakasegawa/parakeet-tdt_ctc-0.6b-ja-dialogue-GGUF/blob/e61a8410766c464040e5c03bdafa75e39f885548/README.md",
+                "https://creativecommons.org/licenses/by/4.0/",
+            ], "{}", row.id);
+        }
+        let q8 = &rows[0].artifacts[0];
+        assert_eq!((q8.filename.as_str(), q8.size), ("parakeet-tdt_ctc-0.6B-ja-dialogue-Q8_0.gguf", 661_012_608));
+        assert_eq!(q8.sha256, "d0239343a9148010e54e55e24b703395a356a06d50980494b3f2d15ac26d3ab3");
+        // 0.76 GiB on an Apple M5, more than ReazonSpeech v2's 0.79 GB (decimal) on its card.
+        let memory = match model_profile("parakeet-tdt-ctc-06b-ja-dialogue-q8").get("memory_bytes") {
+            Some(Json::Number(bytes)) => bytes.as_u64(),
+            _ => None,
+        };
+        assert_eq!(memory, Some(816_043_786));
+    }
 
     // #1242: the catalog says which recognizers tell the language they hear, from speech.cpp's own
     // languages: Qwen3-ASR and Parakeet TDT v3 do, ReazonSpeech v2 and the Japanese-only ones do not.
@@ -248,7 +352,8 @@ mod tests {
                 _ => None,
             }
         };
-        for (name, expected) in [("qwen3-asr-0.6b", true), ("parakeet-tdt-0.6b-v3", true), ("reazonspeech-v2", false), ("haas-ja-v1.0", false)] {
+        for (name, expected) in [("qwen3-asr-0.6b", true), ("parakeet-tdt-0.6b-v3", true), ("reazonspeech-v2", false), ("haas-ja-v1.0", false),
+            ("parakeet-tdt_ctc-0.6b-ja-dialogue", false)] {
             assert_eq!(detects(name), Some(expected), "{name}");
         }
     }

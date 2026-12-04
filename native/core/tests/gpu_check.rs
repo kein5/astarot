@@ -33,10 +33,9 @@ impl Bundle {
 
     fn services(&self) -> Services {
         let exe = Self::exe_in(self.dir.path());
-        Services {
-            speech_server_launch: Arc::new(move |_| Launch::fixed(exe.clone())),
-            ..Setup::default().services
-        }
+        Setup::default().services.with(|s| {
+            s.speech_server_launch = Arc::new(move |_| Launch::fixed(exe.clone()));
+        })
     }
 }
 
@@ -167,6 +166,17 @@ fn without_models_the_steps_say_why_they_did_not_run() {
     assert_eq!(state["report"]["tts"], json!({ "skipped": "model_unreadable" }));
     assert_eq!(state["report"]["asr"], json!({ "skipped": "no_model" }));
     ui.stop();
+
+    // A model the settings name that is not on the PC is no model either.
+    let mut absent = models.settings("", "");
+    for profile in ["japanese", "asr"] {
+        absent["profiles"][profile]["model"] = json!(models.dir.path().join(format!("absent-{profile}.gguf")).to_str().unwrap());
+    }
+    let ui = start(&bundle, absent);
+    ui.ok("/run/start_gpu_check", None);
+    let state = finished(&ui);
+    assert_eq!((state["report"]["tts"].clone(), state["report"]["asr"].clone()), (json!({ "skipped": "no_model" }), json!({ "skipped": "no_model" })));
+    ui.stop();
 }
 
 #[test]
@@ -189,10 +199,9 @@ fn a_check_stops_when_asked_and_only_one_runs_at_a_time() {
 #[test]
 fn without_a_speech_build_the_check_fails_with_its_code() {
     let models = Models::new();
-    let services = Services {
-        speech_server_launch: Arc::new(|_| Launch::fixed(std::env::temp_dir().join("no-such-speech-build.exe"))),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.speech_server_launch = Arc::new(|_| Launch::fixed(std::env::temp_dir().join("no-such-speech-build.exe")));
+    });
     let ui = Ui::with(Setup { services, saved: Some(json!({ "SPEECH_SERVER_SETTINGS": models.settings("tts", "asr") })), ..Setup::default() });
     ui.ready();
     ui.ok("/run/start_gpu_check", None);

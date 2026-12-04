@@ -1,0 +1,15 @@
+[package]
+name = "astarot-error-codes"
+version = "0.0.0"
+description = "The stable error codes ASTAROT answers and reports with, their metadata, and the privacy-safe causes it logs"
+edition = "2024"
+rust-version = "1.92"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_error_codes"
+
+# No dependencies: every crate of the app may depend on this one, the audio, chat reading and RVC
+# crates too, without pulling in the downloads and telemetry of native/ops.
+[dependencies]

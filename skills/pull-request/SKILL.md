@@ -28,7 +28,7 @@ Every change goes into develop through a pull request. Do not commit or push dir
 - Run the light checks (`python tools/dev.py check`) and the scopes for the areas you changed. Choose the scopes by the table in "Entry points for development and verification" in `AGENTS.md`.
 - When you change behavior, add or fix tests.
 - When you write or revise a document, pass the prose check that the light checks include (`tools/writing_gate/check.mjs`). Check the pull request description too before you open the pull request, with `node tools/writing_gate/check.mjs --file <description-file>`. Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed.
-- When you change the UI logic (`src-ui/logics`, `src-ui/views`) or the `src/` of a Rust crate, running mutation testing with `mise run mutation:changed` is recommended (it is not required). In "Verification" in the pull request description, write the counts of Survived and NoCoverage and whether you read them one by one. If you did not run it, write why. The authoritative rule is "When to run mutation testing" in `docs/development.md`.
+- When you change the UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running mutation testing with `mise run mutation:changed` is recommended (it is not required). In "Verification" in the pull request description, write the counts of Survived and NoCoverage and whether you read them one by one. If you did not run it, write why. The authoritative rule is "When to run mutation testing" in `docs/development.md`.
 - Commit in steps. Put only what you changed for one reason into one commit.
 - Write commit messages in English, in the Conventional Commits form. The rules for the type, the scope and the footers are in "Commit messages" in `CONTRIBUTING.md`. Before you commit, check the message with `cog verify "<message>"`, and pass `python tools/dev.py check --scope commits --base origin/develop` over all the commits together.
 - CI stops `fixup!`, `squash!` and `amend!` commits, so fold them in before you open the pull request.
@@ -65,17 +65,18 @@ Before you post or update, search the text for people's names and local paths.
    gh pr create --base develop --title "<type>(<scope>): <summary>" --body-file <description-file>
    ```
 
-3. Write the description following `.github/pull_request_template.md`, in the same split form as the bilingual documents. Write all the sections in English in the first half, and after the `---` divider write the same content in Japanese in all the sections. The English follows `docs/writing/english-guideline.md`, and the Japanese follows `docs/writing/japanese-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`).
+3. Write the description following `.github/pull_request_template.md`. It is in Japanese, with the key points in English at the top of the summary (decision of 2026-12-02). The headings give both languages, English first, as in the template. The Japanese follows `docs/writing/japanese-guideline.md`, and the English follows `docs/writing/english-guideline.md`. Issue bodies and comments that agents write take the same form (`AGENTS.md`). Descriptions written before the decision keep their split form and are not rewritten.
 
-   | English section | Japanese section | What to write |
-   |---|---|---|
-   | `## Summary` | `## 概要` | What changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
-   | `## Decisions needed` | `## 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. Write the same items with the same numbers in both languages. If there are none, omit the section or write "None" / "なし" |
-   | `## Verification` | `## 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
-   | `## Platforms` | `## 対応環境` | For a change that depends on the OS. Otherwise "No platform impact" / "影響なし" |
-   | `## Checklist` | `## チェックリスト` | The template's items |
+   | Section | What to write |
+   |---|---|
+   | `## Summary / 概要` | First the key points in English, in a few sentences: what changed and why, whether a code owner review is needed (4 below), and each item of "Decisions needed" in one line with its number, or that there are none. Then, in Japanese, what changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
+   | `## Decisions needed / 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. If there are none, omit the section or write 「なし」 |
+   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
+   | `## Unrelated check failures / 変更と無関係なチェックの失敗` | The checks that are not required and that you leave failing when you merge, each with the evidence that its failure is unrelated to this pull request, as given in 6. Until then, or if there are none, write 「なし」 |
+   | `## Platforms / 対応環境` | For a change that depends on the OS. Otherwise 「影響なし」 |
+   | `## Checklist / チェックリスト` | The template's items |
 
-   In "Decisions needed" (`## Decisions needed` and `## 判断が要ること`), always write the same items with the same numbers in both English and Japanese.
+   Apart from the headings, only the key points at the top of the summary are in English. Write the other sections in Japanese only.
 
 4. Check whether the files you changed are in the list in `.github/CODEOWNERS`. The list gives only paths from the root, so the command below tells you. If it prints nothing, none of them are in the list.
 
@@ -86,11 +87,11 @@ Before you post or update, search the text for people's names and local paths.
    ' .github/CODEOWNERS -
    ```
 
-   If any are, write "This PR requires a code owner review" / "コードオーナーのレビューが要るPRです" at the start of the English and the Japanese versions respectively, and list the files the command printed. For merging, follow "Who decides to merge" in 6.
+   If any are, start the English key points with "This PR requires a code owner review." and the Japanese summary with 「コードオーナーのレビューが要るPRです。」, and list the files the command printed. For merging, follow "Who decides to merge" in 6.
 
 ## 5. Record what needs a decision
 
-Write the points you cannot decide yourself as open items in `## Decisions needed` and `## 判断が要ること` in the pull request description. List the same items with the same numbers in both languages. Where you can go on without stopping, go on with a provisional choice and then write the point down. Confirm points that cannot be undone later, such as deleting data or publishing externally, before you act on them.
+Write the points you cannot decide yourself as open items under `## Decisions needed / 判断が要ること` in the pull request description, in Japanese. In the English key points of the summary, give each item one line with the same number. Where you can go on without stopping, go on with a provisional choice and then write the point down. Confirm points that cannot be undone later, such as deleting data or publishing externally, before you act on them.
 
 Write the following for each item.
 
@@ -99,31 +100,43 @@ Write the following for each item.
 - The option this pull request takes now, and why
 - What to change in this pull request once it is decided
 
-To refer to an item from elsewhere in the description, write its number, as in "(Decisions needed 2)". Once it is decided, delete the item or move it to "Decisions made" (決まったこと), and bring the pull request's changes in line.
+To refer to an item from elsewhere in the description, write its number, as in 「（判断が要ること 2）」. Once it is decided, delete the item or move it to `## Decisions made / 決まったこと`, and bring the pull request's changes and the English key points in line.
 
 ## 6. CI and the conditions for merging
 
 - Look at the checks with `gh pr checks <number>`. Right after a push, the checks may not be listed yet.
-- If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`).
+- If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`). When the cause does not seem to lie in the pull request's changes, sort it out with the ci-triage skill.
 
-Merge only after you have confirmed these three things.
+Merge only after you have confirmed these five things (decision of 2026-12-02).
 
 1. The checks are for the latest head.
-2. Taking the newest result for each check name, all of them are `success`. A rerun lists several results with the same name, so do not judge by an old result. If even one is not `success`, do not merge until you know why.
-3. `mergeable` is `MERGEABLE`, and `mergeStateStatus` is `CLEAN`.
+2. Every check has finished. Take the newest result for each check name: a rerun lists several results with the same name, so do not judge by an old result. Do not merge while a check is queued or in progress. A `cancelled` result is not a result, so rerun the job and judge by the new one (the ci-triage skill).
+3. The required checks of the base branch's ruleset are all `success`. `gh pr checks <number> --required` lists them. On develop they are the tests without models on Linux and Windows (`headless`), the commit message check and the dependency review. The ruleset is the authoritative list, and this skill does not copy it. A required check that is not `success` stops the merge, even when its failure looks unrelated to the pull request.
+4. Each of the other checks is `success`, `neutral` or `skipped`, or it failed for a reason unrelated to the pull request's changes and the description records it as given in "Unrelated check failures" below.
+5. `mergeable` is `MERGEABLE`, and `mergeStateStatus` is `CLEAN`. When the only checks that did not pass are the ones recorded under 4, `UNSTABLE` is also acceptable.
 
 ```sh
 sha=$(gh pr view <number> --json headRefOid --jq .headRefOid)
 gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" --jq '
   .check_runs | group_by(.name) | map(max_by(.started_at))
   | .[] | "\(.conclusion // .status)\t\(.name)"'
+gh pr checks <number> --required
 gh pr view <number> --json headRefOid,mergeable,mergeStateStatus
 ```
 
-Also check that `headRefOid` from the second command is the same SHA as the one used in the first. If it differs, a push came in while you were checking, so start again from the beginning. `mergeable` and `mergeStateStatus` are `UNKNOWN` until GitHub has finished computing them, so in that case wait a while and read them again.
+Also check that `headRefOid` from the last command is the same SHA as the one used in the first. If it differs, a push came in while you were checking, so start again from the beginning. `mergeable` and `mergeStateStatus` are `UNKNOWN` until GitHub has finished computing them, so in that case wait a while and read them again.
 
 - Merge with a merge commit (`gh pr merge <number> --merge`). Do not use squash or rebase.
 - If develop moved just before the merge, also check that the changes do not conflict in meaning (the same setting key, the same section of the spec).
+
+### Unrelated check failures
+
+A check that is not required may stay failed at the merge only when its failure has nothing to do with the pull request's changes. Before you merge, do the following for each such check.
+
+1. Confirm with evidence that the failure is unrelated, following 1 and 6 of the ci-triage skill. Compare the files the pull request changes with where the check stopped in its log. "I did not change it" alone is not evidence. Evidence looks like this: the check stopped on an advisory for a lock file the pull request does not change, or the same check fails with the same error on the latest develop.
+2. Record it under `## Unrelated check failures / 変更と無関係なチェックの失敗` in the description: the name of the check, a link to the failed run, the cause in one line and the evidence that it is unrelated. If an issue or a pull request fixes the cause, link it too.
+
+If you cannot confirm that a failure is unrelated, do not merge. Fix it, or write it under "Decisions needed" and leave it to a maintainer. When a later run of the check passes, delete its entry.
 
 ### Who decides to merge
 
@@ -138,7 +151,7 @@ Who decides to merge depends on the files the pull request changes.
 
 Handle a pull request that changes code owner files as follows.
 
-- Do not merge until the code owner has approved it on GitHub and the three conditions above are met. This holds even when you have been entrusted with merging. If the coordinator directing your work entrusts you with merging, that does not replace the code owner's approval.
+- Do not merge until the code owner has approved it on GitHub and the conditions for merging above are met. This holds even when you have been entrusted with merging. If the coordinator directing your work entrusts you with merging, that does not replace the code owner's approval.
 - A push after the approval removes the approval. Get it approved again.
 - Do not use an operation that merges past the ruleset (`gh pr merge --admin`, or merging in the web interface while ignoring the rules). Only the code owner does that.
 - When the account that opened the pull request is the code owner's, GitHub does not request a review, and that account cannot approve it either. In that case the code owner merges past the ruleset. The worker says in the description and in the report that the pull request needs a code owner review, and stops.
@@ -165,7 +178,7 @@ Follow these rules for the order.
 
 ## 8. Hotfixes
 
-When you fix a bug in a published version in a hurry and develop already holds work for the next version, cut `release/X.Y.Z` from `main`. The authoritative description is "Urgent fixes to a published version" in `docs/voice-stack/release-candidates.md`.
+When you fix a bug in a published version in a hurry and develop already holds work for the next version, cut `release/X.Y.Z` from `main`. The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
 
 1. First merge the fix through a pull request to develop, as usual.
 2. Cut a branch from `main` of the published version.
@@ -214,7 +227,7 @@ git worktree list
 - 軽量チェック（`python tools/dev.py check`）と、変えた領域のスコープを実行します。スコープの選び方は`AGENTS.md`の「開発と検証の入口」の表に従います。
 - 振る舞いを変えたら、試験を足すか直します。
 - 文書を書いたり直したりしたら、軽量チェックに含まれる文章の検査（`tools/writing_gate/check.mjs`）を通します。PRの本文も、出す前に `node tools/writing_gate/check.mjs --file <本文のファイル>` で確かめます。形で確かめられない決まりは、`docs/writing/` のガイドラインの最後の確認の節で確かめ、本文の「確認したこと」に、通したことと結果を書きます。
-- 画面のロジック（`src-ui/logics`、`src-ui/views`）かRustのクレートの`src/`を変えたら、`mise run mutation:changed`でミューテーションテストを回すことを勧めます（必須ではありません）。PRの本文の「確認したこと」に、SurvivedとNoCoverageの件数と、それを1件ずつ読んだかどうかを書きます。回さなかったときは、その理由を書きます。決まりの正本は`docs/development.md`の「ミューテーションテストを回す場面」です。
+- 画面のロジック（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）かRustのクレートの`src/`を変えたら、`mise run mutation:changed`でミューテーションテストを回すことを勧めます（必須ではありません）。PRの本文の「確認したこと」に、SurvivedとNoCoverageの件数と、それを1件ずつ読んだかどうかを書きます。回さなかったときは、その理由を書きます。決まりの正本は`docs/development.md`の「ミューテーションテストを回す場面」です。
 - 段階ごとにコミットします。1つのコミットには1つの理由で変えたものだけを入れます。
 - コミットメッセージはConventional Commitsで、英語で書きます。種別、スコープ、フッターの決まりは`CONTRIBUTING.md`の「Commit messages」にあります。コミットする前に`cog verify "<メッセージ>"`で確かめ、まとめて`python tools/dev.py check --scope commits --base origin/develop`を通します。
 - `fixup!`、`squash!`、`amend!`のコミットはCIが止めるので、PRを出す前にまとめます。
@@ -251,17 +264,18 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
    gh pr create --base develop --title "<type>(<scope>): <summary>" --body-file <本文のファイル>
    ```
 
-3. 本文は`.github/pull_request_template.md`に従い、文書の2か国語化と同じ分割形で書きます。前半に英語ですべての節を書き、`---`の区切り線のあとに同じ内容を日本語ですべての節に書きます。英語は`docs/writing/english-guideline.md`、日本語は`docs/writing/japanese-guideline.md`に従います。エージェントが書くIssueの本文とコメントも同じ形です（`AGENTS.md`）。
+3. 本文は`.github/pull_request_template.md`に従い、日本語で書いて、概要の冒頭に英語の要点を添えます（2026-12-02の決定）。見出しはテンプレートのとおり両方の言語で、英語を先に書きます。日本語は`docs/writing/japanese-guideline.md`、英語は`docs/writing/english-guideline.md`に従います。エージェントが書くIssueの本文とコメントも同じ形です（`AGENTS.md`）。決定より前に書いた本文は分割形のままにし、書き直しません。
 
-   | 英語の節 | 日本語の節 | 書くこと |
-   |---|---|---|
-   | `## Summary` | `## 概要` | 何をなぜ変えたか。Issueは`Refs #NNN`か`Fixes #NNN`でつなぐ |
-   | `## Decisions needed` | `## 判断が要ること` | 5の形で、保守担当者が決める点を番号付きで並べる。両言語で同じ項目を同じ番号で書く。なければ省略するか「None」／「なし」 |
-   | `## Verification` | `## 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
-   | `## Platforms` | `## 対応環境` | OSに依存する変更のとき。なければ「No platform impact」／「影響なし」 |
-   | `## Checklist` | `## チェックリスト` | テンプレートの項目 |
+   | 節 | 書くこと |
+   |---|---|
+   | `## Summary / 概要` | 最初に英語の要点を数文で書く。何をなぜ変えたかと、コードオーナーのレビューが要るか（下の4）を書き、「判断が要ること」の各項目を番号付きで1行ずつ添える。項目がなければ、ないと書く。続けて日本語で、何をなぜ変えたかを書く。Issueは`Refs #NNN`か`Fixes #NNN`でつなぐ |
+   | `## Decisions needed / 判断が要ること` | 5の形で、保守担当者が決める点を番号付きで並べる。なければ省略するか「なし」 |
+   | `## Verification / 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
+   | `## Unrelated check failures / 変更と無関係なチェックの失敗` | 必須でないチェックを失敗したままマージするときに、そのチェックと、失敗がこのPRと無関係だと言える根拠を6の形で書く。マージするまでと、該当するチェックがないときは「なし」 |
+   | `## Platforms / 対応環境` | OSに依存する変更のとき。なければ「影響なし」 |
+   | `## Checklist / チェックリスト` | テンプレートの項目 |
 
-   「判断が要ること」（`## Decisions needed`と`## 判断が要ること`）は、英語と日本語の両方で必ず同じ項目を同じ番号で書きます。
+   見出しを除くと、英語で書くのは概要の冒頭の要点だけです。ほかの節は日本語だけで書きます。
 
 4. 変えたファイルが`.github/CODEOWNERS`の一覧に入るかを確かめます。一覧はルートからのパスだけで書いてあるので、次のコマンドで分かります。何も出なければ入っていません。
 
@@ -272,11 +286,11 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
    ' .github/CODEOWNERS -
    ```
 
-   入っていれば、英語と日本語それぞれの冒頭に「This PR requires a code owner review」／「コードオーナーのレビューが要るPRです」と書き、出たファイルを挙げます。マージは6の「マージを決める人」に従います。
+   入っていれば、英語の要点を「This PR requires a code owner review.」で、日本語の概要を「コードオーナーのレビューが要るPRです。」で始め、出たファイルを挙げます。マージは6の「マージを決める人」に従います。
 
 ## 5. 判断が要ることを残す
 
-自分で決められない点はPRの本文の`## Decisions needed`と`## 判断が要ること`に残課題として明記します。両言語で同じ項目を同じ番号で並べます。止めずに進められる点は仮の選択で進めてから書きます。データを消す操作や外部への公開のように、後から戻せない点は先に確かめます。
+自分で決められない点はPRの本文の`## Decisions needed / 判断が要ること`に残課題として日本語で明記します。概要の英語の要点にも同じ番号で各項目を1行ずつ書きます。止めずに進められる点は仮の選択で進めてから書きます。データを消す操作や外部への公開のように、後から戻せない点は先に確かめます。
 
 各項目には次を書きます。
 
@@ -285,31 +299,43 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
 - このPRでいま選んでいる案と、その理由
 - 決まったあとにこのPRで直すところ
 
-本文のほかの箇所から参照するときは「（判断が要ること 2）」のように番号で書きます。決まったら、その項目を消すか「決まったこと」に移し、PRの変更を合わせます。
+本文のほかの箇所から参照するときは「（判断が要ること 2）」のように番号で書きます。決まったら、その項目を消すか`## Decisions made / 決まったこと`に移し、PRの変更と英語の要点を合わせます。
 
 ## 6. CIとマージの条件
 
 - `gh pr checks <番号>`でチェックを見ます。pushの直後は、チェックがまだ並ばないことがあります。
-- 失敗したら、ログ（`gh run view <run-id> --log-failed`）を読んで直します。UIの試験はログの末尾が別の試験の出力で終わることがあります。失敗した試験の名前はチェックのannotationsで確かめます（`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`）。
+- 失敗したら、ログ（`gh run view <run-id> --log-failed`）を読んで直します。UIの試験はログの末尾が別の試験の出力で終わることがあります。失敗した試験の名前はチェックのannotationsで確かめます（`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`）。原因がPRの変更の中になさそうなときは、ci-triageスキルで切り分けます。
 
-マージしてよいのは次の3つを確かめたときだけです。
+マージしてよいのは次の5つを確かめたときだけです（2026-12-02の決定）。
 
 1. チェックが最新のheadに対するものであること。
-2. チェックの名前ごとに最も新しい結果を見て、すべてが`success`であること。再実行すると同じ名前の結果が複数並ぶので、古い結果では判断しません。`success`以外が1つでもあれば、理由を確かめるまでマージしません。
-3. `mergeable`が`MERGEABLE`で、`mergeStateStatus`が`CLEAN`であること。
+2. すべてのチェックが終わっていること。チェックの名前ごとに最も新しい結果を見ます。再実行すると同じ名前の結果が複数並ぶので、古い結果では判断しません。待ちや実行中のチェックがあるうちはマージしません。`cancelled`は結果ではないので、そのジョブを再実行して新しい結果で判断します（ci-triageスキル）。
+3. baseのブランチのルールセットが求める必須のチェックが、すべて`success`であること。一覧は`gh pr checks <番号> --required`で出ます。developでは、LinuxとWindowsのモデルを使わない試験（`headless`）、コミットメッセージの検査、依存のレビューです。一覧の正本はルールセットで、このスキルには書き写しません。必須のチェックが`success`でなければ、失敗がPRと無関係に見えてもマージしません。
+4. ほかのチェックが`success`、`neutral`、`skipped`のどれかであること。失敗したままでよいのは、失敗がPRの変更と無関係で、下の「変更と無関係なチェックの失敗」のとおり本文に書いたチェックだけです。
+5. `mergeable`が`MERGEABLE`で、`mergeStateStatus`が`CLEAN`であること。通らなかったチェックが4で本文に書いたものだけのときは、`UNSTABLE`でも構いません。
 
 ```sh
 sha=$(gh pr view <番号> --json headRefOid --jq .headRefOid)
 gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" --jq '
   .check_runs | group_by(.name) | map(max_by(.started_at))
   | .[] | "\(.conclusion // .status)\t\(.name)"'
+gh pr checks <番号> --required
 gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 ```
 
-2つ目のコマンドの`headRefOid`が1つ目で使ったSHAと同じことも確かめます。違えば、確かめている間にpushがあったので最初からやり直します。GitHubが計算を終えていないと`mergeable`と`mergeStateStatus`は`UNKNOWN`になるので、そのときは時間をおいて読み直します。
+最後のコマンドの`headRefOid`が1つ目で使ったSHAと同じことも確かめます。違えば、確かめている間にpushがあったので最初からやり直します。GitHubが計算を終えていないと`mergeable`と`mergeStateStatus`は`UNKNOWN`になるので、そのときは時間をおいて読み直します。
 
 - マージはマージコミットで行います（`gh pr merge <番号> --merge`）。squashとrebaseは使いません。
 - マージの直前にdevelopが動いていたら、意味の上で衝突しないか（同じ設定のキー、同じ仕様の節）も確かめます。
+
+### 変更と無関係なチェックの失敗
+
+必須でないチェックは、その失敗がPRの変更と関係ないときに限り、失敗したままマージして構いません。マージの前に、そのチェックごとに次のことをします。
+
+1. ci-triageスキルの1と6に従い、失敗が変更と無関係なことを根拠で確かめます。PRが変えたファイルと、ログでチェックが止まった所を比べます。「変えていないから」だけでは根拠になりません。たとえば、PRが変えていないロックファイルの勧告でチェックが止まったことや、同じチェックが最新のdevelopでも同じエラーで落ちていることが根拠になります。
+2. 本文の`## Unrelated check failures / 変更と無関係なチェックの失敗`に書きます。書くのは、チェックの名前、失敗した実行へのリンク、1行の原因、無関係だと言える根拠です。原因を直すIssueかPRがあれば、そのリンクも添えます。
+
+無関係だと確かめられないときはマージしません。直すか、「判断が要ること」に書いて保守担当者に任せます。あとの実行でそのチェックが成功したら、本文の記載を消します。
 
 ### マージを決める人
 
@@ -324,7 +350,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 
 コードオーナーのファイルを変えるPRは、次のとおりに扱います。
 
-- コードオーナーがGitHubで承認し、上の3つの条件がそろうまでマージしません。マージを任されていても同じです。指示役がマージを任せても、コードオーナーの承認の代わりにはなりません。
+- コードオーナーがGitHubで承認し、上のマージの条件がそろうまでマージしません。マージを任されていても同じです。指示役がマージを任せても、コードオーナーの承認の代わりにはなりません。
 - 承認のあとにpushすると、承認は外れます。もう一度承認を受けます。
 - ルールセットを越えてマージする操作（`gh pr merge --admin`や、画面でルールを無視してマージする操作）は使いません。これはコードオーナーだけが行います。
 - PRを出したアカウントがコードオーナーと同じときは、GitHubはレビューを依頼せず、そのアカウントでは承認もできません。そのときはコードオーナーがルールセットを越えてマージします。作業者は、本文と報告でコードオーナーのレビューが要るPRであることを伝えて止まります。
@@ -351,7 +377,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 
 ## 8. ホットフィックス
 
-公開済みの版の不具合を急いで直すときに、developにすでに次の版の作業が入っていれば、`main`から`release/X.Y.Z`を切ります。正本は`docs/voice-stack/release-candidates.md`の「公開済みの版を急いで直す」です。
+公開済みの版の不具合を急いで直すときに、developにすでに次の版の作業が入っていれば、`main`から`release/X.Y.Z`を切ります。正本は`docs/internals/release-candidates.md`の「公開済みの版を急いで直す」です。
 
 1. 修正はまず通常どおりdevelopへのPRでマージします。
 2. 公開済みの版の`main`からブランチを切ります。

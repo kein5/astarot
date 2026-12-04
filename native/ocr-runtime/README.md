@@ -28,7 +28,7 @@ process. The binaries stop ONNX Runtime's usage reports first thing
 
 | Python | Rust | Notes |
 |---|---|---|
-| [`ocr_engine_rapidocr.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/ocr/ocr_engine_rapidocr.py) + RapidOCR 3.9.2 | `engine.rs`, `det.rs`, `rec.rs`, `unclip.rs`, `numeric.rs` | Size bounds and vertical padding, DB detection and its post-processing, the perspective crop, batched CTC recognition, score rounding, Arabic display order, final filtering, `readtext_bgr_or_raise`. |
+| [`ocr_engine_rapidocr.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/ocr/ocr_engine_rapidocr.py) + RapidOCR 3.9.2 | `engine.rs`, `det.rs`, `rec.rs`, `unclip.rs`, `numeric.rs` | Size bounds and vertical padding, DB detection and its post-processing, the perspective crop, batched CTC recognition, score rounding, Arabic display order (with brackets mirrored, as python-bidi's `bidi.algorithm` gives it), final filtering, `readtext_bgr_or_raise`. |
 | OpenCV 4.10 calls RapidOCR makes | `cv/` | Bilinear and area resizing, contour tracing, convex hull, minimum-area rectangle, polygon filling, perspective warp with bicubic weights, 2×2 dilation, masked mean. Same arithmetic as `opencv-python-headless` 4.10.0.84. |
 | [`ocr_models.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/ocr/ocr_models.py), [`ocr_languages.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/ocr/ocr_languages.py) | `models.rs`, `languages.rs` | Catalog pins (checked against [`catalog.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/catalog.py); now `native/core/tests/downloads.rs` checks them against the model download catalog), size and SHA-256 checks, the character list read from `inference.yml` as PyYAML reads the pinned files. |
 | [`ocr_detection.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/ocr/ocr_detection.py) | `detection.rs` | Reading regions per view, line grouping, block bounds, the chatbox style check. |
@@ -45,9 +45,11 @@ pixels; `Debug` output of words, messages and pictures shows sizes only.
 - X11 is spoken directly (`x11rb`) instead of through `libX11` with ctypes. A vanished
   window or a lost server is an error value; there is no Xlib error handler that could
   exit the process.
-- The OpenVR client library is loaded at run time: `ASTAROT_OPENVR_API` (or its legacy name `VRCT_OPENVR_API`), else
-  `openvr_api.dll` / `libopenvr_api.so` beside the executable, else by name. The
-  interface versions are those of pyopenvr 2.12.1401 (`IVRCompositor_029`,
+- The OpenVR client library is loaded at run time, from where `astarot-openvr-client` looks
+  for it for the whole process: `ASTAROT_OPENVR_API` (or its legacy name `VRCT_OPENVR_API`),
+  else `openvr_api.dll` / `libopenvr_api.so` beside the executable, else the library the app
+  ships (`_internal/openvr`), else by name. The check before reading loads it once and keeps
+  it (#1347). The interface versions are those of pyopenvr 2.12.1401 (`IVRCompositor_029`,
   `IVRSystem_023`). Their functions are called by position; each position is declared
   with its function's name (`astarot_openvr_client::fn_table!`) and checked against
   pyopenvr's tables (`native/openvr-client/tests/data/pyopenvr_fn_tables.json`).
@@ -63,7 +65,18 @@ pixels; `Debug` output of words, messages and pictures shows sizes only.
 
 `cargo test` runs everything below. The conformance tests compare with the Python
 implementation and report themselves as skipped until the fixtures exist; set
-`OCR_REQUIRE_REFERENCE=1` to make that a failure. The fixtures were made with the scripts
+`OCR_REQUIRE_REFERENCE=1` to make that a failure.
+
+Part of the recorded cases is in the repository, so CI checks them too: `tests/data/cv/`
+holds 180 of the 2,962 cases of the image operations and the box offset, with their
+positions in the recorded set. They were chosen so that they run every line that the whole
+set runs. `tests/cv_conformance.rs` checks them everywhere, the whole set as well where the
+reference directory has it, and that the kept cases are the recorded ones. The steps around
+the networks (DB post-processing, CTC decoding, the chatbox detector's letterbox and
+non-maximum suppression) are checked on small made-up inputs against what RapidOCR 3.9.2,
+NumPy 1.26.4, python-bidi 0.6.11 and the 0.5.2 detector returned for them (`tests/det.rs`,
+`tests/rec.rs`, `tests/cv.rs`, `tests/chatbox.rs`). Lines that no test runs on purpose are
+listed in `tools/rust_coverage_exclusions.toml` with the reason. The fixtures were made with the scripts
 below, which ran the Python backend's OCR (`src-python/models/ocr`); they went with it in
 0.6.0 (#285), so new fixtures can no longer be made this way. The commands and results are
 the record of how the core was checked. The scripts are in the
@@ -166,11 +179,11 @@ file. The packages ship the official CPU build of ONNX Runtime 1.31.0 (item 2 be
    chatbox lab's `label.py`, which used the Python reader.
 2. **ONNX Runtime build.** Settled on 2026-11-17 (#509): the packages ship the official CPU
    build 1.31.0 in `_internal/onnxruntime`, which the core loads (item 2 of
-   `docs/voice-stack/core-integration.md`). What led there: `ort`'s own ONNX Runtime 1.31.0 made detection 19 % and
+   `docs/internals/core-integration.md`). What led there: `ort`'s own ONNX Runtime 1.31.0 made detection 19 % and
    recognition 73 % slower than the official 1.31.1 library on this machine, and some
    scores differ by 1e-5. The core loads the library at run time (`load-dynamic`), so
    the official library gives identical results; which one ships, and where, is
-   item 2 of `docs/voice-stack/core-integration.md`. The static build also failed to
+   item 2 of `docs/internals/core-integration.md`. The static build also failed to
    link with MSVC 14.43 (it needs a newer C++ library).
 3. **OpenVR client library.** Settled: the packages ship `libopenvr_api_64` of the OpenVR SDK
    in `_internal/openvr` (BSD-3-Clause, Valve), listed in `NOTICE.md`.
@@ -187,7 +200,11 @@ file. The packages ship the official CPU build of ONNX Runtime 1.31.0 (item 2 be
 The image operations follow the published source of OpenCV 4.10.0 (Apache-2.0), the box
 offset that of Clipper 6.4.2 as bundled by pyclipper 1.4.0 (Boost Software License 1.0),
 and the pre- and post-processing that of RapidOCR 3.9.2 (Apache-2.0), so that results
-match bit for bit; the conformance tests are the check. The Python scripts that were
+match bit for bit; the conformance tests are the check. The display order of
+right-to-left lines applies the rules of the Unicode Bidirectional Algorithm (UAX #9) as
+they stood before Unicode 6.3, with the mirror pairs of `BidiMirroring.txt` of Unicode 6.0.0,
+because python-bidi 0.6.11's `bidi.algorithm`, which RapidOCR calls, does so. python-bidi
+(LGPL-3.0-or-later) only served to check the results; none of its code is included. The Python scripts that were
 under `reference/` (in the [`v0.5.2` tag](https://github.com/kein5/astarot/tree/v0.5.2/native/ocr-runtime/reference)) were test tooling and were not shipped. Rust dependencies: `ort` (MIT/Apache),
 `x11rb`, `windows`, `unicode-bidi`, `caseless`, `sha2`, `png`, `serde_json`,
 `thiserror` (MIT/Apache), `libloading` (ISC).

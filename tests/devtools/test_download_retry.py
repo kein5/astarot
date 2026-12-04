@@ -48,8 +48,8 @@ class RetryTests(unittest.TestCase):
         self.addCleanup(silence.stop)
 
     def test_passing_failures_are_told_from_lasting_ones(self):
-        for error in (http_error(408), http_error(429), http_error(500), http_error(503), urllib.error.URLError("reset"),
-                      TimeoutError(), ConnectionResetError()):
+        for error in (http_error(408), http_error(429), http_error(500), http_error(503), http_error(618),
+                      urllib.error.URLError("reset"), TimeoutError(), ConnectionResetError()):
             self.assertTrue(download_retry.transient(error), error)
         for error in (http_error(404), http_error(403), ValueError("does not match its pin"), SystemExit(1)):
             self.assertFalse(download_retry.transient(error), error)
@@ -65,6 +65,13 @@ class RetryTests(unittest.TestCase):
 
         self.assertEqual(download_retry.retrying(attempt, "x"), "data")
         self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [5, 15])
+
+    def test_an_expired_github_link_is_asked_for_again(self):
+        # Two Linux candidate builds failed this way on 2026-12-01 (runs 46610662193, 46613807256).
+        expired = urllib.error.HTTPError("https://release-assets.githubusercontent.com/x", 618, "jwt:expired", {}, None)
+        attempt = mock.Mock(side_effect=[expired, "data"])
+        self.assertEqual(download_retry.retrying(attempt, "x"), "data")
+        self.assertEqual(attempt.call_count, 2)
 
     def test_a_lasting_failure_goes_up_at_once(self):
         attempt = mock.Mock(side_effect=http_error(404))
@@ -105,7 +112,8 @@ class DownloadersUseTheRetryTests(unittest.TestCase):
             self.assertIn("retrying(", (ROOT / "tools" / name).read_text(encoding="utf-8"), name)
 
     def test_every_apt_get_update_and_install_in_ci_tries_a_failed_fetch_again(self):
-        files = [*sorted((ROOT / ".github/workflows").glob("*.yml")), ROOT / "tools/ci/check_linux_package.sh"]
+        files = [*sorted((ROOT / ".github/workflows").glob("*.yml")), ROOT / "tools/ci/check_linux_package.sh",
+                 ROOT / "tools/ci/apt_install.sh"]
         found = 0
         for path in files:
             for line in path.read_text(encoding="utf-8").splitlines():

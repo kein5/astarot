@@ -41,8 +41,8 @@ const mount = async (context: TestContext, { listenFails = false }: { listenFail
             showNotification_Warning: (message: string, options: unknown) => app.notices.push(["warning", message, options]),
             showNotification_Error: (message: string, options: unknown) => app.notices.push(["error", message, options]),
         }) },
-        "@logics_main": { useMainFunction: () => ({ currentOcrCaptureStatus: app.chatReading,
-            pendingOcrCaptureStatus: () => { app.calls.push("pending"); app.chatReading = { ...app.chatReading, state: "pending" }; } }) },
+        "@logics_main": { useMainFunction: () => ({ switches: { ocr: { current: app.chatReading,
+            pending: () => { app.calls.push("pending"); app.chatReading = { ...app.chatReading, state: "pending" }; } } } }) },
         "@logics_configs": { useOcrSharedWindow: () => ({
             currentOcrSharedWindow: { data: app.shared },
             refresh: () => app.calls.push("refresh"),
@@ -108,6 +108,16 @@ test("the user is told when the desktop or the window ends the sharing", async c
     assert.deepEqual(app.notices, [["warning", "config_page.ocr.shared_window.notice_ended", { category_id: "ocr_shared_window" }]]);
     handler({ payload: { reason: "failed" } });
     assert.deepEqual(app.notices[1], ["error", "config_page.ocr.shared_window.notice_failed", { category_id: "ocr_shared_window" }]);
+});
+
+// Only an object that says the sharing ended is the quiet ending; any other payload reads as a failure.
+test("an end without a reason the app knows is said as a failure, and still ends the sharing", async context => {
+    const { app } = await mount(context);
+    const [, handler] = app.listeners[0];
+    for (const payload of ["ended", null, {}]) handler({ payload });
+    assert.deepEqual(app.calls, ["refresh", "ended", "ended", "ended"]);
+    assert.deepEqual(app.notices, Array.from({ length: 3 },
+        () => ["error", "config_page.ocr.shared_window.notice_failed", { category_id: "ocr_shared_window" }]));
 });
 
 test("the listener goes away with the controller, and a browser preview without Tauri is fine", async context => {

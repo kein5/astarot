@@ -5,14 +5,16 @@ import { failureRun, windowFailureKey } from "./windowFailures.ts";
 
 test("the codes the user can act on get their own words, anything else the general ones", () => {
     assert.equal(windowFailureKey("caption_overlay", "open", "caption_overlay_no_monitor"), "common_error.window.caption_overlay_no_monitor");
-    assert.equal(windowFailureKey("vr_panel", "open", "vr_panel_surface_unavailable"), "common_error.window.vr_panel_surface_unavailable");
+    // The VR panel's page is handed over in the app's process (#1491): what still fails there, the
+    // user can only retry.
+    assert.equal(windowFailureKey("vr_panel", "open", "vr_panel_surface_timeout"), "common_error.window.vr_panel_open_failed");
     assert.equal(windowFailureKey("caption_overlay", "update", "caption_overlay_invalid"), "common_error.window.caption_overlay_update_failed");
     assert.equal(windowFailureKey("vr_panel", "open", new Error("os error")), "common_error.window.vr_panel_open_failed");
 });
 
 for (const language of ["en", "ja"]) test(`${language}: every key a failure can show is worded`, () => {
     const tree = readLocale(language);
-    const codes = ["caption_overlay_no_monitor", "caption_overlay_unsupported", "vr_panel_surface_unavailable", "anything else"];
+    const codes = ["caption_overlay_no_monitor", "caption_overlay_unsupported", "anything else"];
     for (const window of ["caption_overlay", "vr_panel"] as const) for (const step of ["open", "update"] as const) for (const code of codes) {
         const key = windowFailureKey(window, step, code);
         // The VR panel is only opened; its update goes through a channel that fails silently by design.

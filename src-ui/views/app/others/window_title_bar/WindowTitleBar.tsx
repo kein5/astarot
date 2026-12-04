@@ -7,7 +7,7 @@ import XMarkSvg from "@images/cancel.svg?react";
 import SquareSvg from "@images/square.svg?react";
 import RestoreSvg from "@images/restore.svg?react";
 import LineSvg from "@images/line.svg?react";
-import { Tooltip } from "../../../common_components/tooltip/Tooltip";
+import { Tooltip } from "astarot-segal";
 import { isSettingsWindow } from "../../../../logics/common/settingsWindow.ts";
 
 // The settings window's close button closes only it (#1236): there is nothing to ask the tray.

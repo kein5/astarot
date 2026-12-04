@@ -12,6 +12,10 @@
 //! - `...gate...` prints its ready line only once `MODEL.go` exists;
 //! - `...die...` exits with an error once `MODEL.die` exists.
 //!
+//! Whatever the stem, a model file of the command line whose content starts with `GGUF DAMAGED`
+//! makes it exit at once as speech.cpp 0.11.2 and 0.11.4 do for a file cut short (#517). A file that does not
+//! begin with `GGUF` never gets here: the settings' check refuses it first.
+//!
 //! Each `serve` leaves `MODEL.started` with its process id, so a test can tell that a server
 //! was launched and whether it is gone, and `MODEL.ran` with the name of the folder of the
 //! copy that ran and its `--device`.
@@ -234,6 +238,12 @@ fn main() {
     let folder = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.file_name()?.to_string_lossy().into_owned()));
     let device = args.iter().position(|arg| arg == "--device").and_then(|at| args.get(at + 1)).cloned().unwrap_or_default();
     let _ = std::fs::write(marker(&model, ".ran"), format!("{} {device}", folder.unwrap_or_default()));
+    for file in args.iter().skip(2).take_while(|arg| !arg.starts_with("--")) {
+        if std::fs::read(file).is_ok_and(|bytes| bytes.starts_with(b"GGUF DAMAGED")) {
+            eprintln!("speech: model_file: cannot read the tensor encoder.2.weight of {file}; the file is shorter than its header says");
+            std::process::exit(1);
+        }
+    }
     if stem.contains("crash") {
         std::process::exit(1);
     }

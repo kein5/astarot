@@ -12,6 +12,14 @@ The switches and languages are on the left, the conversation log is on the right
 
 On the first start, a screen asks whether to send usage data. Choose "Send", "Don't send" or "Decide later". The app works the same whichever you choose. [Privacy](./privacy) lists what is sent.
 
+Right after it, First-run setup opens by itself, once, on its first step: the UI language, where you use ASTAROT (VR, desktop, or VR and desktop) and what you use it for (Translation, Silent (text and TTS), Voice changer (RVC), Captions and reading support, as many as you like, or "Show everything"). The language changes at once, so the rest of First-run setup is in it. What you choose here is the same as "Used for" in Settings ([step 6](#6-show-the-features-you-use)). Without a choice, ASTAROT starts with Translation, for VR and desktop.
+
+![First-run setup's first step: the UI language, where you use ASTAROT and what for](/screenshots/en/first-run-setup.webp)
+
+When the place and the uses suggest display settings that are off (captions on the desktop, the one-line captions in VR, or larger text for captions and reading support), one checkbox offers them. It is never ticked for you, and "Next" turns on what it lists only when you tick it. Nothing on this step sends anything, opens the microphone or downloads.
+
+"Next" goes on to preparing what your uses need; "Later" closes First-run setup. It does not open by itself again: open it later from "Open First-run setup" on the first screen.
+
 ## 2. Turn on OSC in VRChat
 
 ASTAROT sends text to the VRChat chatbox over OSC. In VRChat, open the Action Menu, go to "Options" → "OSC" and choose "Enabled".
@@ -21,6 +29,10 @@ ASTAROT sends text to the VRChat chatbox over OSC. In VRChat, open the Action Me
 !["Quick settings" open, saying that VRChat was found](/screenshots/en/quick-settings.webp)
 
 By default ASTAROT sends to <CopyText>127.0.0.1</CopyText> on port <CopyText>9000</CopyText>, which is also VRChat's default, so you usually don't need to change it. To change it, use "OSC" under Settings → "Advanced".
+
+::: tip Without VRChat
+While no VRChat with OSC enabled is found on your PC, a message you send says "VRChat not found" in the log. If you use ASTAROT outside VRChat, for example on a Discord call, turn off "Check for VRChat on your PC" under Settings → "VRChat" → "More settings". ASTAROT then stops looking for VRChat, and messages you send say "Sent". "Quick settings" says "Checking for VRChat is off. Messages are still sent."
+:::
 
 ## 3. Choose your languages
 
@@ -35,15 +47,15 @@ In "Language settings" on the left of the main screen, choose the two below. Tra
 
 Turn on "Translation" on the left of the main screen. Until the translation model is downloaded, the Translation switch cannot be turned on, so download the model first.
 
-- "Open setup" on the first screen lets you choose the speech recognition, translation and text to speech models for each feature and download them in one go.
-  - With the screen in Japanese, your own voice uses a Japanese speech recognition model (ReazonSpeech v2), and Listening gets a model that tells the language it hears (Qwen3-ASR 0.6B) too, so that it captions the other side in any language.
-  - When the uses chosen under "Used for" show only Mic input or only Listening, setup takes one model that tells the language (Qwen3-ASR 0.6B), so one model is enough.
+- "Open First-run setup" on the first screen lets you choose the speech recognition, translation and text to speech models for each feature and download them in one go.
+  - First-run setup picks the most accurate speech recognition model your PC can use. With the screen in Japanese, your own voice uses a Japanese model (Parakeet TDT-CTC 0.6B ja), and Listening gets a model that tells the language it hears (Qwen3-ASR 1.7B when your GPU has room for it, otherwise Qwen3-ASR 0.6B) too, so that it captions the other side in any language.
+  - First-run setup prepares what your uses need. With Listening alone (Silent, or Captions and reading support), it takes one model that tells the language (Qwen3-ASR 1.7B or 0.6B, as above), so one model is enough. A feature your uses do not need starts with no model chosen, the voice changer and chat reading lead to their own pages, and with Silent, text to speech starts at the model recommended for your language when your PC has the GPU it needs.
   - A model already on your PC is checked and used, not downloaded.
 - For the translation model alone, the icon beside the Translation switch ("Review the translation model download") downloads it too.
 
 Either way, check the license and size and agree before the download. When it finishes, turn on "Translation".
 
-Setup does not open by itself. Until you finish it, the "Open setup" line on the first screen stands out. After "Done", the main screen's switches for the features you prepared ("Mic input" and "Listening", "Translation", "Text to speech (TTS)") are outlined in lilac until you turn them on. Setup never turns a switch on or changes a setting.
+After its first opening, First-run setup opens from the first screen. Until you finish it, the "Open First-run setup" line on the first screen stands out. After "Done", the main screen's switches for the features you prepared ("Mic input" and "Listening", "Translation", "Text to speech (TTS)") are outlined in lilac until you turn one of them on, or for 30 seconds. First-run setup never turns a switch on or changes a setting.
 
 Type in the box at the bottom and send. The original and its translation appear in the log, and the same text appears in the VRChat chatbox.
 
@@ -51,35 +63,42 @@ Type in the box at the bottom and send. The original and its translation appear 
 To use an external translation API, enter its key under Settings → "Translation" → "More settings", then choose it under "Translator" on the main screen. See [Translation](../features/translation).
 :::
 
-"Before you start", which the main screen shows while the conversation log is empty, lists what is left to prepare. While speech recognition or translation is not ready, it shows "Open setup".
+"Before you start", which the main screen shows while the conversation log is empty, lists what is left to prepare. While speech recognition or translation is not ready, it shows "Open First-run setup".
 
 ## 5. Choose your microphone and speaker
 
 Do this before you use a voice feature (captions, text to speech, the voice changer). Open the settings with the gear at the bottom left of the main screen.
 
-- For captions with "Local (speech.cpp)", choose the microphone and what Listening hears under "Speech recognition (ASR)" → "More settings" → "Realtime captions", in "Microphone input" and "Listening output". At first they follow the system's defaults ([Speech recognition (ASR) and realtime captions](../features/transcription)). The rows under the microphone and the speaker on the "Device" page open these fields too.
-- "Mic" and "Speaker" under "Device" are used by the cloud speech recognition engines. "Mic" is also where the voice changer's "Input to forward" starts. On Linux it lists PipeWire inputs.
+- "Mic" and "Speaker" under "Device" are what speech recognition listens to, with every engine: the cloud engines record them, and the captions of "Local (speech.cpp)" follow them. "Mic" is also where the voice changer's "Input to forward" starts. On Linux it lists PipeWire inputs, and the captions hear the system's default output.
+- To caption another input for the captions only, override it under "Speech recognition (ASR)" → "More settings" → "Realtime captions", in "Microphone" and "Listening output" ([Speech recognition (ASR) and realtime captions](../features/transcription)). While an override is set, a row under the microphone or the speaker on the "Device" page says which input the captions listen to, and opens the field. It is not shown while an API engine is chosen, which records the "Device" page's microphone and speaker.
 
 "Auto select" follows the default microphone. On Windows, automatic speaker selection can also follow the output that is playing sound.
 
 ## 6. Show the features you use
 
-At the top of the settings menu, "Used for" lets you choose how you use ASTAROT. The main screen's switches and the settings menu then show only the features those uses need.
+At the top of the settings menu, "Used for" says where you use ASTAROT and what for, on one line ("VR · Translation"). Press it to change them. The main screen's switches, the settings menu and the settings pages then show what those choices need.
 
-| Use | What it is for |
+![The "Used for" lists open at the top of the settings menu](/screenshots/en/usage-presets.webp)
+
+| Where | What it shows |
 |---|---|
-| Basic | Your voice, recognized and translated, to the captions and the chatbox. A new install starts here |
-| Nonverbal | Talk in text without speaking; read others' voices and chat |
-| Multilingual conversation | Talk by voice with people of several languages |
-| Voice changer (RVC) | Talk in a changed voice, with or without translation |
-| Everything | Every feature and page. An update from an earlier version starts here |
+| VR | SteamVR's captions and what goes with them. The desktop captions and the hexagram are in "More settings" |
+| Desktop | The desktop captions, the hexagram and the keys for a keyboard. SteamVR's captions are folded away |
+| VR and desktop | Both. A new install and an update start here |
 
-- Pick as many as you like. What any of them needs is shown.
-- Changing the uses turns no feature on or off and changes no setting. The switch of a feature that is on is shown whatever you pick.
-- "Other features" under the switches shows the hidden ones. The settings search still finds hidden pages.
+| What for | What it shows |
+|---|---|
+| Translation | Your voice and the other side's, translated, to the captions and the chatbox. A new install starts here |
+| Silent (text and TTS) | Typing and text to speech, with Listening and chat reading for the others |
+| Voice changer (RVC) | The voice changer, with the microphone and the device page |
+| Captions and reading support | Listening and chat reading in the same language, with larger text and the captions' look in sight |
+| Everything | Every switch, page and setting. An update from a version before these uses starts here |
+
+- Pick as many uses as you like. What any of them needs is shown. An update from the uses of 0.7.0 gets uses that show everything the earlier ones showed.
+- Changing them turns no feature on or off and changes no setting. The switch of a feature that is on is shown whatever you pick.
+- "Other features" under the switches shows the hidden ones. With specific uses, "Advanced" and "Experimental" wait under "More pages" at the foot of the settings menu.
+- Inside the pages, what your uses do not need is folded, never removed: for example the APIs you have not set up go under "Add an API or local LLM". A setting you turned on or changed stays in sight, and the settings search still finds everything.
 - Each settings page starts with what you need first. What you set once is under the page's "More settings".
-
-The names of the uses may change after we hear from people who tried them.
 
 ## Next
 

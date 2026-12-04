@@ -1,13 +1,10 @@
+// The controllers any window may draw: the ones the shell draws in every desktop window
+// (WindowShell) and the VR panel's (VrApp). What runs the app in the main window is
+// MainRuntimeControllers (#1335).
 export { KeyEventController } from "./KeyEventController";
-export { StartPythonController } from "./StartPythonController";
-export { GlobalHotKeyController } from "./GlobalHotKeyController";
 export { UiLanguageController } from "./UiLanguageController";
-export { ConfigPageCloseTriggerController } from "./ConfigPageCloseTriggerController";
 export { UiSizeController } from "./UiSizeController";
 export { FontFamilyController } from "./FontFamilyController";
 export { ThemeController } from "./ThemeController";
 export { TransparencyController } from "./TransparencyController";
 export { CornerRadiusController } from "./CornerRadiusController";
-export { VrPanelSyncController } from "./VrPanelSyncController";
-export { OcrSharedWindowController } from "./OcrSharedWindowController";
-export { AppUpdateController } from "./AppUpdateController";

@@ -1,5 +1,6 @@
 //! Ports of `tests/voice/test_source_bridge.py`, with a substitute system.
 
+use crate::code::Code;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 
@@ -82,7 +83,7 @@ impl BridgeSystem for Fake {
     fn read_graph(&self, _: Option<f64>) -> Result<Arc<Graph>> {
         let data = lock(&self.data);
         if data.query_error {
-            return Err(Error::runtime("source_bridge_graph_unavailable"));
+            return Err(Error::new(Code::SourceBridgeGraphUnavailable));
         }
         Ok(Arc::new(data.graph.clone()))
     }
@@ -248,7 +249,7 @@ fn stop_invalidates_blocked_work_and_blocks_overlap() {
         let before = Instant::now();
         bridge.stop();
         assert!(before.elapsed() < Duration::from_millis(100));
-        assert_eq!(bridge.start(None, None).unwrap_err(), Error::runtime("source_bridge_stopping"));
+        assert_eq!(bridge.start(None, None).unwrap_err(), Error::new(Code::SourceBridgeStopping));
         if at == "unmute" {
             assert!(fake.child_ended(0));
         }

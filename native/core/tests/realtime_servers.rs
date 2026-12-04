@@ -2,7 +2,9 @@
 //! Listening's own while Listening has a model of its own, each started by its switch alone; and
 //! Listening refused when its model does not fit beside Mic input's (decided on 2026-11-27). A
 //! switch that still waits for its server does not hold up the end of the run (#1340). Nothing
-//! turns that off: a saved choice not to start the servers is left out (#1396).
+//! turns that off: a saved choice not to start the servers is left out (#1396). With the choice
+//! to start them at launch, the launch starts them before any switch, and each switch takes its
+//! own over (#1154).
 //!
 //! The servers are the stand-in executable (`tests/fixture/fake_speech.rs`), which leaves
 //! `MODEL.started` when a server runs that model. It does not speak the Realtime API, so a session
@@ -17,7 +19,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use astarot_core::config::Platform;
-use astarot_core::controller::Services;
 use astarot_transcription::capture::Source;
 
 struct Run {
@@ -30,21 +31,26 @@ impl Run {
     /// Linux, where the main switches run realtime recognition, on the bundled server with Mic
     /// input's model `mic` and Listening's `listening` ("" for none of its own).
     fn start(mic: &str, listening: &str) -> Run {
-        Run::with(mic, listening, Duration::from_secs(10), true)
+        Run::with(mic, listening, Duration::from_secs(10), true, false)
     }
 
     /// [`Run::start`] with the servers' own start timeout.
     fn with_start_timeout(mic: &str, listening: &str, start_timeout: Duration) -> Run {
-        Run::with(mic, listening, start_timeout, true)
+        Run::with(mic, listening, start_timeout, true, false)
     }
 
     /// [`Run::start`] from settings an earlier version saved with "Start the bundled ASR server
     /// when a switch is turned on" off (`start_server`), the setting #1396 removed.
     fn saved_with_start_server_off(mic: &str, listening: &str) -> Run {
-        Run::with(mic, listening, Duration::from_secs(10), false)
+        Run::with(mic, listening, Duration::from_secs(10), false, false)
     }
 
-    fn with(mic: &str, listening: &str, start_timeout: Duration, start_server: bool) -> Run {
+    /// [`Run::start`] with the servers started at launch (#1154).
+    fn started_at_launch(mic: &str, listening: &str) -> Run {
+        Run::with(mic, listening, Duration::from_secs(10), true, true)
+    }
+
+    fn with(mic: &str, listening: &str, start_timeout: Duration, start_server: bool, at_launch: bool) -> Run {
         let models = tempfile::tempdir().unwrap();
         let gguf = |name: &str| {
             if name.is_empty() {
@@ -67,6 +73,7 @@ impl Run {
                 "vocabulary": { "builtin": true, "terms": [] },
             },
             "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "japanese": empty, "multilingual": empty, "asr": asr } },
+            "START_SPEECH_SERVERS_AT_LAUNCH": at_launch,
         });
         let capture = FakeCapture::new();
         capture.add_endpoint(Source::Mic, "alsa.mic", "USB Mic");
@@ -74,15 +81,14 @@ impl Run {
         capture.set_default(Source::Mic, Some("alsa.mic"));
         capture.set_default(Source::Speaker, Some("alsa.out"));
         let fake = env!("CARGO_BIN_EXE_fake-speech-core");
-        let services = Services {
-            transcription_capture: capture.factory(),
-            speech_server_launch: Arc::new(move |_| {
+        let services = Setup::default().services.with(|s| {
+            s.transcription.capture = capture.factory();
+            s.speech_server_launch = Arc::new(move |_| {
                 let mut launch = astarot_speech_server::server::Launch::fixed(fake);
                 launch.start_timeout = start_timeout;
                 launch
-            }),
-            ..Setup::default().services
-        };
+            });
+        });
         let ui = Ui::with(Setup { saved: Some(saved), services, platform: Platform::Linux, ..Setup::default() });
         ui.ready();
         Run { ui, models, _capture: capture }
@@ -91,6 +97,11 @@ impl Run {
     /// Whether a server ran the model `name`.
     fn ran(&self, name: &str) -> bool {
         Path::new(&self.models.path().join(format!("{name}.gguf.started"))).exists()
+    }
+
+    /// The process of the last server that ran the model `name`.
+    fn process(&self, name: &str) -> String {
+        std::fs::read_to_string(self.models.path().join(format!("{name}.gguf.started"))).unwrap_or_default()
     }
 
     /// Turns a switch on and waits for its answer.
@@ -157,6 +168,52 @@ fn listening_starts_and_stops_its_own_server_whatever_an_earlier_version_saved()
     run.ui.stop();
 }
 
+// #1154 ("B" of the model decided on 2026-11-28): with the choice on, the launch starts the server
+// of each switch, Mic input's and Listening's own, and turns no switch on. Each switch takes its own
+// server over when it is turned on, without a second start, and stops it when it is turned off, as
+// one it started (#1396); a server the launch started for the other switch stays until that one
+// takes it. Off (the default), the launch starts nothing.
+#[test]
+fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
+    let run = Run::started_at_launch("asr_mic", "asr_listen");
+    assert_eq!(run.ui.ok("/get/data/start_speech_servers_at_launch", None), true);
+    common::net::eventually("both servers are ready", || {
+        let state = run.state();
+        state["asr"]["state"] == "ready" && state["asr_listening"]["state"] == "ready"
+    });
+    let (mic, listening) = (run.process("asr_mic"), run.process("asr_listen"));
+    assert!(!mic.is_empty() && !listening.is_empty(), "both servers ran");
+    let turned_on = |line: &Value| line["endpoint"].as_str().is_some_and(|endpoint| endpoint.starts_with("/set/enable/transcription_"));
+    assert!(!run.ui.lines().iter().any(turned_on), "no switch turned on");
+
+    let answer = run.turn_on(LISTENING);
+    let reason = answer["result"]["details"]["reason"].as_str().unwrap_or_default().to_string();
+    assert!(!reason.starts_with("speech_server_"), "{answer}");
+    assert_eq!(run.process("asr_listen"), listening, "Listening used the launch's server");
+    assert_eq!(run.ui.ok("/set/disable/transcription_receive", None), false);
+    common::net::eventually("Listening's server stops with its switch", || down(&run.state()["asr_listening"]));
+    assert_eq!(run.state()["asr"]["state"], "ready", "Mic input's server waits for its own switch");
+
+    run.turn_on(MIC);
+    assert_eq!(run.process("asr_mic"), mic, "Mic input used the launch's server");
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    common::net::eventually("Mic input's server stops with its switch", || down(&run.state()["asr"]));
+    run.ui.stop();
+
+    let run = Run::start("asr_mic", "asr_listen");
+    assert_eq!(run.ui.ok("/get/data/start_speech_servers_at_launch", None), false);
+    run.ui.stop();
+}
+
+// #1154: with Listening on Mic input's model, the launch starts the one server both use.
+#[test]
+fn the_launch_starts_one_server_for_a_shared_model() {
+    let run = Run::started_at_launch("asr_mic", "");
+    common::net::eventually("Mic input's server is ready", || run.state()["asr"]["state"] == "ready");
+    assert_eq!(run.state()["asr_listening"]["generation"], 0, "Listening's own server never started");
+    run.ui.stop();
+}
+
 // Decision 3 of #1242: Listening's own model that does not fit in memory beside Mic input's is
 // refused with its own reason, so that the switch can offer one model for both; nothing else
 // changes. Alone, the same failure is the server's own.
@@ -220,4 +277,271 @@ fn the_end_of_the_run_does_not_wait_for_a_switch_that_waits_for_its_server() {
     let answer = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
     assert_eq!(answer["result"]["details"]["reason"], "realtime_stale_start", "{answer}");
     run.ui.stop();
+}
+
+// #1393: while a switch waits for the server it started, the source's state says how far the
+// start has come (`server_stage`), and the other source's says nothing. The source's stop, which
+// does not wait behind the switch's start as its OFF does, ends the wait as a stale start and
+// leaves no stage behind; the next ON waits again, and once the server is ready the stage gives
+// way to the session's own state.
+#[test]
+fn a_switch_that_waits_for_its_server_says_how_far_it_has_come() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    let stages = || {
+        let state = run.ui.ok("/get/data/realtime_asr_state", None);
+        (state["mic"]["server_stage"].clone(), state["speaker"]["server_stage"].clone())
+    };
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("Mic input's wait says the model loads", || stages() == (json!("loading"), Value::Null));
+    run.ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "mic" })));
+    let answer = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_stale_start", "{answer}");
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    common::net::eventually("the cancelled start's server stops", || run.state()["asr"]["state"] == "stopped");
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("the next ON waits again", || stages() == (json!("loading"), Value::Null));
+    std::fs::write(run.models.path().join("asr_gate.gguf.go"), b"").unwrap();
+    run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(stages(), (Value::Null, Value::Null));
+    run.ui.stop();
+}
+
+// #1393: a start refused while its switch waited for its server (here the server fails to load its
+// model) leaves no stage behind: the switch says its refusal, not a wait.
+#[test]
+fn a_refused_start_leaves_no_stage_behind() {
+    let run = Run::start("asr_oom", "");
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_out_of_memory", "{answer}");
+    let state = run.ui.ok("/get/data/realtime_asr_state", None);
+    assert_eq!((state["mic"]["server_stage"].clone(), state["speaker"]["server_stage"].clone()), (Value::Null, Value::Null), "{state}");
+    run.ui.stop();
+}
+
+// #1476: what the main switches read of Settings' requests. Settings turns a switch off while it is
+// open (`{"reason": "settings_pause"}`) and on again when it closes (`{"reason": "settings_resume"}`).
+// A switch it paused, whose bundled server Settings then stopped, is not turned on again: the
+// resume answers false and starts nothing, once. Any other OFF is a plain OFF, and any other ON a
+// plain ON that starts the server again. The other fields of a request are not read.
+#[test]
+fn a_switch_settings_paused_stays_off_once_settings_stopped_its_server() {
+    let pause = json!({ "reason": "settings_pause" });
+    let resume = json!({ "reason": "settings_resume" });
+    for (off, on, resumed) in [
+        (pause.clone(), resume.clone(), false),
+        (json!({ "reason": "settings_pause", "other": 1 }), json!({ "reason": "settings_resume", "other": 1 }), false),
+        (json!({ "reason": "Settings_pause" }), resume.clone(), true),
+        (json!({ "reason": 1 }), resume.clone(), true),
+        (json!("settings_pause"), resume.clone(), true),
+        (Value::Null, resume.clone(), true),
+        (pause.clone(), json!({ "reason": "settings_resume " }), true),
+        (pause.clone(), json!("settings_resume"), true),
+        (pause.clone(), Value::Null, true),
+    ] {
+        let run = Run::start("asr_mic", "");
+        // Started from Settings, the server stays when the switch's start fails (the stand-in
+        // lists no models), and it is Settings' to stop.
+        run.ui.ok("/run/start_speech_server", Some(json!({ "profile": "asr", "generation": 0 })));
+        common::net::eventually("Mic input's server is ready", || run.state()["asr"]["state"] == "ready");
+        run.turn_on(MIC);
+        let answer = run.ui.request("/set/disable/transcription_send", Some(off.clone()));
+        assert_eq!((answer["status"].clone(), answer["result"].clone()), (json!(200), json!(false)), "{off}");
+        run.ui.ok("/run/stop_speech_server", Some(json!({ "profile": "asr" })));
+        common::net::eventually("the server stopped", || run.state()["asr"]["state"] == "stopped");
+        std::fs::remove_file(run.models.path().join("asr_mic.gguf.started")).unwrap();
+        let answer = run.ui.request(MIC, Some(on.clone()));
+        if resumed {
+            assert!(run.ran("asr_mic"), "{off} then {on} starts the server again: {answer}");
+        } else {
+            assert_eq!((answer["status"].clone(), answer["result"].clone()), (json!(200), json!(false)), "{off} then {on}");
+            assert!(!run.ran("asr_mic"), "{off} then {on} starts nothing");
+            run.ui.request(MIC, Some(on.clone()));
+            assert!(run.ran("asr_mic"), "the next {on} is a plain ON");
+        }
+        run.ui.stop();
+    }
+}
+
+/// Points Mic input's model at `path` and saves the settings, as the Settings page does.
+fn use_mic_model(run: &Run, path: &str) {
+    let mut settings = run.ui.ok("/get/data/speech_server_settings", None);
+    settings.as_object_mut().unwrap().remove("profile_order");
+    settings["profiles"]["asr"]["model"] = json!(path);
+    run.ui.ok("/set/data/speech_server_settings", Some(settings));
+}
+
+/// The file of the catalog's first recognition model where a download publishes it, written with
+/// `content`, and that model's id.
+fn published_recognizer(run: &Run, content: &[u8]) -> (String, String) {
+    let catalog = run.ui.ok("/get/data/model_download_catalog", None);
+    let row = catalog["models"].as_array().unwrap().iter().find(|row| row["target"] == "asr").unwrap().clone();
+    let folder = Path::new(row["destination"].as_str().unwrap()).to_path_buf();
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(row["artifacts"][0]["filename"].as_str().unwrap());
+    std::fs::write(&path, content).unwrap();
+    (row["id"].as_str().unwrap().to_owned(), path.to_str().unwrap().to_owned())
+}
+
+fn unreadable(run: &Run) -> Value {
+    run.ui.ok("/get/data/model_download_state", None)["unreadable"].clone()
+}
+
+// #517: a model file speech.cpp cannot read refuses the switch with its own reason, not the general
+// one, and when the catalog published that file, its download is marked to be got again. Nothing is
+// downloaded or removed: the download asks for the consent first. (The stand-in reads a file that
+// begins with "GGUF DAMAGED" as speech.cpp reads one cut short.)
+#[test]
+fn a_model_file_the_server_cannot_read_is_named_and_its_download_marked() {
+    let run = Run::start("asr_mic", "");
+    // A model of one's own: the reason, and nothing to mark.
+    let own = run.models.path().join("asr_own.gguf");
+    std::fs::write(&own, b"GGUF DAMAGED").unwrap();
+    use_mic_model(&run, own.to_str().unwrap());
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_unreadable", "{answer}");
+    assert_eq!(unreadable(&run), json!([]));
+
+    // The catalog's file: marked by the time the switch is refused.
+    let (id, path) = published_recognizer(&run, b"GGUF DAMAGED");
+    use_mic_model(&run, &path);
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_unreadable", "{answer}");
+    assert_eq!(unreadable(&run), json!([id]));
+    assert_eq!(std::fs::read(&path).unwrap(), b"GGUF DAMAGED", "the file stays as it is");
+    run.ui.stop();
+}
+
+// #517: a catalog file that does not begin as GGUF (damaged at its start) is refused before any
+// server starts, as before, and its download is marked too.
+#[test]
+fn a_downloaded_file_that_is_not_gguf_is_refused_and_its_download_marked() {
+    let run = Run::start("asr_mic", "");
+    let (id, path) = published_recognizer(&run, b"\0\0\0\0 not a model");
+    use_mic_model(&run, &path);
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_invalid", "{answer}");
+    assert_eq!(unreadable(&run), json!([id]));
+    run.ui.stop();
+}
+
+// #517: a server that ends because it cannot read its model marks the download whoever started it,
+// here Settings' Start, with no switch waiting for it.
+#[test]
+fn a_server_started_from_settings_marks_the_download_it_cannot_read() {
+    let run = Run::start("asr_mic", "");
+    let (id, path) = published_recognizer(&run, b"GGUF DAMAGED");
+    use_mic_model(&run, &path);
+    let generation = run.state()["asr"]["generation"].clone();
+    run.ui.ok("/run/start_speech_server", Some(json!({ "profile": "asr", "generation": generation })));
+    common::net::eventually("the download is marked", || unreadable(&run) == json!([id]));
+    assert_eq!(run.state()["asr"]["error_code"], "speech_server_model_unreadable");
+    run.ui.stop();
+}
+
+/// A local Talk AI service that says it is ready and then listens until the run ends.
+fn talk_service() -> String {
+    use tungstenite::Message;
+    let listen = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listen.accept() else { return };
+        let Ok(mut socket) = tungstenite::accept(stream) else { return };
+        let _ = socket.send(Message::text(r#"{"type":"session.created","session":{}}"#));
+        let _ = socket.read();
+        let _ = socket.send(Message::text(r#"{"type":"session.updated","session":{}}"#));
+        while socket.read().is_ok_and(|message| !message.is_close()) {}
+    });
+    address
+}
+
+// #1344: Talk AI takes the microphone from Mic input's switch while the switch still waits for its
+// server, without waiting for that wait (the talk lock used to be held across it, up to the
+// server's start timeout). The switch gives up, the recognition stays refused while the
+// conversation holds the microphone, and the end of the run does not wait for either.
+#[test]
+fn talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    let address = talk_service();
+    run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let session = run.ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+    );
+    common::net::eventually("the conversation is ready", || run.ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
+
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("Mic input's server is launched", || run.ran("asr_gate"));
+    let asked = Instant::now();
+    let audio = run.ui.request(
+        "/set/enable/talk_ai_audio",
+        Some(json!({ "session_id": session["session_id"], "indicator_visible": true })),
+    );
+    assert_eq!(audio["status"], 200, "{audio}");
+    assert!(asked.elapsed() < Duration::from_secs(5), "Talk AI waited for the switch ({:?})", asked.elapsed());
+    // The switch goes back and says why, as when it is turned on during the conversation.
+    let switch = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!((switch["status"].clone(), error_code(&switch)), (json!(409), "talk_microphone_in_use"), "{switch}");
+    assert_eq!(run.ui.ok("/get/data/talk_ai_status", None)["sending_audio"], true);
+
+    let refused = run.ui.request(MIC, None);
+    assert_eq!((refused["status"].clone(), error_code(&refused)), (json!(409), "talk_microphone_in_use"), "{refused}");
+
+    let stopping = Instant::now();
+    assert!(run.ui.backend.kill_and_wait(Duration::from_secs(20)), "the end of the run waited ({:?})", stopping.elapsed());
+    run.ui.stop();
+}
+
+// #1344: the other way round. While a conversation holds the microphone, Mic input's switch is
+// refused at once; once the conversation ends, the switch starts its server again.
+#[test]
+fn the_switch_is_refused_while_talk_ai_holds_the_microphone_and_works_after() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    let address = talk_service();
+    run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+    run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+    let session = run.ui.ok(
+        "/set/enable/talk_ai",
+        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+    );
+    common::net::eventually("the conversation is ready", || run.ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
+    run.ui.ok("/set/enable/talk_ai_audio", Some(json!({ "session_id": session["session_id"], "indicator_visible": true })));
+
+    let refused = run.ui.request(MIC, None);
+    assert_eq!(error_code(&refused), "talk_microphone_in_use", "{refused}");
+    assert!(!run.ran("asr_gate"), "a refused switch starts no server");
+
+    run.ui.ok("/set/disable/talk_ai", None);
+    let mark = run.ui.send(MIC, None);
+    common::net::eventually("Mic input's server is launched", || run.ran("asr_gate"));
+    assert!(run.ui.backend.kill_and_wait(Duration::from_secs(20)));
+    let switch = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
+    assert_eq!(switch["result"]["details"]["reason"], "realtime_stale_start", "{switch}");
+    run.ui.stop();
+}
+
+// #1344: the end of the run comes while Mic input's switch waits for its server and Talk AI takes
+// the microphone from it, both still in flight. The stop neither waits for them nor deadlocks
+// with them, a few times over to give the races a chance.
+#[test]
+fn the_run_ends_at_once_while_a_switch_and_talk_ai_take_the_microphone() {
+    for round in 0..3 {
+        let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+        let address = talk_service();
+        run.ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
+        run.ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
+        let session = run.ui.ok(
+            "/set/enable/talk_ai",
+            Some(json!({ "provider": "vllm_omni", "destination": address, "consent": { "audio": true } })),
+        );
+        common::net::eventually("the conversation is ready", || run.ui.ok("/get/data/talk_ai_status", None)["phase"] == "ready");
+        run.ui.send(MIC, None);
+        common::net::eventually("Mic input's server is launched", || run.ran("asr_gate"));
+        run.ui.send("/set/enable/talk_ai_audio", Some(json!({ "session_id": session["session_id"], "indicator_visible": true })));
+        let stopping = Instant::now();
+        assert!(run.ui.backend.kill_and_wait(Duration::from_secs(20)), "round {round}: the end of the run waited ({:?})", stopping.elapsed());
+        assert!(stopping.elapsed() < Duration::from_secs(10), "round {round}: the stop took {:?}", stopping.elapsed());
+        run.ui.stop();
+    }
 }

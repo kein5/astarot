@@ -14,45 +14,22 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Read candidate version
+    # The version, checked against src-tauri/tauri.conf.json, as VERSION for the next steps
+    # (release.yml's candidate job runs the same script).
+    - name: Read and check candidate version
       shell: pwsh
-      run: |  # zizmor: ignore[github-env] VERSION must match a strict version pattern first
-        $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-        # Keep the single-line GITHUB_ENV assignment and artifact paths bounded.
-        if ($version -isnot [string] -or $version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z') {
-          throw 'package.json must contain a single version string such as 1.2.3 or 1.2.3-beta.1'
-        }
-        "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
-    - name: Verify candidate version numbers match
-      shell: pwsh
-      run: |
-        $expected = $env:VERSION
-        $failed = $false
-
-        $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
-        if ($pkgVersion -ne $expected) {
-          Write-Host "::error::package.json version ($pkgVersion) does not match candidate version ($expected)"
-          $failed = $true
-        }
-
-        $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-        if ($tauriVersion -ne $expected) {
-          Write-Host "::error::src-tauri/tauri.conf.json version ($tauriVersion) does not match candidate version ($expected)"
-          $failed = $true
-        }
-
-        if ($failed) {
-          Write-Host "::error::Version mismatch detected. Set every version field to $expected before building."
-          exit 1
-        }
+      run: ./tools/ci/candidate_version.ps1
 
     # Node, uv, Python and Rust at the versions in mise.toml and mise.lock. Python runs the build
-    # tools; no Python is packaged.
+    # tools; no Python is packaged. A manual run builds the release candidate, so it installs the
+    # tools afresh instead of restoring them from the Actions cache.
     - name: Set up the toolchains
-      uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+      uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
       with:
         version: 2026.11.8
+        install_args: node uv python rust
+        cache: ${{ github.event_name == 'pull_request' }}
+        cache_save: ${{ github.ref == 'refs/heads/develop' }}
 
     - name: Keep uv on mise's Python
       shell: pwsh
@@ -60,19 +37,21 @@ runs:
         "UV_PYTHON_PREFERENCE=only-system" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
         "UV_PYTHON_DOWNLOADS=never" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-    - name: Cache Rust build
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      with:
-        workspaces: src-tauri -> target
-        shared-key: windows-tauri
-
+    # No package's install script runs; package.json has none of its own.
     - name: Install dependencies
       shell: pwsh
-      run: npm ci
+      run: npm ci --ignore-scripts
 
+    # tqdm for tools/zip.py, as uv.lock pins it (pyproject.toml's windows-package group): wheels
+    # only, each checked against its hash.
     - name: Install packaging helper
       shell: pwsh
-      run: uv pip install --system tqdm
+      run: |
+        $requirements = Join-Path $env:RUNNER_TEMP windows-package-requirements.txt
+        uv export --frozen --no-header --no-annotate --format requirements-txt --no-emit-project --only-group windows-package --output-file $requirements
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        uv pip install --system --require-hashes --no-build -r $requirements
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Build and package ${{ inputs.package }}
       shell: pwsh

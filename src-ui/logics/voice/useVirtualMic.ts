@@ -1,6 +1,6 @@
-import { atom, useAtom, useStore } from "jotai";
-import { useCallback } from "react";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { requestCommand, sendCommand } from "../common/ipcClient.ts";
+import { SAYS_REFUSAL, refusalOf, wasSent } from "../errors/featureRefusal.ts";
+import { createDomainStore } from "../state/createDomainStore.ts";
 import { normalizeVirtualMicStatus, normalizeVirtualMicResult, normalizeVirtualMicLevel } from "./virtualMic.ts";
 import type { VirtualMicLevelReply, VirtualMicResult, VirtualMicResultReply, VirtualMicStatus, VirtualMicStatusReply } from "./virtualMic.ts";
 
@@ -13,68 +13,73 @@ export interface VirtualMicCheck {
     error: string | null;
 }
 
-// The virtual microphone guide and its check on Windows (#321).
-// notice: the engine's VIRTUAL_MIC_NOTICE_PENDING as sent (null: not known yet). Since #943 the
-// guide never opens by itself, so nothing reads it to open the guide.
-// status: the cables found and the TTS output (null: not read yet).
-// check: the test tone's phase, its live level and its outcome.
-// opened: the user opened the guide (the first-run setup's row or the TTS settings).
-const noticeAtom = atom<boolean | null>(null);
-const statusAtom = atom<VirtualMicStatus | null>(null);
 const IDLE: VirtualMicCheck = { phase: "idle", playback: null, level: 0, result: null, error: null };
-const checkAtom = atom(IDLE);
-const openedAtom = atom(false);
+// The virtual microphone guide and its check on Windows (#321).
+export const virtualMic = createDomainStore<{ notice: boolean | null; status: VirtualMicStatus | null; check: VirtualMicCheck; opened: boolean }>(
+    "virtualMic", {
+        // The engine's VIRTUAL_MIC_NOTICE_PENDING as sent (null: not known yet). Since #943 the guide
+        // never opens by itself, so nothing reads it to open the guide.
+        notice: null,
+        // The cables found and the TTS output (null: not read yet).
+        status: null,
+        // The test tone's phase, its live level and its outcome.
+        check: IDLE,
+        // The user opened the guide (the first-run setup's row or the TTS settings).
+        opened: false,
+    });
 
-export const useVirtualMic = () => {
-    const atoms = useStore();
-    const [notice, setNotice] = useAtom(noticeAtom);
-    const [status, setStatus] = useAtom(statusAtom);
-    const [check, setCheck] = useAtom(checkAtom);
-    const [opened, setOpened] = useAtom(openedAtom);
-    const { asyncStdoutToPython } = useStdoutToPython();
-
-    const updateNotice = useCallback((value: unknown) => setNotice(value === true), [setNotice]);
-    const updateStatus = useCallback((value: VirtualMicStatusReply) => setStatus(normalizeVirtualMicStatus(value)), [setStatus]);
-    // Only the check under way moves the meter; a late level from an earlier one does not.
-    const updateLevel = useCallback((value: VirtualMicLevelReply) => {
-        const level = normalizeVirtualMicLevel(value);
-        if (!level) return;
-        setCheck(previous => previous.phase === "running" && previous.playback === level.playback
-            ? { ...previous, level: level.level } : previous);
-    }, [setCheck]);
-    const updateResult = useCallback((value: VirtualMicResultReply) => {
-        const result = normalizeVirtualMicResult(value);
-        setCheck(previous => previous.phase !== "running" ? previous
-            : result ? { ...previous, phase: "done", level: 0, result, error: null }
-                : { ...previous, phase: "failed", level: 0, error: "invalid" });
-    }, [setCheck]);
-    const failCheck = useCallback((code: unknown) => {
-        setCheck(previous => previous.phase !== "running" ? previous
-            : { ...previous, phase: "failed", level: 0, error: typeof code === "string" && code ? code : "failed" });
-    }, [setCheck]);
-
-    const refreshStatus = useCallback(() => asyncStdoutToPython("/get/data/virtual_mic_status"), [asyncStdoutToPython]);
-    const startCheck = useCallback(async (playback: unknown) => {
-        // The store, not this render's value: a second press may come before the next render.
-        if (atoms.get(checkAtom).phase === "running" || typeof playback !== "string") return false;
-        setCheck({ ...IDLE, phase: "running", playback });
-        const sent = await asyncStdoutToPython("/run/virtual_mic_test", { playback });
-        if (sent === false) failCheck("backend_unavailable");
-        return sent;
-    }, [atoms, setCheck, asyncStdoutToPython, failCheck]);
-    const resetCheck = useCallback(() => setCheck(IDLE), [setCheck]);
-
-    const openGuide = useCallback(() => setOpened(true), [setOpened]);
-    const closeGuide = useCallback(() => { setOpened(false); setCheck(IDLE); }, [setOpened, setCheck]);
-
-    const reset = useCallback(() => {
-        setNotice(null);
-        setStatus(null);
-        setCheck(IDLE);
-    }, [setNotice, setStatus, setCheck]);
-    // The backend stopped: a check under way can no longer report.
-    const backendStopped = useCallback(() => failCheck("backend_unavailable"), [failCheck]);
-
-    return { notice, status, check, opened, updateNotice, updateStatus, updateLevel, updateResult, failCheck,
-        refreshStatus, startCheck, resetCheck, openGuide, closeGuide, reset, backendStopped };
+const updateNotice = (value: unknown) => virtualMic.set("notice", value === true);
+const updateStatus = (value: VirtualMicStatusReply) => virtualMic.set("status", normalizeVirtualMicStatus(value));
+// Only the check under way moves the meter; a late level from an earlier one does not.
+const updateLevel = (value: VirtualMicLevelReply) => {
+    const level = normalizeVirtualMicLevel(value);
+    if (!level) return;
+    virtualMic.set("check", previous => previous.phase === "running" && previous.playback === level.playback
+        ? { ...previous, level: level.level } : previous);
 };
+const updateResult = (value: VirtualMicResultReply) => {
+    const result = normalizeVirtualMicResult(value);
+    virtualMic.set("check", previous => previous.phase !== "running" ? previous
+        : result ? { ...previous, phase: "done", level: 0, result, error: null }
+            : { ...previous, phase: "failed", level: 0, error: "invalid" });
+};
+export const failCheck = (code: unknown) => {
+    virtualMic.set("check", previous => previous.phase !== "running" ? previous
+        : { ...previous, phase: "failed", level: 0, error: typeof code === "string" && code ? code : "failed" });
+};
+
+const refreshStatus = () => sendCommand("/get/data/virtual_mic_status");
+// The check says its own refusal (errors/featureRefusal.ts); its result comes as the answer.
+const startCheck = async (playback: unknown) => {
+    // The store, not this render's value: a second press may come before the next render.
+    if (virtualMic.get("check").phase === "running" || typeof playback !== "string") return false;
+    virtualMic.set("check", { ...IDLE, phase: "running", playback });
+    const reply = await requestCommand("/run/virtual_mic_test", { playback }, SAYS_REFUSAL);
+    const refusal = refusalOf(reply), sent = wasSent(reply);
+    if (refusal) failCheck(refusal.code);
+    else if (!sent) failCheck("backend_unavailable");
+    return sent;
+};
+const resetCheck = () => virtualMic.set("check", IDLE);
+
+const openGuide = () => virtualMic.set("opened", true);
+const closeGuide = () => { virtualMic.set("opened", false); virtualMic.set("check", IDLE); };
+
+// Whether the user opened the guide stays as it was.
+const reset = () => virtualMic.reset(["notice", "status", "check"]);
+// The backend stopped: a check under way can no longer report.
+const backendStopped = () => failCheck("backend_unavailable");
+
+virtualMic.receive({
+    "/get/data/virtual_mic_notice": updateNotice,
+    "/set/disable/virtual_mic_notice": updateNotice,
+    "/get/data/virtual_mic_status": updateStatus,
+    "/run/virtual_mic_test": updateResult,
+    "/run/virtual_mic_level": updateLevel,
+});
+virtualMic.lifecycle({ backendStopped, backendReady: reset });
+
+export const useVirtualMic = () => ({
+    notice: virtualMic.useValue("notice"), status: virtualMic.useValue("status"), check: virtualMic.useValue("check"), opened: virtualMic.useValue("opened"),
+    updateNotice, updateStatus, updateLevel, updateResult, failCheck, refreshStatus, startCheck, resetCheck, openGuide, closeGuide, reset, backendStopped,
+});

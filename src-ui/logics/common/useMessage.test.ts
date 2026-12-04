@@ -16,12 +16,14 @@ type Sent = [endpoint: string, data: { id?: unknown }];
 async function setup(send: (...args: Sent) => unknown = async () => true, reset: (...args: unknown[]) => unknown = async () => true, i18n: I18n | null = null) {
     // Rendered before loadBridgeRoutes has loaded it, it stops with a TypeError, as rendering undefined did.
     let useMessage: typeof import("./useMessage.ts").useMessage = () => { throw new TypeError("useMessage is not a function"); };
+    let withHeldLine: typeof import("./useMessage.ts").withHeldLine | undefined;
     const writes: Sent[] = [], typingWrites: unknown[] = [], endpoints: unknown[] = [];
     const subject = await loadBridgeRoutes(async ({ runtime, stores }) => {
-        ({ useMessage } = await loadModule<typeof import("./useMessage.ts")>(new URL("./useMessage.ts", import.meta.url), runtime, {
+        ({ useMessage, withHeldLine } = await loadModule<typeof import("./useMessage.ts")>(new URL("./useMessage.ts", import.meta.url), runtime, {
             "@store": stores,
-            ...i18n && { "@useI18n": { useI18n: () => ({ t: i18n.t.bind(i18n), i18n }) } },
-            "@useStdoutToPython": { useStdoutToPython: () => ({ asyncStdoutToPython: (...args: unknown[]) => {
+            // The log's notices take their words from i18next outside React (#1326).
+            i18next: i18n ?? { t: (key: string) => key, exists: () => false },
+            "./ipcClient.ts": { sendCommand: (...args: unknown[]) => {
                 endpoints.push(args[0]);
                 if (args[0] !== "/run/send_message_box") {
                     typingWrites.push(args[0]);
@@ -33,13 +35,13 @@ async function setup(send: (...args: Sent) => unknown = async () => true, reset:
                 const sent: Sent = [endpoint, data];
                 writes.push(sent);
                 return send(...sent);
-            } }) },
+            } },
             "../transcription/useRealtimeASR": {}, "../transcription/realtimeCaptionState": {},
             "./messageLogLimit": { keepRecentLogs },
         }));
         return { useMessage };
     }, i18n);
-    return { ...subject, writes, typingWrites, endpoints, message: subject.runtime.render(useMessage),
+    return { ...subject, writes, typingWrites, endpoints, message: subject.runtime.render(useMessage), withHeldLine,
         rows: () => subject.runtime.store.get(subject.stores.Atom_MessageLogs).data,
         receive: (status: number, result: unknown) => subject.receiveRoutes({ endpoint: "/run/send_message_box", status, result }),
     };
@@ -193,7 +195,7 @@ async function composer(subject: Subject, autoClear = false) {
     runtime.store = subject.runtime.store;
     const { MessageInputBox } = await loadModule<typeof import("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx")>(new URL("../../views/app/main_page/main_section/message_container/message_input_box/MessageInputBox.tsx", import.meta.url), runtime, {
         "@store": subject.stores,
-        "@logics_common": { useMessageActions: () => subject.message },
+        "@logics_common": { useProvidedMessageActions: () => subject.message, withHeldLine: subject.withHeldLine },
         "@logics_configs": { useSettingValue: (name: string) => ({ data: name === "SendMessageButtonType" ? "show" : autoClear }) },
         "@logics_main": { useMessageLogScroll: () => ({ scrollToBottom() {} }) },
         "../../../../../../logics/common/chatboxLength": chatboxLength,
@@ -370,6 +372,16 @@ for (const language of ["en", "ja"]) test(`${language}: a cloud engine's reason 
     for (const code of ENGINE_CAUSES) assert.notEqual(errors[code], errors.ASR_ERROR, code);
 });
 
+// The core says what the word filter caught in English only (native/core/src/controller/messages.rs).
+test("a word the filter caught is logged as the core's message", async () => {
+    const translation = readLocale("ja");
+    const i18n = i18next.createInstance();
+    await i18n.init({ lng: "ja", resources: { ja: { translation } }, interpolation: { escapeValue: false } });
+    const subject = await setup(undefined, undefined, i18n);
+    subject.receiveRoutes({ status: 200, endpoint: "/run/word_filter", result: { message: "Detected by word filter: hello" } });
+    assert.deepEqual(subject.rows().map(row => [row.category, row.messages.original.message]), [["system", "Detected by word filter: hello"]]);
+});
+
 for (const accepted of [true, false]) test(`holding Enter and duplicate clicks send once until handoff settles (${accepted})`, async () => {
     // The id the browser gives; the component never reads it.
     vi.spyOn(globalThis, "setTimeout").mockImplementation(asTimerFunction("setTimeout", () => 0));
@@ -445,6 +457,55 @@ test("history follows row identity through appended rows and partial eviction, t
     input.key("ArrowUp");
     input.key("ArrowDown");
     assert.equal(input.input(), "edited history becomes a draft");
+});
+
+// #1622: a microphone line the user checks before it is sent goes into the message box after what the
+// box holds, and nothing typed there is lost.
+test("a held line goes into the message box after what it holds", async () => {
+    const { withHeldLine } = await setup();
+    assert.ok(withHeldLine);
+    assert.equal(withHeldLine("", "こんにちは"), "こんにちは");
+    assert.equal(withHeldLine("Typed", " hello "), "Typed hello");
+    assert.equal(withHeldLine("Typed  \n", "hello"), "Typed hello");
+    assert.equal(withHeldLine("Typed", "  "), "Typed", "an empty line adds nothing");
+    assert.equal(withHeldLine("   ", "hello"), "hello");
+});
+
+test("#1622: the recorder's line that waits for the user is a row not sent, and goes into the message box", async () => {
+    const subject = await setup();
+    const box = () => subject.runtime.store.get(subject.stores.Atom_MessageInputValue).data;
+    const spoken = (message: string, extra: object = {}) => subject.receiveRoutes({ endpoint: "/run/transcription_send_mic_message", status: 200,
+        result: { original: { message, transliteration: [] }, translations: [], ...extra } });
+    spoken("こんにちは", { delivery_reason: "held" });
+    assert.equal(box(), "こんにちは");
+    spoken("元気ですか", { delivery_reason: "held" });
+    assert.equal(box(), "こんにちは 元気ですか", "a second line waits after the first");
+    spoken("Sent at once");
+    assert.equal(box(), "こんにちは 元気ですか", "a line that went out is not put in the box");
+    assert.deepEqual(subject.rows().map(row => [row.messages.original.message, row.status, row.delivery_reason]), [
+        ["こんにちは", "not_sent", "held"], ["元気ですか", "not_sent", "held"], ["Sent at once", "ok", undefined]]);
+    assert.deepEqual(subject.writes, [], "nothing is sent");
+    const mirrored = decodeLogUpdate(null, encodeLogUpdate(null, { state: "ok", data: subject.rows() }).message);
+    assert.deepEqual(mirrored?.rows, subject.rows(), "the VR panel shows the same rows");
+});
+
+test("#1622: a line put in the box while a sent line is recalled waits after the draft too", async () => {
+    const subject = await setup(), input = await composer(subject);
+    // Test data: a row with only what the history reads.
+    subject.runtime.store.set(subject.stores.Atom_MessageLogs, { state: "ok", data: unchecked<MessageLogRow[]>([sentRow("old", "前の文")]) });
+    input.change("書きかけ");
+    input.key("ArrowUp");
+    assert.equal(input.input(), "前の文");
+    subject.receiveRoutes({ endpoint: "/run/transcription_send_mic_message", status: 200,
+        result: { original: { message: "こんにちは", transliteration: [] }, translations: [], delivery_reason: "held" } });
+    input.render();
+    assert.equal(input.input(), "前の文 こんにちは", "the line is shown after the recalled one");
+    // The held line's own row is the newest sent line; past it, the draft comes back with the line.
+    input.key("ArrowDown");
+    assert.equal(input.input(), "こんにちは");
+    input.key("ArrowDown");
+    assert.equal(input.input(), "書きかけ こんにちは");
+    assert.deepEqual(subject.writes, [], "nothing is sent");
 });
 
 test("a message kept out of the chatbox by the setting keeps that reason on its row, typed or spoken", async () => {

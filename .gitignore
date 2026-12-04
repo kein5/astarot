@@ -1,6 +1,11 @@
 tmp/
 build/
 dist/
+# The Cargo workspace's builds (Cargo.toml). The crates' own target/ folders, from before the
+# workspace (#1353), stay ignored by their .gitignore files.
+/target/
+# cargo-mutants' reports (tools/mutation_changed.py writes them into each crate's folder).
+mutants.out*/
 /tool-dist/
 /annotation_jobs/
 .venv-label-studio/

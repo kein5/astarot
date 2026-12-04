@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, stubGlobals, eventTarget, fieldOf, unchecked } from "../test/hookHarness.ts";
+import { requestClock } from "../test/featureAnswers.ts";
 import { rebaseDraft } from "./draftRebase.ts";
-import type { DraftWrite, SettingsDraft } from "./useSettingsDraft.tsx";
-import type { StdoutResult } from "../common/useStdoutToPython.ts";
+import type { DraftPatchWrite, DraftWrite, SettingsDraft } from "./useSettingsDraft.tsx";
+import type { Answer } from "../common/ipcClient.ts";
 
 // The form the tests edit: a vocabulary and a model.
 interface Vocabulary {
@@ -26,6 +27,27 @@ const draftOf = (form: SettingsDraft<Vocabulary>) => {
 };
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+// The options a write was given, without the save's wait for its answer (`late`), and that wait's time.
+const withoutLate = (options: unknown) => {
+    const { late: _late, ...rest } = unchecked<Record<string, unknown>>(options);
+    return rest;
+};
+const lateOf = (options: unknown) => unchecked<{ late?: { afterMs: number } }>(options).late?.afterMs;
+// The body of the arrow function that starts at `start` in a source: its block, or its expression up
+// to the end of the statement.
+const arrowBody = (text: string, start: number) => {
+    let depth = 0;
+    for (let index = start; index < text.length; index++) {
+        const character = text[index];
+        if ("([{".includes(character)) depth++;
+        else if (")]}".includes(character)) {
+            if (depth === 0) return text.slice(start, index);
+            depth--;
+            if (depth === 0 && character === "}" && text[start] === "{") return text.slice(start, index + 1);
+        } else if (depth === 0 && (character === ";" || (character === "," && text[start] !== "{"))) return text.slice(start, index);
+    }
+    return text.slice(start);
+};
 async function setup(context: TestContext, savedFromResponse?: (result: unknown) => Vocabulary) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), requests: Request[] = [];
@@ -35,12 +57,14 @@ async function setup(context: TestContext, savedFromResponse?: (result: unknown)
     const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
         "./draftRebase": { rebaseDraft }, 
     });
-    // Without patch the form writes its whole draft.
-    const write: DraftWrite<Vocabulary> = value => {
+    // Without patch the form writes its whole draft. Its request keeps the clock the tracker would
+    // (requestClock): the save's wait runs out unless the test answers first.
+    const write: DraftWrite<Vocabulary> = (value, options) => {
         assert.ok(isVocabulary(value), "the form writes its whole draft");
+        const clock = requestClock(options);
         // Test data: the tests answer with only what the draft reads of an answer (status and
         // result), or with false.
-        return new Promise<StdoutResult>(resolve => requests.push({ value, resolve: response => resolve(unchecked<StdoutResult>(response)) }));
+        return new Promise<Answer>(resolve => requests.push({ value, resolve: response => { clock.end(); resolve(unchecked<Answer>(response)); } }));
     };
     const updateError = (value: string | null) => { state.error = value; };
     const render = () => {
@@ -56,7 +80,16 @@ async function setup(context: TestContext, savedFromResponse?: (result: unknown)
         return render();
     };
     render();
-    return { state, requests, render, edit, reply, write };
+    // The hook on a runtime of its own, drawn as the test asks: once is a first render.
+    const fresh = async () => {
+        const own = hooks();
+        context.onTestFinished(() => own.unmount());
+        const loaded = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), own, {
+            "./draftRebase": { rebaseDraft },
+        });
+        return { runtime: own, useSettingsDraft: loaded.useSettingsDraft, write };
+    };
+    return { state, requests, render, edit, reply, write, fresh };
 }
 
 test("a successful write adopts canonical vocabulary and clears saving without a timeout", async context => {
@@ -191,7 +224,7 @@ test("a draft with an edit does not guard leaving the page or the app", async co
         "./draftRebase": { rebaseDraft },
     });
     const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
-    const write: DraftWrite<Vocabulary> = () => new Promise<StdoutResult>(() => {});
+    const write: DraftWrite<Vocabulary> = () => new Promise<Answer>(() => {});
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();
     render().setDraft({ ...saved, model: "new" });
@@ -213,7 +246,7 @@ test("a group that saves by itself saves a choice at once, on leaving, and after
     const write: DraftWrite<Vocabulary> = value => {
         assert.ok(isVocabulary(value));
         sent.push(value);
-        return new Promise<StdoutResult>(resolve => answers.push(response => resolve(unchecked<StdoutResult>(response))));
+        return new Promise<Answer>(resolve => answers.push(response => resolve(unchecked<Answer>(response))));
     };
     const canSave = (draft: Vocabulary) => draft.model !== "";
     const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { write, canSave }));
@@ -260,7 +293,7 @@ test("leaving a group twice in one render saves once", async context => {
         "./draftRebase": { rebaseDraft }, 
     });
     const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
-    const write: DraftWrite<Vocabulary> = value => { sent.push(value); return new Promise<StdoutResult>(() => {}); };
+    const write: DraftWrite<Vocabulary> = value => { sent.push(value); return new Promise<Answer>(() => {}); };
     const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
     render();
     render().setDraft(previous => previous && { ...previous, model: "new" });
@@ -287,7 +320,7 @@ test("a group's element saves a choice at once, a slider when let go and a line 
     const write: DraftWrite<Vocabulary> = value => {
         assert.ok(isVocabulary(value));
         sent.push(value);
-        return new Promise<StdoutResult>(resolve => answers.push(() => resolve(unchecked<StdoutResult>({ status: 200, result: value }))));
+        return new Promise<Answer>(resolve => answers.push(() => resolve(unchecked<Answer>({ status: 200, result: value }))));
     };
     const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
         return runtime.render(() => useSettingsDraft(saved, null, () => {}, { write })); };
@@ -304,6 +337,12 @@ test("a group's element saves a choice at once, a slider when let go and a line 
         ["a slider moved by keys", props => props.onKeyUp({ target: target("INPUT", "range") }), true],
         ["Enter in a line", props => props.onKeyDown({ key: "Enter", target: target("INPUT", "text"), preventDefault() {} }), true],
         ["Enter in a text area", props => props.onKeyDown({ key: "Enter", target: target("TEXTAREA"), preventDefault() {} }), false],
+        // Focus moving from one of the group's fields to another stays in the group; leaving it saves.
+        ["focus moving within the group", props => props.onBlur({ currentTarget: { contains: next => next !== null }, relatedTarget: target("INPUT", "text") }), false],
+        ["focus leaving the group", props => props.onBlur({ currentTarget: { contains: next => next !== null }, relatedTarget: null }), true],
+        // Letting go of anything but a slider saves nothing by itself.
+        ["a press let go on a list", props => props.onPointerUp({ target: target("SELECT") }), false],
+        ["a key let go in a line", props => props.onKeyUp({ target: target("INPUT", "text") }), false],
     ];
     for (const [what, act, saves] of cases) {
         const before = sent.length;
@@ -314,4 +353,202 @@ test("a group's element saves a choice at once, a slider when let go and a line 
         if (saves) await answer();
         else { render().discard(); render(); }
     }
+});
+
+// #1327: a form reads the answer to its save, so its write says it waits for the answer, and how long
+// before the save is said to be unconfirmed (`late`, which the request's clock counts). Each form's
+// own write function passes both on to the request. TypeScript accepts a write that drops them (a
+// function with fewer parameters fits the type), so the forms' sources are read here.
+test("a form's write waits for its answer, and every form passes that on", async context => {
+    const runtime = hooks(), given: unknown[][] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const awaitAnswer = { awaited: true };
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft }, "../common/ipcClient.ts": { AWAIT_ANSWER: awaitAnswer },
+    });
+    const write: DraftWrite<{ a: number }> = async (...args) => { given.push(args); return unchecked<Answer>({ status: 200, result: { a: 2 } }); };
+    const saved = { a: 1 };
+    const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { write }));
+    render();
+    render().setDraft({ a: 2 });
+    await render().submit(write);
+    assert.deepEqual(given.map(([value, options]) => [value, withoutLate(options)]), [[{ a: 2 }, awaitAnswer]]);
+    assert.equal(lateOf(given[0][1]), 5000, "the save's wait goes with its request");
+
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const sources = (dir: URL): URL[] => readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+        entry.isDirectory() ? sources(new URL(`${entry.name}/`, dir))
+            : /\.tsx$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [new URL(entry.name, dir)] : []);
+    const forms = sources(new URL("../../views/", import.meta.url)).map(file => ({ file: file.pathname, text: readFileSync(file, "utf8") }))
+        .filter(({ text }) => text.includes("useSettingsDraft("));
+    assert.ok(forms.length >= 10, String(forms.length));
+    for (const { file, text } of forms) {
+        // An arrow given as the form's write (or its patch), or a write function of the form's own.
+        const writes = [...text.matchAll(/\b(?:write|patch): (?:\(([^)]*)\)|(\w+)) =>\s*/g), ...text.matchAll(/\bconst write = (?:async )?(?:\(([^)]*)\)|(\w+)) =>\s*/g)]
+            .map(match => [match[1] ?? match[2], arrowBody(text, (match.index ?? 0) + match[0].length)]);
+        assert.ok(writes.length > 0, file);
+        for (const [params, body] of writes) {
+            // The options are the write's second parameter, passed on whole: to the setter, to
+            // saveInline (which makes them inline) or spread under INLINE.
+            const options = params.split(",")[1]?.split(":")[0].trim();
+            assert.ok(options && new RegExp(`(, ${options}\\)|\\.\\.\\.${options}\\b)`).test(body),
+                `the write in ${file} passes on what its save waits for: ${body}`);
+        }
+    }
+});
+
+// #1332: when the saved value goes away (the core stopped), the page stays drawn with its draft
+// (#1334), but nothing in it counts as edited or is saved, and the form is made again from the next
+// saved value.
+test("a draft whose saved value went away is kept for the page but never saved, and made again from the next one", async context => {
+    const s = await setup(context);
+    s.edit();
+    const edited = s.render().draft;
+    const saving = s.render().submit(s.write); s.render();
+    const saved = s.state.saved;
+    Object.assign(s.state, { saved: null });
+    s.render();
+    const gone = s.render();
+    assert.deepEqual([gone.draft, gone.dirty, gone.saving, gone.saveState], [edited, false, false, "saved"]);
+    gone.commit();
+    gone.setDraft({ vocabulary: { terms: ["typed meanwhile"] }, model: "x" });
+    s.render().commit();
+    assert.equal(s.requests.length, 1, "nothing is saved from a draft without its saved value");
+    // The save that waited is answered after all: it changes nothing.
+    s.requests[0].resolve({ status: 200, result: saved }); await saving;
+    assert.equal(s.render().saving, false);
+    const next = { vocabulary: { terms: ["Quest = クエスト"] }, model: "new" };
+    s.state.saved = next;
+    s.render();
+    const made = s.render();
+    assert.deepEqual([made.draft, made.dirty, made.saveState], [next, false, "saved"], "the edits made before are not kept");
+    // Gone as undefined, too.
+    s.edit();
+    Object.assign(s.state, { saved: undefined });
+    s.render(); s.render();
+    s.state.saved = saved;
+    s.render();
+    assert.deepEqual([s.render().draft, s.render().dirty], [saved, false]);
+});
+
+test("after a failed save an edit is an edit again, and the failure is no longer said", async context => {
+    const s = await setup(context);
+    s.edit();
+    const saving = s.render().submit(s.write); s.render();
+    s.requests[0].resolve({ status: 400, result: { error_code: "vocabulary_invalid" } }); await saving;
+    assert.deepEqual([s.render().saveState, s.render().failure], ["save_failed", { reason: "refused", result: { error_code: "vocabulary_invalid" } }]);
+    s.edit();
+    assert.deepEqual([s.render().saveState, s.render().failure], ["unsaved", null]);
+});
+
+test("a save not answered in time says so, and its late answer still confirms it", async context => {
+    const s = await setup(context);
+    s.edit();
+    s.render().submit(s.write); s.render();
+    vi.advanceTimersByTime(5000);
+    assert.deepEqual([s.render().saveState, s.render().failure, s.state.error], ["save_failed", { reason: "unconfirmed" }, "save_unconfirmed"]);
+    assert.equal(s.render().dirty, true, "what the form holds is not known to be saved");
+    const canonical = { ...s.state.saved, vocabulary: { terms: ["VRChat=ブイアールチャット"] } };
+    assert.deepEqual([(await s.reply(0, canonical)).saveState, s.render().failure], ["saved", null]);
+});
+
+test("the form shows the saved value until its draft is made, without a render of nothing", async context => {
+    const s = await setup(context);
+    const { runtime, useSettingsDraft, write } = await s.fresh();
+    const first = runtime.render(() => useSettingsDraft(s.state.saved, null, () => {}, { write }));
+    assert.equal(first.draft, s.state.saved);
+    const other = await s.fresh();
+    assert.equal(other.runtime.render(() => other.useSettingsDraft(null, null, () => {}, { write })).draft, null, "nothing before a saved value");
+});
+
+// #1650, decided 1: a write takes a draft. The first render shows the saved value but holds no
+// draft yet; a save asked then writes nothing and says it is unconfirmed.
+test("a save asked before the draft is made writes nothing", async context => {
+    const s = await setup(context);
+    const { runtime, useSettingsDraft } = await s.fresh();
+    const written: unknown[] = [], errors: (string | null)[] = [];
+    const write: DraftWrite<Vocabulary> = value => { written.push(value); return new Promise<Answer>(() => {}); };
+    void runtime.render(() => useSettingsDraft(s.state.saved, null, code => { errors.push(code); }, { write })).submit(write);
+    await flush();
+    assert.deepEqual([written, errors], [[], [null, "save_unconfirmed"]]);
+});
+
+// A form's `patch`, in place of `write`, is given only the draft's top-level fields that differ
+// from the saved value, for a setter that merges them, and the answer it waits for.
+test("a form's patch is given only the changed fields", async context => {
+    const runtime = hooks(), given: unknown[][] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const awaitAnswer = { awaited: true };
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft }, "../common/ipcClient.ts": { AWAIT_ANSWER: awaitAnswer },
+    });
+    const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
+    const patch: DraftPatchWrite = (...args) => { given.push(args); return new Promise<Answer>(() => {}); };
+    const render = () => runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch }));
+    render();
+    render().setDraft({ ...saved, model: "new" });
+    render().commit();
+    assert.deepEqual(given.map(([value, options]) => [value, withoutLate(options)]), [[{ model: "new" }, awaitAnswer]]);
+    assert.equal(lateOf(given[0][1]), 5000);
+});
+
+test("one save at a time, and a new save clears the page's error", async context => {
+    const s = await setup(context);
+    s.edit();
+    s.state.error = "voice_request_failed";
+    const form = s.render();
+    void form.submit(s.write); void form.submit(s.write);
+    assert.equal(s.requests.length, 1, "a second submit while one waits sends nothing");
+    assert.equal(s.state.error, null);
+    // An answer of no shape ends the request, so nothing is left to wait for: the save is not
+    // confirmed (#1327).
+    s.requests[0].resolve(true); await flush();
+    assert.deepEqual([s.render().saveState, s.render().failure, s.state.error], ["save_failed", { reason: "unsent" }, "save_unconfirmed"]);
+});
+
+test("after a save put back or one not answered in time, the form saves again", async context => {
+    for (const end of ["discard", "timeout", "gone"] as const) {
+        const s = await setup(context);
+        s.edit();
+        s.render().commit(); s.render();
+        assert.equal(s.requests.length, 1, end);
+        if (end === "discard") s.render().discard();
+        if (end === "timeout") vi.advanceTimersByTime(5000);
+        if (end === "gone") { const saved = s.state.saved; Object.assign(s.state, { saved: null }); s.render(); s.state.saved = saved; s.render(); }
+        s.render();
+        s.edit();
+        s.render().commit(); s.render();
+        assert.equal(s.requests.length, 2, `${end}: the next leave saves`);
+    }
+});
+
+test("a save put back says nothing of its answer, nor of its failure", async context => {
+    for (const answer of ["taken", "thrown"] as const) {
+        const s = await setup(context);
+        s.edit();
+        const saving = s.render().submit(answer === "taken" ? s.write : () => Promise.reject(new Error("closed"))); s.render();
+        s.state.error = "save_unconfirmed";
+        s.render().discard();
+        assert.equal(s.state.error, null, "putting back clears the page's error");
+        if (answer === "taken") s.requests[0].resolve({ status: 200, result: { vocabulary: { terms: ["other"] }, model: "other" } });
+        await saving; await flush();
+        assert.deepEqual([s.render().draft, s.render().saveState, s.state.error], [s.state.saved, "saved", null], answer);
+    }
+});
+
+// #1655 ★4: the updater for `change` and `setDraft` hands the edit the draft that is there, and
+// leaves a missing one (not made yet, or without a saved value) as it is, without the edit.
+test("ifDrafted edits the draft that is there and leaves a missing one as it is", async () => {
+    const { ifDrafted } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), hooks(), {
+        "./draftRebase": { rebaseDraft },
+    });
+    const given: Vocabulary[] = [];
+    const rename = ifDrafted<Vocabulary>(draft => { given.push(draft); return { ...draft, model: "new" }; });
+    const draft: Vocabulary = { vocabulary: { terms: ["Quest = クエスト"] }, model: "old" };
+    assert.deepEqual(rename(draft), { vocabulary: { terms: ["Quest = クエスト"] }, model: "new" });
+    assert.equal(rename(null), null);
+    assert.equal(rename(undefined), undefined);
+    assert.deepEqual(given, [draft], "the edit runs only on a draft that is there");
 });

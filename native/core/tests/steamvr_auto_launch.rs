@@ -9,7 +9,6 @@ use common::{Setup, Ui, error_code};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use astarot_core::controller::Services;
 use astarot_core::controller::steamvr::{Unregistered, unregister};
 use astarot_core::vr_overlay::registration::Install;
 use astarot_core::vr_overlay::runtime::Vr;
@@ -39,7 +38,7 @@ fn start(fake: FakeVr, with_manifest: bool) -> Run {
     let folder = tempfile::tempdir().unwrap();
     let install = with_manifest.then(|| install_in(&folder.path().join("ASTAROT")));
     let base = Setup::default().services;
-    let services = Services { vr: Arc::new(fake.clone()) as Arc<dyn Vr>, steamvr_install: install.clone(), ..base };
+    let services = base.with(|s| { s.vr.runtime = Arc::new(fake.clone()) as Arc<dyn Vr>; s.vr.steamvr_install = install.clone(); });
     let ui = Ui::with(Setup { services, ..Setup::default() });
     ui.ready();
     Run { ui, fake, install, _folder: folder }
@@ -155,6 +154,7 @@ fn a_refused_change_answers_what_steamvr_holds_after_it() {
     assert_eq!(error_code(&run.ui.request("/set/disable/steamvr_auto_launch", None)), "STEAMVR_AUTO_LAUNCH_FAILED");
     assert_eq!(run.fake.with(|s| s.sessions_open), 0);
     // The log says what could not be done, with SteamVR's error number and never the paths.
+    run.ui.flush_log();
     let log = std::fs::read_to_string(run.ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(log.contains("SteamVR auto-launch: could not change"), "{log}");
     let folder = run.install.as_ref().unwrap().manifest.parent().unwrap().to_string_lossy().into_owned();

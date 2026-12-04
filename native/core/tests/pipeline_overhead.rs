@@ -117,7 +117,7 @@ impl VoicePlatform for Voice {
     fn gate(&self, app_dir: &Path) -> Arc<dyn astarot_audio_routing::voice_route::Gate> {
         VoicePlatform::gate(&self.fake, app_dir)
     }
-    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> Result<Box<dyn astarot_voice_conversion::DirectBackend>, String> {
+    fn passthrough(&self, app_dir: &Path, output: Option<&str>) -> astarot_voice_conversion::Result<Box<dyn astarot_voice_conversion::DirectBackend>> {
         self.fake.passthrough(app_dir, output)
     }
     fn route_devices(&self) -> Option<Arc<dyn astarot_audio_routing::windows_route::RouteDevices>> {
@@ -182,7 +182,7 @@ fn the_core_s_own_time_from_a_final_to_the_chatbox_and_to_audible_speech() {
     // The translation is spoken by the multilingual server; Japanese needs a server of its own.
     let (japanese, english) = (FakeTts::speechcpp(0.2), FakeTts::speechcpp(0.2));
     // speech.cpp's Qwen3-TTS starts each speech with about 0.42 s below the audible threshold
-    // (docs/voice-stack/pipeline-latency-2026-11-18.md); the core skips it.
+    // (docs/records/pipeline-latency-2026-11-18.md); the core skips it.
     english.set_leading_silence(0.42);
     let socket = UdpSocket::bind(("127.0.0.2", 0)).unwrap();
     let saved = json!({
@@ -199,8 +199,8 @@ fn the_core_s_own_time_from_a_final_to_the_chatbox_and_to_audible_speech() {
     let speaker = Speaker::default();
     // Linux: the main switch runs realtime recognition.
     let mut setup = Setup { saved: Some(saved), platform: Platform::Linux, ..Setup::default() };
-    setup.services.transcription_capture = capture.factory();
-    setup.services.translation_endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
+    setup.services.transcription.capture = capture.factory();
+    setup.services.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
     setup.services.voice = Arc::new(Voice { fake: FakeVoice::new(), speaker: speaker.clone() });
     let ui = Ui::with(setup);
     ui.ready();

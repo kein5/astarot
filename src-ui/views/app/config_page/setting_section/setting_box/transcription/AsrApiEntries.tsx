@@ -14,7 +14,7 @@ import { Fold } from "../_components/fold/Fold";
 import { useHintDescriptions } from "../_components/hint/Hint";
 import { Lead } from "../_components/lead/Lead";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, InlineConfirm, InlineConfirmAction, InlineConfirmCancel, InlineConfirmContent,
-    InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "../../../../../kit/index.ts";
+    InlineConfirmDescription, InlineConfirmTrigger, Select, SelectOption, TextField } from "astarot-segal";
 
 const REGISTER = "/run/register_transcription_catalog_entry";
 
@@ -36,7 +36,7 @@ export const AsrApiEntries = () => {
     const { catalog, error, send } = useTranscriptionCatalog();
     const layout = useCatalogLayout();
     // Asked again when the page opens: which key the store holds may have changed since.
-    useEffect(() => { send("/get/data/transcription_catalog"); }, [send]);
+    useEffect(() => { void send("/get/data/transcription_catalog"); }, [send]);
     const entries = catalog?.api ?? [];
     return (
         <div className={styles.container} data-asr-api-entries>
@@ -78,7 +78,7 @@ const EntryCard = ({ item, layout }: { item: AsrApiItem; layout: CatalogLayout }
                         <InlineConfirmDescription>{t("config_page.transcription.api_entries.remove_confirm")}</InlineConfirmDescription>
                         <InlineConfirmCancel onClick={() => setRemoving(false)}>{t("translation_catalog.back")}</InlineConfirmCancel>
                         <InlineConfirmAction disabled={busy} onClick={() => {
-                            setRemoving(false); send("/run/remove_transcription_catalog_entry", { id: item.id });
+                            setRemoving(false); void send("/run/remove_transcription_catalog_entry", { id: item.id });
                         }}>{t("translation_catalog.remove_do")}</InlineConfirmAction>
                     </InlineConfirmContent>
                     : <div className={styles.actions}>
@@ -126,7 +126,7 @@ const AddForm = ({ protocols }: { protocols: readonly string[] }) => {
         const checked = asrApiRequest(form);
         if ("problem" in checked) { setProblem(checked.problem); return; }
         setProblem(null);
-        send(REGISTER, checked.request);
+        void send(REGISTER, checked.request);
     };
     // What to fill in is the title's hint (#614). What is sent once the entry is used is one
     // sentence in view, read before adding, with its details as that sentence's hint.

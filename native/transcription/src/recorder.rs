@@ -13,8 +13,9 @@
 //!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
+use astarot_error_codes::UiErrorCode;
 use crate::Transcript;
-use crate::capture::{Capture, CapturePlatform, Source, Target};
+use crate::capture::{Capture, CaptureError, CapturePlatform, Source, Target};
 use crate::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
 use crate::energy::EnergyListener;
 use crate::pcm;
@@ -25,7 +26,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use astarot_audio_routing::identity::Device;
 
 /// `_AUDIO_QUEUE_MAXSIZE`.
@@ -34,6 +35,9 @@ const AUDIO_QUEUE: usize = 20;
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a stop waits for an engine request in flight (`TRANSCRIPT_STOP_JOIN_TIMEOUT`).
 pub const STOP_WAIT: Duration = Duration::from_secs(15);
+/// How far back the level a recorder reports reaches (#1622): the screens read it every 500 ms
+/// while Mic input runs, as they read realtime captions' (`realtime::session`).
+const LEVEL_WINDOW: Duration = Duration::from_millis(500);
 
 /// The settings a recorder starts with (`_create_recorder`, `_create_transcriber`).
 #[derive(Clone, Debug, PartialEq)]
@@ -55,17 +59,17 @@ pub struct Settings {
 /// A failure of the pipeline, by its error code and stage (`AudioPipelineFailure`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
-    pub code: &'static str,
+    pub code: UiErrorCode,
     pub stage: &'static str,
     /// Why the engine failed, for an `ASR_ERROR` from an engine's answer (`TRANSCRIPTION_API_*`:
     /// a refused key, a rate limit, a timeout, a server error). The code stays `ASR_ERROR`.
-    pub cause: Option<&'static str>,
+    pub cause: Option<UiErrorCode>,
 }
 
 impl Failure {
-    pub const OPEN: Failure = Failure { code: "AUDIO_OPEN_ERROR", stage: "recording", cause: None };
-    pub const READ: Failure = Failure { code: "AUDIO_READ_ERROR", stage: "recording", cause: None };
-    pub const ASR: Failure = Failure { code: "ASR_ERROR", stage: "asr", cause: None };
+    pub const OPEN: Failure = Failure { code: UiErrorCode::AudioOpenError, stage: "recording", cause: None };
+    pub const READ: Failure = Failure { code: UiErrorCode::AudioReadError, stage: "recording", cause: None };
+    pub const ASR: Failure = Failure { code: UiErrorCode::AsrError, stage: "asr", cause: None };
 
     /// The engine failed for every candidate, for this reason.
     pub fn asr(error: ApiError) -> Failure {
@@ -99,6 +103,9 @@ struct Shared {
     asking: Mutex<bool>,
     answered: Condvar,
     on_event: Arc<dyn Fn(Event) + Send + Sync>,
+    /// The rms of each piece of audio heard in the last [`LEVEL_WINDOW`], with when it came
+    /// (#1622).
+    recent: Mutex<VecDeque<(Instant, u32)>>,
 }
 
 #[derive(Default)]
@@ -121,6 +128,20 @@ impl Shared {
 
     fn running(&self) -> bool {
         !self.stop.load(Ordering::SeqCst)
+    }
+
+    fn heard(&self, level: u32) {
+        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        recent.push_back((now, level));
+        while recent.front().is_some_and(|(heard, _)| now.duration_since(*heard) > LEVEL_WINDOW) {
+            recent.pop_front();
+        }
+    }
+
+    fn level(&self) -> u32 {
+        let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        recent.iter().filter(|(heard, _)| heard.elapsed() <= LEVEL_WINDOW).map(|(_, level)| *level).max().unwrap_or(0)
     }
 }
 
@@ -162,6 +183,7 @@ impl Recorder {
             asking: Mutex::new(false),
             answered: Condvar::new(),
             on_event,
+            recent: Mutex::new(VecDeque::new()),
         });
         let mut opened = None;
         for candidate in candidates {
@@ -177,7 +199,7 @@ impl Recorder {
                 }
             });
             let failing = Arc::clone(&shared);
-            let on_error = Box::new(move |_code: &str| failing.fail(Failure::READ));
+            let on_error = Box::new(move |_: &CaptureError| failing.fail(Failure::READ));
             if let Ok(capture) =
                 platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error)
             {
@@ -246,6 +268,13 @@ impl Recorder {
     pub fn settled(&self) -> bool {
         !*self.shared.asking.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    /// How loud the device is (#1622): the rms of the loudest piece of audio heard in the last
+    /// half second, on the volume meter's scale; 0 when none came in that time. Mute sync does not
+    /// lower it: the device is heard while what it hears is held back.
+    pub fn level(&self) -> u32 {
+        self.shared.level()
+    }
 }
 
 /// An engine request in flight, for a stop to wait on; ends when dropped, by return or by panic.
@@ -290,6 +319,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        shared.heard(pcm::rms(&samples));
         if shared.paused.load(Ordering::SeqCst) {
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();

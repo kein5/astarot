@@ -27,6 +27,10 @@ pub struct Update {
     pub language: String,
     /// Who spoke, by the server's diarization labels.
     pub speakers: Vec<String>,
+    /// A final's utterance as it was sent: the RMS of each 20 ms block from where the server
+    /// said its speech started to where it said it stopped (#1516). Empty for a partial, and for
+    /// a final whose utterance the server did not place.
+    pub levels: Vec<u16>,
 }
 
 #[derive(Default)]
@@ -162,6 +166,7 @@ impl Events {
             received: None,
             language,
             speakers,
+            levels: Vec::new(),
         }
     }
 

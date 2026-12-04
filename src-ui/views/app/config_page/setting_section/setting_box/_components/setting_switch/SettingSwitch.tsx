@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { useId } from "react";
-import { Switch } from "../../../../../../kit/index.ts";
+import { Switch } from "astarot-segal";
 import * as styles from "./SettingSwitch.css.ts";
 
 // A setting's value as the store holds it, as far as the switch reads it.

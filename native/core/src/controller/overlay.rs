@@ -15,10 +15,12 @@
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
 use super::routes::{Builder, OPEN, WAIT};
-use super::settings::switch;
-use super::{Core, error, ok, ok_true, python_float, python_round};
+use super::settings::{store_object, switch};
+use super::{Core, error, ok, ok_true};
+use crate::config::round_decimal;
+use crate::protocol::input::{Float, LogWindow, RenderedLayout, VrPanelWindows};
 use crate::config::schema::default_launcher;
-use crate::errors::ErrorReply;
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -29,6 +31,7 @@ use astarot_vr_overlay::fonts::{FontLibrary, valid_family_name};
 use astarot_vr_overlay::placement;
 use astarot_vr_overlay::subtitle::{CaptionId, CaptionState, Direction, LargePicture, Reading, Renderer, Subtitle, Subtitles, Translation};
 use astarot_vr_overlay::tooltip::validate_tooltip;
+use crate::config::{Setting, keys};
 
 /// The log window's default size and the range a corner drag allows (logical px).
 const PANEL_DEFAULT_SIZE: (i64, i64) = (900, 700);
@@ -60,7 +63,7 @@ fn mirror_hand(position: &Value) -> Value {
 }
 
 /// The subtitle fonts: the system's. No font is bundled; the family chosen in the settings
-/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/voice-stack/core-integration.md`).
+/// (`OVERLAY_FONT_FAMILY`) comes first (decision 6 in `docs/internals/core-integration.md`).
 pub fn default_fonts(_environment: &crate::config::Environment) -> Arc<FontLibrary> {
     Arc::new(FontLibrary::new(Vec::new()))
 }
@@ -250,13 +253,13 @@ impl OverlayMessage {
 }
 
 fn settings_of(config: &crate::config::Config) -> [WindowSettings; 5] {
-    let mut large = WindowSettings::from_json(&config.get("OVERLAY_LARGE_LOG_SETTINGS"));
+    let mut large = WindowSettings::from_json(&config.read_json(keys::OVERLAY_LARGE_LOG_SETTINGS));
     large.ui_scaling *= LARGE_LOG_SCALE;
     [
-        WindowSettings::from_json(&config.get("OVERLAY_SMALL_LOG_SETTINGS")),
+        WindowSettings::from_json(&config.read_json(keys::OVERLAY_SMALL_LOG_SETTINGS)),
         large,
-        WindowSettings::from_json(&config.get("OVERLAY_VR_PANEL_SETTINGS")),
-        WindowSettings::from_json(&config.get("OVERLAY_VR_LAUNCHER_SETTINGS")),
+        WindowSettings::from_json(&config.read_json(keys::OVERLAY_VR_PANEL_SETTINGS)),
+        WindowSettings::from_json(&config.read_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS)),
         WindowSettings::from_json(&json!({
             "x_pos": 0.0, "y_pos": 0.0, "z_pos": 0.0, "x_rotation": 0.0, "y_rotation": 0.0, "z_rotation": 0.0,
             "display_duration": 5, "fadeout_duration": 0, "opacity": 1.0, "ui_scaling": 0.36, "tracker": "Playspace",
@@ -273,7 +276,7 @@ impl Core {
     /// is first pulled back near the wrist.
     fn make_overlay(core: &Arc<Core>) {
         let config = core.config();
-        let launcher = config.get("OVERLAY_VR_LAUNCHER_SETTINGS");
+        let launcher = config.read_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS);
         let placement = WindowSettings::from_json(&launcher);
         let current = placement::Placement {
             x_pos: placement.position[0],
@@ -292,15 +295,15 @@ impl Core {
             for (key, value) in [("x_pos", near.x_pos), ("y_pos", near.y_pos), ("z_pos", near.z_pos), ("ui_scaling", near.ui_scaling)] {
                 moved[key] = json!(value);
             }
-            let _ = config.set("OVERLAY_VR_LAUNCHER_SETTINGS", moved);
+            let _ = config.write_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS, moved);
         }
         let services = core.services();
-        let surface = services.vr_panel_surface.clone();
+        let surface = services.vr.panel_surface.clone();
         let supported = surface.as_ref().is_some_and(|s| s.available());
         let weak: Weak<Core> = Arc::downgrade(core);
         let log = Arc::clone(core.log());
         let engine = Overlay::new(Options {
-            vr: Arc::clone(&services.vr),
+            vr: Arc::clone(&services.vr.runtime),
             surface,
             settings: settings_of(config),
             launcher_defaults: WindowSettings::from_json(&default_launcher()),
@@ -310,12 +313,12 @@ impl Core {
                 }
             }),
             log: Arc::new(move |text| log.step(text, None)),
-            steamvr_poll: services.steamvr_poll,
+            steamvr_poll: services.vr.steamvr_poll,
         });
-        let fonts = (services.overlay_fonts)(config.environment());
+        let fonts = (services.vr.fonts)(config.environment());
         let subtitles = Subtitles::new(fonts, Arc::new(astarot_vr_overlay::subtitle::local_time));
         // A saved family that is gone draws with the automatic fonts; the setting stays.
-        subtitles.renderer.set_font_family(Some(&config.get_str("OVERLAY_FONT_FAMILY")));
+        subtitles.renderer.set_font_family(Some(&config.read(keys::OVERLAY_FONT_FAMILY)));
         let _ = core.vr.set(VrOverlay {
             engine,
             subtitles,
@@ -328,21 +331,21 @@ impl Core {
     /// `/set/data/overlay_font_family`: a family on this system, or "" for automatic. The
     /// subtitles drawn after use it.
     fn set_overlay_font_family(&self, data: &Value) -> Reply {
-        let current = || self.config().get("OVERLAY_FONT_FAMILY");
+        let current = || self.config().read_json(keys::OVERLAY_FONT_FAMILY);
         let Some(family) = data.as_str().map(str::trim) else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", current());
+            return error(UiErrorCode::ValidationConfigValueInvalid, current());
         };
         if !family.is_empty() && !valid_family_name(family) {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", current());
+            return error(UiErrorCode::ValidationConfigValueInvalid, current());
         }
         if let Some(vr) = self.vr()
             && !family.is_empty()
             && !vr.subtitles.renderer.library().has_family(family)
         {
-            return error("OVERLAY_FONT_NOT_FOUND", current());
+            return error(UiErrorCode::OverlayFontNotFound, current());
         }
-        if self.config().set("OVERLAY_FONT_FAMILY", json!(family)).is_err() {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", current());
+        if self.config().write_json(keys::OVERLAY_FONT_FAMILY, json!(family)).is_err() {
+            return error(UiErrorCode::ValidationConfigValueInvalid, current());
         }
         if let Some(vr) = self.vr() {
             vr.subtitles.renderer.set_font_family(Some(family));
@@ -375,11 +378,11 @@ impl Core {
     pub(crate) fn sync_overlay_running(&self) -> bool {
         let Some(vr) = self.vr() else { return true };
         let config = self.config();
-        let vr_panel = config.get_bool("OVERLAY_VR_PANEL") && vr.supported;
+        let vr_panel = config.read(keys::OVERLAY_VR_PANEL) && vr.supported;
         vr.engine.set_vr_panel_enabled(vr_panel);
-        vr.engine.set_panel_locked(config.get_bool("OVERLAY_VR_PANEL_LOCKED"));
-        vr.engine.set_launcher_auto_hide(config.get_bool("OVERLAY_VR_LAUNCHER_AUTO_HIDE"));
-        let logs = config.get_bool("OVERLAY_SMALL_LOG") || config.get_bool("OVERLAY_LARGE_LOG");
+        vr.engine.set_panel_locked(config.read(keys::OVERLAY_VR_PANEL_LOCKED));
+        vr.engine.set_launcher_auto_hide(config.read(keys::OVERLAY_VR_LAUNCHER_AUTO_HIDE));
+        let logs = config.read(keys::OVERLAY_SMALL_LOG) || config.read(keys::OVERLAY_LARGE_LOG);
         if logs {
             warm_subtitle_fonts(vr);
         }
@@ -397,60 +400,64 @@ impl Core {
         }
     }
 
-    fn enable_log(&self, key: &str) -> Reply {
-        if !self.config().get_bool(key) {
-            let _ = self.config().set(key, json!(true));
-            if !self.sync_overlay_running() || !self.config().get_bool(key) {
-                let _ = self.config().set(key, json!(false));
-                return error("OVERLAY_RUNTIME_FAILED", json!(false));
+    fn enable_log(&self, key: Setting<bool>) -> Reply {
+        if !self.config().read(key) {
+            let _ = self.config().write(key, true);
+            if !self.sync_overlay_running() || !self.config().read(key) {
+                let _ = self.config().write(key, false);
+                return error(UiErrorCode::OverlayRuntimeFailed, json!(false));
             }
         }
-        ok(self.config().get(key))
+        ok(self.config().read_json(key))
     }
 
-    fn disable_log(&self, key: &str, surface: Surface) -> Reply {
-        if self.config().get_bool(key) {
-            let _ = self.config().set(key, json!(false));
+    fn disable_log(&self, key: Setting<bool>, surface: Surface) -> Reply {
+        if self.config().read(key) {
+            let _ = self.config().write(key, false);
             if let Some(vr) = self.vr() {
                 vr.engine.clear_image(surface);
             }
             self.sync_overlay_running();
         }
-        ok(self.config().get(key))
+        ok(self.config().read_json(key))
     }
 
     fn enable_vr_panel(&self) -> Reply {
         if !self.vr_panel_supported() {
-            return error("OVERLAY_VR_PANEL_UNSUPPORTED", json!(false));
+            return error(UiErrorCode::OverlayVrPanelUnsupported, json!(false));
         }
-        self.enable_log("OVERLAY_VR_PANEL")
+        self.enable_log(keys::OVERLAY_VR_PANEL)
     }
 
     fn disable_vr_panel(&self) -> Reply {
-        if self.config().get_bool("OVERLAY_VR_PANEL") {
-            let _ = self.config().set("OVERLAY_VR_PANEL", json!(false));
+        if self.config().read(keys::OVERLAY_VR_PANEL) {
+            let _ = self.config().write(keys::OVERLAY_VR_PANEL, false);
             self.sync_overlay_running();
         }
-        ok(self.config().get("OVERLAY_VR_PANEL"))
+        ok(self.config().read_json(keys::OVERLAY_VR_PANEL))
     }
 
     /// Hands a log's stored settings to the running overlay (`updateOverlay*LogSettings`).
     fn apply_log_settings(&self, surface: Surface) {
         let Some(vr) = self.vr() else { return };
-        let (key, scale) = if surface == Surface::Small { ("OVERLAY_SMALL_LOG_SETTINGS", 1.0) } else { ("OVERLAY_LARGE_LOG_SETTINGS", LARGE_LOG_SCALE) };
-        let mut settings = WindowSettings::from_json(&self.config().get(key));
+        let (key, scale) = if surface == Surface::Small { (keys::OVERLAY_SMALL_LOG_SETTINGS, 1.0) } else { (keys::OVERLAY_LARGE_LOG_SETTINGS, LARGE_LOG_SCALE) };
+        let mut settings = WindowSettings::from_json(&self.config().read(key));
         settings.ui_scaling *= scale;
         vr.engine.set_window(surface, settings);
     }
 
-    fn set_log_settings(&self, key: &'static str, surface: Surface, data: &Value) -> Reply {
-        match self.config().set(key, data.clone()) {
-            Ok(value) => {
-                self.apply_log_settings(surface);
-                ok(value)
-            }
-            Err(_) => error("VALIDATION_CONFIG_VALUE_INVALID", self.config().get(key)),
+    /// A subtitle log's settings from the UI. A field the request leaves to the saved value keeps
+    /// it, so the saved settings are read and written under the lock the overlay's own position
+    /// updates take (`on_overlay_position`).
+    fn set_log_settings(&self, key: Setting<Value>, surface: Surface, settings: Option<LogWindow>) -> Reply {
+        let reply = {
+            let _guard = self.vr_window_lock.lock().unwrap();
+            store_object(self, key, settings)
+        };
+        if reply.status == 200 {
+            self.apply_log_settings(surface);
         }
+        reply
     }
 
     /// `getVrPanelLayout`: the overlay's layout and tooltip generation; before the overlay is
@@ -459,23 +466,24 @@ impl Core {
         if let Some(vr) = self.vr() {
             return vr.engine.vr_layout();
         }
-        let settings = self.config().get("OVERLAY_VR_PANEL_SETTINGS");
-        let size = |key: &str, default: i64| python_float(&settings[key]).unwrap_or(default as f64);
+        let settings = self.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS);
+        // Whole numbers after their check.
+        let size = |key: &str, default: i64| settings[key].as_f64().unwrap_or(default as f64);
         let (width, height) = clamp_panel_size(size("width", PANEL_DEFAULT_SIZE.0), size("height", PANEL_DEFAULT_SIZE.1));
         engine::layout_json(&astarot_vr_overlay::layout::VrLayout::for_panel(width as u32, height as u32), 0)
     }
 
-    fn set_vr_panel_opacity(&self, data: &Value) -> Reply {
-        let current = || self.config().get("OVERLAY_VR_PANEL_SETTINGS")["opacity"].clone();
-        let opacity = match python_float(data) {
+    fn set_vr_panel_opacity(&self, Float(opacity): Float) -> Reply {
+        let current = || self.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS)["opacity"].clone();
+        let opacity = match opacity {
             Some(value) if (0.2..=1.0).contains(&value) => value,
-            _ => return error("VALIDATION_CONFIG_VALUE_INVALID", current()),
+            _ => return error(UiErrorCode::ValidationConfigValueInvalid, current()),
         };
         {
             let _guard = self.vr_window_lock.lock().unwrap();
-            let mut settings = self.config().get("OVERLAY_VR_PANEL_SETTINGS");
-            settings["opacity"] = json!(python_round(opacity, 2));
-            if self.config().set("OVERLAY_VR_PANEL_SETTINGS", settings).is_err() {
+            let mut settings = self.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS);
+            settings["opacity"] = json!(round_decimal(opacity, 2));
+            if self.config().write_json(keys::OVERLAY_VR_PANEL_SETTINGS, settings).is_err() {
                 return Reply::status(500, "Internal error");
             }
         }
@@ -486,26 +494,26 @@ impl Core {
     }
 
     fn set_vr_launcher_hand(&self, data: &Value) -> Reply {
-        let tracker = || self.config().get("OVERLAY_VR_LAUNCHER_SETTINGS")["tracker"].clone();
+        let tracker = || self.config().read_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS)["tracker"].clone();
         let hand = match data.as_str() {
             Some(hand @ ("LeftHand" | "RightHand")) => hand,
-            _ => return error("VALIDATION_CONFIG_VALUE_INVALID", tracker()),
+            _ => return error(UiErrorCode::ValidationConfigValueInvalid, tracker()),
         };
         let changed = {
             let _guard = self.vr_window_lock.lock().unwrap();
-            let current = self.config().get("OVERLAY_VR_LAUNCHER_SETTINGS");
+            let current = self.config().read_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS);
             let changed = current["tracker"] != hand;
             if changed {
                 let mut moved = mirror_hand(&current);
                 moved["tracker"] = json!(hand);
-                if self.config().set("OVERLAY_VR_LAUNCHER_SETTINGS", moved).is_err() {
+                if self.config().write_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS, moved).is_err() {
                     return Reply::status(500, "Internal error");
                 }
             }
             changed
         };
         if changed && let Some(vr) = self.vr() {
-            vr.engine.set_window(Surface::Launcher, WindowSettings::from_json(&self.config().get("OVERLAY_VR_LAUNCHER_SETTINGS")));
+            vr.engine.set_window(Surface::Launcher, WindowSettings::from_json(&self.config().read_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS)));
         }
         ok(tracker())
     }
@@ -513,21 +521,21 @@ impl Core {
     fn reset_vr_launcher(&self) -> Reply {
         {
             let _guard = self.vr_window_lock.lock().unwrap();
-            if self.config().set("OVERLAY_VR_LAUNCHER_SETTINGS", default_launcher()).is_err() {
+            if self.config().write_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS, default_launcher()).is_err() {
                 return Reply::status(500, "Internal error");
             }
         }
         if let Some(vr) = self.vr() {
             vr.engine.request_launcher_reset(false);
         }
-        self.notify("overlay_vr_launcher_hand", self.config().get("OVERLAY_VR_LAUNCHER_SETTINGS")["tracker"].clone());
+        self.notify("overlay_vr_launcher_hand", self.config().read_json(keys::OVERLAY_VR_LAUNCHER_SETTINGS)["tracker"].clone());
         ok_true()
     }
 
     fn set_vr_panel_anchor(&self, data: &Value) -> Reply {
         let anchor = data.as_str().filter(|a| PANEL_ANCHORS.contains(a));
         let Some(anchor) = anchor else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", self.config().get("OVERLAY_VR_PANEL_SETTINGS")["tracker"].clone());
+            return error(UiErrorCode::ValidationConfigValueInvalid, self.config().read_json(keys::OVERLAY_VR_PANEL_SETTINGS)["tracker"].clone());
         };
         if let Some(vr) = self.vr() {
             vr.engine.request_anchor(anchor);
@@ -536,9 +544,7 @@ impl Core {
     }
 
     /// `setVrPanelWindows`: the page alone sends it; anything but `true` is closed.
-    fn set_vr_panel_windows(&self, data: &Value) -> Reply {
-        let open = |key: &str| data.get(key).and_then(Value::as_bool) == Some(true);
-        let (log, popup) = (open("log"), open("popup"));
+    fn set_vr_panel_windows(&self, VrPanelWindows { log, popup }: VrPanelWindows) -> Reply {
         if let Some(vr) = self.vr() {
             vr.engine.set_vr_windows(log, popup);
         }
@@ -547,7 +553,7 @@ impl Core {
 
     fn set_vr_panel_tooltip(&self, data: &Value) -> Reply {
         let Ok(tooltip) = validate_tooltip(data) else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", Value::Null);
+            return error(UiErrorCode::ValidationConfigValueInvalid, Value::Null);
         };
         if let Some(vr) = self.vr() {
             vr.engine.set_tooltip(tooltip);
@@ -555,17 +561,17 @@ impl Core {
         ok(data.clone())
     }
 
-    /// `setVrPanelLayoutRendered`: two integers, the log size the page drew.
-    fn set_vr_panel_layout_rendered(&self, data: &Value) -> Reply {
-        let sizes: Option<Vec<i64>> = data.as_array().filter(|list| list.len() == 2).and_then(|list| list.iter().map(Value::as_i64).collect());
-        let Some(sizes) = sizes else {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", Value::Null);
+    /// `setVrPanelLayoutRendered`: two integers, the log size the page drew. A side that is not a
+    /// size (below 0 or too large) is 0 to the overlay; the answer repeats the two numbers.
+    fn set_vr_panel_layout_rendered(&self, layout: Option<RenderedLayout>) -> Reply {
+        let Some(RenderedLayout { width, height }) = layout else {
+            return error(UiErrorCode::ValidationConfigValueInvalid, Value::Null);
         };
         if let Some(vr) = self.vr() {
             let side = |v: i64| u32::try_from(v).unwrap_or(0);
-            vr.engine.set_layout_rendered((side(sizes[0]), side(sizes[1])));
+            vr.engine.set_layout_rendered((side(width), side(height)));
         }
-        ok(data.clone())
+        ok(json!([width, height]))
     }
 
     /// `sendTextOverlay`: the settings' sample text on the logs that are on.
@@ -577,19 +583,19 @@ impl Core {
             other => other.to_string(),
         };
         let config = self.config();
-        if config.get_bool("OVERLAY_SMALL_LOG") && vr.engine.initialized() {
+        if config.read(keys::OVERLAY_SMALL_LOG) && vr.engine.initialized() {
             let token = vr.engine.publication_token(Surface::Small);
             if let Ok(picture) = vr.subtitles.renderer.small_sample(&text) {
-                let current = || config.get_bool("OVERLAY_SMALL_LOG");
+                let current = || config.read(keys::OVERLAY_SMALL_LOG);
                 if current() && vr.engine.publication_current(Surface::Small, token) {
                     let _ = vr.engine.update_image(Surface::Small, &picture.pixels, picture.width, picture.height, token, &current);
                 }
             }
         }
-        if config.get_bool("OVERLAY_LARGE_LOG") && vr.engine.initialized() {
+        if config.read(keys::OVERLAY_LARGE_LOG) && vr.engine.initialized() {
             let token = vr.engine.publication_token(Surface::Large);
             if let Ok(picture) = vr.subtitles.renderer.large_sample(&text, &astarot_vr_overlay::subtitle::local_time()) {
-                let current = || config.get_bool("OVERLAY_LARGE_LOG");
+                let current = || config.read(keys::OVERLAY_LARGE_LOG);
                 if current() && vr.engine.publication_current(Surface::Large, token) {
                     let _ = vr.engine.update_image(Surface::Large, &picture.pixels, picture.width, picture.height, token, &current);
                 }
@@ -605,7 +611,7 @@ impl Core {
     /// [`Self::publish_large`] that says when the upload failed (`Err`), not only cancelled.
     fn try_publish_large(&self, vr: &VrOverlay, picture: &LargePicture, current: &dyn Fn() -> bool) -> Result<bool, ()> {
         let token = vr.engine.publication_token(Surface::Large);
-        let current = || current() && self.config().get_bool("OVERLAY_LARGE_LOG");
+        let current = || current() && self.config().read(keys::OVERLAY_LARGE_LOG);
         if !current() {
             return Ok(false);
         }
@@ -644,11 +650,11 @@ impl Core {
         }
         let mut failed = false;
         let subtitle = message.subtitle();
-        if small && message.small_log && config.get_bool("OVERLAY_SMALL_LOG") && vr.engine.initialized() {
+        if small && message.small_log && config.read(keys::OVERLAY_SMALL_LOG) && vr.engine.initialized() {
             let token = vr.engine.publication_token(Surface::Small);
             match vr.subtitles.small_log(&subtitle, message.session.as_deref()) {
                 Ok(picture) => {
-                    let still = || current() && config.get_bool("OVERLAY_SMALL_LOG");
+                    let still = || current() && config.read(keys::OVERLAY_SMALL_LOG);
                     if still() && vr.engine.update_image(Surface::Small, &picture.pixels, picture.width, picture.height, token, &still).is_err() {
                         self.step("overlay: showing the small log failed");
                         failed = true;
@@ -660,7 +666,7 @@ impl Core {
                 }
             }
         }
-        if large && config.get_bool("OVERLAY_LARGE_LOG") && vr.engine.initialized() && current() {
+        if large && config.read(keys::OVERLAY_LARGE_LOG) && vr.engine.initialized() && current() {
             let direction = if message.received { Direction::Receive } else { Direction::Send };
             let upload_failed = std::cell::Cell::new(false);
             let published = vr.subtitles.publish_message(direction, subtitle, &mut |picture| {
@@ -727,7 +733,7 @@ impl Core {
     ) -> Result<(), ()> {
         let Some(vr) = self.vr() else { return Ok(()) };
         let config = self.config();
-        if !(config.get_bool("OVERLAY_LARGE_LOG") && vr.engine.initialized() && current()) {
+        if !(config.read(keys::OVERLAY_LARGE_LOG) && vr.engine.initialized() && current()) {
             return Ok(());
         }
         let Some(state) = CaptionState::parse(state) else {
@@ -768,6 +774,18 @@ impl Core {
         vr.subtitles.discard_captions(source, namespace, &mut |picture| self.publish_large(vr, picture, &|| true));
     }
 
+    /// Drops the other party's captions still being recognised, in every session, once their
+    /// route to the subtitles is off (#1077): a partial drawn before stays no longer. It runs on
+    /// the caption thread, after the captions queued before it.
+    pub(crate) fn discard_overlay_source_captions(self: &Arc<Self>, source: &'static str) {
+        let core = Arc::downgrade(self);
+        self.draw_after_captions(Box::new(move || {
+            let Some(core) = core.upgrade() else { return };
+            let Some(vr) = core.vr() else { return };
+            vr.subtitles.discard_source_captions(source, &mut |picture| core.publish_large(vr, picture, &|| true));
+        }));
+    }
+
     /// What the overlay's thread reports (`_onOverlayFailure`, `_onVrPanelLayout`,
     /// `_onVrPanelLogOutOfView`, `_onVrPanelLauncherIntro`, `_onOverlayPositionChanged`,
     /// `_onVrPanelPointer`).
@@ -776,17 +794,17 @@ impl Core {
             Event::Failure(reason) => {
                 let config = self.config();
                 if reason == "runtime" {
-                    let _ = config.set("OVERLAY_SMALL_LOG", json!(false));
-                    let _ = config.set("OVERLAY_LARGE_LOG", json!(false));
+                    let _ = config.write(keys::OVERLAY_SMALL_LOG, false);
+                    let _ = config.write(keys::OVERLAY_LARGE_LOG, false);
                 }
-                let _ = config.set("OVERLAY_VR_PANEL", json!(false));
+                let _ = config.write(keys::OVERLAY_VR_PANEL, false);
                 if let Some(vr) = self.vr() {
                     vr.engine.set_vr_panel_enabled(false);
-                    if !(config.get_bool("OVERLAY_SMALL_LOG") || config.get_bool("OVERLAY_LARGE_LOG")) {
+                    if !(config.read(keys::OVERLAY_SMALL_LOG) || config.read(keys::OVERLAY_LARGE_LOG)) {
                         vr.engine.shutdown();
                     }
                 }
-                let error = ErrorReply::new("OVERLAY_RUNTIME_FAILED", json!({ "reason": reason }));
+                let error = ErrorReply::new(UiErrorCode::OverlayRuntimeFailed, json!({ "reason": reason }));
                 self.run(400, super::run_endpoint("message_output_error"), error.into_body());
             }
             Event::Layout(layout) => self.notify("vr_panel_layout", layout),
@@ -799,39 +817,43 @@ impl Core {
     }
 
     fn on_overlay_position(&self, surface: Surface, mut position: Value) {
-        let clamp = |value: f64| python_round(value.clamp(0.4, 2.0), 2);
-        let merge = |key: &str, position: &Value| {
-            let mut settings = self.config().get(key);
+        let clamp = |value: f64| round_decimal(value.clamp(0.4, 2.0), 2);
+        let merge = |key: Setting<Value>, position: &Value| {
+            let mut settings = self.config().read(key);
             if let (Some(settings), Some(position)) = (settings.as_object_mut(), position.as_object()) {
                 for (k, v) in position {
                     settings.insert(k.clone(), v.clone());
                 }
             }
-            let _ = self.config().set(key, settings);
+            let _ = self.config().write(key, settings);
         };
         match surface {
             Surface::Small | Surface::Large => {
                 let (key, scale, name) = if surface == Surface::Small {
-                    ("OVERLAY_SMALL_LOG_SETTINGS", 1.0, "overlay_small_log_settings")
+                    (keys::OVERLAY_SMALL_LOG_SETTINGS, 1.0, "overlay_small_log_settings")
                 } else {
-                    ("OVERLAY_LARGE_LOG_SETTINGS", LARGE_LOG_SCALE, "overlay_large_log_settings")
+                    (keys::OVERLAY_LARGE_LOG_SETTINGS, LARGE_LOG_SCALE, "overlay_large_log_settings")
                 };
                 let scaling = position["ui_scaling"].as_f64().unwrap_or(1.0) / scale;
                 position["ui_scaling"] = json!(clamp(scaling));
-                merge(key, &position);
+                {
+                    // The UI's settings change the same object (`set_log_settings`).
+                    let _guard = self.vr_window_lock.lock().unwrap();
+                    merge(key, &position);
+                }
                 self.apply_log_settings(surface);
-                self.notify(name, self.config().get(key));
+                self.notify(name, self.config().read_json(key));
             }
             Surface::Panel => {
                 {
                     let _guard = self.vr_window_lock.lock().unwrap();
-                    merge("OVERLAY_VR_PANEL_SETTINGS", &position);
+                    merge(keys::OVERLAY_VR_PANEL_SETTINGS, &position);
                 }
                 self.notify("overlay_vr_panel_anchor", position["tracker"].clone());
             }
             Surface::Launcher => {
                 let _guard = self.vr_window_lock.lock().unwrap();
-                merge("OVERLAY_VR_LAUNCHER_SETTINGS", &position);
+                merge(keys::OVERLAY_VR_LAUNCHER_SETTINGS, &position);
             }
             Surface::Popup => {}
         }
@@ -842,10 +864,10 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     let core = b.core;
     Core::make_overlay(core);
     b.with("/run/send_text_overlay", OPEN, |core, data| core.send_text_overlay(data));
-    b.with("/set/enable/overlay_small_log", OPEN, |core, _| core.enable_log("OVERLAY_SMALL_LOG"));
-    b.with("/set/disable/overlay_small_log", OPEN, |core, _| core.disable_log("OVERLAY_SMALL_LOG", Surface::Small));
+    b.with("/set/enable/overlay_small_log", OPEN, |core, _| core.enable_log(keys::OVERLAY_SMALL_LOG));
+    b.with("/set/disable/overlay_small_log", OPEN, |core, _| core.disable_log(keys::OVERLAY_SMALL_LOG, Surface::Small));
     b.with("/run/vr_panel_tooltip", WAIT, |core, data| core.set_vr_panel_tooltip(data));
-    b.with("/run/vr_panel_windows", WAIT, |core, data| core.set_vr_panel_windows(data));
+    b.command("/run/vr_panel_windows", WAIT, |core, windows| core.set_vr_panel_windows(windows));
     b.with("/run/vr_panel_recall_log", WAIT, |core, _| {
         if let Some(vr) = core.vr() {
             vr.engine.request_recall();
@@ -854,33 +876,37 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     });
     b.with("/run/vr_launcher_reset", WAIT, |core, _| core.reset_vr_launcher());
     b.with("/get/data/vr_panel_layout", OPEN, |core, _| ok(core.vr_panel_layout()));
-    b.with("/run/vr_panel_layout_rendered", OPEN, |core, data| core.set_vr_panel_layout_rendered(data));
+    b.command("/run/vr_panel_layout_rendered", OPEN, |core, layout| core.set_vr_panel_layout_rendered(layout));
     b.with("/set/data/overlay_vr_panel_anchor", OPEN, |core, data| core.set_vr_panel_anchor(data));
     b.with("/set/data/overlay_vr_launcher_hand", OPEN, |core, data| core.set_vr_launcher_hand(data));
     for (name, on) in [("enable", true), ("disable", false)] {
         b.with(&format!("/set/{name}/overlay_vr_launcher_auto_hide"), OPEN, move |core, data| {
-            let reply = switch(core, "OVERLAY_VR_LAUNCHER_AUTO_HIDE", on)(data);
+            let reply = switch(core, keys::OVERLAY_VR_LAUNCHER_AUTO_HIDE, on)(data);
             if let Some(vr) = core.vr() {
                 vr.engine.set_launcher_auto_hide(on);
             }
             reply
         });
         b.with(&format!("/set/{name}/overlay_vr_panel_locked"), OPEN, move |core, data| {
-            let reply = switch(core, "OVERLAY_VR_PANEL_LOCKED", on)(data);
+            let reply = switch(core, keys::OVERLAY_VR_PANEL_LOCKED, on)(data);
             if let Some(vr) = core.vr() {
                 vr.engine.set_panel_locked(on);
             }
             reply
         });
     }
-    b.with("/set/data/overlay_vr_panel_opacity", OPEN, |core, data| core.set_vr_panel_opacity(data));
-    b.with("/set/data/overlay_small_log_settings", OPEN, |core, data| core.set_log_settings("OVERLAY_SMALL_LOG_SETTINGS", Surface::Small, data));
+    b.command("/set/data/overlay_vr_panel_opacity", OPEN, |core, opacity| core.set_vr_panel_opacity(opacity));
+    b.command("/set/data/overlay_small_log_settings", OPEN, |core, settings| {
+        core.set_log_settings(keys::OVERLAY_SMALL_LOG_SETTINGS, Surface::Small, settings)
+    });
     b.with("/set/enable/overlay_vr_panel", OPEN, |core, _| core.enable_vr_panel());
     b.with("/set/disable/overlay_vr_panel", OPEN, |core, _| core.disable_vr_panel());
-    b.with("/set/enable/overlay_large_log", OPEN, |core, _| core.enable_log("OVERLAY_LARGE_LOG"));
-    b.with("/set/disable/overlay_large_log", OPEN, |core, _| core.disable_log("OVERLAY_LARGE_LOG", Surface::Large));
-    b.with("/set/data/overlay_large_log_settings", OPEN, |core, data| core.set_log_settings("OVERLAY_LARGE_LOG_SETTINGS", Surface::Large, data));
-    b.get("/get/data/overlay_font_family", OPEN, "OVERLAY_FONT_FAMILY");
+    b.with("/set/enable/overlay_large_log", OPEN, |core, _| core.enable_log(keys::OVERLAY_LARGE_LOG));
+    b.with("/set/disable/overlay_large_log", OPEN, |core, _| core.disable_log(keys::OVERLAY_LARGE_LOG, Surface::Large));
+    b.command("/set/data/overlay_large_log_settings", OPEN, |core, settings| {
+        core.set_log_settings(keys::OVERLAY_LARGE_LOG_SETTINGS, Surface::Large, settings)
+    });
+    b.get("/get/data/overlay_font_family", OPEN, keys::OVERLAY_FONT_FAMILY);
     b.with("/set/data/overlay_font_family", OPEN, |core, data| core.set_overlay_font_family(data));
     b.with("/get/data/overlay_font_missing_languages", OPEN, |core, _| ok(core.overlay_font_missing_languages()));
 }

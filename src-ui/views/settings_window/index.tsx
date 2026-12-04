@@ -1,14 +1,15 @@
 // The settings window (#1236): the settings pages in a window of their own, beside the main
-// window. It starts no backend: it joins the main window's run (SettingsWindowApp).
+// window. It starts no backend: it shows what the core of the main window's run holds
+// (SettingsWindowApp, settingsView.ts).
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "@root/locales/config.ts";
 import "../app/_index_css/root.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { store } from "@store";
+import { windowContext } from "@store";
 
-store.appWindow = getCurrentWindow();
+windowContext.appWindow = getCurrentWindow();
 
 import { SettingsWindowApp } from "./SettingsWindowApp";
 import { startWithSavedTheme } from "../../logics/theme/startWithSavedTheme.ts";

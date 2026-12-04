@@ -1,13 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
 import { PRESETS } from "../../logics/theme/themes.ts";
-import { Select, SelectOptGroup, SelectOption, type SelectProps } from "../kit/index.ts";
+import { Select, SelectOptGroup, SelectOption, type SelectProps } from "astarot-segal";
 import * as styles from "./Catalog.css.ts";
 
 // The system's <select> in the field's look (shadcn/ui's NativeSelect). Where the engine can style
 // the open list (`appearance: base-select`: WebView2, and the Chromium of the catalog) the list drops
-// from the field in the app's look, and a long value wraps; WebKitGTK keeps the system's list and
-// cuts a long value at the field's edge (Field.css.ts).
+// from the field in the app's look, and a long choice wraps in it; WebKitGTK keeps the system's
+// list. On both, a value longer than the field ends in an ellipsis before the chevron, and the
+// field's tooltip shows all of it (Field.css.ts, #1534).
 
 const FONTS = ["Yu Gothic UI", "Noto Sans JP", "Meiryo UI"];
 
@@ -67,8 +68,8 @@ export const Invalid: Story = { render: () => <ThemeSelect invalid /> };
 // The wrapper dims the field and its chevron together.
 export const Disabled: Story = { render: () => <ThemeSelect disabled /> };
 
-// A long choice stays inside the field and wraps where the engine draws the list itself; the
-// chevron keeps its room.
+// A long value ends in an ellipsis inside the field, the chevron keeps its room, and the field's
+// tooltip shows the whole value; in a list the engine lets the page draw, the long choice wraps.
 export const LongOption: Story = {
     render: () => (
         <div className={styles.narrowBox}>

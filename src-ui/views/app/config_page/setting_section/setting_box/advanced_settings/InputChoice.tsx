@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useI18n } from "@useI18n";
-import { Button, Popover, PopoverContent, PopoverTrigger } from "../../../../../kit/index.ts";
+import { Button, Popover, PopoverContent, PopoverTrigger } from "astarot-segal";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import * as css from "./InputChoice.css.ts";
 
@@ -36,8 +36,11 @@ export const InputChoice = ({ name, id, used, waiting, disabled, className, onCh
     const panel = useId();
     return <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild aria-haspopup="false" aria-expanded={open} aria-controls={open ? panel : undefined}>
-            <button type="button" className={className ? `primary ${className}` : "primary"} data-use-model={id}
-                aria-label={t("model_catalog.use_named", { name })} disabled={disabled}>{t("model_catalog.use")}</button>
+            {/* The kit's primary Button, as every card's Use (#1636 ★2). The trigger would name it a
+                popover-trigger (data-slot), which the forms' rules for their own buttons do not leave
+                alone (formSelectors.ts): it keeps the name of the kit's button, so it draws itself. */}
+            <Button tone="primary" className={className} data-slot="button" data-use-model={id}
+                aria-label={t("model_catalog.use_named", { name })} disabled={disabled}>{t("model_catalog.use")}</Button>
         </PopoverTrigger>
         <PopoverContent id={panel} role="group" aria-label={t("model_catalog.use_for.label", { name })} align="start" inset="tight"
             collisionPadding={8} data-input-choice={id}>

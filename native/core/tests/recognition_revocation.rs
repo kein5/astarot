@@ -14,7 +14,7 @@
 //! `realtime_mute_during_translation_revokes_every_late_output`,
 //! `mic_mute_does_not_revoke_other_sources`, `vrc_mute_sync_off_leaves_mic_delivery_unchanged`,
 //! `realtime_muted_captions_and_new_results_after_unmute`). Text admitted before a mute stays
-//! undelivered once the mute is lifted (decision 55 of `docs/voice-stack/core-integration.md`).
+//! undelivered once the mute is lifted (decision 55 of `docs/internals/core-integration.md`).
 //! The translation is DeepL on `FakeProviders`, held until the test releases it; recognition is
 //! `common::fake_asr` with the devices of `common::fake_capture`, and OSC is `common::fake_osc`.
 //!
@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use astarot_adapters::osc::{OscArg, PARAMETER_MUTE_SELF, decode_packet};
 use astarot_audio_routing::manager::Topology;
 use astarot_core::config::Platform;
-use astarot_core::controller::{RealtimeLimits, Services};
+use astarot_core::controller::RealtimeLimits;
 use astarot_translation::fake::FakeProviders;
 use astarot_transcription::capture::Source;
 
@@ -90,15 +90,14 @@ fn start_with(platform: Platform, saved: Value, realtime_limits: RealtimeLimits)
         }
     }
     let (osc, opened) = common::fake_osc::factory(false);
-    let services = Services {
-        osc,
-        audio: audio.platform(),
-        transcription_capture: capture.factory(),
-        transcription_endpoints: astarot_transcription::providers::Endpoints::all_at(&asr.base()),
-        translation_endpoints: astarot_translation::providers::Endpoints::all_at(&providers.url()),
-        realtime_limits,
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.adapters.osc = osc;
+        s.audio = audio.platform();
+        s.transcription.capture = capture.factory();
+        s.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at(&asr.base());
+        s.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&providers.url());
+        s.transcription.realtime_limits = realtime_limits;
+    });
     let ui = Ui::with(Setup { saved: Some(saved), services, platform, ..Setup::default() });
     ui.ready();
     let mut engines = ui.ok("/get/data/selected_translation_engines", None);

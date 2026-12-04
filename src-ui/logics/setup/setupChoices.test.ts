@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { SKIP, chosenEntry, featureOutcome, modelChoices, recommendedSpeech, settled, switchesToLead } from "./setupChoices.ts";
+import { SKIP, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled, switchesToLead } from "./setupChoices.ts";
 
 const row = (id: string, target: string, name: string, extra: object = {}) => ({ id, target, name, total_bytes: 1, ...extra });
 const catalog = { catalog_version: "v1", models: [
@@ -30,6 +30,13 @@ test("the text-to-speech model recommended follows the UI language", () => {
     assert.equal(recommendedSpeech(catalog, "en")?.id, "qwen-06-q8");
     assert.equal(recommendedSpeech(catalog, "fr")?.id, "qwen-06-q8", "a language without its own falls back to the other languages' model");
     assert.equal(recommendedSpeech(null, "ja"), null);
+    // The UI language not known yet (i18n?.language): the other languages' model.
+    assert.equal(recommendedSpeech(catalog, undefined)?.id, "qwen-06-q8");
+    // A row without a profile recommends nothing; with no recommendation at all, the first row.
+    const bare = row("bare-tts", "multilingual", "Bare TTS");
+    const recommended = row("qwen-06-q8", "multilingual", "Qwen3-TTS 0.6B · Q8_0", { profile: { recommended_for: ["en"] } });
+    assert.equal(recommendedSpeech({ models: [bare, recommended] }, "fr")?.id, "qwen-06-q8");
+    assert.equal(recommendedSpeech({ models: [bare] }, "fr")?.id, "bare-tts");
 });
 
 test("a choice names a model, or installs nothing", () => {
@@ -55,4 +62,18 @@ test("the switches to lead to are those of the features that can be used", () =>
     assert.deepEqual(switchesToLead({ recognition: use, translation: use, speech: use }), ["transcription_send", "transcription_receive", "translation", "tts"]);
     assert.deepEqual(switchesToLead({ recognition: unused, translation: unused, speech: use }), ["tts"]);
     assert.deepEqual(switchesToLead({ recognition: unused, translation: unused, speech: unused }), []);
+});
+
+// #1526: the recognition leads to the switches of the inputs the chosen uses show, and the words
+// name the same ones.
+test("the recognition leads to the switches of the inputs in use", () => {
+    const use = { ready: true, skipped: false, running: false };
+    const unused = { ready: false, skipped: true, running: false };
+    const features = { recognition: use, translation: unused, speech: unused };
+    assert.deepEqual(switchesToLead(features, { mic: true, speaker: false }), ["transcription_send"]);
+    assert.deepEqual(switchesToLead(features, { mic: false, speaker: true }), ["transcription_receive"]);
+    assert.deepEqual(switchesToLead(features, { mic: true, speaker: true }), ["transcription_send", "transcription_receive"]);
+    assert.deepEqual(switchesToLead(features), ["transcription_send", "transcription_receive"], "unknown: both");
+    assert.deepEqual([recognitionSwitches({ mic: true, speaker: false }), recognitionSwitches({ mic: false, speaker: true }),
+        recognitionSwitches({ mic: true, speaker: true }), recognitionSwitches()], ["mic", "speaker", "both", "both"]);
 });

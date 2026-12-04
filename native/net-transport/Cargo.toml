@@ -1,0 +1,32 @@
+[package]
+name = "astarot-net-transport"
+version = "0.0.0"
+description = "The cancellable socket, TLS and HTTP/1.1 transport the ASTAROT crates share"
+edition = "2024"
+license.workspace = true
+publish = false
+
+# The versions come from the workspace (the root Cargo.toml), the ones the crates that used
+# their own transport had.
+[dependencies]
+httparse = { workspace = true }
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+# The Mozilla roots of every TLS connection. Only this crate uses them, so the version is pinned
+# here (the 14-day rule, docs/development.md), not in the workspace.
+webpki-roots = "=1.0.12"
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Networking_WinSock",
+    # The proxy of the Internet Settings (src/proxy.rs).
+    "Win32_System_Registry",
+    # WSAIoctl's overlapped argument, for the loopback connect (src/socket.rs).
+    "Win32_System_IO",
+] }
+
+[dev-dependencies]
+# A certificate of its own for the loopback TLS server of the tests.
+rcgen = { workspace = true, features = ["ring", "pem"] }

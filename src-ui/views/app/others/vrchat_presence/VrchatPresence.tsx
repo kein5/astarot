@@ -17,25 +17,31 @@ const TONES: Partial<Record<PresenceState, EnvReadoutTone>> = { found: "active",
 // useVrchatPresence gives the words and their tone, for a place that draws them its own way (the
 // first-run setup's list, #557); VrchatPresence draws them as an environment readout.
 // What the readout says: the presence answer, or why it is not asked.
-export type VrchatPresenceState = PresenceState | "sending_off" | "osc_query_off";
+export type VrchatPresenceState = PresenceState | "sending_off" | "check_off" | "osc_query_off";
 
-export const useVrchatPresence = (): { state: VrchatPresenceState; tone: EnvReadoutTone; lines: string[] } => {
+// ask: whether this one asks while it is on screen. The line above the log (VrchatLogLine) leaves it to
+// the empty conversation's line while the log is empty, so VRChat is not asked twice as often.
+export const useVrchatPresence = ({ ask: asks = true }: { ask?: boolean } = {}): { state: VrchatPresenceState; tone: EnvReadoutTone; lines: string[] } => {
     const { t } = useI18n();
-    const { currentVrchatOscPresence, getVrchatOscPresence, currentEnableSendMessageToVrc } = useOthers();
+    const { currentVrchatOscPresence, getVrchatOscPresence, currentEnableSendMessageToVrc, currentEnableVrchatPresenceCheck } = useOthers();
     const { currentEnableOscQuery } = useAdvancedSettings();
     // The hook hands out a new function on every render; keep the latest without restarting the timer.
     const ask = useRef(getVrchatOscPresence);
     ask.current = getVrchatOscPresence;
     const sends = currentEnableSendMessageToVrc.data !== false;
+    // The check turned off in Settings (#1662), for uses outside VRChat: VRChat is not looked for,
+    // so nothing warns that it was not found and no message is marked so (vrchatDelivery.ts).
+    const check_off = currentEnableVrchatPresenceCheck.data === false;
     // OSCQuery turned off (#559): the backend can only answer "unknown", so it is not asked.
     const osc_query_off = currentEnableOscQuery.data === false;
     useEffect(() => {
-        if (!sends || osc_query_off) return;
+        if (!asks || !sends || check_off || osc_query_off) return;
         ask.current();
         const timer = setInterval(() => ask.current(), 5000);
         return () => clearInterval(timer);
-    }, [sends, osc_query_off]);
+    }, [asks, sends, check_off, osc_query_off]);
     if (!sends) return { state: "sending_off", tone: "neutral", lines: [t("vrchat_presence.sending_off")] };
+    if (check_off) return { state: "check_off", tone: "neutral", lines: [t("vrchat_presence.check_off")] };
     if (osc_query_off) return { state: "osc_query_off", tone: "neutral", lines: [t("vrchat_presence.osc_query_off")] };
     const answer = currentVrchatOscPresence.data;
     const state: PresenceState = isAnswer(answer) ? answer : "checking";

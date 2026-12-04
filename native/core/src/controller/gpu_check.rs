@@ -29,10 +29,13 @@ use astarot_ops::telemetry::hardware::{self, NAME_LIMIT, ascii_text, memory_step
 use astarot_speech_server::builds::{self, Builds};
 use astarot_speech_server::check::{self, Run, char_error_rate};
 use astarot_speech_server::devices::{self, Environment, not_a_compute_gpu};
+use astarot_speech_server::settings::Settings as SpeechServerSettings;
 use astarot_speech_server::{Profile, bundle};
 
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
+use crate::config::keys;
+use crate::errors::UiErrorCode;
 
 /// The report's format, raised when a field changes meaning.
 pub const SCHEMA: u64 = 1;
@@ -47,9 +50,9 @@ const TTS_GPU_TIMEOUT: Duration = Duration::from_secs(120);
 const ASR_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The failure codes of the check as a whole (`error_code` in the state).
-pub const NO_SPEECH_BUILD: &str = "gpu_check_no_speech_build";
-pub const NO_DEVICES: &str = "gpu_check_devices_unreadable";
-pub const FAILED: &str = "gpu_check_failed";
+pub const NO_SPEECH_BUILD: UiErrorCode = UiErrorCode::GpuCheckNoSpeechBuild;
+pub const NO_DEVICES: UiErrorCode = UiErrorCode::GpuCheckDevicesUnreadable;
+pub const FAILED: UiErrorCode = UiErrorCode::GpuCheckFailed;
 
 #[derive(Default)]
 struct State {
@@ -139,7 +142,7 @@ pub(crate) struct Inputs {
     pub app_version: String,
     pub builds: Builds,
     pub environment: Environment,
-    pub speech_settings: Value,
+    pub speech_settings: SpeechServerSettings,
     /// The translation devices the settings offer (`SELECTABLE_COMPUTE_DEVICE_LIST`).
     pub translation_devices: Value,
     /// The profiles whose bundled server runs during the check.
@@ -305,8 +308,8 @@ impl Drop for Scratch {
 /// The check itself. Returns the report, or the failure code of the check as a whole.
 fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
     let cancel = Arc::clone(&check.cancel);
-    let listing = inputs.builds.for_listing(|binary| devices::device_rows(binary, &inputs.environment).is_some()).ok_or(NO_SPEECH_BUILD)?;
-    let rows = devices::device_rows(&listing, &inputs.environment).ok_or(NO_DEVICES)?;
+    let listing = inputs.builds.for_listing(|binary| devices::device_rows(binary, &inputs.environment).is_some()).ok_or(NO_SPEECH_BUILD.as_str())?;
+    let rows = devices::device_rows(&listing, &inputs.environment).ok_or(NO_DEVICES.as_str())?;
     let hardware = hardware::collect(Some(&listing), Duration::from_secs(15));
     let (os, os_version) = astarot_ops::telemetry::client::os_and_version();
     let targets = targets(&rows);
@@ -343,21 +346,22 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
         return Err("cancelled");
     }
 
-    let scratch = Scratch::new().map_err(|_| FAILED)?;
-    let profiles = &inputs.speech_settings["profiles"];
-    let file = |profile: Profile, field: &str| {
-        profiles[profile.name()][field].as_str().filter(|path| !path.is_empty() && Path::new(path).is_file()).map(PathBuf::from)
+    let scratch = Scratch::new().map_err(|_| FAILED.as_str())?;
+    // A profile's model, when it names a file on this PC.
+    let model_file = |profile: Profile| {
+        let path = &inputs.speech_settings.profile(profile).model;
+        (!path.is_empty() && Path::new(path).is_file()).then(|| PathBuf::from(path))
     };
 
     // TTS: the fixed sentence on every device; the first to speak gives ASR its audio.
     check.set_step("tts");
-    let tts_profile = [Profile::Japanese, Profile::Multilingual].into_iter().find(|profile| file(*profile, "model").is_some());
+    let tts_profile = Profile::ALL.into_iter().filter(|profile| !profile.recognizes()).find(|profile| model_file(*profile).is_some());
     let mut audio: Option<(PathBuf, &'static str, &'static str, String)> = None;
     let tts = match tts_profile {
         None => json!({ "skipped": "no_model" }),
         Some(profile) => {
-            let model = file(profile, "model").expect("found above");
-            let voice_file = profiles[profile.name()]["voice_file"].as_str().unwrap_or("").to_owned();
+            let voice_file = inputs.speech_settings.profile(profile).voice_file.clone();
+            let model = model_file(profile).expect("found above");
             match check::info(&listing, &inputs.environment, &model, &cancel) {
                 None => json!({ "skipped": "model_unreadable" }),
                 Some(info) => match (sentence(&languages(&info)), voice_args(&info, &voice_file)) {
@@ -402,7 +406,7 @@ fn measure(check: &GpuCheck, inputs: &Inputs) -> Result<Value, &'static str> {
 
     // ASR: the same audio on every device, compared with the sentence and with the CPU's text.
     check.set_step("asr");
-    let asr = match (file(Profile::Asr, "model"), &audio) {
+    let asr = match (model_file(Profile::Asr), &audio) {
         (None, _) => json!({ "skipped": "no_model" }),
         (Some(_), None) => json!({ "skipped": "no_audio" }),
         (Some(model), Some((wave, language, text, from))) => match check::info(&listing, &inputs.environment, &model, &cancel) {
@@ -468,8 +472,8 @@ impl Core {
             app_version: self.config().environment().version.clone(),
             builds,
             environment,
-            speech_settings: self.config().get("SPEECH_SERVER_SETTINGS"),
-            translation_devices: self.config().get("SELECTABLE_COMPUTE_DEVICE_LIST"),
+            speech_settings: self.config().read(keys::SPEECH_SERVER_SETTINGS),
+            translation_devices: self.config().read_json(keys::SELECTABLE_COMPUTE_DEVICE_LIST),
             busy,
         }
     }
@@ -488,19 +492,15 @@ impl Core {
                 Ok(Ok(report)) => ("done", None, Some(report)),
                 Ok(Err("cancelled")) => ("cancelled", None, None),
                 Ok(Err(code)) => ("failed", Some(code), None),
-                Err(_) => ("failed", Some(FAILED), None),
+                Err(_) => ("failed", Some(FAILED.as_str()), None),
             };
             core.log().step("GPU check: ended", Some(&json!({ "outcome": end, "error_code": code })));
             core.gpu_check.finish(end, code, report);
         });
         if started.is_err() {
-            self.gpu_check.finish("failed", Some(FAILED), None);
+            self.gpu_check.finish("failed", Some(FAILED.as_str()), None);
         }
         self.gpu_check.status()
-    }
-
-    pub(crate) fn close_gpu_check(&self) {
-        self.gpu_check.close();
     }
 }
 

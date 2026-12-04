@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
 import { hooks, loadModule, find, findIn, nodesIn, isRecord, stubGlobals, componentName } from "../../../../../../logics/test/hookHarness.ts";
+import * as realtimeSource from "../../../../../../logics/transcription/realtimeSourceInUse.ts";
 import { rebaseDraft } from "../../../../../../logics/voice/draftRebase.ts";
+import { requestClock } from "../../../../../../logics/test/featureAnswers.ts";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import * as vocabularyTerms from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { RealtimeAsrSettings } from "../../../../../../logics/transcription/useRealtimeASR.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 import * as recognitionFix from "../../../../../../logics/transcription/recognitionFix.ts";
 import { readLocale, textAt } from "../../../../../../logics/test/locales.ts";
 
@@ -22,7 +24,7 @@ interface Asr {
     models: Record<string, unknown>;
     error: string | null;
     builtinVocabulary: readonly string[] | null;
-    send: (endpoint: string, data?: unknown) => unknown;
+    send: (endpoint: string, data?: unknown, write?: WriteOptions) => unknown;
     updateError: (error: string | null) => void;
 }
 interface Listener {
@@ -62,18 +64,22 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
             speaker: { endpoint: null, follow_default: true, language: "ja" },
             vocabulary: { builtin: true, terms: [] } },
         state: {}, endpoints: {}, models: {}, error: null, builtinVocabulary: null,
-        send: (endpoint, data) => {
+        // A save's request keeps the clock the tracker would (requestClock): its wait runs out unless
+        // the test answers first.
+        send: (endpoint, data, write) => {
             calls.push([endpoint, data]);
-            if (endpoint.startsWith("/set/")) return new Promise(resolve => responses.push(resolve));
-            return true;
+            if (!endpoint.startsWith("/set/")) return true;
+            const clock = requestClock(write);
+            return new Promise(resolve => responses.push(answer => { clock.end(); resolve(answer); }));
         },
         updateError: error => { asr.error = error; },
     };
     const speech = { settings: models && { profiles: { asr: models.asr } }, state: {}, send: () => {} };
-    const { RealtimeASRSettings } = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../../../../../../logics/configs/fieldErrors.ts": fieldErrors, "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
+    const { RealtimeASRSettings } = await loadModule<typeof import("./RealtimeASRSettings.tsx")>(new URL("./RealtimeASRSettings.tsx", import.meta.url), runtime, { "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
         "../../../../../../logics/common/languageNames.ts": { createLanguageNames: () => ({ fromCode: (code: string) => code }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
+        "../../../../../../logics/transcription/realtimeSourceInUse": realtimeSource,
         "../../../../../../logics/transcription/recognitionFix": recognitionFix,
         "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => speech },
         // Listening's own model (#1242): no model on the PC unless given; listeningModel.test.ts covers the choice.
@@ -95,8 +101,8 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
     const { AsrServer } = await loadModule<typeof import("./AsrServer.tsx")>(new URL("./AsrServer.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n: { language: "ja" } }) },
         "../../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => asr },
+        "../../../../../../logics/transcription/realtimeSourceInUse": realtimeSource,
         "../../../../../../logics/voice/useSettingsDraft": draftHooks,
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
         "../_components/form_row/FormRow": { FormRow: "form-row" },
         "../_components/hint/HintCheck": { HintCheck: "hint-check" },
         "../_components/field_problem/FieldProblem": { FieldProblem: "field-problem" },
@@ -219,12 +225,13 @@ test("leaving the page with an edit asks nothing first, and Escape puts the save
     assert.deepEqual(s.writes(), []);
 });
 
-for (const method of ["Enter", "leaving"]) {
+for (const method of ["Enter", "leaving", "submitting"]) {
     test(`${method} saves the address once and waits for its answer without starting audio`, async context => {
         const s = await fixture(context, { part: "server" });
         s.changeURL();
         const save = () => {
             if (method === "Enter") s.field("realtime.url").onKeyDown({ key: "Enter", preventDefault() {} });
+            else if (method === "submitting") s.form().onSubmit({ preventDefault() {} });
             else s.leave();
             s.render();
         };
@@ -242,6 +249,20 @@ for (const method of ["Enter", "leaving"]) {
         assert.ok(!s.calls.some(([endpoint]) => endpoint.startsWith("/run/")));
     });
 }
+
+test("keys that type in the address save nothing, and submitting the form keeps the page where it is", async context => {
+    const s = await fixture(context, { part: "server" });
+    s.changeURL();
+    let prevented = 0;
+    for (const key of ["a", "Tab", "ArrowLeft"]) s.field("realtime.url").onKeyDown({ key, preventDefault: () => { prevented++; } });
+    s.render();
+    assert.deepEqual([s.writes(), prevented], [[], 0]);
+    assert.equal(s.field("realtime.url").value, "http://localhost:9090");
+    s.form().onSubmit({ preventDefault: () => { prevented++; } });
+    s.render();
+    assert.equal(prevented, 1, "the browser does not send the form away");
+    assert.deepEqual(s.writes().map(([, value]) => value.base_url), ["http://localhost:9090"]);
+});
 
 test("canonical vocabulary acknowledgement enables realtime Start", async context => {
     const s = await fixture(context);
@@ -301,6 +322,27 @@ test("the silence that ends an utterance is saved when chosen and left out for t
     assert.equal(s.writes().length, 2);
 });
 
+// #1111: the captions' form says a refusal of its own save under it, in the setting's words, and
+// keeps the choice to be put right; the form's error is not said again below it.
+test("a refused choice in the captions' form is said under it once, and goes with the next save that is taken", async context => {
+    const s = await fixture(context);
+    silenceSelect(s.render()).props.onChange({ target: { value: "300" } });
+    s.render();
+    await s.refuse("invalid_settings");
+    const problem = findIn(s.render(), node => node.type === "field-problem", "the refusal").props;
+    assert.deepEqual([problem.id, problem.text], ["realtime_asr_problem", ["backend_errors.invalid_settings", "config_page.auto_save.save_failed"]]);
+    assert.equal(find(s.render(), node => componentName(node) === "Failure"), null, "not said again below the form");
+    assert.equal(silenceSelect(s.render()).props.value, 300, "the choice stays");
+    silenceSelect(s.render()).props.onChange({ target: { value: "500" } });
+    s.render();
+    const last = s.writes().at(-1);
+    assert.ok(last);
+    assert.equal(last[1].silence_duration_ms, 500);
+    await s.acknowledge(last[1]);
+    assert.equal(find(s.render(), node => node.type === "field-problem"), null);
+    assert.equal(find(s.render(), node => componentName(node) === "Failure"), null);
+});
+
 const thresholdSelect = (tree: unknown) => findIn(tree, node => node.type === "select" && node.props["aria-label"] === "realtime.vad_threshold");
 
 test("the speech detection threshold is saved when chosen and left out for the server's own", async context => {
@@ -346,9 +388,10 @@ for (const hints of [false, true]) test(`${hints ? "hints" : "no hints"}: the ca
     // The ASR model is an external server's: not shown for the bundled one (#1308 ★4).
     assert.equal(find(tree, node => node.type === "form-row" && node.props.label === "realtime.model"), null);
     assert.equal(row("realtime.silence").description, "realtime.silence_help");
-    // Following the system's default says what that does; the game audio says which output to pick.
-    assert.equal(row("realtime.mic_input").description, "realtime.follow_default_help");
-    assert.equal(row("realtime.speaker_input").description, "realtime.speaker_help\nrealtime.follow_default_help");
+    // Following the Device page, the default (#1510), says what that does; the game audio says which
+    // output to pick.
+    assert.equal(row("realtime.mic_input").description, "realtime.follow_devices_help_mic");
+    assert.equal(row("realtime.speaker_input").description, "realtime.speaker_help\nrealtime.follow_devices_help_speaker");
     // The server and whether a main switch starts it are chosen in the page's speech.cpp part (#1266).
     assert.equal(find(tree, node => node.type === "hint-check"), null);
     const descriptions: unknown[] = [];

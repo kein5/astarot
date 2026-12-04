@@ -9,6 +9,8 @@ MODEL_EXTENSIONS = frozenset({
     "onnx", "ort", "pth", "pt", "ckpt", "safetensors", "gguf", "ggml", "bin", "index",
     "pdparams", "pdmodel", "pdiparams", "npy", "npz", "pkl", "pickle", "tflite", "h5", "hdf5",
     "keras", "pb", "mlmodel", "engine", "plan", "nemo", "caffemodel",
+    # VOICEVOX's voice models (ADR-019): downloaded with consent, under VOICEVOX's own terms.
+    "vvm",
 })
 MODEL_SUFFIXES = tuple(sorted(f".{extension}" for extension in MODEL_EXTENSIONS))
 # A model a package may carry after all: its exact path in the package (as `violation` sees it,
@@ -39,6 +41,10 @@ CTRANSLATE2_FOLDERS = frozenset({"ctranslate2", "ctranslate2.libs"})
 CTRANSLATE2_PREFIXES = ("ctranslate2", "libctranslate2")
 CUDA_FOLDERS = frozenset({"nvidia"})
 CUDA_LIBRARY_PREFIXES = ("cublas", "cudnn", "cudart", "libcublas", "libcudnn", "libcudart")
+# VOICEVOX CORE in the app (ADR-019): a package ships only the worker (astarot-voicevox-worker).
+# The C API and VOICEVOX's ONNX Runtime are downloaded with consent into the data folder; the ONNX
+# Runtime is proprietary and may not be in a signed package (the decision note of 2026-11-29).
+VOICEVOX_LIBRARY_PREFIXES = ("voicevox_core", "libvoicevox_core", "voicevox_onnxruntime", "libvoicevox_onnxruntime")
 
 
 def _native_library(base):
@@ -70,6 +76,8 @@ def violation(name, *, source_archive=False):
         return "CTranslate2 library"
     if _native_library(base) and (folders & CUDA_FOLDERS or base.startswith(CUDA_LIBRARY_PREFIXES)):
         return "CUDA library"
+    if _native_library(base) and base.startswith(VOICEVOX_LIBRARY_PREFIXES):
+        return "VOICEVOX runtime library"
     if "av.libs" in parts or (len(parts) > 1 and parts[-2] == "av" and base.endswith((".so", ".pyd"))):
         return "PyAV native library"
     # PP-OCR download directories (ppocrv6-small/...) and upstream repo names count too.

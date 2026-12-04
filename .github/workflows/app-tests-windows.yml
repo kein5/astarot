@@ -2,7 +2,7 @@
 # job (build-linux.yml, #881), which has the WebKitGTK the app builds against; on Windows they ran
 # in no workflow (the external review of develop 7a4b684). The paths are those of the app's code
 # in the Linux candidate's list. develop's pushes keep the Rust cache the pull requests read.
-name: App unit tests on Windows
+name: "CI: app unit tests on Windows"
 on:
   push:
     branches: [develop]
@@ -10,6 +10,9 @@ on:
       - '.github/workflows/app-tests-windows.yml'
       - 'src-tauri/**'
       - 'native/**'
+      # The root Cargo workspace (#1353): a dependency update changes only these two.
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'locales/**'
       - 'mise.toml'
       - 'mise.lock'
@@ -37,9 +40,14 @@ jobs:
         with:
           version: 2026.11.8
           install_args: rust python
+          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+      # The root Cargo workspace (#1353) and its target/. The key is shared with
+      # installer-update-tests.yml, which builds the same app in the debug profile but never runs on
+      # develop; only develop saves it.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          shared-key: windows-app-debug
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
       # tauri.conf.json bundles src-tauri/bin/_internal, and build.rs inspects it: the folder has
       # to exist. Nothing is built into build/ here, so it holds the repository's own files only.
       - run: python tools/dev.py setup --scope resources

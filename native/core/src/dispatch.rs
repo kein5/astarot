@@ -13,10 +13,13 @@
 //!   every 0.1 s, still at the head of its line, and after 300 tries (about 30 s) answered 423.
 //! - The stop requests of the voice features skip the queue, and `/run/feed_watchdog` has its own
 //!   thread, so that busy workers delay neither.
+//! - A handler holds its request's lock key while it runs and never waits for another request, so
+//!   the keys do not nest. The core's own locks come after the key, in the order of
+//!   `controller/lock_order.rs` (#1344).
 //!
 //! [`src-python/mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
-use crate::protocol::{Incoming, Reply, Request, parse_line};
+use crate::protocol::{Incoming, Reply, ReplyTo, Request, parse_line};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +36,7 @@ pub const ENDPOINT_LOCKED_MAX_RETRIES: u32 = 300;
 pub const WATCHDOG_FEED_ENDPOINT: &str = "/run/feed_watchdog";
 
 /// Answered as they arrive: they only signal workers, and must not wait behind a busy one.
-pub const IMMEDIATE_ENDPOINTS: [&str; 8] = [
+pub const IMMEDIATE_ENDPOINTS: [&str; 9] = [
     "/run/stop_voice",
     "/run/disable_tts",
     "/run/mute_voice",
@@ -42,6 +45,8 @@ pub const IMMEDIATE_ENDPOINTS: [&str; 8] = [
     "/run/stop_realtime_asr",
     "/run/stop_speech_server",
     "/run/stop_voice_audition",
+    // A saved phrase's recording (#1746).
+    "/run/stop_saved_phrases_recording",
 ];
 
 pub type Handler = Arc<dyn Fn(&Value) -> Reply + Send + Sync>;
@@ -178,11 +183,11 @@ pub fn vr_panel_endpoints() -> HashSet<String> {
 /// Where answers go, one line each, and the log of what came and went.
 pub trait Output: Send + Sync {
     fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value);
-    /// The answer to a request that named its origin: the line names it too, so the window that
-    /// asked tells its answers from the others' (#1236). Without a line format of its own, the
-    /// plain answer.
-    fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, origin: Option<&Value>) {
-        let _ = origin;
+    /// The answer to a request: the line repeats what the request said about itself (its origin,
+    /// #1236, and its `request_id`, #1327), so the window that asked, and the request in it, tell
+    /// this answer from the others. Without a line format of its own, the plain answer.
+    fn answer_for(&self, status: u16, endpoint: Option<&str>, result: &Value, to: &ReplyTo) {
+        let _ = to;
         self.answer(status, endpoint, result);
     }
     fn received(&self, endpoint: &str, data: &Value);
@@ -196,7 +201,7 @@ pub type Stamp = Arc<dyn Fn(&str, &mut Value) + Send + Sync>;
 struct Pending {
     endpoint: Option<String>,
     data: Value,
-    origin: Option<Value>,
+    reply_to: ReplyTo,
     attempt: u32,
     ready_at: Instant,
     busy_until: Option<Instant>,
@@ -295,13 +300,14 @@ impl Dispatcher {
     }
 
     pub fn receive(&self, request: Request) {
-        let Request { endpoint, mut data, origin } = request;
-        if let Some(origin) = origin.as_ref() {
+        let Request { endpoint, mut data, reply_to } = request;
+        if let Some(origin) = reply_to.origin.as_ref() {
             let allowed = origin.as_str() == Some(SETTINGS_WINDOW_ORIGIN)
                 || origin.as_str() == Some(VR_PANEL_ORIGIN) && endpoint.as_deref().is_some_and(|e| self.vr_panel.contains(e));
             if !allowed {
                 self.output.note("Refused a request relayed for the VR panel");
-                self.output.answer_for(403, endpoint.as_deref(), &json!({ "error_code": "vr_panel_request_refused" }), Some(origin));
+                let code = crate::errors::UiErrorCode::VrPanelRequestRefused;
+                self.output.answer_for(crate::errors::refusal_status(code.as_str()), endpoint.as_deref(), &json!({ "error_code": code.as_str() }), &reply_to);
                 return;
             }
         }
@@ -317,19 +323,19 @@ impl Dispatcher {
             }
             if IMMEDIATE_ENDPOINTS.contains(&name) {
                 let reply = self.call(Some(name), &data);
-                self.output.answer_for(reply.status, Some(name), &reply.result, origin.as_ref());
+                self.output.answer_for(reply.status, Some(name), &reply.result, &reply_to);
                 return;
             }
             if let Some(stamp) = &self.stamp {
                 stamp(name, &mut data);
             }
         }
-        self.enqueue(endpoint, data, origin);
+        self.enqueue(endpoint, data, reply_to);
     }
 
-    fn enqueue(&self, endpoint: Option<String>, data: Value, origin: Option<Value>) {
+    fn enqueue(&self, endpoint: Option<String>, data: Value, reply_to: ReplyTo) {
         let mut queue = self.queue.lock().unwrap();
-        queue.pending.push_back(Pending { endpoint, data, origin, attempt: 0, ready_at: Instant::now(), busy_until: None });
+        queue.pending.push_back(Pending { endpoint, data, reply_to, attempt: 0, ready_at: Instant::now(), busy_until: None });
         queue.unfinished += 1;
         self.ready.notify_all();
     }
@@ -452,7 +458,7 @@ impl Dispatcher {
                 continue;
             }
             let result = request_error_result(endpoint.as_deref(), &request.data, reply.result, reply.status);
-            self.output.answer_for(reply.status, endpoint.as_deref(), &result, request.origin.as_ref());
+            self.output.answer_for(reply.status, endpoint.as_deref(), &result, &request.reply_to);
             self.finish(request, lock, false);
         }
     }

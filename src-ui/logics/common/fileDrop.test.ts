@@ -3,7 +3,8 @@ import { test } from "vitest";
 import { addDropZone, extensionOf, handleDragDrop, nameOf, sortFiles, watchDrag, zoneAt } from "./fileDrop.ts";
 import type { DragState, DropZone } from "./fileDrop.ts";
 import type { DragDropEvent } from "@tauri-apps/api/webview";
-import { unchecked } from "../test/hookHarness.ts";
+import { hooks, loadModule, unchecked } from "../test/hookHarness.ts";
+import { flush } from "../test/bridgeHarness.ts";
 
 // Page boxes for fake zones (getBoundingClientRect in CSS pixels).
 const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height });
@@ -96,4 +97,53 @@ test("a zone removed while hovered stops being the drop target", () => {
         stop();
         Reflect.deleteProperty(globalThis, "window");
     }
+});
+
+// The module inside the app: Tauri's webview hands the window's drag-and-drop events to one
+// listener, which the test's webview keeps, and the unlisten functions it gave back.
+const loadInTauri = async (onDragDropEvent: (handler: (event: { payload: unknown }) => void) => Promise<() => void>) =>
+    loadModule<typeof import("./fileDrop.ts")>(new URL("./fileDrop.ts", import.meta.url), hooks(), {
+        "@tauri-apps/api/core": { isTauri: () => true },
+        "@tauri-apps/api/webview": { getCurrentWebview: () => ({ onDragDropEvent }) },
+    });
+
+test("in the app every zone shares one listener, which goes with the last zone", async context => {
+    Reflect.set(globalThis, "window", { devicePixelRatio: 1 });
+    context.onTestFinished(() => { Reflect.deleteProperty(globalThis, "window"); });
+    const handlers: ((event: { payload: unknown }) => void)[] = [];
+    let unlistened = 0;
+    const module = await loadInTauri(async handler => { handlers.push(handler); return () => { unlistened += 1; }; });
+    const first = zone(box(0, 0, 100, 100)), second = zone(box(0, 200, 100, 100));
+    const removeFirst = module.addDropZone(first), removeSecond = module.addDropZone(second);
+    assert.equal(handlers.length, 1);
+    handlers[0]({ payload: { type: "drop", paths: ["/m/v.pth"], position: { x: 10, y: 210 } } });
+    assert.deepEqual([first.drops, second.drops], [[], [["/m/v.pth"]]]);
+    removeFirst();
+    await flush();
+    assert.equal(unlistened, 0, "a zone is still on the page");
+    removeSecond();
+    await flush();
+    assert.equal(unlistened, 1);
+    // A zone drawn again listens again.
+    const removeAgain = module.addDropZone(first);
+    assert.equal(handlers.length, 2);
+    removeAgain();
+    await flush();
+    assert.equal(unlistened, 2);
+});
+
+test("in the app a listener the webview refused is asked for again by the next zone", async () => {
+    let asks = 0;
+    const module = await loadInTauri(async () => {
+        asks += 1;
+        if (asks === 1) throw new Error("drag and drop is off");
+        return () => {};
+    });
+    const removeFirst = module.addDropZone(zone(box(0, 0, 100, 100)));
+    await flush();
+    const removeSecond = module.addDropZone(zone(box(0, 200, 100, 100)));
+    assert.equal(asks, 2);
+    removeSecond();
+    removeFirst();
+    await flush();
 });

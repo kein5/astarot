@@ -21,10 +21,10 @@ Decide from what you changed. One change often reaches several documents.
 | The look and operation of screens | `DESIGN.md`. If the user guide's screenshots go out of date, retake them (see 5) |
 | The product's purpose, the features it must keep, how users use it | `PRODUCT.md` |
 | The development environment, verification commands, check tools | `docs/development.md` |
-| Builds, CI, release candidates and the release steps | `docs/readme_build.md`, `docs/voice-stack/release-candidates.md` |
-| Dependencies, bundled components, models | `NOTICE.md`, `docs/voice-stack/licensing.md`. Models offered for download go in the catalog ("Important existing boundaries" in AGENTS.md) |
-| Names, identifiers, storage locations | `docs/voice-stack/project-rename.md` |
-| Supported environments and checks on real machines | `docs/voice-stack/platform-verification.md` and the user guide's table of supported environments (`site/*/guide/support.md`; section 7 of the release skill) |
+| Builds, CI, release candidates and the release steps | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
+| Dependencies, bundled components, models | `NOTICE.md`, `docs/internals/licensing.md`. Models offered for download go in the catalog ("Important existing boundaries" in AGENTS.md) |
+| Names, identifiers, storage locations | `docs/internals/project-rename.md` |
+| Supported environments and checks on real machines | `docs/internals/platform-verification.md` and the user guide's table of supported environments (`site/*/guide/support.md`; section 7 of the release skill) |
 | Design choices | `docs/adr/` (the adr skill) |
 
 - Keep one document to one feature. Do not write the same thing in two places; connect them with links (the spec's "Update rules").
@@ -40,6 +40,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 | The three lists in `docs/spec/reference/` | `mise run spec` (the test that writes the core's JSON, then `python tools/spec_catalog.py --write`) | `native/core/tests/spec_catalog.rs`, `tests/devtools/test_spec_catalog.py` |
 | The index table in `docs/adr/README.md` | `python tools/adr_catalog.py --write` | `tooling` in `check` (`--check`) |
 | `docs/spec/reference/component-map.md` (edit `tools/component_map.toml`, not the page) | `mise run component-map` (`python tools/component_map.py --write`) | `tooling` in `check` (`tests/devtools/test_component_map.py`) |
+| `docs/spec/reference/crate-dependencies.md` and `state-machines.md` (edit the Cargo manifests, `tools/crate_dependencies.toml` or `tools/state_machines/`, not the pages) | `mise run diagrams` (`python tools/spec_diagrams.py --write`; `mise run spec` runs it too) | `tooling` in `check` (`tests/devtools/test_spec_diagrams.py`), and the test next to each state machine for its definition |
 | `CHANGELOG.md` | `tools/changelog.py` (only when preparing a stable release; the release skill) | None |
 | `site/theme/tokens.css` | `node tools/site_tokens.mjs` | `--check` in the Pages workflow |
 
@@ -48,7 +49,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - The English version is authoritative, and the Japanese version is made from it. Where the two differ, the English prevails. The rule, what it covers, the order of the work and what is out of scope are in "English and Japanese" in [AGENTS.md](../../AGENTS.md#english-and-japanese).
 - The root `*.md`, the documents in `docs/` and the skills in `skills/` carry the English and Japanese versions in one file (decision of 2026-11-24, #1080 to #1084; the skills from #1367). Put the English version first, with one line that links to the Japanese version right under the title. After the divider (`---`), the Japanese version follows under `# <title>（日本語版）`. Give the two versions the same headings in the same order.
 - Make a change in the English version first, and bring the Japanese version in line in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.
-- `python tools/bilingual_docs.py --check` (`tooling` in `check`) checks that both versions exist and that their headings match. It does not check that they mean the same, so read the two versions side by side before you open the pull request. Files outside this form (legal texts, generated lists, the README pair and others) are listed in the tool with their reasons.
+- `python tools/bilingual_docs.py --check` (`tooling` in `check`) checks that both versions exist and that their headings match. It does not check that they mean the same, so read the two versions side by side before you open the pull request. Files outside this form (legal texts, the README pair, the changelog, which is in English only, the release notes, which are in English only from 0.7.0, and others) are listed in the tool with their reasons.
 - The user guide keeps a page of the same name in each language's folder (`site/en/` and `site/ja/`). Do not add or remove a page on one side only.
 - When you edit an existing document, follow its style. The Japanese version of `docs/spec/` is written in the plain form (常体).
 - A heading that gives both languages puts English first ("Summary / 概要"; decision of 2026-11-23).
@@ -57,7 +58,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - Follow the [jp-writing skill](../jp-writing/SKILL.md) for Japanese and `docs/writing/english-guideline.md` for English. Documents for users (the user guide, UI text, release notes) also follow each guideline's rules for user-facing text.
 - Write facts after checking them against the code. Quote UI text as `locales` has it, and write a settings location in the form "Settings" → "page" → "item".
-- `docs/voice-stack/` holds dated verification records and proposals. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
+- `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
 - Do not rewrite the body of an old ADR. Show what changed in the front matter, in a note or in a later ADR (the adr skill).
 - When a dated record linked to a file you delete, replace the link with a GitHub link pinned to the commit before the deletion.
 - Do not write people's names, who was in charge or the environment used for the work in a published document.
@@ -89,7 +90,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 2. With `python tools/dev.py check --scope links`, check the links between Markdown files and the links to headings. The links between the user guide's pages are checked by `check_site_anchors.mjs` after the site build.
 3. When you changed only documents, the verification may be scaled to match (AGENTS.md). Write the verification you did not run in the pull request description, with the reason.
 4. Put moves of files and metadata-only changes in a separate pull request from changes to content.
-5. A pull request that includes a file in the code owners' list (`.github/CODEOWNERS`: `site/`, `README.md`, `CHANGELOG.md`, `docs/release-notes/`, `docs/voice-stack/release-candidates.md` and others) is merged by a maintainer (the pull-request skill).
+5. A pull request that includes a file in the code owners' list (`.github/CODEOWNERS`: `site/`, `README.md`, `CHANGELOG.md`, `docs/release-notes/`, `docs/internals/release-candidates.md` and others) is merged by a maintainer (the pull-request skill).
 
 ---
 
@@ -109,10 +110,10 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 | 画面の見た目と操作 | `DESIGN.md`。マニュアルの写真が古くなるなら撮り直す（5を見る） |
 | 製品の目的、守る機能、利用者の使い方 | `PRODUCT.md` |
 | 開発の環境、検証のコマンド、検査の道具 | `docs/development.md` |
-| ビルド、CI、配布の候補とリリースの手順 | `docs/readme_build.md`、`docs/voice-stack/release-candidates.md` |
-| 依存、同梱物、モデル | `NOTICE.md`、`docs/voice-stack/licensing.md`。取得できるモデルはカタログ（AGENTS.mdの「既存の重要な境界」） |
-| 名前、識別子、保存先 | `docs/voice-stack/project-rename.md` |
-| 対応する環境と実機の確認 | `docs/voice-stack/platform-verification.md`と、マニュアルの対応環境の表（`site/*/guide/support.md`、releaseスキルの7） |
+| ビルド、CI、配布の候補とリリースの手順 | `docs/readme_build.md`、`docs/internals/release-candidates.md` |
+| 依存、同梱物、モデル | `NOTICE.md`、`docs/internals/licensing.md`。取得できるモデルはカタログ（AGENTS.mdの「既存の重要な境界」） |
+| 名前、識別子、保存先 | `docs/internals/project-rename.md` |
+| 対応する環境と実機の確認 | `docs/internals/platform-verification.md`と、マニュアルの対応環境の表（`site/*/guide/support.md`、releaseスキルの7） |
 | 設計の選択 | `docs/adr/`（adrスキル） |
 
 - 1つの文書には1つの機能のことを書き、同じことを2か所に書かず、リンクでつなぎます（機能仕様書の「Update rules」）。
@@ -128,6 +129,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 | `docs/spec/reference/`の3つの一覧 | `mise run spec`（中核のJSONを書き出す試験と`python tools/spec_catalog.py --write`） | `native/core/tests/spec_catalog.rs`、`tests/devtools/test_spec_catalog.py` |
 | `docs/adr/README.md`の索引の表 | `python tools/adr_catalog.py --write` | `check`の`tooling`（`--check`） |
 | `docs/spec/reference/component-map.md`（ページではなく`tools/component_map.toml`を直す） | `mise run component-map`（`python tools/component_map.py --write`） | `check`の`tooling`（`tests/devtools/test_component_map.py`） |
+| `docs/spec/reference/crate-dependencies.md`と`state-machines.md`（ページではなく、Cargoのマニフェスト、`tools/crate_dependencies.toml`、`tools/state_machines/`を直す） | `mise run diagrams`（`python tools/spec_diagrams.py --write`。`mise run spec`もこれを実行する） | `check`の`tooling`（`tests/devtools/test_spec_diagrams.py`）と、定義については各状態機械の隣の試験 |
 | `CHANGELOG.md` | `tools/changelog.py`（正式版のリリースの準備のときだけ。releaseスキル） | なし |
 | `site/theme/tokens.css` | `node tools/site_tokens.mjs` | Pagesのワークフローの`--check` |
 
@@ -136,7 +138,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - 英語版を正本とし、日本語版は英語版から作ります。食い違うときは英語版が優先します。決まり、対象、作業の順、対象外は[AGENTS.md](../../AGENTS.md#英語と日本語)の「英語と日本語」にあります。
 - ルートの`*.md`、`docs/`の文書、`skills/`のスキルは、1つのファイルに英語版と日本語版を載せます（2026-11-24の決定、#1080〜#1084。スキルは#1367から）。英語版を先に置き、題のすぐ下に日本語版へのリンクを1行置きます。区切り（`---`）のあとに、`# <題>（日本語版）`で日本語版を続けます。2つの版には同じ見出しを同じ順に並べます。
 - 変更はまず英語版に入れ、日本語版を同じPRで英語版に合わせます。日本語版だけを変えるPRは、日本語を英語に合わせる翻訳の修正のときに限ります。
-- `python tools/bilingual_docs.py --check`（`check`の`tooling`）が、両方の版があることと見出しが一致することを確かめます。意味が同じかは確かめないので、PRを出す前に2つの版を読み比べます。この形の外にあるファイル（法的な文書、生成する一覧、READMEの対など）は、理由と一緒に道具の中に挙げてあります。
+- `python tools/bilingual_docs.py --check`（`check`の`tooling`）が、両方の版があることと見出しが一致することを確かめます。意味が同じかは確かめないので、PRを出す前に2つの版を読み比べます。この形の外にあるファイル（法的な文書、READMEの対、英語だけで書く変更履歴、0.7.0から英語だけで書くリリースノートなど）は、理由と一緒に道具の中に挙げてあります。
 - マニュアルは言語ごとのフォルダー（`site/en/`と`site/ja/`）に同じ名前のページを置きます。片方のページだけを足したり消したりしません。
 - 既存の文書を直すときは、その文書の文体に合わせます。`docs/spec/`の日本語版は常体です。
 - 両方の言語を並べる見出しは英語を先に書きます（「Summary / 概要」。2026-11-23の決定）。
@@ -145,7 +147,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 - 日本語は[jp-writingスキル](../jp-writing/SKILL.md)、英語は`docs/writing/english-guideline.md`に従います。利用者向けの文書（マニュアル、画面の文言、リリースノート）は、それぞれの「利用者向け」の決まりにも従います。
 - 事実はコードと照らして書きます。画面の文言は`locales`のまま引き、設定の場所は「設定」→「ページ」→「項目」の形にします。
-- `docs/voice-stack/`には日付付きの検証の記録や提案が残っています。「未公開」「次工程」「今回」などは書いた時点の状態です。記録の本文は書き換えず、今の状態は別の文書か注記で示します。
+- `docs/records/`には日付付きの検証の記録が、`docs/design/`には提案が残っています。`docs/internals/`の文書にも、日付付きの節が多くあります。「未公開」「次工程」「今回」などは書いた時点の状態です。記録の本文は書き換えず、今の状態は別の文書か注記で示します。
 - 古いADRの本文は書き換えません。変わったことはfront matter、注記、後続のADRで示します（adrスキル）。
 - 消したファイルに、日付付きの記録からリンクしていたときは、消す前のコミットに固定したGitHubのリンクに置き換えます。
 - 公開する文書に、人の名前、担当、作業に使った環境を書きません。
@@ -177,4 +179,4 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 2. `python tools/dev.py check --scope links`で、Markdownのファイルどうしのリンクと見出しへのリンクを確かめます。マニュアルのページどうしのリンクは、サイトのビルドのあとの`check_site_anchors.mjs`が確かめます。
 3. 文書だけを直したときは、検証もそれに見合った範囲で構いません（AGENTS.md）。実行しなかった検証は、理由と一緒にPRの本文に書きます。
 4. ファイルの移動やメタデータだけの変更は、内容を変える変更と別のPRにします。
-5. コードオーナーの一覧（`.github/CODEOWNERS`）にあるファイル（`site/`、`README.md`、`CHANGELOG.md`、`docs/release-notes/`、`docs/voice-stack/release-candidates.md`など）を含むPRは、保守担当者がマージします（pull-requestスキル）。
+5. コードオーナーの一覧（`.github/CODEOWNERS`）にあるファイル（`site/`、`README.md`、`CHANGELOG.md`、`docs/release-notes/`、`docs/internals/release-candidates.md`など）を含むPRは、保守担当者がマージします（pull-requestスキル）。

@@ -41,7 +41,7 @@ const EMPTY_UNTIL_ANSWERED: ReadonlySet<string> = new Set([
     "MicRecordTimeout", "MicPhraseTimeout", "MicMaxWords", "SpeakerRecordTimeout", "SpeakerPhraseTimeout", "SpeakerMaxWords",
     "SelectedTranscriptionEngine", "SelectedGroqWhisperModel", "SelectedOpenAIWhisperModel", "SelectedCustomWhisperModel", "SelectedDeepgramModel",
     "MicAvgLogprob", "MicNoSpeechProb", "SpeakerAvgLogprob", "SpeakerNoSpeechProb",
-    "WebsocketAuthToken", "ExperimentalFeatures", "UsagePresets",
+    "WebsocketAuthToken", "ExperimentalFeatures", "UsagePresets", "UsageEnvironment",
     // The path of config.json, which the core works out on each machine.
     "PathConfig",
 ]);
@@ -98,7 +98,7 @@ test("a value the core works out starts empty, but for the built-in weights and 
 test("every setting waits for the backend with its starting value", async () => {
     const s = await loadSettingsList();
     for (const setting of s.list.SETTINGS_ARRAY) {
-        const state = s.runtime.store.get(settingAtom(s.stores.dynamicStoreRegistry, `Atom_${setting.Base_Name}`));
+        const state = s.runtime.store.get(settingAtom(s.stores.dynamicStoreAtoms, `Atom_${setting.Base_Name}`));
         assert.deepEqual(state, { state: "pending", data: setting.default_value }, setting.Base_Name);
     }
 });

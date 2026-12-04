@@ -1,8 +1,8 @@
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { getDefaultStore } from "jotai";
 import { invoke } from "@tauri-apps/api/core";
-import { Atom_OcrSharedWindow, dynamicStoreRegistry, useStore_OcrSharedWindow } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { Atom_OcrSharedWindow, dynamicStoreAtoms, useStore_OcrSharedWindow } from "@store";
+import { sendCommand } from "../common/ipcClient.ts";
 import { createSharedWindowActions, shouldRestoreSharing, startErrorKey } from "./ocrSharedWindow.ts";
 
 const atoms = getDefaultStore();
@@ -11,8 +11,8 @@ const atoms = getDefaultStore();
 // (ui_config_setter.ts) and read here through the registry, which does not know its
 // type; anything but text counts as none.
 const savedRestoreToken = (): string => {
-    const tokenAtom = dynamicStoreRegistry.Atom_OcrPortalRestoreToken;
-    if (!tokenAtom || typeof tokenAtom === "function") return "";
+    const tokenAtom = dynamicStoreAtoms.Atom_OcrPortalRestoreToken;
+    if (!tokenAtom) return "";
     const state = atoms.get(tokenAtom);
     const token = typeof state === "object" && state !== null && "data" in state ? state.data : undefined;
     return typeof token === "string" ? token : "";
@@ -30,15 +30,12 @@ export const ocrShouldRestoreSharedWindow = (error_code: unknown) => shouldResto
 // turns chat reading on and the VRChat window is not found by its name.
 export const useOcrSharedWindow = () => {
     const { currentOcrSharedWindow } = useStore_OcrSharedWindow();
-    const { asyncStdoutToPython } = useStdoutToPython();
-    const send = useRef(asyncStdoutToPython);
-    send.current = asyncStdoutToPython;
     const actions = useMemo(() => createSharedWindowActions({
         invoke,
         read: () => atoms.get(Atom_OcrSharedWindow).data,
         write: data => atoms.set(Atom_OcrSharedWindow, { state: "ok", data }),
         token: savedRestoreToken,
-        saveToken: value => send.current("/set/data/ocr_portal_restore_token", value),
+        saveToken: value => sendCommand("/set/data/ocr_portal_restore_token", value),
     }), []);
     return { currentOcrSharedWindow, ...actions };
 };

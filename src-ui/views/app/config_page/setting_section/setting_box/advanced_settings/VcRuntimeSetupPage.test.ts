@@ -37,9 +37,10 @@ async function runtimeSetup(context: TestContext, given: Partial<Runtimes> = {},
         "../../../../../../logics/voice/useVcRuntimes": { activeSetupPhases, useVcRuntimes: () => ({ ...runtimes, send: hook.send }) },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: (...args: unknown[]) => { consent.asked.push(args); return { dialog: "dialog", close: () => { consent.closed++; } }; } },
         "../_components/env_readout/EnvReadout": { EnvReadout: "readout" },
+        "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
         "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => options.hints ?? false },
         // The kit's parts by the elements they draw; the review is the kit's Dialog (D-23).
-        "../../../../../kit/index.ts": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
+        "astarot-segal": { Button: "button", Badge: "badge", Progress: kitStandIns.Progress, Dialog: "dialog", DialogHeader: "dialog-header",
             DialogTitle: "dialog-title", DialogFooter: "dialog-footer" },
     });
     let props: Record<string, unknown> = { engine: "rvc" };
@@ -53,7 +54,7 @@ async function runtimeSetup(context: TestContext, given: Partial<Runtimes> = {},
         assert.ok(tree, "the section");
         return tree;
     };
-    return { runtimes, hook, sent, opened, consent, draw, drawOrNothing };
+    return { module, runtimes, hook, sent, opened, consent, draw, drawOrNothing };
 }
 
 // The words a part of the tree shows.
@@ -61,6 +62,8 @@ const textOf = (value: unknown): string => {
     if (typeof value === "string" || typeof value === "number") return String(value);
     if (Array.isArray(value)) return value.map(textOf).join("");
     const node = treeNode(value);
+    // A path shown as text (PathText, #1535) shows its path.
+    if (node?.type === "path-text") return String(node.props.path);
     return node ? textOf(node.props.children) : "";
 };
 const lines = (tree: unknown) => nodesIn(tree).filter(node => node.type === "p").map(node => [node.props.role, textOf(node)]);
@@ -92,6 +95,30 @@ test("a runtime not yet set up names itself, says what it holds, its size and li
     assert.deepEqual(lines(tree), [[undefined, "vc_runtime.help_rvc_gpu"], [undefined, `${SIZE} · MIT`]]);
     assert.deepEqual(buttons(tree), [["vc_runtime.review", false, "plain"]]);
     assert.equal(find(tree, node => node.type === "readout"), null);
+});
+
+// In-app VOICEVOX's runtime on Windows: about 31 MB to download and 200 MB on the disk
+// (voicevox_runtime in native/voice-conversion/src/runtime.rs). Under 1 GB the sizes are in MB, on
+// the card and in its review, so the download does not read "0.0 GB", as if nothing were fetched (#1701).
+test("a runtime of tens of MB says its sizes in MB, on the card and in its review", async context => {
+    const voicevox = { ...entry, id: "voicevox", name: "VOICEVOX CORE", notice: "voicevox", download_bytes: 1462186 + 5572249 + 23646843,
+        disk_bytes: 200_000_000, device: "directml" };
+    const r = await runtimeSetup(context, { catalog: { runtimes: [voicevox] } });
+    const size = `vc_runtime.size {"download":"31 MB","disk":"200 MB"}`;
+    let tree = r.draw({ engine: "voicevox" });
+    assert.deepEqual(lines(tree), [[undefined, "vc_runtime.help_voicevox"], [undefined, `${size} · MIT`]]);
+    buttonNamed(tree, "vc_runtime.review").props.onClick();
+    tree = r.draw();
+    assert.equal(lines(findIn(tree, node => node.type === "dialog-header"))[1][1], size);
+});
+
+// The sizes in the decimal units the runtime catalog counts in: GB with one decimal from 1 GB, and
+// whole MB below it. The unit follows the rounded size, so a size just under 1 GB is 1.0 GB.
+test("a runtime's size is in GB from 1 GB and in whole MB below it", async context => {
+    const { runtimeSize } = (await runtimeSetup(context)).module;
+    // RVC on Windows, the llama.cpp server on Linux and its space on the disk, a size just under 1 GB.
+    assert.deepEqual([1660697496, 35883040, 140_000_000, 999_600_000, 999_400_000, 1_400_000].map(runtimeSize),
+        ["1.7 GB", "36 MB", "140 MB", "1.0 GB", "999 MB", "1 MB"]);
 });
 
 test("on a page that shows descriptions as hints, what the runtime holds is its title's hint", async context => {
@@ -180,7 +207,8 @@ test("a setup that ended says how: ready, failed with its reason, waiting for a 
         const r = await runtimeSetup(context, { state: { observation_id: "1", jobs: { rvc: job(extra) }, installed }, ...given });
         const tree = r.draw();
         const readout = findIn(tree, node => node.type === "readout");
-        return { tone: readout.props.tone, progress: readout.props.progress, words: textOf(readout), lines: lines(tree), buttons: buttons(tree), bar: find(tree, node => node.type === kitStandIns.Progress) };
+        return { tone: readout.props.tone, progress: readout.props.progress, words: textOf(readout), lines: lines(tree), buttons: buttons(tree), bar: find(tree, node => node.type === kitStandIns.Progress),
+            offer: find(tree, node => node.type === "restart-offer") };
     };
     const ready = await view({ phase: "ready" }, { rvc: "C:/rvc" });
     assert.deepEqual([ready.tone, ready.progress, ready.words, ready.bar], ["active", "done", "vc_runtime.phase_ready", null]);
@@ -192,6 +220,9 @@ test("a setup that ended says how: ready, failed with its reason, waiting for a 
     assert.deepEqual((await view({ phase: "failed", error_code: "absent_code" })).lines.filter(([role]) => role === "alert"), [["alert", "vc_runtime.errors.vc_runtime_failed"]]);
     const restart = await view({ phase: "restart_required" });
     assert.deepEqual([restart.tone, restart.words, restart.buttons], ["neutral", "vc_runtime.phase_restart_required", []], "starting again would only wait again");
+    // #1533: the readout says what waits; the tag and Restart now offer it, without a sentence of their own.
+    assert.deepEqual(restart.offer?.props, {});
+    assert.equal(ready.offer, null);
     const warned = await view({ phase: "ready", warning_code: "gpu_check_failed" }, { rvc: "C:/rvc" });
     assert.ok(warned.lines.some(([role, words]) => role === "status" && words === "vc_runtime.warnings.gpu_check_failed"));
     // An error of the setup's requests, said under the readout.
@@ -203,8 +234,8 @@ test("an installed runtime says where it is and offers to use it in the form unl
     const used: string[] = [];
     const r = await runtimeSetup(context, { state: { observation_id: "1", jobs: {}, installed: { rvc: "C:/state/rvc" } } });
     let tree = r.draw({ onUse: (path: string) => { used.push(path); }, current: "D:/old" });
-    const where = findIn(tree, node => node.type === "code");
-    assert.deepEqual([textOf(where), where.props.style], ["C:/state/rvc", { overflowWrap: "anywhere" }]);
+    // Shown as a path, which breaks only after a separator (#1535).
+    assert.equal(findIn(tree, node => node.type === "path-text").props.path, "C:/state/rvc");
     assert.deepEqual(buttons(tree), [["vc_runtime.use", undefined, undefined]]);
     buttonNamed(tree, "vc_runtime.use").props.onClick();
     assert.deepEqual(used, ["C:/state/rvc"]);
@@ -229,7 +260,7 @@ test("the review says what will be fetched and from where, and starts only once 
         "vc_runtime.no_start_rvc_gpu", "model_downloads.license_links:  https://example.com/license  https://example.com/notice ", "model_downloads.destination: C:/state/vc_runtimes/rvc"]);
     assert.deepEqual(nodesIn(dialog).filter(node => node.type === "a").map(link => [link.props.href, link.props.target, link.props.rel, link.props.style]),
         entry.licenses.map(url => [url, "_blank", "noreferrer", { overflowWrap: "anywhere" }]));
-    assert.deepEqual(nodesIn(dialog).filter(node => node.type === "code").map(code => [textOf(code), code.props.style]), [[entry.destination, { overflowWrap: "anywhere" }]]);
+    assert.deepEqual(nodesIn(dialog).filter(node => node.type === "path-text").map(path => path.props.path), [entry.destination]);
     const start = () => buttonNamed(findIn(r.draw(), node => node.type === "dialog"), "vc_runtime.start");
     // Back and Start in the kit's footer, both plain as before; the consent stays a native checkbox (D-16).
     assert.deepEqual(buttons(findIn(dialog, node => node.type === "dialog-footer")),

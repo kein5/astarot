@@ -5,8 +5,8 @@
 //! notifications.
 //!
 //! What reaches outside the process (the screen, the VR runtime, ONNX Runtime and the model
-//! files) goes through [`OcrPlatform`] in [`Services::ocr`](super::Services::ocr). Recognised
-//! lines leave through [`Services::ocr_message`](super::Services::ocr_message) to the message
+//! files) goes through [`OcrPlatform`] in [`OcrPorts::platform`](super::OcrPorts::platform). Recognised
+//! lines leave through [`OcrPorts::delivery`](super::OcrPorts::delivery) to the message
 //! pipeline; nothing here logs them.
 //!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
@@ -14,9 +14,10 @@
 
 pub use super::messages::Guard;
 use super::routes::{Builder, OPEN, WAIT};
-use super::settings::{python_str, store, switch};
-use super::{Core, error, ok, python_float, python_int, python_round, run_endpoint};
-use crate::errors::ErrorReply;
+use super::settings::{store, switch};
+use super::{Core, error, ok, run_endpoint};
+use crate::protocol::input::{FromRequest, Region, Text, Trimmed};
+use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
 use astarot_ocr_runtime::capture::SharedState;
 use astarot_ocr_runtime::detection::{RegionValue, Surface};
@@ -25,11 +26,12 @@ use astarot_ocr_runtime::pipeline::{
     CaptureFactory, CaptureStatus, Detector, Message, OcrPipeline, PipelineCore, PipelineHandle, PipelineOptions, ReaderFactory,
     RuntimeStatus, Settings, StartError,
 };
-use serde_json::{Map, Number, Value, json};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use crate::config::{Setting, keys};
 
 /// How long shutdown waits for the worker (`_SHUTDOWN_SERVICE_STOP_TIMEOUT_SEC`).
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -203,7 +205,7 @@ fn runtime_value(status: &RuntimeStatus) -> Map<String, Value> {
     let mut map = Map::new();
     map.insert("state".into(), json!(status.state));
     map.insert("stage".into(), json!(status.stage));
-    map.insert("error_code".into(), json!(status.error_code));
+    map.insert("error_code".into(), json!(status.error_code.map(UiErrorCode::as_str)));
     map.insert("detector".into(), json!(status.detector));
     map
 }
@@ -212,10 +214,10 @@ fn stopped() -> RuntimeStatus {
     RuntimeStatus { state: "stopped", stage: None, error_code: None, detector: None }
 }
 
-/// A region as the settings hold it (`{"x", "y", "width", "height"}`); anything else reads the
-/// whole view, as `normalizeRegion` did.
+/// A region as the settings hold it (`{"x", "y", "width", "height"}`, numbers after their
+/// check); anything else reads the whole view, as `normalizeRegion` did.
 fn region_value(value: &Value) -> RegionValue {
-    let part = |key: &str| value.get(key).and_then(python_float);
+    let part = |key: &str| value.get(key).and_then(Value::as_f64);
     match (part("x"), part("y"), part("width"), part("height")) {
         (Some(x), Some(y), Some(w), Some(h)) => RegionValue::Values([x, y, w, h]),
         _ => RegionValue::Invalid,
@@ -233,19 +235,19 @@ impl Core {
     }
 
     fn ocr_readers(&self) -> Arc<dyn ReaderFactory> {
-        Arc::clone(self.ocr.readers.get_or_init(|| self.services().ocr.readers(&self.ocr_model_root())))
+        Arc::clone(self.ocr.readers.get_or_init(|| self.services().ocr.platform.readers(&self.ocr_model_root())))
     }
 
     /// `_ocrChatboxDetector`: used when the switch is on and the download is there.
     fn ocr_detector(&self) -> Option<Box<dyn Detector>> {
-        if self.config().get("OCR_USE_CHATBOX_DETECTOR") != json!(true) {
+        if !self.config().read(keys::OCR_USE_CHATBOX_DETECTOR) {
             return None;
         }
-        self.services().ocr.detector(&self.ocr_model_root(), &self.ocr_log())
+        self.services().ocr.platform.detector(&self.ocr_model_root(), &self.ocr_log())
     }
 
     fn ocr_regions(&self) -> (RegionValue, RegionValue) {
-        (region_value(&self.config().get("OCR_CAPTURE_REGION")), region_value(&self.config().get("OCR_VR_CAPTURE_REGION")))
+        (region_value(&self.config().read_json(keys::OCR_CAPTURE_REGION)), region_value(&self.config().read_json(keys::OCR_VR_CAPTURE_REGION)))
     }
 
     /// Whether a line read now may still be published: true while the run of chat reading it
@@ -265,7 +267,7 @@ impl Core {
         // with is made from this reading, so turning chat reading off revokes the line even if it
         // is turned on again before the line reaches the pipeline.
         let current = self.ocr_guard();
-        if self.ocr.shutting_down() || self.config().get("ENABLE_OCR_CAPTURE") != json!(true) || message.text.is_empty() {
+        if self.ocr.shutting_down() || !self.config().read(keys::ENABLE_OCR_CAPTURE) || message.text.is_empty() {
             return false;
         }
         let line = OcrMessage {
@@ -273,13 +275,13 @@ impl Core {
             language: message.language.clone().filter(|l| !l.is_empty()),
             id: format!("transcription-ocr-{}", message.segment_id),
         };
-        (self.services().ocr_message)(self, &line, &current);
+        (self.services().ocr.delivery)(self, &line, &current);
         current()
     }
 
     /// `model.startOCRCapture`: loads the models and starts the worker. `Ok(false)` when the
     /// backend shuts down meanwhile; an error is the `OCR_DISABLED_*` reason.
-    fn start_ocr_pipeline(self: &Arc<Self>) -> Result<bool, &'static str> {
+    fn start_ocr_pipeline(self: &Arc<Self>) -> Result<bool, UiErrorCode> {
         let ocr = &self.ocr;
         if ocr.shutting_down() {
             return Ok(false);
@@ -293,28 +295,29 @@ impl Core {
             return pipeline.start().map_err(StartError::code);
         }
         let config = self.config();
-        let language = config.get_str("OCR_SOURCE_LANGUAGE");
+        let language = config.read(keys::OCR_SOURCE_LANGUAGE);
         let log = self.ocr_log();
         if !astarot_ocr_runtime::languages::is_supported(&language) {
             self.step("OCR: the source language is not selected or not supported, refusing to start");
             return Err(StartError::UnsupportedLanguage.code());
         }
-        let platform = Arc::clone(&self.services().ocr);
+        let platform = Arc::clone(&self.services().ocr.platform);
         if !platform.engine_available() {
             self.step("OCR pipeline: engine unavailable, refusing to start");
             return Err(StartError::EngineUnavailable.code());
         }
         let detector = self.ocr_detector();
         let detector_key = detector.as_ref().map(|d| d.settings());
+        let saved = config.ocr();
         let options = PipelineOptions {
             source_language: language,
-            window_title: config.get_str("OCR_WINDOW_TITLE"),
-            poll_interval_ms: python_int(&config.get("OCR_POLL_INTERVAL_MS")).unwrap_or(750),
-            min_confidence: python_float(&config.get("OCR_MIN_CONFIDENCE")).unwrap_or(0.85),
-            min_text_length: python_int(&config.get("OCR_BUBBLE_MIN_TEXT_LENGTH")).unwrap_or(2),
+            window_title: saved.window_title,
+            poll_interval_ms: saved.poll_interval_ms,
+            min_confidence: saved.min_confidence,
+            min_text_length: saved.bubble_min_text_length,
             model_root: Some(self.ocr_model_root().to_string_lossy().into_owned()),
-            region: region_value(&config.get("OCR_CAPTURE_REGION")),
-            chatbox_filter: config.get("OCR_CHATBOX_FILTER") == json!(true),
+            region: region_value(&saved.capture_region),
+            chatbox_filter: saved.chatbox_filter,
         };
         let weak = Arc::downgrade(self);
         let callback = Box::new(move |message: &Message| Ok(weak.upgrade().is_some_and(|core| core.ocr_message(message))));
@@ -322,7 +325,7 @@ impl Core {
         let mut worker = PipelineCore::new(options, callback, detector, factory, platform.clock(), Arc::clone(&log));
         // The worker reads nothing until the switch is on (`activation_ready`).
         let switch = Arc::clone(config);
-        worker.set_activation_ready(Box::new(move || switch.get("ENABLE_OCR_CAPTURE") == json!(true)));
+        worker.set_activation_ready(Box::new(move || switch.read_json(keys::ENABLE_OCR_CAPTURE) == json!(true)));
         let probe_platform = Arc::clone(&platform);
         let probe_log = Arc::clone(&log);
         let probe = Box::new(move |title: &str| probe_platform.probe_capture(title, Arc::clone(&probe_log)));
@@ -378,14 +381,14 @@ impl Core {
             running.detector = key;
             Some(detector)
         };
-        let config = self.config();
+        let saved = self.config().ocr();
         let settings = Settings {
-            window_title: Some(config.get_str("OCR_WINDOW_TITLE")),
-            poll_interval_ms: python_int(&config.get("OCR_POLL_INTERVAL_MS")),
-            min_confidence: python_float(&config.get("OCR_MIN_CONFIDENCE")),
-            min_text_length: python_int(&config.get("OCR_BUBBLE_MIN_TEXT_LENGTH")),
+            window_title: Some(saved.window_title),
+            poll_interval_ms: Some(saved.poll_interval_ms),
+            min_confidence: Some(saved.min_confidence),
+            min_text_length: Some(saved.bubble_min_text_length),
             regions: Some(self.ocr_regions()),
-            chatbox_filter: Some(config.get("OCR_CHATBOX_FILTER") == json!(true)),
+            chatbox_filter: Some(saved.chatbox_filter),
             detector,
             ..Settings::default()
         };
@@ -397,7 +400,7 @@ impl Core {
     /// `model.setOCRSourceLanguage`: stored while stopped (missing files are reported at the
     /// start); while running, the reader is loaded first and the worker swaps it. Never
     /// downloads. `Ok(false)` once the backend shuts down.
-    fn set_ocr_language(&self, language: &str) -> Result<bool, &'static str> {
+    fn set_ocr_language(&self, language: &str) -> Result<bool, UiErrorCode> {
         if self.ocr.shutting_down() {
             return Ok(false);
         }
@@ -414,15 +417,15 @@ impl Core {
                 return Ok(false);
             }
         }
-        let _ = self.config().set("OCR_SOURCE_LANGUAGE", json!(language));
+        let _ = self.config().write_json(keys::OCR_SOURCE_LANGUAGE, json!(language));
         Ok(true)
     }
 
     /// `_ocrModelReadiness`: whether the models of the selected language are on disk (sizes only),
     /// and the chatbox detector's model with whether it is on disk and wanted. Files only, so the
     /// start-up settings carry it and the chat reading page is drawn at its size from the start.
-    fn ocr_model_readiness(&self) -> Map<String, Value> {
-        let language = self.config().get("OCR_SOURCE_LANGUAGE");
+    pub(crate) fn ocr_model_readiness(&self) -> Map<String, Value> {
+        let language = self.config().read_json(keys::OCR_SOURCE_LANGUAGE);
         let spec = language.as_str().and_then(astarot_ocr_runtime::languages::resolve_model_spec);
         let root = self.ocr_model_root();
         let mut map = Map::new();
@@ -432,7 +435,7 @@ impl Core {
         map.insert("missing_models".into(), json!(spec.map(|s| astarot_ocr_runtime::models::missing_models(&root, &s)).unwrap_or_default()));
         map.insert("detector_model".into(), json!(astarot_ocr_runtime::models::DETECTOR_MODEL_ID));
         map.insert("detector_installed".into(), json!(astarot_ocr_runtime::chatbox::is_detector_installed(&root)));
-        map.insert("detector_enabled".into(), json!(self.config().get("OCR_USE_CHATBOX_DETECTOR") == json!(true)));
+        map.insert("detector_enabled".into(), json!(self.config().read(keys::OCR_USE_CHATBOX_DETECTOR)));
         map
     }
 
@@ -444,9 +447,9 @@ impl Core {
     /// `getOcrReadiness`: what chat reading still needs (models, window). Probing finds the
     /// window but captures nothing.
     fn ocr_readiness(&self) -> Value {
-        let platform = &self.services().ocr;
+        let platform = &self.services().ocr.platform;
         let config = self.config();
-        let capture = match platform.probe_capture(&config.get_str("OCR_WINDOW_TITLE"), self.ocr_log()) {
+        let capture = match platform.probe_capture(&config.read(keys::OCR_WINDOW_TITLE), self.ocr_log()) {
             CaptureStatus::Ok => "ok",
             CaptureStatus::WindowNotFound => "window_not_found",
             CaptureStatus::CaptureUnavailable => "capture_unavailable",
@@ -455,7 +458,7 @@ impl Core {
         map.insert("engine".into(), json!(platform.engine_available()));
         map.extend(self.ocr_model_readiness());
         map.insert("capture".into(), json!(capture));
-        map.insert("window_title".into(), config.get("OCR_WINDOW_TITLE"));
+        map.insert("window_title".into(), config.read_json(keys::OCR_WINDOW_TITLE));
         map.insert("runtime".into(), Value::Object(runtime_value(&self.ocr_runtime_status())));
         Value::Object(map)
     }
@@ -463,7 +466,7 @@ impl Core {
     /// `getOcrCaptureStatus`: the worker's state for polling; never probes devices or loads models.
     fn ocr_capture_status(&self) -> Value {
         let handle = self.ocr.handle();
-        let mut active = self.config().get("ENABLE_OCR_CAPTURE") == json!(true) && handle.as_ref().is_some_and(PipelineHandle::is_alive);
+        let mut active = self.config().read(keys::ENABLE_OCR_CAPTURE) && handle.as_ref().is_some_and(PipelineHandle::is_alive);
         let runtime = match &handle {
             Some(handle) if active => handle.runtime_status(),
             _ => stopped(),
@@ -486,7 +489,7 @@ impl Core {
                 SharedState::Ended => "ended",
             })),
         );
-        map.insert("available_sources".into(), json!(self.services().ocr.available_sources(self.ocr_log())));
+        map.insert("available_sources".into(), json!(self.services().ocr.platform.available_sources(self.ocr_log())));
         map.extend(runtime_value(&runtime));
         Value::Object(map)
     }
@@ -497,7 +500,7 @@ impl Core {
         {
             let _control = self.ocr.control.lock().unwrap();
             self.ocr.shutting_down.store(true, Ordering::SeqCst);
-            let _ = self.config().set("ENABLE_OCR_CAPTURE", json!(false));
+            let _ = self.config().write(keys::ENABLE_OCR_CAPTURE, false);
             if let Some(handle) = self.ocr.handle() {
                 handle.request_shutdown();
             }
@@ -511,16 +514,6 @@ impl Core {
         if spawned.is_err() || finished.recv_timeout(STOP_TIMEOUT).is_err() {
             self.step("shutdown: OCR capture did not stop in time");
         }
-    }
-}
-
-/// Python's `round(value, 4)` for a float; other values are left as they are.
-fn round4(value: &Value) -> Value {
-    match value {
-        Value::Number(n) if n.is_f64() => {
-            n.as_f64().and_then(|f| Number::from_f64(python_round(f, 4))).map_or_else(|| value.clone(), Value::Number)
-        }
-        other => other.clone(),
     }
 }
 
@@ -538,16 +531,13 @@ fn then_update(core: &Arc<Core>, handler: impl Fn(&Value) -> Reply + Send + Sync
 }
 
 /// A capture region: its floats rounded so slider jitter does not reach `config.json`.
-fn region(core: &Arc<Core>, key: &'static str) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+fn region(core: &Arc<Core>, key: Setting<Value>) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
     let core = Arc::clone(core);
     move |data| {
-        let value = match data {
-            Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), round4(v))).collect::<Map<_, _>>()),
-            other => other.clone(),
-        };
-        match core.config().set(key, value) {
+        let Region(value) = Region::from_request(data);
+        match core.config().write_json(key, value) {
             Ok(value) => ok(value),
-            Err(_) => error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get(key)),
+            Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(key)),
         }
     }
 }
@@ -557,24 +547,24 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     let title = {
         let core = Arc::clone(core);
         move |data: &Value| {
-            let title = python_str(data).trim().to_string();
-            match core.config().set("OCR_WINDOW_TITLE", json!(title)) {
+            let Trimmed(title) = Trimmed::from_request(data);
+            match core.config().write_json(keys::OCR_WINDOW_TITLE, json!(title)) {
                 Ok(value) => ok(value),
-                Err(_) => error("VALIDATION_CONFIG_VALUE_INVALID", core.config().get("OCR_WINDOW_TITLE")),
+                Err(_) => error(UiErrorCode::ValidationConfigValueInvalid, core.config().read_json(keys::OCR_WINDOW_TITLE)),
             }
         }
     };
     b.add("/set/data/ocr_window_title", OPEN, then_update(core, title));
     for (endpoint, key) in [
-        ("/set/data/ocr_poll_interval_ms", "OCR_POLL_INTERVAL_MS"),
-        ("/set/data/ocr_min_confidence", "OCR_MIN_CONFIDENCE"),
-        ("/set/data/ocr_bubble_min_text_length", "OCR_BUBBLE_MIN_TEXT_LENGTH"),
+        ("/set/data/ocr_poll_interval_ms", keys::OCR_POLL_INTERVAL_MS.as_json()),
+        ("/set/data/ocr_min_confidence", keys::OCR_MIN_CONFIDENCE.as_json()),
+        ("/set/data/ocr_bubble_min_text_length", keys::OCR_BUBBLE_MIN_TEXT_LENGTH.as_json()),
     ] {
-        b.add(endpoint, OPEN, then_update(core, store(core, key, "VALIDATION_CONFIG_VALUE_INVALID")));
+        b.add(endpoint, OPEN, then_update(core, store(core, key, UiErrorCode::ValidationConfigValueInvalid)));
     }
-    b.add("/set/data/ocr_capture_region", OPEN, then_update(core, region(core, "OCR_CAPTURE_REGION")));
-    b.add("/set/data/ocr_vr_capture_region", OPEN, then_update(core, region(core, "OCR_VR_CAPTURE_REGION")));
-    for (name, key) in [("ocr_chatbox_filter", "OCR_CHATBOX_FILTER"), ("ocr_use_chatbox_detector", "OCR_USE_CHATBOX_DETECTOR")] {
+    b.add("/set/data/ocr_capture_region", OPEN, then_update(core, region(core, keys::OCR_CAPTURE_REGION)));
+    b.add("/set/data/ocr_vr_capture_region", OPEN, then_update(core, region(core, keys::OCR_VR_CAPTURE_REGION)));
+    for (name, key) in [("ocr_chatbox_filter", keys::OCR_CHATBOX_FILTER), ("ocr_use_chatbox_detector", keys::OCR_USE_CHATBOX_DETECTOR)] {
         b.add(&format!("/set/enable/{name}"), OPEN, then_update(core, switch(core, key, true)));
         b.add(&format!("/set/disable/{name}"), OPEN, then_update(core, switch(core, key, false)));
     }
@@ -587,33 +577,32 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             if core.ocr.shutting_down() {
                 return ok(false);
             }
-            core.config().get("ENABLE_OCR_CAPTURE")
+            core.config().read_json(keys::ENABLE_OCR_CAPTURE)
         };
         if enabled == json!(false) {
             let started = core.start_ocr_capture();
             let _control = core.ocr.control.lock().unwrap();
-            let _ = core.config().set("ENABLE_OCR_CAPTURE", json!(started && !core.ocr.shutting_down()));
+            let _ = core.config().write_json(keys::ENABLE_OCR_CAPTURE, json!(started && !core.ocr.shutting_down()));
         }
-        ok(core.config().get("ENABLE_OCR_CAPTURE"))
+        ok(core.config().read_json(keys::ENABLE_OCR_CAPTURE))
     });
     // `setDisableOcrCapture`: messages still on their way are revoked, then the worker stops.
     b.with("/set/disable/ocr_capture", WAIT, |core, _| {
         core.ocr.generation.fetch_add(1, Ordering::SeqCst);
-        if core.config().get("ENABLE_OCR_CAPTURE") == json!(true) {
-            let _ = core.config().set("ENABLE_OCR_CAPTURE", json!(false));
+        if core.config().read(keys::ENABLE_OCR_CAPTURE) {
+            let _ = core.config().write(keys::ENABLE_OCR_CAPTURE, false);
             core.ocr.stop();
         }
-        ok(core.config().get("ENABLE_OCR_CAPTURE"))
+        ok(core.config().read_json(keys::ENABLE_OCR_CAPTURE))
     });
     // `setOcrSourceLanguage`
-    b.with("/set/data/ocr_source_language", OPEN, |core, data| {
-        let previous = core.config().get("OCR_SOURCE_LANGUAGE");
-        let language = python_str(data);
+    b.command("/set/data/ocr_source_language", OPEN, |core, Text(language)| {
+        let previous = core.config().read_json(keys::OCR_SOURCE_LANGUAGE);
         if !astarot_ocr_runtime::languages::selectable_languages().contains(&language.as_str()) {
-            return error("VALIDATION_CONFIG_VALUE_INVALID", previous);
+            return error(UiErrorCode::ValidationConfigValueInvalid, previous);
         }
         match core.set_ocr_language(&language) {
-            Ok(true) => ok(core.config().get("OCR_SOURCE_LANGUAGE")),
+            Ok(true) => ok(core.config().read_json(keys::OCR_SOURCE_LANGUAGE)),
             Ok(false) => Reply::status(423, previous),
             Err(code) => Reply::error(
                 ErrorReply::new(code, previous.clone()).details(json!({ "requested_language": language, "previous_language": previous })),
@@ -627,21 +616,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{region_value, round4};
+    use super::region_value;
     use astarot_ocr_runtime::detection::RegionValue;
     use serde_json::json;
 
     #[test]
-    fn floats_are_rounded_like_python() {
-        assert_eq!(round4(&json!(0.123456789)), json!(0.1235));
-        assert_eq!(round4(&json!(0.5)), json!(0.5));
-        assert_eq!(round4(&json!(1)), json!(1));
-        assert_eq!(round4(&json!("x")), json!("x"));
-    }
-
-    #[test]
     fn regions_are_read_from_the_settings_shape() {
-        assert_eq!(region_value(&json!({ "x": 0.1, "y": 0, "width": "0.5", "height": 1 })), RegionValue::Values([0.1, 0.0, 0.5, 1.0]));
+        // A saved region passed its check (`ocr_region`), which takes numbers only.
+        assert_eq!(region_value(&json!({ "x": 0.1, "y": 0, "width": 0.5, "height": 1 })), RegionValue::Values([0.1, 0.0, 0.5, 1.0]));
         assert_eq!(region_value(&json!({ "x": 0.1 })), RegionValue::Invalid);
         assert_eq!(region_value(&json!([0, 0, 1, 1])), RegionValue::Invalid);
     }

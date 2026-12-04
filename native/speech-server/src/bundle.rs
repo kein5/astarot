@@ -1,21 +1,29 @@
 //! The integrity check of the fixed speech.cpp package resource. No PATH lookup.
+//!
+//! A folder that fails the check says why, as a cause for the diagnostic log (#1796): which folder
+//! of the app's it is, which file of it failed and how, with the OS's error number when a file
+//! could not be read. Never a path or what a file holds.
 
-use std::fs::File;
-use std::io::Read;
+use std::ffi::OsStr;
+use std::fs::{File, Metadata};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
+use astarot_error_codes::DiagnosticCause;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{codes, Code};
+use crate::cause::{BUNDLE, BUNDLE_FOLDERS};
+use crate::Code;
 
 /// The release the bundle has to be.
-pub const VERSION: &str = "0.11.2";
+pub const VERSION: &str = "0.11.4";
 
-/// SHA-256 of the executable of each variant, as in docs/voice-stack/speechcpp-bundle-artifacts.json.
+/// SHA-256 of the executable of each variant, as in tools/speechcpp-bundle-artifacts.json.
 pub const HASHES: [(&str, &str); 3] = [
-    ("linux-x64-cpu", "e34eeb083306e7b01ecf16be89eb901f6308d6c6c20ee6f2ecd545aa22e1580e"),
-    ("linux-x64-vulkan", "d598440999a2348d3b1ddb3090a9597085e85dccb672be17608828910e92238f"),
-    ("windows-x64-vulkan", "89ffb275308a0ac4d1309be5865602497b5d029e5287e52ac65482348248d4c8"),
+    ("linux-x64-cpu", "895c5cf025d8583f01372e4c3cf832bc371648a9d5492c29f1140a87bd6959f7"),
+    ("linux-x64-vulkan", "159313ecb4092b272675b8e891000174ba66a9f93ed9641a6827940988d44b28"),
+    ("windows-x64-vulkan", "d3a313874648bdb861f6f991e7a909574fd4373d538259717defc002d1ee1dd9"),
 ];
 
 pub const EXECUTABLE: &str = if cfg!(windows) { "speech.exe" } else { "speech" };
@@ -75,52 +83,110 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The SHA-256 of a file in lowercase hex, as the pins hold it; None when it cannot be read.
 pub fn file_sha256(path: &Path) -> Option<String> {
+    sha256(path).ok()
+}
+
+fn sha256(path: &Path) -> std::io::Result<String> {
     let mut digest = Sha256::new();
-    let mut source = File::open(path).ok()?;
+    let mut source = File::open(path)?;
     let mut block = vec![0u8; 1024 * 1024];
     loop {
-        let read = source.read(&mut block).ok()?;
+        let read = source.read(&mut block)?;
         if read == 0 {
             break;
         }
         digest.update(&block[..read]);
     }
-    Some(hex(&digest.finalize()))
+    Ok(hex(&digest.finalize()))
 }
 
 /// The executable in `bundle` (the app's `build/speechcpp`), once its release, variant
 /// and SHA-256 match the pinned ones.
 pub fn bundled_binary(bundle: &Path) -> Result<PathBuf, Code> {
-    checked_bundle(bundle, &pinned()).map(|(binary, _)| binary)
+    checked_bundle(bundle, &pinned()).map(|(binary, _)| binary).map_err(|_| Code::SpeechBundleMissingOrInvalid)
+}
+
+/// The origin a cause names `bundle` by: the folder of the app's it is ([`BUNDLE_FOLDERS`]), or
+/// [`BUNDLE`] for a folder of another name.
+pub fn origin(bundle: &Path) -> &'static str {
+    let name = bundle.file_name().and_then(OsStr::to_str);
+    BUNDLE_FOLDERS.iter().find(|(folder, _)| name == Some(*folder)).map_or(BUNDLE, |(_, origin)| origin)
 }
 
 /// The executable in `bundle` and what it computes on, once its release, variant and SHA-256
-/// match one of `pins`.
-pub fn checked_bundle(bundle: &Path, pins: &[(String, String)]) -> Result<(PathBuf, Build), Code> {
-    let checked = || -> Option<(PathBuf, Build)> {
-        let meta = bundle.join("bundle.json");
-        let binary = bundle.join(EXECUTABLE);
-        if bundle.symlink_metadata().ok()?.file_type().is_symlink() {
-            return None;
-        }
-        // lstat: neither file may be a link out of the bundle.
-        let meta_stat = meta.symlink_metadata().ok()?;
-        let binary_stat = binary.symlink_metadata().ok()?;
-        if !meta_stat.is_file() || meta_stat.len() > 65536 || !binary_stat.is_file() || !executable(&binary_stat) {
-            return None;
-        }
-        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&meta).ok()?).ok()?;
-        let schema = data.get("schema")?;
-        if !(schema.is_u64() && schema.as_u64() == Some(1)) || data.get("version")?.as_str()? != VERSION {
-            return None;
-        }
-        let variant = data.get("variant")?.as_str()?;
-        let build = Build::of_variant(variant)?;
-        let expected = &pins.iter().find(|(name, _)| name == variant)?.1;
-        if &file_sha256(&binary)? != expected {
-            return None;
-        }
-        Some((std::fs::canonicalize(&binary).ok()?, build))
+/// match one of `pins`; otherwise why not, at the folder's [`origin`].
+///
+/// The checks run in this order, and the first that fails is the reason: the folder, then
+/// `bundle.json` (a regular file of at most 64 KiB, JSON of schema 1 with a version and a
+/// variant), its version ([`VERSION`]) and its variant (a build this app knows, with a pin), then
+/// the executable (a regular file that may run) and its SHA-256.
+pub fn checked_bundle(bundle: &Path, pins: &[(String, String)]) -> Result<(PathBuf, Build), DiagnosticCause> {
+    let origin = origin(bundle);
+    let refused = |reason| DiagnosticCause::new(origin, reason);
+    // lstat: neither the folder nor a file in it may be a link out of the bundle.
+    let folder = bundle.symlink_metadata().map_err(io(origin, "folder_missing", "folder_unreadable"))?;
+    if folder.file_type().is_symlink() {
+        return Err(refused("folder_is_link"));
+    }
+
+    let meta = bundle.join("bundle.json");
+    let meta_stat = meta.symlink_metadata().map_err(io(origin, "bundle_json_missing", "bundle_json_unreadable"))?;
+    regular(&meta_stat, origin, "bundle_json_is_link", "bundle_json_not_file")?;
+    if meta_stat.len() > 65536 {
+        return Err(refused("bundle_json_invalid"));
+    }
+    let text = std::fs::read(&meta).map_err(io(origin, "bundle_json_missing", "bundle_json_unreadable"))?;
+    let data: Value = serde_json::from_slice(&text).map_err(|_| refused("bundle_json_invalid"))?;
+    let text_of = |key| data.get(key).and_then(Value::as_str);
+    let (Some(1), Some(version), Some(variant)) =
+        (data.get("schema").and_then(Value::as_u64), text_of("version"), text_of("variant"))
+    else {
+        return Err(refused("bundle_json_invalid"));
     };
-    checked().ok_or(codes::BUNDLE)
+    if version != VERSION {
+        return Err(refused("version_mismatch"));
+    }
+    let build = Build::of_variant(variant).ok_or_else(|| refused("variant_unknown"))?;
+    let (_, expected) = pins.iter().find(|(name, _)| name == variant).ok_or_else(|| refused("variant_unknown"))?;
+
+    let binary = bundle.join(EXECUTABLE);
+    let binary_stat = binary.symlink_metadata().map_err(io(origin, "executable_missing", "executable_unreadable"))?;
+    regular(&binary_stat, origin, "executable_is_link", "executable_not_file")?;
+    if !executable(&binary_stat) {
+        return Err(refused("executable_not_runnable"));
+    }
+    if &sha256(&binary).map_err(io(origin, "executable_missing", "executable_unreadable"))? != expected {
+        return Err(refused("hash_mismatch"));
+    }
+    let binary = std::fs::canonicalize(&binary).map_err(io(origin, "executable_missing", "executable_unreadable"))?;
+    Ok((binary, build))
+}
+
+/// Why an I/O call on the folder or a file in it failed: `missing` when the OS says it is not
+/// there, `unreadable` otherwise, with the OS's number either way.
+fn io(
+    origin: &'static str,
+    missing: &'static str,
+    unreadable: &'static str,
+) -> impl Fn(std::io::Error) -> DiagnosticCause {
+    move |error| {
+        DiagnosticCause::io(origin, if error.kind() == ErrorKind::NotFound { missing } else { unreadable }, &error)
+    }
+}
+
+/// Whether `stat`, of an lstat, is a regular file; a link is refused as `link`, and anything else
+/// as `other`.
+fn regular(
+    stat: &Metadata,
+    origin: &'static str,
+    link: &'static str,
+    other: &'static str,
+) -> Result<(), DiagnosticCause> {
+    if stat.file_type().is_symlink() {
+        Err(DiagnosticCause::new(origin, link))
+    } else if !stat.is_file() {
+        Err(DiagnosticCause::new(origin, other))
+    } else {
+        Ok(())
+    }
 }

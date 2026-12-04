@@ -1,9 +1,9 @@
 import { invoke, Channel } from "@tauri-apps/api/core";
 import { useEffect, useRef } from "react";
 
-import { useStdoutToPython } from "@useStdoutToPython";
+import { sendCommand } from "../../../logics/common/ipcClient.ts";
 import { useReceiveRoutes } from "@useReceiveRoutes";
-import { store, useStore_SelectableFontFamilyList, useStore_BackendStartupState, useStore_BackendStartupFailure, useStore_InitProgress } from "@store";
+import { sessionRegistry, useStore_SelectableFontFamilyList, useStore_BackendStartupState, useStore_BackendStartupFailure, useStore_InitProgress } from "@store";
 import { arrayToObject } from "@utils";
 import { createSidecarSessionOwner } from "../../../logics/common/sidecarSession.ts";
 import { createCoreBackendCommand } from "../../../logics/common/backendCommand.ts";
@@ -21,11 +21,10 @@ export const StartPythonController = () => {
     const { updateBackendStartupFailure } = useStore_BackendStartupFailure();
     const { updateInitProgress } = useStore_InitProgress();
     const { asyncFetchFonts } = useAsyncFetchFonts();
-    const { asyncStdoutToPython } = useStdoutToPython();
     const handlers: SidecarSessionHandlers = {
         receiveRoutes,
         backendStopped,
-        feedWatchdog: () => asyncStdoutToPython("/run/feed_watchdog"),
+        feedWatchdog: () => sendCommand("/run/feed_watchdog"),
         beginStartup: () => {
             updateIsBackendReady(false);
             updateInitProgress(0);
@@ -54,8 +53,8 @@ export const StartPythonController = () => {
     handlersRef.current = handlers;
 
     useEffect(() => {
-        store.backend_session_owner ??= createSidecarSessionOwner({
-            store,
+        sessionRegistry.backend_session_owner ??= createSidecarSessionOwner({
+            store: sessionRegistry,
             // The Rust core, run inside the app (#285).
             createCommand: () => createCoreBackendCommand({
                 invoke,
@@ -68,7 +67,7 @@ export const StartPythonController = () => {
         // StrictMode replay and genuine remounts attach to the same session.
         // Detach stops its timer only when the last controller leaves; a late
         // spawn cannot install a timer while no controller is mounted.
-        return store.backend_session_owner.attach(() => handlersRef.current);
+        return sessionRegistry.backend_session_owner.attach(() => handlersRef.current);
     }, []);
 
     return null;

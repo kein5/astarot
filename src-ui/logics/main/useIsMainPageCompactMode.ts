@@ -1,21 +1,35 @@
 import { useEffect } from "react";
-import { atom, useAtom } from "jotai";
-import { useStore_IsMainPageCompactMode, useStore_IsBreakPoint, useStore_IsOpenedTranslatorSelector } from "@store";
-import { useStdoutToPython } from "@useStdoutToPython";
+import { getDefaultStore } from "jotai";
+import { createDomainStore } from "../state/createDomainStore.ts";
+import { updateStore_IsMainPageCompactMode, useStore_IsMainPageCompactMode, useStore_IsBreakPoint, useStore_IsOpenedTranslatorSelector } from "@store";
+import { sendCommand } from "../common/ipcClient.ts";
+import { registerReceivers } from "../state/domainReceivers.ts";
 
-// Shared by the rail and its toggle; never persisted to the backend.
-const expandedWhileNarrow = atom(false);
-// The full rail shown for the translator list in a wide window whose icon rail is the saved
-// choice (#562): while the list is open, and never saved, so the choice stays as the user left it.
-const expandedForList = atom(false);
+const rail = createDomainStore("mainPageRail", {
+    // Shared by the rail and its toggle; never persisted to the backend.
+    expandedWhileNarrow: false,
+    // The full rail shown for the translator list in a wide window whose icon rail is the saved
+    // choice (#562): while the list is open, and never saved, so the choice stays as the user left it.
+    expandedForList: false,
+});
+
+// Whether the saved rail is the icon rail, as the core keeps it, registered for the rail's choice
+// (domainReceivers.ts, #1326).
+const compactMode = {
+    updateIsMainPageCompactMode: (compact: boolean) => { updateStore_IsMainPageCompactMode(compact); },
+};
+registerReceivers(getDefaultStore(), "isMainPageCompactMode", {
+    "/get/data/main_window_sidebar_compact_mode": compactMode.updateIsMainPageCompactMode,
+    "/set/enable/main_window_sidebar_compact_mode": compactMode.updateIsMainPageCompactMode,
+    "/set/disable/main_window_sidebar_compact_mode": compactMode.updateIsMainPageCompactMode,
+});
 
 export const useIsMainPageCompactMode = () => {
     const { currentIsBreakPoint } = useStore_IsBreakPoint();
     const isAutomaticCompact = currentIsBreakPoint.data;
-    const { asyncStdoutToPython } = useStdoutToPython();
     const { currentIsMainPageCompactMode, updateIsMainPageCompactMode } = useStore_IsMainPageCompactMode();
-    const [isExpandedWhileNarrow, setExpandedWhileNarrow] = useAtom(expandedWhileNarrow);
-    const [isExpandedForList, setExpandedForList] = useAtom(expandedForList);
+    const isExpandedWhileNarrow = rail.useValue("expandedWhileNarrow"), setExpandedWhileNarrow = rail.setters.expandedWhileNarrow;
+    const isExpandedForList = rail.useValue("expandedForList"), setExpandedForList = rail.setters.expandedForList;
     const { currentIsOpenedTranslatorSelector } = useStore_IsOpenedTranslatorSelector();
     const listOpen = currentIsOpenedTranslatorSelector.data === true;
 
@@ -28,10 +42,6 @@ export const useIsMainPageCompactMode = () => {
         if (!listOpen) setExpandedForList(false);
     }, [listOpen, setExpandedForList]);
 
-    const getIsMainPageCompactMode = () => {
-        asyncStdoutToPython("/get/data/main_window_sidebar_compact_mode");
-    };
-
     const toggleIsMainPageCompactMode = () => {
         if (isAutomaticCompact) {
             setExpandedWhileNarrow(expanded => !expanded);
@@ -43,9 +53,9 @@ export const useIsMainPageCompactMode = () => {
             return;
         }
         if (currentIsMainPageCompactMode.data) {
-            asyncStdoutToPython("/set/disable/main_window_sidebar_compact_mode");
+            void sendCommand("/set/disable/main_window_sidebar_compact_mode");
         } else {
-            asyncStdoutToPython("/set/enable/main_window_sidebar_compact_mode");
+            void sendCommand("/set/enable/main_window_sidebar_compact_mode");
         }
     };
 
@@ -69,7 +79,6 @@ export const useIsMainPageCompactMode = () => {
         currentIsMainPageCompactMode: { ...currentIsMainPageCompactMode,
             data: isAutomaticCompact ? !isExpandedWhileNarrow : currentIsMainPageCompactMode.data === true && !isExpandedForList },
         isAutomaticCompact,
-        getIsMainPageCompactMode,
         toggleIsMainPageCompactMode,
         closeOverlay,
         expandSidebar,

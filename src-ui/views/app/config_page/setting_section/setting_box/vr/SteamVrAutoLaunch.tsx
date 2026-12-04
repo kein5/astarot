@@ -20,7 +20,7 @@ export const SteamVrAutoLaunch = () => {
     const supported = currentSteamVrAutoLaunchSupported.data === true;
 
     useEffect(() => {
-        if (supported && currentIsOpenedConfigPage.data === true) getSteamVrAutoLaunch();
+        if (supported && currentIsOpenedConfigPage.data === true) void getSteamVrAutoLaunch();
     }, [supported, currentIsOpenedConfigPage.data]);
 
     const view = steamVrSwitchView(supported, currentSteamVrAutoLaunch);

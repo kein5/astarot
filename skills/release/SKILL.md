@@ -1,6 +1,6 @@
 ---
 name: release
-description: Steps for releasing an ASTAROT version. Covers the beta change freeze, the release/X.Y.Z branch, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from "Prepare verified ASTAROT release draft", checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, merging main back into develop and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill). ASTAROTの版を出す手順。ベータ期間の変更凍結、release/X.Y.Zブランチ、版上げとCHANGELOG、リリースノート（docs/release-notes）、候補のビルド、「Prepare verified ASTAROT release draft」での下書き、公開前のtag_name・実機・テレメトリの確認、公開、公開後のlatest・Workerのlatest.json・資産の件数の確認、対応環境の表と検証の記録の更新、mainをdevelopへ戻す統合、問題が見つかったときの配信停止を扱う。リリース、版上げ、ベータ、正式版、ホットフィックスの版、下書き、公開、リリースノート、配信停止を頼まれたときに使う。通常のPRはpull-requestスキル。
+description: Steps for releasing an ASTAROT version. Covers the beta change freeze, the release/X.Y.Z branch, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from prepare-release.yml, checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, merging main back into develop and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill). ASTAROTの版を出す手順。ベータ期間の変更凍結、release/X.Y.Zブランチ、版上げとCHANGELOG、リリースノート（docs/release-notes）、候補のビルド、prepare-release.ymlでの下書き、公開前のtag_name・実機・テレメトリの確認、公開、公開後のlatest・Workerのlatest.json・資産の件数の確認、対応環境の表と検証の記録の更新、mainをdevelopへ戻す統合、問題が見つかったときの配信停止を扱う。リリース、版上げ、ベータ、正式版、ホットフィックスの版、下書き、公開、リリースノート、配信停止を頼まれたときに使う。通常のPRはpull-requestスキル。
 ---
 
 # Releasing a version
@@ -11,7 +11,7 @@ Versions are published on GitHub Releases. A workflow makes the draft, and the m
 
 - Do not create tags by hand, and do not push them. Do not use `cog bump` either. GitHub creates the tag when the draft is published.
 - Do not delete or move published releases and tags.
-- `docs/voice-stack/release-candidates.md` is authoritative for the overall diagram and the detailed description of each stage.
+- `docs/internals/release-candidates.md` is authoritative for the overall diagram and the detailed description of each stage.
 
 | Kind | Branch | Version | GitHub Releases |
 |---|---|---|---|
@@ -40,7 +40,7 @@ git worktree add ../<repository-name>-release-<version> -b release/X.Y.Z origin/
 ```
 
 1. Set `version` in `package.json` to `X.Y.Z`, and apply it to each file with `npm run update-version`.
-2. Write this version's section in `CHANGELOG.md` with `npm run changelog`. Read the section, and fix lines that are hard to understand in the file. In the frame of the same section added to the Japanese version, translate the summaries and notes into Japanese and delete the comment at the start of the frame.
+2. Write this version's section in `CHANGELOG.md` with `npm run changelog`. Read the section, and fix lines that are hard to understand in the file. The section is in English only (decision of 2026-11-29); do not add a Japanese section.
 3. Make 1 and 2 one commit, `chore(release): version X.Y.Z`.
 4. Create the scaffold of `docs/release-notes/X.Y.Z.md` with `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`), and rewrite it with the steps of the release-notes skill (see 9). Commit it as `docs(release): add the X.Y.Z release notes`.
 5. Open a pull request into main (`gh pr create --base main`). In its description, write the changes it includes, what you checked and what needs a decision.
@@ -48,7 +48,7 @@ git worktree add ../<repository-name>-release-<version> -b release/X.Y.Z origin/
 
 For a stable release, run the full mutation testing (the whole UI side and the list of the main Rust crates) before merging the pull request into main, and comment the results on the issue that keeps the record (for now, #550). The commands and the rough times are in "When to run mutation testing" in `docs/development.md`. Do not run it for a beta.
 
-If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`. The Japanese section is not rewritten, so translate the lines of the added commits and add them by hand.
+If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`.
 
 For a beta, do not cut `release/`. On a branch from develop, set `package.json` to `X.Y.Z-beta.N`, run `npm run update-version` and bring in `chore(release): version X.Y.Z-beta.N` through a pull request into develop. Do not write a beta in `CHANGELOG.md` or in `docs/release-notes/`. Its changes go in the pre-release notes.
 
@@ -56,7 +56,7 @@ From the time the first beta of a version (`X.Y.Z-beta.1`) is published as a pre
 
 ## 2. Building the candidates
 
-For a stable release, merging the pull request into main starts "Start ASTAROT release draft" (`release-draft-auto.yml`). It builds the Linux and Windows candidates from the merge commit and goes straight on to the draft in 3. Its progress appears in that job's Summary.
+For a stable release, merging the pull request into main starts "Release: automatic draft" (`release-draft-auto.yml`). It builds the Linux and Windows candidates from the merge commit and goes straight on to the draft in 3. Its progress appears in that job's Summary.
 
 ```sh
 gh run list --workflow release-draft-auto.yml --limit 3
@@ -69,7 +69,7 @@ gh run watch <run-id>
 
 ## 3. The draft
 
-"Prepare verified ASTAROT release draft" (`prepare-release.yml`) makes the draft. The automatic flow in 2 calls it, so you do not usually run it by hand. The workflow checks the candidates' origin, commit, version, SHA-256 and build provenance, adds the updater signatures and `latest.json`, and then makes the draft for `v<version>`. A stable release is made with `--latest`, and a beta with `--prerelease --latest=false`.
+"Release: verified draft" (`prepare-release.yml`) makes the draft. The automatic flow in 2 calls it, so you do not usually run it by hand. The workflow checks the candidates' origin, commit, version, SHA-256 and build provenance, adds the updater signatures and `latest.json`, and then makes the draft for `v<version>`. A stable release is made with `--latest`, and a beta with `--prerelease --latest=false`.
 
 When you run it by hand, pass the run IDs of the candidates built from the same commit on the same branch.
 
@@ -114,7 +114,7 @@ If anything differs, fix it or tell the maintainer.
 
 ## 7. Update the support matrix and the verification records
 
-After publishing a stable release or a hotfix version, update the user-facing support matrix (`site/ja/guide/support.md` and `site/en/guide/support.md`) and the evidence behind it, `docs/voice-stack/platform-verification.md`, to match the published version (#516). The steps are in "Update the support matrix after publishing" in `release-candidates.md`.
+After publishing a stable release or a hotfix version, update the user-facing support matrix (`site/ja/guide/support.md` and `site/en/guide/support.md`) and the evidence behind it, `docs/internals/platform-verification.md`, to match the published version (#516). The steps are in "Update the support matrix after publishing" in `release-candidates.md`.
 
 1. Cut a branch such as `docs/support-matrix-X.Y.Z` from develop.
 2. Add the results of the real-PC checks you noted in step 3 of 4 to the evidence list, and update the version and date at the top of the Japanese and English tables, the rows of package formats and the real-PC columns. Do not mark a cell that has only an earlier version's record as checked on this version.
@@ -125,7 +125,7 @@ For a beta, do not change the tables. When you check a beta on a real PC, add it
 
 ## 8. Merge main back into develop
 
-When a stable release is published, "Open ASTAROT back-merge pull request" (`release-back-merge.yml`) opens a pull request from `chore/merge-main-back-X.Y.Z` into develop. Its title is `chore(release): merge main (X.Y.Z) back into develop`. It does not open one for a beta.
+When a stable release is published, "Release: back-merge pull request" (`release-back-merge.yml`) opens a pull request from `chore/merge-main-back-X.Y.Z` into develop. Its title is `chore(release): merge main (X.Y.Z) back into develop`. It does not open one for a beta.
 
 1. This pull request is opened with the Actions token, so its checks do not start automatically. Close the pull request once and reopen it (`gh pr close <number> && gh pr reopen <number>`).
 2. If it conflicts, resolve the conflict on that branch. If you had already moved develop's version on to the next `-beta.N`, keep develop's side for the version lines.
@@ -136,10 +136,10 @@ If the pull request did not open, a person opens it from the link in the job's S
 
 ## 9. Release notes
 
-Write the release notes for both stable releases and betas with the steps of the [release-notes skill](../release-notes/SKILL.md). It covers how to collect the pull requests in the range, how to check the facts, how to put together the English and Japanese versions, revising, the checks and putting the notes into the draft. `docs/release-notes/README.md` is authoritative for the format.
+Write the release notes for both stable releases and betas with the steps of the [release-notes skill](../release-notes/SKILL.md). It covers how to collect the pull requests in the range, how to check the facts, how to put the notes together, revising, the checks and putting the notes into the draft. `docs/release-notes/README.md` is authoritative for the format.
 
 - For a stable release, write `docs/release-notes/<version>.md` on the release branch (step 4 of 1) and use it as the body of the GitHub release.
-- For a beta, write the notes neither in `docs/release-notes/` nor in `CHANGELOG.md`, and use them only as the body of the pre-release. A beta's notes also carry both the English and the Japanese versions (decision of 2026-11-25).
+- For a beta, write the notes neither in `docs/release-notes/` nor in `CHANGELOG.md`, and use them only as the body of the pre-release. The notes of stable releases and betas alike are in English only (decision of 2026-11-29, which replaces the bilingual beta notes of the decision of 2026-11-25).
 - If the notes disagree with `CHANGELOG.md`, fix `CHANGELOG.md` first, then fix the notes.
 
 ## 10. Stopping delivery when a problem is found
@@ -159,7 +159,7 @@ When a serious bug is found in a published version, do not delete the published 
 
 - タグは手で作らず、pushもしません。`cog bump`も使いません。タグは下書きを公開したときにGitHubが作ります。
 - 公開したリリースとタグは、消したり動かしたりしません。
-- 全体の図と各段の詳しい説明は`docs/voice-stack/release-candidates.md`が正本です。
+- 全体の図と各段の詳しい説明は`docs/internals/release-candidates.md`が正本です。
 
 | 種類 | ブランチ | 版 | GitHub Releases |
 |---|---|---|---|
@@ -188,7 +188,7 @@ git worktree add ../<リポジトリ名>-release-<版> -b release/X.Y.Z origin/d
 ```
 
 1. `package.json`の`version`を`X.Y.Z`にし、`npm run update-version`で各ファイルへ反映します。
-2. `npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。節を読み、分かりにくい行はファイルの上で直します。日本語版に足された同じ節の枠は、要約と注記を日本語に訳し、枠の先頭のコメントを消します。
+2. `npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。節を読み、分かりにくい行はファイルの上で直します。節は英語だけで、日本語の節は足しません（2026-11-29の決定）。
 3. 1と2を`chore(release): version X.Y.Z`の1つのコミットにします。
 4. `python tools/changelog.py scaffold-notes`（`mise run changelog:notes`）で`docs/release-notes/X.Y.Z.md`の雛形を作り、release-notesスキルの手順で書き直します（9）。`docs(release): add the X.Y.Z release notes`でコミットします。
 5. mainへのPRを開きます（`gh pr create --base main`）。本文には、含める変更、確かめたこと、判断が要ることを書きます。
@@ -196,7 +196,7 @@ git worktree add ../<リポジトリ名>-release-<版> -b release/X.Y.Z origin/d
 
 正式版では、mainへのPRをマージするまでに、ミューテーションテストの全体（画面側の全体と、Rustの主なクレートの一覧）を回し、結果を記録のIssue（いまは#550）にコメントします。コマンドと時間の目安は`docs/development.md`の「ミューテーションテストを回す場面」にあります。ベータでは回しません。
 
-版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。書き直す前に`python tools/changelog.py print`の結果と比べます。日本語の節は書き直さないので、足したコミットの行を訳して手で足します。
+版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。書き直す前に`python tools/changelog.py print`の結果と比べます。
 
 ベータは`release/`を切りません。developからのブランチで`package.json`を`X.Y.Z-beta.N`にして`npm run update-version`を実行し、`chore(release): version X.Y.Z-beta.N`をdevelopへのPRで入れます。ベータは`CHANGELOG.md`にも`docs/release-notes/`にも書きません。変更はプレリリースのノートに載せます。
 
@@ -204,7 +204,7 @@ git worktree add ../<リポジトリ名>-release-<版> -b release/X.Y.Z origin/d
 
 ## 2. 候補のビルド
 
-正式版ではmainへのPRをマージすると「Start ASTAROT release draft」（`release-draft-auto.yml`）が動きます。マージのコミットでLinuxとWindowsの候補を作り、そのまま3の下書きまで進めます。経過はそのジョブのSummaryに出ます。
+正式版ではmainへのPRをマージすると「Release: automatic draft」（`release-draft-auto.yml`）が動きます。マージのコミットでLinuxとWindowsの候補を作り、そのまま3の下書きまで進めます。経過はそのジョブのSummaryに出ます。
 
 ```sh
 gh run list --workflow release-draft-auto.yml --limit 3
@@ -217,7 +217,7 @@ gh run watch <run-id>
 
 ## 3. 下書き
 
-「Prepare verified ASTAROT release draft」（`prepare-release.yml`）が下書きを作ります。2の自動の流れが呼ぶので、ふつうは手で動かしません。このワークフローは候補の出どころ、コミット、版、SHA-256、ビルドの来歴を確かめ、updaterの署名と`latest.json`を付けてから、`v<版>`の下書きを作ります。正式版は`--latest`、ベータは`--prerelease --latest=false`で作ります。
+「Release: verified draft」（`prepare-release.yml`）が下書きを作ります。2の自動の流れが呼ぶので、ふつうは手で動かしません。このワークフローは候補の出どころ、コミット、版、SHA-256、ビルドの来歴を確かめ、updaterの署名と`latest.json`を付けてから、`v<版>`の下書きを作ります。正式版は`--latest`、ベータは`--prerelease --latest=false`で作ります。
 
 手で動かすときは、同じブランチの同じコミットで作った候補のrun IDを渡します。
 
@@ -262,7 +262,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 ## 7. 対応環境の表と検証の記録を更新する
 
-正式版とホットフィックスの版を公開したら、利用者向けの対応環境の表（`site/ja/guide/support.md`と`site/en/guide/support.md`）と、その根拠の`docs/voice-stack/platform-verification.md`を、公開した版に合わせて更新します（#516）。手順は`release-candidates.md`の「公開したあとに対応環境の表を更新する」にあります。
+正式版とホットフィックスの版を公開したら、利用者向けの対応環境の表（`site/ja/guide/support.md`と`site/en/guide/support.md`）と、その根拠の`docs/internals/platform-verification.md`を、公開した版に合わせて更新します（#516）。手順は`release-candidates.md`の「公開したあとに対応環境の表を更新する」にあります。
 
 1. developから`docs/support-matrix-X.Y.Z`のようなブランチを切ります。
 2. 4の3で控えた実機の確認の結果を根拠の一覧に足し、日英の表の冒頭の版と日付、配布形式の行、実機の欄を直します。前の版の記録しかない欄を、この版で確かめたことにしません。
@@ -273,7 +273,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 ## 8. mainをdevelopへ戻す
 
-正式版を公開すると、「Open ASTAROT back-merge pull request」（`release-back-merge.yml`）が`chore/merge-main-back-X.Y.Z`からdevelopへのPRを開きます。題は`chore(release): merge main (X.Y.Z) back into develop`です。ベータでは開きません。
+正式版を公開すると、「Release: back-merge pull request」（`release-back-merge.yml`）が`chore/merge-main-back-X.Y.Z`からdevelopへのPRを開きます。題は`chore(release): merge main (X.Y.Z) back into develop`です。ベータでは開きません。
 
 1. このPRはActionsのトークンで開くので、チェックが自動では動きません。PRを一度閉じて開き直します（`gh pr close <番号> && gh pr reopen <番号>`）。
 2. 衝突したら、そのブランチの上で解きます。developの版を先に次の`-beta.N`へ進めていたときは、版の行はdevelopの側を残します。
@@ -284,10 +284,10 @@ PRが開かなかったときは、ジョブのSummaryにあるリンクから�
 
 ## 9. リリースノート
 
-リリースノートは、正式版もベータ版も[release-notesスキル](../release-notes/SKILL.md)の手順で書きます。範囲のPRの集め方、事実の確かめ方、英語版と日本語版の組み方、推敲、検査、下書きへの反映はそこにあります。書式の正本は`docs/release-notes/README.md`です。
+リリースノートは、正式版もベータ版も[release-notesスキル](../release-notes/SKILL.md)の手順で書きます。範囲のPRの集め方、事実の確かめ方、ノートの組み方、推敲、検査、下書きへの反映はそこにあります。書式の正本は`docs/release-notes/README.md`です。
 
 - 正式版は`docs/release-notes/<版>.md`をreleaseブランチで書き（1の4）、GitHubのリリースの本文にします。
-- ベータ版は`docs/release-notes/`にも`CHANGELOG.md`にも書かず、プレリリースの本文だけにします。ベータ版のノートも英語版と日本語版の両方を載せます（2026-11-25の決定）。
+- ベータ版は`docs/release-notes/`にも`CHANGELOG.md`にも書かず、プレリリースの本文だけにします。ノートは正式版もベータ版も英語だけで書きます（2026-11-29の決定。ベータ版のノートを2か国語にした2026-11-25の決定を置き換えます）。
 - `CHANGELOG.md`と食い違ったら、`CHANGELOG.md`を先に直してからノートを直します。
 
 ## 10. 問題が見つかったときの配信停止

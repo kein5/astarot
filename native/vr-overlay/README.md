@@ -23,8 +23,8 @@ SteamVR のオーバーレイを受け持つ Rust クレートです。字幕の
 
 - OpenVR の C API（`openvr_api`）を、SteamVR が動いているときだけ読み込みます。ビルドに OpenVR SDK は要りません。関数表は OpenVR 2.12 のもの（`IVRSystem_023`、`IVROverlay_028`、`IVRApplications_007`、`IVRRenderModels_006`）で、Python が使っていた pyopenvr 2.12.1401 と同じ版です。関数は表の中の位置で呼びます。位置は関数の名前と一緒に宣言し（`astarot_openvr_client::fn_table!`）、試験で pyopenvr の関数表（`native/openvr-client/tests/data/pyopenvr_fn_tables.json`）と照らし合わせます。位置を間違えると、別の関数がエラーなしで呼ばれます（#610）。`IVRApplications` は、音声タイピングの貼り付け先（SteamVR のシーンのアプリ）を読むことと、SteamVR のアプリの一覧への登録と自動起動の印（`registration`、#1384）に使います。取れなくてもオーバーレイは動きます。
 - OpenVR の接続はプロセスに 1 つです。`shared::SharedVr` は最初の利用者のときに接続し、後の利用者には同じ接続を渡し、最後の利用者が手放したときに閉じます。中核はオーバーレイと音声タイピングのクリップボードでこれを共有します。
-- ライブラリは次の順に探します。環境変数 `ASTAROT_OPENVR_API`（旧名は `VRCT_OPENVR_API`）、中核が渡すフォルダ、実行ファイルの隣、アプリに同梱したライブラリ（`_internal/openvr`）、システムの検索パス。見つからないときは、SteamVR が動いているのにつなげなかったものとして `OVERLAY_RUNTIME_FAILED` を知らせます。Windows版とLinux版のどちらにもOpenVRクライアントライブラリを同梱します（`tools/runtime_libraries.py`）。
-- 字幕の画像とポインタの印は Python と同じく `SetOverlayRaw` で渡します。VR パネルの画面は、Windows では Direct3D 11 のテクスチャ 1 枚を各領域のオーバーレイ（操作バーと吹き出しを含む）で共有します（Python は OpenGL でした）。角で大きさを変えるときの枠は、別のテクスチャ 1 枚です。Linux ではまだ GPU のテクスチャを使わず、どちらも `SetOverlayRaw` で渡します（実機での確認は `docs/voice-stack/core-integration.md` の「判断が要ること」の 8）。
+- ライブラリは `astarot-openvr-client` がプロセス全体のために探します（#1347）。順は、環境変数 `ASTAROT_OPENVR_API`（旧名は `VRCT_OPENVR_API`）、実行ファイルの隣、アプリに同梱したライブラリ（`_internal/openvr`。中核が起動のときに登録します）、システムの検索パスです。見つからないときは、SteamVR が動いているのにつなげなかったものとして `OVERLAY_RUNTIME_FAILED` を知らせます。Windows版とLinux版のどちらにもOpenVRクライアントライブラリを同梱します（`tools/runtime_libraries.py`）。
+- 字幕の画像とポインタの印は Python と同じく `SetOverlayRaw` で渡します。VR パネルの画面は、Windows では Direct3D 11 のテクスチャ 1 枚を各領域のオーバーレイ（操作バーと吹き出しを含む）で共有します（Python は OpenGL でした）。角で大きさを変えるときの枠は、別のテクスチャ 1 枚です。Linux ではまだ GPU のテクスチャを使わず、どちらも `SetOverlayRaw` で渡します（実機での確認は `docs/internals/core-integration.md` の「判断が要ること」の 8）。
 
 ## 字幕の書体
 
@@ -40,7 +40,7 @@ Python は Noto Sans の日本語・韓国語・簡体字・繁体字の 4 書�
 
 `engine/input.rs` が Python の `updateGrab` とその周りにあたります。レーザーは各コントローラの先端から 12 度上に出し、SteamVR の `ComputeOverlayIntersection` で当たりを調べます。
 
-- VR 画面ではトリガーが左クリック、スティックの上下がスクロールです。入力は `PanelSurface::pointer` で VR 画面に送ります（Windows は WebView2 の `Chrome_RenderWidgetHostHWND` への `PostMessageW`、Linux は `input.sock`）。指している位置は `Event::Pointer` で知らせ、中核が `/run/vr_panel_pointer` で UI に送ります。
+- VR 画面ではトリガーが左クリック、スティックの上下がスクロールです。入力は `PanelSurface::pointer` で VR 画面に送ります（Windows は WebView2 の `Chrome_RenderWidgetHostHWND` への `PostMessageW`、Linux はアプリの主スレッドへの命令 `PageCommand`。どちらもアプリが同じプロセスの中で渡したページに送ります。#1491）。指している位置は `Event::Pointer` で知らせ、中核が `/run/vr_panel_pointer` で UI に送ります。
 - グリップで掴んで動かし、離すと `Event::Position` で保存を頼みます。掴んだままトリガーで拡大縮小、スティックで遠ざける・近づける、ログの角で大きさを変える（新しい大きさで描くまで枠を出す）ことができます。ロックしたログは掴めません。
 - ログを少し指していると、下に操作バーを出します。ホバーの吹き出しは、指している位置がボタンの上にあるときだけ出します。
 
@@ -50,4 +50,4 @@ Python は Noto Sans の日本語・韓国語・簡体字・繁体字の 4 書�
 cargo test --locked --manifest-path native/vr-overlay/Cargo.toml
 ```
 
-SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、指す・押す・スクロールする、掴んで動かして保存する、ロック、拡大縮小の限度、角での大きさの変更と枠、操作バーとホバーの吹き出し、コントローラを見失ったとき、を確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。実機での確認が残っていることは `docs/voice-stack/core-integration.md` の「判断が要ること」の 8 にあります。
+SteamVR の代わりに `runtime::fake::FakeVr` を使います。偽物はコントローラの姿勢とボタンを持ち、置いたオーバーレイの位置からレーザーの当たりを答えます。`tests/interaction.rs` は、指す・押す・スクロールする、掴んで動かして保存する、ロック、拡大縮小の限度、角での大きさの変更と枠、操作バーとホバーの吹き出し、コントローラを見失ったとき、を確かめます。実機の SteamVR、ヘッドセット、GPU は使いません。書体はシステムのものを使い、描いた字の画素の値までは比べません（OS で書体が違うため）。中核から見た振る舞いは `native/core/tests/vr_overlay.rs` が確かめます。実機での確認が残っていることは `docs/internals/core-integration.md` の「判断が要ること」の 8 にあります。

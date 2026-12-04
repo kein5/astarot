@@ -9,8 +9,11 @@
 //! compositor, in Python as here.
 //!
 //! - The OpenVR client library (`openvr_api`, BSD-3-Clause, Valve) is loaded at run
-//!   time: `ASTAROT_OPENVR_API` (or `VRCT_OPENVR_API`) names it, else it is looked for next
-//!   to the executable, else by name. Without it there is no headset view.
+//!   time, where `astarot-openvr-client` looks for it for the whole process
+//!   (`astarot_openvr_client::candidates`: `ASTAROT_OPENVR_API` or `VRCT_OPENVR_API`, the
+//!   file beside the executable, the one the app ships in `_internal/openvr`, then by name).
+//!   Without it there is no headset view. Checking for it loads it once and keeps it, so the
+//!   checks every few seconds load nothing again (#1347).
 //! - The connection is the process's one, shared with the VR overlay through
 //!   `astarot-openvr-client` ([`acquire`]): `VR_Shutdown` ends it for the whole process, so
 //!   only the last holder calls it.
@@ -66,27 +69,6 @@ astarot_openvr_client::fn_table! {
     SYSTEM_GET_DXGI_OUTPUT_INFO = 7 => "getDXGIOutputInfo",
 }
 
-fn library_name() -> &'static str {
-    if cfg!(windows) {
-        "openvr_api.dll"
-    } else {
-        "libopenvr_api.so"
-    }
-}
-
-/// Where the OpenVR client library is.
-pub fn library_path() -> std::path::PathBuf {
-    if let Some(path) = astarot_app_identity::env::OPENVR_API.value_os() {
-        return path.into();
-    }
-    if let Some(beside) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.join(library_name()))) {
-        if beside.is_file() {
-            return beside;
-        }
-    }
-    library_name().into()
-}
-
 /// The OCR's hold on the process's OpenVR connection, with the tables it reads.
 pub struct Session {
     compositor: *const *const c_void,
@@ -103,16 +85,16 @@ unsafe impl Sync for Session {}
 /// shares: the first holder initializes OpenVR as a background application (never stealing
 /// focus from the scene app), and the last one to let go shuts it down.
 pub fn acquire() -> Result<Arc<Session>, Failure> {
-    let lease = astarot_openvr_client::acquire(&[library_path()]).map_err(|error| match error {
+    let lease = astarot_openvr_client::acquire().map_err(|error| match error {
         astarot_openvr_client::Error::LibraryNotFound | astarot_openvr_client::Error::MissingSymbol(_) => {
-            Failure::new("OSError", format!("OpenVR client library: {error}"))
+            Failure::new("ocr.capture.openvr", "client_library_unavailable")
         }
-        error => Failure::new("OpenVRError", format!("VR_Init failed ({error})")),
+        _ => Failure::new("ocr.capture.openvr", "vr_init_failed"),
     })?;
     let table = |version: &str| {
         lease
             .interface(&format!("FnTable:{version}"))
-            .map_err(|error| Failure::new("OpenVRError", format!("{version} unavailable (error {error})")))
+            .map_err(|_| Failure::new("ocr.capture.openvr", "interface_unavailable"))
     };
     // A failure drops the lease, which leaves the overlay's connection alone.
     let compositor = table(COMPOSITOR_VERSION)?;
@@ -215,8 +197,7 @@ impl OpenVrMirrorCapture {
 
 impl VrCapture for OpenVrMirrorCapture {
     fn is_available(&self) -> bool {
-        let library = unsafe { libloading::Library::new(library_path()) }.is_ok();
-        library && gl_available()
+        astarot_openvr_client::is_library_present() && gl_available()
     }
 
     fn capture(&mut self) -> Option<BgrImage> {
@@ -264,6 +245,18 @@ impl Drop for OpenVrMirrorCapture {
     }
 }
 
+/// A row of four-byte pixels as BGR: the bytes as they are for BGRA, swapped for RGBA.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn bgr_from(row: &[u8], bgra: bool, out: &mut Vec<u8>) {
+    for px in row.as_chunks::<4>().0 {
+        if bgra {
+            out.extend_from_slice(&px[..3]);
+        } else {
+            out.extend_from_slice(&[px[2], px[1], px[0]]);
+        }
+    }
+}
+
 // ---- Windows: D3D11 ------------------------------------------------------------------------
 
 #[cfg(windows)]
@@ -292,10 +285,43 @@ mod d3d11 {
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory, IDXGIFactory};
 
     use super::{Failure, Mirror, Session, COMPOSITOR_GET_MIRROR_TEXTURE_D3D11, COMPOSITOR_RELEASE_MIRROR_TEXTURE_D3D11, EYE_LEFT, SYSTEM_GET_DXGI_OUTPUT_INFO};
+    use astarot_error_codes::Detail;
     use crate::image::BgrImage;
 
-    fn hr(operation: &str, error: windows::core::Error) -> Failure {
-        Failure::new("RuntimeError", format!("{operation}: HRESULT 0x{:08x}", error.code().0 as u32))
+    /// A Direct3D call failed: the call's name and its `HRESULT`.
+    fn hr(operation: &'static str, error: windows::core::Error) -> Failure {
+        Failure::new("ocr.capture.openvr", operation).with(Detail::OsError(error.code().0))
+    }
+
+    /// A texture's first subresource mapped for reading; dropping it unmaps it, on every way out
+    /// of the read (#1354).
+    pub(super) struct MappedTexture<'a> {
+        context: &'a ID3D11DeviceContext,
+        texture: &'a ID3D11Texture2D,
+        mapped: D3D11_MAPPED_SUBRESOURCE,
+    }
+
+    impl<'a> MappedTexture<'a> {
+        pub(super) fn map(context: &'a ID3D11DeviceContext, texture: &'a ID3D11Texture2D) -> Result<MappedTexture<'a>, Failure> {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            unsafe { context.Map(texture, 0, D3D11_MAP_READ, 0, Some(&mut mapped)) }.map_err(|e| hr("Map", e))?;
+            Ok(MappedTexture { context, texture, mapped })
+        }
+
+        /// The first `length` bytes of row `y`.
+        ///
+        /// # Safety
+        ///
+        /// `y` is below the texture's height and `length` is at most a row of its pixels.
+        pub(super) unsafe fn row(&self, y: usize, length: usize) -> &[u8] {
+            unsafe { std::slice::from_raw_parts((self.mapped.pData as *const u8).add(y * self.mapped.RowPitch as usize), length) }
+        }
+    }
+
+    impl Drop for MappedTexture<'_> {
+        fn drop(&mut self) {
+            unsafe { self.context.Unmap(self.texture, 0) };
+        }
     }
 
     /// Acquire once, copy to a CPU staging texture every read, release on close.
@@ -321,7 +347,7 @@ mod d3d11 {
                 let get_output: unsafe extern "system" fn(*mut i32) = std::mem::transmute_copy(&*session.system.add(SYSTEM_GET_DXGI_OUTPUT_INFO));
                 get_output(&mut adapter_index);
                 if adapter_index < 0 {
-                    return Err(Failure::new("RuntimeError", "SteamVR did not return a DXGI adapter"));
+                    return Err(Failure::new("ocr.capture.openvr", "dxgi_adapter_missing"));
                 }
                 let factory: IDXGIFactory = CreateDXGIFactory().map_err(|e| hr("CreateDXGIFactory", e))?;
                 let adapter = factory.EnumAdapters(adapter_index as u32).map_err(|e| hr("EnumAdapters", e))?;
@@ -333,17 +359,17 @@ mod d3d11 {
                 let mut srv: *mut c_void = std::ptr::null_mut();
                 let error = get_mirror(EYE_LEFT, device.as_raw(), &mut srv);
                 if error != 0 {
-                    return Err(Failure::new("RuntimeError", format!("GetMirrorTextureD3D11: OpenVR error {error}")));
+                    return Err(Failure::new("ocr.capture.openvr", "mirror_texture_d3d11_failed"));
                 }
                 if srv.is_null() {
-                    return Err(Failure::new("RuntimeError", "GetMirrorTextureD3D11 returned null"));
+                    return Err(Failure::new("ocr.capture.openvr", "mirror_texture_d3d11_null"));
                 }
                 let release = |srv: *mut c_void| {
                     let release: unsafe extern "system" fn(*mut c_void) = session.compositor_fn(COMPOSITOR_RELEASE_MIRROR_TEXTURE_D3D11);
                     release(srv);
                 };
                 let built = (|| {
-                    let view = ID3D11ShaderResourceView::from_raw_borrowed(&srv).ok_or_else(|| Failure::new("RuntimeError", "null view"))?;
+                    let view = ID3D11ShaderResourceView::from_raw_borrowed(&srv).ok_or_else(|| Failure::new("ocr.capture.openvr", "mirror_view_null"))?;
                     let resource: ID3D11Resource = view.GetResource().map_err(|e| hr("GetResource", e))?;
                     let texture: ID3D11Texture2D = resource.cast().map_err(|e| hr("QueryInterface", e))?;
                     let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -353,10 +379,10 @@ mod d3d11 {
                     let (format, view_format) = (desc.Format.0, view_desc.Format.0);
                     // The compositor may expose a TYPELESS resource with a typed view.
                     if ![27, 28, 29, 87, 90, 91].contains(&format) || ![28, 29, 87, 91].contains(&view_format) {
-                        return Err(Failure::new("RuntimeError", format!("Unsupported DXGI format: {format}")));
+                        return Err(Failure::new("ocr.capture.openvr", "dxgi_format_unsupported"));
                     }
                     if desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || desc.MipLevels != 1 {
-                        return Err(Failure::new("RuntimeError", "expected a single-sample, single-mip 2D texture"));
+                        return Err(Failure::new("ocr.capture.openvr", "mirror_texture_layout_unsupported"));
                     }
                     let staging_desc =
                         D3D11_TEXTURE2D_DESC { Format: DXGI_FORMAT(view_format), Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0, ..desc };
@@ -380,28 +406,22 @@ mod d3d11 {
     impl Mirror for D3D11Mirror {
         fn read(&mut self) -> Result<BgrImage, Failure> {
             let (Some(staging), Some(texture)) = (&self.staging, &self.texture) else {
-                return Err(Failure::new("RuntimeError", "the mirror was released"));
+                return Err(Failure::new("ocr.capture.openvr", "mirror_released"));
             };
-            unsafe {
-                self.context.CopyResource(staging, texture);
-                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-                self.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(|e| hr("Map", e))?;
-                let (w, h, pitch) = (self.width as usize, self.height as usize, mapped.RowPitch as usize);
+            unsafe { self.context.CopyResource(staging, texture) };
+            let (w, h) = (self.width as usize, self.height as usize);
+            let data = {
+                let mapped = MappedTexture::map(&self.context, staging)?;
                 let mut data = Vec::with_capacity(w * h * 3);
                 for y in 0..h {
-                    let row = std::slice::from_raw_parts((mapped.pData as *const u8).add(y * pitch), w * 4);
-                    for px in row.as_chunks::<4>().0 {
-                        // D3D's top row is row zero (no vertical flip, unlike GL).
-                        if self.bgra {
-                            data.extend_from_slice(&px[..3]);
-                        } else {
-                            data.extend_from_slice(&[px[2], px[1], px[0]]);
-                        }
-                    }
+                    // The staging copy has the texture's size, four bytes a pixel.
+                    let row = unsafe { mapped.row(y, w * 4) };
+                    // D3D's top row is row zero (no vertical flip, unlike GL).
+                    super::bgr_from(row, self.bgra, &mut data);
                 }
-                self.context.Unmap(staging, 0);
-                BgrImage::new(w, h, data).map_err(|e| Failure::new("ValueError", e.to_string()))
-            }
+                data
+            };
+            BgrImage::new(w, h, data).map_err(|_| Failure::new("ocr.capture.openvr", "image_invalid"))
         }
 
         /// Staging copy and texture first, then the mirror through the compositor,
@@ -478,7 +498,10 @@ mod gl {
 
     impl Egl {
         pub fn load() -> Result<Egl, Failure> {
-            let fail = |e: libloading::Error| Failure::new("OSError", format!("EGL: {e}"));
+            // libloading 0.9 says only which call failed and keeps the system's message (dlerror)
+            // as the source; the message keeps both, as 0.8's did the system's.
+            // The system's message (dlerror) names files: the cause says only which library.
+            let fail = |_: libloading::Error| Failure::new("ocr.capture.openvr", "egl_unavailable");
             unsafe {
                 let library = libloading::Library::new("libEGL.so.1").map_err(fail)?;
                 macro_rules! sym {
@@ -522,8 +545,8 @@ mod gl {
         texture: Option<(u32, Ptr)>,
     }
 
-    fn failure(message: &str) -> Failure {
-        Failure::new("RuntimeError", message)
+    fn failure(reason: &'static str) -> Failure {
+        Failure::new("ocr.capture.openvr", reason)
     }
 
     // See `Mirror`: created, read and released on the worker thread.
@@ -535,7 +558,7 @@ mod gl {
             unsafe {
                 let display = (egl.get_display)(EGL_DEFAULT_DISPLAY);
                 if display.is_null() || (egl.initialize)(display, std::ptr::null_mut(), std::ptr::null_mut()) == 0 {
-                    return Err(failure("eglInitialize failed"));
+                    return Err(failure("egl_initialize_failed"));
                 }
                 let mut mirror = GlMirror {
                     session,
@@ -555,22 +578,22 @@ mod gl {
             unsafe {
                 let egl = &self.egl;
                 if (egl.bind_api)(EGL_OPENGL_API) == 0 {
-                    return Err(failure("eglBindAPI(OpenGL) failed"));
+                    return Err(failure("egl_bind_api_failed"));
                 }
                 let attributes = [EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE];
                 let (mut config, mut count) = (std::ptr::null_mut(), 0);
                 if (egl.choose_config)(self.display, attributes.as_ptr(), &mut config, 1, &mut count) == 0 || count < 1 {
-                    return Err(failure("no EGL configuration for an OpenGL pbuffer"));
+                    return Err(failure("egl_config_missing"));
                 }
                 self.surface = (egl.create_pbuffer)(self.display, config, [EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE].as_ptr());
                 self.context = (egl.create_context)(self.display, config, EGL_NO_CONTEXT, [EGL_NONE].as_ptr());
                 if self.surface.is_null() || self.context.is_null() || (egl.make_current)(self.display, self.surface, self.surface, self.context) == 0 {
-                    return Err(failure("could not make an OpenGL context current"));
+                    return Err(failure("gl_context_unavailable"));
                 }
                 let proc = |name: &[u8]| -> Result<Ptr, Failure> {
                     let p = (egl.get_proc_address)(name.as_ptr());
                     if p.is_null() {
-                        Err(failure("missing OpenGL function"))
+                        Err(failure("gl_function_missing"))
                     } else {
                         Ok(p)
                     }
@@ -585,7 +608,7 @@ mod gl {
                 let (mut texture, mut handle) = (0u32, std::ptr::null_mut());
                 let error = get_mirror(EYE_LEFT, &mut texture, &mut handle);
                 if error != 0 {
-                    return Err(Failure::new("RuntimeError", format!("GetMirrorTextureGL: OpenVR error {error}")));
+                    return Err(Failure::new("ocr.capture.openvr", "mirror_texture_gl_failed"));
                 }
                 self.texture = Some((texture, handle));
                 Ok(())
@@ -600,7 +623,7 @@ mod gl {
 
     impl Mirror for GlMirror {
         fn read(&mut self) -> Result<BgrImage, Failure> {
-            let (texture, handle) = self.texture.ok_or_else(|| failure("no mirror texture"))?;
+            let (texture, handle) = self.texture.ok_or_else(|| failure("mirror_texture_missing"))?;
             unsafe {
                 (self.egl.make_current)(self.display, self.surface, self.surface, self.context);
                 let lock: unsafe extern "system" fn(Ptr) = self.session.compositor_fn(COMPOSITOR_LOCK_GL_SHARED_TEXTURE);
@@ -613,7 +636,7 @@ mod gl {
                     (self.gl.get_tex_level_parameteriv)(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &mut height);
                     if width <= 0 || height <= 0 {
                         (self.gl.bind_texture)(GL_TEXTURE_2D, 0);
-                        return Err(failure("mirror texture has no size"));
+                        return Err(failure("mirror_texture_empty"));
                     }
                     (self.gl.pixel_storei)(GL_PACK_ALIGNMENT, 1);
                     let (w, h) = (width as usize, height as usize);
@@ -631,7 +654,7 @@ mod gl {
                         bgr.extend_from_slice(&[px[2], px[1], px[0]]);
                     }
                 }
-                BgrImage::new(w, h, bgr).map_err(|e| Failure::new("ValueError", e.to_string()))
+                BgrImage::new(w, h, bgr).map_err(|_| Failure::new("ocr.capture.openvr", "image_invalid"))
             }
         }
 
@@ -671,6 +694,59 @@ mod tests {
             .as_array()
             .unwrap_or_else(|| panic!("no {interface} in the reference: add it to native/openvr-client/reference/dump_reference.py"));
         names.iter().map(|name| name.as_str().unwrap().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_mirror_row_is_read_as_bgr_from_either_order() {
+        let row = [1, 2, 3, 255, 4, 5, 6, 255];
+        let mut out = Vec::new();
+        bgr_from(&row, true, &mut out);
+        assert_eq!(out, [1, 2, 3, 4, 5, 6]);
+        out.clear();
+        bgr_from(&row, false, &mut out);
+        assert_eq!(out, [3, 2, 1, 6, 5, 4]);
+    }
+
+    /// A staging texture on Direct3D's software device (WARP), read through [`d3d11::MappedTexture`]
+    /// twice, as the mirror is read every frame: each read maps it and unmaps it again.
+    #[cfg(windows)]
+    #[test]
+    fn a_mapped_texture_is_unmapped_when_the_read_ends() {
+        use windows::Win32::Foundation::HMODULE;
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+        use windows::Win32::Graphics::Direct3D11::{
+            D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION, D3D11_SUBRESOURCE_DATA, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice,
+        };
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+
+        let (mut device, mut context) = (None, None);
+        unsafe {
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_WARP, HMODULE::default(), D3D11_CREATE_DEVICE_FLAG(0), None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context))
+                .expect("Direct3D's software device")
+        };
+        let (device, context) = (device.unwrap(), context.unwrap());
+        let pixels: Vec<u8> = (0..2 * 2 * 4).collect();
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 2,
+            Height: 2,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        let initial = D3D11_SUBRESOURCE_DATA { pSysMem: pixels.as_ptr().cast(), SysMemPitch: 8, SysMemSlicePitch: 0 };
+        let mut texture = None;
+        unsafe { device.CreateTexture2D(&desc, Some(&initial), Some(&mut texture)) }.expect("a staging texture");
+        let texture = texture.unwrap();
+        for _ in 0..2 {
+            let mapped = d3d11::MappedTexture::map(&context, &texture).expect("mapped");
+            let rows: Vec<u8> = (0..2).flat_map(|y| unsafe { mapped.row(y, 8) }.to_vec()).collect();
+            assert_eq!(rows, pixels);
+        }
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub struct Certificate {
 pub fn make_certificate(folder: &Path, ip: &str, name: &str) -> Certificate {
     let made = rcgen::generate_simple_self_signed(vec![ip.to_string()]).unwrap();
     let cert_pem = made.cert.pem();
-    let key_pem = made.key_pair.serialize_pem();
+    let key_pem = made.signing_key.serialize_pem();
     let cert_file = folder.join(format!("{name}.pem"));
     let key_file = folder.join(format!("{name}-key.pem"));
     std::fs::write(&cert_file, &cert_pem).unwrap();

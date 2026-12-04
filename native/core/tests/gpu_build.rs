@@ -1,5 +1,5 @@
 //! A GPU build of ONNX Runtime the user set up, chosen and loaded for the app at start (decision
-//! 2 (c) of docs/voice-stack/core-integration.md). Its own test binary, because the library is
+//! 2 (c) of docs/internals/core-integration.md). Its own test binary, because the library is
 //! chosen and loaded once per process. Without the variable this test does nothing.
 //!
 //! `ASTAROT_TEST_GPU_BUILD_STATE` names a settings folder whose `vc_runtimes/` holds the build set up

@@ -1,0 +1,15 @@
+[package]
+name = "astarot-model-catalog"
+version = "0.0.0"
+description = "The reviewed models ASTAROT offers for download: their pinned revisions, files, sizes, SHA-256 hashes and licenses"
+edition = "2024"
+rust-version = "1.92"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_model_catalog"
+
+# No dependencies: the downloads (native/ops) and chat reading (native/ocr-runtime) read the same
+# table, and chat reading stays free of the HTTP and telemetry of native/ops (#1349).
+[dependencies]

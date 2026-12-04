@@ -1,6 +1,6 @@
 import { getDefaultStore } from "jotai";
 import type { WritableAtom } from "jotai";
-import { dynamicStoreRegistry } from "@store";
+import { dynamicStoreAtoms } from "@store";
 import type { AtomState } from "@store";
 // The settings' atoms, Theme among them, are made as this list loads.
 import "../configs/config_page_setter/ui_config_setter";
@@ -16,7 +16,7 @@ type ThemeAtom = WritableAtom<AtomState<unknown>, [(previous: AtomState<unknown>
 // that comes replaces it.
 export const startWithSavedTheme = (): ThemeSetting | null | undefined => {
     const theme = applyStartupTheme();
-    const atom = dynamicStoreRegistry.Atom_Theme;
+    const atom = dynamicStoreAtoms.Atom_Theme;
     if (theme && atom) getDefaultStore().set(atom as ThemeAtom, previous => ({ ...previous, data: theme }));
     return theme;
 };

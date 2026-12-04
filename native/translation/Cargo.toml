@@ -3,28 +3,26 @@ name = "astarot-translation"
 version = "0.0.0"
 description = "Online translation providers and the kana and romaji readings of ASTAROT (codename Hael)"
 edition = "2024"
+license.workspace = true
 publish = false
 
 [lib]
 name = "astarot_translation"
 
-# Versions are pinned to the ones native/ops and src-tauri already lock, so linking this crate
-# into the core adds no second copy of any of them.
+# The versions the crates share come from the workspace (the root Cargo.toml). The others are
+# pinned to versions Cargo.lock already holds, so this crate adds no second copy of any of them.
 [dependencies]
-httparse = "=1.10.1"
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-serde_json = { version = "=1.0.154", features = ["preserve_order"] }
-webpki-roots = "=1.0.11"
+# The connections of the providers and the proxy they may go through (#1343).
+astarot-net-transport = { path = "../net-transport" }
+# The fake server's request parsing (src/fake.rs).
+httparse = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
 # The morphological analyzer of the readings (feature `sudachi`; decision 3 in
-# docs/voice-stack/core-integration.md). sudachi.rs is not on crates.io; the tag v0.6.11 is pinned
+# docs/internals/core-integration.md). sudachi.rs is not on crates.io; the tag v0.6.11 is pinned
 # by its commit. The 0.6 line reads the SudachiDict releases SudachiPy 0.6 read (dictionary format
 # V0); 0.7 reads only V1.
 sudachi = { git = "https://github.com/WorksApplications/sudachi.rs", rev = "90fd6068c80c2fc3b63e0dbab0e341475bad4d8f", version = "=0.6.11", optional = true }
-memmap2 = { version = "=0.9.11", optional = true }
-
-[target.'cfg(windows)'.dependencies]
-# The proxy of the user's Internet Settings (proxy.rs), as Python's urllib read it.
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Registry"] }
+memmap2 = { version = "=0.9.12", optional = true }
 
 [features]
 # A stand-in for every provider on a loopback port, for the tests of this crate and the core.
@@ -35,6 +33,3 @@ sudachi = ["dep:sudachi", "dep:memmap2"]
 
 [dev-dependencies]
 astarot-translation = { path = ".", features = ["fake-server", "sudachi"] }
-
-# This crate is not part of any workspace (the application crate lives in src-tauri).
-[workspace]

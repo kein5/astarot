@@ -63,10 +63,52 @@ test("#476: Japanese strings put no space between Japanese and a Latin word", ()
     const units = new Set(["ms", "Hz", "GB", "GiB", "MB"]);
     const spaced = new RegExp(`([A-Za-z][\\w.-]*) (?=${jp})|${jp} ([A-Za-z][\\w.-]*)`, "g");
     const lines = locale("ja").split("\n").filter(line => !line.trim().startsWith("#") && line.includes('"')).filter(line => {
-        const value = line.split('"').slice(1).join('"');
+        // A VOICEVOX credit is written exactly as the voice's terms write it, such as
+        // VOICEVOX:もち子(cv 明日葉よもぎ) (ADR-019, Issue #1747).
+        const value = line.split('"').slice(1).join('"').replace(/VOICEVOX:[^、。"]*/g, "");
         // A URL or an English sentence keeps its spaces.
         if (/https?:\/\/|[A-Za-z]+\. /.test(value)) return false;
         return [...value.matchAll(spaced)].some(match => !units.has(match[1] ?? match[2]));
     });
     assert.deepEqual(lines, []);
+});
+
+// #1519: one name for each thing, on the screens, in the settings search and in the menus. The
+// microphone and the speaker are the devices; "Mic input" and "Listening" are what is captioned,
+// as the main switches name them, and the settings of each source start with that name; the
+// captions are captions in English, as 字幕 in Japanese; a settings page's first heading is the
+// page's name; the tray menu opens the settings with the control panel's words.
+test("#1519: one name each for the microphone, the captioned sources, the captions and the settings", async () => {
+    const { localeAt, readLocale } = await import("../../logics/test/locales.ts");
+    const en = readLocale("en"), ja = readLocale("ja");
+    const text = (locale: typeof en, key: string) => {
+        const value = localeAt(locale, key);
+        assert.equal(typeof value, "string", key);
+        return String(value);
+    };
+    // English values say "caption", never "subtitle" (keys may keep their names).
+    const values = locale("en").split("\n").map(line => /^\s*[\w-]+:\s*"(.*)"\s*$/.exec(line)?.[1] ?? "");
+    assert.deepEqual(values.filter(value => /subtitle/i.test(value)), []);
+    // The devices.
+    for (const key of ["config_page.device.section_label_mic", "config_page.device.mic_host_device.label", "realtime.mic_input"])
+        assert.match(text(en, key), /^Microphone\b/, key);
+    assert.doesNotMatch(text(en, "config_page.device.mic_dynamic_energy_threshold.label"), /\bMic\b/);
+    // What is captioned: the main switches' names.
+    const micInput = text(en, "main_page.transcription_send"), listening = text(en, "main_page.transcription_receive");
+    for (const key of ["config_page.transcription.section_label_mic", "config_page.transcription.mic_record_timeout.label",
+        "config_page.transcription.mic_phrase_timeout.label", "config_page.transcription.mic_max_phrase.label", "config_page.transcription.mic_word_filter.label",
+        "config_page.transcription.whisper_filter.mic_avg_logprob.label", "config_page.transcription.whisper_filter.mic_no_speech_prob.label",
+        "realtime.mic", "realtime.mic_language"])
+        assert.ok(text(en, key).startsWith(micInput), key);
+    for (const key of ["config_page.transcription.section_label_speaker", "config_page.transcription.speaker_record_timeout.label",
+        "config_page.transcription.speaker_phrase_timeout.label", "config_page.transcription.speaker_max_phrase.label", "realtime.speaker"])
+        assert.ok(text(en, key).startsWith(listening), key);
+    assert.ok(text(ja, "config_page.transcription.section_label_mic").startsWith(text(ja, "main_page.transcription_send")));
+    // Speech recognition, as the page is named.
+    assert.match(text(en, "config_page.transcription.section_label_transcription_engines"), /^Speech recognition\b/);
+    // The Appearance page's first heading is its name, in both languages.
+    for (const locale of [en, ja])
+        assert.equal(text(locale, "config_page.appearance.section_label_display"), text(locale, "config_page.side_menu_labels.appearance"));
+    // The tray menu and the control panel open the settings with the same words.
+    for (const locale of [en, ja]) assert.equal(text(locale, "companion.menu_settings"), text(locale, "companion.open_settings"));
 });

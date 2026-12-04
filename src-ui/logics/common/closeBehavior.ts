@@ -27,7 +27,6 @@ export const useCloseHides = (ask: Ask = askCore): CloseHides => {
                 () => { if (current && mine === asked) setHides(false); });
         };
         check();
-        if (typeof window === "undefined") return () => { current = false; };
         window.addEventListener("focus", check);
         return () => {
             current = false;

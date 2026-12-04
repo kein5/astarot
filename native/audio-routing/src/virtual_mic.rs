@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use crate::code::Code;
 use crate::naming::{device_name, is_virtual_cable, same_virtual_cable};
 use crate::router::{Output, PlaybackToken};
 use crate::sync::{lock, Event, Worker};
@@ -144,7 +145,7 @@ struct StopToken(Arc<Event>);
 
 impl PlaybackToken for StopToken {
     fn check(&self) -> Result<()> {
-        if self.0.is_set() { Err(Error::speech("cancelled")) } else { Ok(()) }
+        if self.0.is_set() { Err(Error::new(Code::Cancelled)) } else { Ok(()) }
     }
     fn is_set(&self) -> bool {
         self.0.is_set()
@@ -164,8 +165,8 @@ impl PlaybackToken for StopToken {
 /// cannot be opened is `virtual_mic_recording_unavailable` or
 /// `virtual_mic_playback_unavailable`.
 pub fn run_check(pair: &CablePair, report: &mut dyn FnMut(f64), stop: &Arc<Event>, devices: &dyn CableDevices) -> Result<CheckOutcome> {
-    let mut source = devices.open_input(&pair.recording).map_err(|_| Error::runtime("virtual_mic_recording_unavailable"))?;
-    let mut sink = devices.open_output(&pair.playback).map_err(|_| Error::runtime("virtual_mic_playback_unavailable"))?;
+    let mut source = devices.open_input(&pair.recording).map_err(|_| Error::new(Code::VirtualMicRecordingUnavailable))?;
+    let mut sink = devices.open_output(&pair.playback).map_err(|_| Error::new(Code::VirtualMicPlaybackUnavailable))?;
     let pcm = tone(TONE_RATE);
     let failed = Arc::new(Mutex::new(false));
     let (player_stop, player_failed) = (stop.clone(), failed.clone());
@@ -186,7 +187,7 @@ pub fn run_check(pair: &CablePair, report: &mut dyn FnMut(f64), stop: &Arc<Event
         }
         let _ = sink.close(!player_stop.is_set(), &token);
     })
-    .map_err(|_| Error::runtime("virtual_mic_playback_unavailable"))?;
+    .map_err(|_| Error::new(Code::VirtualMicPlaybackUnavailable))?;
     let total: f64 = TONE_NOTES.iter().map(|(_, seconds)| seconds).sum::<f64>() + TAIL_SECONDS;
     let blocks = (total / BLOCK_SECONDS) as usize;
     let mut loudest = f64::NEG_INFINITY;
@@ -202,7 +203,7 @@ pub fn run_check(pair: &CablePair, report: &mut dyn FnMut(f64), stop: &Arc<Event
     report(0.0);
     drop(source);
     if *lock(&failed) {
-        return Err(Error::runtime("virtual_mic_playback_unavailable"));
+        return Err(Error::new(Code::VirtualMicPlaybackUnavailable));
     }
     let stopped = stop.is_set();
     Ok(CheckOutcome { heard: !stopped && loudest >= HEARD_DBFS, peak_dbfs: (loudest != f64::NEG_INFINITY).then(|| round(loudest, 1)), stopped })
@@ -231,7 +232,7 @@ impl VirtualMicCheck {
         let stop = {
             let mut current = lock(&self.stop);
             if current.is_some() {
-                return Err(Error::runtime("virtual_mic_check_busy"));
+                return Err(Error::new(Code::VirtualMicCheckBusy));
             }
             let stop = Arc::new(Event::new());
             *current = Some(stop.clone());

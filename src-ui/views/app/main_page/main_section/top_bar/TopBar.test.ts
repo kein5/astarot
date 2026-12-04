@@ -3,13 +3,12 @@ import { test } from "vitest";
 import type { TestContext } from "vitest";
 import { readFileSync } from "node:fs";
 import { hooks, loadModule, find, findIn, nodesIn, componentName, componentOf, kitStandIns } from "../../../../../logics/test/hookHarness.ts";
-import type { DrawnComponent } from "../../../../../logics/test/hookHarness.ts";
+import type { DrawnComponent, HookRuntime } from "../../../../../logics/test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../../../logics/test/locales.ts";
 import type { TreeNode } from "../../../../../logics/test/hookHarness.ts";
-import { voiceActions, voiceStopState } from "../../../../../logics/voice/voiceActions.ts";
-import * as stopShapes from "../../../../../logics/voice/stopVoice.ts";
-import type { StopPress } from "../../../../../logics/voice/stopVoice.ts";
+import { loadVoiceControls, seedVoice } from "../../../../../logics/test/voiceControlsHarness.ts";
 import { styleOf } from "../../../../../logics/test/styleSource.ts";
+import * as layout from "../../layout.ts";
 
 interface MenuState {
     foreground: boolean;
@@ -27,16 +26,19 @@ interface MenuState {
 }
 const all = (tree: unknown, predicate: (node: TreeNode) => boolean) => nodesIn(tree).filter(predicate);
 
-// What StopActions reads besides the voice: the audition, the virtual microphone's check and the
-// stop's own press (#937). The press pushes the endpoint it would send.
-interface StopWorld { audition: string; check: string; stop: StopPress; sent: string[] }
-const stopDependencies = (world: StopWorld) => ({
-    "../../../../logics/voice/useVoiceAudition": { useVoiceAudition: () => ({ audition: { phase: world.audition } }) },
-    "../../../../logics/voice/useVirtualMic": { useVirtualMic: () => ({ check: { phase: world.check } }) },
-    "../../../../logics/voice/useStopVoice": { useStopVoice: () => ({ stop: world.stop, press: () => world.sent.push("/run/stop_voice") }) },
-    "../../../../logics/voice/stopVoice.ts": stopShapes,
-    "../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
-});
+// StopActions on the logic's own state and presses (useVoiceControls.ts, #1329): the voice domain,
+// the audition, the virtual microphone's check and the stop's press (#937), on the test's store.
+// `sent` gets the presses only; the bar's own reads of the voice status are left out.
+const loadStopActions = async (runtime: HookRuntime, sent: string[]) => {
+    const loaded = await loadVoiceControls(runtime, { sessionRegistry: { backend_subprocess: {} },
+        send: endpoint => { if (!endpoint.startsWith("/get/")) sent.push(endpoint); } });
+    const actions = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": loaded.voiceModule,
+        "../../../../logics/voice/useVoiceControls.ts": loaded.controls,
+        "../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
+    });
+    return { ...loaded, actions };
+};
 // The words a button draws, by their class: a span's text, or the word its StableWords shows.
 const words = (button: TreeNode) => Object.fromEntries(all(button, node => node.type === "span" && node.props.className !== undefined)
     .map(node => [node.props.className, node.props.children?.type === "stable-words" ? node.props.children.props.current : node.props.children]));
@@ -294,13 +296,8 @@ test("the menu is the kit's popover, never modal: Escape, a press or focus outsi
 
 test("the main bar leads with stop and mute, drawn with its own short and shortest words", async () => {
     const runtime = hooks(), sent: string[] = [];
-    const voice: { status: object; route: Record<string, boolean>; send: (path: string) => number } =
-        { status: { queued: 2, active: true }, route: { requested_muted: true, ready: true, pending: false, managed: true }, send: path => sent.push(path) };
-    const world: StopWorld = { audition: "idle", check: "idle", stop: stopShapes.IDLE_STOP, sent };
-    const actions = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
-        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": { useVoice: () => voice },
-        "../../../../logics/voice/voiceActions.ts": { voiceActions, voiceStopState }, ...stopDependencies(world),
-    });
+    const stops = await loadStopActions(runtime, sent), { actions } = stops;
+    seedVoice(stops.voice, { status: { queued: 2, active: true }, route: { phase: "muted", requested_muted: true, ready: true, pending: false, managed: true } });
     const { TopBar } = await loadModule<typeof import("./TopBar.tsx")>(new URL("./TopBar.tsx", import.meta.url), runtime, {
         "./sidebar_compact_mode_button/SidebarCompactModeButton": { SidebarCompactModeButton: "compact" },
         "./right_side_components/RightSideComponents": { RightSideComponents: "right" },
@@ -322,8 +319,9 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
         tiny: 'voice_ui.topbar_stop_tiny_count:{"count":2}' });
     assert.equal(stop.props["aria-label"], 'voice_ui.topbar_stop_count:{"count":2}', "the name stays the full words");
     assert.equal(stop.props["aria-disabled"], undefined, "offered while something is spoken");
-    // One name at every width and on every route (#436); the tooltip says what it silences.
-    assert.deepEqual(words(mute), { long: "voice_ui.mute_row", short: "voice_ui.mute_row", tiny: "voice_ui.topbar_muted",
+    // One name on every route (#436), the full one where the bar has room and the short words where
+    // it has not (decided on 2026-12-01 in PR #1600); the tooltip says what it silences.
+    assert.deepEqual(words(mute), { long: "voice_ui.mute_row", short: "voice_ui.mute_short", tiny: "voice_ui.topbar_muted",
         muted_badge: "voice_ui.topbar_muted" });
     assert.equal(mute.props["aria-label"], "voice_ui.mute_row");
     // Both tooltips open under the bar, on the pointer and on keyboard focus (Tooltip); their
@@ -339,73 +337,95 @@ test("the main bar leads with stop and mute, drawn with its own short and shorte
     stop.props.onClick(); mute.props.onClick();
     assert.deepEqual(sent.slice(-2), ["/run/stop_voice", "/run/resume_voice"]);
 
-    // A hotkey presses these same buttons with the state of the moment.
-    assert.ok(voiceActions.stop);
-    assert.ok(voiceActions.toggleMute);
-    voiceActions.stop(); voiceActions.toggleMute();
-    assert.deepEqual(sent.slice(-2), ["/run/stop_voice", "/run/resume_voice"]);
-    voice.route = { requested_muted: false, ready: true, pending: false };
+    // A hotkey presses these same buttons with the state of the moment (useVoiceControls.ts): the
+    // stop waits for its answer whoever pressed it, and mute resumes again.
+    const { pressStop, toggleMute } = stops.controls.voiceControls;
+    assert.deepEqual([stop.props.onClick, mute.props.onClick], [pressStop, toggleMute]);
+    pressStop(); toggleMute();
+    assert.deepEqual(sent.slice(-3), ["/run/stop_voice", "/run/resume_voice", "/run/resume_voice"]);
+    stops.voice.set("route", { phase: "open", requested_muted: false, ready: true, pending: false });
     runtime.render(second.type, second.props);
-    voiceActions.toggleMute();
+    toggleMute();
     assert.equal(sent.at(-1), "/run/mute_voice");
     // Resume is refused while the route is not ready, for the button and the hotkey alike.
-    voice.route = { requested_muted: true, ready: false, pending: false };
+    stops.voice.set("route", { phase: "unavailable", requested_muted: true, ready: false, pending: false });
     const blocked = kitControls(runtime.render(second.type, second.props))[1];
     assert.equal(blocked.props.disabled, true);
     const before = sent.length;
-    voiceActions.toggleMute(); blocked.props.onClick();
+    toggleMute(); blocked.props.onClick();
     assert.equal(sent.length, before);
+});
+
+// Mute silences what the route it is on carries: the app's own route, the device the voice goes to
+// directly where the core says mute covers it (covers_direct, Windows), or only what the app sends.
+test("mute says what it silences on each route", async () => {
+    const runtime = hooks(), sent: string[] = [];
+    const stops = await loadStopActions(runtime, sent);
+    for (const [route, scope] of [
+        [{ managed: true }, "voice.mute_scope_managed"],
+        [{ managed: false, covers_direct: true }, "voice.mute_scope_device"],
+        [{ managed: false, covers_direct: false }, "voice.mute_scope_external"],
+    ] as const) {
+        stops.voice.set("route", { requested_muted: false, ready: true, pending: false, ...route });
+        const group = runtime.render(stops.actions.StopActions, { classes: {} });
+        const [, mute] = kitControls(group);
+        const [, muteTip] = all(group, node => node.type === "tooltip").map(tipped);
+        assert.deepEqual([muteTip.words, describedBy(mute)], [scope, scope], JSON.stringify(route));
+    }
+    runtime.unmount();
 });
 
 // #937: stop is offered only while something it stops runs, and answers its press.
 test("stop reads as disabled with nothing to stop, and answers its press with stopping, then stopped", async () => {
     // sent: the presses only (the bar's own reads of the voice status go elsewhere).
     const runtime = hooks(), sent: string[] = [];
-    const voice: { status: object; route: object; send: () => void } = { status: {}, route: {}, send: () => {} };
-    const world: StopWorld = { audition: "idle", check: "idle", stop: stopShapes.IDLE_STOP, sent };
-    const { StopActions } = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
-        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": { useVoice: () => voice },
-        "../../../../logics/voice/voiceActions.ts": { voiceActions, voiceStopState }, ...stopDependencies(world),
-    });
+    const bar = await loadStopActions(runtime, sent), { StopActions } = bar.actions;
+    // What the VR panel's launcher shows of the same stop (#1314).
+    const shown = () => runtime.store.get(bar.controls.vrVoiceControlsAtom).stop;
     const classes = { stop_actions: "stop_actions", stop: "stop", long: "long", short: "short", tiny: "tiny", muted_badge: "muted_badge",
         stop_status: "stop_status" };
     const draw = () => {
         const group = runtime.render(StopActions, { classes });
-        const [stop] = kitControls(group);
+        const [stop, mute] = kitControls(group);
         const status = find(group, node => node.props?.role === "status");
         assert.ok(status);
-        return { stop, tip: tipped(all(group, node => node.type === "tooltip")[0]), status: status.props.children };
+        return { stop, mute, tip: tipped(all(group, node => node.type === "tooltip")[0]), status: status.props.children };
     };
     // Nothing runs: disabled to the eye (the kit draws an aria-disabled button at half strength) and
     // to a screen reader, still focusable, and its tooltip says when it can be pressed. Neither the
     // button nor the hotkey sends anything. The bar gives it only its place.
     const idle = draw();
+    // Mute, not muted: its name where the bar has room, the short words where it has not, and its
+    // name for a screen reader at every width (decided on 2026-12-01 in PR #1600).
+    assert.deepEqual(words(idle.mute), { long: "voice_ui.mute_row", short: "voice_ui.mute_short", tiny: "voice_ui.mute_short" });
+    assert.equal(idle.mute.props["aria-label"], "voice_ui.mute_row");
     assert.equal(idle.stop.props["aria-disabled"], true);
     assert.equal(idle.stop.props.disabled, undefined, "it keeps its place in the tab order and its tooltip");
     assert.deepEqual([idle.stop.props.tone, idle.stop.props.className], ["danger", "stop"]);
     assert.equal(idle.tip.words, "voice_ui.topbar_stop_idle");
-    idle.stop.props.onClick(); voiceActions.stop?.();
+    idle.stop.props.onClick(); bar.controls.voiceControls.pressStop();
     assert.deepEqual(sent, []);
-    // The VR panel's launcher shows the same stop (#1314).
-    assert.deepEqual(voiceStopState.get(), { offered: false, phase: "idle" });
+    assert.deepEqual(shown(), { offered: false, phase: "idle" });
     // An audition or the virtual microphone's test tone is stopped too, so either offers it.
-    for (const running of [{ audition: "playing" }, { check: "running" }]) {
-        Object.assign(world, { audition: "idle", check: "idle" }, running);
-        assert.equal(draw().stop.props["aria-disabled"], undefined, JSON.stringify(running));
+    for (const [running, done] of [
+        [() => bar.audition.set("audition", value => ({ ...value, phase: "playing" })), () => bar.audition.reset()],
+        [() => bar.mic.set("check", value => ({ ...value, phase: "running" })), () => bar.mic.reset(["check"])],
+    ] as const) {
+        running();
+        assert.equal(draw().stop.props["aria-disabled"], undefined);
+        done();
     }
-    world.audition = "idle"; world.check = "idle";
-    voice.status = { active: true, queued: 0 };
+    bar.voice.set("status", { active: true, queued: 0 });
     const offered = draw();
     assert.deepEqual([offered.stop.props["aria-disabled"], offered.tip.words], [undefined, "voice.stop"]);
     offered.stop.props.onClick();
     assert.deepEqual(sent, ["/run/stop_voice"]);
     // Waiting for the answer: it says so in the room its words keep and takes no press; the
     // shortest words stay, so the narrowest bar does not grow.
-    world.stop = { phase: "stopping", press: 1 };
     const stopping = draw();
     assert.deepEqual(words(stopping.stop), { long: "voice_ui.topbar_stopping", short: "voice_ui.topbar_stopping", tiny: "voice_ui.topbar_stop_tiny" });
     assert.deepEqual([stopping.stop.props["aria-busy"], stopping.stop.props["aria-disabled"]], [true, true]);
-    assert.deepEqual(voiceStopState.get(), { offered: true, phase: "stopping" });
+    assert.deepEqual(shown(), { offered: true, phase: "stopping" });
     stopping.stop.props.onClick();
     assert.equal(sent.length, 1);
     const kept = find(stopping.stop, node => node.type === "stable-words");
@@ -413,14 +433,14 @@ test("stop reads as disabled with nothing to stop, and answers its press with st
     // The room also holds a two-digit queue, so the queue emptying does not move mute either.
     assert.deepEqual(kept.props.words, ["voice_ui.topbar_stop", 'voice_ui.topbar_stop_count:{"count":99}', "voice_ui.topbar_stopping", "voice_ui.topbar_stopped"]);
     // Answered: "stopped", and a line for screen readers.
-    world.stop = { phase: "stopped", press: 1 };
-    voice.status = { active: false, queued: 0 };
+    bar.stop.set("stop", { phase: "stopped", press: 1 });
+    bar.voice.set("status", { active: false, queued: 0 });
     const stopped = draw();
     assert.equal(words(stopped.stop).long, "voice_ui.topbar_stopped");
     assert.equal(stopped.stop.props["aria-busy"], undefined);
     assert.equal(stopped.status, "voice_ui.topbar_stopped_announce");
     assert.equal(stopped.stop.props["aria-disabled"], true, "nothing more to press until something runs again");
-    world.stop = { phase: "idle", press: 1 };
+    bar.stop.set("stop", { phase: "idle", press: 1 });
     assert.equal(draw().status, "");
 });
 
@@ -443,11 +463,7 @@ test("both bars give stop and mute only their place, and the stop's words are in
 
 test("the settings bar draws the same actions without the shortest words", async () => {
     const runtime = hooks();
-    const voice = { status: {}, route: {}, send() {} };
-    const { StopActions } = await loadModule<typeof import("../../../others/stop_actions/StopActions.tsx")>(new URL("../../../others/stop_actions/StopActions.tsx", import.meta.url), runtime, {
-        "@useI18n": { useI18n: () => ({ t }) }, "../../../../logics/voice/useVoice": { useVoice: () => voice },
-        "../../../../logics/voice/voiceActions.ts": { voiceActions, voiceStopState }, ...stopDependencies({ audition: "idle", check: "idle", stop: stopShapes.IDLE_STOP, sent: [] }),
-    });
+    const { StopActions } = (await loadStopActions(runtime, [])).actions;
     const classes = { stop_actions: "stop_actions", stop: "stop", long: "long", short: "short", muted_badge: "muted_badge" };
     const group = runtime.render(StopActions, { classes });
     assert.deepEqual(all(group, node => node.type === "span" && node.props.className !== undefined).map(node => node.props.className),
@@ -460,24 +476,30 @@ test("the settings bar draws the same actions without the shortest words", async
     assert.ok("aria-pressed" in mute.props, "the toggle's own aria-pressed is replaced, not left to the kit");
 });
 
-test("the main bar's stylesheet hides the long words and swaps to the shortest when narrow; strings exist in en and ja", () => {
+test("the main bar's stylesheet shows the long words only in a wide column and swaps to the shortest when narrow; strings exist in en and ja", () => {
     const css = readFileSync(new URL("./TopBar.css.ts", import.meta.url), "utf8");
-    assert.match(styleOf(css, "long"), /display: "none"/);
+    // Mute's full name only in a wide column; the short words elsewhere (decided on 2026-12-01 in
+    // PR #1600).
+    assert.match(styleOf(css, "long"), /display: "none",\s*"@container": \{ \[WIDE_STOP\]: \{ display: "inline" \} \}/);
+    assert.match(css, /const WIDE_STOP = `\$\{MAIN_SECTION_CONTAINER\} \(min-width: \$\{WIDE_STOP_COLUMN\}\)`;/);
     // The stop and mute's words have their own, narrower threshold, so the default window's column
     // (63rem) says "Stop speech", not "Stop" (#1314, M-9).
     assert.match(styleOf(css, "tiny"), /display: "none",\s*"@container": \{ \[TINY_STOP\]: \{ display: "inline" \} \}/);
-    assert.match(styleOf(css, "short"), /"@container": \{ \[TINY_STOP\]: \{ display: "none" \} \}/);
+    assert.match(styleOf(css, "short"), /"@container": \{ \[TINY_STOP\]: \{ display: "none" \}, \[WIDE_STOP\]: \{ display: "none" \} \}/);
     assert.match(styleOf(css, "muted_badge"), /"@container": \{ \[TINY_STOP\]: \{ display: "none" \} \}/);
     assert.match(css, /const TINY_STOP = `\$\{MAIN_SECTION_CONTAINER\} \(max-width: \$\{TINY_STOP_COLUMN\}\)`;/);
     // The conversation column's width decides, not the window's (a wide rail leaves less room).
     const narrowColumn = /const NARROW = `\$\{MAIN_SECTION_CONTAINER\} \(max-width: \$\{NARROW_COLUMN\}\)`;/;
     assert.match(css, narrowColumn);
-    const layout = readFileSync(new URL("../../layout.ts", import.meta.url), "utf8");
-    assert.match(layout, /MAIN_SECTION_CONTAINER = "main_section";/);
-    assert.match(layout, /NARROW_COLUMN = "64rem";/);
+    assert.equal(layout.MAIN_SECTION_CONTAINER, "main_section");
+    assert.equal(layout.NARROW_COLUMN, "64rem");
     // Narrower than the default window's column: 870px less the 240px rail is 63rem.
-    const tinyStop = /TINY_STOP_COLUMN = "(\d+)rem";/.exec(layout);
-    assert.ok(tinyStop && Number(tinyStop[1]) < 63, "the default window keeps the stop's words");
+    assert.match(layout.TINY_STOP_COLUMN, /^\d+rem$/);
+    assert.ok(Number.parseFloat(layout.TINY_STOP_COLUMN) < 63, "the default window keeps the stop's words");
+    // In Chromium the bar held mute's name and its "Muted" badge on one line from 87rem (English)
+    // and 86rem (Japanese); a narrower threshold would wrap the bar when mute is pressed.
+    assert.match(layout.WIDE_STOP_COLUMN, /^\d+rem$/);
+    assert.ok(Number.parseFloat(layout.WIDE_STOP_COLUMN) >= 87, "the bar keeps one line with the name");
     assert.doesNotMatch(css, /max-width: 800px|data-narrow/);
     const menu = readFileSync(new URL("./right_side_components/RightSideComponents.css.ts", import.meta.url), "utf8");
     assert.match(menu, narrowColumn);
@@ -485,7 +507,7 @@ test("the main bar's stylesheet hides the long words and swaps to the shortest w
     for (const language of ["en", "ja"]) {
         const strings = readLocale(language);
         for (const key of ["quick_settings", "quick_settings_on", "quick_settings_all_off"]) assert.equal(typeof localeAt(strings, `main_page.${key}`), "string");
-        for (const key of ["topbar_stop_tiny", "topbar_stop_tiny_count"]) assert.equal(typeof localeAt(strings, `voice_ui.${key}`), "string");
+        for (const key of ["topbar_stop_tiny", "topbar_stop_tiny_count", "mute_row", "mute_short"]) assert.equal(typeof localeAt(strings, `voice_ui.${key}`), "string");
     }
 });
 
@@ -533,6 +555,10 @@ test("the update button names the version when the check found one, shows while 
     }
     const plain = tipped((await menu(context, { update: "available" })).updateButton()).control;
     assert.ok(find(plain, node => node.props?.children === "main_page.update_button_plain"), "no version, no number");
+    // Pressed, it opens the update page among the quick settings; it does not start the update.
+    const pressed = await menu(context, { update: "available", version: "0.6.1" });
+    tipped(pressed.updateButton()).control.props.onClick();
+    assert.deepEqual(pressed.calls, [["open", "update_software"]]);
     for (const update of ["idle", "up_to_date", "checking", "failed"]) assert.equal((await menu(context, { update })).updateButton(), null, update);
     // Both languages keep the version in the words.
     for (const language of ["en", "ja"]) {

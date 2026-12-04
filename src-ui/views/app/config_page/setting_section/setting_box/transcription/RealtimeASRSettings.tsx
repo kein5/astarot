@@ -2,11 +2,12 @@ import { createLanguageNames } from "../../../../../../logics/common/languageNam
 import { useEffect, useState } from "react";
 import { useI18n } from "@useI18n";
 import { useRealtimeASR } from "../../../../../../logics/transcription/useRealtimeASR";
+import { followsDevices } from "../../../../../../logics/transcription/realtimeSourceInUse";
 import { languageSettingId } from "../../../../../../logics/transcription/recognitionFix";
 import { useSpeechServers } from "../../../../../../logics/voice/useSpeechServers";
 import { useModelDownloads } from "../../../../../../logics/voice/useModelDownloads";
 import { catalogLanguages, listeningChoice, listeningRow } from "../../../../../../logics/transcription/listeningModel";
-import { useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
+import { ifDrafted, useSettingsDraft } from "../../../../../../logics/voice/useSettingsDraft";
 import * as styles from "../advanced_settings/VoiceSettings.css.ts";
 import { EnvReadout } from "../_components/env_readout/EnvReadout";
 import { Description } from "../_components/description/Description";
@@ -19,13 +20,15 @@ import type { TFunction } from "i18next";
 import type { CaptionSource } from "../../../../../../logics/transcription/realtimeCaptionState";
 import type { RealtimeAsrEndpointId, RealtimeAsrSettings, RealtimeAsrSourceSettings, RealtimeAsrVocabulary }
     from "../../../../../../logics/transcription/useRealtimeASR";
-import type { DraftWriteValue } from "../../../../../../logics/voice/useSettingsDraft";
-import { saveSaidInline } from "../../../../../../logics/configs/fieldErrors.ts";
+import { saveInline } from "../../../../../../logics/errors/inlineSave.ts";
+import type { WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import { FieldProblem } from "../_components/field_problem/FieldProblem";
 
 const key = (endpoint: RealtimeAsrEndpointId | null | undefined) => endpoint ? JSON.stringify([endpoint.cookie, endpoint.serial, endpoint.name, endpoint.media_class]) : "";
 // Select value for "follow the system default"; never a JSON endpoint key.
 const FOLLOW = "follow-default";
+// Select value for "the Device page's choice", the default (#1510); never a JSON endpoint key.
+const DEVICES = "follow-devices";
 // The silences that may end an utterance (ms); none chosen follows the core's default of 400 ms
 // (#556). 500 ms, the default before, stays a choice; a saved value off this list is shown too.
 const SILENCES = [300, 500, 700, 1000];
@@ -54,52 +57,51 @@ export const RealtimeASRSettings = () => {
     const listening = listeningChoice(catalog, downloads.downloaded, asr);
     useEffect(() => {
         if (!bundled) return;
-        if (!catalog) sendDownload("/get/data/model_download_catalog");
-        sendDownload("/get/data/model_download_state");
+        if (!catalog) void sendDownload("/get/data/model_download_catalog");
+        void sendDownload("/get/data/model_download_state");
     }, [bundled]);
     // Saves by itself (#1111, decided 3): a choice at once, the address when focus leaves the
     // form or on Enter, and an edit made while a save waits once it ends. A refusal is said under
     // the form.
     const [problem, setProblem] = useState<string[] | null>(null);
-    const write = (value: DraftWriteValue<RealtimeAsrSettings>) => saveSaidInline("/set/data/realtime_asr_settings",
-        () => send("/set/data/realtime_asr_settings", value), setProblem);
+    const write = (value: RealtimeAsrSettings, given: WriteOptions) => saveInline(
+        write => send("/set/data/realtime_asr_settings", value, write), setProblem, given);
     const form = useSettingsDraft(settings, error, updateError, { write });
     const { draft, change: setDraft, dirty, saving } = form;
     const refreshDevices = () => {
-        for (const source of ["mic", "speaker"]) send("/get/data/realtime_asr_endpoints", { source });
+        for (const source of ["mic", "speaker"]) void send("/get/data/realtime_asr_endpoints", { source });
     };
     useEffect(() => {
-        send("/get/data/realtime_asr_settings");
-        send("/get/data/realtime_asr_state");
+        void send("/get/data/realtime_asr_settings");
+        void send("/get/data/realtime_asr_state");
         // The built-in terms the dictionary lists to be changed or taken out (#792).
-        send("/get/data/builtin_vocabulary");
-        sendSpeech("/get/data/speech_server_state");
+        void send("/get/data/builtin_vocabulary");
+        void sendSpeech("/get/data/speech_server_state");
         refreshDevices();
     }, [send, sendSpeech]);
     useEffect(() => {
-        if (settings?.base_url) send("/get/data/realtime_asr_models");
+        if (settings?.base_url) void send("/get/data/realtime_asr_models");
     }, [settings?.base_url, settings?.server, servers.asr?.generation, servers.asr?.base_url, send]);
     const modelsCurrent = models.server === settings?.server && models.configured_url === settings?.base_url &&
         (settings?.server === "bundled" ? servers.asr?.state === "ready" && models.base_url === servers.asr.base_url &&
             models.server_generation === servers.asr.generation : models.base_url === settings?.base_url);
     const knownModels = modelsCurrent ? models.models ?? [] : [];
     const selectedModel = knownModels.find(row => row.id === draft?.model);
-    // The form is drawn only with a draft, so these never change a missing one.
+    // The form is drawn with the saved value until the hook makes the draft, a render later; these
+    // edit the draft the hook holds, and leave a missing one as it is (ifDrafted, #1655 ★4).
     const updateSource = (source: CaptionSource, values: Partial<RealtimeAsrSourceSettings>) =>
-        setDraft(previous => previous && { ...previous, [source]: { ...previous[source], ...values } });
+        setDraft(ifDrafted(previous => ({ ...previous, [source]: { ...previous[source], ...values } })));
     // Left out unless chosen, as the backend saves it.
-    const updateSilence = (value: string) => setDraft(draftNow => {
-        if (!draftNow) return draftNow;
+    const updateSilence = (value: string) => setDraft(ifDrafted(draftNow => {
         const { silence_duration_ms: _, ...previous } = draftNow;
         return value ? { ...previous, silence_duration_ms: Number(value) } : previous;
-    });
-    const updateThreshold = (value: string) => setDraft(draftNow => {
-        if (!draftNow) return draftNow;
+    }));
+    const updateThreshold = (value: string) => setDraft(ifDrafted(draftNow => {
         const { vad_threshold: _, ...previous } = draftNow;
         return value ? { ...previous, vad_threshold: Number(value) } : previous;
-    });
+    }));
     const vocabulary: RealtimeAsrVocabulary = draft?.vocabulary ?? { builtin: true, terms: [] };
-    const updateVocabulary = (values: Partial<RealtimeAsrVocabulary>) => setDraft(previous => previous && { ...previous, vocabulary: { ...vocabulary, ...values } });
+    const updateVocabulary = (values: Partial<RealtimeAsrVocabulary>) => setDraft(ifDrafted(previous => ({ ...previous, vocabulary: { ...vocabulary, ...values } })));
     // On a page that keeps descriptions out of sight (#614) what the captions are is the heading's
     // hint, and each field's words are its label's. What to do before
     // Start (save) and every state stay in sight.
@@ -142,8 +144,10 @@ export const RealtimeASRSettings = () => {
             <button type="button" onClick={refreshDevices}>{t("realtime.refresh_devices")}</button>
             {SOURCES.map(source => {
                 const choices = endpoints[source]?.endpoints ?? [];
-                const follow = !draft[source].endpoint && draft[source].follow_default !== false;
-                const selected = follow || choices.find(row => key(row.endpoint) === key(draft[source].endpoint));
+                // The Device page's choice, unless one here overrides it (#1510).
+                const devices = followsDevices(draft[source]);
+                const follow = !devices && !draft[source].endpoint && draft[source].follow_default !== false;
+                const selected = devices || follow || choices.find(row => key(row.endpoint) === key(draft[source].endpoint));
                 // "auto" only for a model that detects the language (Qwen3-ASR). On the bundled server
                 // an input's languages are those of the model it uses, as the catalog lists them
                 // (#1298; Mic input's too, decided on 2026-11-28): Mic input's model, and Listening's
@@ -156,15 +160,20 @@ export const RealtimeASRSettings = () => {
                 const owner = state[source];
                 const failure = endpoints[source]?.error_code || owner?.error_code;
                 // Which output to choose for the game audio, and what following the system's default does.
-                const inputHelp = [source === "speaker" && t("realtime.speaker_help"), follow && t("realtime.follow_default_help")].filter(Boolean).join("\n");
+                const inputHelp = [source === "speaker" && t("realtime.speaker_help"), devices && t(`realtime.follow_devices_help_${source}`),
+                    follow && t("realtime.follow_default_help")].filter(Boolean).join("\n");
                 // Where the Device page's rows lead (#1266 ★3).
                 return <fieldset key={source} data-setting-id={`realtime_${source}`}>
                     <legend>{t(`realtime.${source}`)}</legend>
                     <FormRow label={t(`realtime.${source}_input`)} description={inputHelp || undefined}>
-                        <select aria-label={t(`realtime.${source}_input`)} value={follow ? FOLLOW : key(draft[source].endpoint)}
-                            onChange={event => updateSource(source, event.target.value === FOLLOW ? { endpoint: null, follow_default: true }
-                                : { endpoint: choices.find(row => key(row.endpoint) === event.target.value)?.endpoint ?? null, follow_default: false })}>
+                        <select aria-label={t(`realtime.${source}_input`)} value={devices ? DEVICES : follow ? FOLLOW : key(draft[source].endpoint)}
+                            onChange={event => updateSource(source, event.target.value === DEVICES ? { endpoint: null, follow_default: true, follow_devices: true }
+                                : event.target.value === FOLLOW ? { endpoint: null, follow_default: true, follow_devices: false }
+                                : { endpoint: choices.find(row => key(row.endpoint) === event.target.value)?.endpoint ?? null, follow_default: false,
+                                    follow_devices: false })}>
                             <option value="">{t("realtime.select_device")}</option>
+                            {/* The Device page's choice first, the default; the others override it (#1510). */}
+                            <option value={DEVICES}>{t(`realtime.follow_devices_${source}`)}</option>
                             <option value={FOLLOW}>{t(`realtime.follow_default_${source}`)}</option>
                             {draft[source].endpoint && !selected && <option value={key(draft[source].endpoint)}>{t("realtime.disconnected")}</option>}
                             {choices.map(row => <option key={key(row.endpoint)} value={key(row.endpoint)}>{row.label}</option>)}
@@ -203,10 +212,10 @@ export const RealtimeASRSettings = () => {
                     Each edit goes to the draft; one term or many, the user's terms are canonical
                     as the core makes them, and the core checks them again on save. */}
                 <VocabularyList builtin={builtinVocabulary} vocabulary={vocabulary} disabled={false}
-                    onVocabulary={next => setDraft(previous => previous && { ...previous, vocabulary: next })} />
+                    onVocabulary={next => setDraft(ifDrafted(previous => ({ ...previous, vocabulary: next })))} />
                 {/* The dictionary in and out of a file, under the list (#792). */}
                 <VocabularyFiles builtin={builtinVocabulary} vocabulary={vocabulary} disabled={false} send={send}
-                    onVocabulary={next => setDraft(previous => previous && { ...previous, vocabulary: next })} />
+                    onVocabulary={next => setDraft(ifDrafted(previous => ({ ...previous, vocabulary: next })))} />
             </fieldset>
             {/* What a change stops: a choice saves at once (#1111). */}
             <Description text={t("realtime.save_help")} />

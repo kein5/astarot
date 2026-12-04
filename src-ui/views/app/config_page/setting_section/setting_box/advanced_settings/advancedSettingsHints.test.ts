@@ -7,7 +7,6 @@ import * as rvcBlockChoices from "../../../../../../logics/configs/rvcBlockChoic
 import * as obsBrowserSourceUrl from "../../../../../../logics/configs/obsBrowserSourceUrl.ts";
 import * as logDestination from "../../../../../../logics/configs/logDestination.ts";
 import { localeAt, readLocale } from "../../../../../../logics/test/locales.ts";
-import * as fieldErrors from "../../../../../../logics/configs/fieldErrors.ts";
 import * as fieldChecks from "../../../../../../logics/configs/fieldChecks.ts";
 
 // #614: the advanced settings show their rows' general descriptions as hints. What is read before
@@ -30,7 +29,6 @@ async function rows(values: Record<string, unknown> = {}) {
         "../../../../../../logics/configs/rvcBlockChoices": rvcBlockChoices,
         "../../../../../../logics/configs/obsBrowserSourceUrl": obsBrowserSourceUrl,
         "../../../../../../logics/configs/logDestination": logDestination,
-        "../../../../../../logics/configs/fieldErrors.ts": fieldErrors,
         "../../../../../../logics/configs/fieldChecks.ts": fieldChecks,
         "../../../../../../logics/voice/useSettingsDraft": { useSettingsDraft: (saved: unknown) => ({ draft: saved, setDraft() {}, saving: false, dirty: false, submit() {}, navigationDialog: null }) },
         "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close() {} }) },
@@ -43,6 +41,7 @@ async function rows(values: Record<string, unknown> = {}) {
         "../_components": { ActionButton: "action-button", LabelComponent: "label-component", SectionLabelComponent: "section-label" },
         "../_components/_atoms/_entry/_Entry": { _Entry: "entry" },
         "../_components/path_field/PathField": { PathPickButton: "path-pick" },
+        "../_components/path_text/PathText.tsx": { PathText: "path-text" },
         "../_components/hint/Hint": { HintDescriptions: "hints" },
     });
     // The page's containers are its own components: each is drawn from scratch, then those inside it.
@@ -61,7 +60,9 @@ test("the page shows descriptions as hints, and keeps the addresses, config path
     assert.equal(page.type, "hints", "the whole page is inside HintDescriptions");
     const kept = all.filter(row => row.props.keep_desc === true).map(row => row.props.label);
     assert.deepEqual(kept, [key("open_config_filepath.label"), key("websocket_url.label"), key("obs_browser_source_url.label")]);
-    assert.equal(all.find(row => row.props.label === key("open_config_filepath.label"))?.props.desc, "/home/user/.config/astarot/config.json");
+    // The config file's place is shown as a path, which breaks only after a separator (#1535).
+    const configPath = all.find(row => row.props.label === key("open_config_filepath.label"))?.props.desc;
+    assert.deepEqual([configPath?.type, configPath?.props.path], ["path-text", "/home/user/.config/astarot/config.json"]);
     // What the usage data sends: one sentence on screen (the row's lead), the rest as the hint.
     const telemetry = all.find(row => row.props.label === key("telemetry.label"))?.props;
     assert.deepEqual([telemetry?.lead, telemetry?.desc, telemetry?.keep_desc], [key("telemetry.lead"), key("telemetry.desc"), undefined]);
@@ -79,12 +80,30 @@ test("the general descriptions are left to become hints: the rows that carry one
         key("telemetry.label"),
         key("osc_query.label"),
         key("websocket_host.label"), key("websocket_tls_cert_file.label"), key("websocket_tls_key_file.label"), key("websocket_token.label"),
+        // The names given to voices (#1035), last in the WebSocket section.
+        key("websocket_speaker_names.label"),
         key("enable_obs_browser_source.label"),
         key("obs_browser_source_max_messages.label"), key("obs_browser_source_display_duration.label"),
         key("obs_browser_source_fadeout_duration.label"), key("obs_browser_source_font_size.label"),
         key("obs_browser_source_font_outline_thickness.label"),
         key("rvc_block_ms.label"),
     ]);
+});
+
+test("the names given to voices are a switch of their own in the WebSocket section (#1035)", async () => {
+    const { rows: all } = await rows({ currentEnableWebsocketSpeakerNames: false });
+    const labels = all.map(row => row.props.label);
+    // After the WebSocket rows, before the OBS ones.
+    assert.equal(labels.indexOf(key("websocket_speaker_names.label")), labels.indexOf(key("websocket_token.label")) + 1);
+    const row = all.find(row => row.props.label === key("websocket_speaker_names.label"))?.props;
+    assert.equal(row?.setting_id, "websocket_speaker_names", "the settings search can open it");
+    assert.equal(row?.desc, key("websocket_speaker_names.desc"));
+    assert.deepEqual(row?.variable, { state: "ok", data: false });
+    assert.equal(typeof row?.toggleFunction, "function");
+    assert.equal(row?.is_available, undefined, "it can be chosen whether or not the servers run");
+    for (const language of ["en", "ja"]) {
+        for (const part of ["label", "desc"]) assert.equal(typeof localeAt(readLocale(language), key(`websocket_speaker_names.${part}`)), "string", `${language} ${part}`);
+    }
 });
 
 test("the OSC and GPU check headings carry what their sections are as hints; the usage data's contents stay", async () => {

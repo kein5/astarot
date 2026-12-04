@@ -6,13 +6,17 @@ import { globalStyle, keyframes, style } from "@vanilla-extract/css";
 // for the triangles and the icons of features that are on (#536). Like the caption plates, it does
 // not follow the app's theme: it sits over a game, not over the app.
 
-const PLATE = "rgba(38, 22, 51, 0.72)";
+// The plate, a little more opaque than it was (0.72) so that the circle and the labels keep apart
+// from a bright game or a white window behind them (#1500).
+const PLATE = "rgba(38, 22, 51, 0.82)";
+// The dark rim just outside the plate (#1500): the brand's deep purple, fading out.
+export const HALO = "#261633";
 const LINE = "#E3DDE9";
 const ON = "#A47AF5";
 // The brand's Off-White: the triangles and the icons of features that are off. A feature that is
 // on turns its triangle Lilac (ON): every edge of the outline, as wide as when it is off, and a
-// faint tint of it over the plate, which keeps the Lilac icon at 4.2:1 (5.4:1 against the plate
-// alone) (#536).
+// faint tint of it over the plate. The Lilac icon stands at 4.5:1 against the tinted plate over a
+// dark game, 2.5:1 over a white window (#536, #1500; DESIGN.md).
 const OFF_WHITE = "#FAFAFC";
 const ON_TINT = "rgba(164, 122, 245, 0.16)";
 // Feedback (#536): a triangle under the pointer, and pressed, is lit with its own colour, Off-White
@@ -44,6 +48,21 @@ const arriveFrom = (x: number, y: number) => keyframes({
 });
 const fromRight = arriveFrom(36, 0), fromLeft = arriveFrom(-36, 0), fromTop = arriveFrom(0, -36), fromBottom = arriveFrom(0, 36);
 
+// It slides back behind its edge before its window hides, as it came out, in the kit's fast motion
+// (MOTION_FAST and EASE in packages/segal/src/motion.ts, #1500); coming back while it slides, it turns round
+// from where it is. With reduced motion it does not slide (the page then hides it at once).
+const away = { transform: "translate(36px, 0)", opacity: 0 };
+export const retract = style({
+    transition: "transform .12s cubic-bezier(.2, 0, 0, 1), opacity .12s cubic-bezier(.2, 0, 0, 1)",
+    selectors: {
+        [`${root}[data-leaving="true"] &`]: away,
+        [`${root}[data-leaving="true"][data-edge="left"] &`]: { ...away, transform: "translate(-36px, 0)" },
+        [`${root}[data-leaving="true"][data-edge="top"] &`]: { ...away, transform: "translate(0, -36px)" },
+        [`${root}[data-leaving="true"][data-edge="bottom"] &`]: { ...away, transform: "translate(0, 36px)" },
+    },
+    ...quick,
+});
+
 export const arrive = style({
     animation: `${fromRight} .18s cubic-bezier(.2, .7, .3, 1)`,
     selectors: {
@@ -57,6 +76,9 @@ export const arrive = style({
 // The wheel turns it a point at a time.
 export const star = style({ transition: "transform .2s cubic-bezier(.2, .7, .3, 1)", ...quick });
 export const plate = style({ fill: PLATE });
+// Drawn with its gradient (CompanionHandle.tsx); it takes no pointer, so the game under the rim
+// is not covered for clicks the window does not take anyway.
+export const halo = style({ pointerEvents: "none" });
 
 export const ring = style({ fill: "none", stroke: LINE, strokeWidth: 1.6, opacity: 0.7 });
 
@@ -130,6 +152,33 @@ export const core = style({
     ...quick,
 });
 
+// The middle's mark (#1502, decision 8): three short lines, quiet at rest and brighter while the
+// pointer is on the hexagon, so that the middle reads as something to press. It takes no pointer.
+export const glyph = style({
+    stroke: LINE, strokeWidth: 1.4, strokeLinecap: "round", opacity: 0.55, pointerEvents: "none", transition: "opacity .15s",
+    selectors: { '&[data-lit="true"]': { opacity: 0.95 } },
+    ...quick,
+});
+
+// The two ends of the shown half of the outer ring, which turn the hexagram a point (#1502,
+// decision 8): small and quiet beside the triangles, brighter under the pointer. An end with a
+// switch turned away on its side that is on has a Lilac ring and a Lilac dot beyond it (decision
+// 7); the dot is a mark, not the only sign (the end's name says it too).
+export const turnEnd = style({
+    fill: "rgba(227, 221, 233, 0.08)", stroke: LINE, strokeWidth: 1.2, strokeOpacity: 0.7, cursor: "pointer",
+    transition: "fill .15s, stroke .15s",
+    selectors: {
+        "&:hover": { fill: "rgba(227, 221, 233, 0.24)" },
+        "&:active": { fill: "rgba(227, 221, 233, 0.34)" },
+        '[data-lit="true"] > &': { stroke: ON, strokeOpacity: 1 },
+    },
+    ...quick,
+});
+
+export const chevron = style({ fill: "none", stroke: OFF_WHITE, strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round", pointerEvents: "none" });
+
+export const pip = style({ fill: ON, pointerEvents: "none" });
+
 // Where the docked label starts its slide, as an offset towards the star. The page sets these two
 // custom properties on the label (CompanionHandle.tsx).
 export const FROM_X = "--dock-from-x";
@@ -140,9 +189,12 @@ const dockOut = keyframes({
     to: { opacity: 1, translate: "0 0" },
 });
 
+// The page gives a label the room it has in the window (maxWidth, #1500): where its name and its
+// state do not fit on one line, the state goes under the name.
 export const dock = style({
     transition: "scale .08s, background .15s",
-    position: "absolute", display: "flex", alignItems: "baseline", gap: "8px", whiteSpace: "nowrap",
+    position: "absolute", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 8px", whiteSpace: "nowrap",
+    boxSizing: "border-box",
     padding: "6px 12px", margin: 0, font: "inherit", fontSize: "14px", lineHeight: 1.3, cursor: "pointer",
     color: LINE, background: PLATE, border: `1px solid ${LINE}`, borderRadius: "999px",
     animation: `${dockOut} .16s ease-out`,
@@ -197,8 +249,11 @@ export const hint = style({
 
 // The common settings of the hexagram's middle: a small card instead of a pill, opening the same
 // way as a docked label (towards the middle of the screen).
+// The page gives the card the room it has in the window (maxWidth, maxHeight, #1500): it scrolls
+// rather than being cut off should a font need more.
 export const menu = style({
     position: "absolute", display: "flex", flexDirection: "column", gap: "6px", width: "max-content", maxWidth: "240px",
+    boxSizing: "border-box", overflowY: "auto",
     padding: "10px 12px", fontSize: "13px", lineHeight: 1.3,
     color: LINE, background: PLATE, border: `1px solid ${LINE}`, borderRadius: "12px",
     animation: `${dockOut} .16s ease-out`,

@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useI18n } from "@useI18n";
 import { Button, Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Popover, PopoverContent, PopoverTrigger, Toggle,
-    useAppear } from "../kit/index.ts";
+    useAppear } from "astarot-segal";
 import { Example, T } from "./CatalogParts.tsx";
 import * as styles from "./Catalog.css.ts";
 

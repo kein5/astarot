@@ -5,12 +5,12 @@ era: rust-core
 validity: current
 implementation_status: partial
 implementation_checked: 2026-11-23
-implementation_note: 段階 3 の実装は入っている。TranslateGemma を llama.cpp のサーバー（native/speech-server/src/llama.rs）で動かし、翻訳の要求は native/translation/src/translategemma.rs、取得の項目はカタログにある。5 の検証（実機の計測、品質の比較、実行基盤を落とす試験）がそろったかは確かめていない。
+implementation_note: 段階 3 の実装は入っている。TranslateGemma を llama.cpp のサーバー（native/llama-server/src/lib.rs。#1349 で native/speech-server から分けた）で動かし、翻訳の要求は native/translation/src/translategemma.rs、取得の項目はカタログにある。5 の検証（実機の計測、品質の比較、実行基盤を落とす試験）がそろったかは確かめていない。
 evidence:
   - docs/adr/adr-015-translation-llm-runtime-exception.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
-  - docs/voice-stack/translategemma.md
-  - native/speech-server/src/llama.rs
+  - docs/records/translategemma.md
+  - native/llama-server/src/lib.rs
   - native/translation/src/translategemma.rs
   - native/ops/src/downloads/translation_catalog.rs
 ---
@@ -21,11 +21,11 @@ evidence:
 Status: Accepted (2026-11-19). Running decoder-only translation LLMs such as TranslateGemma on a runtime built for LLMs is an exception to ADR-012. This ADR does not decide which runtime to use (7).
 Date: 2026-11-19
 Decision owners: the repository maintainers
-Related: Issue #412, PR #643, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [Paths to using TranslateGemma for translation](../voice-stack/translategemma.md), [License register](../voice-stack/licensing.md), [Model downloads](../voice-stack/model-downloads.md), `native/translate-onnx`, `NOTICE.md`
+Related: Issue #412, PR #643, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [Paths to using TranslateGemma for translation](../records/translategemma.md), [License register](../internals/licensing.md), [Model downloads](../internals/model-downloads.md), `native/translate-onnx`, `NOTICE.md`
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011), and its identifiers are still VRCT-VOX.
 
-> **Stage 2 note** (2026-11-19): The runtime choice and the adoption plan (a proposal) are written up in [Choosing and adopting a runtime for translation LLMs](../voice-stack/translation-llm-runtime-plan.md). It recommends running llama.cpp's `llama-server` as a separate process, not bundled, and downloaded when the user chooses it. Once a decision is made, it is added below this note. The body has not been rewritten.
+> **Stage 2 note** (2026-11-19): The runtime choice and the adoption plan (a proposal) are written up in [Choosing and adopting a runtime for translation LLMs](../records/translation-llm-runtime-plan.md). It recommends running llama.cpp's `llama-server` as a separate process, not bundled, and downloaded when the user chooses it. Once a decision is made, it is added below this note. The body has not been rewritten.
 
 ## 1. Context
 
@@ -37,7 +37,7 @@ Section 2.2 of ADR-012 gave inference for local translation to ONNX Runtime. Sec
 
 TranslateGemma is Google's LLM for translation, a decoder-only model based on Gemma 3 (4B, 12B, 27B). On develop as of 2026-11-19, the local translation runner (`native/translate-onnx`) reads only the encoder-decoder models M2M100 and NLLB-200 (`ARCHITECTURES` in `bundle.rs`). It lacks decoder-only generation, an LLM KV cache, 4-bit quantized arithmetic and chat templates.
 
-Issue #412 compared four ways to run it ([Paths to using TranslateGemma for translation](../voice-stack/translategemma.md)).
+Issue #412 compared four ways to run it ([Paths to using TranslateGemma for translation](../records/translategemma.md)).
 
 | Path | What it is |
 |---|---|
@@ -75,7 +75,7 @@ The official weights are gated on Hugging Face; downloading them needs a Hugging
 | Option | What it is | Why it was not chosen |
 |---|---|---|
 | (c) Add decoder-only generation to `native/translate-onnx` | Stay within ADR-012 and write generation in-house on top of ONNX Runtime | It would rebuild the generation, quantization and GPU use that LLM runtimes have. The maintenance burden is large |
-| (d) Only the user's server | The app has no runner and connects to Ollama and others | Users would have to set up a server. It does not meet the request to run inside the app. The way the app currently sends LLM translation requests does not match TranslateGemma's template ((d) in [Paths](../voice-stack/translategemma.md)) |
+| (d) Only the user's server | The app has no runner and connects to Ollama and others | Users would have to set up a server. It does not meet the request to run inside the app. The way the app currently sends LLM translation requests does not match TranslateGemma's template ((d) in [Paths](../records/translategemma.md)) |
 | Do not add TranslateGemma | Keep only encoder-decoder models such as NLLB-200 | It does not meet the aim of Issue #412, which is to give more choice in translation quality |
 
 ## 4. Consequences
@@ -127,11 +127,11 @@ Before the product takes this in at stage 3, confirm the following. If they cann
 Status: 採用（2026-11-19）。TranslateGemma のような decoder-only の翻訳の LLM を、LLM 用の実行基盤で動かすことを ADR-012 の例外とする。どの実行基盤にするかはこの ADR では決めない（7）。
 Date: 2026-11-19
 Decision owners: リポジトリの保守担当者
-Related: Issue #412、PR #643、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[TranslateGemma を翻訳に使う道筋](../voice-stack/translategemma.md)、[ライセンス台帳](../voice-stack/licensing.md)、[モデルの取得](../voice-stack/model-downloads.md)、`native/translate-onnx`、`NOTICE.md`
+Related: Issue #412、PR #643、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[TranslateGemma を翻訳に使う道筋](../records/translategemma.md)、[ライセンス台帳](../internals/licensing.md)、[モデルの取得](../internals/model-downloads.md)、`native/translate-onnx`、`NOTICE.md`
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）で、識別子は VRCT-VOX のままである。
 
-> **段階 2 の注記**（2026-11-19）：実行基盤の選定と導入の計画（提案）を[翻訳の LLM の実行基盤の選定と導入の計画](../voice-stack/translation-llm-runtime-plan.md)に書いた。推奨は llama.cpp の `llama-server` を別のプロセスで動かし、同梱せずに選んだときに取得する形である。決まったら、この注記の下に決定を足す。本文は書き換えていない。
+> **段階 2 の注記**（2026-11-19）：実行基盤の選定と導入の計画（提案）を[翻訳の LLM の実行基盤の選定と導入の計画](../records/translation-llm-runtime-plan.md)に書いた。推奨は llama.cpp の `llama-server` を別のプロセスで動かし、同梱せずに選んだときに取得する形である。決まったら、この注記の下に決定を足す。本文は書き換えていない。
 
 ## 1. Context（背景）
 
@@ -143,7 +143,7 @@ ADR-012 の 2.2 はローカル翻訳の推論の担当を ONNX Runtime とし�
 
 TranslateGemma は Google の翻訳用の LLM で、Gemma 3 をもとにした decoder-only のモデルである（4B、12B、27B）。2026-11-19 の develop のローカル翻訳の実行部（`native/translate-onnx`）は、encoder-decoder の M2M100 と NLLB-200 だけを読む（`bundle.rs` の `ARCHITECTURES`）。decoder-only の生成、LLM の KV キャッシュ、4 ビットの量子化の演算、チャットのテンプレートを持たない。
 
-Issue #412 では実行の経路を4つ比べた（[TranslateGemma を翻訳に使う道筋](../voice-stack/translategemma.md)）。
+Issue #412 では実行の経路を4つ比べた（[TranslateGemma を翻訳に使う道筋](../records/translategemma.md)）。
 
 | 経路 | 中身 |
 |---|---|
@@ -181,7 +181,7 @@ Issue #412 では実行の経路を4つ比べた（[TranslateGemma を翻訳に�
 | 案 | 中身 | 採らなかった理由 |
 |---|---|---|
 | (c) `native/translate-onnx` に decoder-only の生成を足す | ADR-012 の範囲のまま、ONNX Runtime の上で生成を自前で書く | LLM の実行基盤が持つ生成、量子化、GPU の利用を作り直すことになる。保守の負担が大きい |
-| (d) 利用者のサーバーだけにする | アプリは実行部を持たず、Ollama などにつなぐ | 利用者がサーバーを用意する必要がある。アプリの中で動かす要望に応えない。今の LLM の翻訳の送り方は TranslateGemma のテンプレートと合わない（[道筋](../voice-stack/translategemma.md)の (d)） |
+| (d) 利用者のサーバーだけにする | アプリは実行部を持たず、Ollama などにつなぐ | 利用者がサーバーを用意する必要がある。アプリの中で動かす要望に応えない。今の LLM の翻訳の送り方は TranslateGemma のテンプレートと合わない（[道筋](../records/translategemma.md)の (d)） |
 | TranslateGemma を入れない | NLLB-200 などの encoder-decoder だけにする | 翻訳の質の選択肢を増やすという Issue #412 の目的に応えない |
 
 ## 4. Consequences（影響）

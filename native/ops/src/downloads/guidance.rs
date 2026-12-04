@@ -2,14 +2,14 @@
 //!
 //! Memory: speech.cpp v0.9.0 model docs, RTX 2080/Vulkan, 20 Japanese sentences, seed 1.
 //! Values are decimal GB. Validation is recorded separately per fixed artifact; no model is
-//! executed here. Summary: docs/voice-stack/model-downloads.md.
+//! executed here. Summary: docs/internals/model-downloads.md.
 //!
 //! Local translation (core only; Python has no translation entries): the peak working set of
 //! `astarot-translate` while translating 30 English→Japanese and 30 Japanese→English sentences on
 //! the CPU (Windows 11, ONNX Runtime 1.32.0, 4 threads), the figure of the download notice
-//! `translation_nllb_600m`. NLLB-200 distilled 1.3B was measured on Linux instead (scope
-//! `translation_onnx_cpu_linux`): the largest resident set (VmHWM) over the same sentences and
-//! 61 more, reached while loading, as the peak working set is. A model not measured stays
+//! `translation_nllb_600m`. NLLB-200 distilled 1.3B and M2M100 1.2B were measured on Linux instead
+//! (scope `translation_onnx_cpu_linux`): the largest resident set (VmHWM) over the same sentences
+//! and 61 more, reached while loading, as the peak working set is. A model not measured stays
 //! `unknown`.
 //!
 //! [`guidance.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/guidance.py
@@ -26,6 +26,9 @@ const M2M100_418M_PEAK: u64 = 1_044_295_680;
 /// NLLB-200 distilled 1.3B, int8, the published files: VmHWM on Linux (ONNX Runtime 1.32.0, 4
 /// threads), 2,841,083,904 bytes, about 2.65 GiB. Not the Windows working set of the two above.
 const NLLB_1_3B_PEAK: u64 = 2_841_083_904;
+/// M2M100 1.2B, int8, the files staged for publishing (2026-12-02), measured as NLLB-200 distilled
+/// 1.3B was: VmHWM on Linux, the larger of two runs, 2,401,570,816 bytes, about 2.24 GiB.
+const M2M100_1_2B_PEAK: u64 = 2_401_570_816;
 
 fn validation(state: &str, scope: Option<&str>, device: Option<&str>, sampled_peak_bytes: Option<u64>) -> Object {
     let mut object = Object::new().with("state", state).with("scope", scope).with("device", device);
@@ -62,6 +65,11 @@ pub fn model_guidance(id: &str) -> Json {
             Some(NLLB_1_3B_PEAK),
             validation("passed", Some("translation_onnx_cpu_linux"), Some(RYZEN_9_9950X3D), Some(NLLB_1_3B_PEAK)),
         ),
+        "m2m100-1-2b-onnx-int8" => guidance(
+            "translation",
+            Some(M2M100_1_2B_PEAK),
+            validation("passed", Some("translation_onnx_cpu_linux"), Some(RYZEN_9_9950X3D), Some(M2M100_1_2B_PEAK)),
+        ),
         _ => guidance("unknown", None, validation("pending", None, None, None)),
     }
 }
@@ -76,6 +84,7 @@ mod tests {
             ("nllb-200-distilled-600m-onnx-int8", NLLB_600M_PEAK, "translation_onnx_cpu"),
             ("m2m100-418m-onnx-int8", M2M100_418M_PEAK, "translation_onnx_cpu"),
             ("nllb-200-distilled-1-3b-onnx-int8", NLLB_1_3B_PEAK, "translation_onnx_cpu_linux"),
+            ("m2m100-1-2b-onnx-int8", M2M100_1_2B_PEAK, "translation_onnx_cpu_linux"),
         ] {
             let found = model_guidance(id);
             assert_eq!(found.get("tier").and_then(Json::as_str), Some("translation"), "{id}");

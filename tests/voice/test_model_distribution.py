@@ -23,6 +23,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
     "a/frozen_graph.pb", "a/model.ckpt", "a/model.pt",
     # Compressed or left half downloaded.
     "data/encoder.onnx.zst", "data/model.gguf.part", "DATA/MODEL.GGUF",
+    # VOICEVOX's voice models (ADR-019).
+    "_internal/voicevox/0.vvm", "0.VVM",
 ])
 def test_a_model_file_is_refused_wherever_it_is(name):
     assert violation(name) == "Model file"
@@ -33,9 +35,18 @@ def test_a_model_file_is_refused_wherever_it_is(name):
     "_internal/build/speechcpp/notices/ggml-LICENSE", "_internal/build/sudachi/system.dic",
     "_internal/build/speechcpp/bundle.json", "_internal/libonnxruntime.so.1.24.4", "_internal/onnxruntime.dll",
     "_internal/licenses/rust/crates.json", "README.md", "astarot-rvc-worker.exe",
+    "_internal/build/astarot-voicevox-worker.exe", "_internal/build/astarot-voicevox-worker",
 ])
 def test_the_files_a_package_holds_today_are_allowed(name):
     assert violation(name) is None
+
+
+@pytest.mark.parametrize("name", [
+    "_internal/build/voicevox_core.dll", "_internal/libvoicevox_core.so",
+    "_internal/voicevox_onnxruntime.dll", "lib/libvoicevox_onnxruntime.so.1.17.3",
+])
+def test_only_the_voicevox_worker_ships_and_its_libraries_are_downloaded(name):
+    assert violation(name) == "VOICEVOX runtime library"
 
 
 def test_an_allowed_model_is_named_by_its_exact_path(monkeypatch):

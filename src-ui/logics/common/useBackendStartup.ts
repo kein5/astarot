@@ -1,4 +1,4 @@
-import { store, useStore_BackendStartupState, useStore_BackendStartupFailure, useStore_IsBackendReady } from "@store";
+import { sessionRegistry, useStore_BackendStartupState, useStore_BackendStartupFailure, useStore_IsBackendReady } from "@store";
 import { startupPhase } from "./startupPhase.ts";
 
 export const useBackendStartup = () => {
@@ -10,6 +10,6 @@ export const useBackendStartup = () => {
         startupState,
         phase: startupPhase({ startupState, isBackendReady: currentIsBackendReady.data }),
         failure: currentBackendStartupFailure.data,
-        retryStartup: () => store.backend_session_owner?.retry(),
+        retryStartup: () => sessionRegistry.backend_session_owner?.retry(),
     };
 };

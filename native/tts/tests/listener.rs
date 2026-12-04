@@ -67,7 +67,7 @@ fn listener_loss_cancels_without_consuming_buffered_pcm() {
         assert!(server.sent.wait(Some(Duration::from_secs(1))), "four seconds queued, one frame consumed");
         server.server.stop();
         assert!(token.wait(millis(500)), "server loss was hidden behind unread PCM ({host})");
-        assert_eq!(token.reason(), "server_unavailable");
+        assert_eq!(token.reason().code(), "server_unavailable");
         assert_eq!(active.next().unwrap().unwrap_err().code(), "server_unavailable");
     }
 }
@@ -194,7 +194,7 @@ fn request_end_releases_monitor_and_prevents_late_cancellation() {
         active.close();
         server.server.stop();
         if ending == "cancelled" {
-            assert_eq!(token.reason(), "cancelled");
+            assert_eq!(token.reason().code(), "cancelled");
         } else {
             assert!(!token.wait(millis(150)), "an ended request was cancelled by a stale monitor ({ending})");
         }
@@ -267,7 +267,7 @@ fn owned_exit_interrupts_suspended_streams_without_connects() {
         process.exited.set();
         for (token, active) in tokens.iter().zip(&mut streams) {
             assert!(token.wait(millis(200)));
-            assert_eq!(token.reason(), "server_unavailable");
+            assert_eq!(token.reason().code(), "server_unavailable");
             assert_eq!(active.next().unwrap().unwrap_err().code(), "server_unavailable");
         }
         assert!(!other.is_set());
@@ -380,7 +380,7 @@ fn shared_probe_cancels_only_confirmed_address() {
         assert!(attempted.wait(Some(millis(500))));
         if refused {
             assert!(tokens[0].wait(millis(200)) && tokens[1].wait(millis(200)));
-            assert!(tokens[..2].iter().all(|token| token.reason() == "server_unavailable"));
+            assert!(tokens[..2].iter().all(|token| token.reason().code() == "server_unavailable"));
         } else {
             assert!(!tokens[0].wait(millis(60)) && !tokens[1].is_set());
         }
@@ -540,7 +540,7 @@ fn a_listener_table_decides_before_any_connect() {
     let tokens = [CancelToken::new(), CancelToken::new()];
     let watches: Vec<_> = tokens.iter().map(|token| registry.watch(&address, token, Event::new(), probe.clone(), None)).collect();
     assert!(tokens.iter().all(|token| token.wait(Duration::from_secs(2))));
-    assert!(tokens.iter().all(|token| token.reason() == "server_unavailable"));
+    assert!(tokens.iter().all(|token| token.reason().code() == "server_unavailable"));
     for watch in &watches {
         watch.close();
     }

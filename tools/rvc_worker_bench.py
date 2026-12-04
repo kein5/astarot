@@ -4,7 +4,7 @@ Two decisions wait on PCs other than the one first measured (a laptop with an RT
 Thunderbolt): the default block length (40 ms, #531) and the order of `auto` (CUDA before
 DirectML). This tool gives the numbers they need from any PC with the app's runtimes set up;
 the procedure and the first results are in
-docs/voice-stack/rvc-execution-providers-2026-11-20.md.
+docs/records/rvc-execution-providers-2026-11-20.md.
 
 The worker is started as the app starts it (no console window; on Windows with power throttling
 off, so it is not kept on efficiency cores) and driven over its VVC1 pipes with a synthetic tone:
@@ -114,8 +114,8 @@ def worker_command(worker: Path, runtime: Path, model: Path, device: str, block_
 
 
 def start(command: list[str]) -> subprocess.Popen:
-    """Without a console window and, on Windows, without power throttling (child.rs does the same):
-    started suspended, the hint set, then resumed."""
+    """Without a console window and, on Windows, without power throttling, as the app's owned
+    children (native/ops/src/process.rs): started suspended, the hint set, then resumed."""
     if os.name != "nt":
         return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     import ctypes

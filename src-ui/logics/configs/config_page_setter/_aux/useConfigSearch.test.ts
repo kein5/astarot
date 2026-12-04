@@ -8,12 +8,13 @@ import * as languageNames from "../../../common/languageNames.ts";
 import { ui_configs } from "../../../ui_configs.ts";
 import { SETTINGS_MENU_TABS } from "../../settingsMenu.ts";
 import { CLOUD_TRANSCRIPTION_ENGINES } from "../../cloudTranscription.ts";
-import { NOT_SETTINGS, settingTarget } from "./configSearchTargets.ts";
-import * as searchTargets from "./configSearchTargets.ts";
+import { DECLARED_SETTINGS } from "../../../catalog/index.ts";
+import type { DeclaredSetting } from "../../../catalog/index.ts";
 import type { ConfigSearchEntry } from "./useConfigSearch.ts";
 
-// The settings search (useConfigSearch.ts) over the real texts (locales/en.yml and ja.yml), with
-// the real language names. What it finds is checked against the texts, the settings menu
+// The settings search (useConfigSearch.ts) over the settings the catalog declares
+// (logics/catalog/settings.ts, #1336), the real texts (locales/en.yml and ja.yml) and the real
+// language names. What it finds is checked against the declarations, the texts, the settings menu
 // (settingsMenu.ts) and the pages' own sources, where each result must have a place.
 
 const locales: Record<string, LocaleBranch> = { en: readLocale("en"), ja: readLocale("ja") };
@@ -54,8 +55,6 @@ const loadSearch = async (options: Partial<SearchState> = {}) => {
         "@ui_configs": { ui_configs },
         // i18next gives the whole namespace for the key "".
         "@root/locales/config.ts": { getResource: (language: string, namespace: string, key: string) => namespace === "translation" && key === "" ? state.resources[language] : undefined },
-        
-        "./configSearchTargets.ts": searchTargets,
         "../../revealSetting.ts": { revealSetting: (target: ConfigSearchEntry) => { revealed.push(target); } },
     });
     const hook = () => runtime.render(module.useConfigSearch);
@@ -98,13 +97,54 @@ const labelOf = (value: LocaleTree | undefined): string | undefined => {
 const clean = (text: string) => text.replace(/\{\{[^}]+\}\}/g, "").trim();
 const searchable = (text: string) => clean(text).normalize("NFKC").toLowerCase();
 
-// The namespaces of config_page the search reads: each page of the menu that has texts of its own,
-// but for the page about the app, which has no settings; and "others", whose settings moved to
-// other pages.
+// The namespaces under config_page that hold the texts of settings: each page of the menu that has
+// texts of its own, but for the page about the app, which has no settings; and "others", whose
+// settings moved to other pages.
 const SEARCHED = [...SETTINGS_MENU_TABS.filter(page => page !== "about_vrct" && typeof localeAt(locales.en, `config_page.${page}`) === "object"), "others"];
 
-// Every labelled text of a namespace that names a setting: not a placeholder or a message
-// (NOT_SETTINGS), and not a section's description, which belongs to its title.
+// Texts under a page's namespace that are not settings: a field's placeholder, an error, an option of
+// a choice, the words of a row that leads elsewhere, a page's notice. The search never declared them
+// (logics/catalog/settings.ts); listed, they would lead nowhere.
+const NOT_SETTINGS: ReadonlySet<string> = new Set([
+    "hotkeys.input_placeholder", "hotkeys.unassigned_placeholder", "hotkeys.disabled_notice",
+    "hotkeys.error_in_use", "hotkeys.error_failed_to_register_at_launch", "hotkeys.error_failed_to_register_all",
+    "hotkeys.error_window_restore_failed", "hotkeys.error_window_minimize_failed",
+    "vr.hmd", "vr.left_hand", "vr.right_hand",
+    // What a device choice shows when nothing was found (#1266).
+    "device.none_found",
+    // What the buttons that open another page say is done there: the row they sit on is the
+    // result (PagePointer). The others are in their row's group (osc_pointer).
+    "vrchat.tts_output_action", "device.mute_sync_action",
+    // The sentence of a row that leads to another page; the row is found by its label.
+    "vrchat.tts_output_pointer", "device.mute_sync_pointer",
+    // A row captions and reading support brings beside Listening's model (#1571): it leads to the
+    // diarization model's path, which the search finds by its own text.
+    "transcription.diarization_pointer",
+    // The experimental features page's notice and empty state; its items are listed one by one.
+    "experimental_features.notice", "experimental_features.empty",
+    // States shown on a fold's line: the selected translation model's (on 「Model and device」), each
+    // translation and speech recognition provider's, and the segmenting fold's.
+    "translation.setup_downloaded", "translation.setup_not_downloaded", "translation.setup_unavailable",
+    "translation.provider_in_use", "translation.provider_ready", "translation.provider_not_set",
+    "transcription.timing_status", "transcription.engine_not_in_use",
+    // A state shown in place of a model's download button.
+    "translation.download_unavailable",
+    // Notes beside settings, which are found by their own texts: no built-in model can be
+    // downloaded; what LLM engines receive; VAD needs a speech recognition server.
+    "translation.models_unavailable", "translation.llm_privacy_lead", "translation.llm_privacy_desc",
+    "device.desc_vad_unavailable",
+    // Words inside the mic and speaker rows of the Device page, each in both rows: the volume check
+    // button and the parts of the device choice. The rows are found by their own texts.
+    "device.check_volume", "device.label_auto_select", "device.label_host", "device.label_device",
+    // The words of the translation page's 「詳細設定」 line: the values in use there (#1266).
+    "translation.llm_temperature_default", "translation.llm_instructions_set", "translation.llm_instructions_unset",
+    // The saved phrases' page sentences (#445), and what the hotkeys' notices call a slot and say
+    // of an empty one.
+    "saved_phrases.lead", "saved_phrases.lead_details", "saved_phrases.hotkey_action", "saved_phrases.empty_notice",
+]);
+
+// Every labelled text of a namespace that names a setting: not one of the texts above, and not a
+// section's description, which belongs to its title.
 const settingTexts = (namespace: string): [key: string, label: string][] => {
     const texts = localeAt(locales.en, `config_page.${namespace}`);
     if (texts === undefined || typeof texts === "string") return [];
@@ -116,40 +156,52 @@ const settingTexts = (namespace: string): [key: string, label: string][] => {
     });
 };
 
-
 const labelIn = (language: string, namespace: string, key: string) => labelOf(localeAt(locales[language], `config_page.${namespace}.${key}`) ?? localeAt(locales.en, `config_page.${namespace}.${key}`));
-const descIn = (language: string, namespace: string, key: string): string => {
-    const value = localeAt(locales[language], `config_page.${namespace}.${key}`);
-    if (value === undefined || typeof value === "string") return "";
-    for (const name of ["desc", "desc_for_automatic", "desc_for_manual"]) {
-        const desc = value[name];
-        if (typeof desc === "string" && desc) return desc;
-    }
-    return "";
-};
 const menuName = (language: string, page: string) => textIn(language, `config_page.side_menu_labels.${page}`);
 const describe = (results: readonly ConfigSearchEntry[]) => JSON.stringify(results.map(result => [result.tab, result.setting_id, result.label]));
+// A declared setting's label and description in a language, as the page shows them.
+const labelOfSetting = (language: string, setting: DeclaredSetting) => setting.values
+    ? tOf(language)(setting.label, Object.fromEntries(Object.entries(setting.values).map(([name, keys]) => [name, keys.map(key => tOf(language)(key)).join(" / ")])))
+    : textIn(language, setting.label) ?? "";
+const descOfSetting = (language: string, setting: DeclaredSetting) => setting.desc ? textIn(language, setting.desc) ?? "" : "";
+// The declared settings a text under config_page.<namespace>.<key> is the label of.
+const declaredFor = (namespace: string, key: string) => DECLARED_SETTINGS.filter(setting =>
+    setting.label === `config_page.${namespace}.${key}` || setting.label.startsWith(`config_page.${namespace}.${key}.`));
+const idOf = (namespace: string, key: string): string => {
+    const [setting] = declaredFor(namespace, key);
+    assert.ok(setting, `config_page.${namespace}.${key} is declared`);
+    return setting.id;
+};
 
-test("every setting text of a page is found by its label, on its own page, under the menu's name for the page", async () => {
+test("every declared setting is found by its label, on its page, under the menu's name, with its description and the setting it is under", async () => {
     for (const language of ["en", "ja"]) {
         const s = await loadSearch({ language });
-        let found = 0;
-        for (const namespace of SEARCHED.filter(name => name !== "others")) {
-            for (const [key] of settingTexts(namespace)) {
-                const label = labelIn(language, namespace, key) ?? "";
-                const id = settingTarget(namespace, key);
-                const results = s.search(searchable(label));
-                const result = results.find(item => item.setting_id === id && item.tab === namespace && (label.includes("{{") || item.label === clean(label)));
-                assert.ok(result, `${language} ${namespace}.${key}: ${describe(results)}`);
-                assert.equal(result.tab_label, menuName(language, namespace), `${namespace}.${key}`);
-                assert.equal(result.prereq, null, `${namespace}.${key}`);
-                const desc = descIn(language, namespace, key);
-                if (desc) assert.equal(result.desc, clean(desc), `${namespace}.${key}`);
-                found++;
-            }
+        for (const setting of DECLARED_SETTINGS) {
+            const label = labelOfSetting(language, setting);
+            const results = s.search(searchable(label));
+            const result = results.find(item => item.setting_id === setting.id && item.tab === setting.page && item.label === clean(label));
+            assert.ok(result, `${language} ${setting.label}: ${describe(results)}`);
+            assert.equal(result.tab_label, menuName(language, setting.page), setting.label);
+            assert.equal(result.desc, clean(descOfSetting(language, setting)), setting.label);
+            assert.deepEqual(result.prereq, setting.under ? { parent_id: setting.under } : null, setting.label);
         }
-        assert.ok(found > 150, `${language}: ${found}`);
     }
+    assert.ok(DECLARED_SETTINGS.length > 200, String(DECLARED_SETTINGS.length));
+});
+
+// #1336: the search no longer reads which texts are settings from the texts; the catalog declares
+// them. A text a page shows as a setting's label that is not declared is a setting the search
+// cannot find: declare it, or list it above when it is not a setting.
+test("every labelled text under a page's namespace is a declared setting's label, or is listed as not a setting", () => {
+    let declared = 0;
+    for (const namespace of SEARCHED) {
+        for (const [key] of settingTexts(namespace)) {
+            assert.ok(declaredFor(namespace, key).length > 0, `config_page.${namespace}.${key} is a setting the catalog does not declare`);
+            declared++;
+        }
+    }
+    assert.ok(declared > 150, String(declared));
+    for (const name of NOT_SETTINGS) assert.ok(localeAt(locales.en, `config_page.${name}`) !== undefined, `${name} is a text`);
 });
 
 // The shared settings (shared_items/SharedItems.tsx) a page draws: each component's own setting id
@@ -163,21 +215,11 @@ const drawnOn = (page: string, id: string, textKey: string) => {
 };
 
 test("a setting kept under 'others' is found on the page that draws it", async () => {
-    for (const language of ["en", "ja"]) {
-        const s = await loadSearch({ language });
-        const keys = settingTexts("others");
-        assert.ok(keys.length > 10);
-        for (const [key] of keys) {
-            const label = labelIn(language, "others", key) ?? "";
-            const id = settingTarget("others", key);
-            const results = s.search(searchable(label)).filter(item => item.setting_id === id && item.label === clean(label));
-            assert.ok(results.length > 0, `${language} others.${key}`);
-            for (const result of results) {
-                assert.ok(SETTINGS_MENU_TABS.includes(result.tab), `others.${key} -> ${result.tab}`);
-                assert.ok(drawnOn(result.tab, id, `config_page.others.${key}`), `others.${key} is not on ${result.tab}`);
-                assert.equal(result.tab_label, menuName(language, result.tab));
-            }
-        }
+    const others = DECLARED_SETTINGS.filter(setting => setting.label.startsWith("config_page.others."));
+    assert.ok(others.length > 10);
+    for (const setting of others) {
+        assert.ok(SETTINGS_MENU_TABS.includes(setting.page), `${setting.label} -> ${setting.page}`);
+        assert.ok(drawnOn(setting.page, setting.id, setting.texts[0]), `${setting.label} is not on ${setting.page}`);
     }
 });
 
@@ -195,7 +237,7 @@ test("a label that names another text is filled as the page fills it, and found 
             const expected = clean(tOf(language)(`config_page.hotkeys.${key}.label`, key === "toggle_voice_switch"
                 ? { name: words.join(" / ") } : { [names[0].replace("main_page.", "")]: words[0] }));
             assert.ok(words.every(word => expected.includes(word)), `${language} ${expected}`);
-            const results = s.search(searchable(expected)).filter(result => result.tab === "hotkeys" && result.setting_id === settingTarget("hotkeys", key));
+            const results = s.search(searchable(expected)).filter(result => result.tab === "hotkeys" && result.setting_id === idOf("hotkeys", key));
             assert.deepEqual(results.map(result => result.label), [expected], `${language} hotkeys.${key}`);
         }
     }
@@ -214,28 +256,22 @@ test("a section's description is its title's, and finds the title rather than a 
 // Every text of a group of texts, in order.
 const stringsOf = (value: LocaleTree | undefined): string[] => value === undefined ? []
     : typeof value === "string" ? [value] : Object.values(value).flatMap(stringsOf);
-// Settings whose search adds more than their texts: language names, a section's description, or
-// the texts a label names.
-const ADDED = new Set(["ocr.source_language", "appearance.ui_language", "ocr.section_title", "hotkeys.toggle_translation",
-    "hotkeys.toggle_transcription_send", "hotkeys.toggle_transcription_receive", "hotkeys.toggle_voice_switch"]);
 
-test("a setting is searched by all its texts: in English once, in Japanese with the English ones after them", async () => {
+test("a setting is searched by all the texts of its keys: in English once, in Japanese with the English ones after each", async () => {
     for (const language of ["en", "ja"]) {
         const s = await loadSearch({ language });
         let checked = 0;
-        for (const namespace of SEARCHED) {
-            for (const [key] of settingTexts(namespace)) {
-                if (ADDED.has(`${namespace}.${key}`)) continue;
-                const label = labelIn(language, namespace, key) ?? "";
-                const result = s.search(searchable(label)).find(item => item.setting_id === settingTarget(namespace, key) && item.label === clean(label));
-                assert.ok(result, `${language} ${namespace}.${key}`);
-                const own = stringsOf(localeAt(locales[language], `config_page.${namespace}.${key}`));
-                const english = language === "en" ? [] : stringsOf(localeAt(locales.en, `config_page.${namespace}.${key}`));
-                assert.deepEqual(result.searchTarget, [...own, ...english].map(searchable).filter(Boolean), `${language} ${namespace}.${key}`);
-                checked++;
-            }
+        for (const setting of DECLARED_SETTINGS) {
+            // The ones that add language names, untranslated names or the words their label names.
+            if (setting.values || setting.languages || setting.names) continue;
+            const label = labelOfSetting(language, setting);
+            const result = s.search(searchable(label)).find(item => item.setting_id === setting.id && item.label === clean(label));
+            assert.ok(result, `${language} ${setting.label}`);
+            const texts = setting.texts.flatMap(key => [...stringsOf(localeAt(locales[language], key)), ...(language === "en" ? [] : stringsOf(localeAt(locales.en, key)))]);
+            assert.deepEqual(result.searchTarget, texts.map(searchable).filter(Boolean), `${language} ${setting.label}`);
+            checked++;
         }
-        assert.ok(checked > 150, `${language}: ${checked}`);
+        assert.ok(checked > 200, `${language}: ${checked}`);
     }
     const sectionDesc = (language: string) => textIn(language, "config_page.ocr.section_desc") ?? "";
     const title = (language: string) => textIn(language, "config_page.ocr.section_title") ?? "";
@@ -245,6 +281,12 @@ test("a setting is searched by all its texts: in English once, in Japanese with 
     const ja = await loadSearch({ language: "ja" });
     assert.deepEqual(ja.search(searchable(title("ja"))).find(item => item.setting_id === "section_title")?.searchTarget,
         [title("ja"), title("en"), sectionDesc("ja"), sectionDesc("en")].map(searchable));
+    // The tray companion's section (#355) is found by what its heading's hint says: the app lives in
+    // the tray, and the panel opens from the tray icon.
+    const tray = (language: string, key: string) => textIn(language, `config_page.appearance.${key}`) ?? "";
+    assert.deepEqual(ja.search(searchable(tray("ja", "tray_section_label"))).find(item => item.setting_id === "tray_section_label")?.searchTarget,
+        [tray("ja", "tray_section_label"), tray("en", "tray_section_label"), tray("ja", "tray_section_desc"), tray("en", "tray_section_desc")].map(searchable));
+    assert.ok(ja.search(searchable("コントロールパネル")).some(item => item.setting_id === "tray_section_label"));
 });
 
 test("the OCR source language is found by the names of the languages it offers and the one chosen", async () => {
@@ -379,97 +421,14 @@ test("the results follow a change of the display language", async () => {
     assert.ok(s.search(searchable(japanese)).some(result => result.setting_id === "mic_host_device"));
 });
 
-// Texts of the test's own, for the rules the real texts happen not to use: config_page.<namespace>
-// in each language.
-const ownTexts = (ja: Record<string, unknown>, en: Record<string, unknown> = ja) => ({
-    en: { config_page: { ...en, side_menu_labels: { device: "Device", hotkeys: "Hotkeys", experimental_features: "Labs" } } },
-    ja: { config_page: { ...ja, side_menu_labels: { device: "デバイス", hotkeys: "ホットキー", experimental_features: "試験" } } },
-});
-const findIn = (s: Search, query: string) => s.search(query).map(result => [result.setting_id, result.label, result.desc]);
-
-test("a text in one language only is found by it, with its label and description taken from either", async () => {
-    const s = await loadSearch({ language: "ja", resources: ownTexts(
-        { device: { only_ja: { label: "日本語だけ" }, both: { label: "両方", desc: "" }, template: { label: "  {{name}} 名前  " } } },
-        { device: { only_en: { label: "English only", desc_for_manual: "By hand" }, plain_en: "Plain English", both: { label: "Both", desc: "Described" } } }) });
-    assert.deepEqual(findIn(s, "日本語だけ"), [["only_ja", "日本語だけ", ""]]);
-    assert.deepEqual(findIn(s, "english only"), [["only_en", "English only", "By hand"]]);
-    assert.deepEqual(findIn(s, "plain english"), [["plain_en", "Plain English", ""]]);
-    assert.deepEqual(findIn(s, "both"), [["both", "両方", "Described"]], "the description falls back to English");
-    assert.deepEqual(findIn(s, "名前"), [["template", "名前", ""]], "a label's template is taken out and the rest trimmed");
-    assert.deepEqual(findIn(s, "name"), [], "the template's name is not searched");
-});
-
-test("a text's label is its label, else its automatic or manual label, else the text itself", async () => {
-    const s = await loadSearch({ resources: ownTexts({ device: {
-        sensitivity: { label_for_automatic: "Automatic", label_for_manual: "Manual", desc_for_automatic: "Picks itself" },
-        manual: { label_for_manual: "By hand only", desc_for_manual: "Set by hand" },
-        plain: "Plain text",
-        unlabelled: { desc: "No label here" },
-        nested: { label: { text: "Nested label" } },
-        counted: { label: "Counted", desc: "{{count}}" },
-    } }) });
-    assert.deepEqual(findIn(s, "automatic"), [["sensitivity", "Automatic", "Picks itself"]]);
-    assert.deepEqual(findIn(s, "manual"), [["sensitivity", "Automatic", "Picks itself"]]);
-    assert.deepEqual(findIn(s, "by hand only"), [["manual", "By hand only", "Set by hand"]]);
-    assert.deepEqual(findIn(s, "plain"), [["plain", "Plain text", ""]]);
-    assert.deepEqual(findIn(s, "no label"), [], "a group of texts without a label is not a setting");
-    assert.deepEqual(findIn(s, "nested label"), [["nested", "", ""]], "a label that is not a text shows as nothing");
-    assert.deepEqual(s.search("counted").map(result => result.searchTarget), [["counted"]], "a text that is only a template is not searched");
-});
-
-test("a description named like a title belongs to that title in either language, and only to a title ending in _title or _label", async () => {
-    const page = (english: boolean) => ({ device: {
-        osc_label: "OSC", ...(english ? { osc_desc: "Where messages go" } : {}),
-        ...(english ? { more_title: "More" } : {}), more_desc: english ? "More settings" : "その他の設定",
-        thing_title: "Thing", thing_desc: { label: "Thing's own setting" },
-        old_desc_note_title: "Old note", old_desc_note_desc: "About the old note",
-        section_label_more: "More section", section_desc_more: "Words of the section",
-    } });
-    for (const language of ["en", "ja"]) {
-        const s = await loadSearch({ language, resources: ownTexts(page(false), page(true)) });
-        assert.deepEqual(findIn(s, "osc"), [["osc_label", "OSC", "Where messages go"]], language);
-        assert.deepEqual(findIn(s, "where messages go"), [["osc_label", "OSC", "Where messages go"]], language);
-        assert.deepEqual(findIn(s, language === "ja" ? "その他の設定" : "more settings").map(([id]) => id), ["more_title"], `${language}: a title in English only`);
-        assert.deepEqual(findIn(s, "thing's own"), [["thing_desc", "Thing's own setting", ""]], `${language}: a group of texts named _desc is a setting`);
-        assert.deepEqual(findIn(s, "about the old note"), [["old_desc_note_title", "Old note", "About the old note"]], language);
-        assert.deepEqual(findIn(s, "words of the section"), [["section_desc_more", "Words of the section", ""]], `${language}: section_label_ is not a title ending`);
-    }
-});
-
-test("a label names other texts only where it is a group of texts, also when only English has it", async () => {
-    const own = await loadSearch({ resources: ownTexts({ hotkeys: { toggle_translation: "Plain toggle" } }) });
-    assert.deepEqual(findIn(own, "plain toggle"), [["toggle_translation", "Plain toggle", ""]]);
-    const english = await loadSearch({ language: "ja", resources: ownTexts({ hotkeys: {} }, { hotkeys: { toggle_translation: { label: "Toggle {{translation}}" } } }) });
-    const filled = clean(tOf("ja")("config_page.hotkeys.toggle_translation.label", { translation: tOf("ja")("main_page.translation") }));
-    assert.deepEqual(findIn(english, searchable(filled)), [["toggle_translation", filled, ""]]);
-});
-
-test("an experimental feature without a description is found by its label alone", async () => {
-    const s = await loadSearch({ resources: ownTexts({ experimental_features: { items: { bare: { label: "Bare feature" }, other: { label: "Other", desc: "Other words" } } } }) });
-    const [bare] = s.search("bare feature");
-    assert.deepEqual([bare?.setting_id, bare?.desc, bare?.searchTarget], ["experimental_features.bare", "", ["bare feature"]]);
-});
-
-// Texts under a page that are not settings: a field's placeholder or error, an option of a choice,
-// the words of a button or row that leads elsewhere, a page's notice. Found, they would lead nowhere.
-const NOT_RESULTS = ["hotkeys.input_placeholder", "hotkeys.unassigned_placeholder", "hotkeys.disabled_notice", "hotkeys.error_in_use",
-    "hotkeys.error_failed_to_register_at_launch", "hotkeys.error_failed_to_register_all", "hotkeys.error_window_restore_failed",
-    "hotkeys.error_window_minimize_failed", "vr.hmd", "vr.left_hand", "vr.right_hand", "device.none_found", "vrchat.tts_output_action", "device.mute_sync_action",
-    "vrchat.tts_output_pointer", "device.mute_sync_pointer", "experimental_features.notice", "experimental_features.empty",
-    "translation.setup_downloaded", "translation.setup_not_downloaded", "translation.setup_unavailable", "translation.provider_in_use",
-    "translation.provider_ready", "translation.provider_not_set", "transcription.timing_status", "translation.download_unavailable",
-    "translation.models_unavailable", "translation.llm_privacy_lead", "translation.llm_privacy_desc", "device.desc_vad_unavailable",
-    "device.check_volume", "device.label_auto_select", "device.label_host", "device.label_device"];
-
 test("texts that are not settings are not results", async () => {
     for (const language of ["en", "ja"]) {
         const s = await loadSearch({ language });
-        for (const name of NOT_RESULTS) {
-            const [namespace, key] = name.split(".");
+        for (const name of NOT_SETTINGS) {
+            const [, key] = name.split(".");
             const text = labelOf(localeAt(locales[language], `config_page.${name}`));
-            assert.ok(text, name);
+            if (!text) continue;
             assert.deepEqual(s.search(searchable(text)).filter(result => result.setting_id === key || result.label === clean(text)).map(result => result.setting_id), [], `${language} ${name}`);
-            assert.ok(NOT_SETTINGS.has(`${namespace}.${key}`), name);
         }
     }
 });
@@ -561,9 +520,19 @@ const BUILT_IN_CODE: Readonly<Record<string, Built>> = {
         [["translation/Translation.tsx", ['provider="openai_compatible" section="translation"']], CREDENTIALS]])),
     rvc_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="rvc" monitor={false} />']],
         ["advanced_settings/DirectVoiceSettings.tsx", ['data-setting-id={variant === "rvc" ? "rvc_settings" : "direct_voice_settings"}']]],
+    // Each experimental feature's switch, one per feature of the list.
+    ...Object.fromEntries(["saved_phrases", "talk_ai_proxy", "avatar_parameters"].map(id => [`experimental_features.${id}`,
+        [["experimental_features/ExperimentalFeatures.tsx", ["features={EXPERIMENTAL_FEATURES}", `setting_id={\`experimental_features.\${id}\`}`]]]])),
+    // The voice input, in the RVC page's 「詳細設定」 (#554, Q-07).
+    direct_voice_settings: [["rvc/Rvc.tsx", ['<DirectVoiceSettings variant="legacy" subheading />']],
+        ["advanced_settings/DirectVoiceSettings.tsx", ['data-setting-id={variant === "rvc" ? "rvc_settings" : "direct_voice_settings"}']]],
     ...Object.fromEntries(["stop_voice", "toggle_voice_mute"].map(id => [id,
         [["hotkeys/Hotkeys.tsx", [`["${id}", t("config_page.hotkeys.${id}.label")]`, "hotkey_id={hotkey_id}"]]]])),
-    toggle_tts: [["hotkeys/Hotkeys.tsx", ['{[["toggle_tts", "main_page.tts"], ["toggle_rvc", "main_page.rvc"]].map(([hotkey_id, name]) =>', "hotkey_id={hotkey_id}"]]],
+    // The main switches' keys, one row per hotkey of the catalog's switches (#1580).
+    ...Object.fromEntries(["toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts"].map(id => [id,
+        [["hotkeys/Hotkeys.tsx", ["{SWITCH_HOTKEYS.map(({ feature, hotkey }) => {", "hotkey_id={hotkey.id}"]]]])),
+    // The saved phrases' slots, one per id (#445): their name and their key lead to the first one.
+    saved_phrase_1: [["saved_phrases/SavedPhrases.tsx", ["{SAVED_PHRASE_IDS.map(id => <SavedPhraseSlot key={id} id={id} />)}", "setting_id={id}"]]],
     ...Object.fromEntries(["cert_file", "key_file"].map(name => [`websocket_tls_${name}`,
         [["advanced_settings/AdvancedSettings.tsx", [`setting_id: \`websocket_tls_\${name}\``, `{...field("${name}")}`]]]])),
     ...Object.fromEntries(CLOUD_TRANSCRIPTION_ENGINES.flatMap(engine => [
@@ -575,25 +544,52 @@ const BUILT_IN_CODE: Readonly<Record<string, Built>> = {
     ])),
 };
 
-test("every settings search result leads to an element its page marks with the result's id or labels with its text", async () => {
-    const s = await loadSearch();
-    let checked = 0;
-    for (const namespace of SEARCHED) {
-        for (const [key, label] of settingTexts(namespace)) {
-            const name = `${namespace}.${key}`, id = settingTarget(namespace, key);
-            for (const result of s.search(searchable(label)).filter(item => item.setting_id === id && (label.includes("{{") || item.label === clean(label)))) {
-                checked++;
-                const source = drawnSource(result.tab);
-                if (markedById(source, id) || labelledWith(source, result.label)) continue;
-                const built = BUILT_IN_CODE[id];
-                if (built) {
-                    assert.ok(pageFiles(result.tab).some(file => file.href.endsWith(built[0][0])), `${name}: ${result.tab} does not draw ${built[0][0]}`);
-                    for (const [file, lines] of built) for (const line of lines) assert.ok(boxFile(file).includes(line), `${name}: ${file} no longer has ${line}`);
-                    continue;
-                }
-                assert.fail(`${name} leads nowhere on ${result.tab}`);
-            }
+test("every declared setting leads to an element its page marks with its id or labels with its text", async () => {
+    for (const setting of DECLARED_SETTINGS) {
+        const label = clean(labelOfSetting("en", setting));
+        const source = drawnSource(setting.page);
+        if (markedById(source, setting.id) || labelledWith(source, label)) continue;
+        const built = BUILT_IN_CODE[setting.id];
+        if (built) {
+            assert.ok(pageFiles(setting.page).some(file => file.href.endsWith(built[0][0])), `${setting.label}: ${setting.page} does not draw ${built[0][0]}`);
+            for (const [file, lines] of built) for (const line of lines) assert.ok(boxFile(file).includes(line), `${setting.label}: ${file} no longer has ${line}`);
+            continue;
+        }
+        assert.fail(`${setting.label} leads nowhere on ${setting.page}`);
+    }
+});
+
+// #1499: Talk AI's page has its texts under talk_ai.*, outside config_page. Its parts are found by
+// their texts and by the services' names, in either language, and each leads to the part its page
+// marks with the result's id.
+test("Talk AI's page is found by its parts' texts and the services' names, and each leads to its part", async () => {
+    for (const language of ["en", "ja"]) {
+        const s = await loadSearch({ language });
+        const t = tOf(language);
+        const found = (query: string) => s.search(searchable(query)).filter(result => result.tab === "talk_ai").map(result => result.setting_id);
+        assert.ok(found(t("talk_ai.section_label")).includes("talk_ai"), language);
+        assert.ok(found(t("talk_ai.conversation.title")).includes("talk_ai_conversation"), language);
+        assert.ok(found(t("talk_ai.screen.title")).includes("talk_ai_screen"), language);
+        assert.ok(found(t("talk_ai.screen.detail.label")).includes("talk_ai_screen"), language);
+        for (const name of ["OpenAI Realtime", "vLLM-Omni"]) assert.ok(found(name).includes("talk_ai_providers"), `${language} ${name}`);
+        // In Japanese, the English words find the same parts.
+        assert.ok(found(tOf("en")("talk_ai.screen.title")).includes("talk_ai_screen"), language);
+        const result = s.search(searchable(t("talk_ai.screen.title"))).find(item => item.setting_id === "talk_ai_screen");
+        assert.deepEqual([result?.label, result?.tab_label], [t("talk_ai.screen.title"), menuName(language, "talk_ai")]);
+        // The proxy conversation's section (#1564), and each row of its 「詳細設定」 by its own label,
+        // which leads to that row and opens the fold on the way.
+        assert.ok(found(t("talk_ai.proxy.title")).includes("talk_ai_proxy"), language);
+        assert.ok(found(t("talk_ai.proxy.model.label")).includes("talk_ai_proxy_engine"), language);
+        for (const name of ["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop", "quiet_greeting", "chatbox"]) {
+            const row = s.search(searchable(t(`talk_ai.proxy.${name}.label`))).find(item => item.setting_id === `talk_ai_proxy_${name}`);
+            assert.equal(row?.label, t(`talk_ai.proxy.${name}.label`), `${language} ${name}`);
         }
     }
-    assert.ok(checked > 150, String(checked));
+    const source = drawnSource("talk_ai");
+    for (const id of ["talk_ai", "talk_ai_conversation", "talk_ai_screen", "talk_ai_providers", "talk_ai_proxy", "talk_ai_proxy_engine", "talk_ai_proxy_transcript"])
+        assert.ok(markedById(source, id), id);
+    for (const name of ["resume_seconds", "per_minute", "per_ten_minutes", "auto_stop", "quiet_greeting", "chatbox"]) {
+        assert.equal(markedById(source, `talk_ai_proxy_${name}`), false, `${name} is found by its row's label`);
+        assert.ok(labelledWith(source, clean(textIn("en", `talk_ai.proxy.${name}.label`) ?? "")), name);
+    }
 });

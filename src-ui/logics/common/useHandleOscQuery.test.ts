@@ -18,15 +18,14 @@ for (const language of ["en", "ja"]) {
         const useI18n = { useI18n: () => ({ t: i18n.t.bind(i18n) }) };
         const subject = await loadModule<typeof import("./useHandleOscQuery.ts")>(new URL("./useHandleOscQuery.ts", import.meta.url), runtime, {
             "./TranslatedNotice": await loadModule(new URL("./TranslatedNotice.tsx", import.meta.url), runtime, { "@useI18n": useI18n }),
-            "@logics_common": {
-                useIsOscAvailable: () => ({ ...stores.useStore_IsOscAvailable(), ...stores.useStore_OscUnavailableReason() }),
-                // The text is chosen when the notice is drawn: startup notices arrive
-                // before the saved UI language is applied.
-                useNotificationStatus: () => ({ showNotification_Warning: (notice: NoticeElement, options: unknown) =>
-                    notices.push([notice.type(notice.props), options]) }),
-            },
+            "@store": stores,
+            // The text is chosen when the notice is drawn: startup notices arrive
+            // before the saved UI language is applied.
+            "./useNotificationStatus.ts": { notices: { warning: (notice: NoticeElement, options: unknown) =>
+                notices.push([notice.type(notice.props), options]) } },
         });
-        const { handleOscQuery } = runtime.render(subject.useHandleOscQuery);
+        // The routes hand it the answer of /run/enable_osc_query (domainReceivers.ts, #1326).
+        const { handleOscQuery } = subject.oscQuery;
         const available = () => runtime.store.get(stores.Atom_IsOscAvailable).data;
         const reason = () => runtime.store.get(stores.Atom_OscUnavailableReason).data;
         const names = { sync: i18n.t("config_page.others.vrc_mic_mute_sync.label"),
@@ -60,7 +59,9 @@ for (const language of ["en", "ja"]) {
         // Started with another machine as the destination and nothing switched
         // off: unavailable, with the reason for the setting's row, but no warning.
         notices.length = 0;
+        // Ready again after a failure: the reason the setting's row showed is gone.
         handleOscQuery({ data: true, disabled_functions: [] });
+        assert.deepEqual([available(), reason()], [true, null]);
         handleOscQuery({ data: false, disabled_functions: [], reason: "remote_destination", microphone_stopped: false });
         assert.deepEqual([available(), reason()], [false, "remote_destination"]);
         assert.equal(notices.length, 0);

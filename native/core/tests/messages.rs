@@ -85,20 +85,19 @@ fn start_in(saved: Value, tokenizer: Option<Arc<dyn Tokenizer>>, dir: Option<std
     object.entry("AUTH_KEYS").or_insert(json!({ "DeepL_API": deepl_key() }));
     let clipboard = Arc::new(Mutex::new(Vec::new()));
     let copied = Arc::clone(&clipboard);
-    let mut services = Services {
-        osc: common::fake_osc::factory(false).0,
-        translation_transport: http::loopback_only(),
-        translation_endpoints: Endpoints::all_at(&fake.url()),
-        local_translation: Arc::new(|_| Arc::new(NoModel) as Arc<dyn LocalTranslation>),
-        clipboard: Arc::new(move |text| {
+    let mut services = Services::default().with(|s| {
+        s.adapters.osc = common::fake_osc::factory(false).0;
+        s.translation.transport = http::loopback_only();
+        s.translation.endpoints = Endpoints::all_at(&fake.url());
+        s.translation.local = Arc::new(|_| Arc::new(NoModel) as Arc<dyn LocalTranslation>);
+        s.messages.clipboard = Arc::new(move |text| {
             copied.lock().unwrap().push(text.to_string());
             true
-        }),
-        secret_store: common::shared_vault().system_source(),
-        ..Services::default()
-    };
+        });
+        s.secret_store = common::shared_vault().system_source();
+    });
     if let Some(tokenizer) = tokenizer {
-        services.transliteration = Arc::new(move |_| Arc::clone(&tokenizer));
+        services.messages.transliteration = Arc::new(move |_| Arc::clone(&tokenizer));
     }
     let ui = Ui::with(Setup { saved: Some(saved), services, dir, ..Setup::default() });
     ui.ready();
@@ -133,6 +132,7 @@ impl Run {
     }
 
     fn logs(&self) -> Vec<(String, String)> {
+        self.ui.flush_log();
         let mut found = Vec::new();
         for entry in std::fs::read_dir(self.ui.dir.join("logs")).unwrap().flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -168,6 +168,9 @@ fn a_typed_message_reaches_the_chatbox_websocket_and_log_untranslated() {
     assert_eq!(frame["message"], "こんにちは");
     assert_eq!(frame["translation"], json!([]));
     assert_eq!(frame["src_languages"]["1"]["language"], "Japanese");
+    // No voices told apart (#1035): an empty list, and no names unless the user chose them.
+    assert_eq!(frame["speakers"], json!([]));
+    assert!(frame.get("speaker_names").is_none(), "{frame}");
     assert!(run.conversation_log().contains(" - log - INFO - [CHAT] こんにちは\n"), "{}", run.conversation_log());
     // The diagnostic log has neither the text nor anything of it.
     assert!(!run.process_log().contains("こんにちは"));
@@ -545,6 +548,123 @@ fn the_overlay_and_speech_hooks_get_each_message_and_a_failure_is_reported() {
     run.ui.stop();
 }
 
+/// #1077: the VR panel's route switches of the chatbox. Each of the voice and typed chat has its
+/// own: off, its chatbox is not sent (said as sending to VRChat off); without its translation, the
+/// original goes alone. The other route is not touched, and the switches are saved.
+#[test]
+fn each_chatbox_route_has_its_own_switch_and_translation() {
+    let run = start(json!({}), None);
+    let core = run.ui.backend.core().clone();
+    run.translate_with_deepl();
+    let defaults = run.ui.ok("/get/data/route_switches", None);
+    for id in ["mic_chatbox", "chat_chatbox", "speaker_caption", "ocr_caption"] {
+        assert_eq!(defaults[id], json!({ "on": true, "translate": true }), "{id} starts as before it had a switch");
+    }
+
+    // Typed chat without its translation: the original alone, while the voice keeps its own.
+    let answer = run.ui.ok("/set/data/route_switches", Some(json!({ "chat_chatbox": { "translate": false } })));
+    assert_eq!(answer["chat_chatbox"], json!({ "on": true, "translate": false }));
+    assert_eq!(answer["mic_chatbox"], json!({ "on": true, "translate": true }), "a route left out keeps its value");
+    let result = run.chat("m-1", "こんにちは");
+    assert_eq!(result["translations"][0]["message"], "deepl-free:EN-US:こんにちは", "the log still has the translation");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんにちは"));
+    // "Only the translation" has nothing to send then, so it sends the original.
+    run.ui.ok("/set/enable/send_only_translated_messages", None);
+    run.chat("m-2", "さようなら");
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("さようなら"));
+    run.ui.ok("/set/disable/send_only_translated_messages", None);
+
+    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
+    let heard = |text: &str| Recognized { text: text.into(), language: Some("Japanese".into()), ..Recognized::default() };
+    core.deliver_transcription(Source::Mic, heard("おはよう"), None);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("おはよう\ndeepl-free:EN-US:おはよう"));
+
+    // Typed chat off: nothing reaches the chatbox, and the row says it was not sent by a setting.
+    run.ui.ok("/set/data/route_switches", Some(json!({ "chat_chatbox": { "on": false } })));
+    let result = run.chat("m-3", "またね");
+    assert_eq!(result["delivery_reason"], "vrchat_off");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+    // The voice still goes.
+    core.deliver_transcription(Source::Mic, heard("こんばんは"), None);
+    assert_eq!(run.chatbox_text(Duration::from_secs(5)).as_deref(), Some("こんばんは\ndeepl-free:EN-US:こんばんは"));
+    // And the voice off too.
+    run.ui.ok("/set/data/route_switches", Some(json!({ "mic_chatbox": { "on": false } })));
+    let mark = run.ui.lines().len();
+    core.deliver_transcription(Source::Mic, heard("おやすみ"), None);
+    run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none());
+
+    // The flow view says the same of the chatbox.
+    let flow = run.ui.ok("/get/data/io_flow", None);
+    let chatbox = |side: &str| flow[side]["outputs"].as_array().unwrap().iter().find(|o| o["id"] == "chatbox").cloned().unwrap();
+    if !flow.is_null() {
+        assert_eq!((chatbox("voice")["on"].clone(), chatbox("chat")["on"].clone()), (json!(false), json!(false)));
+    }
+
+    // A value of another shape is refused and changes nothing.
+    for bad in [json!({ "chat_chatbox": { "on": "yes" } }), json!({ "chat_chatbox": true }), json!([]), json!(null)] {
+        let answer = run.ui.request("/set/data/route_switches", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+    }
+    // A route this version does not know is left out.
+    let answer = run.ui.ok("/set/data/route_switches", Some(json!({ "a_later_route": { "on": false } })));
+    assert!(answer.get("a_later_route").is_none());
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["ROUTE_SWITCHES"]["chat_chatbox"], json!({ "on": false, "translate": false }));
+    run.ui.stop();
+}
+
+/// #1077: the other party's subtitles on the VR logs follow their route's switches: their voice
+/// (both logs) and their chatbox read by OCR (the large log).
+#[test]
+fn the_subtitles_of_the_other_party_follow_their_routes() {
+    let run = start(json!({ "OVERLAY_SMALL_LOG": true, "OVERLAY_LARGE_LOG": true }), None);
+    let core = run.ui.backend.core().clone();
+    let overlays: Arc<Mutex<Vec<OverlayMessage>>> = Arc::default();
+    let o = Arc::clone(&overlays);
+    core.set_message_hooks(Some(Arc::new(move |event: &OverlayMessage| {
+        o.lock().unwrap().push(event.clone());
+        Ok(())
+    })), None);
+    run.translate_with_deepl();
+    core.config().set("ENABLE_TRANSCRIPTION_RECEIVE", json!(true)).unwrap();
+    core.config().set("ENABLE_OCR_CAPTURE", json!(true)).unwrap();
+    let heard = |text: &str| Recognized { text: text.into(), language: Some("English".into()), ..Recognized::default() };
+    let shown = |source: Source, text: &str| {
+        overlays.lock().unwrap().clear();
+        let endpoint = if source == Source::Ocr { "/run/transcription_ocr_message" } else { "/run/transcription_receive_speaker_message" };
+        let mark = run.ui.lines().len();
+        core.deliver_transcription(source, heard(text), None);
+        run.ui.wait_endpoint(mark, endpoint);
+        overlays.lock().unwrap().iter().map(|o| (o.log, o.message.clone(), o.translations.len())).collect::<Vec<_>>()
+    };
+
+    // Translation off as a whole: "only the translations" still hides a message without one; the
+    // route's own translation switch does not take its place.
+    run.ui.ok("/set/disable/translation", None);
+    run.ui.ok("/set/enable/overlay_show_only_translated_messages", None);
+    assert_eq!(shown(Source::Speaker, "unseen"), []);
+    run.ui.ok("/set/disable/overlay_show_only_translated_messages", None);
+    run.ui.ok("/set/enable/translation", None);
+
+    assert_eq!(shown(Source::Speaker, "hello"), [(OverlayLog::Small, Some("hello".into()), 1), (OverlayLog::Large, Some("hello".into()), 1)]);
+    assert_eq!(shown(Source::Ocr, "hi"), [(OverlayLog::Large, Some("hi".into()), 1)]);
+
+    // Their voice without its translation: the original alone, on both logs, also with "only the
+    // translations" on; their chatbox keeps its translation.
+    run.ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "translate": false } })));
+    run.ui.ok("/set/enable/overlay_show_only_translated_messages", None);
+    assert_eq!(shown(Source::Speaker, "good morning"), [(OverlayLog::Small, Some("good morning".into()), 0), (OverlayLog::Large, Some("good morning".into()), 0)]);
+    assert_eq!(shown(Source::Ocr, "bye"), [(OverlayLog::Large, None, 1)]);
+    run.ui.ok("/set/disable/overlay_show_only_translated_messages", None);
+
+    // Off: neither log shows them; the main window's log still does (the push above waited for it).
+    run.ui.ok("/set/data/route_switches", Some(json!({ "speaker_caption": { "on": false }, "ocr_caption": { "on": false } })));
+    assert_eq!(shown(Source::Speaker, "good night"), []);
+    assert_eq!(shown(Source::Ocr, "see you"), []);
+    run.ui.stop();
+}
+
 #[test]
 fn the_chat_providers_get_the_recent_conversation() {
     let run = start(json!({}), None);
@@ -707,4 +827,197 @@ fn the_conversation_log_moves_and_falls_back_when_the_destination_disappears() {
     assert!(run.conversation_log().contains("message in the default directory"));
     assert_eq!(run.ui.ok("/get/data/path_logs", None), json!({ "path": default, "error_code": "log_directory_missing" }));
     run.ui.stop();
+}
+
+#[test]
+fn the_chat_providers_hear_which_voice_said_what() {
+    // #1034: a caption of the game audio whose voices were told apart carries their labels into
+    // the AI translation's context, and its own voices; a name the user gave a voice is never sent.
+    use astarot_transcription::capture::Source as Capture;
+    use common::fake_asr::{FakeAsr, diarization_model, recognition_model};
+    use common::fake_capture::{FakeCapture, speech};
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+    let wait = |what: &str, ok: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    *asr.behaviour.text.lock().unwrap() = "広場で会おう".into();
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [
+        recognition_model("haas-ja", &["ja"], false, &["keywords"]),
+        diarization_model("nemotron-3-diarization", "Vulkan0"),
+    ] });
+    *asr.behaviour.speakers.lock().unwrap() = json!([
+        { "speaker": "A", "start_ms": 0, "end_ms": 900 },
+        { "speaker": "B", "start_ms": 1000, "end_ms": 1800 },
+    ]);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Capture::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Capture::Speaker, Some("alsa.out"));
+    let fake = FakeProviders::start();
+    let key = format!("gsk{}", "q".repeat(40));
+    fake.key("/groq/v1", &key).models("/groq/v1", &["llama"]);
+    let services = Services::default().with(|s| {
+        s.translation.transport = http::loopback_only();
+        s.translation.endpoints = Endpoints::all_at(&fake.url());
+        s.translation.local = Arc::new(|_| Arc::new(NoModel) as Arc<dyn LocalTranslation>);
+        s.transcription.capture = capture.factory();
+        s.secret_store = common::shared_vault().system_source();
+    });
+    // The game audio is heard in Japanese and translated into the user's English.
+    let language = |language: &str, country: &str, enable: bool| json!({ "language": language, "country": country, "enable": enable });
+    let english = language("English", "United States", true);
+    let targets = json!({
+        "1": language("Japanese", "Japan", true),
+        "2": language("Korean", "South Korea", false),
+        "3": language("Chinese Simplified", "China", false),
+    });
+    // The voices are told apart by speech.cpp's realtime recognition, the local engine: chosen,
+    // as the user chooses it, so that the switch reaches it on Windows as well as on Linux.
+    let saved = json!({
+        "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+        "SELECTED_YOUR_LANGUAGES": { "1": { "1": english }, "2": { "1": english }, "3": { "1": english } },
+        "SELECTED_TARGET_LANGUAGES": { "1": targets, "2": targets, "3": targets },
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external", "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [] },
+        },
+    });
+    let ui = Ui::with(Setup { services, saved: Some(saved), ..Setup::default() });
+    ui.ready();
+    assert_eq!(ui.ok("/set/data/groq_auth_key", Some(json!(key))), json!(key));
+    let mut engines = ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!("Groq_API");
+    ui.ok("/set/data/selected_translation_engines", Some(engines));
+    assert_eq!(ui.ok("/set/enable/translation", None), true);
+
+    let mark = ui.lines().len();
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    wait("the session is configured", &|| !asr.diarization.lock().unwrap().is_empty());
+    let system = |count: usize| {
+        wait("the translation asked", &|| fake.seen_under("/groq/v1/chat").len() >= count);
+        let sent = fake.seen_under("/groq/v1/chat").pop().unwrap();
+        sent.body["messages"][0]["content"].as_str().unwrap().to_string()
+    };
+    // The first caption: no history yet, but its own voices.
+    asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+    capture.hear(Capture::Speaker, &[speech(2000)]);
+    let first = system(1);
+    assert!(first.contains("The text to translate was spoken by voice A, B.\n"), "{first}");
+    assert!(first.contains("it is not a name"), "{first}");
+    let namespace = ui.wait_from(mark, "the final", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "final")
+        ["result"]["namespace"].as_str().unwrap().to_string();
+    // A name for voice A: the user's, never sent.
+    ui.ok("/set/data/speaker_names", Some(json!({ "namespace": namespace, "names": { "A": "ミカ" } })));
+    // The second caption has the first in its history, with the labels.
+    asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+    capture.hear(Capture::Speaker, &[speech(2000)]);
+    let second = system(2);
+    assert!(second.contains("][speaker][voice A, B] 広場で会おう\n"), "{second}");
+    assert!(!second.contains("ミカ"), "a name the user gave reached the provider");
+    ui.ok("/set/disable/transcription_receive", None);
+    ui.stop();
+}
+
+#[test]
+fn a_diarized_caption_tells_the_websocket_who_spoke_and_the_names_only_when_chosen() {
+    // #1035: the labels always, the names the user gave only when the setting is on (off by
+    // default), added to the message's fields.
+    use astarot_transcription::capture::Source as Capture;
+    use common::fake_asr::{FakeAsr, diarization_model, recognition_model};
+    use common::fake_capture::{FakeCapture, speech};
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+    let wait = |what: &str, ok: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let asr = FakeAsr::start();
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    *asr.behaviour.models.lock().unwrap() = json!({ "data": [
+        recognition_model("haas-ja", &["ja"], false, &["keywords"]),
+        diarization_model("nemotron-3-diarization", "Vulkan0"),
+    ] });
+    *asr.behaviour.speakers.lock().unwrap() = json!([
+        { "speaker": "A", "start_ms": 0, "end_ms": 900 },
+        { "speaker": "B", "start_ms": 1000, "end_ms": 1800 },
+    ]);
+    let capture = FakeCapture::new();
+    capture.add_endpoint(Capture::Speaker, "alsa.out", "Speakers");
+    capture.set_default(Capture::Speaker, Some("alsa.out"));
+    let services = Services::default().with(|s| s.transcription.capture = capture.factory());
+    let port = free_port();
+    let saved = json!({
+        "WEBSOCKET_SERVER": true,
+        "WEBSOCKET_PORT": port,
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external", "base_url": asr.base(), "model": "haas-ja",
+            "mic": { "language": "ja", "endpoint": null, "follow_default": true },
+            "speaker": { "language": "ja", "endpoint": null, "follow_default": true },
+            "vocabulary": { "builtin": false, "terms": [] },
+        },
+    });
+    // The realtime toggles are Linux's; on Windows they take the local engine chosen (vr_overlay.rs).
+    let ui = Ui::with(Setup { services, saved: Some(saved), platform: astarot_core::config::Platform::Linux, ..Setup::default() });
+    // The setting is off by default, and the UI gets it with the others at startup.
+    assert_eq!(ui.ready()["/get/data/websocket_speaker_names"], false);
+    let (status, stream) = websocket("127.0.0.1", port, Some("test-token"));
+    assert_eq!(status, 101);
+    let mut stream = stream.unwrap();
+
+    let mark = ui.lines().len();
+    assert_eq!(ui.ok("/set/enable/transcription_receive", None), true);
+    wait("the session is configured", &|| !asr.diarization.lock().unwrap().is_empty());
+    let mut caption = || {
+        asr.behaviour.realtime_announce.store(1, Ordering::SeqCst);
+        capture.hear(Capture::Speaker, &[speech(2000)]);
+        loop {
+            let text = read_text(&mut stream, Duration::from_secs(10)).expect("a caption on the WebSocket");
+            let frame: Value = serde_json::from_str(&text).unwrap();
+            if frame["type"] == "REALTIME_SPEAKER" {
+                return (text, frame);
+            }
+        }
+    };
+    let (_, first) = caption();
+    assert_eq!(first["speakers"], json!(["A", "B"]));
+    assert!(first.get("speaker_names").is_none(), "{first}");
+    for field in ["src_languages", "dst_languages", "message", "translation", "transliteration"] {
+        assert!(first.get(field).is_some(), "{field} is kept");
+    }
+    let namespace = ui.wait_from(mark, "the final", |l| l["endpoint"] == "/run/realtime_caption" && l["result"]["state"] == "final")
+        ["result"]["namespace"].as_str().unwrap().to_string();
+    ui.ok("/set/data/speaker_names", Some(json!({ "namespace": namespace, "names": { "A": "ミカ" } })));
+
+    // A name given, the setting off: the labels only.
+    let (text, second) = caption();
+    assert_eq!(second["speakers"], json!(["A", "B"]));
+    assert!(!text.contains("ミカ"), "a name was sent with the setting off");
+    // The setting on: the names of the message's voices that have one.
+    assert_eq!(ui.ok("/set/enable/websocket_speaker_names", None), true);
+    let (_, third) = caption();
+    assert_eq!(third["speakers"], json!(["A", "B"]));
+    assert_eq!(third["speaker_names"], json!({ "A": "ミカ" }));
+    // Off again: no names.
+    assert_eq!(ui.ok("/set/disable/websocket_speaker_names", None), false);
+    let (text, _) = caption();
+    assert!(!text.contains("ミカ"), "a name was sent after the setting was turned off");
+    ui.ok("/set/disable/transcription_receive", None);
+
+    ui.flush_log();
+    let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
+    assert!(!log.contains("ミカ"), "a name reached process.log");
+    ui.stop();
 }

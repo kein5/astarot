@@ -59,17 +59,20 @@ class CollectTest(unittest.TestCase):
 
     def load_for(self, graphs):
         def load(manifest, target, features, *, offline, cargo):
-            return graphs[manifest]
+            return rl.shipped_packages(graphs[manifest])
         return load
 
     def test_merges_the_executables_and_keeps_own_code_without_texts(self):
         app, worker = package(self.folder, "app", source=None), package(self.folder, "worker", source=None)
+        voicevox = package(self.folder, "voicevox", source=None)
         shared = package(self.folder, "shared", files=("LICENSE-MIT", "LICENSE-APACHE", "README.md"))
         graphs = {"src-tauri/Cargo.toml": meta(app["id"], [app, shared], {app["id"]: [(shared["id"], NORMAL)]}),
                   "native/rvc-runtime/Cargo.toml": meta(worker["id"], [worker, shared],
-                                                        {worker["id"]: [(shared["id"], NORMAL)]})}
+                                                        {worker["id"]: [(shared["id"], NORMAL)]}),
+                  "native/voicevox/Cargo.toml": meta(voicevox["id"], [voicevox, shared],
+                                                     {voicevox["id"]: [(shared["id"], NORMAL)]})}
         crates = rl.collect("x86_64-pc-windows-msvc", load=self.load_for(graphs))
-        self.assertEqual(crates[("shared", "1.0.0")]["binaries"], ["astarot", "astarot-rvc-worker"])
+        self.assertEqual(crates[("shared", "1.0.0")]["binaries"], ["astarot", "astarot-rvc-worker", "astarot-voicevox-worker"])
         self.assertEqual(set(crates[("shared", "1.0.0")]["files"]), {"LICENSE-MIT", "LICENSE-APACHE"})
         self.assertTrue(crates[("app", "1.0.0")]["local"])
         self.assertEqual(crates[("app", "1.0.0")]["files"], {})
@@ -79,7 +82,8 @@ class CollectTest(unittest.TestCase):
         bare = package(self.folder, "dwrote", version="0.11.5", license_="MPL-2.0", files=())
         graph = meta(app["id"], [app, bare], {app["id"]: [(bare["id"], NORMAL)]})
         crates = rl.collect("x86_64-pc-windows-msvc", load=self.load_for(
-            {"src-tauri/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {})}))
+            {"src-tauri/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
+             "native/voicevox/Cargo.toml": meta(app["id"], [app], {})}))
         files = crates[("dwrote", "0.11.5")]["files"]
         self.assertEqual(files, {"LICENSE": rl.SUPPLEMENTS / "dwrote-0.11.5/LICENSE"})
 
@@ -89,7 +93,8 @@ class CollectTest(unittest.TestCase):
         graph = meta(app["id"], [app, bare], {app["id"]: [(bare["id"], NORMAL)]})
         with self.assertRaises(SystemExit) as raised:
             rl.collect("x86_64-pc-windows-msvc", load=self.load_for(
-                {"src-tauri/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {})}))
+                {"src-tauri/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
+             "native/voicevox/Cargo.toml": meta(app["id"], [app], {})}))
         self.assertIn("unreviewed 9.9.9", str(raised.exception))
 
 
@@ -106,7 +111,7 @@ class WriteTest(unittest.TestCase):
             rl.write(output, crates, "x86_64-unknown-linux-gnu")
             self.assertEqual((output / "shared-1.0.0/LICENSE").read_text(), "shared LICENSE\n")
             self.assertFalse((output / "app-0.0.0").exists())
-            self.assertIn("| app | 0.0.0 | VRCT-VOX | astarot |", (output / "README.md").read_text(encoding="utf-8"))
+            self.assertIn("| app | 0.0.0 | ASTAROT | astarot |", (output / "README.md").read_text(encoding="utf-8"))
             self.assertEqual(rl.missing_files(output), [])
             (output / "shared-1.0.0/LICENSE").unlink()
             self.assertEqual(rl.missing_files(output), ["shared-1.0.0/LICENSE"])
@@ -154,8 +159,8 @@ class NoticeTest(unittest.TestCase):
     def test_notice_carries_the_attributions_of_the_locked_crates(self):
         self.assertEqual(set(self.NOTICE_PHRASES), set(rl.ATTRIBUTIONS))
         notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
-        locks = "".join((ROOT / manifest).with_name("Cargo.lock").read_text(encoding="utf-8")
-                        for _, manifest, _ in rl.SHIPPED)
+        # The workspace's one lock file (#1353) holds the shipped executables' crates.
+        locks = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
         locked = [name for name in rl.ATTRIBUTIONS if f'name = "{name}"\n' in locks]
         self.assertTrue(locked, "no crate in ATTRIBUTIONS is locked any more; review the list")
         for name in locked:

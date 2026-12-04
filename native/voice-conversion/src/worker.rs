@@ -15,8 +15,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::child::{self, Owned};
-use crate::protocol::{read_packet, Info, ProtocolError};
+use astarot_ops::process::OwnedChild;
+
+use crate::code::Code;
+use crate::error::Error;
+use crate::protocol::{read_packet, Info};
 
 /// What the worker reads from the runtime folder besides `lib/`.
 pub const ASSETS: [&str; 3] = ["hubert_base/config.json", "hubert_base/pytorch_model.bin", "rmvpe/rmvpe.onnx"];
@@ -148,11 +151,11 @@ pub fn arguments(options: &RvcOptions, rate_text: &str, session: &str) -> Vec<St
     args
 }
 
-type Packet = Result<(Info, Vec<u8>), ProtocolError>;
+type Packet = Result<(Info, Vec<u8>), Error>;
 
 /// A started worker with its pipes.
 pub struct WorkerPipe {
-    owned: Owned,
+    owned: OwnedChild,
     packets: Receiver<Packet>,
     writes: Option<Sender<Vec<u8>>>,
     write_failed: Arc<AtomicBool>,
@@ -166,9 +169,11 @@ impl WorkerPipe {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
-        let mut owned = child::spawn(command)?;
-        let mut stdout = owned.child.stdout.take().expect("piped");
-        let mut stdin = owned.child.stdin.take().expect("piped");
+        // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
+        astarot_app_identity::appimage::restore_host_environment(&mut command);
+        let owned = OwnedChild::spawn(command)?;
+        let mut stdout = owned.take_stdout().expect("piped");
+        let mut stdin = owned.take_stdin().expect("piped");
         let (packet_sender, packets) = channel();
         thread::Builder::new().name("astarot-vc-read".into()).spawn(move || loop {
             let packet = read_packet(&mut stdout);
@@ -192,47 +197,48 @@ impl WorkerPipe {
         Ok(Self { owned, packets, writes: Some(writes), write_failed })
     }
 
-    /// The next packet within `timeout`, calling `check` about every 20 ms.
-    pub fn read(&self, timeout: Duration, check: &mut dyn FnMut() -> Result<(), ProtocolError>) -> Result<(Info, Vec<u8>), ProtocolError> {
+    /// The next packet within `timeout`, calling `check` about every 20 ms. `check`'s failure is
+    /// the caller's own and comes back as it is; the pipe's are the caller's from [`Error`].
+    pub fn read<E: From<Error>>(&self, timeout: Duration, check: &mut dyn FnMut() -> Result<(), E>) -> Result<(Info, Vec<u8>), E> {
         let deadline = Instant::now() + timeout;
         loop {
             check()?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(ProtocolError::new("vc_worker_stalled"));
+                return Err(Error::new(Code::VcWorkerStalled).into());
             }
             match self.packets.recv_timeout(remaining.min(Duration::from_millis(20))) {
                 Ok(packet) => {
                     check()?;
-                    return packet;
+                    return packet.map_err(E::from);
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => return Err(ProtocolError::new("vc_worker_eof")),
+                Err(RecvTimeoutError::Disconnected) => return Err(Error::new(Code::VcWorkerEof).into()),
             }
         }
     }
 
     /// Queue bytes for the worker. Never waits for the pipe.
-    pub fn send(&self, bytes: Vec<u8>) -> Result<(), ProtocolError> {
+    pub fn send(&self, bytes: Vec<u8>) -> Result<(), Error> {
         if self.write_failed.load(Ordering::SeqCst) {
-            return Err(ProtocolError::new("vc_worker_eof"));
+            return Err(Code::VcWorkerEof.into());
         }
         match &self.writes {
             Some(writes) if writes.send(bytes).is_ok() => Ok(()),
-            _ => Err(ProtocolError::new("vc_worker_eof")),
+            _ => Err(Code::VcWorkerEof.into()),
         }
     }
 
     /// Whether the worker has ended.
     pub fn exited(&mut self) -> bool {
-        !matches!(self.owned.child.try_wait(), Ok(None))
+        !self.owned.running()
     }
 
     /// End the worker: close its input, then terminate and kill. False when its end could not
     /// be confirmed.
     pub fn end(&mut self) -> bool {
         self.writes = None;
-        child::end(&mut self.owned.child, Duration::from_millis(500))
+        self.owned.end(Duration::from_millis(500))
     }
 }
 
@@ -274,7 +280,7 @@ mod tests {
         assert!(!arguments(&options, &rate, "s").contains(&"--block-cache".to_string()));
         let mut sneaky = base();
         sneaky["block_cache"] = json!("/elsewhere");
-        assert_eq!(rvc_options(&sneaky).unwrap_err(), "vc_options_invalid");
+        assert_eq!(rvc_options(&sneaky).unwrap_err(), crate::Code::VcOptionsInvalid);
     }
 
     #[test]
@@ -314,7 +320,7 @@ mod tests {
         // A start cannot sneak the folder in.
         let mut sneaky = base();
         sneaky["directml"] = json!("/elsewhere");
-        assert_eq!(rvc_options(&sneaky).unwrap_err(), "vc_options_invalid");
+        assert_eq!(rvc_options(&sneaky).unwrap_err(), crate::Code::VcOptionsInvalid);
     }
 
     #[test]
@@ -325,10 +331,23 @@ mod tests {
         {
             let mut value = base();
             value[key] = bad.clone();
-            assert_eq!(rvc_options(&value).unwrap_err(), "vc_options_invalid", "{key}={bad}");
+            assert_eq!(rvc_options(&value).unwrap_err(), crate::Code::VcOptionsInvalid, "{key}={bad}");
         }
         let mut missing = base();
         missing.as_object_mut().unwrap().remove("pitch");
         assert!(rvc_options(&missing).is_err());
+    }
+
+    #[test]
+    fn the_index_rate_reaches_the_worker_as_python_wrote_it() {
+        // `str(index_rate)`: an integer as one, a float with its fraction, a whole float as `1.0`.
+        for (rate, text) in [(json!(0), "0"), (json!(1), "1"), (json!(1.0), "1.0"), (json!(0.0), "0.0"), (json!(0.5), "0.5"), (json!(0.75), "0.75")] {
+            let mut value = base();
+            value["index"] = json!("/v.index");
+            value["index_rate"] = rate.clone();
+            let (options, written) = rvc_options(&value).unwrap();
+            assert_eq!(written, text, "{rate}");
+            assert!(arguments(&options, &written, "s").windows(2).any(|pair| pair == ["--index-rate", text]), "{rate}");
+        }
     }
 }

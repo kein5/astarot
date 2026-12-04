@@ -62,6 +62,16 @@ pub struct Behaviour {
     /// Realtime: who spoke each utterance, as a diarizing server says it
     /// (`[{"speaker": "A", "start_ms": 0, "end_ms": 900}, ...]`); null sends none.
     pub speakers: Mutex<Value>,
+    /// Realtime: an utterance's transcript is the `prompt` the session asked with (the
+    /// vocabulary hint), as a model that writes its hint back when it hears nothing (#1508).
+    pub realtime_reads_prompt: AtomicBool,
+    /// Realtime: only audio blocks with a sample other than 0 count toward `realtime_after`, as a
+    /// speech detection that opens an utterance on any sound, a quiet room's too (#1508).
+    pub realtime_hears_sound: AtomicBool,
+    /// Realtime: each utterance is placed in the audio, as speech.cpp places them (#1516): its
+    /// `speech_started` has the `audio_start_ms` of the first block it was announced after, and a
+    /// `speech_stopped` with the `audio_end_ms` of the last comes before its final.
+    pub realtime_places: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -301,6 +311,10 @@ impl FakeAsr {
         let fault = *self.behaviour.realtime_fault.lock().unwrap();
         let mut item = 0;
         let mut counted = 0usize;
+        let mut prompt: Option<String> = None;
+        // Where the audio heard so far ends, and where the blocks the next utterance is
+        // announced after start (`realtime_places`).
+        let (mut sent_ms, mut utterance_from_ms) = (0.0f64, None::<f64>);
         let (mut unfinished, mut large_sent) = (false, false);
         // A session without a transcription detects speech alone (the recorder's VAD): by
         // volume here, in blocks of 20 ms, with server_vad's padding and silence.
@@ -323,6 +337,7 @@ impl FakeAsr {
                     if session["audio"]["input"]["transcription"].is_null() {
                         detecting = Some(session["audio"]["input"]["turn_detection"].clone());
                     }
+                    prompt = session["audio"]["input"]["transcription"]["prompt"].as_str().map(str::to_string);
                     let _ = socket.send(next("session.updated", json!({ "session": session })));
                 }
                 Some("input_audio_buffer.append") if detecting.is_some() => {
@@ -368,6 +383,13 @@ impl FakeAsr {
                         }
                         _ => {}
                     }
+                    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, value["audio"].as_str().unwrap_or("")).unwrap_or_default();
+                    let block_from_ms = sent_ms;
+                    sent_ms += (bytes.len() / 2) as f64 / 24.0;
+                    if self.behaviour.realtime_hears_sound.load(Ordering::SeqCst) && bytes.iter().all(|byte| *byte == 0) {
+                        continue;
+                    }
+                    utterance_from_ms.get_or_insert(block_from_ms);
                     counted += 1;
                     if unfinished {
                         continue;
@@ -377,7 +399,10 @@ impl FakeAsr {
                         counted = 0;
                         item += 1;
                         let id = format!("item_{item}");
-                        let text = self.behaviour.text.lock().unwrap().clone();
+                        let mut text = self.behaviour.text.lock().unwrap().clone();
+                        if self.behaviour.realtime_reads_prompt.load(Ordering::SeqCst) {
+                            text = prompt.clone().unwrap_or_default();
+                        }
                         let half: String = text.chars().take(text.chars().count() / 2).collect();
                         let prefix = "conversation.item.input_audio_transcription.";
                         let mut completed = json!({ "item_id": id, "transcript": text, "stop": "complete", "languages": [{ "code": "ja" }] });
@@ -398,11 +423,18 @@ impl FakeAsr {
                             continue;
                         }
                         self.behaviour.realtime_announced.lock().unwrap().push(Instant::now());
-                        for message in [
-                            next("input_audio_buffer.speech_started", json!({ "item_id": id })),
+                        let places = self.behaviour.realtime_places.load(Ordering::SeqCst);
+                        let from_ms = utterance_from_ms.take().unwrap_or(0.0);
+                        let started = if places { json!({ "item_id": id, "audio_start_ms": from_ms }) } else { json!({ "item_id": id }) };
+                        let mut messages = vec![
+                            next("input_audio_buffer.speech_started", started),
                             next(&format!("{prefix}delta"), json!({ "item_id": id, "delta": half })),
-                            next(&format!("{prefix}completed"), completed),
-                        ] {
+                        ];
+                        if places {
+                            messages.push(next("input_audio_buffer.speech_stopped", json!({ "item_id": id, "audio_end_ms": sent_ms })));
+                        }
+                        messages.push(next(&format!("{prefix}completed"), completed));
+                        for message in messages {
                             if socket.send(message).is_err() {
                                 return;
                             }

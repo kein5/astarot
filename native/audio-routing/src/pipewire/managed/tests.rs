@@ -2,6 +2,7 @@
 //! names (ADR-014, 2.8). Only `systemctl` and the graph are substitutes; files are real, in a
 //! scratch directory.
 
+use crate::code::Code;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -89,7 +90,7 @@ fn fixture(name: &str) -> Fixture {
         machine.calls.push(args.iter().map(|a| a.to_string()).collect());
         let verb = args[0];
         if machine.broken == Some(verb) {
-            return Err(Error::runtime("managed_setup_service_failed"));
+            return Err(Error::new(Code::ManagedSetupServiceFailed));
         }
         let services = || args.iter().filter(|a| a.ends_with(".service")).map(|a| a.to_string());
         match verb {
@@ -249,7 +250,7 @@ fn foreign_or_ambiguous_graph_is_not_replaced() {
                 }
             }
         }
-        assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_conflict"), "{fault}");
+        assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupConflict), "{fault}");
         assert!(lock(&f.state).started.is_empty());
         assert!(!unit_dir(&f).exists());
     }
@@ -272,7 +273,7 @@ fn foreign_service_configuration_is_preserved() {
                 lock(&f.state).dropins.insert(name.into(), format!("/etc/systemd/user/{name}.d/override.conf"));
             }
         }
-        assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_conflict"), "{kind}");
+        assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupConflict), "{kind}");
         assert!(lock(&f.state).started.is_empty());
         if kind == "file" {
             assert_eq!(fs::read_to_string(&path).unwrap(), "user content");
@@ -288,7 +289,7 @@ fn os_failure_never_reports_ready() {
     for verb in ["show", "daemon-reload", "enable"] {
         let f = fixture(verb);
         lock(&f.state).broken = Some(verb);
-        assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_service_failed"), "{verb}");
+        assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupServiceFailed), "{verb}");
         assert!(lock(&f.state).graph.is_empty());
     }
 }
@@ -297,7 +298,7 @@ fn os_failure_never_reports_ready() {
 fn service_start_success_without_endpoints_is_a_failure() {
     let f = fixture("not-ready");
     lock(&f.state).not_ready = true;
-    assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_timeout"));
+    assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupTimeout));
 }
 
 #[test]
@@ -316,10 +317,10 @@ fn failed_start_can_be_retried_without_replacing_units() {
 fn missing_tools_and_custom_remote_do_not_modify_host() {
     let mut f = fixture("tools");
     f.setup.env.set("PATH", "/nonexistent");
-    assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_tools_missing"));
+    assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupToolsMissing));
     assert!(lock(&f.state).calls.is_empty());
     f.setup.env.set("PIPEWIRE_REMOTE", "private-test");
-    assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_custom_remote"));
+    assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupCustomRemote));
     assert!(!f.root.join("config").exists());
 }
 
@@ -338,7 +339,7 @@ fn saved_manual_route_is_not_duplicated_before_daemon_loads_it() {
             graph.extend(route_nodes(&Names::LEGACY, false));
             lock(&f.state).graph = graph;
         }
-        assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime(code), "{file}");
+        assert_eq!(f.setup.ensure().unwrap_err().code(), code, "{file}");
         assert!(lock(&f.state).calls.is_empty(), "{file}");
         assert_eq!(fs::read_to_string(&manual).unwrap(), "existing daemon configuration");
         assert!(!unit_dir(&f).exists(), "{file}");
@@ -378,8 +379,8 @@ fn partial_owned_route_can_be_completed_without_removing_endpoint() {
 #[test]
 fn unreadable_graph_installs_nothing() {
     let f = fixture("unreadable");
-    let setup = ManagedMicrophone::with_systemctl(Box::new(|| Err(Error::runtime("managed_graph_unavailable"))), f.setup.env.clone(), Box::new(|_, _| panic!("no service call")));
-    assert_eq!(setup.ensure().unwrap_err(), Error::runtime("managed_graph_unavailable"));
+    let setup = ManagedMicrophone::with_systemctl(Box::new(|| Err(Error::new(Code::ManagedGraphUnavailable))), f.setup.env.clone(), Box::new(|_, _| panic!("no service call")));
+    assert_eq!(setup.ensure().unwrap_err(), Error::new(Code::ManagedGraphUnavailable));
     assert!(!f.root.join("config").exists());
 }
 
@@ -452,7 +453,7 @@ fn old_units_that_are_not_the_cores_are_kept_and_no_second_microphone_is_made() 
             }
         }
         let before = unit_files(&f);
-        assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_conflict"), "{kind}");
+        assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupConflict), "{kind}");
         assert_eq!(unit_files(&f), before, "{kind}");
         assert_eq!(verbs(&f), Vec::<String>::new(), "{kind}: nothing stopped, nothing made");
         assert_eq!(*lock(&f.retired), 0, "{kind}");
@@ -479,7 +480,7 @@ fn an_old_route_made_by_hand_keeps_the_new_one_from_being_made() {
     let mut graph = vec![core()];
     graph.extend(route_nodes(&Names::LEGACY, false));
     lock(&f.state).graph = graph;
-    assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_conflict"));
+    assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupConflict));
     assert!(!unit_dir(&f).exists());
     // The nodes of the core's old units are not in the way: they go when the units stop.
     let f = fixture("old-nodes-ours");
@@ -492,7 +493,7 @@ fn a_failed_retirement_is_retried_and_tells_once_the_units_stopped() {
     let f = fixture("retire-retry");
     place_legacy_units(&f, "/usr/bin/pw-loopback");
     lock(&f.state).broken = Some("disable");
-    assert_eq!(f.setup.ensure().unwrap_err(), Error::runtime("managed_setup_service_failed"));
+    assert_eq!(f.setup.ensure().unwrap_err(), Error::new(Code::ManagedSetupServiceFailed));
     assert_eq!(*lock(&f.retired), 0, "the old microphone still runs");
     assert_eq!(unit_files(&f).len(), 3);
     assert!(unit_files(&f).keys().all(|name| name.starts_with("vrct-")));
@@ -553,11 +554,11 @@ fn the_first_look_uses_a_working_route_unless_old_units_may_run_beside_it() {
     // A hand-placed configuration does not stop retiring beside a working route.
     assert_eq!(look(&Look { legacy_files: true, manual: Some(Manual::Legacy), ..ready }), Ok(true));
     assert_eq!(look(&first()), Ok(true));
-    assert_eq!(look(&Look { custom_remote: true, ..first() }), Err("managed_setup_custom_remote"));
-    assert_eq!(look(&Look { tools: false, ..first() }), Err("managed_setup_tools_missing"));
-    assert_eq!(look(&Look { session: false, ..first() }), Err("managed_setup_session_unavailable"));
-    assert_eq!(look(&Look { manual: Some(Manual::Current), ..first() }), Err("managed_setup_manual_config_pending"));
-    assert_eq!(look(&Look { manual: Some(Manual::Legacy), legacy_files: true, ..first() }), Err("managed_setup_manual_config_legacy"));
+    assert_eq!(look(&Look { custom_remote: true, ..first() }), Err(Code::ManagedSetupCustomRemote));
+    assert_eq!(look(&Look { tools: false, ..first() }), Err(Code::ManagedSetupToolsMissing));
+    assert_eq!(look(&Look { session: false, ..first() }), Err(Code::ManagedSetupSessionUnavailable));
+    assert_eq!(look(&Look { manual: Some(Manual::Current), ..first() }), Err(Code::ManagedSetupManualConfigPending));
+    assert_eq!(look(&Look { manual: Some(Manual::Legacy), legacy_files: true, ..first() }), Err(Code::ManagedSetupManualConfigLegacy));
 }
 
 fn survey() -> Survey {
@@ -567,7 +568,7 @@ fn survey() -> Survey {
 #[test]
 fn the_decision_retires_only_the_cores_old_units_and_never_makes_a_second_microphone() {
     let install = Ok(Plan::Prepare { retire: false, install: true });
-    let conflict = Err("managed_setup_conflict");
+    let conflict = Err(Code::ManagedSetupConflict);
     assert_eq!(decide(&survey()), install);
     assert_eq!(decide(&Survey { legacy_units: [Unit::Ours; 3], legacy_nodes: Nodes::Ours, ..survey() }), Ok(Plan::Prepare { retire: true, install: true }));
     // Two of three left by an interrupted retirement are still the core's.

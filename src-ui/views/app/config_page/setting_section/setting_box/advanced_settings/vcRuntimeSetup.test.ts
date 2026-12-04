@@ -1,3 +1,4 @@
+import { CORE_RUNTIME_ROLES } from "../../../../../../logics/test/coreAnswers.ts";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { hooks, loadModule, nodesIn, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
@@ -32,6 +33,7 @@ const load = async (runtime: HookRuntime, vc: VcRuntimes) => (await loadModule<t
     "../../../../../../logics/voice/useVcRuntimes": { activeSetupPhases, useVcRuntimes: () => vc },
     "../../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: () => {} }) },
     "../_components/env_readout/EnvReadout": { EnvReadout: "env-readout" },
+    "../_components/restart_offer/RestartOffer": { RestartOffer: "restart-offer" },
     "../_components/hint/Hint": { Hint: "hint", useHintDescriptions: () => hints },
 })).VcRuntimeSetup;
 
@@ -45,7 +47,7 @@ const buttons = (tree: unknown) => nodesIn(tree).filter(node => node.type === ki
 test("a setup waiting for the next start says to restart and offers no start", async () => {
     const runtime = hooks();
     const job = { job_id: "job", phase: "restart_required", step: 2, steps: 3, received_bytes: 0, total_bytes: 0, error_code: null };
-    const vc: VcRuntimes = { catalog: { runtimes: [entry] }, state: { observation_id: "1", jobs: { rvc: job }, installed: {} }, error: null, pending: false, send: () => {} };
+    const vc: VcRuntimes = { catalog: { roles: CORE_RUNTIME_ROLES, runtimes: [entry] }, state: { observation_id: "1", jobs: { rvc: job }, installed: {} }, error: null, pending: false, send: () => {} };
     const VcRuntimeSetup = await load(runtime, vc);
     const tree = runtime.render(VcRuntimeSetup, { engine: "rvc" });
     assert.ok(words(tree).includes("vc_runtime.phase_restart_required"), "the wait is not said");
@@ -63,7 +65,7 @@ test("a setup waiting for the next start says to restart and offers no start", a
 // offers no download.
 test("a build that fits the GPU leads with its badge and offers a plain review; one that is not needed is quieter", async () => {
     const runtime = hooks();
-    const vc: VcRuntimes = { catalog: { runtimes: [entry] }, state: { observation_id: "1", jobs: {}, installed: {} }, error: null, pending: false, send: () => {} };
+    const vc: VcRuntimes = { catalog: { roles: CORE_RUNTIME_ROLES, runtimes: [entry] }, state: { observation_id: "1", jobs: {}, installed: {} }, error: null, pending: false, send: () => {} };
     const VcRuntimeSetup = await load(runtime, vc);
     const review = (tree: unknown) => nodesIn(tree).find(node => node.type === kitStandIns.Button && node.props.children === "vc_runtime.review");
     const fits = runtime.render(VcRuntimeSetup, { engine: "rvc", fit: "fits" });
@@ -85,7 +87,7 @@ test("a build that fits the GPU leads with its badge and offers a plain review; 
 // in sight; outside one it stays a line. A build not needed for the GPU says neither.
 test("the runtime's description is its title's hint, and a build not needed has none", async () => {
     const runtime = hooks();
-    const vc: VcRuntimes = { catalog: { runtimes: [entry] }, state: { observation_id: "1", jobs: {}, installed: {} }, error: null, pending: false, send: () => {} };
+    const vc: VcRuntimes = { catalog: { roles: CORE_RUNTIME_ROLES, runtimes: [entry] }, state: { observation_id: "1", jobs: {}, installed: {} }, error: null, pending: false, send: () => {} };
     try {
         hints = true;
         const VcRuntimeSetup = await load(runtime, vc);

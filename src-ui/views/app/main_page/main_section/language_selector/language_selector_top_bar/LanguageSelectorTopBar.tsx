@@ -1,7 +1,7 @@
 import { useI18n } from "@useI18n";
 import * as styles from "./LanguageSelectorTopBar.css.ts";
 import { useStore_IsOpenedLanguageSelector } from "@store";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 export const LanguageSelectorTopBar = (props: { title?: string }) => {
     const { t } = useI18n();

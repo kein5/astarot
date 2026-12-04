@@ -1,7 +1,7 @@
 //! Speech recognition of ASTAROT (#278), the Rust replacement for
 //! `src-python/models/transcription/`.
 //!
-//! Codename: Loray (#689; the table is in `docs/voice-stack/project-rename.md`).
+//! Codename: Loray (#689; the table is in `docs/internals/project-rename.md`).
 //!
 //! - [`recorder`]: the recorder of the cloud engines: capture, the energy listener
 //!   ([`energy`]) or voice activity detection ([`vad`], on a speech.cpp server: [`server_vad`]),
@@ -42,7 +42,7 @@ pub struct Transcript {
     pub asr_ms: u64,
 }
 
-type FailureReporter = Box<dyn Fn(&str, &str) + Send + Sync>;
+type FailureReporter = Box<dyn Fn(astarot_error_codes::Area, &str) + Send + Sync>;
 
 static REPORTER: std::sync::OnceLock<FailureReporter> = std::sync::OnceLock::new();
 
@@ -52,7 +52,7 @@ pub fn set_failure_reporter(reporter: FailureReporter) {
     let _ = REPORTER.set(reporter);
 }
 
-pub(crate) fn report_failure(area: &str, code: &str) {
+pub(crate) fn report_failure(area: astarot_error_codes::Area, code: &str) {
     if let Some(reporter) = REPORTER.get() {
         reporter(area, code);
     }

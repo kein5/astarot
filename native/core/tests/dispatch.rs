@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_core::dispatch::{Dispatcher, Output, Routes};
-use astarot_core::protocol::{Reply, encode_data, request_line};
+use astarot_core::protocol::{Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, response_line_for};
 
 #[derive(Default)]
 struct Lines(Mutex<Vec<(u16, Option<String>, Value, Instant)>>);
@@ -263,11 +263,87 @@ impl Output for Origins {
         let _ = result;
         self.0.lock().unwrap().push((status, endpoint.map(str::to_string), None));
     }
-    fn answer_for(&self, status: u16, endpoint: Option<&str>, _: &Value, origin: Option<&Value>) {
-        self.0.lock().unwrap().push((status, endpoint.map(str::to_string), origin.cloned()));
+    fn answer_for(&self, status: u16, endpoint: Option<&str>, _: &Value, to: &ReplyTo) {
+        self.0.lock().unwrap().push((status, endpoint.map(str::to_string), to.origin.clone()));
     }
     fn received(&self, _: &str, _: &Value) {}
     fn note(&self, _: &str) {}
+}
+
+// #1327: the answer to a request repeats its request_id, so the UI matches the answer to the one
+// request that asked, whether the request waited in the queue, was answered at once or refused.
+#[derive(Default)]
+struct RequestIds(Mutex<Vec<(u16, Option<String>, ReplyTo)>>);
+
+impl Output for RequestIds {
+    fn answer(&self, status: u16, endpoint: Option<&str>, _: &Value) {
+        self.0.lock().unwrap().push((status, endpoint.map(str::to_string), ReplyTo::default()));
+    }
+    fn answer_for(&self, status: u16, endpoint: Option<&str>, _: &Value, to: &ReplyTo) {
+        self.0.lock().unwrap().push((status, endpoint.map(str::to_string), to.clone()));
+    }
+    fn received(&self, _: &str, _: &Value) {}
+    fn note(&self, _: &str) {}
+}
+
+#[test]
+fn an_answer_repeats_the_request_id_of_its_request() {
+    let mut routes = Routes::new();
+    routes.add("/set/data/osc_port", false, |d| Reply::ok(d.clone()));
+    routes.add("/run/stop_voice", false, |_| Reply::ok(json!(true)));
+    let ids = Arc::new(RequestIds::default());
+    let dispatcher = Dispatcher::new(routes, ids.clone(), None);
+    dispatcher.start(3);
+    let line = |endpoint: &str, extra: &str| {
+        format!(r#"{{"endpoint": "{endpoint}", "data": "{}"{extra}}}"#, encode_data(&json!(9001)))
+    };
+    dispatcher.receive_line(&line("/set/data/osc_port", r#", "request_id": "queued""#));
+    dispatcher.receive_line(&line("/run/stop_voice", r#", "request_id": "at-once""#));
+    dispatcher.receive_line(&line("/set/data/osc_port", r#", "request_id": "relayed", "origin": "vr_panel""#));
+    dispatcher.receive_line(&line("/set/data/osc_port", ""));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while ids.0.lock().unwrap().len() < 4 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut answers = ids.0.lock().unwrap().clone();
+    answers.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+    let to = |id: Option<&str>, origin: Option<&str>| ReplyTo { origin: origin.map(|o| json!(o)), request_id: id.map(str::to_string) };
+    assert_eq!(answers, vec![
+        (200, Some("/run/stop_voice".to_string()), to(Some("at-once"), None)),
+        (200, Some("/set/data/osc_port".to_string()), to(None, None)),
+        (200, Some("/set/data/osc_port".to_string()), to(Some("queued"), None)),
+        (403, Some("/set/data/osc_port".to_string()), to(Some("relayed"), Some("vr_panel"))),
+    ]);
+    dispatcher.stop(Duration::from_secs(1));
+}
+
+#[test]
+fn only_a_short_string_is_taken_as_a_request_id() {
+    let request_id = |line: &str| match parse_line(line) {
+        Incoming::Request(request) => request.reply_to.request_id,
+        other => panic!("not a request: {other:?}"),
+    };
+    assert_eq!(request_id(r#"{"endpoint": "/x", "request_id": "a-1"}"#).as_deref(), Some("a-1"));
+    assert_eq!(request_id(r#"{"endpoint": "/x"}"#), None);
+    assert_eq!(request_id(r#"{"endpoint": "/x", "request_id": 7}"#), None);
+    assert_eq!(request_id(r#"{"endpoint": "/x", "request_id": ""}"#), None);
+    let longest = "a".repeat(astarot_core::protocol::REQUEST_ID_MAX_LEN);
+    assert_eq!(request_id(&format!(r#"{{"endpoint": "/x", "request_id": "{longest}"}}"#)), Some(longest.clone()));
+    assert_eq!(request_id(&format!(r#"{{"endpoint": "/x", "request_id": "{longest}a"}}"#)), None);
+}
+
+#[test]
+fn an_answer_line_names_the_origin_and_request_id_only_when_the_request_had_them() {
+    let line = |to: &ReplyTo| serde_json::from_str::<Value>(&response_line_for(200, Some("/x"), &json!(1), to)).unwrap();
+    assert_eq!(line(&ReplyTo::default()), json!({ "status": 200, "endpoint": "/x", "result": 1 }));
+    assert_eq!(
+        line(&ReplyTo { origin: Some(json!("settings")), request_id: Some("r1".into()) }),
+        json!({ "status": 200, "endpoint": "/x", "result": 1, "origin": "settings", "request_id": "r1" })
+    );
+    assert_eq!(
+        line(&ReplyTo { origin: None, request_id: Some("r2".into()) }),
+        json!({ "status": 200, "endpoint": "/x", "result": 1, "request_id": "r2" })
+    );
 }
 
 #[test]

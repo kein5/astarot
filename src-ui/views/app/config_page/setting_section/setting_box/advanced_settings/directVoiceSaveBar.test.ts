@@ -2,7 +2,6 @@ import * as routeState from "../../../../../../logics/voice/routeState.ts";
 import * as rvcStartOptions from "../../../../../../logics/voice/rvcStartOptions.ts";
 import * as directVoiceDraft from "../../../../../../logics/voice/directVoiceDraft.ts";
 import * as draftRebase from "../../../../../../logics/voice/draftRebase.ts";
-import * as voiceErrorText from "../../../../../../logics/voice/voiceErrorText.ts";
 import * as voiceAudition from "../../../../../../logics/voice/voiceAudition.ts";
 import assert from "node:assert/strict";
 import { test } from "vitest";
@@ -55,7 +54,6 @@ async function open(variant: Variant, settings: typeof rvcSettings) {
         "../../../../../../logics/voice/rvcStartOptions": rvcStartOptions,
         "../../../../../../logics/voice/useVcRuntimes": { useVcRuntimes: () => ({ catalog: null }) },
         "../../../../../../logics/voice/voiceAudition": voiceAudition,
-        "../../../../../../logics/voice/voiceErrorText.ts": voiceErrorText,
     });
     const render = () => runtime.render(DirectVoiceSettings, { variant });
     // The first render has no draft yet; the second shows the saved settings.

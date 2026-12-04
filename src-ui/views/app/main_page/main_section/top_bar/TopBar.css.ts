@@ -1,8 +1,9 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "../../../../theme/vars.css.ts";
-import { MAIN_SECTION_CONTAINER, NARROW_COLUMN, TINY_STOP_COLUMN } from "../../layout.ts";
+import { MAIN_SECTION_CONTAINER, NARROW_COLUMN, TINY_STOP_COLUMN, WIDE_STOP_COLUMN } from "../../layout.ts";
 
-// This bar has no room for the long words. A narrow conversation column draws the
+// This bar has room for the long words only in a wide conversation column (WIDE_STOP_COLUMN): the
+// one that differs is mute's full name. A narrow conversation column draws the
 // shortest ones; the accessible name and the tooltip stay the full words. The
 // column's width decides, not the window's: beside the 240px rail an 801px window
 // leaves less room than an 800px one beside the icon rail. 64rem holds the English
@@ -12,6 +13,7 @@ const NARROW = `${MAIN_SECTION_CONTAINER} (max-width: ${NARROW_COLUMN})`;
 // 63rem, and "Stop" alone read as stopping everything, captions included. Mute's "Muted" badge goes
 // with them, so a muted bar still says so in words wherever the stop has room for its words.
 const TINY_STOP = `${MAIN_SECTION_CONTAINER} (max-width: ${TINY_STOP_COLUMN})`;
+const WIDE_STOP = `${MAIN_SECTION_CONTAINER} (min-width: ${WIDE_STOP_COLUMN})`;
 
 export const container = style({
     minHeight: vars.main_page_topbar_height,
@@ -76,11 +78,15 @@ export const muted_badge = style({
     // The pressed colour and the word already say "muted".
     "@container": { [TINY_STOP]: { display: "none" } },
 });
-// The words of three lengths: this bar draws the short ones, and the tiny ones in a column narrower than
-// TINY_STOP_COLUMN (#1314).
-// The long ones are for bars with more room.
+// The words of three lengths: this bar draws the short ones, the tiny ones in a column narrower than
+// TINY_STOP_COLUMN (#1314), and the long ones, mute's full name, in a column at least
+// WIDE_STOP_COLUMN wide.
 // Their digits are as wide as each other, so a queue count keeps the room its words keep (#912).
-export const long = style({ display: "none" });
+export const long = style({
+    fontVariantNumeric: "tabular-nums",
+    display: "none",
+    "@container": { [WIDE_STOP]: { display: "inline" } },
+});
 export const tiny = style({
     fontVariantNumeric: "tabular-nums",
     display: "none",
@@ -88,5 +94,5 @@ export const tiny = style({
 });
 export const short = style({
     fontVariantNumeric: "tabular-nums",
-    "@container": { [TINY_STOP]: { display: "none" } },
+    "@container": { [TINY_STOP]: { display: "none" }, [WIDE_STOP]: { display: "none" } },
 });

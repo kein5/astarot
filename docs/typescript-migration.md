@@ -46,7 +46,7 @@ git ls-files src-ui | grep -E '\.(js|jsx|mjs)$' | grep -v -E '\.test\.|/logics/t
 These are the modules that import no unmigrated JavaScript from within the project. They use only the React, Jotai and Tauri APIs.
 
 - `common/fileDrop`, `common/fontLanguages`, `voice/saveBar`, `voice/rvcStartOptions`, `captionOverlay/bridge`
-- `common/useConsentDialog`, `common/useLegacyDownloadStatus`, `ocr/useOcrSetup`, `translation/useTranslationSetup`, `transcription/useTranscriptionConsent`
+- `common/useConsentDialog`, `common/useLegacyDownloadStatus`, `ocr/useOcrSetup`, `translation/useTranslationSetup`, `transcription/useTranscriptionConsent`. **Note** (2026-11-30, #1052): `common/useLegacyDownloadStatus` was removed with the progress of the old weight download.
 
 The drag state, the save bar items, the RVC settings and start options, the requests to confirm translation models, and the requests for transcription consent with their 2 modes now have named types.
 
@@ -162,7 +162,7 @@ The first round of step 2 moved the 16 files in `app/_app_controllers` and `inde
 
 The next 6 were left for the second round, because typing them was a large job. The second round moved the 5 other than `StartPythonController`, after the settings screen components. `StartPythonController` is moved together with `useReceiveRoutes`.
 
-- `FirstRunSetupController`, `VirtualMicGuideController`, `TranslationSetupController`: they pass props to settings screen components (`LegacyModelDownloadDialog` and others, in JavaScript). Some props cannot be passed with the components' inferred types, so the components get types too.
+- `FirstRunSetupController`, `VirtualMicGuideController`, `TranslationSetupController`: they pass props to settings screen components (`LegacyModelDownloadDialog` and others, in JavaScript). Some props cannot be passed with the components' inferred types, so the components get types too. **Note** (2026-11-30, #1052): `LegacyModelDownloadDialog` is now `TranslationModelReviewDialog`.
 - `StartPythonController`: it passes the responses it receives to `useReceiveRoutes` (it was moved together with `useReceiveRoutes`).
 - `VrPanelSyncController`: it checks the send requests that arrive from the VR UI before passing them to the backend. It needs a type guard that checks the arriving values.
 - `CaptionOverlayController`: it builds the value for the caption window (`CaptionSnapshot`) from the setting values.
@@ -204,7 +204,7 @@ The second round moved the remaining components (sliders, threshold rows, shortc
 
 - The props of a row template combine the row's props (`TemplateRowProps`) and the props of the component it draws (`SliderContainerProps` and others). The common row (`CommonContainer`) takes the type of all the props passed to it as a parameter, and checks the component it draws against those props minus the row's own props. Passing the wrong component is a type error.
 - A dropdown list is `DropdownList` (`[]` until it arrives), and a choice is `RadioOption`. The type of the choices is a parameter, so in model selection, the component under each model receives that model's choices.
-- The download confirmation for built-in models (`LegacyModelDownloadDialog`) reads the catalog as a type with only the fields this window reads (`ReviewCatalog`). As with the hook's catalog, this is a declaration only and is not checked at run time.
+- The download confirmation for built-in models (`LegacyModelDownloadDialog`) reads the catalog as a type with only the fields this window reads (`ReviewCatalog`). As with the hook's catalog, this is a declaration only and is not checked at run time. **Note** (2026-11-30, #1052): the dialog is now the review of a translation model, `TranslationModelReviewDialog`.
 - The credential pair (`CredentialPair`) builds the keys `current${B}URL` and `current${B}AuthKey` from the provider's name and turns them into a type.
 
 The settings pages are moved section by section. The first round moved "Device" (`device/`) and "Speech recognition (ASR)" (`transcription/`).
@@ -318,7 +318,7 @@ The tests (`*.test.ts`) get the same rules as the app (decision of 2026-11-20): 
 
 ## Steps for moving a file
 
-This section is a record. No JavaScript is left in `src-ui` or `locales`, so there are no more files to move. Import extensions now follow the rule in the [development guide](development.md#uiのtypescriptとスタイル移行中) (a relative import includes the extension, as in `./name.ts`). The "drop the extension" in step 3 below is the step from before that rule existed.
+This section is a record. No JavaScript is left in `src-ui` or `locales`, so there are no more files to move. Import extensions now follow the rule in the [development guide](development.md#typescript-and-styles-in-the-ui) (a relative import includes the extension, as in `./name.ts`). The "drop the extension" in step 3 below is the step from before that rule existed.
 
 1. Rename the file to `.ts` (`.tsx` if it contains JSX) with `git mv`.
 2. Add types. Do not give narrow types, without checking, to values that come from outside (backend responses, settings, the DOM).
@@ -376,7 +376,7 @@ git ls-files src-ui | grep -E '\.(js|jsx|mjs)$' | grep -v -E '\.test\.|/logics/t
 プロジェクトの中の未移行の JavaScript を import しないモジュールです。React、Jotai、Tauri の API だけを使います。
 
 - `common/fileDrop`、`common/fontLanguages`、`voice/saveBar`、`voice/rvcStartOptions`、`captionOverlay/bridge`
-- `common/useConsentDialog`、`common/useLegacyDownloadStatus`、`ocr/useOcrSetup`、`translation/useTranslationSetup`、`transcription/useTranscriptionConsent`
+- `common/useConsentDialog`、`common/useLegacyDownloadStatus`、`ocr/useOcrSetup`、`translation/useTranslationSetup`、`transcription/useTranscriptionConsent`。 **注記**（2026-11-30、#1052）: `common/useLegacyDownloadStatus` は、古い重みの取得の進み具合と一緒に消しました。
 
 ドラッグの状態、保存バーの項目、RVC の設定と起動オプション、翻訳モデルの確認の要求、文字起こしの同意の要求とその 2 つのモードに、名前の付いた型ができました。
 
@@ -492,7 +492,7 @@ ADR-010 のとおり、画面を触る作業に合わせて移すのが基本で
 
 次の 6 本は、型を付ける作業が大きいので 2 回目に回しました。2 回目で、`StartPythonController` を除く 5 本を、設定画面の部品の後に移しました。`StartPythonController` は `useReceiveRoutes` と一緒に移します。
 
-- `FirstRunSetupController`、`VirtualMicGuideController`、`TranslationSetupController`: 設定画面の部品（`LegacyModelDownloadDialog` など、JavaScript）に props を渡します。部品の推論された型では渡せないものがあるので、部品にも型を付けます。
+- `FirstRunSetupController`、`VirtualMicGuideController`、`TranslationSetupController`: 設定画面の部品（`LegacyModelDownloadDialog` など、JavaScript）に props を渡します。部品の推論された型では渡せないものがあるので、部品にも型を付けます。 **注記**（2026-11-30、#1052）: `LegacyModelDownloadDialog` は、いまは `TranslationModelReviewDialog` です。
 - `StartPythonController`: 受け取った応答を `useReceiveRoutes` に渡します（`useReceiveRoutes` と一緒に移しました）。
 - `VrPanelSyncController`: VR パネルから届く送信の要求を、確かめてからバックエンドへ渡します。届く値を確かめる型ガードが要ります。
 - `CaptionOverlayController`: 設定の値から、字幕の窓に渡す値（`CaptionSnapshot`）を組み立てます。
@@ -534,7 +534,7 @@ ADR-010 のとおり、画面を触る作業に合わせて移すのが基本で
 
 - 行のテンプレートの props は、行の props（`TemplateRowProps`）と描く部品の props の組み合わせです（`SliderContainerProps` など）。共通の行（`CommonContainer`）は渡された props 全体の型を引数に取り、描く部品をその props から行自身の props を除いたものと照らし合わせます。部品の取り違えは型の誤りになります。
 - プルダウンの一覧は `DropdownList`（届くまでは `[]`）、選択肢は `RadioOption` です。選択肢の型を引数に取るので、モデルの選択では各モデルの下の部品がそのモデルの選択肢を受け取ります。
-- 組み込みモデルの取得の確認（`LegacyModelDownloadDialog`）は、カタログをこの窓が読むフィールドだけの型（`ReviewCatalog`）として読みます。フックのカタログと同じく、宣言だけで実行時には確かめません。
+- 組み込みモデルの取得の確認（`LegacyModelDownloadDialog`）は、カタログをこの窓が読むフィールドだけの型（`ReviewCatalog`）として読みます。フックのカタログと同じく、宣言だけで実行時には確かめません。 **注記**（2026-11-30、#1052）: この窓は、いまは翻訳モデルの確認の `TranslationModelReviewDialog` です。
 - 認証情報の組（`CredentialPair`）は、提供元の名前から `current${B}URL` と `current${B}AuthKey` のキーを組み立てて型にしています。
 
 設定のページは区画ごとに移します。1 回目で「デバイス」（`device/`）と「音声認識（ASR）」（`transcription/`）を移しました。
@@ -648,7 +648,7 @@ ADR-010 のとおり、画面を触る作業に合わせて移すのが基本で
 
 ## 移すときの手順
 
-この節は記録です。`src-ui` と `locales` に JavaScript は残っていないので、移すファイルはもうありません。import の拡張子は、いまは[開発の手引き](development.md#uiのtypescriptとスタイル移行中)の決まり（相対 import は `./name.ts` のように拡張子まで書く）に従います。下の 3 の「拡張子なしにします」は、その決まりができる前の手順です。
+この節は記録です。`src-ui` と `locales` に JavaScript は残っていないので、移すファイルはもうありません。import の拡張子は、いまは[開発の手引き](development.md#uiのtypescriptとスタイル)の決まり（相対 import は `./name.ts` のように拡張子まで書く）に従います。下の 3 の「拡張子なしにします」は、その決まりができる前の手順です。
 
 1. 移すファイルを `git mv` で `.ts`（JSX を含むなら `.tsx`）にします。
 2. 型を付けます。外から受け取る値（バックエンドの応答、設定、DOM）には、確かめないまま狭い型を付けません。

@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { FADE_MS, MAX_CAPTION_LINES, captionLines, nextChange, stampLines, visibleLines } from "./lines.ts";
+import { FADE_MS, MAX_CAPTION_LINES, captionLines, isCaptionSnapshot, nextChange, stampLines, visibleLines } from "./lines.ts";
 
 const row = (id: string | number, category: string, message: string, translations: string[] = [], status = "ok") => ({
     id, category, status, messages: { original: { message, transliteration: [] },
@@ -60,20 +60,22 @@ test("long text is cut by characters, and at most three translations are kept", 
 test("the log's history is not shown when the overlay is turned on; new and changed lines get their time", () => {
     const first = captionLines([row(1, "sent", "前からあった行")]);
     const baseline = stampLines(null, first, 1000, 6000);
-    assert.equal(baseline.get("1")?.until, 0);
+    assert.equal(baseline.stamps.get("1")?.until, 0);
 
     const second = captionLines([row(1, "sent", "前からあった行"), row(2, "received", "新しい行")]);
-    const stamped = stampLines(baseline, second, 5000, 6000);
-    assert.equal(stamped.get("1")?.until, 0);
-    assert.equal(stamped.get("2")?.until, 11000);
+    const stamped = stampLines(baseline.stamps, second, 5000, 6000);
+    assert.equal(stamped.stamps.get("1")?.until, 0);
+    assert.equal(stamped.stamps.get("2")?.until, 11000);
+    // Each line comes back with its time, in its place.
+    assert.deepEqual(stamped.lines, second.map((line, index) => ({ ...line, until: [0, 11000][index] })));
 
     // The same words keep their time; rewritten words (a caption still being recognized) start again.
-    const unchanged = stampLines(stamped, second, 8000, 6000);
-    assert.equal(unchanged.get("2")?.until, 11000);
+    const unchanged = stampLines(stamped.stamps, second, 8000, 6000);
+    assert.equal(unchanged.stamps.get("2")?.until, 11000);
     const rewritten = captionLines([row(2, "received", "新しい行が伸びた")]);
-    const again = stampLines(unchanged, rewritten, 9000, 6000);
-    assert.equal(again.get("2")?.until, 15000);
-    assert.equal(again.has("1"), false);
+    const again = stampLines(unchanged.stamps, rewritten, 9000, 6000);
+    assert.equal(again.stamps.get("2")?.until, 15000);
+    assert.equal(again.stamps.has("1"), false);
 });
 
 test("a line fades just before its time and is gone after it", () => {
@@ -85,4 +87,27 @@ test("a line fades just before its time and is gone after it", () => {
     assert.equal(nextChange(lines, 10000 - FADE_MS), 10000);
     assert.equal(nextChange(lines, 10000), 20000 - FADE_MS);
     assert.equal(nextChange(lines, 20000), null);
+});
+
+test("the overlay page draws a snapshot only when its flow strip has the shape it draws", () => {
+    const line = { id: "1", kind: "sent", text: "やあ", translations: ["Hi"], pending: false, until: 5000 };
+    const snapshot = { lines: [line], position: "bottom", font_size: 24, opacity: 0.6, font_family: "Noto Sans JP" };
+    const row = { kind: "stage", label: "Recognition", value: "120 ms", start: 0, end: 120, off: false };
+    const item = { id: "t1", input: "voice", label: "Voice", text: "やあ → Hi", scale: 1000, rows: [row] };
+    assert.equal(isCaptionSnapshot(snapshot), true);
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow: [item], flow_note: "RVC 80 ms", adjusting: true }), true);
+    // A row that did not go out has no times; an item may leave its scale out.
+    const { scale: _scale, ...unscaled } = item;
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow: [{ ...unscaled, rows: [{ kind: "chatbox", label: "Chatbox", value: "Off" }] }] }), true);
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow: [] }), true);
+    // Anything else is refused before it is drawn.
+    for (const flow of [
+        item, [null], [{ ...item, rows: row }], [{ ...item, scale: Number.NaN }], [{ ...item, id: 1 }],
+        [{ ...item, rows: [{ ...row, start: "0" }] }], [{ ...item, rows: [{ ...row, end: Number.POSITIVE_INFINITY }] }],
+        [{ ...item, rows: [{ ...row, off: "no" }] }], [{ ...item, rows: [{ ...row, value: 120 }] }],
+    ]) {
+        assert.equal(isCaptionSnapshot({ ...snapshot, flow }), false, JSON.stringify(flow));
+    }
+    assert.equal(isCaptionSnapshot({ ...snapshot, flow_note: 3 }), false);
+    assert.equal(isCaptionSnapshot({ ...snapshot, adjusting: "yes" }), false);
 });

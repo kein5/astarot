@@ -5,7 +5,7 @@ import * as styles from "./LanguageSwapButton.css.ts";
 
 import NarrowArrowDownSvg from "@images/narrow_arrow_down.svg?react";
 import { useLanguageSettings } from "@logics_main";
-import { Button } from "../../../../../kit/index.ts";
+import { Button } from "astarot-segal";
 
 // Always named and drawn as what pressing it does (#569): the visible words and the accessible
 // name are the same 「言語を入れ替え」, so the button is recognised without pointing at it. It has

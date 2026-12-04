@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::controller::Services;
 use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome};
 
 #[test]
@@ -102,10 +101,9 @@ impl SoftwareUpdates for Fake {
 
 fn with_updater(outcome: UpdateOutcome, saved: Option<Value>) -> (Ui, Arc<Recording>) {
     let recording = Arc::new(Recording::default());
-    let services = Services {
-        software_updates: Arc::new(Fake { outcome, recording: Arc::clone(&recording) }),
-        ..Setup::default().services
-    };
+    let services = Setup::default().services.with(|s| {
+        s.software_updates = Arc::new(Fake { outcome, recording: Arc::clone(&recording) });
+    });
     (Ui::with(Setup { services, saved, ..Setup::default() }), recording)
 }
 
@@ -289,7 +287,7 @@ impl SoftwareUpdates for Gated {
 
 fn with_gate(saved: Option<Value>) -> (Ui, Arc<Gate>) {
     let gate = Arc::new(Gate::default());
-    let services = Services { software_updates: Arc::new(Gated(Arc::clone(&gate))), ..Setup::default().services };
+    let services = Setup::default().services.with(|s| s.software_updates = Arc::new(Gated(Arc::clone(&gate))));
     (Ui::with(Setup { services, saved, ..Setup::default() }), gate)
 }
 

@@ -289,7 +289,7 @@
     "ja-unit-space|4KB": 1,
     "ja-unit-space|5MB": 1
   },
-  "docs/voice-stack/architecture-evaluation-2026-10-27.md": {
+  "docs/records/architecture-evaluation-2026-10-27.md": {
     "ja-kana-words|等": 1,
     "ja-long-vowel-er|サーバ": 2,
     "ja-long-vowel-er|フォルダ": 1,
@@ -305,7 +305,7 @@
     "ja-unit-space|7ms": 1,
     "ja-unit-space|8kHz": 3
   },
-  "docs/voice-stack/benchmarks.md": {
+  "docs/records/benchmarks.md": {
     "ja-long-vowel-er|ヘッダ": 2,
     "ja-okurigana|取消": 4,
     "ja-okurigana|取消し": 1,
@@ -317,7 +317,7 @@
     "ja-unit-space|7ms": 2,
     "ja-unit-space|8ms": 1
   },
-  "docs/voice-stack/core-integration.md": {
+  "docs/internals/core-integration.md": {
     "ja-kana-words|した時": 1,
     "ja-kana-words|の時": 4,
     "ja-kana-words|及び": 1,
@@ -333,7 +333,7 @@
     "ja-long-vowel-er|ヘッダ": 3,
     "ja-long-vowel-y|メモリー": 17
   },
-  "docs/voice-stack/inference-runtime-comparison.md": {
+  "docs/records/inference-runtime-comparison.md": {
     "ja-kana-words|の時": 1,
     "ja-long-vowel-er|エンコーダ": 8,
     "ja-long-vowel-er|デコーダ": 8,
@@ -341,7 +341,7 @@
     "ja-long-vowel-er|フォルダ": 2,
     "ja-long-vowel-y|メモリー": 1
   },
-  "docs/voice-stack/licensing.md": {
+  "docs/internals/licensing.md": {
     "ja-kana-words|他の": 2,
     "ja-kana-words|等": 2,
     "ja-long-vowel-er|デコーダ": 1,
@@ -352,18 +352,18 @@
     "ja-long-vowel-y|ディレクトリー": 2,
     "ja-long-vowel-y|メモリー": 3
   },
-  "docs/voice-stack/local-setup-linux.md": {
+  "docs/internals/local-setup-linux.md": {
     "ja-long-vowel-er|フォルダ": 3,
     "ja-okurigana|書込み": 2,
     "ja-roundabout|を実施し": 1
   },
-  "docs/voice-stack/local-translation-gpu-2026-11-18.md": {
+  "docs/records/local-translation-gpu-2026-11-18.md": {
     "ja-long-vowel-er|エンコーダ": 2,
     "ja-long-vowel-er|デコーダ": 1,
     "ja-long-vowel-er|フォルダ": 12,
     "ja-long-vowel-y|メモリー": 3
   },
-  "docs/voice-stack/model-downloads.md": {
+  "docs/internals/model-downloads.md": {
     "ja-colon-line-end|：": 1,
     "ja-dash|—": 2,
     "ja-kana-words|他の": 1,
@@ -377,86 +377,85 @@
     "ja-okurigana|読込み": 1,
     "ja-roundabout|を行う": 1
   },
-  "docs/voice-stack/pipeline-latency-2026-11-18.md": {
+  "docs/records/pipeline-latency-2026-11-18.md": {
     "ja-unit-space|2Hz": 1
   },
-  "docs/voice-stack/pipeline-latency-tracking.md": {
+  "docs/internals/pipeline-latency-tracking.md": {
     "ja-unit-space|2Hz": 1
   },
-  "docs/voice-stack/platform-constraints.md": {
+  "docs/internals/platform-constraints.md": {
     "ja-kana-words|他の": 1,
     "ja-long-vowel-er|ドライバ": 11
   },
-  "docs/voice-stack/project-rename.md": {
+  "docs/internals/project-rename.md": {
     "ja-kana-words|の時": 1,
     "ja-long-vowel-y|エントリー": 1,
     "ja-roundabout|を行い": 1,
     "ja-terms|VRパネル": 1
   },
-  "docs/voice-stack/quick-chat-design.md": {
+  "docs/design/quick-chat-design.md": {
     "ja-kana-words|他の": 2,
     "ja-long-vowel-er|ブラウザ": 1,
     "ja-long-vowel-y|エントリー": 1,
     "ja-okurigana|割当て": 1,
     "ja-roundabout|を行う": 2
   },
-  "docs/voice-stack/release-candidates.md": {
+  "docs/internals/release-candidates.md": {
     "ja-long-vowel-er|フォルダ": 1
   },
-  "docs/voice-stack/repository-rename.md": {
+  "docs/records/repository-rename.md": {
     "ja-roundabout|を行う": 1
   },
-  "docs/voice-stack/rvc-execution-providers-2026-11-20.md": {
+  "docs/records/rvc-execution-providers-2026-11-20.md": {
     "ja-long-vowel-er|フォルダ": 1,
     "ja-unit-space|6 %": 1
   },
-  "docs/voice-stack/rvc-low-latency-2026-11-20.md": {
+  "docs/records/rvc-low-latency-2026-11-20.md": {
     "ja-unit-space|1 %": 2
   },
-  "docs/voice-stack/single-package.md": {
+  "docs/records/single-package.md": {
     "ja-long-vowel-er|サーバ": 7,
     "ja-long-vowel-er|ドライバ": 1,
     "ja-long-vowel-er|フォルダ": 3,
     "ja-long-vowel-y|メモリー": 5,
     "ja-roundabout|を行い": 2
   },
-  "docs/voice-stack/speechcpp-bundle-report.md": {
+  "docs/records/speechcpp-bundle-report.md": {
     "ja-kana-words|等": 1
   },
-  "docs/voice-stack/translategemma.md": {
+  "docs/records/translategemma.md": {
     "ja-kana-words|及び": 1,
     "ja-long-vowel-er|フォルダ": 1,
     "ja-long-vowel-y|メモリー": 4,
     "ja-unit-space|3GB": 1
   },
-  "docs/voice-stack/translation-llm-runtime-plan.md": {
+  "docs/records/translation-llm-runtime-plan.md": {
     "ja-colon-line-end|：": 1,
     "ja-long-vowel-er|フォルダ": 1,
     "ja-long-vowel-y|メモリー": 5,
     "ja-unit-space|0 %": 1,
     "ja-unit-space|9 %": 1
   },
-  "docs/voice-stack/troubleshooting.md": {
-    "ja-kana-words|他の": 1,
+  "docs/internals/troubleshooting.md": {
     "ja-long-vowel-er|ヘッダ": 1,
     "ja-okurigana|切替": 1
   },
-  "docs/voice-stack/tts-quickstart-ja.md": {
+  "docs/internals/tts-quickstart-ja.md": {
     "ja-kana-words|等": 1,
     "ja-okurigana|取消": 1,
     "ja-okurigana|受付": 2,
     "ja-okurigana|書込み": 1,
     "ja-okurigana|読込": 1
   },
-  "docs/voice-stack/web-translators-research.md": {
+  "docs/records/web-translators-research.md": {
     "ja-long-vowel-er|サーバ": 1,
     "ja-long-vowel-er|ブラウザ": 3,
     "ja-metaphor|を叩く": 1
   },
-  "docs/voice-stack/windows-pending-checks.md": {
+  "docs/records/windows-pending-checks.md": {
     "ja-dash|—": 1
   },
-  "docs/voice-stack/windows-voice-report.md": {
+  "docs/records/windows-voice-report.md": {
     "ja-dash|—": 1,
     "ja-halfwidth-paren|)か": 2,
     "ja-halfwidth-paren|)に": 1,
@@ -500,7 +499,7 @@
     "ja-okurigana|読込": 1,
     "ja-okurigana|読込み": 2,
     "ja-terms-user|音声合成": 5,
-    "ja-terms|VRパネル": 5,
+    "ja-terms|VRパネル": 3,
     "ja-terms|クリックし": 1,
     "ja-terms|デフォルト": 1,
     "ja-vu|ヴ": 1
@@ -543,8 +542,7 @@
   },
   "native/speech-server/README.md": {
     "ja-long-vowel-er|サーバ": 6,
-    "ja-long-vowel-er|フォルダ": 5,
-    "ja-long-vowel-y|メモリー": 3
+    "ja-long-vowel-er|フォルダ": 5
   },
   "native/transcription/README.md": {
     "ja-long-vowel-er|サーバ": 1
@@ -562,7 +560,7 @@
   },
   "native/vr-overlay/README.md": {
     "ja-long-vowel-er|コントローラ": 4,
-    "ja-long-vowel-er|フォルダ": 3
+    "ja-long-vowel-er|フォルダ": 2
   },
   "NOTICE.md": {
     "en-british|licence": 1,

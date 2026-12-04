@@ -1,10 +1,10 @@
-import { useStore_InitProgress } from "@store";
+import { getDefaultStore } from "jotai";
+import { updateStore_InitProgress } from "@store";
+import { registerReceivers } from "../state/domainReceivers.ts";
 
-export const useInitProgress = () => {
-    const { currentInitProgress, updateInitProgress } = useStore_InitProgress();
-
-    return {
-        currentInitProgress,
-        updateInitProgress,
-    };
+// How far the core's start has come (/run/initialization_progress), registered for the start's
+// progress (domainReceivers.ts, #1326).
+export const initProgress = {
+    updateInitProgress: (progress: number) => { updateStore_InitProgress(progress); },
 };
+registerReceivers(getDefaultStore(), "initProgress", { "/run/initialization_progress": initProgress.updateInitProgress });

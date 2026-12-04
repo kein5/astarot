@@ -1,5 +1,5 @@
 //! Speech timing diagnostics ([`utterance_diagnostics.py`], decision 15 in
-//! `docs/voice-stack/core-integration.md`): counts and timings of each source's speech, summed
+//! `docs/internals/core-integration.md`): counts and timings of each source's speech, summed
 //! up in the log once a minute at most. No audio, text, item id, timer or thread: a source's
 //! first event opens a window, and the first event 60 s or more later writes the window before it
 //! and opens the next. Nothing is written for an idle minute, and nothing catches up.

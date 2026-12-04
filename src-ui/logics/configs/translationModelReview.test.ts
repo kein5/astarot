@@ -7,27 +7,27 @@ import { loadBridgeRoutes, settingAtom } from "../test/bridgeHarness.ts";
 import { readLocale } from "../test/locales.ts";
 import * as setupNeeds from "../main/setupNeeds.ts";
 
-// The review of a translation model (LegacyModelDownloadDialog): the translation models of the
+// The review of a translation model (TranslationModelReviewDialog): the translation models of the
 // shared download catalog. Its built-in CTranslate2 half went with #1015.
 
 // A row of a weight list, as the bridge keeps it in the setting's atom.
 interface WeightRow {
     id: string;
-    job_id?: string;
-    is_pending: boolean;
     is_downloaded: boolean;
-    progress: number | null;
 }
 // The registry keeps each setting's atom, which the setting's hook writes.
 const weightsAtom = (subject: Awaited<ReturnType<typeof loadBridgeRoutes>>, name: string) =>
-    settingAtom<WeightRow[]>(subject.stores.dynamicStoreRegistry, name);
+    settingAtom<WeightRow[]>(subject.stores.dynamicStoreAtoms, name);
 
-const componentURL = new URL("../../views/app/config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.tsx", import.meta.url);
+const componentURL = new URL("../../views/app/config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog.tsx", import.meta.url);
 // The model the review is opened for.
 const weightType = "nllb-200-distilled-600M-ct2-int8";
 
 async function dialogFixture(context: TestContext, language: string, catalog: unknown,
-    extra: { note?: string | null; onCatalogStart?: (id: string) => void; extraAction?: { label: string; onClick: () => void } } = {}) {
+    extra: { note?: string | null; onCatalogStart?: (id: string) => void; extraAction?: { label: string; onClick: () => void };
+        // The weights the core reports (CTranslate2WeightTypeStatus); none unless given.
+        weights?: { id: string; is_downloaded: boolean }[] } = {}) {
+    const { weights = [], ...given } = extra;
     const translations = i18next.createInstance();
     const resource = readLocale(language);
     await translations.init({ lng: language, resources: { [language]: { translation: resource } } });
@@ -37,18 +37,18 @@ async function dialogFixture(context: TestContext, language: string, catalog: un
     const runtime = hooks(), reads: unknown[][] = [];
     const dialogHooks = await loadModule<typeof import("../common/useConsentDialog.ts")>(new URL("../common/useConsentDialog.ts", import.meta.url), runtime);
     const downloads: { catalog: unknown; error?: string | null; send: (...args: unknown[]) => void } = { catalog, send: (...args: unknown[]) => reads.push(args) };
-    const { LegacyModelDownloadDialog } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/download_models/LegacyModelDownloadDialog.tsx")>(componentURL, runtime, {
+    const { TranslationModelReviewDialog } = await loadModule<typeof import("../../views/app/config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog.tsx")>(componentURL, runtime, {
         "@useI18n": { useI18n: () => ({ t: translations.t.bind(translations) }) },
         "../../../../../../../logics/voice/useModelDownloads": { useModelDownloads: () => downloads },
-        "@logics_configs": { useTranslation: () => ({ currentCTranslate2WeightTypeStatus: { state: "ok", data: [] } }) },
+        "@logics_configs": { useTranslation: () => ({ currentCTranslate2WeightTypeStatus: { state: "ok", data: weights } }) },
         "../../../../../../../logics/main/setupNeeds": setupNeeds,
         "../../../../../../../logics/common/useConsentDialog": dialogHooks,
         "../../advanced_settings/ModelDownloads": { ModelDownloads: function ModelDownloads() { return null; } },
         "../custom_model_link/CustomModelLink": { CustomModelLink: function CustomModelLink() { return null; } },
     });
-    const props = { weightType, onCancel: () => events.closed++, ...extra };
+    const props = { weightType, onCancel: () => events.closed++, ...given };
     const modal = { open: false, showModal() { this.open = true; events.opened++; }, close() { this.open = false; } };
-    const render = () => runtime.render(LegacyModelDownloadDialog, props, tree => {
+    const render = () => runtime.render(TranslationModelReviewDialog, props, tree => {
         // The fake modal goes where React would put the dialog: into the kit's Dialog's ref (D-23).
         setRef(findIn(tree, node => node.type === kitStandIns.Dialog), modal);
     });
@@ -77,7 +77,7 @@ for (const language of ["en", "ja"]) {
             .map(node => [node.props.children, node.props.tone]), [[s.t("model_downloads.back"), undefined]]);
         s.downloads.error = "backend_unavailable";
         assert.notEqual(find(s.render(), node => node.props?.role === "status"
-            && node.props.children === s.t("legacy_model_downloads.review_unavailable")), null);
+            && node.props.children === s.t("translation_model_review.review_unavailable")), null);
     });
     test(`${language}: Escape closes the review and gives the focus back`, async context => {
         const s = await dialogFixture(context, language, published("nllb-200-distilled-600m-onnx-int8"));
@@ -92,15 +92,15 @@ for (const language of ["en", "ja"]) {
         const s = await dialogFixture(context, language, { models: [] });
         const tree = s.render();
         const paragraph = (key: string) => find(tree, node => node.type === "p" && node.props.children === s.t(key));
-        assert.notEqual(paragraph("legacy_model_downloads.translation_not_published"), null);
-        assert.notEqual(paragraph("legacy_model_downloads.translation_own_model"), null);
+        assert.notEqual(paragraph("translation_model_review.translation_not_published"), null);
+        assert.notEqual(paragraph("translation_model_review.translation_own_model"), null);
         // No folder to place a model in is named any more (#597): no path at all.
         assert.equal(find(tree, node => node.type === "code"), null);
-        assert.match(s.t("legacy_model_downloads.translation_own_model"), language === "ja" ? /自分のモデルを追加/ : /Add a model of your own/);
+        assert.match(s.t("translation_model_review.translation_own_model"), language === "ja" ? /自分のモデルを追加/ : /Add a model of your own/);
         assert.equal(paragraph("model_downloads.loading"), null);
         assert.equal(find(tree, node => node.type === kitStandIns.Button && node.props.children === s.t("model_downloads.start")), null);
         const close = findIn(tree, node => node.type === kitStandIns.Button && node.props.autoFocus);
-        assert.equal(close.props.children, s.t("legacy_model_downloads.close"));
+        assert.equal(close.props.children, s.t("translation_model_review.close"));
         close.props.onClick();
         assert.equal(s.events.closed, 1);
     });
@@ -112,9 +112,9 @@ for (const language of ["en", "ja"]) {
         assert.deepEqual(card.props.expected, { translation: {} });
         // Opened for NLLB, which the catalog does not offer: every translation model is shown.
         assert.equal(card.props.only, undefined);
-        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("legacy_model_downloads.translation_not_published")), null);
+        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("translation_model_review.translation_not_published")), null);
         // Someone getting a built-in model is not told about their own (#1266): no note, no link.
-        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("legacy_model_downloads.translation_own_model")), null);
+        assert.equal(find(tree, node => node.type === "p" && node.props.children === s.t("translation_model_review.translation_own_model")), null);
         assert.equal(find(tree, node => componentName(node) === "CustomModelLink"), null);
     });
     test(`${language}: the switch's review says what follows and hears a card's download start (#1015)`, async context => {
@@ -170,35 +170,37 @@ for (const language of ["en", "ja"]) {
     });
 }
 
+test("a catalog without a models list says none is published", async context => {
+    const s = await dialogFixture(context, "en", {});
+    const tree = s.render();
+    assert.notEqual(find(tree, node => node.props?.role === "status" && node.props.children === s.t("translation_model_review.translation_not_published")), null);
+    assert.equal(find(tree, node => componentName(node) === "ModelDownloads"), null);
+});
+
+// #947: a translation model whose weight the core counts as downloaded is ready; its card offers
+// no check or preparation again. A weight not downloaded yet is not.
+test("the cards know which translation models are ready from the weights the core has", async context => {
+    const s = await dialogFixture(context, "en", published("m2m100-418m-onnx-int8", "nllb-200-distilled-600m-onnx-int8"), {
+        weights: [{ id: "m2m100_418M-ct2-int8", is_downloaded: true }, { id: weightType, is_downloaded: false }] });
+    const card = findIn(s.render(), node => componentName(node) === "ModelDownloads");
+    assert.deepEqual(card.props.usable, ["m2m100-418m-onnx-float32", "m2m100-418m-onnx-float16", "m2m100-418m-onnx-int8", "m2m100-418m-onnx-int4"]);
+});
+
 // A translation model of the catalog that the core applied arrives as its weight
 // (/run/downloaded_ctranslate2_weight, translation_model_downloaded in the core).
-test("a weight the core has verified is marked downloaded, and late progress is ignored", async () => {
+test("a weight the core has verified is marked downloaded, and nothing else in the list changes", async () => {
     const subject = await loadBridgeRoutes();
     const atom = weightsAtom(subject, "Atom_CTranslate2WeightTypeStatus");
     subject.runtime.store.set(atom, { state: "ok", data: [
-        { id: "requested", is_pending: true, is_downloaded: false, progress: 12 },
-        { id: "other", is_pending: true, is_downloaded: false, progress: 50 },
+        { id: "requested", is_downloaded: false },
+        { id: "other", is_downloaded: false },
     ] });
     const endpoint = "/run/downloaded_ctranslate2_weight";
     subject.receiveRoutes({ status: 200, endpoint, result: { weight_type: "requested", job_id: "job", downloaded: false } });
     assert.equal(subject.runtime.store.get(atom).data[0].is_downloaded, false);
     subject.receiveRoutes({ status: 200, endpoint, result: { weight_type: "requested", job_id: "job", downloaded: true } });
-    subject.receiveRoutes({ status: 200, endpoint: "/run/download_progress_ctranslate2_weight",
-        result: { weight_type: "requested", job_id: "job", progress: 0.9 } });
     assert.deepEqual(subject.runtime.store.get(atom).data, [
-        { id: "requested", is_pending: false, is_downloaded: true, progress: null },
-        { id: "other", is_pending: true, is_downloaded: false, progress: 50 },
+        { id: "requested", is_downloaded: true },
+        { id: "other", is_downloaded: false },
     ]);
-});
-
-test("a consent the core asks for is a translated notice", async () => {
-    const subject = await loadBridgeRoutes();
-    subject.receiveRoutes({ status: 400, endpoint: "/run/error_ctranslate2_weight", result: {
-        error_code: "WEIGHT_DOWNLOAD_CONSENT_REQUIRED", data: { kind: "ctranslate2", weight_type: "requested" },
-    } });
-    assert.equal(subject.notices[0].key, "backend_errors.WEIGHT_DOWNLOAD_CONSENT_REQUIRED");
-    subject.receiveRoutes({ status: 400, endpoint: "/run/error_ctranslate2_weight", result: {
-        error_code: "WEIGHT_DOWNLOAD_CONSENT_REQUIRED", data: { kind: "ctranslate2", weight_type: "requested", startup: true },
-    } });
-    assert.equal(subject.notices[1].key, "legacy_model_downloads.startup_skipped");
 });

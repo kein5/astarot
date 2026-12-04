@@ -3,8 +3,9 @@
 //! The main window is made hidden (tauri.conf.json, `visible: false`). The saved geometry
 //! (`MAIN_WINDOW_GEOMETRY` in config.json) used to reach the window only once the backend had
 //! started, through the UI: the window showed centred, then jumped to the saved place, or to the
-//! top left on a first launch. Here it is read and applied before the window is shown, so the
-//! window appears once, where it stays. The rules are the ones the UI used
+//! top left on a first launch. Here it is applied before the window is shown, so the window
+//! appears once, where it stays. It is read where every window's settings are read (`ui_state`,
+//! #1352): from the saved settings at launch, from the core while a run goes. The rules are the ones the UI used
 //! (`src-ui/logics/common/useWindow.ts`, `windowGeometry.ts`), except that a first launch is
 //! centred on its monitor instead of put at the top left.
 //!
@@ -12,21 +13,20 @@
 //! by the same rules each time it is made; its first time, it is centred on the main window's
 //! monitor.
 
-use serde_json::Value;
+use astarot_core::config::bootstrap::SavedWindow;
+#[cfg(test)]
+use astarot_core::config::bootstrap::BootstrapConfig;
+#[cfg(test)]
 use std::path::Path;
+
+/// A window's place and size, read from the saved settings by the core's pre-start reader
+/// ([`BootstrapConfig`]).
+pub use astarot_core::config::bootstrap::WindowGeometry as Geometry;
 
 /// The geometry the backend has until the window is moved or resized (MAIN_WINDOW_GEOMETRY's
 /// default in `native/core/src/config/schema.rs`; `BUILT_IN_GEOMETRY` in `windowGeometry.ts`).
 /// Its size is meant in CSS pixels; a saved one is in physical pixels.
-pub const BUILT_IN: Geometry = Geometry { x: 0, y: 0, width: 870, height: 654 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Geometry {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
+pub const BUILT_IN: Geometry = astarot_core::config::bootstrap::BUILT_IN_GEOMETRY;
 
 /// A rectangle in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,35 +53,16 @@ pub struct Monitor {
     pub scale: f64,
 }
 
-/// Where each window's geometry is saved in `config.json`.
-pub const MAIN_KEY: &str = "MAIN_WINDOW_GEOMETRY";
-pub const SETTINGS_KEY: &str = "SETTINGS_WINDOW_GEOMETRY";
-
-/// The geometry saved under `key` in `config.json`, or `None` when there is none to read. A value
-/// that is not a whole number keeps the default's, as the backend's own check does.
-pub fn saved(state_dir: &Path, key: &str) -> Option<Geometry> {
-    let text = std::fs::read_to_string(state_dir.join("config.json")).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    parse(value.get(key)?)
+/// The geometry `window` was saved with in `config.json` in `state_dir`, read now, or `None` when
+/// there is none to read ([`BootstrapConfig::window_geometry`]).
+#[cfg(test)]
+fn saved(state_dir: &Path, window: SavedWindow) -> Option<Geometry> {
+    BootstrapConfig::load(state_dir).window_geometry(window)
 }
 
-fn parse(value: &Value) -> Option<Geometry> {
-    let object = value.as_object()?;
-    let number = |key: &str| -> Option<i64> {
-        match object.get(key)? {
-            Value::Number(n) => n.as_i64(),
-            Value::String(s) => s.trim().parse().ok(),
-            _ => None,
-        }
-    };
-    let width = number("width").and_then(|v| u32::try_from(v).ok()).filter(|v| *v > 0).unwrap_or(BUILT_IN.width);
-    let height = number("height").and_then(|v| u32::try_from(v).ok()).filter(|v| *v > 0).unwrap_or(BUILT_IN.height);
-    Some(Geometry {
-        x: number("x_pos").and_then(|v| i32::try_from(v).ok()).unwrap_or(BUILT_IN.x),
-        y: number("y_pos").and_then(|v| i32::try_from(v).ok()).unwrap_or(BUILT_IN.y),
-        width,
-        height,
-    })
+/// The geometry `window` was last saved with, as the windows read the settings (`ui_state`).
+pub fn saved_now<R: tauri::Runtime, M: tauri::Manager<R>>(manager: &M, window: SavedWindow) -> Option<Geometry> {
+    crate::ui_state::slices(manager).windows.of(window)
 }
 
 /// Where the window goes. `fallback` is the monitor used when the saved place is on none of
@@ -129,8 +110,8 @@ fn monitor(m: &tauri::Monitor) -> Monitor {
 
 /// Moves and sizes the hidden main window to its saved place. Failures are logged; the window
 /// then shows where it was made (centred).
-pub fn apply(window: &tauri::WebviewWindow, state_dir: &Path) {
-    apply_saved(window, saved(state_dir, MAIN_KEY), window);
+pub fn apply(window: &tauri::WebviewWindow) {
+    apply_saved(window, saved_now(window, SavedWindow::Main), window);
 }
 
 /// Moves and sizes the hidden `window` to `saved`. `near` is the window whose monitor it goes to
@@ -200,29 +181,34 @@ mod tests {
 
     #[test]
     fn the_built_in_geometry_is_the_backends_default() {
-        let schema = include_str!("../../native/core/src/config/schema.rs");
-        assert!(schema.contains(r#"("MAIN_WINDOW_GEOMETRY", json!({ "x_pos": 0, "y_pos": 0, "width": 870, "height": 654 }))"#));
-        // The settings window's starts the same, so its first time is a first launch's (#1236).
-        assert!(schema.contains(r#"("SETTINGS_WINDOW_GEOMETRY", json!({ "x_pos": 0, "y_pos": 0, "width": 870, "height": 654 }))"#));
+        // The core's reader checks it against both windows' default settings.
         assert_eq!(BUILT_IN, g(0, 0, 870, 654));
     }
 
     #[test]
-    fn the_saved_geometry_is_read_like_the_backend_reads_it() {
-        assert_eq!(parse(&serde_json::json!({ "x_pos": 40, "y_pos": -20, "width": 900, "height": 700 })), Some(g(40, -20, 900, 700)));
-        assert_eq!(parse(&serde_json::json!({ "x_pos": "40", "y_pos": "30", "width": "900", "height": "700" })), Some(g(40, 30, 900, 700)));
-        assert_eq!(parse(&serde_json::json!({ "x_pos": 1.5, "y_pos": null, "width": 0, "height": "x" })), Some(BUILT_IN));
-        assert_eq!(parse(&serde_json::json!([1, 2])), None);
-        let dir = std::env::temp_dir().join(format!("vrct-window-placement-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(saved(&dir, MAIN_KEY), None, "no config.json");
-        std::fs::write(dir.join("config.json"), r#"{"MAIN_WINDOW_GEOMETRY":{"x_pos":5,"y_pos":6,"width":700,"height":500},
+    fn each_window_reads_its_own_saved_geometry() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(saved(dir.path(), SavedWindow::Main), None, "no config.json");
+        std::fs::write(dir.path().join("config.json"), r#"{"MAIN_WINDOW_GEOMETRY":{"x_pos":5,"y_pos":6,"width":700,"height":500},
             "SETTINGS_WINDOW_GEOMETRY":{"x_pos":50,"y_pos":60,"width":800,"height":600}}"#).unwrap();
-        assert_eq!(saved(&dir, MAIN_KEY), Some(g(5, 6, 700, 500)));
-        // Each window reads its own.
-        assert_eq!(saved(&dir, SETTINGS_KEY), Some(g(50, 60, 800, 600)));
-        std::fs::write(dir.join("config.json"), "not json").unwrap();
-        assert_eq!(saved(&dir, MAIN_KEY), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved(dir.path(), SavedWindow::Main), Some(g(5, 6, 700, 500)));
+        assert_eq!(saved(dir.path(), SavedWindow::Settings), Some(g(50, 60, 800, 600)));
+        std::fs::write(dir.path().join("config.json"), "not json").unwrap();
+        assert_eq!(saved(dir.path(), SavedWindow::Main), None);
+    }
+
+    /// Each window goes where the shell holds its place now: the saved one at launch, then the one
+    /// the run sends. The settings window keeps a place of its own (#1236).
+    #[cfg(not(windows))]
+    #[test]
+    fn each_window_goes_where_the_shell_holds_its_place_now() {
+        let app = crate::ui_state::mock::app(r#"{"MAIN_WINDOW_GEOMETRY":{"x_pos":5,"y_pos":6,"width":700,"height":500}}"#);
+        assert_eq!(saved_now(&app, SavedWindow::Main), Some(g(5, 6, 700, 500)));
+        assert_eq!(saved_now(&app, SavedWindow::Settings), None, "never saved");
+        let mut live = crate::ui_state::slices(&app);
+        live.windows.settings = Some(g(50, 60, 800, 600));
+        crate::ui_state::mock::run_sends(&app, &live);
+        assert_eq!(saved_now(app.handle(), SavedWindow::Settings), Some(g(50, 60, 800, 600)));
+        assert_eq!(saved_now(&app, SavedWindow::Main), Some(g(5, 6, 700, 500)));
     }
 }

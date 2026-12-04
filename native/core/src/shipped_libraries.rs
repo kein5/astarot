@@ -8,7 +8,7 @@
 //! System32, which cannot read the chat reading's model, and the overlay found no OpenVR at all.
 //!
 //! The packages ship the CPU build of ONNX Runtime only. The GPU builds are fetched when the user
-//! asks for them, with their consent (decision 2 (c) of docs/voice-stack/core-integration.md):
+//! asks for them, with their consent (decision 2 (c) of docs/internals/core-integration.md):
 //! the CUDA build where an NVIDIA driver is, and the DirectML build on Windows. They are set up
 //! like the voice conversion runtimes, under `<settings>/vc_runtimes`
 //! (`astarot_voice_conversion::runtime`). The CUDA build also comes with the RVC GPU runtime. When
@@ -25,7 +25,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use serde_json::Value;
+use astarot_onnx_runtime::Build;
+use crate::config::bootstrap::BootstrapConfig;
 use astarot_voice_conversion::runtime::{self as runtimes, InstalledLibraries, Target};
 
 /// ONNX Runtime 1.31.0, the official CPU build, inside `_internal`.
@@ -54,7 +55,8 @@ pub struct GpuBuild {
     /// Its ONNX Runtime library.
     pub library: PathBuf,
     /// The libraries to load before it: NVIDIA's for the CUDA build, DirectML for the DirectML
-    /// build. The system's loader does not look for them beside the library.
+    /// build ([`Build::dependencies`], the list the RVC worker loads too). The system's loader does
+    /// not look for them beside the library.
     pub dependencies: Vec<PathBuf>,
 }
 
@@ -63,29 +65,28 @@ pub struct GpuBuild {
 pub fn gpu_builds(state_dir: &Path) -> Vec<GpuBuild> {
     let Some(target) = Target::current() else { return Vec::new() };
     let root = state_dir.join(RUNTIMES_FOLDER);
-    let build = |device, found: InstalledLibraries| GpuBuild {
+    let build = |device, build: Build, found: InstalledLibraries| GpuBuild {
         device,
-        library: found.lib.join(runtimes::onnx_runtime_library(target)),
-        dependencies: runtimes::dependencies(&found.runtime).iter().map(|name| found.lib.join(name)).collect(),
+        library: build.library_in(&found.lib),
+        dependencies: build.dependencies_in(&found.lib),
     };
     let mut builds = Vec::new();
     if let Some(found) = runtimes::cuda_libraries(&root, target).into_iter().next() {
-        builds.push(build("cuda", found));
+        builds.push(build("cuda", Build::Cuda, found));
     }
     if target == Target::Windows
         && let Some(found) = runtimes::directml_libraries(&root)
     {
-        builds.push(build("directml", found));
+        builds.push(build("directml", Build::DirectMl, found));
     }
     builds
 }
 
-/// The device the saved settings run the local translation on, as `config.json` holds it. The
-/// settings are checked later, against the devices of the library loaded here.
+/// The device the saved settings run the local translation on, as `config.json` holds it
+/// ([`BootstrapConfig`]). The settings are checked later, against the devices of the library
+/// loaded here.
 fn saved_device(state_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(state_dir.join("config.json")).ok()?;
-    let saved: Value = serde_json::from_str(&text).ok()?;
-    saved.get("SELECTED_TRANSLATION_COMPUTE_DEVICE")?.get("device")?.as_str().map(str::to_owned)
+    BootstrapConfig::load(state_dir).translation_compute_device().map(str::to_owned)
 }
 
 /// What a start loads.
@@ -111,13 +112,27 @@ fn choose(app_dir: &Path, state_dir: &Path) -> Choice {
         None if shipped.is_file() => (Some((shipped, Vec::new())), "shipped".to_string()),
         None => (None, "not shipped".to_string()),
     };
-    let openvr = Some(crate::resources::locate(app_dir, OPENVR)).filter(|path| path.is_file());
+    let openvr = shipped_openvr(app_dir);
     let openvr_state = if openvr.is_some() { "shipped" } else { "not shipped" };
     Choice {
         onnx_runtime,
         gpu: gpu.map(|build| build.device),
         openvr,
         line: format!("Libraries: ONNX Runtime {onnx_state}, OpenVR {openvr_state}"),
+    }
+}
+
+/// The OpenVR client library the app ships, when it is there.
+fn shipped_openvr(app_dir: &Path) -> Option<PathBuf> {
+    Some(crate::resources::locate(app_dir, OPENVR)).filter(|path| path.is_file())
+}
+
+/// Points OpenVR at the client library the app ships, for a run that starts no backend and so
+/// never calls [`use_libraries`]: the uninstaller's `--steamvr-unregister` (#1384). The library is
+/// looked for in `astarot-openvr-client` only (#1347), which knows the shipped file from here.
+pub fn use_openvr_library(app_dir: &Path) {
+    if let Some(openvr) = shipped_openvr(app_dir) {
+        astarot_openvr_client::use_library(openvr);
     }
 }
 
@@ -201,6 +216,20 @@ mod tests {
     }
 
     #[test]
+    fn a_run_without_a_backend_finds_the_shipped_openvr_library() {
+        // The uninstaller's `--steamvr-unregister` (#1384): the overlay finds the library only
+        // where astarot-openvr-client looks (#1347).
+        let app = tempfile::tempdir().unwrap();
+        assert_eq!(shipped_openvr(app.path()), None);
+        let shipped = app.path().join("_internal").join(OPENVR);
+        std::fs::create_dir_all(shipped.parent().unwrap()).unwrap();
+        std::fs::write(&shipped, b"").unwrap();
+        assert_eq!(shipped_openvr(app.path()), Some(shipped.clone()));
+        use_openvr_library(app.path());
+        assert!(astarot_openvr_client::candidates().contains(&shipped), "{:?}", astarot_openvr_client::candidates());
+    }
+
+    #[test]
     fn missing_libraries_are_reported() {
         let dir = tempfile::tempdir().unwrap();
         let choice = choose(dir.path(), dir.path());
@@ -258,8 +287,8 @@ mod tests {
         let lib = state.path().join(RUNTIMES_FOLDER).join(runtimes::ONNX_CUDA).join("lib");
         let (library, dependencies) = choice.onnx_runtime.unwrap();
         assert_eq!(library, lib.join(runtimes::onnx_runtime_library(target)));
-        assert_eq!(dependencies, runtimes::dependencies(&cuda).iter().map(|name| lib.join(name)).collect::<Vec<_>>());
-        assert!(!dependencies.is_empty());
+        assert_eq!(dependencies, Build::Cuda.dependencies_in(&lib));
+        assert!(!dependencies.is_empty() && dependencies.iter().all(|path| path.is_file()), "{dependencies:?}");
         assert_eq!(choice.gpu, Some("cuda"));
         assert_eq!(choice.line, "Libraries: ONNX Runtime the cuda build set up for translation, OpenVR not shipped");
 
@@ -276,6 +305,30 @@ mod tests {
             assert_eq!(choice.onnx_runtime, Some((lib.join("onnxruntime.dll"), vec![lib.join("DirectML.dll")])));
             assert_eq!(choice.gpu, Some("directml"));
             assert_eq!(gpu_builds(state.path()).iter().map(|build| build.device).collect::<Vec<_>>(), ["cuda", "directml"]);
+        }
+    }
+
+    /// The library names of `runtime` past ONNX Runtime's own (its first archive).
+    fn names_after_onnx_runtime(runtime: &runtimes::Runtime) -> std::collections::BTreeSet<String> {
+        runtime.libraries[1..].iter().flat_map(|library| library.members.iter().map(|(_, name)| name.clone())).collect()
+    }
+
+    #[test]
+    fn the_runtimes_set_up_bring_what_onnx_runtime_loads_first() {
+        // The one list of what each build needs loaded first is astarot-onnx-runtime's (#1347),
+        // for the app and the RVC worker alike; the runtimes the app sets up bring exactly those
+        // files beside ONNX Runtime.
+        let Some(target) = Target::current() else { return };
+        let wanted = |build: Build| build.dependencies().iter().map(|name| name.to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names_after_onnx_runtime(&runtimes::onnx_cuda_runtime(target)), wanted(Build::Cuda));
+        assert_eq!(names_after_onnx_runtime(&runtimes::rvc_runtime(target, true)), wanted(Build::Cuda));
+        assert!(names_after_onnx_runtime(&runtimes::rvc_runtime(target, false)).is_empty());
+        if target == Target::Windows {
+            assert_eq!(names_after_onnx_runtime(&runtimes::onnx_directml_runtime()), wanted(Build::DirectMl));
+        }
+        for runtime in [runtimes::onnx_cuda_runtime(target), runtimes::rvc_runtime(target, true)] {
+            let first: Vec<&str> = runtime.libraries[0].members.iter().map(|(_, name)| name.as_str()).collect();
+            assert!(first.contains(&runtimes::onnx_runtime_library(target)) && first.contains(&astarot_onnx_runtime::CUDA_PROVIDER), "{first:?}");
         }
     }
 

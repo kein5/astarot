@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use astarot_net_transport::{Cancel, Socket};
 use rustls::ServerConfig;
 
 pub use page::{build_overlay_html, ObsPageSettings};
@@ -41,8 +42,6 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_HANDLERS: usize = 16;
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// How long a request's read or write waits before it tries again.
-const WAIT_STEP: Duration = Duration::from_millis(10);
 /// Python's `http.server` limits: a 64 KiB line and 100 headers.
 const MAX_LINE: usize = 65536;
 const MAX_HEADERS: usize = 100;
@@ -100,66 +99,25 @@ fn parse_python_ip(host: &str) -> bool {
     address.parse::<std::net::Ipv6Addr>().is_ok()
 }
 
+/// A request in progress, as the accept loop sees it. It holds no copy of the socket: the
+/// worker owns the only one, and the cut is the socket's [`Cancel`], a flag.
+///
+/// A second handle made by `try_clone` can be inherited on Windows (rust-lang/rust#70719), and
+/// every child process the app starts takes every handle it can inherit. A child started while
+/// a request was open kept the connection after the request ended, and reset it when the child
+/// exited (#1073).
 struct Handler {
-    stream: TcpStream,
     deadline: Instant,
-    cut: Arc<AtomicBool>,
+    cut: Cancel,
     done: Arc<AtomicBool>,
     worker: JoinHandle<()>,
 }
 
 impl Handler {
-    /// End the request: its worker gives up at its next read.
+    /// End the request: its worker gives up at its next read or write, or within 20 ms while
+    /// it waits for one, and closes the connection.
     fn cut(&self) {
-        self.cut.store(true, Ordering::SeqCst);
-        Listening::interrupt(&self.stream);
-    }
-}
-
-/// The request's socket, in non-blocking mode, so that a cut request ends promptly on
-/// every platform: on Windows, shutting a socket down from another thread does not
-/// wake a read blocked on it. (A socket timeout is no way out there either: after a
-/// timed-out read or write, Windows leaves the socket in an undefined state.) A read
-/// or write that cannot go on waits in short steps and fails after `timeout`.
-struct Watched {
-    stream: TcpStream,
-    cut: Arc<AtomicBool>,
-    timeout: Duration,
-}
-
-impl Watched {
-    fn wait<T>(&self, mut attempt: impl FnMut(&TcpStream) -> io::Result<T>) -> io::Result<T> {
-        let give_up = Instant::now() + self.timeout;
-        loop {
-            if self.cut.load(Ordering::SeqCst) {
-                return Err(io::ErrorKind::ConnectionAborted.into());
-            }
-            match attempt(&self.stream) {
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    if Instant::now() >= give_up {
-                        return Err(io::ErrorKind::TimedOut.into());
-                    }
-                    thread::sleep(WAIT_STEP);
-                }
-                result => return result,
-            }
-        }
-    }
-}
-
-impl Read for Watched {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.wait(|mut stream| stream.read(buf))
-    }
-}
-
-impl Write for Watched {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.wait(|mut stream| stream.write(buf))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.cut.cancel();
     }
 }
 
@@ -374,32 +332,34 @@ fn admit(stream: TcpStream, listening: &Arc<Listening>, shared: &Arc<Shared>, id
         return;
     }
     let timeout = *shared.request_timeout.lock().unwrap_or_else(|e| e.into_inner());
-    // Reads and writes wait in short steps (see `Watched`); the request's own timeout
-    // still applies to each of them.
-    let ready = stream.set_nonblocking(true).is_ok();
-    let Ok(control) = stream.try_clone() else { return };
-    if !ready {
+    // The request's socket is in non-blocking mode, so that a cut request ends promptly on
+    // every platform: on Windows, shutting a socket down from another thread does not wake a
+    // read blocked on it, and after a timed-out read or write Windows leaves the socket in an
+    // undefined state. Its reads and writes wait with poll (WSAPoll) instead, in slices that
+    // look at the cut (astarot_net_transport::Socket, #1343); the request's own timeout still
+    // applies to each of them.
+    if stream.set_nonblocking(true).is_err() {
         Listening::interrupt(&stream);
         return;
     }
-    let cut = Arc::new(AtomicBool::new(false));
+    let cut = Cancel::new();
     let done = Arc::new(AtomicBool::new(false));
     let finished = done.clone();
     let shared = shared.clone();
-    let watched = Watched { stream, cut: cut.clone(), timeout };
+    let mut watched = Socket::new(stream, cut.clone());
+    watched.set_read_wait(Some(timeout));
+    watched.set_write_wait(Some(timeout));
+    // A worker that cannot start drops its closure, and with it the connection.
     let spawned = thread::Builder::new().name("obs_http_request".into()).spawn(move || {
         handle(watched, &shared);
         finished.store(true, Ordering::SeqCst);
     });
-    match spawned {
-        Ok(worker) => {
-            handlers.insert(id, Handler { stream: control, deadline: Instant::now() + timeout, cut, done, worker });
-        }
-        Err(_) => Listening::interrupt(&control),
+    if let Ok(worker) = spawned {
+        handlers.insert(id, Handler { deadline: Instant::now() + timeout, cut, done, worker });
     }
 }
 
-fn handle(stream: Watched, shared: &Shared) {
+fn handle(stream: Socket, shared: &Shared) {
     let result = match &shared.tls {
         Some(config) => match rustls::ServerConnection::new(config.clone()) {
             Ok(connection) => {
