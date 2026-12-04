@@ -6,7 +6,7 @@
 //! (tauri-plugin-opener 2.7.2, src/scope.rs); these tests use the same matcher.
 use serde_json::Value;
 
-const CAPABILITIES: [(&str, &str); 7] = [
+const CAPABILITIES: [(&str, &str); 8] = [
     ("default.json", include_str!("../capabilities/default.json")),
     ("settings-window.json", include_str!("../capabilities/settings-window.json")),
     ("vrct_capability.json", include_str!("../capabilities/vrct_capability.json")),
@@ -14,6 +14,7 @@ const CAPABILITIES: [(&str, &str); 7] = [
     ("caption-overlay.json", include_str!("../capabilities/caption-overlay.json")),
     ("vr-panel.json", include_str!("../capabilities/vr-panel.json")),
     ("companion.json", include_str!("../capabilities/companion.json")),
+    ("avatar-overlay.json", include_str!("../capabilities/avatar-overlay.json")),
 ];
 
 fn parse(text: &str) -> Value {

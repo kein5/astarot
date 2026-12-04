@@ -38,6 +38,8 @@ pub(super) struct Audio {
     overrun: AtomicBool,
     playback: Mutex<Playback>,
     output: mpsc::SyncSender<Chunk>,
+    /// The avatar hears the tone of what is played (#977).
+    cues: Arc<super::avatar_cues::Cues>,
 }
 
 impl Audio {
@@ -160,6 +162,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     }
     let (output, chunks) = mpsc::sync_channel(64);
+    let cues = Arc::clone(&state.lock().unwrap().cues);
     let audio = Arc::new(Audio {
         stopped: AtomicBool::new(false),
         sending: AtomicBool::new(false),
@@ -167,6 +170,7 @@ pub(super) fn start(core: &Arc<Core>, data: &Value) -> Reply {
         overrun: AtomicBool::new(false),
         playback: Mutex::default(),
         output,
+        cues,
     });
     {
         let mut state = state.lock().unwrap();
@@ -228,9 +232,13 @@ pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
             return invalid(UiErrorCode::TalkAutomaticTurns.as_str());
         }
         talk.end_turn();
+        // The user's turn is over: the avatar thinks until the answer plays (#977).
+        state.cues.hear(super::avatar_cues::Happening::TurnEnded);
     } else {
         audio.interrupt();
         talk.interrupt();
+        // The user stopped the answer: the avatar listens again, whether or not audio played.
+        state.cues.hear(super::avatar_cues::Happening::Stopped);
     }
     ok(true)
 }
@@ -408,7 +416,10 @@ fn play(
         }
         let chunk = match chunks.recv_timeout(Duration::from_millis(20)) {
             Ok(chunk) => chunk,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                audio.cues.idle_tick();
+                continue;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
 
@@ -444,6 +455,9 @@ fn play(
             }
             return Err(UiErrorCode::TalkOutputFailed.as_str());
         }
+        // A muted chunk counts as played for the avatar too, without a tone: it speaks with its
+        // mouth shut and listens again once the answer is over, rather than thinking on.
+        audio.cues.played(if muted { &[] } else { &chunk.bytes }, RATE);
         bytes += chunk.bytes.len() as u64;
         if let Some(talk) = talk.upgrade() {
             talk.played(&item, bytes / BYTES_PER_MS);

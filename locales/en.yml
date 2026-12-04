@@ -207,6 +207,11 @@ common_error:
         caption_overlay_update_failed: "The desktop captions could not be updated. They may show older lines until the next update works."
         caption_overlay_no_monitor: "No monitor was found to show the desktop captions on. Check that a display is connected, then turn desktop captions off and on again."
         caption_overlay_unsupported: "Desktop captions cannot be shown on this desktop."
+        avatar_overlay_open_failed: "The AI's avatar window could not be opened. Turn the AI's avatar off and on again under Talk AI in Settings."
+        avatar_overlay_update_failed: "The AI's avatar could not be updated. Its face may stop until the next update works."
+        avatar_overlay_close_failed: "The AI's avatar window could not be closed. Restart ASTAROT to remove it."
+        avatar_overlay_no_monitor: "No monitor was found to show the AI's avatar on. Check that a display is connected."
+        avatar_overlay_unsupported: "The AI's avatar cannot be shown on this desktop."
         vr_panel_open_failed: "The VR panel window could not be opened. Turn the VR panel off and on again in Settings."
     request_404: "This operation is not available. Restart ASTAROT and try again."
     request_423: "The operation could not run because another one was still in progress. Wait for it to finish, then try again."
@@ -3825,6 +3830,46 @@ talk_ai:
     local_vision:
         label: "Show this server the screen"
         desc: "Turn this on when the model on your server takes images, as Qwen3-Omni does. Then \"Screen sharing\" can send it pictures of the screen, each time after you consent."
+    # The AI's avatar (#977): the user's VRM, shown in a corner of the screen during a conversation. Folded.
+    avatar:
+        title: "The AI's avatar"
+        desc: "Shows your conversation partner as a VRM model of your own in a corner of the screen. Its face and mouth follow the emotion and the voice of each answer."
+        # The fold's line: on or off, and the chosen file's name.
+        status_on: "Shown · {{file}}"
+        status_off: "Not shown · {{file}}"
+        enable:
+            label: "Show the AI's avatar during a conversation"
+            desc: "While you talk with Talk AI, the avatar stands in a corner of the screen. Clicks go through it to the window below. It does not show during a proxy conversation."
+        model:
+            label: "VRM file"
+            desc: "The model to show (a .vrm file). ASTAROT only reads the file on your PC and sends it nowhere. Check the model's terms of use to see whether you may use it."
+            placeholder: "Choose a VRM file or enter its path"
+            none: "No file chosen"
+            not_vrm: "Choose a file whose name ends in .vrm."
+            invalid: "The path cannot hold line breaks or other control characters, or spaces at either end."
+            too_long: "The path can be up to 1,024 characters long."
+        corner:
+            label: "Where it stands"
+            desc: "The corner of the screen the main window is on."
+            bottom_right: "Bottom right"
+            bottom_left: "Bottom left"
+        size:
+            label: "Size"
+            desc: "How tall the avatar is, as a share of the screen's height."
+            value: "{{percent}}% of the screen's height"
+            default: "{{percent}}% of the screen's height (default)"
+        note: "The face follows the emoji in the answer's words (the emoji Irodori-TTS reads) and how loud and high the answer's voice is. The avatar shows on the PC's screen only, not in VR."
+        # The avatar's window could not show the model (src-tauri/src/avatar_overlay.rs, scene.ts).
+        problem:
+            avatar_overlay_model_missing: "The AI's avatar's VRM file was not found. Choose the file again under Talk AI → The AI's avatar in Settings."
+            avatar_overlay_model_too_large: "The AI's avatar's VRM file is too large (up to 256 MB). Choose a smaller model."
+            avatar_overlay_model_unreadable: "The AI's avatar's VRM file could not be read. Check that no other app holds it open."
+            avatar_overlay_model_invalid: "The chosen file is not a VRM file. Choose a .vrm file."
+            avatar_model_not_vrm: "The chosen file could not be read as a VRM model. Choose a VRM 0.x or 1.0 file."
+            avatar_model_external_image: "This VRM file uses images outside the file. Choose a VRM that carries its images inside it."
+            avatar_model_images_too_large: "This VRM file's images are too large to show (up to 8192 pixels each way). Choose a model with smaller textures."
+            avatar_model_unreadable: "The AI's avatar could not be shown. The VRM file may be damaged, or your PC cannot draw it."
+            other: "The AI's avatar could not be shown."
     conversation:
         title: "Conversation"
     # The partner chosen, beside Start (#1540); it is chosen in the "Who you talk with" fold below.

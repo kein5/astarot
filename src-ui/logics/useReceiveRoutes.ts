@@ -34,6 +34,8 @@ import "./flow/useIoFlow";
 import "./flow/useGpuMemory";
 // A toggle of the user's avatar (#382): the main window sets the switch or chooses the language it names.
 import "./avatarParameters/useAvatarParameterControl";
+// The cues of the AI's avatar on the screen (#977), which AvatarOverlayController hands to its window.
+import "./avatarOverlay/useTalkAiAvatar";
 // The log's messages and notices, and the meters.
 import { failSentMessageLog } from "./common/useMessage";
 import "./common/useVolume";

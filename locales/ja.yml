@@ -207,6 +207,11 @@ common_error:
         caption_overlay_update_failed: "デスクトップ字幕を更新できませんでした。次の更新がうまくいくまで前の行が残ることがあります。"
         caption_overlay_no_monitor: "デスクトップ字幕を出すモニターが見つかりませんでした。画面がつながっているか確かめてから、デスクトップ字幕をいったんオフにしてオンにしてください。"
         caption_overlay_unsupported: "このデスクトップではデスクトップ字幕を表示できません。"
+        avatar_overlay_open_failed: "AIの姿のウィンドウを開けませんでした。設定の「おしゃべりAI」で「AIの姿」をオフにしてからオンにしてください。"
+        avatar_overlay_update_failed: "AIの姿の表情を更新できませんでした。次の更新がうまくいくまで、表情が止まることがあります。"
+        avatar_overlay_close_failed: "AIの姿のウィンドウを閉じられませんでした。ASTAROTを再起動すると消えます。"
+        avatar_overlay_no_monitor: "AIの姿を表示する画面が見つかりません。ディスプレイがつながっているか確かめてください。"
+        avatar_overlay_unsupported: "このデスクトップではAIの姿を表示できません。"
         vr_panel_open_failed: "VRパネルのウィンドウを開けませんでした。設定でVRパネルをいったんオフにしてからオンにしてください。"
     request_404: "この操作は利用できません。ASTAROTを再起動してもう一度お試しください。"
     request_423: "別の処理が続いているため、操作できませんでした。処理が終わってからもう一度お試しください。"
@@ -3814,6 +3819,46 @@ talk_ai:
     local_vision:
         label: "このサーバーに画面を見せる"
         desc: "サーバーで動かしているモデルが画像を受けるとき（Qwen3-Omniなど）にオンにします。オンにすると、「画面の共有」でこのサーバーに画面の絵を送れます。送るのは、そのたびに同意したあとだけです。"
+    # AIの姿（#977）。利用者のVRMを、対話の間だけ画面の隅に出す。折りたたむ。
+    avatar:
+        title: "AIの姿"
+        desc: "用意したVRMのモデルで、対話の相手を画面の隅に表示します。返事の感情と声に合わせて表情と口が動きます。"
+        # 折りたたみの行。オンかオフかと、選んだファイルの名前。
+        status_on: "表示する・{{file}}"
+        status_off: "表示しない・{{file}}"
+        enable:
+            label: "対話の間はAIの姿を表示する"
+            desc: "おしゃべりAIと対話している間だけ、画面の隅にAIの姿を出します。クリックは下のウィンドウにそのまま届きます。代理会話のときは出しません。"
+        model:
+            label: "VRMのファイル"
+            desc: "表示するモデルのファイル（.vrm）です。ファイルはお使いのPCで読むだけで、どこにも送りません。使ってよいかはモデルの利用条件で確かめてください。"
+            placeholder: "VRMのファイルを選ぶか、場所を入力"
+            none: "ファイル未選択"
+            not_vrm: "「.vrm」で終わるファイルを選んでください。"
+            invalid: "ファイルの場所に、改行などの制御文字や前後の空白は使えません。"
+            too_long: "ファイルの場所は1,024文字までです。"
+        corner:
+            label: "表示する場所"
+            desc: "メインウィンドウがある画面のどの隅に出すかです。"
+            bottom_right: "右下"
+            bottom_left: "左下"
+        size:
+            label: "大きさ"
+            desc: "画面の高さに対するAIの姿の高さです。"
+            value: "画面の高さの{{percent}}%"
+            default: "画面の高さの{{percent}}%（既定）"
+        note: "表情は返事の文字にある絵文字（Irodori-TTSと同じ絵文字）と、返事の声の大きさと高さに合わせて動きます。表示するのはPCの画面だけで、VRの中には出しません。"
+        # 姿のウィンドウがモデルを表示できなかったとき（src-tauri/src/avatar_overlay.rs、scene.ts）。
+        problem:
+            avatar_overlay_model_missing: "AIの姿のVRMのファイルが見つかりません。設定の「おしゃべりAI」の「AIの姿」でファイルを選び直してください。"
+            avatar_overlay_model_too_large: "AIの姿のVRMのファイルが大きすぎます（256 MBまで）。小さいモデルを選んでください。"
+            avatar_overlay_model_unreadable: "AIの姿のVRMのファイルを読めませんでした。ほかのアプリが開いていないか確かめてください。"
+            avatar_overlay_model_invalid: "選んだファイルはVRMではありません。VRMのファイル（.vrm）を選んでください。"
+            avatar_model_not_vrm: "選んだファイルはVRMのモデルとして読めませんでした。VRM 0.xか1.0のファイルを選んでください。"
+            avatar_model_external_image: "このVRMのファイルはファイルの外にある画像を使っています。画像をファイルに含めたVRMを選んでください。"
+            avatar_model_images_too_large: "このVRMのファイルの画像は大きすぎて表示できません（縦横8192ピクセルまで）。テクスチャの小さいモデルを選んでください。"
+            avatar_model_unreadable: "AIの姿を表示できませんでした。VRMのファイルが壊れているか、お使いのPCではこの描画ができません。"
+            other: "AIの姿を表示できませんでした。"
     conversation:
         title: "対話"
     # 「対話を始める」の横に出す、選んだ相手（#1540）。相手は下の「対話の相手」の折りたたみで選ぶ。

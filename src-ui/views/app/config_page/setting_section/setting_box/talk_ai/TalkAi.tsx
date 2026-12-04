@@ -31,6 +31,7 @@ import * as catalogStyles from "../advanced_settings/VoiceSettings.css.ts";
 import { Badge, Button, Card, CardFooter, CardHeader, CardTitle, Select, SelectOption, Switch, TextField } from "astarot-segal";
 import { TalkAiConsentDialog, TalkAiScreenDialog } from "./TalkAiDialogs";
 import { TalkAiProxy } from "./TalkAiProxy";
+import { TalkAiAvatar } from "./TalkAiAvatar";
 import * as styles from "./TalkAi.css.ts";
 
 // The words of a code the core sent, or the general sentence with the code. A server of the user's
@@ -48,6 +49,7 @@ export const talkErrorText = (t: TFunction, code: string, local = false): string
 // consent of its own (talkAi.ts). While a conversation runs, the settings it was started with stay
 // as they are: the core ends a conversation when one of them changes. The proxy conversation
 // (#1564), an experimental feature, has its section right under the conversation's while it is on.
+// The AI's avatar on the screen (#977) is set once too, in a fold of its own at the end.
 export const TalkAi = () => {
     const { t } = useI18n();
     const { view, read } = useTalkAiSession();
@@ -77,6 +79,7 @@ export const TalkAi = () => {
                 <ScreenSharing />
                 <Providers onStart={() => setConsenting(true)} />
                 <Behavior />
+                <TalkAiAvatar />
                 {consenting && selected && <TalkAiConsentDialog provider={selected} output={view.output}
                     device={view.output === "virtual_mic" ? virtualMic : null} onClose={() => setConsenting(false)} />}
             </div>

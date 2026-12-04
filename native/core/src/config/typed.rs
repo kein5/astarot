@@ -627,6 +627,14 @@ groups! {
         proxy_options: ProxyOptions = TALK_AI_PROXY_OPTIONS,
         /// The version of the first-run notice the user acknowledged.
         proxy_notice_ack: i64 = TALK_AI_PROXY_NOTICE_ACK,
+        /// The AI's avatar shows on the screen during a conversation (#977).
+        avatar_overlay: bool = TALK_AI_AVATAR_OVERLAY,
+        /// The user's VRM file; empty for none yet.
+        avatar_model: String = TALK_AI_AVATAR_MODEL,
+        /// `bottom_right` or `bottom_left`.
+        avatar_corner: String = TALK_AI_AVATAR_CORNER,
+        /// The avatar's height, in percent of the screen's work area.
+        avatar_size: i64 = TALK_AI_AVATAR_SIZE,
     }
 
     /// The app itself: updates, usage events, model downloads and the notices still to show.

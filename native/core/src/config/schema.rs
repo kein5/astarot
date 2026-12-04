@@ -974,6 +974,12 @@ pub fn keys() -> Vec<Key> {
         })),
         // The version of the first-run notice the user acknowledged; 0 for none yet.
         key("TALK_AI_PROXY_NOTICE_ACK", int_in(0, 1_000)),
+        // The AI's avatar on the screen (#977): whether it shows during a conversation, the user's
+        // VRM file, the corner it stands in and its height as a share of the screen's.
+        key("TALK_AI_AVATAR_OVERLAY", b()),
+        key("TALK_AI_AVATAR_MODEL", managed(Ty::Str, false, |v, _| v.as_str().is_some_and(crate::controller::talk_ai::valid_avatar_model))),
+        key("TALK_AI_AVATAR_CORNER", managed(Ty::Str, false, |v, _| matches!(v.as_str(), Some("bottom_right" | "bottom_left")))),
+        key("TALK_AI_AVATAR_SIZE", int_in(20, 80)),
         // What the settings menu and the main switches show (#554). It changes no feature.
         immediate("USAGE_PRESETS", usage_presets()),
         // Where the app is used (#1569): what the settings show for VR and for the desktop. It
@@ -1285,6 +1291,10 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("TALK_AI_PROXY_LOCAL_URL", json!("http://127.0.0.1:11434/v1")),
         ("TALK_AI_PROXY_OPTIONS", crate::controller::talk_ai::proxy_options_default()),
         ("TALK_AI_PROXY_NOTICE_ACK", json!(0)),
+        ("TALK_AI_AVATAR_OVERLAY", json!(false)),
+        ("TALK_AI_AVATAR_MODEL", json!("")),
+        ("TALK_AI_AVATAR_CORNER", json!("bottom_right")),
+        ("TALK_AI_AVATAR_SIZE", json!(40)),
         // A new install starts with translation in both environments, as the first-run setup leaves
         // it when it is skipped; an update keeps what it showed (Config::migrate_usage_presets).
         ("USAGE_PRESETS", json!(["translation"])),
