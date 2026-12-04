@@ -986,6 +986,22 @@ test("the recognition model's card says when its VAD could not be started, until
     assert.deepEqual(said(), []);
 });
 
+// A model's card shows one of its files at a time: a VAD missed with another of its files is still said.
+test("the card says a VAD missed with another file of the same model, whichever file it shows", async context => {
+    const file = (id: string, type: string) => model(id, { name: `ASR · ${type}`, speech: { name: "asr", label: "ASR", type, default: type === "q8_0" } });
+    const p = await catalogPage(context, {
+        catalog: catalogOf([file("asr-q8", "q8_0"), file("asr-q4", "q4_k"),
+            model("vad", { target: "vad", name: "VAD · F32", total_bytes: 1258291, destination: "models/vad", artifacts: [{ filename: "vad.gguf", size: 1258291 }] })]),
+        state: { observation_id: "1", jobs: {}, downloaded: {} } });
+    const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
+    const said = () => texts(cardNamed(p.draw(props), "ASR"), "p").filter(line => line.startsWith("model_downloads.with_vad_failed"));
+    assert.ok(findIn(cardNamed(p.draw(props), "ASR"), node => node.type === kitStandIns.Select), "one card for both files");
+    assert.deepEqual(said(), []);
+    // Started with the Q4_K file; the card shows the Q8_0 one.
+    p.workflow.missed["asr-q4"] = { id: "vad", code: "download_busy", before: null };
+    assert.equal(said().length, 1);
+});
+
 test("a VAD on the PC is checked after the recognition model, and a set one is left alone", async context => {
     const props = { targets: ["asr", "vad"], expected: { asr: { model: "" }, vad: { model: "" } } };
     const review = async (given: object, drawn: object = props) => {

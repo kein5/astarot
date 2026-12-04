@@ -376,12 +376,26 @@ test("an answer that comes once the step has gone or another took its place chan
     const s = await setup(t);
     let started!: (reply: IpcReply) => void;
     s.replies[RUN_START] = [new Promise<IpcReply>(resolve => { started = resolve; })];
-    await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false, expected: { model: "" } } }, "a1");
     s.jobs({ asr: { job_id: "a1", phase: "ready" } });
     stopDomains(s.runtime.store);
     started(acceptedBy(RUN_START, "vad", "v1", "20"));
     await settled();
     assert.deepEqual([s.workflow.downloadWorkflow.get("steps"), s.workflow.downloadWorkflow.get("missed")], [{}, {}]);
+
+    // The read after a busy refusal is answered after the core stopped: nothing is sent, nothing is said.
+    const read = await setup(t);
+    let reread!: (reply: IpcReply) => void;
+    read.replies[RUN_START] = [busy];
+    read.replies["/get/data/model_download_state"] = [new Promise<IpcReply>(resolve => { reread = resolve; })];
+    await read.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+    read.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await settled();
+    stopDomains(read.runtime.store);
+    reread({ ok: false, reason: "stopped" });
+    await settled();
+    assert.equal(read.runs().length, 1);
+    assert.deepEqual([read.workflow.downloadWorkflow.get("steps"), read.workflow.downloadWorkflow.get("missed")], [{}, {}]);
 
     // A new download of the recognition model took the step's place: the old start's refusal is not its.
     const replaced = await setup(t);
@@ -482,4 +496,43 @@ test("a later download of the model waits for its own answers, not the earlier o
     apply2.answer({ ok: true, endpoint: "/run/apply_model_download", status: 200, result: null });
     await settled();
     assert.equal(applies.runs().at(-1)?.[0], RUN_START);
+});
+
+// A read after a busy refusal that failed does not show that nothing is under way: the start is not
+// sent again on the state the UI held before, and the card says why.
+test("a VAD start is not sent again when the read after a busy refusal fails", async t => {
+    const cases: [string, IpcReply, string][] = [
+        ["refused", { ok: false, reason: "refused", endpoint: "/get/data/model_download_state", status: 423, result: { error_code: "request_locked" } }, "request_locked"],
+        ["no answer", { ok: false, reason: "unconfirmed" }, "request_unconfirmed"],
+        ["not sent", { ok: false, reason: "not_sent" }, "backend_unavailable"],
+    ];
+    for (const [label, read, code] of cases) {
+        const s = await setup(t);
+        s.replies[RUN_START] = [busy];
+        s.replies["/get/data/model_download_state"] = [read];
+        await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false } }, "a1");
+        s.jobs({ asr: { job_id: "a1", phase: "ready" } });
+        await settled();
+        await settled();
+        assert.equal(s.runs().length, 1, label);
+        assert.deepEqual(s.workflow.downloadWorkflow.get("missed"), { asr: { id: "vad", code, before: null } }, label);
+        assert.deepEqual(s.workflow.downloadWorkflow.get("steps"), {}, label);
+    }
+});
+
+// The review's consent covered the VAD: a start the core took is followed, and applied once ready,
+// even when a later download of the recognition model took the step's place before its answer came.
+test("a VAD start the core took is followed though a later download of the recognition model took the step's place", async t => {
+    const s = await setup(t);
+    let started!: (reply: IpcReply) => void;
+    s.replies[RUN_START] = [new Promise<IpcReply>(resolve => { started = resolve; })];
+    await s.follow({ id: "asr", target: "asr", companion: { id: "vad", version: "7", onPc: false, expected: { model: "" } } }, "a1");
+    s.jobs({ asr: { job_id: "a1", phase: "ready" } });
+    await s.follow({ id: "asr", target: "asr", apply: { model: "" } }, "a2", "30");
+    started(acceptedBy(RUN_START, "vad", "v1", "31"));
+    await settled();
+    assert.equal(s.workflow.downloadWorkflow.get("steps").asr?.job, "a2", "the later download keeps its step");
+    s.answered();
+    s.jobs({ asr: { job_id: "a2", phase: "downloading" }, vad: { job_id: "v1", phase: "ready" } }, "32");
+    assert.deepEqual(s.runs().at(-1), ["/run/apply_model_download", { id: "vad", job_id: "v1", expected: { model: "" } }]);
 });

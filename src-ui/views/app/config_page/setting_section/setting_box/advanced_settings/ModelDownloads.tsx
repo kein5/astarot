@@ -463,6 +463,8 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
             {guidance.map(line => <p key={line}>{line}</p>)}
         </Fold>;
         // What runs comes first, with its own actions; the card's actions follow, as before.
+        const missedVad = String(expected?.vad?.model ?? "").trim() ? undefined : family.rows.map(entry => missed[entry.id])
+            .find(item => !!item && (state.jobs[item.id]?.job_id ?? null) === item.before);
         const run = <>
             {jobView(current, true)}
             {others.map(entry => jobView(entry, false))}
@@ -472,12 +474,10 @@ export const ModelDownloads = ({ targets, expected, blocked = false, deviceMode 
                 const vadJob = vad && state.jobs[vad.id];
                 return vad && vadJob && (activePhases.includes(vadJob.phase) || vadJob.phase === "ready" || vadJob.phase === "failed") ? jobView(vad, false) : null;
             })()}
-            {/* The VAD that could not be started with this model (#517): why, and where to get it, while
-                no VAD is set and the VAD has no job of its own since. */}
-            {missed[current.id] && !String(expected?.vad?.model ?? "").trim()
-                && (state.jobs[missed[current.id].id]?.job_id ?? null) === missed[current.id].before
-                && <p role="alert">{t("model_downloads.with_vad_failed", { reason: resolveErrorText(t, missed[current.id].code, "model_download"),
-                    section: t("model_catalog.group.vad") })}</p>}
+            {/* The VAD that could not be started with a file of this model (#517), whichever file the card
+                shows now: why, and where to get it, while no VAD is set and the VAD has no job of its own since. */}
+            {missedVad && <p role="alert">{t("model_downloads.with_vad_failed", { reason: resolveErrorText(t, missedVad.code, "model_download"),
+                section: t("model_catalog.group.vad") })}</p>}
             <div className={styles.actions}>
                 {choosesInput ? <InputChoice name={label} id={current.id} used={usedFor} waiting={inputsWait} disabled={busy}
                     className={press} onChoose={source => assign(current, version, source)} />
