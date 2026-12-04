@@ -79,7 +79,24 @@ export interface RouteSources {
     readonly routes: CoreRouteSwitches;
     // The reason each main switch cannot be turned on now (switchBlocks.ts), by its id.
     readonly blocks: Readonly<Partial<Record<InputSwitchId | "translation", string>>>;
+    // The output volumes (TTS_OUTPUT_VOLUME and RVC_OUTPUT_VOLUME, #1837): one of OUTPUT_VOLUMES.
+    readonly volumes: Readonly<Record<OutputVolumeId, OutputVolume>>;
 }
+
+// --- Output volumes ---
+
+// The volumes the core plays text to speech and the converted voice at (#1837, decision 2 (a) of
+// #1835): small, medium (as recorded, the default) and large, in percent. The VR panel offers them
+// beside the routes; nothing else changes them yet.
+export const OUTPUT_VOLUMES = Object.freeze([50, 100, 200] as const);
+export type OutputVolume = (typeof OUTPUT_VOLUMES)[number];
+export const OUTPUT_VOLUME_LEVELS: Readonly<Record<OutputVolume, "small" | "medium" | "large">> = Object.freeze({ 50: "small", 100: "medium", 200: "large" });
+export const DEFAULT_OUTPUT_VOLUME: OutputVolume = 100;
+export type OutputVolumeId = "tts" | "rvc";
+export const OUTPUT_VOLUME_IDS: readonly OutputVolumeId[] = Object.freeze(["tts", "rvc"]);
+export const isOutputVolume = (value: unknown): value is OutputVolume => OUTPUT_VOLUMES.includes(value as OutputVolume);
+// A saved value read as one of the steps: anything else (none yet) is the default, as the core reads it.
+export const outputVolumeOf = (value: unknown): OutputVolume => isOutputVolume(value) ? value : DEFAULT_OUTPUT_VOLUME;
 
 // One route as the panel draws it. translate: whether the route takes the translation now;
 // pending: a switch it reads is changing; block: why it cannot be turned on (a reason of
@@ -152,6 +169,7 @@ export type RouteChange =
     | { readonly kind: "toggle"; readonly endpoint: "send_message_to_vrc" | "overlay_small_log" | "overlay_large_log"; readonly on: boolean }
     | { readonly kind: "voice_settings"; readonly value: Readonly<Record<string, string>> }
     | { readonly kind: "route_switches"; readonly value: Readonly<Partial<Record<CoreRouteId, { on?: boolean; translate?: boolean }>>> }
+    | { readonly kind: "output_volume"; readonly id: OutputVolumeId; readonly value: OutputVolume }
     | { readonly kind: "stop_voice" };
 
 // An input that is on but changing may be stopping ("stop all" pressed just before): it is asked on
@@ -340,11 +358,14 @@ export const somethingRuns = (s: RouteSources): boolean =>
     (["transcription_send", "transcription_receive", "ocr", "tts", "rvc"] as const).some(id => s.switches[id].on || s.switches[id].pending);
 
 // What the panel asks the main window for (vr-panel-route): a route's switch or its translation, a
-// preset, or stopping everything. The shell checks the same shape (src-tauri/src/vr_panel_state.rs).
+// preset, stopping everything, or an output volume (#1837, decision 5 (a): an event to the main
+// window, which sends the setting as its own request). The shell checks the same shape
+// (src-tauri/src/vr_panel_state.rs).
 export type VrRouteAction =
     | { readonly route: RouteId; readonly part: "on" | "translate"; readonly value: boolean }
     | { readonly preset: string }
-    | { readonly stop_all: true };
+    | { readonly stop_all: true }
+    | { readonly volume: OutputVolumeId; readonly value: OutputVolume };
 
 export const parseVrRouteAction = (payload: unknown): VrRouteAction | null => {
     if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
@@ -357,6 +378,9 @@ export const parseVrRouteAction = (payload: unknown): VrRouteAction | null => {
     }
     if (only("preset") && typeof fields.preset === "string" && ROUTE_PRESET_IDS.includes(fields.preset)) return { preset: fields.preset };
     if (only("stop_all") && fields.stop_all === true) return { stop_all: true };
+    if (only("volume", "value") && OUTPUT_VOLUME_IDS.includes(fields.volume as OutputVolumeId) && isOutputVolume(fields.value)) {
+        return { volume: fields.volume as OutputVolumeId, value: fields.value };
+    }
     return null;
 };
 
@@ -364,21 +388,25 @@ export const parseVrRouteAction = (payload: unknown): VrRouteAction | null => {
 export const actionChanges = (s: RouteSources, action: VrRouteAction): RouteChange[] => {
     if ("stop_all" in action) return stopAllChanges(s);
     if ("preset" in action) return presetChanges(s, action.preset);
+    // A volume already so is written too: a change of it sent before may still be on its way.
+    if ("volume" in action) return [{ kind: "output_volume", id: action.volume, value: action.value }];
     return routeChanges(s, action.route, action.part, action.value);
 };
 
-// What the VR panel shows (mirrored as VrRoutes): each route, which preset the routes are as, and
-// whether "stop all" has something to stop.
+// What the VR panel shows (mirrored as VrRoutes): each route, which preset the routes are as,
+// whether "stop all" has something to stop, and the output volumes.
 export interface VrRoutes {
     readonly routes: RouteStates;
     readonly preset: string | null;
     readonly running: boolean;
+    readonly volumes: Readonly<Record<OutputVolumeId, OutputVolume>>;
 }
 
 export const vrRoutesOf = (s: RouteSources): VrRoutes => ({
     routes: routeStates(s),
     preset: ROUTE_PRESETS.find(preset => presetMatches(s, preset))?.id ?? null,
     running: somethingRuns(s),
+    volumes: s.volumes,
 });
 
 const OFF_ROUTE: RouteState = Object.freeze({ on: false, translate: false, pending: false, block: null });
@@ -386,4 +414,5 @@ export const INITIAL_VR_ROUTES: VrRoutes = Object.freeze({
     routes: Object.freeze(Object.fromEntries(ROUTE_IDS.map(id => [id, UNAVAILABLE_ROUTES.includes(id) ? { ...OFF_ROUTE, block: "unavailable" } : OFF_ROUTE]))) as RouteStates,
     preset: null,
     running: false,
+    volumes: Object.freeze({ tts: DEFAULT_OUTPUT_VOLUME, rvc: DEFAULT_OUTPUT_VOLUME }),
 });

@@ -16,6 +16,7 @@ export const is_on = style({});
 export const is_disabled = style({});
 export const locked = style({});
 export const sides = style({});
+export const column = style({});
 export const side = style({});
 export const pair = style({});
 export const pair_side = style({});
@@ -31,6 +32,10 @@ export const output = style({});
 export const output_icon = style({});
 export const output_label = style({});
 export const status = style({});
+export const volumes = style({});
+export const volume = style({});
+export const volume_icon = style({});
+export const level = style({});
 // The class is named switch; the name is a word of the language, so it is exported as switch_.
 export const switch_ = style({}, "switch");
 
@@ -69,6 +74,7 @@ globalStyle(locked, { margin: 0, fontSize: "16px", color: vars.primary_200_color
 
 // ---- The two sides ----
 globalStyle(sides, { flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "16px" });
+globalStyle(column, { minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", gap: "6px" });
 globalStyle(side, { minWidth: 0, display: "flex", flexDirection: "column", gap: "6px" });
 // The side's heading is its language pair, a button that opens the language window.
 globalStyle(pair, {
@@ -117,3 +123,15 @@ globalStyle(`${switch_}::after`, {
 });
 globalStyle(`${switch_}.${is_on}`, { backgroundColor: vars.primary_500_color });
 globalStyle(`${switch_}.${is_on}::after`, { left: "auto", right: "4px", backgroundColor: vars.dark_basic_text_color });
+
+// ---- The output volumes (#1837) ----
+// Both outputs on one row at the foot of the receive side: each its mark, then small, medium and
+// large, the one in use lilac. Every step is a 56px laser target.
+globalStyle(volumes, { marginTop: "auto", display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "12px" });
+globalStyle(volume, { minWidth: 0, display: "flex", alignItems: "center", gap: "4px" });
+globalStyle(volume_icon, { width: "26px", height: "26px", flexShrink: 0, marginRight: "2px", fill: "currentColor", color: vars.primary_300_color });
+globalStyle(level, {
+    flex: 1, minWidth: 0, minHeight: "56px", padding: "0 2px", borderRadius: "12px", backgroundColor: vars.dark_850_color,
+    color: vars.dark_basic_text_color, fontSize: "16px", fontWeight: 700, lineHeight: 1.2, textAlign: "center", overflowWrap: "anywhere",
+});
+globalStyle(`${level}.${is_on}`, { backgroundColor: vars.primary_800_color, boxShadow: `inset 0 0 0 2px ${vars.primary_300_color}` });

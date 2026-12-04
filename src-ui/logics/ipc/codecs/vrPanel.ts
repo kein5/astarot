@@ -49,6 +49,8 @@ const MIRRORED_DATA: Readonly<Record<string, Check>> = {
         routes: mapOf(object({ on: boolean, translate: boolean, pending: boolean, block: nullable(string) })),
         preset: nullable(string),
         running: boolean,
+        // The output volumes (#1837), in percent.
+        volumes: object({ tts: number, rvc: number }),
     }),
 };
 

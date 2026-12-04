@@ -7,7 +7,7 @@ import { settingAtomOf } from "../configs/config_page_setter/ui_config_setter.ts
 import { setMainSwitch } from "../main/useMainFunction.ts";
 import { send as sendVoice, voice } from "../voice/useVoice.ts";
 import { rvcSwitchAtom, ttsSwitchAtom, voiceControls } from "../voice/useVoiceControls.ts";
-import { actionChanges, DEFAULT_CORE_ROUTES, parseVrRouteAction, vrRoutesOf } from "./routeSwitches.ts";
+import { actionChanges, DEFAULT_CORE_ROUTES, outputVolumeOf, parseVrRouteAction, vrRoutesOf } from "./routeSwitches.ts";
 import type { CoreRouteSwitches, InputSwitchId, RouteChange, RouteSources, VrRoutes } from "./routeSwitches.ts";
 
 // The VR panel's route switches as the main window holds them (#1077): what the panel shows
@@ -45,6 +45,7 @@ const sourcesOf = (get: Getter): RouteSources => {
         voice: { mode: settings.mode, mic_mode: settings.mic_mode, conversion: settings.conversion, direct_policy: settings.direct_policy },
         routes: isCoreRoutes(routes) ? routes : DEFAULT_CORE_ROUTES,
         blocks: reasons,
+        volumes: { tts: outputVolumeOf(get(settingAtomOf("TtsOutputVolume")).data), rvc: outputVolumeOf(get(settingAtomOf("RvcOutputVolume")).data) },
     };
 };
 
@@ -65,6 +66,9 @@ const run = async (change: RouteChange): Promise<boolean> => {
     if (change.kind === "toggle") {
         return (await requestCommand(`/set/${change.on ? "enable" : "disable"}/${change.endpoint}`)).ok;
     }
+    if (change.kind === "output_volume") {
+        return (await requestCommand(`/set/data/${change.id}_output_volume`, change.value)).ok;
+    }
     apply(change);
     return true;
 };
@@ -73,7 +77,7 @@ const run = async (change: RouteChange): Promise<boolean> => {
 // settings pause the main features.
 const onlyStops = (change: RouteChange): boolean => change.kind === "stop_voice" || (change.kind === "switch" && !change.on);
 
-const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" }>): void => {
+const apply = (change: Exclude<RouteChange, { kind: "route_switches" | "toggle" | "output_volume" }>): void => {
     switch (change.kind) {
         case "switch": {
             // The voice switches' presses have no direction (useVoiceControls.ts). An off presses
@@ -135,10 +139,18 @@ const routesPaused = (): boolean => {
 };
 
 // A press of the panel's routes (vr-panel-route), with the state of the moment. One of another shape
-// does nothing. `paused`: the settings pause the main features, so only "stop all" is taken.
+// does nothing. `paused`: the settings pause the main features, so only "stop all" and a volume are
+// taken.
 export const runVrRouteAction = (payload: unknown, paused = false): boolean => {
     const action = parseVrRouteAction(payload);
-    if (!action || (paused && !("stop_all" in action))) return false;
+    if (!action || (paused && !("stop_all" in action) && !("volume" in action))) return false;
+    // A volume starts nothing and waits for no route: it is sent at once, also while the settings or
+    // an update pause the routes, and the core's answer is the setting's (the main window's own
+    // request, #1837 decision 5 (a)).
+    if ("volume" in action) {
+        void run({ kind: "output_volume", id: action.volume, value: action.value }).catch(console.error);
+        return true;
+    }
     const store = getDefaultStore();
     const changesNow = () => actionChanges(sourcesOf(target => store.get(target)), action);
     if ("stop_all" in action) {

@@ -336,6 +336,9 @@ export interface SettingValues {
 
     // RouteSwitches (#1077): the core's switches of the routes that had none.
     RouteSwitches: CoreRouteSwitches;
+    // TTS_OUTPUT_VOLUME and RVC_OUTPUT_VOLUME (#1837): 50, 100 or 200 percent.
+    TtsOutputVolume: number;
+    RvcOutputVolume: number;
 }
 
 export type SettingName = keyof SettingValues;

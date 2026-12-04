@@ -118,3 +118,28 @@ test("stop all always works, and the presets mark the one in use and wait while 
     press(idleStop);
     assert.deepEqual(idle.sent, [["vr-panel-route", { stop_all: true }]]);
 });
+
+// #1837: under what the user receives, the volumes of text to speech and of the voice changer, each
+// small, medium or large, the one in use pressed. A press asks the main window (vr-panel-route),
+// which sends the setting; a volume starts nothing, so it is not locked while the settings are open.
+test("the volumes of text to speech and the voice changer are pressed at their steps, also while the settings are open", async () => {
+    const view = await routeWindow({ volumes: { tts: 200, rvc: 100 } }, { configOpen: true });
+    const element = nodesIn(view.body).find(node => typeof node.type === "function" && "volumes" in node.props);
+    assert.ok(element, "the volumes are drawn");
+    assert.deepEqual(element.props.volumes, { tts: 200, rvc: 100 });
+    const drawn = drawWith(hooks(), element);
+    assert.equal(drawn.props["aria-label"], "vr_panel.routes.volume.title");
+    const groups = nodesIn(drawn).filter(node => node.props?.role === "group");
+    assert.deepEqual(groups.map(node => [node.props["data-volume"], node.props["aria-label"]]), [
+        ["tts", `vr_panel.routes.volume.name ${JSON.stringify({ output: "vr_panel.routes.volume.outputs.tts" })}`],
+        ["rvc", `vr_panel.routes.volume.name ${JSON.stringify({ output: "vr_panel.routes.volume.outputs.rvc" })}`],
+    ]);
+    const steps = groups.map(group => nodesIn(group).filter(node => node.type === "button"));
+    assert.deepEqual(steps.map(buttons => buttons.map(button => [button.props.children, button.props["aria-pressed"], button.props["aria-disabled"]])), [
+        [["vr_panel.routes.volume.levels.small", false, undefined], ["vr_panel.routes.volume.levels.medium", false, undefined], ["vr_panel.routes.volume.levels.large", true, undefined]],
+        [["vr_panel.routes.volume.levels.small", false, undefined], ["vr_panel.routes.volume.levels.medium", true, undefined], ["vr_panel.routes.volume.levels.large", false, undefined]],
+    ]);
+    press(steps[0][0]);
+    press(steps[1][2]);
+    assert.deepEqual(view.sent, [["vr-panel-route", { volume: "tts", value: 50 }], ["vr-panel-route", { volume: "rvc", value: 200 }]]);
+});
