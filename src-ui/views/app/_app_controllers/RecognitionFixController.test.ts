@@ -1007,7 +1007,8 @@ test("a repair done meanwhile leaves the other switch's language choice to turn 
     s.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["en", "ja"] });
     find(s.render(), node => node.type === "select")?.props.onChange({ target: { value: "en" } });
     s.click("use_language");
-    s.open(SEND, { reason: "speech_server_busy" });
+    // The Mic input dialog, as drawn before the repair closed it: its close event comes a task later.
+    const dialog = find(s.open(SEND, { reason: "speech_server_busy" }), node => node.type === kitStandIns.Dialog);
     s.state.jobs = { "reazonspeech-v2-q8": { job_id: "new", phase: "ready" } };
     s.render();
     s.render();
@@ -1017,10 +1018,29 @@ test("a repair done meanwhile leaves the other switch's language choice to turn 
     s.render();
     assert.deepEqual(s.events, [["close"], ["success", "recognition_fix.model_back"], ["send", true]]);
     assert.equal(s.render(), null);
+    dialog?.props.onOpenChange(false);
     s.state.realtime = { server: "bundled", mic: { language: "ja" }, speaker: { language: "en" } };
     s.render();
     s.render();
     assert.deepEqual(s.events.filter(event => event[0] === "receive"), [["receive", true]]);
+});
+
+// Dismissing a dialog of a switch drops a language choice of that switch, which would otherwise turn
+// it on once saved; a choice of the other switch is not this dialog's.
+test("dismissing a dialog drops a language choice of its own switch only", async context => {
+    for (const [label, endpoint, receive] of [["the other switch's", SEND, 1], ["its own switch's", RECEIVE, 0]] as const) {
+        const s = await fixture(context);
+        s.open(RECEIVE, { reason: "realtime_language_unsupported", languages: ["en", "ja"] });
+        find(s.render(), node => node.type === "select")?.props.onChange({ target: { value: "en" } });
+        s.click("use_language");
+        s.open(endpoint, { reason: "speech_server_busy" });
+        s.click("close");
+        assert.equal(s.render(), null, label);
+        s.state.realtime = { server: "bundled", mic: { language: "ja" }, speaker: { language: "en" } };
+        s.render();
+        s.render();
+        assert.equal(s.events.filter(event => event[0] === "receive").length, receive, label);
+    }
 });
 
 // #517 (on a real PC, 2026-12-04): with the model's file removed, the offer said it was on the PC,

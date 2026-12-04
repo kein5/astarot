@@ -202,7 +202,14 @@ export const RecognitionFixController = () => {
 
     if (!request) return null;
     const fix = request;
-    const cancel = () => { chosen.current = null; close(); setRequest(null); };
+    // Dismissed: a language chosen for this switch no longer turns it on. One chosen for the other
+    // switch still does: that choice's dialog closed when it was made, and this dialog's own close
+    // event may come a task after this dialog was closed by its repair (#517).
+    const cancel = () => {
+        if (chosen.current?.fix.source === fix.source) chosen.current = null;
+        close();
+        setRequest(null);
+    };
     const openSetting = (settingId: string) => {
         cancel();
         openSettings({ page: "transcription", target: settingId });
