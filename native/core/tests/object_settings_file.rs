@@ -1088,3 +1088,225 @@ fn translation_settings_only_a_newer_version_reads_stay_as_they_were_and_an_olde
     assert_eq!(entry(dir.path(), "SELECTED_TARGET_LANGUAGES"), languages("SELECTED_TARGET_LANGUAGES", &targets));
     assert_eq!(entry(dir.path(), "SELECTED_TRANSLATION_COMPUTE_DEVICE"), DEVICE_DEFAULT);
 }
+
+// The recognition settings: realtime recognition's server, model, dictionary and inputs, and the
+// recognition services' keys.
+
+/// The realtime settings of a new install: the bundled server (#1266), nothing chosen yet.
+const REALTIME_DEFAULT: &str = r#"    "REALTIME_ASR_SETTINGS": {
+        "version": 1,
+        "server": "bundled",
+        "base_url": "http://127.0.0.1:8080",
+        "model": "",
+        "vocabulary": {
+            "builtin": true,
+            "terms": []
+        },
+        "mic": {
+            "language": "ja",
+            "endpoint": null,
+            "follow_default": true
+        },
+        "speaker": {
+            "language": "auto",
+            "endpoint": null,
+            "follow_default": true
+        }
+    },"#;
+
+/// The same, with the external server: what a file saved before #1266 keeps.
+fn realtime_external_default() -> String {
+    REALTIME_DEFAULT.replace(r#""server": "bundled""#, r#""server": "external""#)
+}
+
+#[test]
+fn a_new_install_saves_the_default_realtime_settings_and_no_recognition_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), None, |_| {});
+    assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), REALTIME_DEFAULT);
+    let text = std::fs::read_to_string(dir.path().join("config.json")).unwrap();
+    assert!(!text.contains(r#""TRANSCRIPTION_AUTH_KEYS""#), "the keys are in the key store, not the file:\n{text}");
+}
+
+#[test]
+fn saved_realtime_settings_keep_their_checks_form_and_a_change_keeps_that_form() {
+    let dir = tempfile::tempdir().unwrap();
+    // Saved by an earlier version, or by hand: the fields in another order, without the version,
+    // with the switch #1396 retired, an address that is the same server written another way, terms
+    // to be made canonical (the second is the first's written form again), a threshold written
+    // with a trailing zero, a microphone that does not follow the Device page and a pinned output.
+    let saved = r#"{"REALTIME_ASR_SETTINGS": {
+        "speaker": {"follow_default": false, "endpoint": {"serial": "18446744073709551615", "media_class": "Audio/Sink", "name": "alsa_output.usb", "cookie": "42"}, "language": "en"},
+        "vad_threshold": 0.30,
+        "start_server": true,
+        "vocabulary": {"terms": ["  Avatar   Name = あ , い ", "avatar name=x"], "removed": ["  Friends+ "], "builtin": false},
+        "model": "large v3",
+        "silence_duration_ms": 600,
+        "base_url": " http://localhost:8081/",
+        "server": "external",
+        "mic": {"follow_devices": false, "language": "en-US"}
+    }}"#;
+    run(dir.path(), Some(saved), |_| {});
+    let kept = r#"    "REALTIME_ASR_SETTINGS": {
+        "version": 1,
+        "server": "external",
+        "base_url": "http://127.0.0.1:8081",
+        "model": "large v3",
+        "vocabulary": {
+            "builtin": false,
+            "terms": [
+                "Avatar Name=あ,い"
+            ],
+            "removed": [
+                "Friends+"
+            ]
+        },
+        "silence_duration_ms": 600,
+        "vad_threshold": 0.3,
+        "mic": {
+            "language": "en-US",
+            "endpoint": null,
+            "follow_default": true,
+            "follow_devices": false
+        },
+        "speaker": {
+            "language": "en",
+            "endpoint": {
+                "cookie": "42",
+                "serial": "18446744073709551615",
+                "name": "alsa_output.usb",
+                "media_class": "Audio/Sink"
+            },
+            "follow_default": false
+        }
+    },"#;
+    assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), kept);
+
+    // A start leaves them as they are.
+    run(dir.path(), None, |ui| {
+        assert_eq!(ui.ok("/get/data/realtime_asr_settings", None)["vad_threshold"], json!(0.3));
+    });
+    assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), kept);
+
+    // The settings page sends a whole new value: the bundled server, a pinned microphone that
+    // still follows the Device page, terms without the built-in ones taken out, and the threshold
+    // and the silence back to their defaults.
+    run(dir.path(), None, |ui| {
+        let sent = json!({
+            "mic": {
+                "follow_devices": true,
+                "endpoint": { "media_class": "Audio/Source", "name": "alsa_input.usb", "serial": "7", "cookie": "42" },
+                "language": "auto",
+            },
+            "server": "bundled",
+            "model": "haas-ja",
+            "vocabulary": { "terms": ["猫丸=ねこまる"], "removed": [] },
+            "vad_threshold": null,
+            "speaker": { "language": "ja" },
+        });
+        let answer = ui.ok("/set/data/realtime_asr_settings", Some(sent));
+        assert_eq!(answer["base_url"], "http://127.0.0.1:8080", "a field not sent is the default");
+    });
+    assert_eq!(
+        entry(dir.path(), "REALTIME_ASR_SETTINGS"),
+        r#"    "REALTIME_ASR_SETTINGS": {
+        "version": 1,
+        "server": "bundled",
+        "base_url": "http://127.0.0.1:8080",
+        "model": "haas-ja",
+        "vocabulary": {
+            "builtin": true,
+            "terms": [
+                "猫丸=ねこまる"
+            ]
+        },
+        "mic": {
+            "language": "auto",
+            "endpoint": {
+                "cookie": "42",
+                "serial": "7",
+                "name": "alsa_input.usb",
+                "media_class": "Audio/Source"
+            },
+            "follow_default": true,
+            "follow_devices": true
+        },
+        "speaker": {
+            "language": "ja",
+            "endpoint": null,
+            "follow_default": true
+        }
+    },"#
+    );
+}
+
+#[test]
+fn a_file_saved_before_the_bundled_server_was_the_default_keeps_the_external_one() {
+    // #1266: a saved file that did not choose the bundled server itself keeps the external one,
+    // with or without realtime settings of its own.
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), Some(r#"{"UI_LANGUAGE": "ja"}"#), |_| {});
+    assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), realtime_external_default());
+
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), Some(r#"{"REALTIME_ASR_SETTINGS": {"model": "large v3"}}"#), |_| {});
+    assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), realtime_external_default().replace(r#""model": """#, r#""model": "large v3""#));
+
+    let dir = tempfile::tempdir().unwrap();
+    run(dir.path(), Some(r#"{"REALTIME_ASR_SETTINGS": {"server": "bundled"}}"#), |_| {});
+    assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), REALTIME_DEFAULT);
+}
+
+#[test]
+fn realtime_settings_only_a_newer_version_reads_stay_as_they_were_and_an_older_ones_are_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mark = astarot_core::config::NEWEST_SAVING_VERSION;
+    // A version and a server this version does not know, as a newer version might save them (#560).
+    let newer = format!(r#"{{"{mark}": "99.0.0", "REALTIME_ASR_SETTINGS": {{"version": 2, "server": "cloud", "vad_threshold": 0.50}}}}"#);
+    run(dir.path(), Some(&newer), |ui| {
+        assert_eq!(ui.ok("/get/data/realtime_asr_settings", None)["server"], "external", "this version uses its default");
+    });
+    assert_eq!(
+        entry(dir.path(), "REALTIME_ASR_SETTINGS"),
+        r#"    "REALTIME_ASR_SETTINGS": {
+        "version": 2,
+        "server": "cloud",
+        "vad_threshold": 0.50
+    },"#
+    );
+
+    let older = r#"{"REALTIME_ASR_SETTINGS": {"version": 2, "server": "cloud", "vad_threshold": 0.50}}"#;
+    run(dir.path(), Some(older), |_| {});
+    assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), realtime_external_default());
+}
+
+#[test]
+fn recognition_keys_the_store_does_not_take_stay_in_the_file_in_the_order_of_the_services() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = MemoryStore::new();
+    store.set_faults(Faults { write: true, ..Faults::default() });
+    // Saved by 0.4, in another order, with a service this version does not have and an empty key.
+    let saved = r#"{"TRANSCRIPTION_AUTH_KEYS": {"Deepgram": "dg-older", "Unknown_Whisper": "unknown", "Custom_Whisper": "", "Groq_Whisper": "gsk-older", "OpenAI_Whisper": null}}"#;
+    run_on_store(dir.path(), &store, Some(saved), |_| {});
+    assert_eq!(
+        entry(dir.path(), "TRANSCRIPTION_AUTH_KEYS"),
+        r#"    "TRANSCRIPTION_AUTH_KEYS": {
+        "Groq_Whisper": "gsk-older",
+        "Custom_Whisper": "",
+        "Deepgram": "dg-older"
+    },"#
+    );
+
+    // A key deleted while the store still refuses: the file keeps the others.
+    run_on_store(dir.path(), &store, None, |ui| {
+        assert_eq!(ui.ok("/delete/data/groq_whisper_auth_key", None), Value::Null);
+        assert_eq!(ui.ok("/get/data/deepgram_auth_key", None), "dg-older");
+    });
+    assert_eq!(
+        entry(dir.path(), "TRANSCRIPTION_AUTH_KEYS"),
+        r#"    "TRANSCRIPTION_AUTH_KEYS": {
+        "Custom_Whisper": "",
+        "Deepgram": "dg-older"
+    },"#
+    );
+}
