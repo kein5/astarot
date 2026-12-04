@@ -28,6 +28,7 @@ use crate::protocol::Reply;
 use crate::protocol::input::{DirectVoiceSettings, ObjectSetting, VoiceSettingsChange};
 use flow::{FlowState, IoTrace, IoTraces};
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +40,7 @@ use astarot_audio_routing::monitor::{MonitorOptions, MonitorSpec, MonitorTee};
 use astarot_audio_routing::mute_state::MuteState;
 use astarot_audio_routing::router::{Output, PlaybackToken};
 use astarot_audio_routing::voice_route::{MuteBus, RouteOptions, VoiceRoute};
+use astarot_audio_routing::volume::{UNITY, VolumeLevel, VolumeStage};
 use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_tts::Code as TtsCode;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
@@ -46,14 +48,14 @@ use astarot_tts::engines::EngineClient;
 use astarot_tts::in_app_voicevox::InAppVoicevox;
 use astarot_tts::listener::{ListenerMonitor, ListenerMonitors, ProcessExit};
 use astarot_tts::message_hook::{TranscriptUpdate, TranslationTarget, chat_event, microphone_event, microphone_original_event};
-use astarot_tts::playback::{AudioRouter, FirstAudio, Monitor, OutputSink};
+use astarot_tts::playback::{AudioRouter, FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
 use astarot_tts::scheduler::{BusOptions, MonitorRequest, Synthesizer};
 use astarot_tts::settings::{self as tts_settings, VoiceSettings};
-use astarot_tts::{CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
+use astarot_tts::{AudioFrame, CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions, SetupRequest};
 use astarot_voice_conversion::{Code as VcCode, DeviceRoute, DirectVoice, ManagedRoute, MicrophoneTap, SpeakFailure, VcProcess, VcRoute};
-use crate::config::{Setting, SettingValue, keys};
+use crate::config::{Config, Setting, SettingValue, keys};
 use crate::protocol::input::{DirectStart, EngineVoicesQuery, RvcAudition, TtsModelQuery, TtsOn, VcRuntimeCancel, VoiceAudition};
 use crate::voice_settings::{DirectMode, DirectSettings};
 
@@ -311,6 +313,44 @@ impl Monitor for TeeMonitor {
     }
 }
 
+/// The volume `key` holds now (`TTS_OUTPUT_VOLUME` or `RVC_OUTPUT_VOLUME`, #1835): the voice
+/// reads it at each block, so a change is heard at once. 100 once the settings are gone.
+fn volume_of(config: &Arc<Config>, key: Setting<i64>) -> VolumeLevel {
+    let config = Arc::downgrade(config);
+    Arc::new(move || config.upgrade().and_then(|config| u16::try_from(config.read(key)).ok()).unwrap_or(UNITY))
+}
+
+/// The speech the TTS output plays, at the volume of `TTS_OUTPUT_VOLUME` (#1835, decision 2 (a) of
+/// 2026-12-04), read for each frame: the output and its monitor hear it at that volume, a saved
+/// phrase's audio too. Speech through the conversion does not come here: the conversion plays it
+/// at its own volume (`RVC_OUTPUT_VOLUME`).
+struct LeveledSpeech {
+    router: AudioRouter,
+    volume: VolumeLevel,
+}
+
+impl SpeechRouter for LeveledSpeech {
+    fn play(&self, frames: Frames, device: &str, token: &CancelToken, on_first_audio: FirstAudio<'_>, monitor: Option<Arc<dyn Monitor>>) -> Result<(), TtsError> {
+        let volume = self.volume.clone();
+        let mut stage: Option<VolumeStage> = None;
+        let leveled = frames.map(move |frame| {
+            let frame = frame?;
+            let stage = stage.get_or_insert_with(|| VolumeStage::new(frame.sample_rate()));
+            let changed = match stage.apply(frame.pcm(), frame.channels(), volume()) {
+                Cow::Owned(pcm) => Some(pcm),
+                Cow::Borrowed(_) => None,
+            };
+            // The same length and format as the frame it came from, so never refused; were it,
+            // the frame would play as it came.
+            Ok(match changed {
+                Some(pcm) => AudioFrame::new(pcm, frame.sample_rate(), frame.channels()).unwrap_or(frame),
+                None => frame,
+            })
+        });
+        self.router.play(Box::new(leveled), device, token, on_first_audio, monitor)
+    }
+}
+
 /// Direct voice as the conversion speech goes through (ADR-007).
 struct Speaker(Arc<DirectVoice>);
 
@@ -372,6 +412,7 @@ impl Voice {
             let settings = weak.clone();
             let runtimes_root = env.state_dir.join("vc_runtimes");
             let taps = microphone_tap.clone();
+            let volume = volume_of(config, keys::RVC_OUTPUT_VOLUME);
             Arc::new(move |options, monitor, output| {
                 // Seed-VC ran on Python and ended with it; a start of it fails as one whose
                 // runtime is missing did.
@@ -395,6 +436,8 @@ impl Voice {
                 // may have been set up since the app started.
                 let directml = astarot_voice_conversion::runtime::directml_libraries(&runtimes_root).map(|found| found.lib);
                 let process = VcProcess::rvc(&options, &worker, directml.as_deref(), route, monitor)?;
+                // The converted voice at its own volume (#1835), speech through it too.
+                process.set_output_volume(volume.clone());
                 // Whoever holds the microphone's hearing now hears what this conversion captures.
                 let taps = taps.clone();
                 process.set_microphone_tap(Some(Arc::new(move |pcm: &[u8]| {
@@ -412,7 +455,8 @@ impl Voice {
         let factory = move |device: &str, rate: u32, channels: u16| -> Result<Box<dyn OutputSink>, TtsError> {
             Ok(Box::new(Sink(output_platform.speech_output(device, rate, channels).map_err(tts_error)?)))
         };
-        let mut options = BusOptions::new(Arc::new(AudioRouter::new(Arc::new(factory))));
+        let speech = LeveledSpeech { router: AudioRouter::new(Arc::new(factory)), volume: volume_of(config, keys::TTS_OUTPUT_VOLUME) };
+        let mut options = BusOptions::new(Arc::new(speech));
         let voicevox_places = VoicevoxPlaces {
             worker: platform.voicevox_worker(&app_dir),
             runtimes_root: env.state_dir.join("vc_runtimes"),

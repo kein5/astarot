@@ -1735,6 +1735,96 @@ fn a_worker_that_would_use_another_block_is_refused_and_a_bad_saved_block_loads_
     run.ui.stop();
 }
 
+/// The loudest sample of `bytes`.
+fn loudest(bytes: &[u8]) -> u16 {
+    samples(bytes).iter().map(|s| s.unsigned_abs()).max().unwrap_or(0)
+}
+
+#[test]
+fn speech_plays_at_its_output_volume_and_its_monitor_hears_the_same() {
+    // #1835, decision 2 (a) of 2026-12-04: the volume of the speech the TTS output plays, 50, 100
+    // or 200 percent, saved on its own and read at each block: the next sentence plays at a new
+    // volume without saving the voice settings again.
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+    assert_eq!((run.ui.ok("/get/data/tts_output_volume", None), run.ui.ok("/get/data/rvc_output_volume", None)), (json!(100), json!(100)));
+    let answer = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": server.url, "monitor": "on", "monitor_device": MONITOR }));
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(run.enable()["result"]["tts_enabled"], true);
+    let monitor = format!("monitor:{MONITOR}");
+    let spoken = |id: &str, count: usize| {
+        run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": "spoken words" })));
+        let done = |device: &str| run.voice.played().into_iter().filter(|p| p.device == device && p.closed).collect::<Vec<_>>();
+        eventually("the sentence is played and heard", || done(OUTPUT).len() == count && done(&monitor).len() == count);
+        (done(OUTPUT).pop().unwrap().bytes, done(&monitor).pop().unwrap().bytes)
+    };
+    // The fake server's tone peaks at 6000.
+    let (output, heard) = spoken("m-1", 1);
+    assert_eq!((loudest(&output), loudest(&heard)), (6000, 6000), "at 100 the speech plays as it is made");
+    assert_eq!(run.ui.ok("/set/data/tts_output_volume", Some(json!(50))), 50);
+    let (output, heard) = spoken("m-2", 2);
+    assert_eq!((loudest(&output), loudest(&heard)), (3000, 3000), "the monitor hears what the output plays");
+    assert_eq!(run.ui.ok("/set/data/tts_output_volume", Some(json!(200))), 200);
+    let (output, heard) = spoken("m-3", 3);
+    assert_eq!((loudest(&output), loudest(&heard)), (12000, 12000));
+    assert_eq!(run.status()["tts_enabled"], true, "the switch stays on");
+    // Anything but 50, 100 or 200 is refused, and the saved volume stays.
+    for bad in [json!(75), json!(0), json!(150), json!(-50), json!(400), json!("loud"), json!(null), json!(true)] {
+        let answer = run.ui.request("/set/data/tts_output_volume", Some(bad.clone()));
+        assert_eq!((error_code(&answer), answer["result"]["data"].clone()), ("VALIDATION_CONFIG_VALUE_INVALID", json!(200)), "{bad}");
+    }
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!(run.ui.saved()["TTS_OUTPUT_VOLUME"], 200);
+    run.ui.stop();
+}
+
+#[test]
+fn an_output_volume_saved_off_its_steps_loads_as_100() {
+    // Edited by hand: neither is one of the volumes the settings take.
+    let run = start(json!({ "TTS_OUTPUT_VOLUME": 75, "RVC_OUTPUT_VOLUME": "200" }), Platform::Windows);
+    assert_eq!((run.ui.ok("/get/data/tts_output_volume", None), run.ui.ok("/get/data/rvc_output_volume", None)), (json!(100), json!(100)));
+    assert_eq!(run.ui.ok("/set/data/rvc_output_volume", Some(json!(50))), 50);
+    assert_eq!(error_code(&run.ui.request("/set/data/rvc_output_volume", Some(json!(60)))), "VALIDATION_CONFIG_VALUE_INVALID");
+    run.ui.ok("/run/shutdown", None);
+    assert_eq!((run.ui.saved()["TTS_OUTPUT_VOLUME"].clone(), run.ui.saved()["RVC_OUTPUT_VOLUME"].clone()), (json!(100), json!(50)));
+    run.ui.stop();
+}
+
+#[test]
+fn the_converted_voice_plays_at_its_output_volume_and_follows_a_change_while_it_runs() {
+    // #1835, decision 2 (a) of 2026-12-04: the volume of the voice the conversion plays, read at
+    // each block: a change is heard without starting the conversion again.
+    let run = converting_run();
+    assert_eq!(run.ui.ok("/set/data/rvc_output_volume", Some(json!(200))), 200);
+    let mic = source("Mic (Realtek)").id.to_json();
+    let (_files, options) = rvc_files("convert");
+    assert_eq!(start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }))["status"], 200);
+    eventually("the conversion is verified", || run.ui.ok("/get/data/direct_voice_state", None)["conversion_verified"] == true);
+    let written = || run.voice.played().into_iter().find(|p| p.device == OUTPUT).map(|p| p.bytes).unwrap_or_default();
+    eventually("converted audio is written", || written().as_chunks::<2>().0.iter().any(|s| *s != [0, 0]));
+    // The microphone's tone peaks at 2400; the fake worker turns each sample's sign and adds one,
+    // so the converted voice peaks at 2401, and at 200 percent at twice that. Every sample is twice
+    // the worker's answer.
+    let louder: Vec<i16> = samples(&written()).into_iter().filter(|s| *s != 0).collect();
+    assert!(louder.iter().all(|s| s % 2 == 0 && (s / 2 - 1) % 100 == 0), "a sample that was not twice the worker's answer was played");
+    assert_eq!(louder.iter().map(|s| s.unsigned_abs()).max(), Some(4802));
+    // Turned down while it runs: the blocks after the change play at half the worker's answer.
+    assert_eq!(run.ui.ok("/set/data/rvc_output_volume", Some(json!(50))), 50);
+    let before = written().len();
+    // A block is at most 200 ms (19200 bytes): four blocks later, the ramp is over.
+    eventually("blocks after the change are written", || written().len() >= before + 4 * 19200);
+    let bytes = written();
+    assert!(loudest(&bytes[bytes.len() - 3840..]) <= 1201, "the last 40 ms were louder than half the worker's answer");
+    assert!(loudest(&bytes[bytes.len() - 3840..]) > 0, "the voice was not heard");
+    assert_eq!(run.voice.captures(), 1, "the conversion started again");
+    run.ui.ok("/run/stop_direct_voice", None);
+    eventually("the conversion stops", || {
+        let state = run.ui.ok("/get/data/direct_voice_state", None);
+        state["requested"] == false && state["pending"] == false
+    });
+    run.ui.stop();
+}
+
 #[test]
 fn a_conversion_that_cannot_start_says_why_and_opens_nothing() {
     let run = converting_run();

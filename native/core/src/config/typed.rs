@@ -556,6 +556,10 @@ groups! {
         /// The block an RVC conversion cuts the microphone into, in ms; 0 for the worker's
         /// choice (#531).
         rvc_block_ms: i64 = RVC_BLOCK_MS,
+        /// The volume of the speech the TTS output plays, in percent (#1835).
+        tts_output_volume: i64 = TTS_OUTPUT_VOLUME,
+        /// The volume of the voice the conversion plays, in percent (#1835).
+        rvc_output_volume: i64 = RVC_OUTPUT_VOLUME,
     }
 
     /// The bundled speech.cpp servers.

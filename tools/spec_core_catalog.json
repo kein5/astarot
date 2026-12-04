@@ -262,6 +262,26 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/tts_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/tts_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/rvc_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/rvc_output_volume",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/version",
       "wait_for_init": false,
       "immediate": false
@@ -5164,6 +5184,16 @@
       "key": "RVC_BLOCK_MS",
       "kind": "saved",
       "default": 0
+    },
+    {
+      "key": "TTS_OUTPUT_VOLUME",
+      "kind": "saved",
+      "default": 100
+    },
+    {
+      "key": "RVC_OUTPUT_VOLUME",
+      "kind": "saved",
+      "default": 100
     },
     {
       "key": "REALTIME_ASR_SETTINGS",

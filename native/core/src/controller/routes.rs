@@ -198,6 +198,15 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         }
         reply
     });
+    // Core only (#1835, decision 2 (a) of 2026-12-04): the volume of the speech the TTS output
+    // plays and of the converted voice, in percent: 50, 100 or 200, the VR panel's small, medium
+    // and large. The voice reads it at each block, so a change is heard at once, also in the
+    // middle of a sentence. Anything else is refused, and the saved volume stays.
+    for (name, key) in [("tts_output_volume", keys::TTS_OUTPUT_VOLUME), ("rvc_output_volume", keys::RVC_OUTPUT_VOLUME)] {
+        b.get(&format!("/get/data/{name}"), OPEN, key);
+        let volume = integer(core, key, UiErrorCode::ValidationConfigValueInvalid, |v, _| u16::try_from(v).is_ok_and(|v| crate::config::schema::OUTPUT_VOLUMES.contains(&v)));
+        b.add(&format!("/set/data/{name}"), OPEN, volume);
+    }
 
     // Appearance
     b.get("/get/data/version", OPEN, keys::VERSION);

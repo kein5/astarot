@@ -37,6 +37,7 @@ pub mod sync;
 pub mod tracker;
 pub mod virtual_mic;
 pub mod voice_route;
+pub mod volume;
 #[cfg(windows)]
 pub mod wasapi;
 pub mod windows_route;
