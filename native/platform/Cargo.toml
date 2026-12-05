@@ -1,0 +1,13 @@
+[package]
+name = "astarot-platform"
+version = "0.0.0"
+description = "OS integration boundaries for the CPUI ASTAROT app: tray, hotkeys, dialogs, updates, and accessibility preferences"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_platform"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }

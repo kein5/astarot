@@ -1,0 +1,699 @@
+//! Representative Settings screen built on CPUI and `segal-cpui`.
+//!
+//! Reads and writes real settings directly through `astarot_core::config::Config` in-process
+//! (no WebView IPC or JSON line protocol). Layout is based on the 860×640 Dark Studio PoC
+//! settings prototype while keeping every control backed by real persisted settings.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use astarot_core::config::{Config, keys, schema};
+use astarot_platform::Platform;
+use cpui::{Align, App, Appearance, Response, Ui, Window};
+use segal_cpui::{
+    FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, section_header, setting_group,
+    setting_row, status_readout,
+};
+use serde_json::Value;
+
+use crate::bench::BenchHooks;
+
+const SENSITIVE_KEYS: &[&str] = &[
+    "AUTH_KEYS",
+    "TRANSCRIPTION_AUTH_KEYS",
+    "WEBSOCKET_AUTH_TOKEN",
+    "OCR_PORTAL_RESTORE_TOKEN",
+];
+
+const UI_SCALING_SLIDER_MIN: u32 = 75;
+const UI_SCALING_SLIDER_MAX: u32 = 150;
+
+/// Snapshot of the settings currently displayed in [`SettingsApp`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsSnapshot {
+    pub llm_instructions: String,
+    pub font_family: String,
+    pub ui_scaling: u32,
+    pub foreground: bool,
+    pub tts_output_volume: i64,
+    pub auto_clear_message_box: bool,
+    pub show_resend_button: bool,
+    pub check_software_updates: bool,
+    pub save_count: u32,
+    pub last_error: Option<String>,
+}
+
+/// Entry shown in the virtualized configuration overview list.
+#[derive(Debug, Clone)]
+struct ConfigRow {
+    key: String,
+    display: String,
+}
+
+/// CPUI application hosting the representative ASTAROT Settings screen.
+pub struct SettingsApp {
+    config: Arc<Config>,
+    platform: Platform,
+    theme: SegalTheme,
+    font_config: FontConfig,
+    appearance_initialized: bool,
+    close_config_on_exit: bool,
+    bench: BenchHooks,
+
+    // Editable fields synchronized with `astarot_core::config::Config`.
+    llm_instructions: String,
+    persisted_llm_instructions: String,
+    font_family: String,
+    persisted_font_family: String,
+    font_options: Vec<(String, String)>,
+    ui_scaling: u32,
+    persisted_ui_scaling: u32,
+    foreground: bool,
+    tts_output_volume: i64,
+    auto_clear_message_box: bool,
+    show_resend_button: bool,
+    check_software_updates: bool,
+
+    // Diagnostics & virtualized setting list state.
+    save_count: u32,
+    status_tone: ReadoutTone,
+    status_message: String,
+    last_error: Option<String>,
+    selected_row: Option<usize>,
+    config_rows: Vec<ConfigRow>,
+}
+
+impl SettingsApp {
+    /// Creates the Settings screen wired directly to `config` and `platform`.
+    pub fn new(config: Arc<Config>, platform: Platform, font_config: FontConfig) -> Self {
+        let reduced_motion = platform.accessibility.prefers_reduced_motion();
+        let initial_scaling = config.appearance().ui_scaling;
+        let theme = SegalTheme::dark_studio()
+            .with_ui_scaling(initial_scaling)
+            .with_reduced_motion(reduced_motion);
+
+        let mut app = Self {
+            config,
+            platform,
+            theme,
+            font_config,
+            appearance_initialized: false,
+            close_config_on_exit: true,
+            bench: BenchHooks::from_env(),
+            llm_instructions: String::new(),
+            persisted_llm_instructions: String::new(),
+            font_family: String::new(),
+            persisted_font_family: String::new(),
+            font_options: Vec::new(),
+            ui_scaling: 100,
+            persisted_ui_scaling: 100,
+            foreground: false,
+            tts_output_volume: 100,
+            auto_clear_message_box: true,
+            show_resend_button: false,
+            check_software_updates: true,
+            save_count: 0,
+            status_tone: ReadoutTone::Info,
+            status_message: String::new(),
+            last_error: None,
+            selected_row: None,
+            config_rows: Vec::new(),
+        };
+        app.sync_from_config();
+        app.status_message = format!(
+            "設定を読み込みました | フォント: {} | 視差効果を減らす: {}",
+            app.font_config.summary_ja(),
+            if app.theme.motion.reduced { "有効" } else { "無効" }
+        );
+        app
+    }
+
+    /// Controls whether `Config::close` is invoked on window close (disable in tests that keep
+    /// using the shared `Arc<Config>` after driving frames).
+    #[must_use]
+    pub fn with_close_config_on_exit(mut self, close: bool) -> Self {
+        self.close_config_on_exit = close;
+        self
+    }
+
+    /// Disables opt-in benchmark environment hooks for deterministic unit/offscreen tests.
+    #[must_use]
+    pub fn with_bench_disabled(mut self) -> Self {
+        self.bench = BenchHooks::disabled();
+        self
+    }
+
+    /// Returns a snapshot of the current UI state for testing and diagnostics.
+    pub fn snapshot(&self) -> SettingsSnapshot {
+        SettingsSnapshot {
+            llm_instructions: self.llm_instructions.clone(),
+            font_family: self.font_family.clone(),
+            ui_scaling: self.ui_scaling,
+            foreground: self.foreground,
+            tts_output_volume: self.tts_output_volume,
+            auto_clear_message_box: self.auto_clear_message_box,
+            show_resend_button: self.show_resend_button,
+            check_software_updates: self.check_software_updates,
+            save_count: self.save_count,
+            last_error: self.last_error.clone(),
+        }
+    }
+
+    /// Returns the active Segal theme (reflecting live UI scaling and reduced-motion preference).
+    pub fn theme(&self) -> &SegalTheme {
+        &self.theme
+    }
+
+    /// Reloads every field and the overview list from `astarot_core::config::Config`.
+    pub fn sync_from_config(&mut self) {
+        let appearance = self.config.appearance();
+        let translation = self.config.translation();
+        let voice = self.config.voice();
+        let messages = self.config.messages();
+        let app_cfg = self.config.app();
+
+        self.llm_instructions = translation.llm_instructions.clone();
+        self.persisted_llm_instructions = translation.llm_instructions;
+
+        self.font_family = appearance.font_family.clone();
+        self.persisted_font_family = appearance.font_family;
+        self.font_options = build_font_options(&self.font_family);
+        self.font_config = FontConfig::from_user_family(&self.font_family)
+            .with_strategy(self.font_config.strategy.clone());
+
+        let scaling = appearance
+            .ui_scaling
+            .clamp(i64::from(UI_SCALING_SLIDER_MIN), i64::from(UI_SCALING_SLIDER_MAX)) as u32;
+        self.ui_scaling = scaling;
+        self.persisted_ui_scaling = scaling;
+        self.theme = SegalTheme::dark_studio()
+            .with_ui_scaling(i64::from(scaling))
+            .with_reduced_motion(self.platform.accessibility.prefers_reduced_motion());
+
+        self.foreground = appearance.foreground;
+        self.tts_output_volume = voice.tts_output_volume;
+        self.auto_clear_message_box = messages.auto_clear_message_box;
+        self.show_resend_button = appearance.show_resend_button;
+        self.check_software_updates = app_cfg.check_software_updates;
+
+        self.refresh_config_rows();
+    }
+
+    fn refresh_config_rows(&mut self) {
+        let values = self.config.values();
+        let mut rows: Vec<ConfigRow> = values
+            .into_iter()
+            .map(|(key, val)| {
+                let formatted = format_config_value(&key, &val);
+                let display = format!("{key} = {formatted}");
+                ConfigRow { key, display }
+            })
+            .collect();
+        rows.sort_by(|a, b| a.key.cmp(&b.key));
+        self.config_rows = rows;
+        if let Some(sel) = self.selected_row
+            && sel >= self.config_rows.len()
+        {
+            self.selected_row = None;
+        }
+    }
+
+    fn record_write_ok(&mut self, description: impl Into<String>) {
+        self.last_error = None;
+        self.status_tone = ReadoutTone::Active;
+        self.status_message = description.into();
+        self.refresh_config_rows();
+    }
+
+    fn record_write_err(&mut self, key_name: &str, detail: &str) {
+        let msg = format!("{key_name} の更新をコアが拒否しました: {detail}");
+        self.last_error = Some(msg.clone());
+        self.status_tone = ReadoutTone::Failed;
+        self.status_message = msg;
+    }
+
+    fn commit_llm_instructions(&mut self) {
+        if self.llm_instructions == self.persisted_llm_instructions {
+            return;
+        }
+        match self
+            .config
+            .write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone())
+        {
+            Ok(stored) => {
+                self.persisted_llm_instructions = stored;
+                self.record_write_ok("翻訳への追加指示をコアへ反映しました");
+            }
+            Err(_) => {
+                self.record_write_err(
+                    keys::LLM_TRANSLATION_INSTRUCTIONS.name(),
+                    "文字数上限超過または制御文字を含みます",
+                );
+            }
+        }
+    }
+
+    fn commit_font_family(&mut self) {
+        if self.font_family == self.persisted_font_family {
+            return;
+        }
+        match self.config.write(keys::FONT_FAMILY, self.font_family.clone()) {
+            Ok(stored) => {
+                self.persisted_font_family = stored.clone();
+                self.font_config = FontConfig::from_user_family(&stored)
+                    .with_strategy(self.font_config.strategy.clone());
+                self.record_write_ok(format!(
+                    "UI フォント設定を更新しました（{}・次回起動時に適用）",
+                    self.font_config.summary_ja()
+                ));
+            }
+            Err(_) => {
+                self.record_write_err(keys::FONT_FAMILY.name(), "値が不正です");
+            }
+        }
+    }
+
+    fn commit_ui_scaling(&mut self, ui: &mut Ui<'_>) {
+        if self.ui_scaling == self.persisted_ui_scaling {
+            return;
+        }
+        match self
+            .config
+            .write(keys::UI_SCALING, i64::from(self.ui_scaling))
+        {
+            Ok(stored) => {
+                let stored_u32 = stored.clamp(
+                    i64::from(UI_SCALING_SLIDER_MIN),
+                    i64::from(UI_SCALING_SLIDER_MAX),
+                ) as u32;
+                self.persisted_ui_scaling = stored_u32;
+                self.theme = SegalTheme::dark_studio()
+                    .with_ui_scaling(stored)
+                    .with_reduced_motion(self.platform.accessibility.prefers_reduced_motion());
+                ui.set_theme(self.theme.to_cpui_theme());
+                self.record_write_ok(format!("UI スケーリングを {stored}% に更新しました"));
+            }
+            Err(_) => {
+                self.record_write_err(keys::UI_SCALING.name(), "範囲外の数値です");
+            }
+        }
+    }
+
+    fn write_tts_volume(&mut self, percent: i64) {
+        match self.config.write(keys::TTS_OUTPUT_VOLUME, percent) {
+            Ok(stored) => {
+                self.tts_output_volume = stored;
+                self.record_write_ok(format!("読み上げの音量を {stored}% に設定しました"));
+            }
+            Err(_) => {
+                self.record_write_err(
+                    keys::TTS_OUTPUT_VOLUME.name(),
+                    "小 (50%) / 中 (100%) / 大 (200%) のみ指定できます",
+                );
+            }
+        }
+    }
+}
+
+impl App for SettingsApp {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let render_start = Instant::now();
+        let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
+
+        if !self.appearance_initialized {
+            self.appearance_initialized = true;
+            let cpui_theme = self.theme.to_cpui_theme();
+            ui.set_themes(cpui_theme, cpui_theme);
+            ui.set_appearance(Appearance::Dark);
+            ui.set_always_on_top(self.foreground);
+        }
+
+        if should_quit {
+            if self.close_config_on_exit {
+                self.config.close();
+            }
+            ui.quit();
+            return;
+        }
+
+        let theme = self.theme;
+        let config_path_text = self.config.path().display().to_string();
+        let mut clicked_volume: Option<i64> = None;
+        let mut clicked_save = false;
+        let mut clicked_reload = false;
+        let mut foreground_changed = false;
+        let mut auto_clear_changed = false;
+        let mut show_resend_changed = false;
+        let mut check_updates_changed = false;
+        let mut clicked_row: Option<usize> = None;
+        let mut list_response: Option<Response> = None;
+
+        let stripe = theme.palette.canvas.mix(theme.palette.text, 0.035);
+        let selected_bg = theme.palette.canvas.mix(theme.palette.primary, 0.24);
+        let row_count = self.config_rows.len();
+
+        ui.column()
+            .fill()
+            .p(12.0)
+            .gap(6.0)
+            .bg(theme.palette.canvas)
+            .children(|ui| {
+                // Header
+                section_header(
+                    ui,
+                    &theme,
+                    "ASTAROT 設定（CPUI 基盤）",
+                    Some("既存コアの設定をプロセス内で直接読み書きします"),
+                );
+
+                ui.row()
+                    .w_fill()
+                    .gap(theme.spacing.small)
+                    .items_center()
+                    .children(|ui| {
+                        ui.text("設定ファイル:")
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.description_text);
+                        ui.text(&config_path_text)
+                            .mono()
+                            .text_size(theme.typography.description)
+                            .text_color(theme.palette.secondary_text)
+                            .truncate();
+                    });
+
+                // Group 1: IME text input & translation prompt (first focusable widget for Tab)
+                setting_group(ui, &theme, "翻訳・日本語入力（IME 確認）", |ui| {
+                    setting_row(
+                        ui,
+                        &theme,
+                        "翻訳への追加指示",
+                        Some("LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）"),
+                        |ui| {
+                            ui.text_input(&mut self.llm_instructions)
+                                .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
+                                .w_fill();
+                        },
+                    );
+                });
+
+                // Group 2: Display, font strategy & behavior
+                setting_group(ui, &theme, "表示と読み上げ", |ui| {
+                    setting_row(
+                        ui,
+                        &theme,
+                        "UI フォント（差し替え可能）",
+                        Some("日本語優先フォント（FONT_FAMILY）"),
+                        |ui| {
+                            ui.select(&mut self.font_family, &self.font_options).w_fill();
+                        },
+                    );
+
+                    setting_row(
+                        ui,
+                        &theme,
+                        "UI スケーリング",
+                        Some("文字と余白の倍率（UI_SCALING: 75〜150%）"),
+                        |ui| {
+                            ui.row()
+                                .w_fill()
+                                .gap(theme.spacing.small)
+                                .items_center()
+                                .children(|ui| {
+                                    ui.slider(
+                                        &mut self.ui_scaling,
+                                        UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
+                                    )
+                                    .step(5);
+                                    ui.text(format_args!("{}%", self.ui_scaling))
+                                        .w(52.0)
+                                        .text_align(Align::End)
+                                        .text_color(theme.palette.secondary_text);
+                                });
+                        },
+                    );
+
+                    setting_row(
+                        ui,
+                        &theme,
+                        "読み上げの音量",
+                        Some("3 段階（TTS_OUTPUT_VOLUME: 50 / 100 / 200%）"),
+                        |ui| {
+                            ui.row().gap(theme.spacing.small).children(|ui| {
+                                for (percent, label) in [
+                                    (i64::from(schema::OUTPUT_VOLUMES[0]), "小 (50%)"),
+                                    (i64::from(schema::OUTPUT_VOLUMES[1]), "中 (100%)"),
+                                    (i64::from(schema::OUTPUT_VOLUMES[2]), "大 (200%)"),
+                                ] {
+                                    let btn = ui.button(label).small();
+                                    let resp = if self.tts_output_volume == percent {
+                                        btn.primary()
+                                    } else {
+                                        btn
+                                    };
+                                    if resp.clicked() {
+                                        clicked_volume = Some(percent);
+                                    }
+                                }
+                            });
+                        },
+                    );
+
+                    ui.row()
+                        .w_fill()
+                        .flex_wrap()
+                        .gap(theme.spacing.medium)
+                        .pt(theme.spacing.xsmall)
+                        .children(|ui| {
+                            if ui
+                                .switch(&mut self.foreground, "常に手前に表示")
+                                .changed()
+                            {
+                                foreground_changed = true;
+                            }
+                            if ui
+                                .switch(&mut self.auto_clear_message_box, "送信後にメッセージ欄をクリア")
+                                .changed()
+                            {
+                                auto_clear_changed = true;
+                            }
+                            if ui
+                                .switch(&mut self.show_resend_button, "再送信ボタンを表示")
+                                .changed()
+                            {
+                                show_resend_changed = true;
+                            }
+                            if ui
+                                .switch(&mut self.check_software_updates, "起動時に更新を確認")
+                                .changed()
+                            {
+                                check_updates_changed = true;
+                            }
+                        });
+                });
+
+                // Actions & status readout
+                ui.row()
+                    .w_fill()
+                    .gap(theme.spacing.small)
+                    .items_center()
+                    .children(|ui| {
+                        if ui.button("今すぐ保存").primary().small().clicked() {
+                            clicked_save = true;
+                        }
+                        if ui.button("コアから再読込").small().clicked() {
+                            clicked_reload = true;
+                        }
+                        ui.text(format_args!(
+                            "保存 {} 回 | 音量 {}% | 倍率 {}% | 設定 {} 件",
+                            self.save_count, self.tts_output_volume, self.ui_scaling, row_count
+                        ))
+                        .text_size(theme.typography.readout)
+                        .text_color(theme.palette.description_text);
+                    });
+
+                status_readout(ui, &theme, self.status_tone, &self.status_message);
+
+                // Virtualized list of all real core settings
+                let selected = self.selected_row;
+                let selected_label = selected
+                    .and_then(|i| self.config_rows.get(i))
+                    .map(|r| r.key.as_str())
+                    .unwrap_or("なし");
+                ui.text(format_args!(
+                    "コア設定一覧（{} 件・仮想スクロール） / 選択: {}",
+                    row_count, selected_label
+                ))
+                .text_size(theme.typography.description)
+                .text_color(theme.palette.description_text);
+
+                let resp = ui
+                    .list(row_count)
+                    .row_height(28.0)
+                    .fill()
+                    .show(|ui, i| {
+                    let bg = if selected == Some(i) {
+                        selected_bg
+                    } else if i % 2 == 1 {
+                        stripe
+                    } else {
+                        theme.palette.canvas
+                    };
+                    ui.row()
+                        .fill()
+                        .px(10.0)
+                        .gap(10.0)
+                        .items_center()
+                        .bg(bg)
+                        .children(|ui| {
+                            if ui.button("選択").small().clicked() {
+                                clicked_row = Some(i);
+                            }
+                            ui.text(&self.config_rows[i].display)
+                                .mono()
+                                .text_size(theme.typography.readout)
+                                .truncate();
+                        });
+                });
+                list_response = Some(resp);
+            });
+
+        // Apply mutations directly against `astarot_core::config::Config`.
+        self.commit_llm_instructions();
+        self.commit_font_family();
+        self.commit_ui_scaling(ui);
+
+        if let Some(vol) = clicked_volume {
+            self.write_tts_volume(vol);
+        }
+        if foreground_changed {
+            match self.config.write(keys::ENABLE_FOREGROUND, self.foreground) {
+                Ok(stored) => {
+                    self.foreground = stored;
+                    ui.set_always_on_top(stored);
+                    self.record_write_ok(format!(
+                        "常に手前に表示を{}にしました",
+                        if stored { "オン" } else { "オフ" }
+                    ));
+                }
+                Err(_) => self.record_write_err(keys::ENABLE_FOREGROUND.name(), "更新に失敗しました"),
+            }
+        }
+        if auto_clear_changed {
+            match self
+                .config
+                .write(keys::AUTO_CLEAR_MESSAGE_BOX, self.auto_clear_message_box)
+            {
+                Ok(stored) => {
+                    self.auto_clear_message_box = stored;
+                    self.record_write_ok(format!(
+                        "送信後のメッセージ欄クリアを{}にしました",
+                        if stored { "オン" } else { "オフ" }
+                    ));
+                }
+                Err(_) => {
+                    self.record_write_err(keys::AUTO_CLEAR_MESSAGE_BOX.name(), "更新に失敗しました")
+                }
+            }
+        }
+        if show_resend_changed {
+            match self
+                .config
+                .write(keys::SHOW_RESEND_BUTTON, self.show_resend_button)
+            {
+                Ok(stored) => {
+                    self.show_resend_button = stored;
+                    self.record_write_ok(format!(
+                        "再送信ボタンの表示を{}にしました",
+                        if stored { "オン" } else { "オフ" }
+                    ));
+                }
+                Err(_) => {
+                    self.record_write_err(keys::SHOW_RESEND_BUTTON.name(), "更新に失敗しました")
+                }
+            }
+        }
+        if check_updates_changed {
+            match self
+                .config
+                .write(keys::CHECK_SOFTWARE_UPDATES, self.check_software_updates)
+            {
+                Ok(stored) => {
+                    self.check_software_updates = stored;
+                    self.record_write_ok(format!(
+                        "起動時の更新確認を{}にしました",
+                        if stored { "オン" } else { "オフ" }
+                    ));
+                }
+                Err(_) => {
+                    self.record_write_err(keys::CHECK_SOFTWARE_UPDATES.name(), "更新に失敗しました")
+                }
+            }
+        }
+        if let Some(i) = clicked_row {
+            self.selected_row = Some(i);
+        }
+        if clicked_save {
+            self.config.save_now();
+            self.save_count += 1;
+            self.record_write_ok(format!(
+                "config.json へ即時保存しました（累計 {} 回）",
+                self.save_count
+            ));
+        }
+        if clicked_reload {
+            self.sync_from_config();
+            ui.set_theme(self.theme.to_cpui_theme());
+            self.record_write_ok("コアから設定を再読み込みしました");
+        }
+
+        if self
+            .bench
+            .end_frame(ui, render_start, is_new_frame, list_response.as_ref(), row_count)
+        {
+            if self.close_config_on_exit {
+                self.config.close();
+            }
+            ui.quit();
+        }
+    }
+
+    fn close_requested(&mut self, _window: Window) -> bool {
+        if self.close_config_on_exit {
+            self.config.close();
+        }
+        true
+    }
+}
+
+fn build_font_options(current_family: &str) -> Vec<(String, String)> {
+    let mut options: Vec<(String, String)> = PRESET_JAPANESE_FAMILIES
+        .iter()
+        .map(|(value, label)| ((*value).to_string(), (*label).to_string()))
+        .collect();
+    let trimmed = current_family.trim();
+    if !trimmed.is_empty() && !options.iter().any(|(v, _)| v == trimmed) {
+        options.push((trimmed.to_string(), format!("{trimmed}（現在の設定）")));
+    }
+    options
+}
+
+fn format_config_value(key: &str, value: &Value) -> String {
+    if SENSITIVE_KEYS.contains(&key) {
+        return "<redacted>".to_string();
+    }
+    let raw = match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => format!("\"{s}\""),
+        Value::Array(arr) => format!("[{} items]", arr.len()),
+        Value::Object(map) => format!("{{{} keys}}", map.len()),
+    };
+    const MAX_CHARS: usize = 80;
+    if raw.chars().count() > MAX_CHARS {
+        let truncated: String = raw.chars().take(MAX_CHARS).collect();
+        format!("{truncated}…")
+    } else {
+        raw
+    }
+}

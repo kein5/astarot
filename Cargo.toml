@@ -14,6 +14,7 @@ resolver = "3"
 members = [
     "src-tauri",
     "native/adapters",
+    "native/app",
     "native/app-identity",
     "native/audio-routing",
     "native/browser-core-bridge",
@@ -26,7 +27,9 @@ members = [
     "native/onnx-runtime",
     "native/openvr-client",
     "native/ops",
+    "native/platform",
     "native/rvc-runtime",
+    "native/segal-cpui",
     "native/server-runner",
     "native/speech-server",
     "native/talk-ai",
@@ -35,6 +38,7 @@ members = [
     "native/translate-onnx",
     "native/translation",
     "native/tts",
+    "native/ui",
     "native/voice-conversion",
     "native/voicevox",
     "native/vr-overlay",
@@ -53,6 +57,9 @@ license = "MIT"
 # follow the 14-day rule (docs/development.md).
 [workspace.dependencies]
 base64 = "=0.23.1"
+# CPU-rendered immediate-mode UI framework for the next-generation ASTAROT UI (Phase 1 foundation,
+# pinned to the version validated in the UI framework PoC).
+cpui = "=0.1.3"
 httparse = "=1.10.1"
 # WAV files: the RVC worker's samples and the saved phrases' audio (#1746).
 hound = "=3.5.1"
