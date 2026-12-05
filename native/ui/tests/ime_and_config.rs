@@ -309,9 +309,10 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
         .with_bench_disabled();
     let mut normal_target = Offscreen::new(860.0, 640.0, 1.0).expect("860x640");
     let mut ctx_normal = Context::new(app_normal.theme().to_cpui_theme());
+    assert!(app_normal.last_layout().is_none(), "no layout metrics before first frame");
     assert!(ctx_normal.frame(&mut normal_target, &mut app_normal).drawn);
     let _ = ctx_normal.frame(&mut normal_target, &mut app_normal);
-    let normal_layout = app_normal.last_layout();
+    let normal_layout = app_normal.last_layout().expect("settled 860x640 layout");
     assert!(!normal_layout.unified_scroll);
     assert!(
         normal_layout.body_rect.h >= 200.0,
@@ -341,9 +342,10 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
 
     let mut min_target = Offscreen::new(400.0, 300.0, 1.0).expect("400x300");
     let mut ctx_high = Context::new(app_high.theme().to_cpui_theme());
+    assert!(app_high.last_layout().is_none(), "no layout metrics before first frame");
     assert!(ctx_high.frame(&mut min_target, &mut app_high).drawn);
     let _ = ctx_high.frame(&mut min_target, &mut app_high);
-    let min_layout = app_high.last_layout();
+    let min_layout = app_high.last_layout().expect("settled 400x300 layout");
     assert!(min_layout.unified_scroll);
     assert!(
         min_layout.body_rect.h >= 250.0,
@@ -388,6 +390,11 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.text = "変更テスト".to_string();
     let _ = ctx.frame(&mut target, &mut app);
+    assert_eq!(
+        config.read(keys::LLM_TRANSLATION_INSTRUCTIONS),
+        "変更テスト",
+        "in-memory edit must reach core Config before asserting warning persistence"
+    );
 
     let (tone_after, msg_after) = app.effective_status();
     assert_eq!(tone_after, ReadoutTone::Failed);

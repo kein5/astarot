@@ -106,7 +106,8 @@ pub struct SettingsApp {
     status_tone: ReadoutTone,
     status_message: String,
     last_error: Option<String>,
-    last_layout: LayoutMetrics,
+    prev_unified_scroll: Option<bool>,
+    last_layout: Option<LayoutMetrics>,
     selected_row: Option<usize>,
     config_rows: Vec<ConfigRow>,
 }
@@ -174,7 +175,8 @@ impl SettingsApp {
             status_tone: ReadoutTone::Info,
             status_message: String::new(),
             last_error: None,
-            last_layout: LayoutMetrics::default(),
+            prev_unified_scroll: None,
+            last_layout: None,
             selected_row: None,
             config_rows: Vec::new(),
         };
@@ -224,8 +226,9 @@ impl SettingsApp {
         }
     }
 
-    /// Returns the measured layout rectangles from the most recent rendered frame.
-    pub fn last_layout(&self) -> LayoutMetrics {
+    /// Returns the measured layout rectangles from the most recently laid-out frame (`None`
+    /// before a second frame has read back the previous frame's laid-out rectangles).
+    pub fn last_layout(&self) -> Option<LayoutMetrics> {
         self.last_layout
     }
 
@@ -430,6 +433,9 @@ impl App for SettingsApp {
             if let Ok(mut guard) = self.save_state.lock() {
                 guard.waker = Some(ui.waker());
             }
+            // Re-poll after registering the waker so notifications arriving between the start of
+            // `ui()` and waker registration are reflected on this first frame.
+            self.poll_save_callbacks();
             let cpui_theme = self.theme.to_cpui_theme();
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
@@ -586,11 +592,19 @@ impl App for SettingsApp {
                 });
         }
 
-        self.last_layout = LayoutMetrics {
-            unified_scroll: use_unified_scroll,
-            body_rect,
-            footer_rect,
-        };
+        if let Some(prev_unified) = self.prev_unified_scroll
+            && prev_unified == use_unified_scroll
+            && body_rect.h > 0.0
+        {
+            self.last_layout = Some(LayoutMetrics {
+                unified_scroll: prev_unified,
+                body_rect,
+                footer_rect,
+            });
+        } else {
+            self.last_layout = None;
+        }
+        self.prev_unified_scroll = Some(use_unified_scroll);
 
         // Apply mutations directly against `astarot_core::config::Config`.
         self.commit_llm_instructions();
