@@ -451,15 +451,29 @@ mod unix_impl {
     use std::path::Path;
 
     #[cfg(target_os = "linux")]
+    const DBUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+    #[cfg(target_os = "linux")]
     struct DbusGuard {
-        connection: zbus::Connection,
+        connection: Option<zbus::Connection>,
         service_name: String,
     }
 
     #[cfg(target_os = "linux")]
     impl Drop for DbusGuard {
         fn drop(&mut self) {
-            let _ = zbus::block_on(self.connection.release_name(self.service_name.as_str()));
+            if let Some(connection) = self.connection.take() {
+                let service_name = self.service_name.clone();
+                let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+                let _ = std::thread::Builder::new()
+                    .name("astarot-dbus-release".to_string())
+                    .spawn(move || {
+                        let _ = zbus::block_on(connection.release_name(service_name.as_str()));
+                        drop(connection);
+                        let _ = done_tx.send(());
+                    });
+                let _ = done_rx.recv_timeout(std::time::Duration::from_millis(500));
+            }
         }
     }
 
@@ -485,48 +499,76 @@ mod unix_impl {
 
     #[cfg(target_os = "linux")]
     fn try_acquire_dbus(app_id: &str, on_second_instance: SecondInstanceCallback) -> DbusAttempt {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+
         let service_name = super::dbus_service_name(app_id);
         let object_path = super::dbus_object_path(&service_name);
+        let name_taken = Arc::new(AtomicBool::new(false));
+        let name_taken_worker = Arc::clone(&name_taken);
+        let (tx, rx) = mpsc::sync_channel::<DbusAttempt>(1);
 
-        zbus::block_on(async {
-            let iface = SingleInstanceDbus {
-                callback: on_second_instance,
-            };
-            let result = zbus::connection::Builder::session()
-                .name(service_name.as_str())
-                .replace_existing_names(false)
-                .allow_name_replacements(false)
-                .serve_at(object_path.as_str(), iface)
-                .build()
-                .await;
-
-            match result {
-                Ok(connection) => DbusAttempt::Primary(DbusGuard {
-                    connection,
-                    service_name,
-                }),
-                Err(zbus::Error::NameTaken) => {
-                    // Another instance (`src-tauri` or `astarot-app`) owns the well-known name.
-                    // Send a minimal empty wake payload to `ExecuteCallback` so the running
-                    // primary restores its window without exposing argv or cwd over D-Bus.
-                    let notified = match zbus::Connection::session().await {
-                        Ok(conn) => conn
-                            .call_method(
-                                Some(service_name.as_str()),
-                                object_path.as_str(),
-                                Some("org.SingleInstance.DBus"),
-                                "ExecuteCallback",
-                                &(Vec::<String>::new(), ""),
-                            )
-                            .await
-                            .is_ok(),
-                        Err(_) => false,
+        let spawn_result = std::thread::Builder::new()
+            .name("astarot-dbus-single-instance".to_string())
+            .spawn(move || {
+                let attempt = zbus::block_on(async {
+                    let iface = SingleInstanceDbus {
+                        callback: on_second_instance,
                     };
-                    DbusAttempt::Secondary { notified }
+                    let result = zbus::connection::Builder::session()
+                        .name(service_name.as_str())
+                        .replace_existing_names(false)
+                        .allow_name_replacements(false)
+                        .serve_at(object_path.as_str(), iface)
+                        .build()
+                        .await;
+
+                    match result {
+                        Ok(connection) => DbusAttempt::Primary(DbusGuard {
+                            connection: Some(connection),
+                            service_name,
+                        }),
+                        Err(zbus::Error::NameTaken) => {
+                            name_taken_worker.store(true, Ordering::Release);
+                            // Another instance (`src-tauri` or `astarot-app`) owns the well-known
+                            // name. Send a minimal empty wake payload to `ExecuteCallback` so the
+                            // running primary restores its window without exposing argv or cwd.
+                            let notified = match zbus::Connection::session().await {
+                                Ok(conn) => conn
+                                    .call_method(
+                                        Some(service_name.as_str()),
+                                        object_path.as_str(),
+                                        Some("org.SingleInstance.DBus"),
+                                        "ExecuteCallback",
+                                        &(Vec::<String>::new(), ""),
+                                    )
+                                    .await
+                                    .is_ok(),
+                                Err(_) => false,
+                            };
+                            DbusAttempt::Secondary { notified }
+                        }
+                        Err(_) => DbusAttempt::Unavailable,
+                    }
+                });
+                let _ = tx.send(attempt);
+            });
+
+        if spawn_result.is_err() {
+            return DbusAttempt::Unavailable;
+        }
+
+        match rx.recv_timeout(DBUS_TIMEOUT) {
+            Ok(attempt) => attempt,
+            Err(_) => {
+                if name_taken.load(Ordering::Acquire) {
+                    DbusAttempt::Secondary { notified: false }
+                } else {
+                    DbusAttempt::Unavailable
                 }
-                Err(_) => DbusAttempt::Unavailable,
             }
-        })
+        }
     }
 
     pub(super) struct UnixGuard {

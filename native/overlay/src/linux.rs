@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use x11rb::connection::Connection;
+use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::shape;
 use x11rb::protocol::xproto::{
     self, AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ColormapAlloc, ConfigureWindowAux,
@@ -166,7 +166,9 @@ impl X11OverlayBackend {
                 self.atoms.utf8_string,
                 spec.title.as_bytes(),
             )
-            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_NAME: {e}")))?;
+            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_NAME send: {e}")))?
+            .check()
+            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_NAME reply: {e}")))?;
 
         self.conn
             .change_property32(
@@ -176,7 +178,11 @@ impl X11OverlayBackend {
                 AtomEnum::ATOM,
                 &[self.atoms.net_wm_window_type_dock],
             )
-            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_WINDOW_TYPE: {e}")))?;
+            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_WINDOW_TYPE send: {e}")))?
+            .check()
+            .map_err(|e| {
+                OverlayError::Backend(format!("x11 set _NET_WM_WINDOW_TYPE reply: {e}"))
+            })?;
 
         let mut states = Vec::new();
         if spec.always_on_top {
@@ -193,7 +199,9 @@ impl X11OverlayBackend {
                 AtomEnum::ATOM,
                 &states,
             )
-            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_STATE: {e}")))?;
+            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_STATE send: {e}")))?
+            .check()
+            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_STATE reply: {e}")))?;
 
         let opacity = opacity_to_cardinal(spec.opacity);
         self.conn
@@ -204,7 +212,13 @@ impl X11OverlayBackend {
                 AtomEnum::CARDINAL,
                 &[opacity],
             )
-            .map_err(|e| OverlayError::Backend(format!("x11 set _NET_WM_WINDOW_OPACITY: {e}")))?;
+            .map_err(|e| {
+                OverlayError::Backend(format!("x11 set _NET_WM_WINDOW_OPACITY send: {e}"))
+            })?
+            .check()
+            .map_err(|e| {
+                OverlayError::Backend(format!("x11 set _NET_WM_WINDOW_OPACITY reply: {e}"))
+            })?;
 
         Ok(())
     }
@@ -218,7 +232,9 @@ impl X11OverlayBackend {
     ) -> Result<(), OverlayError> {
         if !self.capabilities.click_through {
             if click_through {
-                return Err(OverlayError::Unsupported("click_through (X11 SHAPE extension missing)"));
+                return Err(OverlayError::Unsupported(
+                    "click_through (X11 SHAPE extension missing)",
+                ));
             }
             return Ok(());
         }
@@ -239,7 +255,124 @@ impl X11OverlayBackend {
             0,
             rects,
         )
-        .map_err(|e| OverlayError::Backend(format!("x11 shape::rectangles failed: {e}")))?;
+        .map_err(|e| OverlayError::Backend(format!("x11 shape::rectangles send: {e}")))?
+        .check()
+        .map_err(|e| OverlayError::Backend(format!("x11 shape::rectangles reply: {e}")))?;
+        Ok(())
+    }
+
+    fn create_checked_window(&self, spec: &OverlayWindowSpec) -> Result<X11WindowEntry, OverlayError> {
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let win = self
+            .conn
+            .generate_id()
+            .map_err(|e| OverlayError::Backend(format!("x11 generate_id: {e}")))?;
+
+        let (depth, visual, colormap) = if spec.transparent
+            && let Some(argb_visual) = self.argb_visual
+        {
+            let cm = self
+                .conn
+                .generate_id()
+                .map_err(|e| OverlayError::Backend(format!("x11 colormap id: {e}")))?;
+            self.conn
+                .create_colormap(ColormapAlloc::NONE, cm, screen.root, argb_visual)
+                .map_err(|e| OverlayError::Backend(format!("x11 create_colormap send: {e}")))?
+                .check()
+                .map_err(|e| OverlayError::Backend(format!("x11 create_colormap reply: {e}")))?;
+            (32_u8, argb_visual, Some(cm))
+        } else {
+            (x11rb::COPY_DEPTH_FROM_PARENT, screen.root_visual, None)
+        };
+
+        let mut aux = CreateWindowAux::new()
+            .background_pixel(0)
+            .border_pixel(0)
+            .override_redirect(u32::from(!spec.decorations));
+        if let Some(cm) = colormap {
+            aux = aux.colormap(cm);
+        }
+
+        let x = i16::try_from(spec.bounds.x).unwrap_or(0);
+        let y = i16::try_from(spec.bounds.y).unwrap_or(0);
+        let width = u16::try_from(spec.bounds.width.max(1)).unwrap_or(u16::MAX);
+        let height = u16::try_from(spec.bounds.height.max(1)).unwrap_or(u16::MAX);
+
+        let create_res = self
+            .conn
+            .create_window(
+                depth,
+                win,
+                screen.root,
+                x,
+                y,
+                width,
+                height,
+                0,
+                WindowClass::INPUT_OUTPUT,
+                visual,
+                &aux,
+            )
+            .map_err(|e| OverlayError::Backend(format!("x11 create_window send: {e}")))
+            .and_then(|cookie| {
+                cookie
+                    .check()
+                    .map_err(|e| OverlayError::Backend(format!("x11 create_window reply: {e}")))
+            });
+        if let Err(err) = create_res {
+            if let Some(cm) = colormap {
+                let _ = self.conn.free_colormap(cm);
+                let _ = self.conn.flush();
+            }
+            return Err(err);
+        }
+
+        let setup_res = self
+            .apply_properties(win, spec)
+            .and_then(|()| {
+                self.apply_input_shape(win, spec.bounds.width, spec.bounds.height, spec.click_through)
+            })
+            .and_then(|()| {
+                self.conn
+                    .map_window(win)
+                    .map_err(|e| OverlayError::Backend(format!("x11 map_window send: {e}")))?
+                    .check()
+                    .map_err(|e| OverlayError::Backend(format!("x11 map_window reply: {e}")))
+            })
+            .and_then(|()| {
+                self.conn
+                    .flush()
+                    .map_err(|e| OverlayError::Backend(format!("x11 flush: {e}")))
+            });
+
+        if let Err(err) = setup_res {
+            let _ = self.conn.destroy_window(win);
+            if let Some(cm) = colormap {
+                let _ = self.conn.free_colormap(cm);
+            }
+            let _ = self.conn.flush();
+            return Err(err);
+        }
+
+        Ok(X11WindowEntry {
+            window: win,
+            colormap,
+            spec: spec.clone(),
+        })
+    }
+
+    fn destroy_entry(&self, entry: &X11WindowEntry) -> Result<(), OverlayError> {
+        self.conn
+            .destroy_window(entry.window)
+            .map_err(|e| OverlayError::Backend(format!("x11 destroy_window send: {e}")))?
+            .check()
+            .map_err(|e| OverlayError::Backend(format!("x11 destroy_window reply: {e}")))?;
+        if let Some(cm) = entry.colormap {
+            let _ = self.conn.free_colormap(cm);
+        }
+        self.conn
+            .flush()
+            .map_err(|e| OverlayError::Backend(format!("x11 flush: {e}")))?;
         Ok(())
     }
 }
@@ -264,88 +397,32 @@ impl OverlayBackend for X11OverlayBackend {
 
     fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
         validate_spec_against_capabilities(spec, self.capabilities)?;
-        if self.windows.contains_key(&spec.kind) {
-            self.close(spec.kind)?;
+        let new_entry = self.create_checked_window(spec)?;
+        if let Some(old_entry) = self.windows.insert(spec.kind, new_entry) {
+            let _ = self.destroy_entry(&old_entry);
         }
-
-        let screen = &self.conn.setup().roots[self.screen_num];
-        let win = self
-            .conn
-            .generate_id()
-            .map_err(|e| OverlayError::Backend(format!("x11 generate_id: {e}")))?;
-
-        let (depth, visual, colormap) = if spec.transparent
-            && let Some(argb_visual) = self.argb_visual
-        {
-            let cm = self
-                .conn
-                .generate_id()
-                .map_err(|e| OverlayError::Backend(format!("x11 colormap id: {e}")))?;
-            self.conn
-                .create_colormap(ColormapAlloc::NONE, cm, screen.root, argb_visual)
-                .map_err(|e| OverlayError::Backend(format!("x11 create_colormap: {e}")))?;
-            (32_u8, argb_visual, Some(cm))
-        } else {
-            (x11rb::COPY_DEPTH_FROM_PARENT, screen.root_visual, None)
-        };
-
-        let mut aux = CreateWindowAux::new()
-            .background_pixel(0)
-            .border_pixel(0)
-            .override_redirect(u32::from(!spec.decorations));
-        if let Some(cm) = colormap {
-            aux = aux.colormap(cm);
-        }
-
-        let x = i16::try_from(spec.bounds.x).unwrap_or(0);
-        let y = i16::try_from(spec.bounds.y).unwrap_or(0);
-        let width = u16::try_from(spec.bounds.width.max(1)).unwrap_or(u16::MAX);
-        let height = u16::try_from(spec.bounds.height.max(1)).unwrap_or(u16::MAX);
-
-        if let Err(err) = self.conn.create_window(
-            depth,
-            win,
-            screen.root,
-            x,
-            y,
-            width,
-            height,
-            0,
-            WindowClass::INPUT_OUTPUT,
-            visual,
-            &aux,
-        ) {
-            if let Some(cm) = colormap {
-                let _ = self.conn.free_colormap(cm);
-            }
-            return Err(OverlayError::Backend(format!("x11 create_window: {err}")));
-        }
-
-        self.apply_properties(win, spec)?;
-        self.apply_input_shape(win, spec.bounds.width, spec.bounds.height, spec.click_through)?;
-        self.conn
-            .map_window(win)
-            .map_err(|e| OverlayError::Backend(format!("x11 map_window: {e}")))?;
-        self.conn
-            .flush()
-            .map_err(|e| OverlayError::Backend(format!("x11 flush: {e}")))?;
-
-        self.windows.insert(
-            spec.kind,
-            X11WindowEntry {
-                window: win,
-                colormap,
-                spec: spec.clone(),
-            },
-        );
         Ok(())
     }
 
     fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
-        let Some(win) = self.windows.get(&spec.kind).map(|entry| entry.window) else {
+        let Some((win, prev_transparent)) = self
+            .windows
+            .get(&spec.kind)
+            .map(|entry| (entry.window, entry.spec.transparent))
+        else {
             return Err(OverlayError::NotOpen(spec.kind));
         };
         validate_spec_against_capabilities(spec, self.capabilities)?;
+
+        // Changing `transparent` alters the X11 window depth/visual/colormap, which X11 fixes at
+        // creation time. Recreate the window first so any failure preserves the existing window.
+        if prev_transparent != spec.transparent {
+            let new_entry = self.create_checked_window(spec)?;
+            if let Some(old_entry) = self.windows.insert(spec.kind, new_entry) {
+                let _ = self.destroy_entry(&old_entry);
+            }
+            return Ok(());
+        }
 
         let cfg = ConfigureWindowAux::new()
             .x(spec.bounds.x)
@@ -354,13 +431,21 @@ impl OverlayBackend for X11OverlayBackend {
             .height(spec.bounds.height.max(1));
         self.conn
             .configure_window(win, &cfg)
-            .map_err(|e| OverlayError::Backend(format!("x11 configure_window: {e}")))?;
+            .map_err(|e| OverlayError::Backend(format!("x11 configure_window send: {e}")))?
+            .check()
+            .map_err(|e| OverlayError::Backend(format!("x11 configure_window reply: {e}")))?;
         self.conn
             .change_window_attributes(
                 win,
                 &ChangeWindowAttributesAux::new().override_redirect(u32::from(!spec.decorations)),
             )
-            .map_err(|e| OverlayError::Backend(format!("x11 change_window_attributes: {e}")))?;
+            .map_err(|e| {
+                OverlayError::Backend(format!("x11 change_window_attributes send: {e}"))
+            })?
+            .check()
+            .map_err(|e| {
+                OverlayError::Backend(format!("x11 change_window_attributes reply: {e}"))
+            })?;
         self.apply_properties(win, spec)?;
         self.apply_input_shape(win, spec.bounds.width, spec.bounds.height, spec.click_through)?;
         self.conn
@@ -392,13 +477,11 @@ impl OverlayBackend for X11OverlayBackend {
     }
 
     fn close(&mut self, kind: OverlayKind) -> Result<(), OverlayError> {
-        if let Some(entry) = self.windows.remove(&kind) {
-            let _ = self.conn.destroy_window(entry.window);
-            if let Some(cm) = entry.colormap {
-                let _ = self.conn.free_colormap(cm);
-            }
-            let _ = self.conn.flush();
-        }
+        let Some(entry) = self.windows.get(&kind) else {
+            return Ok(());
+        };
+        self.destroy_entry(entry)?;
+        self.windows.remove(&kind);
         Ok(())
     }
 

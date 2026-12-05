@@ -384,10 +384,9 @@ mod tests {
         .expect("HTTP provider translation must succeed");
         assert!(http_reply.success, "expected success: {http_reply:?}");
         assert_eq!(http_reply.provenance, "translated");
-        assert!(
-            http_reply.text.contains("こんにちは世界"),
-            "translated reply must round-trip input text: {}",
-            http_reply.text
+        assert_eq!(
+            http_reply.text, "deepl:EN-US:こんにちは世界",
+            "HTTP provider translation must return the DeepL response without falling back to local"
         );
 
         // 2. In-process local translation round-trip (CTranslate2 -> LocalTranslation).

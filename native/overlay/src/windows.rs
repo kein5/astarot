@@ -13,11 +13,12 @@
 //! - Skip taskbar (`skip_taskbar`): `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`
 //! - Always on top (`always_on_top`): `WS_EX_TOPMOST` + `HWND_TOPMOST`
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
@@ -27,12 +28,12 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     self as w32wm, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE,
-    GetMessageW, HWND_MESSAGE, HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW,
-    TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_DESTROY, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW,
-    WS_POPUP,
+    GWL_STYLE, GetMessageW, HWND_MESSAGE, HWND_NOTOPMOST, HWND_TOPMOST, IsWindow, LWA_ALPHA, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos,
+    SetWindowTextW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_DESTROY, WNDCLASSEXW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::{
@@ -79,19 +80,37 @@ enum Command {
     Shutdown,
 }
 
+struct WorkerShared {
+    queue: Mutex<VecDeque<Command>>,
+    open_kinds: Mutex<BTreeMap<OverlayKind, OverlayWindowSpec>>,
+}
+
+struct WorkerThreadState {
+    windows: BTreeMap<OverlayKind, HWND>,
+    hwnd_to_kind: BTreeMap<isize, OverlayKind>,
+    shared: Arc<WorkerShared>,
+}
+
+thread_local! {
+    static WORKER_STATE: RefCell<Option<WorkerThreadState>> = const { RefCell::new(None) };
+}
+
 /// Real Win32 desktop overlay backend supporting all three ASTAROT overlay window classes
 /// (`Caption`, `CompanionHexagram`, `Avatar`).
 pub struct WindowsOverlayBackend {
     coord_hwnd: isize,
-    tx: mpsc::Sender<Command>,
-    open_kinds: BTreeMap<OverlayKind, OverlayWindowSpec>,
+    shared: Arc<WorkerShared>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl WindowsOverlayBackend {
     /// Starts the dedicated Win32 overlay window thread and registers its window classes.
     pub fn new() -> Result<Self, OverlayError> {
-        let (tx, rx) = mpsc::channel::<Command>();
+        let shared = Arc::new(WorkerShared {
+            queue: Mutex::new(VecDeque::new()),
+            open_kinds: Mutex::new(BTreeMap::new()),
+        });
+        let worker_shared = Arc::clone(&shared);
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<isize, OverlayError>>(1);
         let seq = NEXT_CLASS_SEQ.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
@@ -101,7 +120,7 @@ impl WindowsOverlayBackend {
         let worker = thread::Builder::new()
             .name("astarot-overlay-win32".to_string())
             .spawn(move || {
-                run_overlay_thread(coord_class, overlay_class, rx, ready_tx);
+                run_overlay_thread(coord_class, overlay_class, worker_shared, ready_tx);
             })
             .map_err(|err| OverlayError::Backend(format!("spawn win32 overlay thread: {err}")))?;
 
@@ -121,18 +140,23 @@ impl WindowsOverlayBackend {
 
         Ok(Self {
             coord_hwnd,
-            tx,
-            open_kinds: BTreeMap::new(),
+            shared,
             worker: Some(worker),
         })
     }
 
     fn dispatch(&self, cmd: Command) -> Result<(), OverlayError> {
-        self.tx
-            .send(cmd)
-            .map_err(|_| OverlayError::Backend("win32 overlay thread stopped".to_string()))?;
+        // Hold the queue lock across `PostMessageW` so a failed post rolls back the queued
+        // command atomically before the worker thread can ever observe it.
+        let mut queue = self
+            .shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        queue.push_back(cmd);
         let posted = unsafe { PostMessageW(self.coord_hwnd as HWND, WM_APP_COMMAND, 0, 0) };
         if posted == 0 {
+            let _ = queue.pop_back();
             return Err(OverlayError::Backend(
                 "PostMessageW to win32 overlay thread failed".to_string(),
             ));
@@ -141,8 +165,13 @@ impl WindowsOverlayBackend {
     }
 
     /// Returns the stored specification for an open overlay, if any.
-    pub fn spec(&self, kind: OverlayKind) -> Option<&OverlayWindowSpec> {
-        self.open_kinds.get(&kind)
+    pub fn spec(&self, kind: OverlayKind) -> Option<OverlayWindowSpec> {
+        self.shared
+            .open_kinds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&kind)
+            .cloned()
     }
 
     #[cfg(test)]
@@ -159,11 +188,8 @@ impl WindowsOverlayBackend {
 
 impl Drop for WindowsOverlayBackend {
     fn drop(&mut self) {
-        let _ = self.tx.send(Command::Shutdown);
         if self.coord_hwnd != 0 {
-            unsafe {
-                PostMessageW(self.coord_hwnd as HWND, WM_APP_COMMAND, 0, 0);
-            }
+            let _ = self.dispatch(Command::Shutdown);
         }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -186,12 +212,11 @@ impl OverlayBackend for WindowsOverlayBackend {
         reply_rx
             .recv()
             .map_err(|_| OverlayError::Backend("win32 overlay thread dropped reply".to_string()))??;
-        self.open_kinds.insert(spec.kind, spec.clone());
         Ok(())
     }
 
     fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
-        if !self.open_kinds.contains_key(&spec.kind) {
+        if !self.is_open(spec.kind) {
             return Err(OverlayError::NotOpen(spec.kind));
         }
         validate_spec_against_capabilities(spec, WINDOWS_OVERLAY_CAPABILITIES)?;
@@ -203,12 +228,11 @@ impl OverlayBackend for WindowsOverlayBackend {
         reply_rx
             .recv()
             .map_err(|_| OverlayError::Backend("win32 overlay thread dropped reply".to_string()))??;
-        self.open_kinds.insert(spec.kind, spec.clone());
         Ok(())
     }
 
     fn set_click_through(&mut self, kind: OverlayKind, enabled: bool) -> Result<(), OverlayError> {
-        if !self.open_kinds.contains_key(&kind) {
+        if !self.is_open(kind) {
             return Err(OverlayError::NotOpen(kind));
         }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
@@ -220,14 +244,11 @@ impl OverlayBackend for WindowsOverlayBackend {
         reply_rx
             .recv()
             .map_err(|_| OverlayError::Backend("win32 overlay thread dropped reply".to_string()))??;
-        if let Some(spec) = self.open_kinds.get_mut(&kind) {
-            spec.click_through = enabled;
-        }
         Ok(())
     }
 
     fn close(&mut self, kind: OverlayKind) -> Result<(), OverlayError> {
-        if !self.open_kinds.contains_key(&kind) {
+        if !self.is_open(kind) {
             return Ok(());
         }
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
@@ -238,12 +259,15 @@ impl OverlayBackend for WindowsOverlayBackend {
         reply_rx
             .recv()
             .map_err(|_| OverlayError::Backend("win32 overlay thread dropped reply".to_string()))??;
-        self.open_kinds.remove(&kind);
         Ok(())
     }
 
     fn is_open(&self, kind: OverlayKind) -> bool {
-        self.open_kinds.contains_key(&kind)
+        self.shared
+            .open_kinds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&kind)
     }
 }
 
@@ -267,7 +291,8 @@ fn compute_styles(spec: &OverlayWindowSpec) -> (u32, u32) {
         WS_POPUP
     };
     let mut ex_style = 0_u32;
-    if spec.transparent || opacity_to_alpha(spec.opacity) < 255 {
+    // Top-level Win32 input click-through requires `WS_EX_LAYERED | WS_EX_TRANSPARENT`.
+    if spec.transparent || opacity_to_alpha(spec.opacity) < 255 || spec.click_through {
         ex_style |= WS_EX_LAYERED;
     }
     if spec.click_through {
@@ -283,8 +308,11 @@ fn compute_styles(spec: &OverlayWindowSpec) -> (u32, u32) {
 }
 
 unsafe fn apply_window_attributes(hwnd: HWND, spec: &OverlayWindowSpec) {
-    let (_, ex_style) = compute_styles(spec);
+    let (style, ex_style) = compute_styles(spec);
     unsafe {
+        let current_style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
+        let next_style = style | (current_style & WS_VISIBLE);
+        set_window_long_ptr(hwnd, GWL_STYLE, next_style as isize);
         set_window_long_ptr(hwnd, GWL_EXSTYLE, ex_style as isize);
     }
 
@@ -329,7 +357,7 @@ unsafe fn apply_window_attributes(hwnd: HWND, spec: &OverlayWindowSpec) {
 fn run_overlay_thread(
     coord_class: Vec<u16>,
     overlay_class: Vec<u16>,
-    rx: mpsc::Receiver<Command>,
+    shared: Arc<WorkerShared>,
     ready_tx: mpsc::SyncSender<Result<isize, OverlayError>>,
 ) {
     unsafe {
@@ -401,19 +429,30 @@ fn run_overlay_thread(
             return;
         }
 
+        WORKER_STATE.with(|slot| {
+            *slot.borrow_mut() = Some(WorkerThreadState {
+                windows: BTreeMap::new(),
+                hwnd_to_kind: BTreeMap::new(),
+                shared: Arc::clone(&shared),
+            });
+        });
+
         let _ = ready_tx.send(Ok(coord_hwnd as isize));
 
-        let mut windows: BTreeMap<OverlayKind, HWND> = BTreeMap::new();
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             if msg.message == WM_APP_COMMAND {
                 let mut should_exit = false;
-                while let Ok(cmd) = rx.try_recv() {
+                loop {
+                    let next_cmd = {
+                        let mut queue = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                        queue.pop_front()
+                    };
+                    let Some(cmd) = next_cmd else {
+                        break;
+                    };
                     match cmd {
                         Command::Open { spec, reply } => {
-                            if let Some(old) = windows.remove(&spec.kind) {
-                                DestroyWindow(old);
-                            }
                             let (style, ex_style) = compute_styles(&spec);
                             let title = encode_wide(&spec.title);
                             let hwnd = CreateWindowExW(
@@ -437,17 +476,48 @@ fn run_overlay_thread(
                                 ))));
                             } else {
                                 apply_window_attributes(hwnd, &spec);
-                                windows.insert(spec.kind, hwnd);
+                                let old_hwnd = WORKER_STATE.with(|slot| {
+                                    let mut guard = slot.borrow_mut();
+                                    let state = guard.as_mut().expect("worker state initialized");
+                                    let prev = state.windows.insert(spec.kind, hwnd);
+                                    if let Some(old) = prev {
+                                        state.hwnd_to_kind.remove(&(old as isize));
+                                    }
+                                    state.hwnd_to_kind.insert(hwnd as isize, spec.kind);
+                                    state
+                                        .shared
+                                        .open_kinds
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .insert(spec.kind, spec.clone());
+                                    prev
+                                });
+                                if let Some(old) = old_hwnd {
+                                    DestroyWindow(old);
+                                }
                                 let _ = reply.send(Ok(()));
                             }
                         }
                         Command::Update { spec, reply } => {
-                            if let Some(&hwnd) = windows.get(&spec.kind) {
+                            let target = WORKER_STATE.with(|slot| {
+                                slot.borrow()
+                                    .as_ref()
+                                    .and_then(|s| s.windows.get(&spec.kind).copied())
+                            });
+                            if let Some(hwnd) = target
+                                && IsWindow(hwnd) != 0
+                            {
                                 let title = encode_wide(&spec.title);
                                 SetWindowTextW(hwnd, title.as_ptr());
                                 apply_window_attributes(hwnd, &spec);
+                                shared
+                                    .open_kinds
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .insert(spec.kind, spec.clone());
                                 let _ = reply.send(Ok(()));
                             } else {
+                                remove_live_kind(&shared, spec.kind);
                                 let _ = reply.send(Err(OverlayError::NotOpen(spec.kind)));
                             }
                         }
@@ -456,14 +526,49 @@ fn run_overlay_thread(
                             enabled,
                             reply,
                         } => {
-                            if let Some(&hwnd) = windows.get(&kind) {
+                            let target = WORKER_STATE.with(|slot| {
+                                slot.borrow()
+                                    .as_ref()
+                                    .and_then(|s| s.windows.get(&kind).copied())
+                            });
+                            if let Some(hwnd) = target
+                                && IsWindow(hwnd) != 0
+                            {
+                                let updated_spec = {
+                                    let mut open = shared
+                                        .open_kinds
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    open.get_mut(&kind).map(|s| {
+                                        s.click_through = enabled;
+                                        s.clone()
+                                    })
+                                };
+                                let alpha = updated_spec
+                                    .as_ref()
+                                    .map_or(255, |s| opacity_to_alpha(s.opacity));
                                 let current = get_window_long_ptr(hwnd, GWL_EXSTYLE) as u32;
                                 let next = if enabled {
-                                    current | WS_EX_TRANSPARENT
+                                    current | WS_EX_LAYERED | WS_EX_TRANSPARENT
                                 } else {
-                                    current & !WS_EX_TRANSPARENT
+                                    let keep_layered = updated_spec.as_ref().is_some_and(|s| {
+                                        s.transparent || opacity_to_alpha(s.opacity) < 255
+                                    });
+                                    let mut style = current & !WS_EX_TRANSPARENT;
+                                    if !keep_layered {
+                                        style &= !WS_EX_LAYERED;
+                                    }
+                                    style
                                 };
                                 set_window_long_ptr(hwnd, GWL_EXSTYLE, next as isize);
+                                if (next & WS_EX_LAYERED) != 0 {
+                                    let _ = SetLayeredWindowAttributes(
+                                        hwnd,
+                                        0 as COLORREF,
+                                        alpha,
+                                        LWA_ALPHA,
+                                    );
+                                }
                                 SetWindowPos(
                                     hwnd,
                                     std::ptr::null_mut(),
@@ -479,18 +584,27 @@ fn run_overlay_thread(
                                 );
                                 let _ = reply.send(Ok(()));
                             } else {
+                                remove_live_kind(&shared, kind);
                                 let _ = reply.send(Err(OverlayError::NotOpen(kind)));
                             }
                         }
                         Command::Close { kind, reply } => {
-                            if let Some(hwnd) = windows.remove(&kind) {
+                            let target = remove_live_kind(&shared, kind);
+                            if let Some(hwnd) = target {
                                 DestroyWindow(hwnd);
                             }
                             let _ = reply.send(Ok(()));
                         }
                         #[cfg(test)]
                         Command::InspectHwnd { kind, reply } => {
-                            let _ = reply.send(windows.get(&kind).map(|&h| h as isize));
+                            let hwnd = WORKER_STATE.with(|slot| {
+                                slot.borrow()
+                                    .as_ref()
+                                    .and_then(|s| s.windows.get(&kind).copied())
+                                    .filter(|&h| IsWindow(h) != 0)
+                                    .map(|h| h as isize)
+                            });
+                            let _ = reply.send(hwnd);
                         }
                         Command::Shutdown => {
                             should_exit = true;
@@ -498,7 +612,8 @@ fn run_overlay_thread(
                     }
                 }
                 if should_exit {
-                    for (_, hwnd) in std::mem::take(&mut windows) {
+                    let remaining = take_all_live_windows(&shared);
+                    for hwnd in remaining {
                         DestroyWindow(hwnd);
                     }
                     DestroyWindow(coord_hwnd);
@@ -510,12 +625,52 @@ fn run_overlay_thread(
             DispatchMessageW(&msg);
         }
 
-        for (_, hwnd) in windows {
+        let remaining = take_all_live_windows(&shared);
+        for hwnd in remaining {
             DestroyWindow(hwnd);
         }
+        WORKER_STATE.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
         UnregisterClassW(overlay_class.as_ptr(), hinstance);
         UnregisterClassW(coord_class.as_ptr(), hinstance);
     }
+}
+
+fn remove_live_kind(shared: &WorkerShared, kind: OverlayKind) -> Option<HWND> {
+    let hwnd = WORKER_STATE.with(|slot| {
+        slot.borrow_mut().as_mut().and_then(|state| {
+            let removed = state.windows.remove(&kind);
+            if let Some(h) = removed {
+                state.hwnd_to_kind.remove(&(h as isize));
+            }
+            removed
+        })
+    });
+    shared
+        .open_kinds
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&kind);
+    hwnd
+}
+
+fn take_all_live_windows(shared: &WorkerShared) -> Vec<HWND> {
+    let hwnds = WORKER_STATE.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .map(|state| {
+                state.hwnd_to_kind.clear();
+                std::mem::take(&mut state.windows).into_values().collect()
+            })
+            .unwrap_or_default()
+    });
+    shared
+        .open_kinds
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    hwnds
 }
 
 unsafe extern "system" fn coord_window_proc(
@@ -543,6 +698,23 @@ unsafe extern "system" fn overlay_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == WM_DESTROY {
+        WORKER_STATE.with(|slot| {
+            if let Ok(mut guard) = slot.try_borrow_mut()
+                && let Some(state) = guard.as_mut()
+                && let Some(kind) = state.hwnd_to_kind.remove(&(hwnd as isize))
+                && state.windows.get(&kind).copied() == Some(hwnd)
+            {
+                state.windows.remove(&kind);
+                state
+                    .shared
+                    .open_kinds
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&kind);
+            }
+        });
+    }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
@@ -571,9 +743,7 @@ mod tests {
     use super::*;
     use crate::{OverlayManager, OverlayRect};
     use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_STYLE, GetWindowRect, IsWindow,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
     #[test]
     fn win32_backend_creates_all_three_overlays_toggles_click_through_and_cleans_up() {
@@ -713,5 +883,64 @@ mod tests {
             assert_eq!(IsWindow(caption_hwnd), 0);
             assert_eq!(IsWindow(companion_hwnd), 0);
         }
+    }
+
+    #[test]
+    fn win32_backend_handles_opaque_click_through_decorations_and_user_close() {
+        let backend = WindowsOverlayBackend::new().expect("start win32 overlay backend");
+        let mut mgr = OverlayManager::new(backend);
+
+        // Opaque + click_through must still set WS_EX_LAYERED so Win32 passes clicks through.
+        let mut spec = OverlayWindowSpec::avatar_default(OverlayRect {
+            x: 100,
+            y: 100,
+            width: 240,
+            height: 240,
+        });
+        spec.transparent = false;
+        spec.opacity = 1.0;
+        spec.click_through = true;
+        mgr.show(&spec).expect("open opaque click-through overlay");
+
+        let hwnd1 = mgr.backend().hwnd(OverlayKind::Avatar).expect("hwnd1") as HWND;
+        unsafe {
+            let ex = get_window_long_ptr(hwnd1, GWL_EXSTYLE) as u32;
+            assert_ne!(ex & WS_EX_LAYERED, 0, "opaque click-through must set WS_EX_LAYERED");
+            assert_ne!(ex & WS_EX_TRANSPARENT, 0);
+        }
+
+        // Updating `decorations` from false -> true must update GWL_STYLE.
+        spec.decorations = true;
+        spec.skip_taskbar = false;
+        spec.click_through = false;
+        mgr.show(&spec).expect("update decorations");
+        unsafe {
+            let style = get_window_long_ptr(hwnd1, GWL_STYLE) as u32;
+            assert_ne!(style & WS_OVERLAPPEDWINDOW, 0, "decorations=true must set WS_OVERLAPPEDWINDOW");
+        }
+
+        // Simulate user closing the decorated window via WM_CLOSE.
+        unsafe {
+            PostMessageW(hwnd1, WM_CLOSE, 0, 0);
+        }
+        for _ in 0..50 {
+            if !mgr.is_open(OverlayKind::Avatar) {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !mgr.is_open(OverlayKind::Avatar),
+            "WM_DESTROY must clear open_kinds after user close"
+        );
+
+        // Re-showing must recreate a fresh valid HWND.
+        mgr.show(&spec).expect("reopen after user close");
+        let hwnd2 = mgr.backend().hwnd(OverlayKind::Avatar).expect("hwnd2") as HWND;
+        assert_ne!(hwnd1, hwnd2);
+        unsafe {
+            assert_ne!(IsWindow(hwnd2), 0);
+        }
+        drop(mgr);
     }
 }

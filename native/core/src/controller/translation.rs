@@ -1286,6 +1286,10 @@ impl Core {
         let weight = self.config().read(keys::CTRANSLATE2_WEIGHT_TYPE);
         let local_available = (self.services.translation.weight_available)(&weight);
         let status = self.check_translation_engines(local_available);
+        self.config().store_json(
+            keys::SELECTABLE_TRANSLATION_ENGINE_STATUS,
+            Value::Object(status.clone()),
+        );
         if local_available {
             let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
             if self.translation.local.loaded().is_none() {
