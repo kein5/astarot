@@ -181,7 +181,7 @@ Follow these rules for the order.
 When you fix a bug in a published version or an active beta while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
 
 1. First merge the fix through a pull request to main, as usual.
-2. Cut a branch from `origin/release/X.Y` (or create `release/X.Y` from the published `vX.Y.Z` tag if the series predates `release/*` branches).
+2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist for a series that predates `release/*` branches, create `release/X.Y` from its published tag and push it first (for `0.8`, `docs/internals/release-candidates.md` shows `git branch release/0.8 v0.8.0 && git push -u origin release/0.8`).
 
    ```sh
    git fetch origin
@@ -189,7 +189,7 @@ When you fix a bug in a published version or an active beta while main already h
    ```
 
 3. Bring in the commits of the main pull request with `git cherry-pick -x <commit>`. Leave out merge commits that brought main into the pull request's branch. Bring in only the fix and the changes needed to build on `release/X.Y`.
-4. Check with `git diff` that the files you brought in match the result merged into main.
+4. Check with `git diff` (and tests) that the cherry-picked fix diff and behavior match the change merged into main, allowing expected series-specific differences when main already carries work for the next version.
 5. Open a pull request against `release/X.Y`, listing the main pull requests you brought in and why. For the version bump, release notes, candidate build and publishing on `release/X.Y`, follow the release skill.
 
 ## 9. Clean up
@@ -380,7 +380,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 公開済みの版や進行中のベータの不具合を直すときに、mainにすでに次の版の作業が入っていれば、`release/X.Y`へ修正を取り込みます（ADR-020）。正本は`docs/internals/release-candidates.md`の「公開済みの版を急いで直す」です。
 
 1. 修正はまず通常どおりmainへのPRでマージします。
-2. `origin/release/X.Y`から作業ブランチを切ります（`release/*`導入前の版なら、公開済みの`vX.Y.Z`タグから`release/X.Y`を作ります）。
+2. `origin/release/X.Y`から作業ブランチを切ります。`release/*`導入前の系列で`origin/release/X.Y`がまだない場合は、公開済みのタグから`release/X.Y`を作って先にリモートへpushします（`0.8`系統については`docs/internals/release-candidates.md`に`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`の手順があります）。
 
    ```sh
    git fetch origin
@@ -388,7 +388,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
    ```
 
 3. mainのPRのコミットを`git cherry-pick -x <コミット>`で取り込みます。PRのブランチにmainを取り込んだマージコミットは除きます。取り込むのは、その修正と、`release/X.Y`でビルドするのに要る変更だけです。
-4. 取り込んだファイルがmainでマージした結果と同じかを`git diff`で確かめます。
+4. 取り込んだ修正の差分と振る舞いがmainでマージした変更と一致するかを`git diff`と試験で確かめます。mainに次の版の変更が先に入っている場合、ファイル全体の系列固有の差分は許容します。
 5. `release/X.Y`向けのPRを開き、取り込んだmainのPRとその理由を本文に書きます。`release/X.Y`での版上げ、リリースノート、配布候補のビルド、公開はreleaseスキルに従います。
 
 ## 9. 片付け
