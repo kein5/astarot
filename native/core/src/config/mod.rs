@@ -21,7 +21,8 @@ mod translation;
 mod typed;
 
 pub use persistence::{
-    Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, RETIRED_KEYS, SaveFailed, SaveRecovered, SecretFailed, SecretStored,
+    Kept, LOCAL_ASR_MIGRATION_LATEST, NEWEST_SAVING_VERSION, PersistenceStatus, RETIRED_KEYS,
+    SaveFailed, SaveOutcome, SaveRecovered, SecretFailed, SecretStored, UnreadableBackupNotice,
     to_python_json, version_newer,
 };
 pub use objects::{

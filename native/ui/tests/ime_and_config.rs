@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use astarot_core::config::secrets::MemoryStore;
-use astarot_core::config::{Config, Environment, Platform as CorePlatform, keys};
+use astarot_core::config::{Config, Environment, Platform as CorePlatform, SaveOutcome, keys};
 use astarot_platform::Platform;
 use astarot_ui::settings::{format_save_failure_message, format_scaling_label};
 use astarot_ui::SettingsApp;
@@ -404,6 +404,87 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     let write_err = format_save_failure_message("permission_denied");
     assert!(write_err.contains("自動再試行"));
     assert!(format_save_failure_message("load_failed").contains("再起動"));
+    assert_eq!(app.save_now(), SaveOutcome::LoadBlocked);
+    assert_eq!(app.snapshot().save_count, 0);
+
+    config.close();
+}
+
+#[test]
+fn delayed_failure_callback_cannot_resurrect_warning_after_recovery() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let mut app = SettingsApp::new(
+        Arc::clone(&config),
+        Platform::noop("0.8.0-cpui-test", true),
+        FontConfig::default(),
+    )
+    .with_close_config_on_exit(false)
+    .with_bench_disabled();
+
+    // Induce a real write failure (which also spawns core's background `on_failed` thread).
+    let cfg_path = dir.path().join("config.json");
+    if cfg_path.is_file() {
+        std::fs::remove_file(&cfg_path).expect("remove config.json");
+    }
+    std::fs::create_dir(&cfg_path).expect("block config.json with dir");
+
+    let failed_outcome = app.save_now();
+    assert!(
+        matches!(failed_outcome, SaveOutcome::Failed { .. }),
+        "expected write failure, got {failed_outcome:?}"
+    );
+    assert_eq!(app.effective_status().0, ReadoutTone::Failed);
+    assert_eq!(app.snapshot().save_count, 0);
+
+    // Immediately recover before/while the spawned failure thread executes.
+    std::fs::remove_dir(&cfg_path).expect("unblock config.json");
+    assert_eq!(app.save_now(), SaveOutcome::Saved);
+    assert_eq!(app.snapshot().save_count, 1);
+
+    // Give any spawned failure notification thread time to finish, then re-poll and render.
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    app.poll_persistence_status();
+    let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+
+    let (tone, msg) = app.effective_status();
+    assert_eq!(tone, ReadoutTone::Active, "recovered status must stay healthy: {msg}");
+    assert!(app.snapshot().last_error.is_none());
+
+    config.close();
+}
+
+#[test]
+fn malformed_config_backup_path_is_surfaced_to_ui() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("config.json"), "{ invalid json").expect("write malformed");
+
+    let config = open_temp_config(dir.path());
+    let mut app = SettingsApp::new(
+        Arc::clone(&config),
+        Platform::noop("0.8.0-cpui-test", true),
+        FontConfig::default(),
+    )
+    .with_close_config_on_exit(false)
+    .with_bench_disabled();
+
+    let backup = app
+        .unreadable_backup()
+        .expect("backup path must be surfaced when malformed config.json is moved aside")
+        .to_path_buf();
+    assert!(backup.is_file());
+    let (tone, msg) = app.effective_status();
+    assert_eq!(tone, ReadoutTone::Warning);
+    assert!(
+        msg.contains(&backup.display().to_string()),
+        "warning must include backup path: {msg}"
+    );
+
+    let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
 
     config.close();
 }

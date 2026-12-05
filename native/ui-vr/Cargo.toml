@@ -1,0 +1,15 @@
+[package]
+name = "astarot-ui-vr"
+version = "0.0.0"
+description = "CPUI Offscreen VR panel renderer handing BGRA frames directly to astarot-vr-overlay PanelSurface"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_ui_vr"
+
+[dependencies]
+astarot-vr-overlay = { path = "../vr-overlay" }
+cpui = { workspace = true }
+segal-cpui = { path = "../segal-cpui" }

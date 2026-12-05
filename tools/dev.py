@@ -33,7 +33,8 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
                  "native/translate-onnx", "native/tts", "native/core", "native/ocr-runtime", "native/rvc-runtime",
                  "native/talk-ai", "native/error-codes", "native/model-catalog",
                  "native/llama-server", "native/voicevox",
-                 "native/segal-cpui", "native/platform", "native/ui", "native/app")
+                 "native/segal-cpui", "native/platform", "native/ui", "native/ui-vr",
+                 "native/overlay", "native/app")
 # The members of the root Cargo workspace (Cargo.toml, #1353), which share one Cargo.lock: the
 # Tauri app, the crates above, the integration tests' host (check --scope integration builds it)
 # and the stand-ins the crates' tests share (native/test-fakes: no tests of its own; the tests of

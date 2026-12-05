@@ -1,11 +1,16 @@
-//! CPUI desktop entry point for ASTAROT (Phase 1 foundation).
+//! CPUI desktop entry point for ASTAROT (Phase 2 foundation).
 //!
 //! Disconnected from the shipping Tauri executable (`src-tauri`) per ADR-020 D5.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use astarot_app::single_instance::{
+    APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
+};
 use astarot_app::{
-    build_environment, build_window_options, open_config, resolve_folders, resolve_font_strategy,
+    MAIN_WINDOW_TITLE, build_environment, build_window_options, open_config, resolve_folders,
+    resolve_font_strategy,
 };
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
@@ -13,6 +18,31 @@ use astarot_ui::SettingsApp;
 fn main() -> Result<(), cpui::Error> {
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     let folders = resolve_folders(&executable);
+
+    // Match `src-tauri`'s single-instance guard before opening `config.json` so two launches
+    // (or `astarot-app` alongside `src-tauri`) cannot race and overwrite the same profile.
+    let _instance_guard = if single_instance_enabled(
+        cfg!(debug_assertions),
+        astarot_app_identity::env::CONFIG_DIR.value_os().as_deref(),
+    ) {
+        match acquire(
+            APP_IDENTIFIER,
+            &folders.state_dir,
+            Arc::new(|_args, _cwd| {
+                focus_window_by_title(MAIN_WINDOW_TITLE);
+            }),
+        ) {
+            Ok(SingleInstance::Primary(guard)) => Some(guard),
+            Ok(SingleInstance::Secondary { .. }) => return Ok(()),
+            Err(err) => {
+                eprintln!("astarot-app: single-instance lock unavailable ({err}); continuing");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let version = env!("CARGO_PKG_VERSION");
     let use_memory_secrets = std::env::var("ASTAROT_CPUI_MEMORY_SECRETS").as_deref() == Ok("1");
 
