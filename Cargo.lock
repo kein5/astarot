@@ -344,6 +344,7 @@ dependencies = [
  "astarot-ui",
  "cpui",
  "segal-cpui",
+ "serde_json",
  "tempfile",
 ]
 

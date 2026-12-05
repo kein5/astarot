@@ -26,5 +26,5 @@ pub use fonts::{
 };
 pub use tokens::{
     SegalMotion, SegalPalette, SegalRadii, SegalSpacing, SegalTheme, SegalTypography,
-    contrast_ratio,
+    UI_SCALING_MAX, UI_SCALING_MIN, contrast_ratio,
 };

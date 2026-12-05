@@ -236,5 +236,62 @@ fn settings_screen_reads_and_renders_real_persisted_values_including_narrow_layo
     let out = ctx.frame(&mut narrow_target, &mut app);
     assert!(out.drawn);
 
+    // Minimum window size (400×300) keeps the scrollable form and pinned Save/Reload footer intact.
+    let font_set = FontConfig::default().to_cpui_font_set();
+    let mut min_target =
+        Offscreen::with_fonts(400.0, 300.0, 1.0, &font_set).expect("min-size offscreen");
+    let out_min = ctx.frame(&mut min_target, &mut app);
+    assert!(out_min.drawn);
+    maybe_dump_ppm("ime_06_min_400x300", &min_target);
+
+    config.close();
+}
+
+#[test]
+fn secret_keys_including_papago_client_id_are_redacted_and_high_ui_scaling_is_preserved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    config
+        .write(keys::PAPAGO_CLIENT_ID, "secret-papago-client-id-xyz".to_string())
+        .expect("write papago id");
+    config.write(keys::UI_SCALING, 175).expect("write ui_scaling=175");
+
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let mut app = SettingsApp::new(Arc::clone(&config), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+
+    // Every core secret setting (including PAPAGO_CLIENT_ID) and UI sensitive token must be redacted.
+    for key in [
+        "PAPAGO_CLIENT_ID",
+        "AUTH_KEYS",
+        "TRANSCRIPTION_AUTH_KEYS",
+        "WEBSOCKET_AUTH_TOKEN",
+        "OCR_PORTAL_RESTORE_TOKEN",
+    ] {
+        if let Some(display) = app.config_row_display(key) {
+            assert_eq!(
+                display,
+                format!("{key} = <redacted>"),
+                "sensitive key {key} must be redacted in settings inventory"
+            );
+        }
+    }
+    assert_eq!(
+        app.config_row_display("PAPAGO_CLIENT_ID"),
+        Some("PAPAGO_CLIENT_ID = <redacted>")
+    );
+
+    // Saved UI_SCALING=175 must stay 175 in state, theme, and persisted Config after rendering frames.
+    assert_eq!(app.snapshot().ui_scaling, 175);
+    assert_eq!(app.theme().ui_scaling_percent, 175);
+
+    let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    assert_eq!(app.snapshot().ui_scaling, 175);
+    assert_eq!(app.theme().ui_scaling_percent, 175);
+    assert_eq!(config.read(keys::UI_SCALING), 175);
+
     config.close();
 }

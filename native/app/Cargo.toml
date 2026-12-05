@@ -20,6 +20,7 @@ astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
 cpui = { workspace = true }
 segal-cpui = { path = "../segal-cpui" }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
