@@ -178,6 +178,9 @@ fn quiet(ms: u64) -> Sound {
 struct FakeCapture {
     script: Arc<Mutex<VecDeque<Sound>>>,
     opened: Arc<Mutex<Vec<(CaptureSource, String)>>>,
+    endpoints: Arc<Mutex<Vec<(Endpoint, String)>>>,
+    endpoints_queried: Arc<AtomicBool>,
+    default_endpoint_queried: Arc<AtomicBool>,
 }
 
 impl FakeCapture {
@@ -187,6 +190,10 @@ impl FakeCapture {
 
     fn opened(&self) -> Vec<(CaptureSource, String)> {
         self.opened.lock().unwrap().clone()
+    }
+
+    fn set_endpoints(&self, items: Vec<(Endpoint, String)>) {
+        *self.endpoints.lock().unwrap() = items;
     }
 }
 
@@ -285,10 +292,12 @@ impl CapturePlatform for FakeCapture {
     }
 
     fn endpoints(&self, _: CaptureSource) -> Result<Vec<(Endpoint, String)>, CaptureError> {
-        Ok(Vec::new())
+        self.endpoints_queried.store(true, Ordering::SeqCst);
+        Ok(self.endpoints.lock().unwrap().clone())
     }
 
     fn default_endpoint(&self, _: CaptureSource) -> Result<Endpoint, CaptureError> {
+        self.default_endpoint_queried.store(true, Ordering::SeqCst);
         Err(CaptureCode::RealtimeDefaultEndpointMissing.into())
     }
 }
@@ -1065,4 +1074,126 @@ fn host_audio_device_enumeration_initializes_without_auto_starting_mic() {
         !realtime.is_ready(),
         "is_ready() must return false after shutdown"
     );
+}
+
+#[test]
+fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_select_and_start() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // Loopback server that fails `/v1/models` AFTER `capture_endpoint` succeeds. If
+    // `capture_endpoint` failed (due to `auto == true` or stale `Mic A`), `prepare_realtime`
+    // would abort at line 1015 and never send `GET /v1/models`.
+    let survey_server = LoopbackHttp::start(|_, _, _| (503, "application/json", Vec::new(), b"{}".to_vec()));
+    let saved_config = json!({
+        "OSC_QUERY": false,
+        "AUTO_MIC_SELECT": true,
+        "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external",
+            "base_url": survey_server.url,
+            "model": "whisper-rt",
+            "mic": { "follow_devices": true }
+        }
+    });
+    std::fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string_pretty(&saved_config).unwrap(),
+    )
+    .expect("write config.json");
+
+    // OS default is Mic A ("{a}"), user manually selects Mic B ("{b}").
+    let fake_audio = FakeAudio::with_mics(&[("Mic A", "{a}"), ("Mic B", "{b}")], Some("{a}"), &[]);
+    let fake_capture = FakeCapture::default();
+    // Expose ONLY Mic B in `endpoints()` and refuse `default_endpoint()`.
+    // If `capture_endpoint` saw `auto == true`, it would fail with `realtime_default_endpoint_missing`.
+    // If it saw stale `Mic A`, it would fail with `realtime_device_missing`.
+    // Only when `auto == false` and `Mic B` are both applied strictly BEFORE `start_mic_pipeline`
+    // does `capture_endpoint` resolve Mic B and proceed to `realtime_models_unavailable`.
+    fake_capture.set_endpoints(vec![(
+        Endpoint {
+            cookie: 1,
+            serial: 2,
+            name: "{b}".to_string(),
+            media_class: "Audio/Source".to_string(),
+        },
+        "Mic B".to_string(),
+    )]);
+
+    let capture_for_service = fake_capture.clone();
+    let mut services = Services {
+        secret_store: Arc::new(|_| MemoryStore::new()),
+        audio: Arc::new(fake_audio),
+        ..Services::default()
+    };
+    services.transcription.capture = Arc::new(move |_| {
+        Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
+    });
+
+    let env = Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Windows,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    };
+
+    let realtime = start_realtime_controller(
+        env,
+        true,
+        Some(services),
+        Err(OverlayError::Unsupported("headless test")),
+    );
+    assert!(realtime.wait_ready(Duration::from_secs(10)));
+    wait_until(Duration::from_secs(5), "ready with auto mic on", || {
+        let s = realtime.snapshot();
+        s.ready && s.auto_mic_select && s.mic_options.len() == 2
+    });
+
+    let mic_b_id = realtime
+        .snapshot()
+        .mic_options
+        .iter()
+        .find(|m| m.label.contains("Mic B"))
+        .expect("Mic B")
+        .id
+        .clone();
+
+    // Call select and start BACK-TO-BACK with zero sleep between them!
+    realtime.select_mic_device(&mic_b_id);
+    realtime.start_mic_pipeline();
+
+    wait_until_dbg(
+        Duration::from_secs(10),
+        "realtime start resolves Mic B then reaches server probe",
+        || realtime.snapshot().phase == RealtimePhase::Error,
+        || format!("{:?}", realtime.snapshot()),
+    );
+
+    let snap = realtime.snapshot();
+    assert!(!snap.auto_mic_select, "auto_mic_select must be disabled");
+    assert_eq!(snap.selected_mic_name, "Mic B");
+    assert!(
+        !fake_capture.default_endpoint_queried.load(Ordering::SeqCst),
+        "capture_endpoint must not query OS default_endpoint after manual selection"
+    );
+    assert!(
+        fake_capture.endpoints_queried.load(Ordering::SeqCst),
+        "capture_endpoint must resolve manually selected Mic B via endpoints()"
+    );
+    assert!(
+        survey_server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|req| req == "GET /v1/models"),
+        "prepare_realtime must resolve Mic B via capture_endpoint and proceed to GET /v1/models; requests={:?}, err={:?}",
+        survey_server.requests.lock().unwrap(),
+        snap.last_error
+    );
+
+    realtime.shutdown();
+    assert!(!realtime.is_ready());
 }

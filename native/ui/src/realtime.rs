@@ -6,11 +6,12 @@
 //! sidecar or modifying shipping Tauri behavior. Never auto-starts the microphone on launch.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
+use astarot_core::dispatch::Dispatcher;
 use astarot_core::{Backend, Options, Sink};
 use astarot_overlay::{
     OverlayBackend, OverlayError, OverlayKind, OverlayManager, OverlayRect, OverlayWindowSpec,
@@ -102,6 +103,9 @@ pub struct RealtimeSnapshot {
 struct SharedState {
     snapshot: RealtimeSnapshot,
     latest_caption_item_id: Option<String>,
+    pending_mic_selection: Option<(&'static str, Value)>,
+    selecting_mic: bool,
+    pending_start: bool,
     waker: Option<Waker>,
 }
 
@@ -164,6 +168,9 @@ impl RealtimeController {
         let state = Arc::new(Mutex::new(SharedState {
             snapshot: initial,
             latest_caption_item_id: None,
+            pending_mic_selection: None,
+            selecting_mic: false,
+            pending_start: false,
             waker: None,
         }));
         let caption_overlay = Arc::new(Mutex::new(CaptionOverlayState {
@@ -171,16 +178,24 @@ impl RealtimeController {
             enabled: overlay_available,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
+        let sink_dispatcher: Arc<OnceLock<Weak<Dispatcher>>> = Arc::new(OnceLock::new());
 
         let line_state = Arc::clone(&state);
         let line_overlay = Arc::clone(&caption_overlay);
         let line_shutting_down = Arc::clone(&shutting_down);
+        let line_dispatcher = Arc::clone(&sink_dispatcher);
         let exit_state = Arc::clone(&state);
         let exit_shutting_down = Arc::clone(&shutting_down);
 
         let sink = Sink {
             line: Arc::new(move |raw| {
-                handle_backend_line(&raw, &line_state, &line_overlay, &line_shutting_down);
+                handle_backend_line(
+                    &raw,
+                    &line_state,
+                    &line_overlay,
+                    &line_shutting_down,
+                    &line_dispatcher,
+                );
             }),
             exit: Arc::new(move |code| {
                 let waker = {
@@ -203,6 +218,7 @@ impl RealtimeController {
         };
 
         let backend = Backend::start(options, sink);
+        let _ = sink_dispatcher.set(Arc::downgrade(backend.dispatcher()));
 
         // Sync `tts_enabled` / `tts_generation` immediately when a bundled speech server stops or
         // crashes (`Voice::server_ended` disables TTS without emitting a push line). Registered
@@ -308,18 +324,30 @@ impl RealtimeController {
     }
 
     /// Starts the microphone realtime pipeline (mic -> VAD/ASR -> translation -> TTS/Chatbox/Caption).
+    ///
+    /// If a manual microphone selection (including disabling `auto_mic_select`) is still in flight,
+    /// defers sending `/set/enable/transcription_send` until the selection completes so both
+    /// recorder and realtime `capture_endpoint` paths open the user-selected microphone.
     pub fn start_mic_pipeline(&self) {
-        let waker = {
+        let (send_now, waker) = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.phase = RealtimePhase::Starting;
             guard.snapshot.last_error = None;
-            guard.waker.clone()
+            if guard.selecting_mic || guard.pending_mic_selection.is_some() {
+                guard.pending_start = true;
+                (false, guard.waker.clone())
+            } else {
+                guard.pending_start = false;
+                (true, guard.waker.clone())
+            }
         };
         if let Some(waker) = waker {
             waker.wake();
         }
-        self.backend
-            .send_request("/set/enable/transcription_send", None);
+        if send_now {
+            self.backend
+                .send_request("/set/enable/transcription_send", None);
+        }
     }
 
     /// Requests microphone recognition teardown, immediately halts queued TTS playback, and hides
@@ -328,6 +356,7 @@ impl RealtimeController {
         self.hide_caption_overlay();
         let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.pending_start = false;
             guard.snapshot.phase = RealtimePhase::Stopping;
             guard.waker.clone()
         };
@@ -339,39 +368,53 @@ impl RealtimeController {
         self.backend.send_request("/run/stop_voice", None);
     }
 
-    /// Selects a microphone device by its enumerated ID and disables `auto_mic_select` so both
-    /// recorder and realtime `capture_endpoint` paths open the user-chosen microphone rather than
-    /// the OS default.
+    /// Selects a microphone device by its enumerated ID and strictly sequences disabling
+    /// `auto_mic_select` before applying the device selection (and before any queued Start), so
+    /// realtime `capture_endpoint` never races and opens the OS default instead of the chosen mic.
     pub fn select_mic_device(&self, id_or_name: &str) {
         let trimmed = id_or_name.trim();
         if trimmed.is_empty() {
             return;
         }
-        let (has_id_match, auto_select_on) = {
-            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let matched = guard
+        let val = json!(trimmed);
+        let request_to_send = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let has_id_match = guard
                 .snapshot
                 .mic_options
                 .iter()
                 .any(|opt| opt.id == trimmed && !opt.id.is_empty());
-            (matched, guard.snapshot.auto_mic_select)
+            let select_endpoint = if has_id_match {
+                "/set/data/selected_mic_device_id"
+            } else {
+                "/set/data/selected_mic_device"
+            };
+            guard.selecting_mic = true;
+            if guard.snapshot.auto_mic_select {
+                let already_disabling = guard.pending_mic_selection.is_some();
+                guard.pending_mic_selection = Some((select_endpoint, val));
+                if already_disabling {
+                    None
+                } else {
+                    Some(("/set/disable/auto_mic_select", None))
+                }
+            } else {
+                guard.pending_mic_selection = None;
+                Some((select_endpoint, Some(val)))
+            }
         };
-        if auto_select_on {
-            self.backend
-                .send_request("/set/disable/auto_mic_select", None);
-        }
-        let val = json!(trimmed);
-        if has_id_match {
-            self.backend
-                .send_request("/set/data/selected_mic_device_id", Some(&val));
-        } else {
-            self.backend
-                .send_request("/set/data/selected_mic_device", Some(&val));
+        if let Some((endpoint, data)) = request_to_send {
+            self.backend.send_request(endpoint, data.as_ref());
         }
     }
 
     /// Enables or disables automatic OS-default microphone following.
     pub fn set_auto_mic_select(&self, enabled: bool) {
+        if enabled {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.pending_mic_selection = None;
+            guard.selecting_mic = false;
+        }
         let endpoint = if enabled {
             "/set/enable/auto_mic_select"
         } else {
@@ -662,6 +705,7 @@ fn handle_backend_line(
     state: &Arc<Mutex<SharedState>>,
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
+    sink_dispatcher: &OnceLock<Weak<Dispatcher>>,
 ) {
     let Ok(parsed) = serde_json::from_str::<Value>(raw) else {
         return;
@@ -673,12 +717,16 @@ fn handle_backend_line(
     let result = parsed.get("result").unwrap_or(&Value::Null);
 
     let mut caption_to_push: Option<String> = None;
+    let mut follow_up_request: Option<(&'static str, Option<Value>)> = None;
 
     let waker = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         let SharedState {
             snapshot: snap,
             latest_caption_item_id,
+            pending_mic_selection,
+            selecting_mic,
+            pending_start,
             waker: waker_slot,
         } = &mut *guard;
 
@@ -735,29 +783,80 @@ fn handle_backend_line(
                     snap.mic_options = parse_mic_options(result);
                 }
             }
-            "/run/selected_mic_device" | "/set/data/selected_mic_device" => {
+            "/run/selected_mic_device" => {
                 if status == 200
                     && let Some(name) = result.as_str()
                 {
                     snap.selected_mic_name = name.to_string();
-                } else if status >= 400 {
-                    snap.last_error = Some(extract_error_text(status, result));
                 }
             }
-            "/run/selected_mic_device_id" | "/set/data/selected_mic_device_id" => {
+            "/run/selected_mic_device_id" => {
                 if status == 200
                     && let Some(id) = result.as_str()
                 {
                     snap.selected_mic_id = id.to_string();
-                } else if status >= 400 {
-                    snap.last_error = Some(extract_error_text(status, result));
                 }
             }
-            "/set/enable/auto_mic_select" | "/set/disable/auto_mic_select" => {
+            "/set/data/selected_mic_device" | "/set/data/selected_mic_device_id" => {
+                if status == 200 {
+                    if let Some(val) = result.as_str() {
+                        if endpoint == "/set/data/selected_mic_device_id" {
+                            snap.selected_mic_id = val.to_string();
+                        } else {
+                            snap.selected_mic_name = val.to_string();
+                        }
+                    }
+                    if pending_mic_selection.is_none() {
+                        *selecting_mic = false;
+                        if *pending_start {
+                            *pending_start = false;
+                            follow_up_request = Some(("/set/enable/transcription_send", None));
+                        }
+                    }
+                } else {
+                    snap.last_error = Some(extract_error_text(status, result));
+                    if pending_mic_selection.is_none() {
+                        *selecting_mic = false;
+                        if *pending_start {
+                            *pending_start = false;
+                            snap.phase = RealtimePhase::Error;
+                        }
+                    }
+                }
+            }
+            "/set/enable/auto_mic_select" => {
                 if status == 200
                     && let Some(val) = result.as_bool()
                 {
                     snap.auto_mic_select = val;
+                } else {
+                    snap.last_error = Some(extract_error_text(status, result));
+                }
+            }
+            "/set/disable/auto_mic_select" => {
+                if status == 200 && result.as_bool() == Some(false) {
+                    snap.auto_mic_select = false;
+                    if let Some((next_ep, next_val)) = pending_mic_selection.take() {
+                        follow_up_request = Some((next_ep, Some(next_val)));
+                    } else {
+                        *selecting_mic = false;
+                        if *pending_start {
+                            *pending_start = false;
+                            follow_up_request = Some(("/set/enable/transcription_send", None));
+                        }
+                    }
+                } else {
+                    snap.last_error = Some(if status >= 400 {
+                        extract_error_text(status, result)
+                    } else {
+                        "自動マイク選択の解除に失敗しました".to_string()
+                    });
+                    *pending_mic_selection = None;
+                    *selecting_mic = false;
+                    if *pending_start {
+                        *pending_start = false;
+                        snap.phase = RealtimePhase::Error;
+                    }
                 }
             }
             "/set/enable/transcription_send" => {
@@ -951,6 +1050,13 @@ fn handle_backend_line(
         waker_slot.clone()
     };
 
+    if let Some((ep, data)) = follow_up_request
+        && !shutting_down.load(Ordering::SeqCst)
+        && let Some(dispatcher) = sink_dispatcher.get().and_then(Weak::upgrade)
+    {
+        dispatcher.receive_line(&astarot_core::protocol::request_line(ep, data.as_ref()));
+    }
+
     if let Some(caption) = caption_to_push {
         push_caption_to_overlay(&caption, state, caption_overlay, shutting_down);
     }
@@ -1067,6 +1173,9 @@ mod tests {
         let state = Arc::new(Mutex::new(SharedState {
             snapshot,
             latest_caption_item_id: None,
+            pending_mic_selection: None,
+            selecting_mic: false,
+            pending_start: false,
             waker: None,
         }));
         let overlay = Arc::new(Mutex::new(CaptionOverlayState {
@@ -1082,6 +1191,7 @@ mod tests {
     fn new_partial_clears_previous_translation_and_drops_stale_item_translation() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(true, Arc::clone(&shows));
+        let dispatcher = OnceLock::new();
 
         // Utterance A translated.
         handle_backend_line(
@@ -1099,6 +1209,7 @@ mod tests {
             &state,
             &overlay,
             &shutting_down,
+            &dispatcher,
         );
         {
             let guard = state.lock().unwrap();
@@ -1121,6 +1232,7 @@ mod tests {
             &state,
             &overlay,
             &shutting_down,
+            &dispatcher,
         );
         {
             let guard = state.lock().unwrap();
@@ -1147,6 +1259,7 @@ mod tests {
             &state,
             &overlay,
             &shutting_down,
+            &dispatcher,
         );
         {
             let guard = state.lock().unwrap();
@@ -1171,6 +1284,7 @@ mod tests {
     fn rejected_stop_and_mute_sync_loss_are_surfaced_truthfully() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
+        let dispatcher = OnceLock::new();
 
         handle_backend_line(
             &json!({
@@ -1182,6 +1296,7 @@ mod tests {
             &state,
             &overlay,
             &shutting_down,
+            &dispatcher,
         );
         {
             let guard = state.lock().unwrap();
@@ -1210,11 +1325,56 @@ mod tests {
             &state,
             &overlay,
             &shutting_down,
+            &dispatcher,
         );
         {
             let guard = state.lock().unwrap();
             assert!(!guard.snapshot.mic_active);
             assert!(guard.snapshot.mute_sync_notice.is_some());
         }
+    }
+
+    #[test]
+    fn failed_auto_mic_disable_surfaces_error_and_aborts_pending_selection_and_start() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, shows);
+        let dispatcher = OnceLock::new();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = RealtimePhase::Starting;
+            guard.snapshot.mic_active = false;
+            guard.snapshot.auto_mic_select = true;
+            guard.selecting_mic = true;
+            guard.pending_mic_selection =
+                Some(("/set/data/selected_mic_device_id", json!("mic:b")));
+            guard.pending_start = true;
+        }
+
+        handle_backend_line(
+            &json!({
+                "status": 500,
+                "endpoint": "/set/disable/auto_mic_select",
+                "result": { "error_code": "AUTO_MIC_DISABLE_FAILED" }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.snapshot.phase, RealtimePhase::Error);
+        assert!(guard.snapshot.auto_mic_select);
+        assert!(guard.pending_mic_selection.is_none());
+        assert!(!guard.selecting_mic);
+        assert!(!guard.pending_start);
+        assert!(
+            guard
+                .snapshot
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("AUTO_MIC_DISABLE_FAILED"))
+        );
     }
 }
