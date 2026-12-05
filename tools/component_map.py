@@ -154,6 +154,7 @@ class ComponentMap:
     system: Component
     components: list[Component]
     relations: list[Relation]
+    unnamed: tuple[str, ...] = ()
 
 
 # --- reading and validating the data ----------------------------------------------------------
@@ -246,6 +247,40 @@ def read_relation(table: dict, where: str, ids: set[str], errors: list[str]) -> 
     return relation
 
 
+def read_unnamed(root: Path, data: dict, named_paths: set[str], errors: list[str]) -> tuple[str, ...]:
+    """Folders of Cargo packages intentionally left without a code name (#1391 decision 4)."""
+    table = data.get("unnamed")
+    if table is None:
+        return ()
+    where = f"{DATA}: [unnamed]"
+    if not isinstance(table, dict):
+        errors.append(f"{where} must be a table")
+        return ()
+    unknown_fields(table, ("paths",), where, errors)
+    raw = table.get("paths")
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        errors.append(f"{where}: 'paths' must be a list of folder paths")
+        return ()
+    seen: set[str] = set()
+    result: list[str] = []
+    for path in raw:
+        if not path.strip() or path != path.strip() or not FOLDER.fullmatch(path) or ".." in path.split("/"):
+            errors.append(f"{where}: path '{path}' must be a plain folder path in the repository")
+            continue
+        if not (root / path).is_dir():
+            errors.append(f"{where}: path {path} is not a folder in the repository")
+            continue
+        if path in named_paths:
+            errors.append(f"{where}: path {path} is already named by a [[component]] entry")
+            continue
+        if path in seen:
+            errors.append(f"{where}: path {path} is listed twice")
+            continue
+        seen.add(path)
+        result.append(path)
+    return tuple(result)
+
+
 def load(root: Path, errors: list[str]) -> ComponentMap | None:
     """The map in the data file, or None when the file cannot be read as TOML."""
     try:
@@ -256,7 +291,8 @@ def load(root: Path, errors: list[str]) -> ComponentMap | None:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         errors.append(f"{DATA}: cannot be read as TOML ({exc})")
         return None
-    errors += [f"{DATA}: unknown table '{key}'" for key in data if key not in ("system", "component", "relation")]
+    errors += [f"{DATA}: unknown table '{key}'"
+               for key in data if key not in ("system", "component", "relation", "unnamed")]
     system = read_system(data, errors)
     components = [read_component(root, table, f"{DATA}: component {number}", errors)
                   for number, table in enumerate(table_list(data, "component", errors), 1)]
@@ -282,7 +318,8 @@ def load(root: Path, errors: list[str]) -> ComponentMap | None:
 
     relations = [read_relation(table, f"{DATA}: relation {number}", seen_ids, errors)
                  for number, table in enumerate(table_list(data, "relation", errors), 1)]
-    return ComponentMap(system, components, relations)
+    unnamed = read_unnamed(root, data, set(paths), errors)
+    return ComponentMap(system, components, relations, unnamed)
 
 
 # --- comparing with the Cargo packages ------------------------------------------------------------
@@ -318,10 +355,10 @@ def cargo_packages(root: Path, warnings: list[str]) -> dict[str, str]:
     return packages
 
 
-def unmapped(root: Path, components: list[Component]) -> list[str]:
-    """A warning for each Cargo package whose folder no entry gives as its path."""
+def unmapped(root: Path, components: list[Component], unnamed: tuple[str, ...] = ()) -> list[str]:
+    """A warning for each Cargo package whose folder neither [[component]] nor [unnamed] names."""
     warnings: list[str] = []
-    named = {component.path for component in components if component.path}
+    named = {component.path for component in components if component.path} | set(unnamed)
     for folder, name in sorted(cargo_packages(root, warnings).items()):
         if folder not in named:
             warnings.append(f"warning: the Cargo package {name} ({folder}) has no entry in {DATA}")
@@ -459,7 +496,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         elif args.check and current != expected:
             errors.append(f"{PAGE} is out of date with {DATA}; run python tools/component_map.py --write")
     if model is not None:
-        for warning in unmapped(root, model.components):
+        for warning in unmapped(root, model.components, model.unnamed):
             print(warning)
     for error in errors:
         print(error)

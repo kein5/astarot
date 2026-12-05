@@ -78,6 +78,7 @@ class ComponentMapRepositoryTests(unittest.TestCase):
         run = subprocess.run([sys.executable, str(SCRIPT), "--check"], cwd=ROOT,
                              capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.strip(), "", f"unexpected unmapped warnings:\n{run.stdout}")
 
     def test_relative_links_on_the_page_lead_to_files(self):
         page = ROOT / TOOL.PAGE
@@ -221,6 +222,24 @@ class ComponentMapFixtureTests(unittest.TestCase):
         self.assertIn("warning: the Cargo package astarot-beta (native/beta) has no entry", printed)
         self.assertIn("warning: the Cargo package astarot (src-tauri) has no entry", printed)
         self.assertNotIn("astarot-alpha", printed)
+
+    def test_unnamed_paths_suppress_expected_warnings_and_validate(self):
+        self.package("native/beta", "astarot-beta")
+        self.package("native/gamma", "astarot-gamma")
+        self.data(DATA + '\n[unnamed]\npaths = ["native/beta"]\n')
+        code, printed = self.run_tool("--check")
+        self.assertEqual(code, 0, printed)
+        self.assertNotIn("astarot-beta", printed)
+        self.assertIn("warning: the Cargo package astarot-gamma (native/gamma) has no entry", printed)
+
+        self.data(DATA + '\n[unnamed]\npaths = ["native/alpha"]\n')
+        self.assertFails("already named by a [[component]] entry")
+
+        self.data(DATA + '\n[unnamed]\npaths = ["native/missing"]\n')
+        self.assertFails("path native/missing is not a folder")
+
+        self.data(DATA + '\n[unnamed]\npaths = ["native/beta", "native/beta"]\n')
+        self.assertFails("path native/beta is listed twice")
 
     def test_workspace_members_are_compared_too(self):
         (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n', encoding="utf-8")
