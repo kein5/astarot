@@ -1,0 +1,20 @@
+[package]
+name = "astarot-ui"
+version = "0.0.0"
+description = "CPUI views and UI components for ASTAROT, calling the Rust backend core in-process"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_ui"
+
+[dependencies]
+astarot-core = { path = "../core", default-features = false }
+astarot-platform = { path = "../platform" }
+cpui = { workspace = true }
+segal-cpui = { path = "../segal-cpui" }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

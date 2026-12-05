@@ -1,0 +1,26 @@
+[package]
+name = "astarot-app"
+version = "0.0.0"
+description = "CPUI desktop application executable for ASTAROT (disconnected from the shipping Tauri shell)"
+edition = "2024"
+license.workspace = true
+publish = false
+
+[lib]
+name = "astarot_app"
+
+[[bin]]
+name = "astarot-app"
+path = "src/main.rs"
+
+[dependencies]
+astarot-app-identity = { path = "../app-identity" }
+astarot-core = { path = "../core", default-features = false }
+astarot-platform = { path = "../platform" }
+astarot-ui = { path = "../ui" }
+cpui = { workspace = true }
+segal-cpui = { path = "../segal-cpui" }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

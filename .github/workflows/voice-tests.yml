@@ -252,6 +252,11 @@ jobs:
       # builds only with its feature. Its tests with the official VOICEVOX files stay ignored.
       - run: cargo test --locked --manifest-path native/voicevox/Cargo.toml
       - run: cargo test --locked --manifest-path native/voicevox/Cargo.toml --features worker --bin astarot-voicevox-worker
+      # CPUI migration Phase 1 foundation crates (disconnected from the shipping Tauri shell, ADR-020 D5).
+      - run: cargo test --locked --manifest-path native/segal-cpui/Cargo.toml
+      - run: cargo test --locked --manifest-path native/platform/Cargo.toml
+      - run: cargo test --locked --manifest-path native/ui/Cargo.toml
+      - run: cargo test --locked --manifest-path native/app/Cargo.toml
   # The line, function and region coverage of each Rust crate with its own tests (#550, decision 1
   # of #871), in this job's summary. It is reported, never held to a threshold: the job never
   # fails the workflow, also when a crate cannot be measured. audio-routing builds against
