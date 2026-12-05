@@ -211,10 +211,12 @@ impl Backend {
                 // Stopped meanwhile, or past its deadline: the endpoints stay closed.
                 return;
             }
+            // Open `WAIT` endpoints before advertising readiness so `is_ready()` and
+            // `wait_ready()` never return `true` while `WAIT` endpoints still reject with 423.
+            self.inner.dispatcher.open();
             *started = true;
             self.inner.started_changed.notify_all();
         }
-        self.inner.dispatcher.open();
         // The windows hear that the core is ready, after the start-up's own line.
         self.inner.feed.set_ready(true);
         if std::panic::catch_unwind(AssertUnwindSafe(|| core.after_init())).is_err() {
@@ -266,7 +268,7 @@ impl Backend {
                 !*started && !self.inner.ending.load(Ordering::SeqCst)
             })
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *started
+        *started && !self.inner.ending.load(Ordering::SeqCst)
     }
 
     /// Sends one endpoint request in-process using the standard wire framing.

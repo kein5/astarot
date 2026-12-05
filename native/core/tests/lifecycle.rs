@@ -572,3 +572,22 @@ fn the_end_of_the_run_waits_five_seconds_at_most_for_the_local_model_to_stop() {
     release.1.notify_all();
     ui.stop();
 }
+
+#[test]
+fn backend_readiness_requires_open_dispatcher_and_clears_after_kill() {
+    let ui = Ui::start();
+    assert!(ui.backend.wait_ready(common::TIMEOUT));
+    assert!(ui.backend.is_ready());
+    assert!(
+        ui.backend.dispatcher().is_open(),
+        "WAIT endpoints must already be open once wait_ready/is_ready return true"
+    );
+
+    ui.backend.kill();
+    assert!(!ui.backend.is_ready(), "is_ready must be false after kill");
+    assert!(
+        !ui.backend.wait_ready(Duration::from_millis(50)),
+        "wait_ready must be false after kill"
+    );
+    ui.stop();
+}

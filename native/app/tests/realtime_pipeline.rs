@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use astarot_adapters::osc::{OscArg, decode_packet};
@@ -1174,18 +1174,118 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
         .id
         .clone();
 
-    // First select Mic B and wait for auto-select to be disabled (so overlapping manual selections
-    // while `auto_mic_select == false` are also exercised!), then select Mic B -> Mic C -> Start
-    // BACK-TO-BACK with zero sleep between them!
+    // First select Mic B and wait for auto-select to be disabled so `auto_mic_select == false`.
     realtime.select_mic_device(&mic_b_id);
     wait_until(Duration::from_secs(5), "Mic B selected and auto off", || {
         let s = realtime.snapshot();
         !s.auto_mic_select && s.selected_mic_name == "Mic B"
     });
-    // Now exercise overlapping manual selections (`Mic B` -> `Mic C`) followed immediately by Start.
+
+    // Install a deterministic synchronization gate on `AudioDevices::on_choice` (which runs
+    // synchronously inside `/set/data/selected_mic_device_id` before its `200` reply reaches the
+    // UI controller):
+    //   step 1: hold Mic B's reply -> request Mic C + Start while Mic B is guaranteed in flight.
+    //   step 2: release Mic B, hold Mic C's reply -> assert Start is NOT sent after Mic B's reply
+    //           while Mic C is still in flight.
+    //   step 3: release Mic C -> verify Start runs and resolves Mic C on `capture_endpoint`.
+    #[derive(Default)]
+    struct SelectionGate {
+        phase: u8,
+        mic_b_entered: bool,
+        release_mic_b: bool,
+        mic_c_entered: bool,
+        release_mic_c: bool,
+    }
+    let gate = Arc::new((Mutex::new(SelectionGate::default()), Condvar::new()));
+    {
+        let gate_hook = Arc::clone(&gate);
+        realtime
+            .backend()
+            .core()
+            .audio_devices()
+            .on_choice(Arc::new(move |_| {
+                let (lock, cv) = &*gate_hook;
+                let mut g = lock.lock().unwrap();
+                match g.phase {
+                    1 => {
+                        g.mic_b_entered = true;
+                        cv.notify_all();
+                        while !g.release_mic_b {
+                            g = cv.wait(g).unwrap();
+                        }
+                        g.phase = 2;
+                    }
+                    2 => {
+                        g.mic_c_entered = true;
+                        cv.notify_all();
+                        while !g.release_mic_c {
+                            g = cv.wait(g).unwrap();
+                        }
+                        g.phase = 3;
+                    }
+                    _ => {}
+                }
+            }));
+    }
+
+    // Arm step 1 (hold Mic B's reply) and send Mic B selection.
+    gate.0.lock().unwrap().phase = 1;
     realtime.select_mic_device(&mic_b_id);
+    {
+        let (lock, cv) = &*gate;
+        let mut g = lock.lock().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !g.mic_b_entered {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(!rem.is_zero(), "timed out waiting for Mic B selection to enter core");
+            g = cv.wait_timeout(g, rem).unwrap().0;
+        }
+    }
+
+    // Mic B's reply is now deterministically held in core. Queue Mic C and Start while Mic B is
+    // still in flight; Start must wait behind both Mic B and Mic C.
     realtime.select_mic_device(&mic_c_id);
     realtime.start_mic_pipeline();
+    assert!(
+        !fake_capture.endpoints_queried.load(Ordering::SeqCst),
+        "Start must not run while Mic B is still in flight"
+    );
+
+    // Release Mic B's reply and wait until Mic C's selection enters core (proving Mic B's reply
+    // was processed by `RealtimeController` and dispatched Mic C next rather than Start).
+    {
+        let (lock, cv) = &*gate;
+        let mut g = lock.lock().unwrap();
+        g.release_mic_b = true;
+        cv.notify_all();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !g.mic_c_entered {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(!rem.is_zero(), "timed out waiting for Mic C selection to enter core");
+            g = cv.wait_timeout(g, rem).unwrap().0;
+        }
+    }
+
+    // While Mic C's reply is still held (and Mic B's reply has already completed), give other
+    // dispatcher workers a brief window and assert Start has STILL not been dispatched.
+    std::thread::sleep(Duration::from_millis(60));
+    assert!(
+        !fake_capture.endpoints_queried.load(Ordering::SeqCst),
+        "Start must not be dispatched on Mic B's reply before Mic C completes"
+    );
+    assert!(
+        survey_server.requests.lock().unwrap().is_empty(),
+        "server probe must not start before Mic C completes"
+    );
+    assert_eq!(realtime.snapshot().phase, RealtimePhase::Starting);
+
+    // Release Mic C's reply -> now Start must fire and resolve Mic C via `capture_endpoint`.
+    {
+        let (lock, cv) = &*gate;
+        let mut g = lock.lock().unwrap();
+        g.release_mic_c = true;
+        cv.notify_all();
+    }
 
     wait_until_dbg(
         Duration::from_secs(10),
@@ -1215,6 +1315,141 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
         "prepare_realtime must resolve Mic C via capture_endpoint and proceed to GET /v1/models; requests={:?}, err={:?}",
         survey_server.requests.lock().unwrap(),
         snap.last_error
+    );
+
+    realtime.shutdown();
+    assert!(!realtime.is_ready());
+}
+
+#[test]
+fn stop_cancels_inflight_speechcpp_start_without_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // Hold `GET /v1/models` inside `prepare_realtime` (which holds `/lock/set/transcription_send`)
+    // until the test presses Stop, proving `/run/stop_realtime_asr` cancels the pending start
+    // immediately without opening capture or surfacing `realtime_stale_start` as an error.
+    let probe_gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    let probe_gate_srv = Arc::clone(&probe_gate);
+    let survey_server = LoopbackHttp::start(move |_, _, _| {
+        let (lock, cv) = &*probe_gate_srv;
+        let mut state = lock.lock().unwrap();
+        state.0 = true;
+        cv.notify_all();
+        while !state.1 {
+            state = cv.wait(state).unwrap();
+        }
+        (
+            200,
+            "application/json",
+            Vec::new(),
+            br#"{"data":[{"id":"whisper-rt"}]}"#.to_vec(),
+        )
+    });
+
+    let saved_config = json!({
+        "OSC_QUERY": false,
+        "AUTO_MIC_SELECT": false,
+        "SELECTED_MIC_HOST": WASAPI,
+        "SELECTED_MIC_DEVICE": "Mic C",
+        "SELECTED_MIC_DEVICE_ID": format!("win:{WASAPI}:{{c}}"),
+        "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+        "REALTIME_ASR_SETTINGS": {
+            "server": "external",
+            "base_url": survey_server.url,
+            "model": "whisper-rt",
+            "mic": { "follow_devices": true }
+        }
+    });
+    std::fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string_pretty(&saved_config).unwrap(),
+    )
+    .expect("write config.json");
+
+    let fake_audio = FakeAudio::with_mics(&[("Mic C", "{c}")], Some("{c}"), &[]);
+    let fake_capture = FakeCapture::default();
+    fake_capture.set_endpoints(vec![(
+        Endpoint {
+            cookie: 1,
+            serial: 3,
+            name: "{c}".to_string(),
+            media_class: "Audio/Source".to_string(),
+        },
+        "Mic C".to_string(),
+    )]);
+
+    let capture_for_service = fake_capture.clone();
+    let mut services = Services {
+        secret_store: Arc::new(|_| MemoryStore::new()),
+        audio: Arc::new(fake_audio),
+        ..Services::default()
+    };
+    services.transcription.capture = Arc::new(move |_| {
+        Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
+    });
+
+    let env = Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Windows,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    };
+
+    let realtime = start_realtime_controller(
+        env,
+        true,
+        Some(services),
+        Err(OverlayError::Unsupported("headless test")),
+    );
+    assert!(realtime.wait_ready(Duration::from_secs(10)));
+    wait_until(Duration::from_secs(5), "ready", || realtime.snapshot().ready);
+
+    realtime.start_mic_pipeline();
+    {
+        let (lock, cv) = &*probe_gate;
+        let mut state = lock.lock().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !state.0 {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(!rem.is_zero(), "timed out waiting for SpeechCpp /v1/models probe");
+            state = cv.wait_timeout(state, rem).unwrap().0;
+        }
+    }
+
+    // Press Stop while `/set/enable/transcription_send` is blocked inside `prepare_realtime`.
+    realtime.stop_mic_pipeline();
+    assert_eq!(realtime.snapshot().phase, RealtimePhase::Stopping);
+
+    // Release the HTTP response: without immediate `/run/stop_realtime_asr`, `prepare_realtime`
+    // would continue and open audio capture; with it, core aborts with `realtime_stale_start`.
+    {
+        let (lock, cv) = &*probe_gate;
+        let mut state = lock.lock().unwrap();
+        state.1 = true;
+        cv.notify_all();
+    }
+
+    wait_until_dbg(
+        Duration::from_secs(10),
+        "cancelled SpeechCpp start settles to Stopped without error",
+        || realtime.snapshot().phase == RealtimePhase::Stopped,
+        || format!("{:?}", realtime.snapshot()),
+    );
+
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active);
+    assert!(
+        snap.last_error.is_none(),
+        "stale-start cancellation must not surface as an error: {:?}",
+        snap.last_error
+    );
+    assert!(
+        fake_capture.opened().is_empty(),
+        "capture must not open after Stop cancelled the pending SpeechCpp start"
     );
 
     realtime.shutdown();

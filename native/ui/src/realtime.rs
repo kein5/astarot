@@ -88,6 +88,7 @@ pub struct RealtimeSnapshot {
     pub caption_overlay_note: Option<String>,
     pub caption_updates: u64,
     pub auto_mic_select: bool,
+    pub mic_selection_pending: bool,
     pub selected_mic_id: String,
     pub selected_mic_name: String,
     pub mic_options: Vec<MicDeviceOption>,
@@ -105,13 +106,26 @@ struct SharedState {
     latest_caption_item_id: Option<String>,
     pending_mic_selection: Option<(&'static str, Value)>,
     selecting_mic: bool,
+    auto_mic_toggling: bool,
     pending_start: bool,
+    in_flight_starts: u64,
+    session_epoch: u64,
+    accepting_speech: bool,
     waker: Option<Waker>,
+}
+
+impl SharedState {
+    fn sync_mic_selection_pending(&mut self) {
+        self.snapshot.mic_selection_pending =
+            self.selecting_mic || self.pending_mic_selection.is_some() || self.auto_mic_toggling;
+    }
 }
 
 struct CaptionOverlayState {
     manager: Option<OverlayManager<Box<dyn OverlayBackend>>>,
     enabled: bool,
+    session_active: bool,
+    session_epoch: u64,
 }
 
 type CaptionOverlaySlot = Arc<Mutex<CaptionOverlayState>>;
@@ -153,6 +167,7 @@ impl RealtimeController {
             caption_overlay_note: overlay_note,
             caption_updates: 0,
             auto_mic_select: true,
+            mic_selection_pending: false,
             selected_mic_id: String::new(),
             selected_mic_name: String::new(),
             mic_options: Vec::new(),
@@ -170,12 +185,18 @@ impl RealtimeController {
             latest_caption_item_id: None,
             pending_mic_selection: None,
             selecting_mic: false,
+            auto_mic_toggling: false,
             pending_start: false,
+            in_flight_starts: 0,
+            session_epoch: 0,
+            accepting_speech: false,
             waker: None,
         }));
         let caption_overlay = Arc::new(Mutex::new(CaptionOverlayState {
             manager: overlay_manager,
             enabled: overlay_available,
+            session_active: false,
+            session_epoch: 0,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
         let sink_dispatcher: Arc<OnceLock<Weak<Dispatcher>>> = Arc::new(OnceLock::new());
@@ -328,44 +349,60 @@ impl RealtimeController {
     /// If a manual microphone selection (including disabling `auto_mic_select`) is still in flight,
     /// defers sending `/set/enable/transcription_send` until the selection completes so both
     /// recorder and realtime `capture_endpoint` paths open the user-selected microphone.
+    /// Non-immediate enqueue runs under `self.state` so `stop_mic_pipeline()` cannot race ahead
+    /// of an already-dispatched start request.
     pub fn start_mic_pipeline(&self) {
-        let (send_now, waker) = {
+        let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.phase = RealtimePhase::Starting;
             guard.snapshot.last_error = None;
             if guard.selecting_mic || guard.pending_mic_selection.is_some() {
                 guard.pending_start = true;
-                (false, guard.waker.clone())
             } else {
                 guard.pending_start = false;
-                (true, guard.waker.clone())
+                guard.in_flight_starts += 1;
+                self.backend
+                    .send_request("/set/enable/transcription_send", None);
             }
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-        if send_now {
-            self.backend
-                .send_request("/set/enable/transcription_send", None);
-        }
-    }
-
-    /// Requests microphone recognition teardown, immediately halts queued TTS playback, and hides
-    /// Caption overlay. Transitions to `Stopping` until core acknowledges `/set/disable/transcription_send`.
-    pub fn stop_mic_pipeline(&self) {
-        self.hide_caption_overlay();
-        let waker = {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.pending_start = false;
-            guard.snapshot.phase = RealtimePhase::Stopping;
             guard.waker.clone()
         };
         if let Some(waker) = waker {
             waker.wake();
         }
+    }
+
+    /// Requests microphone recognition teardown, immediately cancels any pending SpeechCpp ASR
+    /// server startup wait via `/run/stop_realtime_asr`, halts queued TTS playback, and hides the
+    /// Caption overlay. Transitions to `Stopping` until core acknowledges
+    /// `/set/disable/transcription_send`.
+    pub fn stop_mic_pipeline(&self) {
+        let (stop_epoch, waker) = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.pending_start = false;
+            guard.accepting_speech = false;
+            guard.session_epoch += 1;
+            let stop_epoch = guard.session_epoch;
+            guard.snapshot.phase = RealtimePhase::Stopping;
+            guard.snapshot.caption_overlay_open = false;
+            // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
+            // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
+            // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
+            self.backend
+                .send_request("/set/disable/transcription_send", None);
+            (stop_epoch, guard.waker.clone())
+        };
+        // Mark the session inactive and hide the Caption window under `caption_overlay`'s lock so
+        // no in-flight caption push from the stopped session can reopen it.
+        self.hide_caption_overlay_for_epoch(stop_epoch);
+        // Immediate endpoints invoke `Sink::line` synchronously on the caller thread, so dispatch
+        // them strictly after releasing `self.state` and `caption_overlay`.
+        let mic_source = json!({ "source": "mic" });
         self.backend
-            .send_request("/set/disable/transcription_send", None);
+            .send_request("/run/stop_realtime_asr", Some(&mic_source));
         self.backend.send_request("/run/stop_voice", None);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     /// Selects a microphone device by its enumerated ID with strict single-flight serialization:
@@ -378,7 +415,7 @@ impl RealtimeController {
             return;
         }
         let val = json!(trimmed);
-        let request_to_send = {
+        let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let has_id_match = guard
                 .snapshot
@@ -392,7 +429,8 @@ impl RealtimeController {
             };
             let was_in_flight = guard.selecting_mic;
             guard.selecting_mic = true;
-            if was_in_flight {
+            guard.auto_mic_toggling = false;
+            let request_to_send = if was_in_flight {
                 // Keep only the latest pending selection; it will be dispatched once the
                 // currently in-flight auto-disable or device-selection reply arrives.
                 guard.pending_mic_selection = Some((select_endpoint, val));
@@ -403,26 +441,39 @@ impl RealtimeController {
             } else {
                 guard.pending_mic_selection = None;
                 Some((select_endpoint, Some(val)))
+            };
+            guard.sync_mic_selection_pending();
+            if let Some((endpoint, data)) = request_to_send {
+                self.backend.send_request(endpoint, data.as_ref());
             }
+            guard.waker.clone()
         };
-        if let Some((endpoint, data)) = request_to_send {
-            self.backend.send_request(endpoint, data.as_ref());
+        if let Some(waker) = waker {
+            waker.wake();
         }
     }
 
     /// Enables or disables automatic OS-default microphone following.
     pub fn set_auto_mic_select(&self, enabled: bool) {
-        if enabled {
+        let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.pending_mic_selection = None;
-            guard.selecting_mic = false;
-        }
-        let endpoint = if enabled {
-            "/set/enable/auto_mic_select"
-        } else {
-            "/set/disable/auto_mic_select"
+            if enabled {
+                guard.pending_mic_selection = None;
+                guard.selecting_mic = false;
+                guard.auto_mic_toggling = true;
+            }
+            guard.sync_mic_selection_pending();
+            let endpoint = if enabled {
+                "/set/enable/auto_mic_select"
+            } else {
+                "/set/disable/auto_mic_select"
+            };
+            self.backend.send_request(endpoint, None);
+            guard.waker.clone()
         };
-        self.backend.send_request(endpoint, None);
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 
     /// Toggles translation for the microphone pipeline.
@@ -475,25 +526,32 @@ impl RealtimeController {
     /// an in-flight caption update cannot reopen the window after disabling.
     pub fn set_caption_overlay_enabled(&self, enabled: bool) {
         if enabled {
+            let (accepting_speech, session_epoch, pending_caption) = {
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.snapshot.caption_overlay_enabled = true;
+                let caption = if guard.accepting_speech && !guard.snapshot.latest_caption.is_empty()
+                {
+                    Some(guard.snapshot.latest_caption.clone())
+                } else {
+                    None
+                };
+                (guard.accepting_speech, guard.session_epoch, caption)
+            };
             {
                 let mut overlay = self
                     .caption_overlay
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 overlay.enabled = true;
-            }
-            let pending_caption = {
-                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.snapshot.caption_overlay_enabled = true;
-                if !guard.snapshot.latest_caption.is_empty() {
-                    Some(guard.snapshot.latest_caption.clone())
-                } else {
-                    None
+                if accepting_speech && session_epoch >= overlay.session_epoch {
+                    overlay.session_epoch = session_epoch;
+                    overlay.session_active = true;
                 }
-            };
+            }
             if let Some(text) = pending_caption {
                 push_caption_to_overlay(
                     &text,
+                    Some(session_epoch),
                     &self.state,
                     &self.caption_overlay,
                     &self.shutting_down,
@@ -550,6 +608,7 @@ impl RealtimeController {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             overlay.enabled = false;
+            overlay.session_active = false;
             if let Some(mgr) = overlay.manager.as_mut() {
                 let _ = mgr.hide(OverlayKind::Caption);
             }
@@ -557,17 +616,22 @@ impl RealtimeController {
         }
         {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.accepting_speech = false;
             guard.snapshot.caption_overlay_open = false;
         }
         let _ = self.backend.kill_and_wait(Duration::from_secs(3));
     }
 
-    fn hide_caption_overlay(&self) {
+    fn hide_caption_overlay_for_epoch(&self, epoch: u64) {
         let result = {
             let mut overlay = self
                 .caption_overlay
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
+            if epoch >= overlay.session_epoch {
+                overlay.session_epoch = epoch;
+                overlay.session_active = false;
+            }
             overlay
                 .manager
                 .as_mut()
@@ -579,6 +643,7 @@ impl RealtimeController {
                 guard.snapshot.caption_overlay_open = false;
             }
             Some(Err(err)) => {
+                guard.snapshot.caption_overlay_open = false;
                 guard.snapshot.caption_overlay_note = Some(err.to_string());
             }
         }
@@ -655,8 +720,33 @@ fn extract_error_text(status: u16, result: &Value) -> String {
     format!("HTTP {status}")
 }
 
+fn is_realtime_stale_start(result: &Value) -> bool {
+    result
+        .get("details")
+        .and_then(|d| d.get("reason"))
+        .and_then(Value::as_str)
+        == Some("realtime_stale_start")
+}
+
+fn dispatch_non_immediate(
+    sink_dispatcher: &OnceLock<Weak<Dispatcher>>,
+    shutting_down: &AtomicBool,
+    endpoint: &str,
+    data: Option<&Value>,
+) -> bool {
+    if shutting_down.load(Ordering::SeqCst) {
+        return false;
+    }
+    let Some(dispatcher) = sink_dispatcher.get().and_then(Weak::upgrade) else {
+        return false;
+    };
+    dispatcher.receive_line(&astarot_core::protocol::request_line(endpoint, data));
+    true
+}
+
 fn push_caption_to_overlay(
     caption: &str,
+    expected_epoch: Option<u64>,
     state: &Arc<Mutex<SharedState>>,
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
@@ -671,18 +761,29 @@ fn push_caption_to_overlay(
         truncate_chars(caption, MAX_CAPTION_TITLE_CHARS)
     );
 
-    // Check `enabled` and `shutting_down` under the same mutex that serializes `hide()` on disable
-    // and shutdown, so a concurrent disable can never be undone by an in-flight `show()`.
+    // Check `enabled`, `session_active`, `session_epoch`, and `shutting_down` under the same
+    // mutex that serializes `hide()` on disable, Stop, and shutdown, so neither a concurrent
+    // disable nor a Stop can be undone by an in-flight `show()`.
     let outcome = {
         let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
-        if shutting_down.load(Ordering::SeqCst) || !overlay.enabled {
+        let stale_epoch = expected_epoch.is_some_and(|epoch| epoch != overlay.session_epoch);
+        if shutting_down.load(Ordering::SeqCst)
+            || !overlay.enabled
+            || !overlay.session_active
+            || stale_epoch
+        {
             return;
         }
         overlay.manager.as_mut().map(|mgr| mgr.show(&spec))
     };
 
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-    if !guard.snapshot.caption_overlay_enabled || shutting_down.load(Ordering::SeqCst) {
+    let stale_state = expected_epoch.is_some_and(|epoch| epoch != guard.session_epoch);
+    if !guard.snapshot.caption_overlay_enabled
+        || !guard.accepting_speech
+        || stale_state
+        || shutting_down.load(Ordering::SeqCst)
+    {
         guard.snapshot.caption_overlay_open = false;
         return;
     }
@@ -718,8 +819,9 @@ fn handle_backend_line(
     };
     let result = parsed.get("result").unwrap_or(&Value::Null);
 
-    let mut caption_to_push: Option<String> = None;
-    let mut follow_up_request: Option<(&'static str, Option<Value>)> = None;
+    let mut caption_to_push: Option<(String, u64)> = None;
+    let mut activate_caption_epoch: Option<u64> = None;
+    let mut deactivate_caption_epoch: Option<u64> = None;
 
     let waker = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -728,7 +830,11 @@ fn handle_backend_line(
             latest_caption_item_id,
             pending_mic_selection,
             selecting_mic,
+            auto_mic_toggling,
             pending_start,
+            in_flight_starts,
+            session_epoch,
+            accepting_speech,
             waker: waker_slot,
         } = &mut *guard;
 
@@ -809,19 +915,40 @@ fn handle_backend_line(
                         }
                     }
                     if let Some((next_ep, next_val)) = pending_mic_selection.take() {
-                        // A newer manual selection arrived while this one was in flight: apply
-                        // it before clearing `selecting_mic` or releasing any queued Start.
-                        follow_up_request = Some((next_ep, Some(next_val)));
+                        // A newer manual selection arrived while this one was in flight: dispatch
+                        // it under the state lock before clearing `selecting_mic` or releasing
+                        // any queued Start.
+                        dispatch_non_immediate(
+                            sink_dispatcher,
+                            shutting_down,
+                            next_ep,
+                            Some(&next_val),
+                        );
                     } else {
                         *selecting_mic = false;
                         if *pending_start {
                             *pending_start = false;
-                            follow_up_request = Some(("/set/enable/transcription_send", None));
+                            // Dispatch under the state lock so any concurrent `stop_mic_pipeline`
+                            // either clears `pending_start` first or enqueues its disable strictly
+                            // after this Start in dispatcher queue order.
+                            if dispatch_non_immediate(
+                                sink_dispatcher,
+                                shutting_down,
+                                "/set/enable/transcription_send",
+                                None,
+                            ) {
+                                *in_flight_starts += 1;
+                            }
                         }
                     }
                 } else if let Some((next_ep, next_val)) = pending_mic_selection.take() {
                     // Superseded by a newer selection: proceed to the latest choice.
-                    follow_up_request = Some((next_ep, Some(next_val)));
+                    dispatch_non_immediate(
+                        sink_dispatcher,
+                        shutting_down,
+                        next_ep,
+                        Some(&next_val),
+                    );
                 } else {
                     snap.last_error = Some(extract_error_text(status, result));
                     *selecting_mic = false;
@@ -830,8 +957,11 @@ fn handle_backend_line(
                         snap.phase = RealtimePhase::Error;
                     }
                 }
+                snap.mic_selection_pending =
+                    *selecting_mic || pending_mic_selection.is_some() || *auto_mic_toggling;
             }
             "/set/enable/auto_mic_select" => {
+                *auto_mic_toggling = false;
                 if status == 200
                     && let Some(val) = result.as_bool()
                 {
@@ -839,17 +969,31 @@ fn handle_backend_line(
                 } else {
                     snap.last_error = Some(extract_error_text(status, result));
                 }
+                snap.mic_selection_pending =
+                    *selecting_mic || pending_mic_selection.is_some() || *auto_mic_toggling;
             }
             "/set/disable/auto_mic_select" => {
                 if status == 200 && result.as_bool() == Some(false) {
                     snap.auto_mic_select = false;
                     if let Some((next_ep, next_val)) = pending_mic_selection.take() {
-                        follow_up_request = Some((next_ep, Some(next_val)));
+                        dispatch_non_immediate(
+                            sink_dispatcher,
+                            shutting_down,
+                            next_ep,
+                            Some(&next_val),
+                        );
                     } else {
                         *selecting_mic = false;
                         if *pending_start {
                             *pending_start = false;
-                            follow_up_request = Some(("/set/enable/transcription_send", None));
+                            if dispatch_non_immediate(
+                                sink_dispatcher,
+                                shutting_down,
+                                "/set/enable/transcription_send",
+                                None,
+                            ) {
+                                *in_flight_starts += 1;
+                            }
                         }
                     }
                 } else {
@@ -865,14 +1009,37 @@ fn handle_backend_line(
                         snap.phase = RealtimePhase::Error;
                     }
                 }
+                snap.mic_selection_pending =
+                    *selecting_mic || pending_mic_selection.is_some() || *auto_mic_toggling;
             }
             "/set/enable/transcription_send" => {
+                *in_flight_starts = in_flight_starts.saturating_sub(1);
                 if status == 200 && result.as_bool() == Some(true) {
-                    snap.mic_active = true;
-                    snap.phase = RealtimePhase::Listening;
-                    snap.last_error = None;
+                    if snap.phase == RealtimePhase::Stopping {
+                        // Stop was already queued behind this Start; keep `Stopping` and leave
+                        // speech/caption delivery closed until `/set/disable/transcription_send`
+                        // completes teardown.
+                        snap.mic_active = true;
+                    } else {
+                        snap.mic_active = true;
+                        snap.phase = RealtimePhase::Listening;
+                        snap.last_error = None;
+                        *accepting_speech = true;
+                        *session_epoch += 1;
+                        activate_caption_epoch = Some(*session_epoch);
+                    }
+                } else if is_realtime_stale_start(result) {
+                    // Expected cancellation triggered by `/run/stop_realtime_asr` (or a newer
+                    // start); never surface it as a start failure.
+                    if *in_flight_starts == 0 {
+                        snap.mic_active = false;
+                        if snap.phase == RealtimePhase::Starting {
+                            snap.phase = RealtimePhase::Stopped;
+                        }
+                    }
                 } else {
                     snap.mic_active = false;
+                    *accepting_speech = false;
                     snap.phase = RealtimePhase::Error;
                     snap.last_error = Some(if status >= 400 {
                         extract_error_text(status, result)
@@ -884,8 +1051,17 @@ fn handle_backend_line(
             }
             "/set/disable/transcription_send" => {
                 if status == 200 && result.as_bool() != Some(true) {
+                    let was_accepting = *accepting_speech;
                     snap.mic_active = false;
-                    if snap.phase != RealtimePhase::Error {
+                    *accepting_speech = false;
+                    if was_accepting {
+                        *session_epoch += 1;
+                        deactivate_caption_epoch = Some(*session_epoch);
+                    }
+                    if snap.phase != RealtimePhase::Error
+                        && *in_flight_starts == 0
+                        && !*pending_start
+                    {
                         snap.phase = RealtimePhase::Stopped;
                     }
                 } else {
@@ -898,92 +1074,97 @@ fn handle_backend_line(
                 }
             }
             "/run/transcription_send_mic_message" => {
-                let orig = result
-                    .get("original")
-                    .and_then(|o| o.get("message"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                let trans_joined = extract_translations(result).join(" / ");
-                *latest_caption_item_id = None;
-                snap.latest_original = orig.to_string();
-                snap.latest_translation = trans_joined.clone();
-                snap.utterance_count += 1;
-                snap.phase = if !trans_joined.is_empty() {
-                    RealtimePhase::Translated
-                } else {
-                    RealtimePhase::Listening
-                };
-                let caption = format_caption_line(orig, &trans_joined);
-                if !caption.is_empty() {
-                    snap.latest_caption = caption.clone();
-                    caption_to_push = Some(caption);
+                if *accepting_speech {
+                    let orig = result
+                        .get("original")
+                        .and_then(|o| o.get("message"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let trans_joined = extract_translations(result).join(" / ");
+                    *latest_caption_item_id = None;
+                    snap.latest_original = orig.to_string();
+                    snap.latest_translation = trans_joined.clone();
+                    snap.utterance_count += 1;
+                    snap.phase = if !trans_joined.is_empty() {
+                        RealtimePhase::Translated
+                    } else {
+                        RealtimePhase::Listening
+                    };
+                    let caption = format_caption_line(orig, &trans_joined);
+                    if !caption.is_empty() {
+                        snap.latest_caption = caption.clone();
+                        caption_to_push = Some((caption, *session_epoch));
+                    }
                 }
             }
             "/run/realtime_caption" => {
-                let caption_state = result.get("state").and_then(Value::as_str).unwrap_or("");
-                let item_id = result
-                    .get("item_id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                let text = result
-                    .get("original")
-                    .and_then(|o| o.get("message"))
-                    .and_then(Value::as_str)
-                    .or_else(|| result.get("text").and_then(Value::as_str))
-                    .unwrap_or("");
-                let trans_joined = extract_translations(result).join(" / ");
-                match caption_state {
-                    "partial" | "final" => {
-                        let utterance_changed = item_id.is_none()
-                            || *latest_caption_item_id != item_id
-                            || caption_state == "partial";
-                        if utterance_changed {
-                            snap.latest_translation.clear();
-                        }
-                        if item_id.is_some() {
-                            *latest_caption_item_id = item_id;
-                        }
-                        snap.latest_original = text.to_string();
-                        if caption_state == "final" {
-                            snap.utterance_count += 1;
-                        }
-                        if snap.mic_active {
-                            snap.phase = RealtimePhase::Listening;
-                        }
-                        let caption = format_caption_line(text, "");
-                        if !caption.is_empty() {
-                            snap.latest_caption = caption.clone();
-                            caption_to_push = Some(caption);
-                        }
-                    }
-                    "translated" => {
-                        // Drop late translations that belong to a superseded utterance so an old
-                        // translation is never combined with the next utterance's original text.
-                        let stale_item = match (latest_caption_item_id.as_ref(), item_id.as_ref()) {
-                            (Some(current), Some(incoming)) => current != incoming,
-                            _ => false,
-                        };
-                        if !stale_item {
+                if *accepting_speech {
+                    let caption_state = result.get("state").and_then(Value::as_str).unwrap_or("");
+                    let item_id = result
+                        .get("item_id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let text = result
+                        .get("original")
+                        .and_then(|o| o.get("message"))
+                        .and_then(Value::as_str)
+                        .or_else(|| result.get("text").and_then(Value::as_str))
+                        .unwrap_or("");
+                    let trans_joined = extract_translations(result).join(" / ");
+                    match caption_state {
+                        "partial" | "final" => {
+                            let utterance_changed = item_id.is_none()
+                                || *latest_caption_item_id != item_id
+                                || caption_state == "partial";
+                            if utterance_changed {
+                                snap.latest_translation.clear();
+                            }
                             if item_id.is_some() {
                                 *latest_caption_item_id = item_id;
                             }
-                            if !text.is_empty() {
-                                snap.latest_original = text.to_string();
+                            snap.latest_original = text.to_string();
+                            if caption_state == "final" {
+                                snap.utterance_count += 1;
                             }
-                            snap.latest_translation = trans_joined.clone();
-                            snap.phase = RealtimePhase::Translated;
-                            let caption = format_caption_line(
-                                &snap.latest_original,
-                                &snap.latest_translation,
-                            );
+                            if snap.mic_active {
+                                snap.phase = RealtimePhase::Listening;
+                            }
+                            let caption = format_caption_line(text, "");
                             if !caption.is_empty() {
                                 snap.latest_caption = caption.clone();
-                                caption_to_push = Some(caption);
+                                caption_to_push = Some((caption, *session_epoch));
                             }
                         }
+                        "translated" => {
+                            // Drop late translations that belong to a superseded utterance so an old
+                            // translation is never combined with the next utterance's original text.
+                            let stale_item =
+                                match (latest_caption_item_id.as_ref(), item_id.as_ref()) {
+                                    (Some(current), Some(incoming)) => current != incoming,
+                                    _ => false,
+                                };
+                            if !stale_item {
+                                if item_id.is_some() {
+                                    *latest_caption_item_id = item_id;
+                                }
+                                if !text.is_empty() {
+                                    snap.latest_original = text.to_string();
+                                }
+                                snap.latest_translation = trans_joined.clone();
+                                snap.phase = RealtimePhase::Translated;
+                                let caption = format_caption_line(
+                                    &snap.latest_original,
+                                    &snap.latest_translation,
+                                );
+                                if !caption.is_empty() {
+                                    snap.latest_caption = caption.clone();
+                                    caption_to_push = Some((caption, *session_epoch));
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
             "/get/data/voice_status"
@@ -1031,6 +1212,9 @@ fn handle_backend_line(
                 }
                 if result.get("microphone_stopped").and_then(Value::as_bool) == Some(true) {
                     snap.mic_active = false;
+                    *accepting_speech = false;
+                    *session_epoch += 1;
+                    deactivate_caption_epoch = Some(*session_epoch);
                     if snap.phase != RealtimePhase::Error {
                         snap.phase = RealtimePhase::Stopped;
                     }
@@ -1057,15 +1241,39 @@ fn handle_backend_line(
         waker_slot.clone()
     };
 
-    if let Some((ep, data)) = follow_up_request
+    if let Some(epoch) = activate_caption_epoch
         && !shutting_down.load(Ordering::SeqCst)
-        && let Some(dispatcher) = sink_dispatcher.get().and_then(Weak::upgrade)
     {
-        dispatcher.receive_line(&astarot_core::protocol::request_line(ep, data.as_ref()));
+        let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
+        if epoch > overlay.session_epoch {
+            overlay.session_epoch = epoch;
+            overlay.session_active = true;
+        }
     }
 
-    if let Some(caption) = caption_to_push {
-        push_caption_to_overlay(&caption, state, caption_overlay, shutting_down);
+    if let Some(epoch) = deactivate_caption_epoch {
+        let hide_err = {
+            let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
+            if epoch >= overlay.session_epoch {
+                overlay.session_epoch = epoch;
+                overlay.session_active = false;
+            }
+            overlay
+                .manager
+                .as_mut()
+                .and_then(|mgr| mgr.hide(OverlayKind::Caption).err())
+        };
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        if epoch >= guard.session_epoch {
+            guard.snapshot.caption_overlay_open = false;
+        }
+        if let Some(err) = hide_err {
+            guard.snapshot.caption_overlay_note = Some(err.to_string());
+        }
+    }
+
+    if let Some((caption, epoch)) = caption_to_push {
+        push_caption_to_overlay(&caption, Some(epoch), state, caption_overlay, shutting_down);
     }
 
     if let Some(waker) = waker {
@@ -1092,11 +1300,16 @@ fn extract_translations(result: &Value) -> Vec<&str> {
 }
 
 fn apply_voice_status(snap: &mut RealtimeSnapshot, value: &Value) {
+    if let Some(generation) = value.get("tts_generation").and_then(Value::as_u64) {
+        if generation < snap.tts_generation {
+            // Drop stale voice_status snapshots so an asynchronous server_ended refresh cannot
+            // roll back a newer `tts_generation` / `tts_enabled` state.
+            return;
+        }
+        snap.tts_generation = generation;
+    }
     if let Some(enabled) = value.get("tts_enabled").and_then(Value::as_bool) {
         snap.tts_enabled = enabled;
-    }
-    if let Some(generation) = value.get("tts_generation").and_then(Value::as_u64) {
-        snap.tts_generation = generation;
     }
 }
 
@@ -1166,6 +1379,7 @@ mod tests {
             caption_overlay_note: None,
             caption_updates: 0,
             auto_mic_select: true,
+            mic_selection_pending: false,
             selected_mic_id: String::new(),
             selected_mic_name: String::new(),
             mic_options: Vec::new(),
@@ -1182,7 +1396,11 @@ mod tests {
             latest_caption_item_id: None,
             pending_mic_selection: None,
             selecting_mic: false,
+            auto_mic_toggling: false,
             pending_start: false,
+            in_flight_starts: 0,
+            session_epoch: 1,
+            accepting_speech: true,
             waker: None,
         }));
         let overlay = Arc::new(Mutex::new(CaptionOverlayState {
@@ -1190,6 +1408,8 @@ mod tests {
                 Box::new(CountingOverlayBackend { shows, open: false }) as Box<dyn OverlayBackend>,
             )),
             enabled: overlay_enabled,
+            session_active: true,
+            session_epoch: 1,
         }));
         (state, overlay, AtomicBool::new(false))
     }
@@ -1282,9 +1502,128 @@ mod tests {
         // Simulate stale `snapshot.caption_overlay_enabled = true` while overlay lock already disabled it.
         state.lock().unwrap().snapshot.caption_overlay_enabled = true;
 
-        push_caption_to_overlay("should not appear", &state, &overlay, &shutting_down);
+        push_caption_to_overlay("should not appear", Some(1), &state, &overlay, &shutting_down);
         assert!(shows.lock().unwrap().is_empty());
         assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn stop_blocks_inflight_caption_reopen_and_late_speech_events() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(true, Arc::clone(&shows));
+        let dispatcher = OnceLock::new();
+
+        // Simulate `stop_mic_pipeline()` closing the session epoch while `overlay.enabled` stays true.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.accepting_speech = false;
+            guard.session_epoch += 1;
+            guard.snapshot.phase = RealtimePhase::Stopping;
+            guard.snapshot.caption_overlay_open = false;
+        }
+        {
+            let mut ov = overlay.lock().unwrap();
+            ov.session_epoch = 2;
+            ov.session_active = false;
+        }
+
+        // 1. An already-prepared in-flight caption push from epoch 1 must not reopen the window.
+        push_caption_to_overlay("stale caption", Some(1), &state, &overlay, &shutting_down);
+        assert!(shows.lock().unwrap().is_empty());
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
+
+        // 2. Late speech/caption events arriving while Stopping/Stopped must not overwrite the phase.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/transcription_send_mic_message",
+                "result": {
+                    "original": { "message": "遅れた発話" },
+                    "translations": [{ "message": "Late utterance" }]
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.phase, RealtimePhase::Stopping);
+            assert_eq!(guard.snapshot.utterance_count, 0);
+            assert!(shows.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn stale_voice_status_generation_does_not_overwrite_newer_tts_state() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, _, _) = test_state(false, shows);
+        let mut guard = state.lock().unwrap();
+
+        apply_voice_status(
+            &mut guard.snapshot,
+            &json!({ "tts_enabled": true, "tts_generation": 5 }),
+        );
+        assert!(guard.snapshot.tts_enabled);
+        assert_eq!(guard.snapshot.tts_generation, 5);
+
+        // Stale refresh from an older generation must be ignored.
+        apply_voice_status(
+            &mut guard.snapshot,
+            &json!({ "tts_enabled": false, "tts_generation": 4 }),
+        );
+        assert!(guard.snapshot.tts_enabled);
+        assert_eq!(guard.snapshot.tts_generation, 5);
+
+        // Newer generation updates cleanly.
+        apply_voice_status(
+            &mut guard.snapshot,
+            &json!({ "tts_enabled": false, "tts_generation": 6 }),
+        );
+        assert!(!guard.snapshot.tts_enabled);
+        assert_eq!(guard.snapshot.tts_generation, 6);
+    }
+
+    #[test]
+    fn realtime_stale_start_cancellation_does_not_surface_error() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, shows);
+        let dispatcher = OnceLock::new();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = RealtimePhase::Stopping;
+            guard.snapshot.mic_active = false;
+            guard.snapshot.last_error = None;
+            guard.in_flight_starts = 1;
+        }
+
+        handle_backend_line(
+            &json!({
+                "status": 400,
+                "endpoint": "/set/enable/transcription_send",
+                "result": {
+                    "error_code": "transcription_send_not_ready",
+                    "data": false,
+                    "details": { "reason": "realtime_stale_start" }
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.snapshot.phase, RealtimePhase::Stopping);
+        assert!(!guard.snapshot.mic_active);
+        assert!(
+            guard.snapshot.last_error.is_none(),
+            "expected stale-start cancellation must not surface as an error"
+        );
+        assert_eq!(guard.in_flight_starts, 0);
     }
 
     #[test]

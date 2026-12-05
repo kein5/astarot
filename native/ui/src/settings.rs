@@ -121,13 +121,20 @@ pub struct SettingsApp {
 
     // Optional in-process realtime audio pipeline controller (mic -> ASR -> translation -> TTS/OSC/Caption).
     realtime: Option<Arc<RealtimeController>>,
-    realtime_mic_options: Vec<(String, String)>,
-    selected_mic_choice: String,
-    persisted_mic_choice: String,
+    realtime_mic_options: Vec<(MicChoice, String)>,
+    selected_mic_choice: MicChoice,
+    persisted_mic_choice: MicChoice,
     realtime_translation: bool,
     realtime_chatbox: bool,
     realtime_tts: bool,
     realtime_caption_overlay: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum MicChoice {
+    #[default]
+    Auto,
+    Device(String),
 }
 
 #[derive(Default)]
@@ -226,8 +233,8 @@ impl SettingsApp {
             config_rows: Vec::new(),
             realtime: None,
             realtime_mic_options: Vec::new(),
-            selected_mic_choice: String::new(),
-            persisted_mic_choice: String::new(),
+            selected_mic_choice: MicChoice::Auto,
+            persisted_mic_choice: MicChoice::Auto,
             realtime_translation: false,
             realtime_chatbox: false,
             realtime_tts: false,
@@ -274,43 +281,51 @@ impl SettingsApp {
     }
 
     fn sync_realtime_fields(&mut self, snap: &RealtimeSnapshot) {
-        let mut options: Vec<(String, String)> = snap
-            .mic_options
-            .iter()
-            .map(|opt| {
-                let key = if opt.id.is_empty() {
-                    opt.label.clone()
-                } else {
-                    opt.id.clone()
-                };
-                (key, opt.label.clone())
-            })
-            .collect();
-        let active_key = if !snap.selected_mic_id.is_empty() {
+        let mut options: Vec<(MicChoice, String)> = Vec::with_capacity(snap.mic_options.len() + 2);
+        // Always include an explicit Auto entry so when `auto_mic_select` is active the select
+        // shows `MicChoice::Auto` rather than a saved device; choosing any physical device
+        // (including one already saved in `SELECTED_MIC_DEVICE`) therefore always registers as a
+        // concrete selection change and disables `auto_mic_select` to pin that device.
+        options.push((MicChoice::Auto, "自動選択（OS 既定）".to_string()));
+        for opt in &snap.mic_options {
+            let key = if opt.id.is_empty() {
+                opt.label.clone()
+            } else {
+                opt.id.clone()
+            };
+            if !key.is_empty() {
+                options.push((MicChoice::Device(key), opt.label.clone()));
+            }
+        }
+        let active_device_key = if !snap.selected_mic_id.is_empty() {
             snap.selected_mic_id.clone()
         } else {
             snap.selected_mic_name.clone()
         };
-        if options.is_empty() {
+        if !active_device_key.is_empty()
+            && !options
+                .iter()
+                .any(|(choice, _)| matches!(choice, MicChoice::Device(k) if k == &active_device_key))
+        {
             let label = if snap.selected_mic_name.is_empty() {
-                "マイク未検出（デバイス更新を押してください）".to_string()
+                active_device_key.clone()
             } else {
                 snap.selected_mic_name.clone()
             };
-            options.push((active_key.clone(), label));
-        } else if !active_key.is_empty() && !options.iter().any(|(k, _)| k == &active_key) {
-            let label = if snap.selected_mic_name.is_empty() {
-                active_key.clone()
-            } else {
-                snap.selected_mic_name.clone()
-            };
-            options.push((active_key.clone(), label));
+            options.push((MicChoice::Device(active_device_key.clone()), label));
         }
+        let active_choice = if snap.auto_mic_select || active_device_key.is_empty() {
+            MicChoice::Auto
+        } else {
+            MicChoice::Device(active_device_key)
+        };
         self.realtime_mic_options = options;
-        if self.selected_mic_choice == self.persisted_mic_choice {
-            self.selected_mic_choice = active_key.clone();
+        if !snap.mic_selection_pending {
+            if self.selected_mic_choice == self.persisted_mic_choice {
+                self.selected_mic_choice = active_choice.clone();
+            }
+            self.persisted_mic_choice = active_choice;
         }
-        self.persisted_mic_choice = active_key;
         self.realtime_translation = snap.translation_enabled;
         self.realtime_chatbox = snap.send_to_chatbox;
         self.realtime_tts = snap.tts_enabled;
@@ -1041,12 +1056,16 @@ impl App for SettingsApp {
             if realtime_actions.refresh_mics {
                 realtime.refresh_mic_devices();
             }
-            if self.selected_mic_choice != self.persisted_mic_choice
-                && !self.selected_mic_choice.is_empty()
-            {
+            if self.selected_mic_choice != self.persisted_mic_choice {
                 let choice = self.selected_mic_choice.clone();
                 self.persisted_mic_choice = choice.clone();
-                realtime.select_mic_device(&choice);
+                match choice {
+                    MicChoice::Auto => realtime.set_auto_mic_select(true),
+                    MicChoice::Device(id_or_name) if !id_or_name.is_empty() => {
+                        realtime.select_mic_device(&id_or_name);
+                    }
+                    MicChoice::Device(_) => {}
+                }
             }
             if realtime_actions.translation_toggled {
                 realtime.set_translation_enabled(self.realtime_translation);
@@ -1203,7 +1222,7 @@ impl SettingsApp {
                         ui,
                         theme,
                         "マイクデバイス",
-                        Some("実列挙された入力デバイスから選択（SELECTED_MIC_DEVICE）"),
+                        Some("「自動選択（OS 既定）」で既定マイクに追従、個別選択で手動固定"),
                         |ui| {
                             ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
                                 .w_fill();
@@ -1572,5 +1591,85 @@ fn format_config_value(key: &str, value: &Value) -> String {
         format!("{truncated}…")
     } else {
         raw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::realtime::{MicDeviceOption, RealtimePhase, RealtimeSnapshot};
+    use astarot_core::config::secrets::MemoryStore;
+    use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+
+    #[test]
+    fn auto_mic_select_uses_auto_choice_so_saved_device_can_still_be_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.8.0-ui-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Windows,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let config = Config::open_with(env, MemoryStore::new());
+        let mut app = SettingsApp::new(config, Platform::noop("0.8.0-ui-test", false), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+
+        // Auto mic select is ON while saved SELECTED_MIC_DEVICE_ID is already Mic B (and OS default
+        // is Mic A). The dropdown must display Auto so picking Mic B registers as a selection change.
+        let snap = RealtimeSnapshot {
+            ready: true,
+            phase: RealtimePhase::Idle,
+            mic_active: false,
+            translation_enabled: false,
+            send_to_chatbox: false,
+            tts_enabled: false,
+            tts_generation: 0,
+            caption_overlay_enabled: false,
+            caption_overlay_open: false,
+            caption_overlay_available: false,
+            caption_overlay_note: None,
+            caption_updates: 0,
+            auto_mic_select: true,
+            mic_selection_pending: false,
+            selected_mic_id: "mic:b".to_string(),
+            selected_mic_name: "Mic B".to_string(),
+            mic_options: vec![
+                MicDeviceOption {
+                    id: "mic:a".to_string(),
+                    label: "Mic A".to_string(),
+                },
+                MicDeviceOption {
+                    id: "mic:b".to_string(),
+                    label: "Mic B".to_string(),
+                },
+            ],
+            latest_original: String::new(),
+            latest_translation: String::new(),
+            latest_caption: String::new(),
+            utterance_count: 0,
+            mute_sync_notice: None,
+            last_error: None,
+            backend_exit_code: None,
+        };
+
+        app.sync_realtime_fields(&snap);
+        assert_eq!(app.selected_mic_choice, MicChoice::Auto);
+        assert_eq!(app.persisted_mic_choice, MicChoice::Auto);
+        assert!(
+            app.realtime_mic_options
+                .iter()
+                .any(|(choice, _)| *choice == MicChoice::Device("mic:b".to_string())),
+            "saved Mic B must remain selectable as a concrete device choice"
+        );
+
+        // User selects Mic B -> differs from `persisted_mic_choice` (Auto) so `select_mic_device`
+        // will be invoked to disable auto-select and pin Mic B.
+        app.selected_mic_choice = MicChoice::Device("mic:b".to_string());
+        assert_ne!(app.selected_mic_choice, app.persisted_mic_choice);
     }
 }
