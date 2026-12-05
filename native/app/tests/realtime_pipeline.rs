@@ -1197,6 +1197,18 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
         release_mic_c: bool,
     }
     let gate = Arc::new((Mutex::new(SelectionGate::default()), Condvar::new()));
+    struct ReleaseSelectionGateOnDrop(Arc<(Mutex<SelectionGate>, Condvar)>);
+    impl Drop for ReleaseSelectionGateOnDrop {
+        fn drop(&mut self) {
+            let (lock, cv) = &*self.0;
+            let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            g.release_mic_b = true;
+            g.release_mic_c = true;
+            g.phase = 3;
+            cv.notify_all();
+        }
+    }
+    let _release_gate = ReleaseSelectionGateOnDrop(Arc::clone(&gate));
     {
         let gate_hook = Arc::clone(&gate);
         realtime
@@ -1228,6 +1240,18 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
             }));
     }
 
+    let read_process_log = || {
+        assert!(
+            realtime
+                .backend()
+                .core()
+                .log()
+                .flush(Duration::from_secs(2)),
+            "process.log flush must succeed"
+        );
+        std::fs::read_to_string(dir.path().join("logs").join("process.log")).unwrap_or_default()
+    };
+
     // Arm step 1 (hold Mic B's reply) and send Mic B selection.
     gate.0.lock().unwrap().phase = 1;
     realtime.select_mic_device(&mic_b_id);
@@ -1247,8 +1271,8 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
     realtime.select_mic_device(&mic_c_id);
     realtime.start_mic_pipeline();
     assert!(
-        !fake_capture.endpoints_queried.load(Ordering::SeqCst),
-        "Start must not run while Mic B is still in flight"
+        !read_process_log().contains("\"/set/enable/transcription_send\""),
+        "Dispatcher must not receive /set/enable/transcription_send while Mic B is in flight"
     );
 
     // Release Mic B's reply and wait until Mic C's selection enters core (proving Mic B's reply
@@ -1266,16 +1290,18 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
         }
     }
 
-    // While Mic C's reply is still held (and Mic B's reply has already completed), give other
-    // dispatcher workers a brief window and assert Start has STILL not been dispatched.
-    std::thread::sleep(Duration::from_millis(60));
+    // While Mic C's reply is still held (and Mic B's reply has already been handled by
+    // `RealtimeController`), directly verify at `Dispatcher::receive` (via `process.log`) that
+    // `/set/data/selected_mic_device_id` was received while `/set/enable/transcription_send` has
+    // NOT been submitted to the dispatcher yet.
+    let log_while_mic_c_held = read_process_log();
     assert!(
-        !fake_capture.endpoints_queried.load(Ordering::SeqCst),
-        "Start must not be dispatched on Mic B's reply before Mic C completes"
+        log_while_mic_c_held.contains("\"/set/data/selected_mic_device_id\""),
+        "process.log must record received device-selection requests"
     );
     assert!(
-        survey_server.requests.lock().unwrap().is_empty(),
-        "server probe must not start before Mic C completes"
+        !log_while_mic_c_held.contains("\"/set/enable/transcription_send\""),
+        "Dispatcher must not receive /set/enable/transcription_send before Mic C completes"
     );
     assert_eq!(realtime.snapshot().phase, RealtimePhase::Starting);
 
@@ -1295,6 +1321,10 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
     );
 
     let snap = realtime.snapshot();
+    assert!(
+        read_process_log().contains("\"/set/enable/transcription_send\""),
+        "Dispatcher must receive /set/enable/transcription_send once Mic C completes"
+    );
     assert!(!snap.auto_mic_select, "auto_mic_select must be disabled");
     assert_eq!(snap.selected_mic_name, "Mic C");
     assert!(
@@ -1326,9 +1356,21 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
     let dir = tempfile::tempdir().expect("tempdir");
 
     // Hold `GET /v1/models` inside `prepare_realtime` (which holds `/lock/set/transcription_send`)
-    // until the test presses Stop, proving `/run/stop_realtime_asr` cancels the pending start
-    // immediately without opening capture or surfacing `realtime_stale_start` as an error.
+    // even AFTER Stop is pressed, proving `/run/stop_realtime_asr` cancels `speechcpp::survey`
+    // immediately via its cancel token and settles cleanly to `Stopped` without waiting for the
+    // server response, opening capture, or surfacing `realtime_stale_start` as an error.
     let probe_gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+    struct ReleaseProbeOnDrop(Arc<(Mutex<(bool, bool)>, Condvar)>);
+    impl Drop for ReleaseProbeOnDrop {
+        fn drop(&mut self) {
+            let (lock, cv) = &*self.0;
+            let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+            state.1 = true;
+            cv.notify_all();
+        }
+    }
+    let _release_probe = ReleaseProbeOnDrop(Arc::clone(&probe_gate));
+
     let probe_gate_srv = Arc::clone(&probe_gate);
     let survey_server = LoopbackHttp::start(move |_, _, _| {
         let (lock, cv) = &*probe_gate_srv;
@@ -1420,22 +1462,15 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
         }
     }
 
-    // Press Stop while `/set/enable/transcription_send` is blocked inside `prepare_realtime`.
+    // Press Stop while `/set/enable/transcription_send` is blocked inside `prepare_realtime`,
+    // keeping the `/v1/models` HTTP response held: immediate `/run/stop_realtime_asr` must cancel
+    // the probe and allow the queued Stop request to settle cleanly to `Stopped` before the
+    // server ever responds.
     realtime.stop_mic_pipeline();
-    assert_eq!(realtime.snapshot().phase, RealtimePhase::Stopping);
-
-    // Release the HTTP response: without immediate `/run/stop_realtime_asr`, `prepare_realtime`
-    // would continue and open audio capture; with it, core aborts with `realtime_stale_start`.
-    {
-        let (lock, cv) = &*probe_gate;
-        let mut state = lock.lock().unwrap();
-        state.1 = true;
-        cv.notify_all();
-    }
 
     wait_until_dbg(
         Duration::from_secs(10),
-        "cancelled SpeechCpp start settles to Stopped without error",
+        "cancelled SpeechCpp start settles to Stopped while /v1/models is still held",
         || realtime.snapshot().phase == RealtimePhase::Stopped,
         || format!("{:?}", realtime.snapshot()),
     );
