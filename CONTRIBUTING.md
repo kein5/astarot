@@ -8,35 +8,46 @@ Issues and pull requests are welcome in English or Japanese. Report security vul
 
 | Branch | Purpose | Releases |
 |---|---|---|
-| `develop` | Integration branch; open pull requests here | Betas, `X.Y.Z-beta.N` (GitHub prereleases) |
-| `main` | Protected; changes arrive only by pull request | Stable releases, `X.Y.Z` |
+| `main` | Default branch and single trunk; open routine pull requests here (protected) | None directly; `release/X.Y` branches are cut from here |
+| `release/X.Y` | Short-lived release branch for one minor series (protected) | Betas (`X.Y.Z-beta.N`), stable releases (`X.Y.0`) and patches (`X.Y.Z`) |
+| `develop` | Read-only (deprecated); kept until `0.9.0` ships, then deleted | None |
 
-Create a topic branch from `develop` (for example `fix/quick-chat-focus`) and open a pull request to `develop`.
+Create a topic branch from `main` (for example `fix/quick-chat-focus`) and open a pull request to `main` (ADR-020).
 
-A stable release starts from a `release/X.Y.Z` branch cut from `develop` whose only changes are the version (`X.Y.Z`, set with `tools/update_version.py`) and its CHANGELOG section. Its pull request to `main` must pass the required checks. Merging it starts the candidate builds and the release draft; publishing the release opens a pull request that merges `main` back into `develop`, and once that is merged, `develop` moves to the next `-beta.N`. See [Changelog and releases](#changelog-and-releases) and [release candidates](docs/internals/release-candidates.md), which draws the whole release flow, betas included, as [one diagram](docs/internals/release-candidates.md#全体の流れ).
+At the first beta of a minor series, cut a `release/X.Y` branch from `main`. Betas (`X.Y.Z-beta.N`), the stable release (`X.Y.0`) and patches (`X.Y.Z`) all ship from `release/X.Y`, with the channel decided from the version format. Between the first beta (`X.Y.0-beta.1`) and the stable release (`X.Y.0`), only fixes for issues found in the beta merge into `release/X.Y`, while `main` stays open for ongoing work ([beta freeze](docs/internals/release-candidates.md#change-freeze-during-the-beta-period)). Fixes land on `main` first and are cherry-picked to `release/X.Y` through a pull request. Before publishing a stable release, check beta telemetry (`app_started` and `error` events) against the previous stable release to confirm no notable rise in errors ([telemetry check](docs/internals/release-candidates.md#check-the-beta-periods-telemetry-before-publishing)). Each `release/X.Y` branch stays open while `X.Y` is the latest published stable series (including while the next series is in beta) and is deleted after the next series' stable release ships. There is no back-merge pull request into `develop`. See [Changelog and releases](#changelog-and-releases) and [release candidates](docs/internals/release-candidates.md), which draws the whole release flow, betas included, as [one diagram](docs/internals/release-candidates.md#overall-flow).
 
-Between the first beta prerelease of a version (`X.Y.Z-beta.1`) and its stable release (`X.Y.Z`), only fixes for issues found in the beta merge into `develop`. New features and unrelated changes wait until the stable release is published and merged back into `develop` ([beta freeze](docs/internals/release-candidates.md#ベータ期間の変更凍結)). Before publishing a stable release, check beta telemetry (`app_started` and `error` events) against the previous stable release to confirm no noticeable rise in errors ([telemetry check](docs/internals/release-candidates.md#公開前にベータ期間のテレメトリを確かめる)).
+To fix a published release urgently while `main` already holds the next series' work, bring only the fix and what `release/X.Y` needs to build from `main` onto `release/X.Y` by `git cherry-pick -x` via a pull request. The steps (including cutting `release/0.8` on demand from `v0.8.0` for the 0.8 series) are in [release candidates](docs/internals/release-candidates.md#urgent-fixes-to-a-published-version).
 
-To fix a published release in a hurry while `develop` already holds the next version's work, cut `release/X.Y.Z` from `main` instead and bring in only the fix and what `main` needs to build. The steps are in [release candidates](docs/internals/release-candidates.md#公開済みの版を急いで直す).
+### Branch rulesets
+
+The repository enforces different GitHub rulesets on `main`, `release/*` and `develop` (ADR-020 D3 and D8). Release tags (`release tags are immutable`) cannot be moved or deleted once published.
+
+| Ruleset | Target | Push and deletion | Pull request rules | Required checks |
+|---|---|---|---|---|
+| `main: PR + required checks` | `main` | No direct push, force push or deletion | Merge commit only (no squash or rebase), code-owner review on `.github/CODEOWNERS` paths, stale reviews dismissed on push, all conversations resolved, 0 approvals required for other files | `headless (ubuntu-latest)`, `headless (windows-latest)`, `commit-conventions`, `dependency-review` (`strict` off), plus CodeQL (`errors` / `high_or_higher`) |
+| `release/*: release branches` | `release/*` | No direct push or force push; deletion stays allowed so retired series can be removed | Merge commit only, code-owner review on `.github/CODEOWNERS` paths, stale reviews dismissed on push, all conversations resolved, 0 approvals required for other files | `Linux candidate (not a release)`, `Windows candidate (not a release)` (`strict` off) |
+| `develop: read-only (deprecated)` | `develop` | Read-only: creation, update, force push and deletion are all blocked until `0.9.0` ships | No new pull requests or merges | None |
+
+In addition, the `release` deployment environment restricts signing and release secrets to `release/*` branches, and `github-pages` deploys the user guide only from `main`. The former `experimental` branch was deleted when `main` became the default branch; unfinished work merges into `main` only while disconnected from user-facing screens (ADR-020 D5).
 
 ## Pull requests
 
-From an issue to a change in `develop`:
+From an issue to a change in `main`:
 
 ```mermaid
 flowchart TD
-    issue["Issue: a bug report, an idea or a task<br>a small, clear fix may start at the branch"] --> branch["Topic branch from develop<br>e.g. fix/quick-chat-focus"]
+    issue["Issue: a bug report, an idea or a task<br>a small, clear fix may start at the branch"] --> branch["Topic branch from main<br>e.g. fix/quick-chat-focus"]
     branch --> commit["Commits as Conventional Commits<br>checked by the commit-msg hook"]
-    commit --> pr["Pull request to develop<br>what changed, what was verified and what was not"]
-    pr --> checks["Required checks<br>contract tests,<br>commit messages, dependency review"]
+    commit --> pr["Pull request to main<br>what changed, what was verified and what was not"]
+    pr --> checks["Required checks<br>headless tests,<br>commit messages, dependency review"]
     checks --> review["Review<br>every conversation resolved,<br>a code owner's approval<br>for the files they own"]
-    review --> merge["Merged into develop<br>with a merge commit"]
-    merge --> ship["Ships in the next beta,<br>then in the stable release"]
+    review --> merge["Merged into main<br>with a merge commit"]
+    merge --> ship["Ships when cut or cherry-picked<br>onto release/X.Y"]
     checks -->|a check fails| commit
     review -->|changes asked| commit
 ```
 
-When a pull request changes this flow or the release flow, it updates the diagram in the same pull request: this one, or the release flow in [release candidates](docs/internals/release-candidates.md#全体の流れ).
+When a pull request changes this flow or the release flow, it updates the diagram in the same pull request: this one, or the release flow in [release candidates](docs/internals/release-candidates.md#overall-flow).
 
 - A pull request that changes a file listed in [.github/CODEOWNERS](.github/CODEOWNERS) needs a code owner's approval before it merges. The list holds what the project publishes: building, signing and publishing releases, the release notes and the changelog, what the packages hold and the licenses shipped in them, the models the app offers for download, and the public pages (`site/` and the READMEs). Other pull requests need no approving review.
 - Write every commit message as a [Conventional Commit](#commit-messages). The commit-msg hook and CI check them.
@@ -49,15 +60,15 @@ When a pull request changes this flow or the release flow, it updates the diagra
 - The UI reads its text with `t()` and does not write it into the code. `tools/i18n_gate/check.mjs`, part of `python tools/dev.py check` and CI, fails on keys missing in one language, empty text, `{{variables}}` that differ between the languages, keys the UI names that do not exist, and new text hard-coded in the UI. Text that stays untranslated on purpose (product names, units) needs a reason: see [the i18n check](docs/development.md#uiの文言と翻訳の検査).
 - The brand assets are in `docs/brand/astarot/`. The app's icons and in-app logos are generated from them with `tools/astarot_app_assets.py`, and the README logos are the horizontal logo PNGs there; edit the sources in `docs/brand/astarot/`, not the generated files ([brand README](docs/brand/README.md)).
 
-Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities and licenses), and CodeQL code scanning. Pull requests to `main` must pass the required checks before merging.
+Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities and licenses), and CodeQL code scanning. Pull requests to `main` and `release/*` must pass the required checks of their rulesets before merging.
 
 ### CodeRabbit, SonarCloud and Bencher
 
 Three outside services also report on pull requests. None of their checks is among the required checks.
 
-- CodeRabbit reviews pull requests to `develop` automatically, then reviews the commits pushed after that. On a branch that receives many commits, it pauses these reviews and posts a note with the commands that resume them. It does not review draft pull requests. Its settings are in `.coderabbit.yaml`: it writes its reviews in Japanese and uses the `chill` profile. The same file asks it to look for bugs, logic errors, security issues and behavior regressions rather than style. Treat its comments as you would a review from a person: read all of them, and fix what each one points out or reply on its thread with why not. The `develop` ruleset requires every conversation to be resolved, so a pull request with an unresolved CodeRabbit thread cannot be merged.
+- CodeRabbit reviews pull requests to the default branch (`main`) automatically, then reviews the commits pushed after that. On a branch that receives many commits, it pauses these reviews and posts a note with the commands that resume them. It does not review draft pull requests. Its settings are in `.coderabbit.yaml`: it writes its reviews in Japanese and uses the `chill` profile. The same file asks it to look for bugs, logic errors, security issues and behavior regressions rather than style. Treat its comments as you would a review from a person: read all of them, and fix what each one points out or reply on its thread with why not. The `main` and `release/*` rulesets require every conversation to be resolved, so a pull request with an unresolved CodeRabbit thread cannot be merged.
 - SonarCloud analyzes pull requests and reports its quality gate result and the new findings in the `SonarCloud Code Analysis` check. Its settings, including which paths it analyzes, are in the SonarCloud project `kein5_astarot`, not in this repository. Fix each new finding that your change introduces, or sort it as a false positive or as accepted (not to be fixed), with the reason. In SonarCloud, a false positive takes the status False positive, and a finding left as it is takes Accepted. Setting a status needs permission on the SonarCloud project; if you do not have it, give the reason in the pull request.
-- Bencher keeps the history of the voice pipeline latency that CI measures ([pipeline latency tracking](docs/internals/pipeline-latency-tracking.md)). On a pull request from a branch of this repository, the `Bencher Report (astarot)` check and a comment compare the pull request's times with its base branch (`develop` for most pull requests). The check is not a required check, so an alert does not block the merge. The warning that `latency-p95` has no threshold is by design (#738). When a pull request shows a Bencher alert, check whether the slowdown is real or comes from variation on the runner or a flaky measurement before you merge. The [ci-triage skill](skills/ci-triage/SKILL.md) has the steps, and issue #1073 tracks flaky tests.
+- Bencher keeps the history of the voice pipeline latency that CI measures ([pipeline latency tracking](docs/internals/pipeline-latency-tracking.md)). On a pull request from a branch of this repository, the `Bencher Report (astarot)` check and a comment compare the pull request's times with its base branch (`main` for routine pull requests). The check is not a required check, so an alert does not block the merge. The warning that `latency-p95` has no threshold is by design (#738). When a pull request shows a Bencher alert, check whether the slowdown is real or comes from variation on the runner or a flaky measurement before you merge. The [ci-triage skill](skills/ci-triage/SKILL.md) has the steps, and issue #1073 tracks flaky tests.
 
 ## Commit messages
 
@@ -116,7 +127,7 @@ Without hk, `cog install-hook commit-msg` installs the same message check from [
 
 Merge commits pass, as `cog check` ignores them. `fixup!`, `squash!` and `amend!` commits pass locally so that `git rebase --autosquash` keeps working; squash them before you open a pull request, because CI rejects them. To check a message by hand, run `cog verify "feat(ui): ..."`.
 
-CI checks the commits of every pull request, and the commits pushed to `develop` and `main`, with `python tools/dev.py check --scope commits --base <base>`. Old history is not rewritten.
+CI checks the commits of every pull request, and the commits pushed to `main` and `release/*` (as well as `develop` while workflows keep dual-branch compatibility), with `python tools/dev.py check --scope commits --base <base>`. Old history is not rewritten.
 
 ## Changelog and releases
 
@@ -126,13 +137,13 @@ CI checks the commits of every pull request, and the commits pushed to `develop`
 
 ### Preparing a release
 
-1. Set the version in `package.json` (`X.Y.Z-beta.N` on `develop`, `X.Y.Z` on a `release/X.Y.Z` branch) and run `npm run update-version`.
-2. For a stable release only, run `npm run changelog` (`python tools/changelog.py write`). It reads the commits since the previous stable release tag through Cocogitto and adds the version's section at the top of `CHANGELOG.md`, naming the betas it includes. Read the section; if a line is unclear, fix it in the file. The tool will not overwrite a section that differs from what it would write unless you pass `--force`. For a beta, skip this step; `write` refuses a beta.
-3. Commit as `chore(release): version X.Y.Z` and open the pull request. Release pull requests to `main` fail if the section is missing.
-4. For a stable release, merging the release pull request into `main` starts "Release: automatic draft": it builds the Linux and Windows candidates at the merge commit (or uses successful manual ones already there) and then runs "Release: verified draft" with them, which checks them as before and makes a draft only. For a beta, build the candidates and run "Release: verified draft" by hand, or run "Release: automatic draft" on `develop` ([release candidates](docs/internals/release-candidates.md#下書きを作る)). A stable draft's notes are made from its CHANGELOG section; a beta's from its commits since the previous release tag. Run `python tools/changelog.py print` or `release-notes` to see them beforehand.
+1. On a pull request branch targeting `release/X.Y`, set the version in `package.json` (`X.Y.Z-beta.N` for a beta, `X.Y.Z` for a stable release or patch) and run `npm run update-version`.
+2. For a stable release or patch only, run `npm run changelog` (`python tools/changelog.py write`). It reads the commits since the previous stable release tag through Cocogitto and adds the version's section at the top of `CHANGELOG.md`, naming the betas it includes. Read the section; if a line is unclear, fix it in the file. The tool will not overwrite a section that differs from what it would write unless you pass `--force`. For a beta, skip this step; `write` refuses a beta.
+3. Commit as `chore(release): version X.Y.Z` (or `chore(release): version X.Y.Z-beta.N`) and open the pull request into `release/X.Y`. Release pull requests for stable releases fail if the `CHANGELOG.md` section is missing.
+4. After merging the pull request into `release/X.Y` with a merge commit, run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y`: it builds the Linux and Windows candidates at the branch tip (or uses successful manual ones already there) and then runs "Release: verified draft" with them, which checks them as before and makes a draft only ([release candidates](docs/internals/release-candidates.md#make-the-draft)). A stable draft's notes are made from its CHANGELOG section; a beta's from its commits since the previous release tag. Run `python tools/changelog.py print` or `release-notes` to see them beforehand.
 5. Before publishing the draft, check that its tag is `vX.Y.Z` and that it targets the commit the candidates were built from, and replace its body with the release notes in `docs/release-notes/X.Y.Z.md` ([format](docs/release-notes/README.md)). Publishing creates the `vX.Y.Z` tag, which cannot be moved afterwards. To start that file, run `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`): it lays out the headings of the format and lists the pull requests merged since the previous stable release, sorted as in the CHANGELOG section, for you to rewrite. It never overwrites an existing file.
-6. After a stable release is published, "Release: back-merge pull request" opens the pull request from `main` into `develop`. Close and reopen it (or push to it) to run its checks, resolve any conflict on its branch, and merge it with a merge commit ([after publishing](docs/internals/release-candidates.md#公開したあと)).
-7. After a stable release is published, also open a pull request into `develop` that brings the support matrix (`site/*/guide/support.md`) and its records (`docs/internals/platform-verification.md`) up to the published version, with the real-machine checks made before publishing. Merge it after the release is out, since the guide is published from `develop` ([steps](docs/internals/release-candidates.md#公開したあとに対応環境の表を更新する)).
+6. After a stable release is published, open a pull request into `main` to bring back `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` ([after publishing](docs/internals/release-candidates.md#after-publishing)). There is no back-merge pull request into `develop`.
+7. After a stable release is published, also open a pull request into `main` that brings the support matrix (`site/*/guide/support.md`) and its records (`docs/internals/platform-verification.md`) up to the published version, with the real-machine checks made before publishing. Merge it after the release is out, since the guide is published from `main` ([steps](docs/internals/release-candidates.md#update-the-support-matrix-after-publishing)).
 
 Running `write` again gives the same file. It stops if the tag `vX.Y.Z` already exists. Tags are created only by publishing a GitHub release; do not run `cog bump` and do not push tags by hand.
 
@@ -174,7 +185,7 @@ The CHANGELOG section is the full list of a stable release; the GitHub release h
 
 - If a hook cannot find `hk`, `cog` or another tool, run `mise install`. The hooks find the tools through mise's shims, so the versions are those in `mise.toml`. To stop checking in this clone, run `hk uninstall` (or, with `cog install-hook`, delete `.git/hooks/commit-msg`).
 - If `cog install-hook` refuses to replace a hook, another hook is already there. Check it, then add `--overwrite`.
-- If CI rejects a commit that the hook let through, it is a `fixup!`, `squash!` or `amend!` commit, or it was made without the hook. Rewrite your branch with `git rebase -i` before it is merged; never rewrite `develop` or `main`.
+- If CI rejects a commit that the hook let through, it is a `fixup!`, `squash!` or `amend!` commit, or it was made without the hook. Rewrite your branch with `git rebase -i` before it is merged; never rewrite `main` or `release/*`.
 - If the tool reports `changelog: no earlier release tag`, fetch the tags with `git fetch --tags`.
 - If it reports `CHANGELOG.md already has a different section`, new commits arrived after you wrote the section, or someone edited it. Compare it with the output of `print`, then run `write --force`.
 
@@ -203,30 +214,41 @@ Issue や PR は英語でも日本語でも構いません。セキュリティ�
 
 | ブランチ | 役割 | リリース |
 |---|---|---|
-| `develop` | 統合のブランチで、PR はここへ出します | ベータ版の `X.Y.Z-beta.N`（GitHub のプレリリース） |
-| `main` | 保護されていて、変更は PR でだけ入ります | 正式版の `X.Y.Z` |
+| `main` | 既定のブランチかつ単一の本線。通常の PR はここへ出します（保護済み） | 直接は出しません。ここから `release/X.Y` を切ります |
+| `release/X.Y` | マイナー系統ごとの短命のリリース用ブランチ（保護済み） | ベータ版（`X.Y.Z-beta.N`）、正式版（`X.Y.0`）、パッチ版（`X.Y.Z`） |
+| `develop` | 読み取り専用（廃止予定）。`0.9.0` の公開まで残し、その後削除します | なし |
 
-作業ブランチは `develop` から作り（たとえば `fix/quick-chat-focus`）、PR は `develop` へ出してください。
+作業ブランチは `main` から作り（たとえば `fix/quick-chat-focus`）、PR は `main` へ出してください（ADR-020）。
 
-正式版は `develop` から切った `release/X.Y.Z` ブランチから始めます。このブランチで変えるのは版（`X.Y.Z`。`tools/update_version.py` で設定します）と、その版の CHANGELOG の節だけです。このブランチから `main` への PR は必須の検査に通らなければなりません。この PR を統合すると、候補のビルドとリリースの下書きの準備が自動で始まります。リリースを公開すると `main` を `develop` へ戻す PR が自動で開き、その PR を統合すると `develop` は次の `-beta.N` に進みます。詳しくは[変更履歴とリリース](#変更履歴とリリース)と[配布候補とリリース下書き](docs/internals/release-candidates.md)を見てください。配布候補とリリース下書きの文書にはベータを含むリリースの流れ全体を描いた [1 つの図](docs/internals/release-candidates.md#全体の流れ)があります。
+あるマイナー系統の最初のベータで `main` から `release/X.Y` を切ります。ベータ版（`X.Y.Z-beta.N`）、正式版（`X.Y.0`）、パッチ版（`X.Y.Z`）はいずれも `release/X.Y` から出し、チャンネルは版の形式で判定します。最初のベータ（`X.Y.0-beta.1`）から正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y` へマージしてよいのはベータで見つかった問題の修正だけです。`main` の開発は止まりません（[ベータ期間の変更凍結](docs/internals/release-candidates.md#ベータ期間の変更凍結)）。修正はまず `main` へ入れ、PR で `release/X.Y` へ cherry-pick します。正式版を公開する前に、ベータ期間のテレメトリ（`app_started` と `error` のイベント）を前の正式版と比べて、エラーが目立って増えていないことを確かめます（[テレメトリの確認](docs/internals/release-candidates.md#公開前にベータ期間のテレメトリを確かめる)）。各 `release/X.Y` ブランチは `X.Y` が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は保持し、次の系統の正式版を公開した後に削除します。`develop` への戻し PR はありません。詳しくは[変更履歴とリリース](#変更履歴とリリース)と[配布候補とリリース下書き](docs/internals/release-candidates.md)を見てください。配布候補とリリース下書きの文書にはベータを含むリリースの流れ全体を描いた [1 つの図](docs/internals/release-candidates.md#全体の流れ)があります。
 
-ある版の最初のベータ（`X.Y.Z-beta.1`）をプレリリースとして公開してから正式版（`X.Y.Z`）を公開するまでのあいだ、`develop` へマージしてよいのはベータで見つかった問題の修正だけです。新しい機能や関係のない変更は正式版を公開して `main` を `develop` へ戻すまで待ちます（[ベータ期間の変更凍結](docs/internals/release-candidates.md#ベータ期間の変更凍結)）。正式版を公開する前に、ベータ期間のテレメトリ（`app_started` と `error` のイベント）を前の正式版と比べて、エラーが目立って増えていないことを確かめます（[テレメトリの確認](docs/internals/release-candidates.md#公開前にベータ期間のテレメトリを確かめる)）。
+公開済みの版を急いで直したいのに `main` にもう次の系統の作業が入っているときは、その修正と `release/X.Y` のビルドに要る変更だけを `main` から `git cherry-pick -x` で取り込み、PR で `release/X.Y` へ入れます。手順（0.8 系統で必要時に `v0.8.0` から `release/0.8` を切る手順を含む）は[配布候補とリリース下書き](docs/internals/release-candidates.md#公開済みの版を急いで直す)にあります。
 
-公開済みの版を急いで直したいのに `develop` にもう次の版の作業が入っているときは、代わりに `main` から `release/X.Y.Z` を切ります。そこには直しと、`main` のビルドに要るものだけを入れます。手順は[配布候補とリリース下書き](docs/internals/release-candidates.md#公開済みの版を急いで直す)にあります。
+### ブランチのルールセット
+
+リポジトリでは `main`、`release/*`、`develop` にそれぞれ異なる GitHub のルールセットを設定しています（ADR-020 の D3 と D8）。公開済みのリリースタグ（`release tags are immutable`）は移動も削除もできません。
+
+| ルールセット | 対象 | push と削除 | PR の決まり | 必須チェック |
+|---|---|---|---|---|
+| `main: PR + required checks` | `main` | 直接 push、強制 push、削除を禁止 | マージコミットのみ（squash・rebase 不可）、`.github/CODEOWNERS` のパスにコードオーナーのレビュー、push で古い承認を取り消し、すべての会話スレッドを解決済み、ほかのファイルは承認 0 件 | `headless (ubuntu-latest)`、`headless (windows-latest)`、`commit-conventions`、`dependency-review`（`strict` オフ）、CodeQL（`errors` / `high_or_higher`） |
+| `release/*: release branches` | `release/*` | 直接 push と強制 push を禁止。役目を終えた系統を消せるよう削除は許可 | マージコミットのみ、`.github/CODEOWNERS` のパスにコードオーナーのレビュー、push で古い承認を取り消し、すべての会話スレッドを解決済み、ほかのファイルは承認 0 件 | `Linux candidate (not a release)`、`Windows candidate (not a release)`（`strict` オフ） |
+| `develop: read-only (deprecated)` | `develop` | 読み取り専用。`0.9.0` 公開まで作成・更新・強制 push・削除をすべて禁止 | 新規の PR やマージ不可 | なし |
+
+加えて、`release` デプロイ環境は署名やリリース用の秘密情報を `release/*` ブランチに限り、`github-pages` は利用者ガイドを `main` からだけ配信します。かつての `experimental` ブランチは既定ブランチを `main` へ切り替えたときに削除しました。未完成の作業は利用者向けの画面から切り離した状態でのみ `main` へ入れます（ADR-020 の D5）。
 
 ## プルリクエスト
 
-Issue から `develop` に変更が入るまでの流れです。
+Issue から `main` に変更が入るまでの流れです。
 
 ```mermaid
 flowchart TD
-    issue["Issue：不具合の報告、案、作業<br>小さくはっきりした直しはブランチから始めてもよい"] --> branch["develop から切った作業ブランチ<br>例：fix/quick-chat-focus"]
+    issue["Issue：不具合の報告、案、作業<br>小さくはっきりした直しはブランチから始めてもよい"] --> branch["main から切った作業ブランチ<br>例：fix/quick-chat-focus"]
     branch --> commit["Conventional Commits の形のコミット<br>commit-msg フックが検査する"]
-    commit --> pr["develop への PR<br>変えたこと、確かめたことと確かめていないこと"]
-    pr --> checks["必須の検査<br>契約のテスト、<br>コミットメッセージ、依存のレビュー"]
+    commit --> pr["main への PR<br>変えたこと、確かめたことと確かめていないこと"]
+    pr --> checks["必須の検査<br>headless 試験、<br>コミットメッセージ、依存のレビュー"]
     checks --> review["レビュー<br>会話はすべて解決済み、<br>コードオーナーが担当する<br>ファイルにはその承認"]
-    review --> merge["マージコミットで<br>develop へ統合"]
-    merge --> ship["次のベータで出て、<br>そのあと正式版で出る"]
+    review --> merge["マージコミットで<br>main へ統合"]
+    merge --> ship["release/X.Y を切るか<br>cherry-pick して公開"]
     checks -->|検査が失敗| commit
     review -->|直しを求められた| commit
 ```
@@ -244,15 +266,15 @@ flowchart TD
 - UI は文言を `t()` で取り出し、コードに直接書きません。`python tools/dev.py check` と CI に含まれる `tools/i18n_gate/check.mjs` は、片方の言語にないキー、空の文言、言語で食い違う `{{variables}}`、UI が参照する存在しないキー、UI に新しく直書きした文言があると失敗します。わざと訳さない文字列（製品名や単位など）には理由が要ります。書き方は [i18n の検査](docs/development.md#uiの文言と翻訳の検査)にあります。
 - ブランドの素材は `docs/brand/astarot/` にあります。アプリのアイコンとアプリの中のロゴは `tools/astarot_app_assets.py` でそこから生成します。README のロゴはそこにある横長のロゴの PNG です。生成したファイルではなく `docs/brand/astarot/` の元のファイルを編集します（[ブランドの README](docs/brand/README.md)）。
 
-すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（既知の脆弱性とライセンス）、CodeQL のコードスキャンです。`main` への PR はマージの前に必須の検査に通らなければなりません。
+すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（既知の脆弱性とライセンス）、CodeQL のコードスキャンです。`main` と `release/*` への PR はマージの前にそれぞれのルールセットの必須の検査に通らなければなりません。
 
 ### CodeRabbit、SonarCloud、Bencher
 
 PR には外部の 3 つのサービスも結果を出します。3 つのサービスのチェックはどれも必須の検査に入っていません。
 
-- CodeRabbit は `develop` への PR を自動でレビューし、そのあとに push したコミットもレビューします。コミットが次々に push されるブランチではこのレビューを一時停止し、再開のコマンドを書いた通知を PR に出します。下書き（draft）の PR はレビューしません。`.coderabbit.yaml` の設定で、CodeRabbit はレビューを日本語で書き、`chill` のプロファイルを使います。同じ設定で、スタイルではなく不具合、ロジックの誤り、セキュリティの問題、振る舞いの退行を見るように指示しています。コメントは人のレビューと同じように扱います。全部読み、指摘を直すか、直さない理由をそのスレッドに返信します。`develop` のルールセットは会話がすべて解決済みであることを求めるので、CodeRabbit のスレッドが 1 つでも未解決なら PR はマージできません。
+- CodeRabbit は既定ブランチ（`main`）への PR を自動でレビューし、そのあとに push したコミットもレビューします。コミットが次々に push されるブランチではこのレビューを一時停止し、再開のコマンドを書いた通知を PR に出します。下書き（draft）の PR はレビューしません。`.coderabbit.yaml` の設定で、CodeRabbit はレビューを日本語で書き、`chill` のプロファイルを使います。同じ設定で、スタイルではなく不具合、ロジックの誤り、セキュリティの問題、振る舞いの退行を見るように指示しています。コメントは人のレビューと同じように扱います。全部読み、指摘を直すか、直さない理由をそのスレッドに返信します。`main` と `release/*` のルールセットは会話がすべて解決済みであることを求めるので、CodeRabbit のスレッドが 1 つでも未解決なら PR はマージできません。
 - SonarCloud は PR を静的解析し、品質ゲートの結果と新しい指摘を `SonarCloud Code Analysis` のチェックに出します。解析するパスを含む設定はこのリポジトリではなく SonarCloud のプロジェクト `kein5_astarot` にあります。自分の変更で新しく出た指摘は直すか、理由を付けて誤検出か対応しないものに仕分けます。SonarCloud では、誤検出は False positive、対応しないものは Accepted の状態にします。状態を変えるには SonarCloud のプロジェクトでの権限が要ります。権限がなければ、理由を PR に書きます。
-- Bencher は CI が測る音声パイプラインの遅延を記録し続けます（[音声パイプラインの遅延の継続計測](docs/internals/pipeline-latency-tracking.md)）。このリポジトリのブランチからの PR では、`Bencher Report (astarot)` のチェックとコメントが PR の時間をその base のブランチ（多くの PR では `develop`）と比べます。このチェックは必須の検査ではないので、アラートが出てもマージは止まりません。`latency-p95` にしきい値がないという警告は設計どおりです（#738）。PR に Bencher のアラートが出たら、性能の低下が本物か、ランナーのばらつきやフレーキーな計測によるものかを確かめてからマージします。手順は [ci-triage スキル](skills/ci-triage/SKILL.md) にあり、フレーキーな試験は Issue #1073 で追跡しています。
+- Bencher は CI が測る音声パイプラインの遅延を記録し続けます（[音声パイプラインの遅延の継続計測](docs/internals/pipeline-latency-tracking.md)）。このリポジトリのブランチからの PR では、`Bencher Report (astarot)` のチェックとコメントが PR の時間をその base のブランチ（通常の PR では `main`）と比べます。このチェックは必須の検査ではないので、アラートが出てもマージは止まりません。`latency-p95` にしきい値がないという警告は設計どおりです（#738）。PR に Bencher のアラートが出たら、性能の低下が本物か、ランナーのばらつきやフレーキーな計測によるものかを確かめてからマージします。手順は [ci-triage スキル](skills/ci-triage/SKILL.md) にあり、フレーキーな試験は Issue #1073 で追跡しています。
 
 ## コミットメッセージ
 
@@ -311,7 +333,7 @@ hk を使わないときは、`cog install-hook commit-msg` が [`cog.toml`](cog
 
 マージコミットは `cog check` が無視するので通ります。`fixup!`、`squash!`、`amend!` のコミットは、`git rebase --autosquash` を使えるように手元では通ります。ただし CI はこれらを拒否するので、PR を開く前にまとめます。メッセージを手で確かめるときは `cog verify "feat(ui): ..."` を実行します。
 
-CI はすべての PR のコミットと、`develop` と `main` に push したコミットを `python tools/dev.py check --scope commits --base <base>` で検査します。古い履歴は書き換えません。
+CI はすべての PR のコミットと、`main` と `release/*`（ワークフローの両ブランチ互換期間中は `develop` も含む）に push したコミットを `python tools/dev.py check --scope commits --base <base>` で検査します。古い履歴は書き換えません。
 
 ## 変更履歴とリリース
 
@@ -321,13 +343,13 @@ CI はすべての PR のコミットと、`develop` と `main` に push した�
 
 ### リリースの準備
 
-1. `package.json` の版を設定し（`develop` では `X.Y.Z-beta.N`、`release/X.Y.Z` ブランチでは `X.Y.Z`）、`npm run update-version` を実行します。
-2. 正式版のときだけ `npm run changelog`（`python tools/changelog.py write`）を実行します。このコマンドは前の正式版のタグからのコミットを Cocogitto で読み、その版の節を `CHANGELOG.md` の先頭に足します。節には含まれるベータの名前も入ります。足された節を読み、分かりにくい行があればファイルの中で直します。道具は自分が書く内容と違う節を `--force` を付けない限り上書きしません。ベータではこの手順を飛ばします。`write` はベータを拒否します。
-3. `chore(release): version X.Y.Z` としてコミットし、PR を開きます。`main` へのリリースの PR は節がないと失敗します。
-4. 正式版ではリリースの PR を `main` に統合すると「Release: automatic draft」が始まります。このワークフローはマージコミットで Linux と Windows の候補をビルドし（手で動かして成功した候補がすでにあればそれを使います）、その候補で「Release: verified draft」を実行します。「Release: verified draft」は、これまでと同じように候補を検査し、下書きだけを作ります。ベータでは候補をビルドして「Release: verified draft」を手で実行するか、`develop` で「Release: automatic draft」を実行します（[配布候補とリリース下書き](docs/internals/release-candidates.md#下書きを作る)）。正式版の下書きのノートはその CHANGELOG の節から、ベータのノートは前のリリースのタグからのコミットから作ります。前もって見るときは `python tools/changelog.py print` か `release-notes` を実行します。
+1. `release/X.Y` 宛ての PR ブランチで `package.json` の版を設定し（ベータ版は `X.Y.Z-beta.N`、正式版とパッチ版は `X.Y.Z`）、`npm run update-version` を実行します。
+2. 正式版とパッチ版のときだけ `npm run changelog`（`python tools/changelog.py write`）を実行します。このコマンドは前の正式版のタグからのコミットを Cocogitto で読み、その版の節を `CHANGELOG.md` の先頭に足します。節には含まれるベータの名前も入ります。足された節を読み、分かりにくい行があればファイルの中で直します。道具は自分が書く内容と違う節を `--force` を付けない限り上書きしません。ベータではこの手順を飛ばします。`write` はベータを拒否します。
+3. `chore(release): version X.Y.Z`（ベータは `chore(release): version X.Y.Z-beta.N`）としてコミットし、`release/X.Y` への PR を開きます。正式版のリリースの PR は `CHANGELOG.md` の節がないと失敗します。
+4. PR をマージコミットで `release/X.Y` へ統合したあと、`release/X.Y` で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行します。このワークフローはブランチ先頭で Linux と Windows の候補をビルドし（手で動かして成功した候補がすでにあればそれを使います）、その候補で「Release: verified draft」を実行します。「Release: verified draft」は、これまでと同じように候補を検査し、下書きだけを作ります（[配布候補とリリース下書き](docs/internals/release-candidates.md#下書きを作る)）。正式版の下書きのノートはその CHANGELOG の節から、ベータのノートは前のリリースのタグからのコミットから作ります。前もって見るときは `python tools/changelog.py print` か `release-notes` を実行します。
 5. 下書きを公開する前に、タグが `vX.Y.Z` であることと、候補をビルドしたコミットを指していることを確かめます。そして本文を `docs/release-notes/X.Y.Z.md` のリリースノートに置き換えます（[書式](docs/release-notes/README.md)）。公開すると `vX.Y.Z` のタグができ、あとから動かせません。このファイルを書き始めるときは `python tools/changelog.py scaffold-notes`（`mise run changelog:notes`）を実行します。このコマンドは書式の見出しを並べ、前の正式版から統合した PR を CHANGELOG の節と同じ分け方で一覧にします。それを書き直します。このコマンドは既存のファイルを決して上書きしません。
-6. 正式版を公開すると、「Release: back-merge pull request」が `main` から `develop` への PR を開きます。検査を動かすためにその PR を閉じて開き直し（またはそのブランチに push し）、競合があればそのブランチで解消して、マージコミットで統合します（[公開したあと](docs/internals/release-candidates.md#公開したあと)）。
-7. 正式版を公開したら、公開の前に実機で確かめた結果を使って、サポートマトリクス（`site/*/guide/support.md`）とその記録（`docs/internals/platform-verification.md`）を公開した版に合わせる PR も `develop` へ開きます。マニュアルは `develop` から公開するので、この PR はリリースが出たあとに統合します（[手順](docs/internals/release-candidates.md#公開したあとに対応環境の表を更新する)）。
+6. 正式版を公開したあと、`release/X.Y` で書いた `CHANGELOG.md` とリリースノート（`docs/release-notes/X.Y.Z.md`）を `main` へ戻す PR を開きます（[公開したあと](docs/internals/release-candidates.md#公開したあと)）。`develop` への戻し PR はありません。
+7. 正式版を公開したら、公開の前に実機で確かめた結果を使って、サポートマトリクス（`site/*/guide/support.md`）とその記録（`docs/internals/platform-verification.md`）を公開した版に合わせる PR も `main` へ開きます。マニュアルは `main` から公開するので、この PR はリリースが出たあとに統合します（[手順](docs/internals/release-candidates.md#公開したあとに対応環境の表を更新する)）。
 
 `write` をもう一度実行しても同じファイルになります。`vX.Y.Z` のタグがすでにあると止まります。タグは GitHub のリリースを公開したときにだけできます。`cog bump` を実行せず、タグを手で push しません。
 
@@ -369,7 +391,7 @@ CHANGELOG の節は正式版の変更をすべて並べた一覧で、GitHub の
 
 - フックが `hk`、`cog` やほかの道具を見つけられないときは、`mise install` を実行します。フックは mise の shim を通して道具を見つけるので、版は `mise.toml` のものになります。この複製で検査をやめるときは `hk uninstall` を実行します（`cog install-hook` で入れたときは `.git/hooks/commit-msg` を消します）。
 - `cog install-hook` がフックの置き換えを拒否するときは、別のフックがすでに入っています。中身を確かめてから `--overwrite` を付けます。
-- フックが通したコミットを CI が拒否するときは、そのコミットは `fixup!`、`squash!`、`amend!` のコミットか、フックなしで作ったコミットです。統合される前に自分のブランチを `git rebase -i` で書き換えます。`develop` と `main` は決して書き換えません。
+- フックが通したコミットを CI が拒否するときは、そのコミットは `fixup!`、`squash!`、`amend!` のコミットか、フックなしで作ったコミットです。統合される前に自分のブランチを `git rebase -i` で書き換えます。`main` と `release/*` は決して書き換えません。
 - 道具が `changelog: no earlier release tag` と報告したら、`git fetch --tags` でタグを取得します。
 - `CHANGELOG.md already has a different section` と報告したら、節を書いたあとに新しいコミットが入ったか、誰かが節を編集しています。`print` の出力と比べてから `write --force` を実行します。
 
