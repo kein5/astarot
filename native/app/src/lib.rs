@@ -9,13 +9,16 @@ pub mod single_instance;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use astarot_core::Options as CoreOptions;
 use astarot_core::config::secrets::{MemoryStore, SECRET_SETTINGS};
 use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 use astarot_core::controller::translation::Translated;
 use astarot_core::controller::{Core, Services};
 use astarot_core::dispatch::Output;
 use astarot_core::log::Log;
+use astarot_overlay::{OverlayBackend, OverlayError};
 use astarot_platform::Platform;
+use astarot_ui::RealtimeController;
 use cpui::{Appearance, Options};
 use segal_cpui::{FontConfig, FontStrategy, SegalTheme};
 use serde_json::{Map, Value};
@@ -149,6 +152,30 @@ pub fn open_config(env: Environment, use_memory_secrets: bool) -> Arc<Config> {
     } else {
         Config::open(env)
     }
+}
+
+/// Starts the full in-process `astarot-core` realtime backend (`Backend::start`) wrapped in a
+/// [`RealtimeController`] with an attached `astarot-overlay` Caption backend.
+///
+/// Mirrors `src-tauri/src/backend_host.rs` without modifying the shipping Tauri host or
+/// auto-enabling the microphone at launch.
+pub fn start_realtime_controller(
+    env: Environment,
+    use_memory_secrets: bool,
+    services: Option<Services>,
+    overlay_backend: Result<Box<dyn OverlayBackend>, OverlayError>,
+) -> Arc<RealtimeController> {
+    let mut core_options = CoreOptions::new(env);
+    // In-process desktop host shares the same OS process lifetime, so the sidecar watchdog timer
+    // is disabled (shutdown is driven explicitly on window close / Drop).
+    core_options.watchdog = None;
+    if let Some(custom_services) = services {
+        core_options.services = custom_services;
+    }
+    if use_memory_secrets && !has_legacy_inline_secrets(&core_options.env.state_dir) {
+        core_options.services.secret_store = Arc::new(|_| MemoryStore::new());
+    }
+    RealtimeController::start(core_options, overlay_backend)
 }
 
 /// Resolves the active [`FontStrategy`] for the bundled-font policy:

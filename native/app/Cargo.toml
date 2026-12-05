@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 astarot-app-identity = { path = "../app-identity" }
 astarot-core = { path = "../core", default-features = false, features = ["onnx-translation"] }
+astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
 cpui = { workspace = true }
@@ -35,5 +36,11 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+astarot-adapters = { path = "../adapters" }
+astarot-audio-routing = { path = "../audio-routing" }
+astarot-ops = { path = "../ops" }
+astarot-test-fakes = { path = "../test-fakes" }
+astarot-transcription = { path = "../transcription" }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
+astarot-voice-conversion = { path = "../voice-conversion" }
 tempfile = { workspace = true }

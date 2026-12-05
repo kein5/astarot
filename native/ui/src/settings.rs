@@ -19,6 +19,7 @@ use segal_cpui::{
 use serde_json::Value;
 
 use crate::bench::BenchHooks;
+use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -117,6 +118,27 @@ pub struct SettingsApp {
     last_layout: Option<LayoutMetrics>,
     selected_row: Option<usize>,
     config_rows: Vec<ConfigRow>,
+
+    // Optional in-process realtime audio pipeline controller (mic -> ASR -> translation -> TTS/OSC/Caption).
+    realtime: Option<Arc<RealtimeController>>,
+    realtime_mic_options: Vec<(String, String)>,
+    selected_mic_choice: String,
+    persisted_mic_choice: String,
+    realtime_translation: bool,
+    realtime_chatbox: bool,
+    realtime_tts: bool,
+    realtime_caption_overlay: bool,
+}
+
+#[derive(Default)]
+struct RealtimeActions {
+    start_mic: bool,
+    stop_mic: bool,
+    refresh_mics: bool,
+    translation_toggled: bool,
+    chatbox_toggled: bool,
+    tts_toggled: bool,
+    caption_overlay_toggled: bool,
 }
 
 impl SettingsApp {
@@ -202,6 +224,14 @@ impl SettingsApp {
             last_layout: None,
             selected_row: None,
             config_rows: Vec::new(),
+            realtime: None,
+            realtime_mic_options: Vec::new(),
+            selected_mic_choice: String::new(),
+            persisted_mic_choice: String::new(),
+            realtime_translation: false,
+            realtime_chatbox: false,
+            realtime_tts: false,
+            realtime_caption_overlay: false,
         };
         app.sync_from_config();
         app.status_message = format!(
@@ -226,6 +256,76 @@ impl SettingsApp {
     pub fn with_bench_disabled(mut self) -> Self {
         self.bench = BenchHooks::disabled();
         self
+    }
+
+    /// Attaches an in-process [`RealtimeController`] so the screen renders live microphone
+    /// enumeration, start/stop controls, pipeline phase/error readouts, and output toggles.
+    #[must_use]
+    pub fn with_realtime(mut self, realtime: Arc<RealtimeController>) -> Self {
+        let snap = realtime.snapshot();
+        self.sync_realtime_fields(&snap);
+        self.realtime = Some(realtime);
+        self
+    }
+
+    /// Returns the attached [`RealtimeController`], if any.
+    pub fn realtime(&self) -> Option<&Arc<RealtimeController>> {
+        self.realtime.as_ref()
+    }
+
+    fn sync_realtime_fields(&mut self, snap: &RealtimeSnapshot) {
+        let mut options: Vec<(String, String)> = snap
+            .mic_options
+            .iter()
+            .map(|opt| {
+                let key = if opt.id.is_empty() {
+                    opt.label.clone()
+                } else {
+                    opt.id.clone()
+                };
+                (key, opt.label.clone())
+            })
+            .collect();
+        let active_key = if !snap.selected_mic_id.is_empty() {
+            snap.selected_mic_id.clone()
+        } else {
+            snap.selected_mic_name.clone()
+        };
+        if options.is_empty() {
+            let label = if snap.selected_mic_name.is_empty() {
+                "マイク未検出（デバイス更新を押してください）".to_string()
+            } else {
+                snap.selected_mic_name.clone()
+            };
+            options.push((active_key.clone(), label));
+        } else if !active_key.is_empty() && !options.iter().any(|(k, _)| k == &active_key) {
+            let label = if snap.selected_mic_name.is_empty() {
+                active_key.clone()
+            } else {
+                snap.selected_mic_name.clone()
+            };
+            options.push((active_key.clone(), label));
+        }
+        self.realtime_mic_options = options;
+        if self.selected_mic_choice == self.persisted_mic_choice {
+            self.selected_mic_choice = active_key.clone();
+        }
+        self.persisted_mic_choice = active_key;
+        self.realtime_translation = snap.translation_enabled;
+        self.realtime_chatbox = snap.send_to_chatbox;
+        self.realtime_tts = snap.tts_enabled;
+        self.realtime_caption_overlay = snap.caption_overlay_enabled;
+    }
+
+    fn shutdown_on_exit(&self) {
+        if !self.close_config_on_exit {
+            return;
+        }
+        if let Some(ref realtime) = self.realtime {
+            realtime.shutdown();
+        } else {
+            self.config.close();
+        }
     }
 
     /// Returns a snapshot of the current UI state for testing and diagnostics.
@@ -657,8 +757,12 @@ impl App for SettingsApp {
 
         if !self.appearance_initialized {
             self.appearance_initialized = true;
+            let waker = ui.waker();
             if let Ok(mut guard) = self.save_state.lock() {
-                guard.waker = Some(ui.waker());
+                guard.waker = Some(waker.clone());
+            }
+            if let Some(ref realtime) = self.realtime {
+                realtime.set_waker(waker);
             }
             // Re-poll after registering the waker so notifications arriving between the start of
             // `ui()` and waker registration are reflected on this first frame.
@@ -670,12 +774,16 @@ impl App for SettingsApp {
         }
 
         if should_quit {
-            if self.close_config_on_exit {
-                self.config.close();
-            }
+            self.shutdown_on_exit();
             ui.quit();
             return;
         }
+
+        let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
+        if let Some(ref snap) = realtime_snap {
+            self.sync_realtime_fields(snap);
+        }
+        let mut realtime_actions = RealtimeActions::default();
 
         let theme = self.theme;
         let config_path_text = self.config.path().display().to_string();
@@ -732,6 +840,8 @@ impl App for SettingsApp {
                             stripe,
                             selected_bg,
                             row_count,
+                            realtime_snap.as_ref(),
+                            &mut realtime_actions,
                             &mut clicked_volume,
                             &mut foreground_changed,
                             &mut auto_clear_changed,
@@ -789,6 +899,8 @@ impl App for SettingsApp {
                                 stripe,
                                 selected_bg,
                                 row_count,
+                                realtime_snap.as_ref(),
+                                &mut realtime_actions,
                                 &mut clicked_volume,
                                 &mut foreground_changed,
                                 &mut auto_clear_changed,
@@ -919,21 +1031,48 @@ impl App for SettingsApp {
             self.record_write_ok("コアから設定を再読み込みしました");
         }
 
+        if let Some(ref realtime) = self.realtime {
+            if realtime_actions.start_mic {
+                realtime.start_mic_pipeline();
+            }
+            if realtime_actions.stop_mic {
+                realtime.stop_mic_pipeline();
+            }
+            if realtime_actions.refresh_mics {
+                realtime.refresh_mic_devices();
+            }
+            if self.selected_mic_choice != self.persisted_mic_choice
+                && !self.selected_mic_choice.is_empty()
+            {
+                let choice = self.selected_mic_choice.clone();
+                self.persisted_mic_choice = choice.clone();
+                realtime.select_mic_device(&choice);
+            }
+            if realtime_actions.translation_toggled {
+                realtime.set_translation_enabled(self.realtime_translation);
+            }
+            if realtime_actions.chatbox_toggled {
+                realtime.set_send_to_chatbox(self.realtime_chatbox);
+            }
+            if realtime_actions.tts_toggled {
+                realtime.set_tts_enabled(self.realtime_tts);
+            }
+            if realtime_actions.caption_overlay_toggled {
+                realtime.set_caption_overlay_enabled(self.realtime_caption_overlay);
+            }
+        }
+
         if self
             .bench
             .end_frame(ui, render_start, is_new_frame, list_response.as_ref(), row_count)
         {
-            if self.close_config_on_exit {
-                self.config.close();
-            }
+            self.shutdown_on_exit();
             ui.quit();
         }
     }
 
     fn close_requested(&mut self, _window: Window) -> bool {
-        if self.close_config_on_exit {
-            self.config.close();
-        }
+        self.shutdown_on_exit();
         true
     }
 }
@@ -948,6 +1087,8 @@ impl SettingsApp {
         stripe: cpui::Color,
         selected_bg: cpui::Color,
         row_count: usize,
+        realtime_snap: Option<&RealtimeSnapshot>,
+        realtime_actions: &mut RealtimeActions,
         clicked_volume: &mut Option<i64>,
         foreground_changed: &mut bool,
         auto_clear_changed: &mut bool,
@@ -960,6 +1101,143 @@ impl SettingsApp {
         if let Some(ref backup_path) = self.unreadable_backup {
             let notice = format_unreadable_backup_message(backup_path);
             status_readout(ui, theme, ReadoutTone::Warning, &notice);
+        }
+
+        // Realtime audio pipeline controls & status (only when attached in-process).
+        if let Some(snap) = realtime_snap {
+            setting_group(
+                ui,
+                theme,
+                "リアルタイム音声経路（マイク → 認識 → 翻訳 → 出力）",
+                |ui| {
+                    let phase_tone = match snap.phase {
+                        RealtimePhase::Listening | RealtimePhase::Translated => ReadoutTone::Active,
+                        RealtimePhase::Error => ReadoutTone::Failed,
+                        RealtimePhase::Initializing | RealtimePhase::Starting => {
+                            ReadoutTone::Warning
+                        }
+                        RealtimePhase::Idle | RealtimePhase::Stopped => ReadoutTone::Info,
+                    };
+                    let caption_label = if !snap.caption_overlay_available {
+                        "非対応"
+                    } else if snap.caption_overlay_open {
+                        "表示中"
+                    } else if snap.caption_overlay_enabled {
+                        "待機"
+                    } else {
+                        "オフ"
+                    };
+                    let summary = format!(
+                        "状態: {} | 発話: {}件 | 字幕: {} | Chatbox: {} | TTS: {}",
+                        snap.phase.label_ja(),
+                        snap.utterance_count,
+                        caption_label,
+                        if snap.send_to_chatbox { "オン" } else { "オフ" },
+                        if snap.tts_enabled { "オン" } else { "オフ" },
+                    );
+                    status_readout(ui, theme, phase_tone, &summary);
+
+                    if let Some(ref err) = snap.last_error {
+                        status_readout(
+                            ui,
+                            theme,
+                            ReadoutTone::Failed,
+                            &format!("音声経路エラー: {err}"),
+                        );
+                    }
+                    if let Some(ref note) = snap.caption_overlay_note {
+                        status_readout(
+                            ui,
+                            theme,
+                            ReadoutTone::Warning,
+                            &format!("字幕オーバーレイ注記: {note}"),
+                        );
+                    }
+                    if !snap.latest_original.is_empty() || !snap.latest_translation.is_empty() {
+                        let preview = if snap.latest_translation.is_empty() {
+                            format!("最新認識: {}", snap.latest_original)
+                        } else {
+                            format!(
+                                "最新翻訳: {} （原文: {}）",
+                                snap.latest_translation, snap.latest_original
+                            )
+                        };
+                        status_readout(ui, theme, ReadoutTone::Info, &preview);
+                    }
+
+                    setting_row(
+                        ui,
+                        theme,
+                        "音声認識の開始／停止",
+                        Some("手動操作でのみ開始します（起動時にマイクは自動有効化しません）"),
+                        |ui| {
+                            ui.row().gap(6.0).items_center().children(|ui| {
+                                let can_start = snap.ready
+                                    && !snap.mic_active
+                                    && snap.phase != RealtimePhase::Starting;
+                                if ui.button("開始").disabled(!can_start).clicked() {
+                                    realtime_actions.start_mic = true;
+                                }
+                                if ui.button("停止").clicked() {
+                                    realtime_actions.stop_mic = true;
+                                }
+                                if ui.button("デバイス更新").clicked() {
+                                    realtime_actions.refresh_mics = true;
+                                }
+                            });
+                        },
+                    );
+
+                    setting_row(
+                        ui,
+                        theme,
+                        "マイクデバイス",
+                        Some("実列挙された入力デバイスから選択（SELECTED_MIC_DEVICE）"),
+                        |ui| {
+                            ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
+                                .w_fill();
+                        },
+                    );
+
+                    setting_row(
+                        ui,
+                        theme,
+                        "出力・連携スイッチ",
+                        Some("翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え"),
+                        |ui| {
+                            ui.column().w_fill().gap(4.0).children(|ui| {
+                                if ui
+                                    .checkbox(&mut self.realtime_translation, "翻訳を有効化")
+                                    .changed()
+                                {
+                                    realtime_actions.translation_toggled = true;
+                                }
+                                if ui
+                                    .checkbox(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
+                                    .changed()
+                                {
+                                    realtime_actions.chatbox_toggled = true;
+                                }
+                                if ui
+                                    .checkbox(
+                                        &mut self.realtime_caption_overlay,
+                                        "字幕オーバーレイ (Caption)",
+                                    )
+                                    .changed()
+                                {
+                                    realtime_actions.caption_overlay_toggled = true;
+                                }
+                                if ui
+                                    .checkbox(&mut self.realtime_tts, "TTS 音声出力")
+                                    .changed()
+                                {
+                                    realtime_actions.tts_toggled = true;
+                                }
+                            });
+                        },
+                    );
+                },
+            );
         }
 
         // Group 1: IME text input, translation prompt & enumerated compute devices (first focusable widget for Tab)
