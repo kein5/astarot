@@ -15,12 +15,15 @@ path = "src/main.rs"
 
 [dependencies]
 astarot-app-identity = { path = "../app-identity" }
-astarot-core = { path = "../core", default-features = false }
+astarot-core = { path = "../core", default-features = false, features = ["onnx-translation"] }
 astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
 cpui = { workspace = true }
 segal-cpui = { path = "../segal-cpui" }
 serde_json = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
@@ -32,4 +35,5 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+astarot-translation = { path = "../translation", features = ["fake-server"] }
 tempfile = { workspace = true }

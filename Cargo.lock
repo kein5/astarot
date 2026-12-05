@@ -341,12 +341,14 @@ dependencies = [
  "astarot-app-identity",
  "astarot-core",
  "astarot-platform",
+ "astarot-translation",
  "astarot-ui",
  "cpui",
  "segal-cpui",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
+ "zbus 6.3.0",
 ]
 
 [[package]]
@@ -511,6 +513,10 @@ dependencies = [
 [[package]]
 name = "astarot-overlay"
 version = "0.0.0"
+dependencies = [
+ "windows-sys 0.61.2",
+ "x11rb 0.14.0",
+]
 
 [[package]]
 name = "astarot-platform"
