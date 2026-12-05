@@ -405,9 +405,9 @@ python tools/rust_coverage.py --check-ledger   # only the ledger of lines no tes
 cargo llvm-cov --locked --manifest-path native/ops/Cargo.toml --summary-only
 cargo llvm-cov report --manifest-path native/ops/Cargo.toml --show-missing-lines   # lines the previous run did not reach
 
-# mutation testing (narrow to files)
-cd native/ops && cargo mutants -j 4 --cargo-arg=--locked -f src/downloads/catalog.rs
-cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f src/voice_settings.rs -- --lib
+# mutation testing (narrow to files; paths are from the Cargo workspace root)
+cd native/ops && cargo mutants -j 4 --cargo-arg=--locked -f native/ops/src/downloads/catalog.rs
+cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f native/core/src/voice_settings.rs -- --lib
 ```
 
 - Coverage is measured per crate, with that crate's own tests only. The crates share one workspace, but `cargo llvm-cov` with a crate's manifest reports only that crate's files. Code reached from the core's integration tests does not count in that crate's figure, and neither do the tests that need a real PipeWire (`--ignored`). So that coverage can be measured even when tests fail, `tools/rust_coverage.py` passes `--ignore-run-fail` and lists the failing crates in the table.
@@ -416,6 +416,7 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 - The ledger may name any crate of the workspace (`CARGO_MEMBERS` in `tools/dev.py`), not only the ones CI measures. CI does not measure `src-tauri`, so its entries take effect when you measure it yourself with `python tools/rust_coverage.py --crate src-tauri`.
 - When a change moves the lines of an entry or changes their text, the entry no longer matches the source. Its lines count again, and `python tools/rust_coverage.py --check-ledger` warns and names the entry, with the new lines when the same text has only moved. The developer CLI tests (`check --scope tooling`) run this check: a stale entry only warns, and an entry of the wrong form fails. Bring the entry up to date in the same change. For a new entry, leave out `fingerprint`, and the check prints the value to write.
 - cargo-mutants does nothing unless all tests pass without mutations.
+- Because the crates share one Cargo workspace, cargo-mutants matches `-f` and `examine_globs` against paths from the workspace root (for example `native/ops/src/downloads/catalog.rs`). Passing a crate-relative path such as `-f src/downloads/catalog.rs` matches nothing and exits with code 0 ("Found 0 mutants"). A crate-local `.cargo/mutants.toml` is also read only when passed with `--config .cargo/mutants.toml`.
 - By default, cargo-mutants copies the crate to a temporary folder and mutates the copy. In `native/core`, the relative paths to sibling crates differ between the normal dependencies and the test dependencies, so the copy does not build. It is therefore run with `--in-place` (mutating in place, one mutant at a time). Do not edit that crate's files while it runs.
 - proptest writes failing inputs to `proptest-regressions/` and tries them first in the next run. Inputs that failed against mutated code are not worth keeping, so mutation testing runs with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
 - When you run in parallel with `-j`, do not set `CARGO_TARGET_DIR`. cargo-mutants copies the crate for each parallel job and builds in the copy's target. With `CARGO_TARGET_DIR` set, the parallel jobs share one target and may run the tests on the build of a different mutant (on 2026-11-23, one run recorded the failure of a different mutant as "caught"). For `native/core`, which runs one mutant at a time with `--in-place`, you can leave it set. `mise run mutation:changed` removes `CARGO_TARGET_DIR` from what it passes on for parallel runs.
@@ -451,11 +452,11 @@ Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the
 
     | Crate | Targets | Tests run | Command (in the crate's folder) |
     |---|---|---|---|
-    | `native/ops` | `catalog.rs`, `speechcpp.rs`, `translation_catalog.rs`, `verification.rs` and `user_models.rs` in `src/downloads/` | All | `cargo mutants -j 4 --cargo-arg=--locked -f src/downloads/catalog.rs -f src/downloads/speechcpp.rs -f src/downloads/translation_catalog.rs -f src/downloads/verification.rs -f src/downloads/user_models.rs` |
-    | `native/core` | `src/voice_settings.rs`, `src/languages.rs` | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f src/voice_settings.rs -f src/languages.rs -- --lib` |
-    | `native/tts` | `src/onset.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked -f src/onset.rs -- --lib` |
-    | `native/transcription` | `src/diagnostics.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked -f src/diagnostics.rs -- --lib` |
-    | `native/translation` | `hepburn.rs` and `mod.rs` in `src/transliteration/` (`.cargo/mutants.toml`) | All | `cargo mutants -j 3 --cargo-arg=--locked` |
+    | `native/ops` | `catalog.rs`, `speechcpp.rs`, `translation_catalog.rs`, `verification.rs` and `user_models.rs` in `src/downloads/` | All | `cargo mutants -j 4 --cargo-arg=--locked -f native/ops/src/downloads/catalog.rs -f native/ops/src/downloads/speechcpp.rs -f native/ops/src/downloads/translation_catalog.rs -f native/ops/src/downloads/verification.rs -f native/ops/src/downloads/user_models.rs` |
+    | `native/core` | `src/voice_settings.rs`, `src/languages.rs` | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f native/core/src/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
+    | `native/tts` | `src/onset.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked -f native/tts/src/onset.rs -- --lib` |
+    | `native/transcription` | `src/diagnostics.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked -f native/transcription/src/diagnostics.rs -- --lib` |
+    | `native/translation` | `hepburn.rs` and `mod.rs` in `src/transliteration/` (`.cargo/mutants.toml`) | All | `cargo mutants -j 3 --cargo-arg=--locked --config .cargo/mutants.toml` |
 - Keep the results of full runs in issues. For now, comment on #550; after #550 is closed, open a record issue for each milestone. Do not put the results in the repository's documents. The figures depend on the measurement conditions (version, parallelism, hardware), and a document makes them easy to read as a guarantee. A report gives the target range and the conditions, and does not present the score as a guarantee of quality.
 
 ## Checking UI text and translations
@@ -1096,9 +1097,9 @@ python tools/rust_coverage.py --check-ledger   # 試験が通さない行の台�
 cargo llvm-cov --locked --manifest-path native/ops/Cargo.toml --summary-only
 cargo llvm-cov report --manifest-path native/ops/Cargo.toml --show-missing-lines   # 直前の実行の、通らなかった行
 
-# ミューテーションテスト（ファイルを絞る）
-cd native/ops && cargo mutants -j 4 --cargo-arg=--locked -f src/downloads/catalog.rs
-cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f src/voice_settings.rs -- --lib
+# ミューテーションテスト（ファイルを絞る。パスはCargoワークスペースのルートから書く）
+cd native/ops && cargo mutants -j 4 --cargo-arg=--locked -f native/ops/src/downloads/catalog.rs
+cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f native/core/src/voice_settings.rs -- --lib
 ```
 
 - カバレッジはクレートごとに、そのクレートの試験だけで測ります。クレートは1つのワークスペースにまとまっていますが、クレートのマニフェストを指定した `cargo llvm-cov` は、そのクレートのファイルだけを報告します。中核の統合試験から通っているコードも、そのクレートの数字には入りません。実機のPipeWireが要る試験（`--ignored`）も入りません。試験が落ちても測れるよう、`tools/rust_coverage.py` は `--ignore-run-fail` を付け、落ちたクレートは表に書きます。
@@ -1107,6 +1108,7 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 - 台帳には、CI が測るクレートだけでなく、ワークスペースのどのクレート（`tools/dev.py` の `CARGO_MEMBERS`）の項目も書けます。CI は `src-tauri` を測らないので、その項目が効くのは `python tools/rust_coverage.py --crate src-tauri` で手元で測ったときです。
 - 変更で台帳の項目の行が動いたり、その行の文字列が変わったりすると、その項目はソースと合わなくなります。合わない項目の行は数字に戻り、`python tools/rust_coverage.py --check-ledger` が警告を出して項目を示します。同じ文字列が動いただけのときは、新しい行番号も示します。この検査は開発用CLIの試験（`check --scope tooling`）が流します。ずれた項目は警告だけで、形の誤った項目は失敗にします。項目は、行を動かした変更の中で直してください。新しい項目は `fingerprint` を書かずに検査を流すと、書く値を示します。
 - cargo-mutants は、変異のない状態で試験がすべて通らないと何もしません。
+- クレートは1つのCargoワークスペースを共有するため、cargo-mutants は `-f` と `examine_globs` をワークスペースのルートからのパス（たとえば `native/ops/src/downloads/catalog.rs`）で照合します。クレートからの相対パス（`-f src/downloads/catalog.rs` など）を書くと1件も一致せず、終了コード0（Found 0 mutants）で終わります。クレート内の `.cargo/mutants.toml` も `--config .cargo/mutants.toml` で指定したときだけ読まれます。
 - cargo-mutants は既定でクレートを一時フォルダーに写して変異させます。`native/core` は、兄弟のクレートへの相対パスが通常の依存と試験用の依存で食い違い、写したものがビルドできません。そのため `--in-place`（その場で1件ずつ変異させる）で回します。回している間は、そのクレートのファイルを編集しないでください。
 - proptest は、落ちた入力を `proptest-regressions/` に書き残し、次の実行で先に試します。変異させたコードで落ちた入力は残す意味がないので、ミューテーションテストは `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1` を付けて回します。
 - `-j` で並列に回すときは、`CARGO_TARGET_DIR` を設定しません。cargo-mutants は並列の作業ごとにクレートを写し、写した先の target でビルドします。`CARGO_TARGET_DIR` があると、並列の作業が 1 つの target を共有し、別の変異のビルドで試験を流すことがあります（2026-11-23 に、別の変異の失敗を「検出」と記録した回がありました）。`--in-place` で 1 件ずつ回す `native/core` は、設定したままでかまいません。`mise run mutation:changed` は、並列の回では `CARGO_TARGET_DIR` を外して渡します。
@@ -1142,11 +1144,11 @@ mise run mutation:changed -- --ui-only                    # 画面だけ（--rus
 
     | クレート | 対象 | 流す試験 | コマンド（クレートのフォルダーで） |
     |---|---|---|---|
-    | `native/ops` | `src/downloads/` の `catalog.rs`、`speechcpp.rs`、`translation_catalog.rs`、`verification.rs`、`user_models.rs` | 全部 | `cargo mutants -j 4 --cargo-arg=--locked -f src/downloads/catalog.rs -f src/downloads/speechcpp.rs -f src/downloads/translation_catalog.rs -f src/downloads/verification.rs -f src/downloads/user_models.rs` |
-    | `native/core` | `src/voice_settings.rs`、`src/languages.rs` | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f src/voice_settings.rs -f src/languages.rs -- --lib` |
-    | `native/tts` | `src/onset.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked -f src/onset.rs -- --lib` |
-    | `native/transcription` | `src/diagnostics.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked -f src/diagnostics.rs -- --lib` |
-    | `native/translation` | `src/transliteration/` の `hepburn.rs`、`mod.rs`（`.cargo/mutants.toml`） | 全部 | `cargo mutants -j 3 --cargo-arg=--locked` |
+    | `native/ops` | `src/downloads/` の `catalog.rs`、`speechcpp.rs`、`translation_catalog.rs`、`verification.rs`、`user_models.rs` | 全部 | `cargo mutants -j 4 --cargo-arg=--locked -f native/ops/src/downloads/catalog.rs -f native/ops/src/downloads/speechcpp.rs -f native/ops/src/downloads/translation_catalog.rs -f native/ops/src/downloads/verification.rs -f native/ops/src/downloads/user_models.rs` |
+    | `native/core` | `src/voice_settings.rs`、`src/languages.rs` | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked -f native/core/src/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
+    | `native/tts` | `src/onset.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked -f native/tts/src/onset.rs -- --lib` |
+    | `native/transcription` | `src/diagnostics.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked -f native/transcription/src/diagnostics.rs -- --lib` |
+    | `native/translation` | `src/transliteration/` の `hepburn.rs`、`mod.rs`（`.cargo/mutants.toml`） | 全部 | `cargo mutants -j 3 --cargo-arg=--locked --config .cargo/mutants.toml` |
 - **結果の置き場**: 全体を回した結果は Issue に残します。いまは #550 にコメントし、#550 を閉じたあとは、節目ごとに記録の Issue を立てます。リポジトリの文書には置きません。数字は計測した条件（版、並列数、機材）に左右され、文書に置くと保証のように読まれやすいためです。報告には対象の範囲と条件を添え、スコアを品質の保証として書きません。
 
 ## UIの文言と翻訳の検査
