@@ -78,7 +78,7 @@ An item that concerns several pages is placed on every page it concerns (VRC mic
 | TTS | The source to read aloud, output device, monitor, server and voice per language, the bundled server, model downloads | Choices at once, addresses and voices on Enter or when focus leaves the form |
 | RVC | Pitch, blend, the input to forward, runtime and model | Choices at once, numbers and paths on Enter or when focus leaves them |
 | Advanced | Saving the conversation log, the settings file, WebSocket, OBS browser source | Text fields on Enter or when focus leaves them, switches at once |
-| Experimental | Switches and descriptions for features that passed checks on real hardware in the experimental branch (all off by default). When there are no items, the page says so | At once |
+| Experimental | Switches and descriptions for features that passed checks on real hardware and are under trial before graduating to the regular settings (all off by default). When there are no items, the page says so | At once |
 | Updater | Version and release policy | Display only |
 | About ASTAROT | Name, version, links, thanks to the original VRCT | Display only |
 
@@ -173,7 +173,7 @@ flowchart LR
 | TTS | 読み上げの元、出力デバイス、モニター、言語ごとのサーバーと声、同梱サーバー、モデルの取得 | 選択は即時、アドレスと声はEnterかフォームを離れたとき |
 | RVC | ピッチ、混合率、転送する入力、実行環境とモデル | 選択は即時、数とパスはEnterか欄を離れたとき |
 | 高度な設定 | 会話ログの保存、設定ファイル、WebSocket、OBSブラウザソース | 文字の欄はEnterか欄を離れたとき、スイッチは即時 |
-| 実験的機能 | experimentalブランチで実機の確認を通った機能のスイッチと説明（既定はすべてオフ）。項目がないときはその旨を出す | 即時 |
+| 実験的機能 | 実機の確認を通って通常の設定へ卒業する前の機能のスイッチと説明（既定はすべてオフ）。項目がないときはその旨を出す | 即時 |
 | アップデート | 版と配布の方針 | 表示のみ |
 | ASTAROTについて | 名前、版、リンク、本家VRCTへの謝辞 | 表示のみ |
 
