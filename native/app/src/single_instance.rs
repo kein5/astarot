@@ -1,0 +1,484 @@
+//! Single-instance guard for `astarot-app`.
+//!
+//! Prevents concurrent launches from opening and overwriting the same `config.json` profile
+//! (including coexistence with the shipping Tauri host `src-tauri`).
+//!
+//! - Enablement mirrors `src-tauri/src/single_instance.rs`: active in release builds using the
+//!   default state directory, disabled in debug builds or when an explicit `ASTAROT_CONFIG_DIR` /
+//!   `VRCT_CONFIG_DIR` is set so worktrees and isolated tests can run concurrently.
+//! - On Windows, uses the exact same named mutex (`{id}-sim`), hidden message window
+//!   (`{id}-sic` / `{id}-siw`), and `WM_COPYDATA` (`1543` / `1542`) protocol as
+//!   `tauri-plugin-single-instance`, providing bidirectional interoperability with `src-tauri`:
+//!   a second launch forwards its arguments to the running instance (restoring its main window)
+//!   and exits cleanly before touching `config.json`.
+//! - On Unix platforms, acquires a non-blocking exclusive advisory file lock inside `state_dir`.
+
+use std::ffi::OsStr;
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+
+/// Application identifier matching `src-tauri/tauri.conf.json` (`identifier`).
+pub const APP_IDENTIFIER: &str = "io.github.kein5.astarot";
+
+/// Callback invoked on the primary instance when a secondary launch forwards its arguments.
+pub type SecondInstanceCallback = Arc<dyn Fn(Vec<String>, String) + Send + Sync>;
+
+/// Returns whether single-instance locking should be active for this launch.
+///
+/// Mirrors `src-tauri/src/single_instance.rs`: debug builds and runs with an explicit non-empty
+/// config directory stay independent.
+pub fn single_instance_enabled(debug_build: bool, config_dir: Option<&OsStr>) -> bool {
+    !debug_build && config_dir.is_none_or(OsStr::is_empty)
+}
+
+/// Outcome of attempting to acquire the single-instance lock.
+pub enum SingleInstance {
+    /// This process owns the single-instance lock for the lifetime of the guard.
+    Primary(InstanceGuard),
+    /// Another instance is already running; this process must exit without opening `config.json`.
+    Secondary {
+        /// Whether the running primary instance acknowledged the wake/activation message.
+        notified: bool,
+    },
+}
+
+/// RAII guard holding the OS single-instance lock until dropped.
+pub struct InstanceGuard {
+    #[cfg(windows)]
+    _inner: win_impl::WinGuard,
+    #[cfg(not(windows))]
+    _inner: unix_impl::UnixGuard,
+}
+
+impl std::fmt::Debug for InstanceGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InstanceGuard").finish_non_exhaustive()
+    }
+}
+
+/// Attempts to acquire the single-instance lock for `app_id` (normally [`APP_IDENTIFIER`]).
+///
+/// If another instance already owns the lock, forwards the current process's working directory
+/// and command-line arguments to it (on Windows) and returns [`SingleInstance::Secondary`].
+pub fn acquire(
+    app_id: &str,
+    state_dir: &Path,
+    on_second_instance: SecondInstanceCallback,
+) -> io::Result<SingleInstance> {
+    #[cfg(windows)]
+    {
+        let _ = state_dir;
+        win_impl::acquire(app_id, on_second_instance)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on_second_instance;
+        unix_impl::acquire(app_id, state_dir)
+    }
+}
+
+/// Restores and brings a top-level window matching `window_title` to the foreground (Windows).
+pub fn focus_window_by_title(window_title: &str) {
+    #[cfg(windows)]
+    win_impl::focus_window_by_title(window_title);
+    #[cfg(not(windows))]
+    let _ = window_title;
+}
+
+#[cfg(windows)]
+mod win_impl {
+    use super::{InstanceGuard, SecondInstanceCallback, SingleInstance};
+    use std::ffi::OsStr;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::mpsc;
+    use std::thread::{self, JoinHandle};
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM,
+    };
+    use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        self as w32wm, AllowSetForegroundWindow, CREATESTRUCTW, CreateWindowExW, DefWindowProcW,
+        DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetMessageW,
+        GetWindowThreadProcessId, IsIconic, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
+        SMTO_NORMAL, SW_RESTORE, SW_SHOW, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
+        TranslateMessage, UnregisterClassW, WM_CLOSE, WM_COPYDATA, WM_CREATE, WM_DESTROY,
+        WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+        WS_OVERLAPPED,
+    };
+
+    const WMCOPYDATA_SINGLE_INSTANCE_DATA: usize = 1542;
+    const WMCOPYDATA_SINGLE_INSTANCE_DATA_NUL: usize = 1543;
+    const FORWARD_TIMEOUT_MS: u32 = 10_000;
+
+    pub(super) struct WinGuard {
+        mutex: isize,
+        window: isize,
+        pump_thread: Option<JoinHandle<()>>,
+    }
+
+    impl Drop for WinGuard {
+        fn drop(&mut self) {
+            if self.window != 0 {
+                unsafe {
+                    PostMessageW(self.window as HWND, WM_CLOSE, 0, 0);
+                }
+            }
+            if let Some(handle) = self.pump_thread.take() {
+                let _ = handle.join();
+            }
+            if self.mutex != 0 {
+                unsafe {
+                    ReleaseMutex(self.mutex as _);
+                    CloseHandle(self.mutex as _);
+                }
+            }
+        }
+    }
+
+    struct UserData {
+        callback: SecondInstanceCallback,
+    }
+
+    fn encode_wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+        s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub(super) fn acquire(
+        app_id: &str,
+        on_second_instance: SecondInstanceCallback,
+    ) -> io::Result<SingleInstance> {
+        let class_name = encode_wide(format!("{app_id}-sic"));
+        let window_name = encode_wide(format!("{app_id}-siw"));
+        let mutex_name = encode_wide(format!("{app_id}-sim"));
+
+        let hmutex = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
+        if hmutex.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            unsafe {
+                CloseHandle(hmutex);
+            }
+            let notified = notify_existing(&class_name, &window_name);
+            return Ok(SingleInstance::Secondary { notified });
+        }
+
+        let (tx, rx) = mpsc::sync_channel::<isize>(1);
+        let pump_thread = thread::Builder::new()
+            .name("astarot-single-instance".to_string())
+            .spawn(move || {
+                run_message_loop(class_name, window_name, on_second_instance, tx);
+            })?;
+
+        let window = rx.recv().unwrap_or(0);
+        Ok(SingleInstance::Primary(InstanceGuard {
+            _inner: WinGuard {
+                mutex: hmutex as isize,
+                window,
+                pump_thread: Some(pump_thread),
+            },
+        }))
+    }
+
+    fn notify_existing(class_name: &[u16], window_name: &[u16]) -> bool {
+        unsafe {
+            let mut hwnd = std::ptr::null_mut();
+            for _ in 0..40 {
+                hwnd = FindWindowW(class_name.as_ptr(), window_name.as_ptr());
+                if !hwnd.is_null() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            if hwnd.is_null() {
+                return false;
+            }
+
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != 0 {
+                AllowSetForegroundWindow(pid);
+            }
+
+            let mut data = std::env::current_dir()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            for arg in std::env::args_os() {
+                data.push('\0');
+                data.push_str(&arg.to_string_lossy());
+            }
+
+            let bytes = data.as_bytes();
+            let cds = COPYDATASTRUCT {
+                dwData: WMCOPYDATA_SINGLE_INSTANCE_DATA_NUL,
+                cbData: bytes.len() as u32,
+                lpData: bytes.as_ptr() as *mut _,
+            };
+
+            let sent = SendMessageTimeoutW(
+                hwnd,
+                WM_COPYDATA,
+                0,
+                &cds as *const _ as LPARAM,
+                SMTO_NORMAL,
+                FORWARD_TIMEOUT_MS,
+                std::ptr::null_mut(),
+            );
+            sent != 0
+        }
+    }
+
+    fn run_message_loop(
+        class_name: Vec<u16>,
+        window_name: Vec<u16>,
+        callback: SecondInstanceCallback,
+        ready_tx: mpsc::SyncSender<isize>,
+    ) {
+        unsafe {
+            let hinstance = GetModuleHandleW(std::ptr::null());
+            let class = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: 0,
+                lpfnWndProc: Some(window_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: hinstance,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class_name.as_ptr(),
+                hIconSm: std::ptr::null_mut(),
+            };
+            RegisterClassExW(&class);
+
+            let userdata = Box::into_raw(Box::new(UserData { callback }));
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                class_name.as_ptr(),
+                window_name.as_ptr(),
+                WS_OVERLAPPED,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                hinstance,
+                userdata.cast(),
+            );
+            if hwnd.is_null() {
+                drop(Box::from_raw(userdata));
+                let _ = ready_tx.send(0);
+                UnregisterClassW(class_name.as_ptr(), hinstance);
+                return;
+            }
+            let _ = ready_tx.send(hwnd as isize);
+
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            UnregisterClassW(class_name.as_ptr(), hinstance);
+        }
+    }
+
+    unsafe extern "system" fn window_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_CREATE => {
+                let cs = unsafe { &*(lparam as *const CREATESTRUCTW) };
+                unsafe { set_window_long_ptr(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize) };
+                0
+            }
+            WM_COPYDATA => {
+                let cds = unsafe { &*(lparam as *const COPYDATASTRUCT) };
+                let separator = match cds.dwData {
+                    WMCOPYDATA_SINGLE_INSTANCE_DATA_NUL => '\0',
+                    WMCOPYDATA_SINGLE_INSTANCE_DATA => '|',
+                    _ => return 1,
+                };
+                let bytes = if cds.lpData.is_null() || cds.cbData == 0 {
+                    &[][..]
+                } else {
+                    unsafe {
+                        std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize)
+                    }
+                };
+                let bytes = if separator == '|' {
+                    bytes.split(|b| *b == 0).next().unwrap_or_default()
+                } else {
+                    bytes
+                };
+                let text = String::from_utf8_lossy(bytes);
+                let mut parts = text.split(separator);
+                let cwd = parts.next().unwrap_or_default().to_string();
+                let args: Vec<String> = parts.map(ToString::to_string).collect();
+
+                let ptr = unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *const UserData };
+                if !ptr.is_null() {
+                    let userdata = unsafe { &*ptr };
+                    (userdata.callback)(args, cwd);
+                }
+                1
+            }
+            WM_CLOSE => {
+                unsafe { DestroyWindow(hwnd) };
+                0
+            }
+            WM_DESTROY => {
+                let ptr = unsafe { get_window_long_ptr(hwnd, GWLP_USERDATA) as *mut UserData };
+                if !ptr.is_null() {
+                    unsafe {
+                        set_window_long_ptr(hwnd, GWLP_USERDATA, 0);
+                        drop(Box::from_raw(ptr));
+                    }
+                }
+                unsafe { PostQuitMessage(0) };
+                0
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    pub(super) fn focus_window_by_title(window_title: &str) {
+        let wide = encode_wide(window_title);
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+            if hwnd.is_null() {
+                return;
+            }
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                ShowWindow(hwnd, SW_SHOW);
+            }
+            SetForegroundWindow(hwnd);
+        }
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    unsafe fn set_window_long_ptr(hwnd: HWND, index: i32, value: isize) -> isize {
+        unsafe { w32wm::SetWindowLongPtrW(hwnd, index, value) }
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    unsafe fn set_window_long_ptr(hwnd: HWND, index: i32, value: isize) -> isize {
+        unsafe { w32wm::SetWindowLongW(hwnd, index, value as i32) as isize }
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    unsafe fn get_window_long_ptr(hwnd: HWND, index: i32) -> isize {
+        unsafe { w32wm::GetWindowLongPtrW(hwnd, index) }
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    unsafe fn get_window_long_ptr(hwnd: HWND, index: i32) -> isize {
+        unsafe { w32wm::GetWindowLongW(hwnd, index) as isize }
+    }
+}
+
+#[cfg(not(windows))]
+mod unix_impl {
+    use super::{InstanceGuard, SingleInstance};
+    use std::fs::{self, File, OpenOptions, TryLockError};
+    use std::io;
+    use std::path::Path;
+
+    pub(super) struct UnixGuard {
+        _file: File,
+    }
+
+    pub(super) fn acquire(app_id: &str, state_dir: &Path) -> io::Result<SingleInstance> {
+        fs::create_dir_all(state_dir)?;
+        let sanitized: String = app_id
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+            .collect();
+        let lock_path = state_dir.join(format!(".{sanitized}.instance.lock"));
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(SingleInstance::Primary(InstanceGuard {
+                _inner: UnixGuard { _file: file },
+            })),
+            Err(TryLockError::WouldBlock) => Ok(SingleInstance::Secondary { notified: false }),
+            Err(TryLockError::Error(err)) => Err(err),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[test]
+    fn enablement_matches_tauri_single_instance_policy() {
+        assert!(single_instance_enabled(false, None));
+        assert!(single_instance_enabled(false, Some(OsStr::new(""))));
+        assert!(!single_instance_enabled(true, None));
+        assert!(!single_instance_enabled(true, Some(OsStr::new("isolated"))));
+        assert!(!single_instance_enabled(false, Some(OsStr::new("isolated"))));
+    }
+
+    #[test]
+    fn primary_lock_blocks_second_instance_and_releases_on_drop() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let unique_id = format!("io.github.kein5.astarot.test.{}", std::process::id());
+        let received = Arc::new(Mutex::new(Vec::<(Vec<String>, String)>::new()));
+        let sink = Arc::clone(&received);
+
+        let first = acquire(
+            &unique_id,
+            dir.path(),
+            Arc::new(move |args, cwd| {
+                sink.lock().unwrap().push((args, cwd));
+            }),
+        )
+        .expect("acquire primary");
+
+        let guard = match first {
+            SingleInstance::Primary(g) => g,
+            SingleInstance::Secondary { .. } => panic!("expected primary instance"),
+        };
+
+        let second = acquire(&unique_id, dir.path(), Arc::new(|_, _| {}))
+            .expect("second acquire must not error");
+        match second {
+            SingleInstance::Primary(_) => panic!("second launch must be rejected"),
+            SingleInstance::Secondary { notified } => {
+                #[cfg(windows)]
+                {
+                    assert!(notified, "Windows secondary must notify primary via WM_COPYDATA");
+                    assert_eq!(received.lock().unwrap().len(), 1);
+                }
+                #[cfg(not(windows))]
+                let _ = notified;
+            }
+        }
+
+        drop(guard);
+
+        let after_release = acquire(&unique_id, dir.path(), Arc::new(|_, _| {}))
+            .expect("acquire after drop");
+        assert!(matches!(after_release, SingleInstance::Primary(_)));
+    }
+}

@@ -4,6 +4,8 @@
 //! `astarot-core`'s settings store directly in-process, configures Segal for CPUI with explicit
 //! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
 
+pub mod single_instance;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +16,8 @@ use cpui::{Appearance, Options};
 use segal_cpui::{FontConfig, FontStrategy, SegalTheme};
 use serde_json::{Map, Value};
 
+/// Main window title (shared with single-instance window activation on Windows).
+pub const MAIN_WINDOW_TITLE: &str = "ASTAROT — 設定（CPUI）";
 /// Default window size matching the UI framework PoC prototype (860×640 logical px).
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (860.0, 640.0);
 /// Minimum usable window size (covers narrow stacking below 700 logical px).
@@ -207,7 +211,7 @@ pub fn build_window_options(
         .with_reduced_motion(platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 
-    let options = Options::new("ASTAROT — 設定（CPUI）")
+    let options = Options::new(MAIN_WINDOW_TITLE)
         .size(DEFAULT_WINDOW_SIZE.0, DEFAULT_WINDOW_SIZE.1)
         .min_size(MIN_WINDOW_SIZE.0, MIN_WINDOW_SIZE.1)
         .always_on_top(appearance.foreground)
