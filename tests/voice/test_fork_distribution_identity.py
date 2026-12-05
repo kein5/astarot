@@ -84,8 +84,8 @@ def test_installer_downloads_belong_to_fork():
 OLD_REPOSITORY = re.compile(r"(github\.com|repos)/kein5/VRCT-VOX\b", re.IGNORECASE)
 SHIPPED = ("src-tauri", "native", "src-ui", "spec", "tools/build.bat")
 RELEASE_FILES = (".github/workflows/prepare-release.yml", ".github/workflows/release-draft-auto.yml",
-                 ".github/workflows/release-back-merge.yml", "tools/release_candidate.py",
-                 "tools/release_automation.py", "tools/updater_manifest.py", "tools/linux_packages.py")
+                 "tools/release_candidate.py", "tools/release_automation.py",
+                 "tools/updater_manifest.py", "tools/linux_packages.py")
 
 
 def test_shipped_code_does_not_name_the_old_repository():
@@ -108,7 +108,7 @@ def test_release_workflow_cannot_publish_or_inject_upstream_keys():
     import yaml
     workflow = yaml.load((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     assert set(workflow["on"]) == {"workflow_dispatch", "pull_request"}
-    assert workflow["on"]["pull_request"] == {"branches": ["main"]}
+    assert workflow["on"]["pull_request"] == {"branches": ["release/*"]}
     assert workflow["permissions"] == {"contents": "read"}
     text = json.dumps(workflow)
     for forbidden in ("HF_TOKEN", "TELEMETRY_KEY", "hf upload", "create-release", "upload-release-asset", "ms-software/VRCT"):

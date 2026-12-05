@@ -26,11 +26,11 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert set(document["jobs"]) == {"draft"}
         draft = document["jobs"]["draft"]
         assert draft["permissions"] == {"contents": "write", "actions": "read", "attestations": "read"}
-        # Its secrets are the release environment's, which only main and develop may use (decision
-        # 12 of #1541).
+        # Its secrets are the release environment's, which only release/* branches may use
+        # (decision 12 of #1541, ADR-020).
         assert draft["environment"] == "release"
         assert "github.repository == 'kein5/astarot'" in draft["if"]
-        assert "github.ref == 'refs/heads/develop'" in draft["if"]
+        assert "startsWith(github.ref, 'refs/heads/release/')" in draft["if"]
         commands = "\n".join(step.get("run", "") for step in draft["steps"])
         assert "tools.prepare_release" in commands
         assert "'--draft'" in commands
@@ -44,47 +44,31 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert "--require-verification" in signing[0]["run"]
     elif workflow.name == "pages.yml":
         # Deploying to GitHub Pages needs pages:write and id-token:write. Only the
-        # deploy job gets them, only on develop in this repository, never for a PR.
+        # deploy job gets them, only on the default branch in this repository, never for a PR.
         assert document["permissions"] == {"contents": "read"}
         assert set(document["jobs"]) == {"build", "deploy"}
         assert "permissions" not in document["jobs"]["build"]
         deploy = document["jobs"]["deploy"]
         assert deploy["permissions"] == {"pages": "write", "id-token": "write"}
         assert "github.repository == 'kein5/astarot'" in deploy["if"]
-        assert "github.ref == 'refs/heads/develop'" in deploy["if"]
+        assert "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in deploy["if"]
         assert "github.event_name != 'pull_request'" in deploy["if"]
         assert all("run" not in step for step in deploy["steps"])
     elif workflow.name == "release-draft-auto.yml":
-        # Issue #417: after a release merge it starts the candidate workflows and prepare-release.yml,
-        # which keeps every check. It may start workflows; it cannot write the repository or publish.
-        assert set(document["on"]) == {"pull_request", "workflow_dispatch"}
-        assert document["on"]["pull_request"] == {"types": ["closed"], "branches": ["main"]}
+        # Issue #417, ADR-020: a manual run on a release/X.Y branch starts the candidate workflows
+        # and prepare-release.yml, which keeps every check. It may start workflows; it cannot write
+        # the repository or publish.
+        assert set(document["on"]) == {"workflow_dispatch"}
         assert document["permissions"] == {"contents": "read"}
         assert set(document["jobs"]) == {"draft"}
         job = document["jobs"]["draft"]
         assert job["permissions"] == {"contents": "read", "actions": "write"}
-        for condition in ("github.repository == 'kein5/astarot'", "github.event.pull_request.merged == true",
-                          "startsWith(github.event.pull_request.head.ref, 'release/')",
-                          "github.event.pull_request.head.repo.full_name == github.repository",
-                          "github.ref == 'refs/heads/main'", "github.ref == 'refs/heads/develop'"):
+        for condition in ("github.repository == 'kein5/astarot'",
+                          "startsWith(github.ref, 'refs/heads/release/')"):
             assert condition in job["if"], condition
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         assert "tools.release_automation draft" in commands
         assert "gh release" not in commands and "gh pr" not in commands
-    elif workflow.name == "release-back-merge.yml":
-        # Issue #417: a published stable release opens the pull request from main back into develop.
-        # It creates that branch and the pull request, and merges nothing.
-        assert set(document["on"]) == {"release"}
-        assert document["on"]["release"] == {"types": ["published"]}
-        assert document["permissions"] == {"contents": "read"}
-        assert set(document["jobs"]) == {"back-merge"}
-        job = document["jobs"]["back-merge"]
-        assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
-        assert "github.repository == 'kein5/astarot'" in job["if"]
-        assert "github.event.release.prerelease == false" in job["if"]
-        commands = "\n".join(step.get("run", "") for step in job["steps"])
-        assert "tools.release_automation back-merge" in commands
-        assert "gh pr merge" not in commands and "git push" not in commands
     elif workflow.name == "update-channels.yml":
         # Issue #466: a published release points the beta update channel at the newest release. It
         # writes one file on the branch updater-channels through the API, and publishes nothing.
@@ -101,8 +85,8 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
                    for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
     elif workflow.name == "publish-badges.yml":
         # Publishes shields.io endpoint JSON files on the `badges` branch after voice-tests.yml
-        # completes on develop. It runs from develop's copy, never on pull requests, and writes
-        # only through tools.test_badges publish.
+        # completes on the default branch. It runs from the default branch's copy, never on pull
+        # requests, and writes only through tools.test_badges publish.
         assert set(document["on"]) == {"workflow_run", "workflow_dispatch"}
         assert document["on"]["workflow_run"] == {"workflows": ["CI: tests and checks"], "types": ["completed"]}
         assert document["permissions"] == {"contents": "read"}
@@ -111,9 +95,9 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert job["permissions"] == {"actions": "read", "contents": "write"}
         for condition in ("github.repository == 'kein5/astarot'",
                           "github.event.workflow_run.event == 'push'",
-                          "github.event.workflow_run.head_branch == 'develop'",
+                          "github.event.workflow_run.head_branch == github.event.repository.default_branch",
                           "github.event.workflow_run.head_repository.full_name == github.repository",
-                          "github.ref == 'refs/heads/develop'"):
+                          "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"):
             assert condition in job["if"], condition
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         assert "python3 -m tools.test_badges publish" in commands
@@ -138,10 +122,11 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
                    for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
     elif workflow.name == "pipeline-latency.yml":
         # Issue #738: after voice-tests.yml it sends the pipeline's measured times to Bencher. It
-        # runs from develop's copy of the file, never a pull request's, checks out nothing, and
-        # sends only develop's pushes and this repository's pull requests. Its job may read the
-        # measuring run's artifacts and write the Bencher check and comment, nothing else; the
-        # Bencher key reaches the two sending steps, and the step that sees whether it is set.
+        # runs from the default branch's copy of the file, never a pull request's, checks out
+        # nothing, and sends only default-branch pushes and this repository's pull requests. Its
+        # job may read the measuring run's artifacts and write the Bencher check and comment,
+        # nothing else; the Bencher key reaches the two sending steps, and the step that sees
+        # whether it is set.
         assert set(document["on"]) == {"workflow_run"}
         assert document["on"]["workflow_run"] == {"workflows": ["CI: tests and checks"], "types": ["completed"]}
         assert document["permissions"] == {"contents": "read"}
@@ -150,7 +135,7 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert job["permissions"] == {"actions": "read", "checks": "write", "pull-requests": "write"}
         for condition in ("github.repository == 'kein5/astarot'",
                           "github.event.workflow_run.head_repository.full_name == github.repository",
-                          "github.event.workflow_run.head_branch == 'develop'"):
+                          "github.event.workflow_run.head_branch == github.event.repository.default_branch"):
             assert condition in job["if"], condition
         assert all(not step.get("uses", "").startswith("actions/checkout@") for step in job["steps"])
         assert "secrets." not in json.dumps({key: value for key, value in job.items() if key != "steps"})
@@ -158,15 +143,16 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         assert len(keyed) == 2
         assert all(step["run"].startswith("bencher run ") and "--error-on-alert" not in step["run"] for step in keyed)
     elif workflow.name == "bencher-measures.yml":
-        # Issue #738: gives the two Bencher measures their units, by hand and on develop only. It
-        # checks out nothing, and the Bencher key reaches one step, which runs bencher measure
-        # commands and nothing else.
+        # Issue #738: gives the two Bencher measures their units, by hand and on the default branch
+        # only. It checks out nothing, and the Bencher key reaches one step, which runs bencher
+        # measure commands and nothing else.
         assert set(document["on"]) == {"workflow_dispatch"}
         assert document["permissions"] == {"contents": "read"}
         assert set(document["jobs"]) == {"measures"}
         job = document["jobs"]["measures"]
         assert "permissions" not in job
-        for condition in ("github.repository == 'kein5/astarot'", "github.ref == 'refs/heads/develop'"):
+        for condition in ("github.repository == 'kein5/astarot'",
+                          "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"):
             assert condition in job["if"], condition
         assert all(not step.get("uses", "").startswith("actions/checkout@") for step in job["steps"])
         keyed = [step for step in job["steps"] if "BENCHER_API_KEY" in step.get("env", {})]
@@ -181,14 +167,18 @@ def test_workflows_pin_external_code_and_keep_inputs_out_of_scripts(workflow):
         # the one job, a runner label from the API's list, and only its four actions, no run step.
         # The API also takes the default branch only, and the job runs nowhere else.
         assert set(document["on"]) == {"branch_protection_rule", "push", "schedule", "workflow_dispatch"}
-        assert document["on"]["push"] == {"branches": ["develop"]}
+        assert document["on"]["push"] == {"branches": ["develop", "main"]}
         assert document["permissions"] == {"contents": "read"}
         assert "env" not in document and "defaults" not in document
         assert set(document["jobs"]) == {"analysis"}
         job = document["jobs"]["analysis"]
         assert job["permissions"] == {"security-events": "write", "id-token": "write",
                                       "contents": "read", "actions": "read"}
-        assert job["if"] == "github.repository == 'kein5/astarot' && github.ref == 'refs/heads/develop'"
+        assert job["if"] == (
+            "github.repository == 'kein5/astarot' && "
+            "(github.event_name == 'schedule' || "
+            "github.ref == format('refs/heads/{0}', github.event.repository.default_branch))"
+        )
         assert job["runs-on"] == "ubuntu-latest"
         for key in ("env", "defaults", "container", "services"):
             assert key not in job, key
@@ -271,15 +261,15 @@ def test_workflow_run_triggers_follow_a_workflow_that_exists():
 
 # The workflows that build the release candidates. Their manual runs are the candidates.
 RELEASE_BUILDS = ("build-linux.yml", "release.yml")
-DEVELOP_ONLY = "${{ github.ref == 'refs/heads/develop' }}"
+DEFAULT_BRANCH_ONLY = "${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}"
 PULL_REQUESTS_ONLY = "${{ github.event_name == 'pull_request' }}"
 
 
-def test_caches_are_saved_on_develop_only_and_not_restored_by_a_candidate_build():
-    # The Actions caches hold 10 GB for the repository: pull requests read develop's caches and
-    # save none (decision 3 of #1541). A manual run of a candidate workflow builds the release
-    # candidate, so it restores no cache, of the Rust build or of the tools, and neither do the
-    # composite actions those workflows use (decision 4).
+def test_caches_are_saved_on_the_default_branch_only_and_not_restored_by_a_candidate_build():
+    # The Actions caches hold 10 GB for the repository: pull requests read the default branch's
+    # caches and save none (decision 3 of #1541). A manual run of a candidate workflow builds the
+    # release candidate, so it restores no cache, of the Rust build or of the tools, and neither do
+    # the composite actions those workflows use (decision 4).
     workflows = {path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
                  for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
     release_actions = {step["uses"][2:] for name in RELEASE_BUILDS for job in workflows[name]["jobs"].values()
@@ -298,12 +288,12 @@ def test_caches_are_saved_on_develop_only_and_not_restored_by_a_candidate_build(
             assert not uses.startswith("actions/cache"), source
             if uses.startswith("Swatinem/rust-cache@"):
                 caches += 1
-                assert settings.get("save-if") == DEVELOP_ONLY, source
+                assert settings.get("save-if") == DEFAULT_BRANCH_ONLY, source
                 if release:
                     assert step.get("if") == "github.event_name == 'pull_request'", source
             elif uses.startswith("jdx/mise-action@") and settings.get("cache") != "false":
                 caches += 1
-                assert settings.get("cache_save") == DEVELOP_ONLY, source
+                assert settings.get("cache_save") == DEFAULT_BRANCH_ONLY, source
                 if release:
                     assert settings.get("cache") == PULL_REQUESTS_ONLY, source
     assert caches

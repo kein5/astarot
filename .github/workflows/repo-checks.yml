@@ -3,13 +3,13 @@ name: "CI: repository checks"
 # (docs/development.md). One job runs them all, one step each, so they take one runner between
 # them; every step runs even when an earlier one fails. The commit messages have a job of their
 # own, because its name, commit-conventions, is a required check. Once a day the checks run on
-# develop as well, so that an advisory published since the last push turns develop red (the
+# the default branch as well, so that an advisory published since the last push turns it red (the
 # decision of 2026-12-02; the ci-triage skill says who fixes it).
 on:
   pull_request:
   push:
     branches: [develop, main]
-  # Every day at 21:37 UTC (06:37 JST), on the default branch, develop.
+  # Every day at 21:37 UTC (06:37 JST), on the default branch.
   schedule:
     - cron: "37 21 * * *"
   workflow_dispatch:
@@ -36,7 +36,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: actionlint shellcheck zizmor gitleaks osv-scanner lychee hk
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       # The token lets zizmor ask GitHub about the actions the workflows use (impostor commits,
       # known vulnerable versions); it can read public data only.
       - name: Workflows (actionlint, zizmor)
@@ -95,7 +95,7 @@ jobs:
         with:
           version: 2026.11.8
           install_args: cocogitto
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: Check new commits only
         env:
           COMMIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

@@ -1,16 +1,16 @@
 name: "Publish: Bencher measures"
 # The two measures pipeline-latency.yml sends, latency-p50 and latency-p95, in milliseconds
 # (#738; docs/internals/pipeline-latency-tracking.md). Bencher's Console cannot create a measure,
-# and one Bencher makes from a first report has no units. Run this by hand on develop: it creates a
-# measure that is missing and gives both their units. It checks out nothing; the Bencher key
-# reaches one step, which runs bencher measure commands only.
+# and one Bencher makes from a first report has no units. Run this by hand on the default branch: it
+# creates a measure that is missing and gives both their units. It checks out nothing; the Bencher
+# key reaches one step, which runs bencher measure commands only.
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   measures:
-    if: github.repository == 'kein5/astarot' && github.ref == 'refs/heads/develop'
+    if: github.repository == 'kein5/astarot' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

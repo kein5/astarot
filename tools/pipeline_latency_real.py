@@ -271,8 +271,8 @@ def problems_of(measurement, bmf):
     problems = judge(measurement["summary"], measurement["platform"]) + check_bmf(bmf)
     if not measurement.get("clean"):
         problems.append("the checkout had changes that are not in the commit")
-    if not measurement.get("on_develop"):
-        problems.append(f"commit {measurement['commit'][:9]} is not on develop")
+    if not measurement.get("on_default_branch", measurement.get("on_develop")):
+        problems.append(f"commit {measurement['commit'][:9]} is not on the default branch")
     if measurement.get("sent_at"):
         problems.append(f"it was already sent at {measurement['sent_at']}")
     return problems
@@ -294,10 +294,23 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
-def on_develop(root, commit):
-    """Whether a remote's develop contains the commit (the remote may be named anything)."""
-    branches = git(root, "branch", "-r", "--contains", commit).split()
-    return any(branch.endswith("/develop") for branch in branches)
+def default_branch_refs(root):
+    """Full remote-tracking ref names advertised by any remote's HEAD (e.g. {'refs/remotes/origin/main'})."""
+    refs = git(root, "for-each-ref", "--format=%(symref)", "refs/remotes/*/HEAD").splitlines()
+    targets = {ref.strip() for ref in refs if ref.strip().startswith("refs/remotes/")}
+    if not targets:
+        raise ToolError(
+            "cannot determine the remote default branch from refs/remotes/*/HEAD; "
+            "run `git remote set-head origin -a` first"
+        )
+    return targets
+
+
+def on_default_branch(root, commit):
+    """Whether any remote's default branch contains the commit (matching the full remote ref)."""
+    targets = default_branch_refs(root)
+    branches = {line.strip() for line in git(root, "branch", "-r", "--format=%(refname)", "--contains", commit).splitlines()}
+    return bool(targets & branches)
 
 
 def bencher_version(bencher):
@@ -364,6 +377,7 @@ def measure(args, root=ROOT):
         raise ToolError(f"the measurement runs on Linux and Windows, not {platform}")
     commit = git(root, "rev-parse", "HEAD")
     clean = git(root, "status", "--porcelain", "--untracked-files=no") == ""
+    default_branch_refs(root)
     if not clean and not args.allow_changes:
         raise ToolError("the checkout has changes: the measurement would not be of the commit it names "
                         "(--allow-changes measures anyway, and such a measurement is not sent)")
@@ -407,7 +421,7 @@ def measure(args, root=ROOT):
         raise ToolError(f"pipeline_latency failed (exit {code}); its output is in {out / 'pipeline_latency.log'}")
 
     measurement = {
-        "testbed": args.testbed, "commit": commit, "clean": clean, "on_develop": on_develop(root, commit),
+        "testbed": args.testbed, "commit": commit, "clean": clean, "on_default_branch": on_default_branch(root, commit),
         "platform": platform, "device": args.device, "device_description": device["description"],
         "runs": args.runs, "bencher_version": installed, "measured_at": stamp,
         "summary": read_summary(results),

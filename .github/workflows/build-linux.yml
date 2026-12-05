@@ -3,31 +3,10 @@ name: "Release: Linux candidate"
 on:
   # One candidate per architecture carries both pinned speech.cpp builds (CPU and Vulkan).
   workflow_dispatch:
+  # No trigger-level paths filter: release/* PRs must always report "Linux candidate (not a release)"
+  # even for release-notes-only or CHANGELOG-only PRs (Issue #1792, decision set 168). Non-release
+  # PRs still skip the build when the `changes` job sees no Linux candidate inputs modified.
   pull_request:
-    paths:
-      - '.github/workflows/build-linux.yml'
-      - 'src-tauri/**'
-      - 'src-ui/**'
-      - 'packages/**'
-      - 'locales/**'
-      - 'vite.config.js'
-      - 'native/**'
-      # The root Cargo workspace (#1353): a dependency update changes only these two.
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'config/pipewire/**'
-      - 'mise.toml'
-      - 'mise.lock'
-      - 'package*.json'
-      - 'tools/**'
-      - 'tests/**'
-      - 'licenses/**'
-      - 'docs/internals/appimage.md'
-      - 'docs/internals/linux-build-pipeline.md'
-      - 'docs/internals/local-setup-linux.md'
-      - 'docs/internals/licensing.md'
-      - 'LICENSE'
-      - 'NOTICE.md'
 
 permissions:
   contents: read
@@ -37,10 +16,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Check Linux candidate scope
+    if: github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check whether PR touches Linux candidate inputs
+        id: check
+        run: python3 tools/ci/linux_candidate_paths.py --base HEAD^1 --head HEAD >> "$GITHUB_OUTPUT"
+
   candidate:
-    # The name is a required check of the main ruleset, as release.yml's "Windows candidate (not a
-    # release)" is: rename it only together with the ruleset.
+    # The name is a required check of the release/* ruleset, as release.yml's "Windows candidate
+    # (not a release)" is: rename it only together with the ruleset.
     name: Linux candidate (not a release)
+    needs: changes
+    if: >-
+      !cancelled() && (
+        (needs.changes.result == 'skipped' && (github.event_name == 'workflow_dispatch' || startsWith(github.base_ref, 'release/'))) ||
+        (needs.changes.result == 'success' && needs.changes.outputs.run == 'true')
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # id-token and attestations sign the build provenance of a manual candidate (second security
@@ -79,7 +80,7 @@ jobs:
           install_args: node rust python uv
           # A manual run builds the release candidate, without caches.
           cache: ${{ github.event_name == 'pull_request' }}
-          cache_save: ${{ github.ref == 'refs/heads/develop' }}
+          cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: System build and runtime dependencies
         run: |
           # libclang-dev: the app's backend core binds libpipewire-0.3 (native/audio-routing).

@@ -11,6 +11,7 @@ from tools.prepare_release import check_run, main as prepare_release_main, prepa
 
 SHA = "a" * 40
 VERSION = "3.6.0-beta.1"
+BRANCH = "release/3.6"
 
 
 @pytest.fixture
@@ -43,7 +44,7 @@ def test_prepare_preserves_installer_checksums(candidate, tmp_path, monkeypatch)
         conclusion="success",
         status="completed",
         event="workflow_dispatch",
-        head_branch="develop",
+        head_branch=BRANCH,
         head_sha=SHA,
         path=".github/workflows/release.yml",
         repository={"full_name": "kein5/astarot"},
@@ -57,7 +58,7 @@ def test_prepare_preserves_installer_checksums(candidate, tmp_path, monkeypatch)
         shutil.copytree(candidate, argv[argv.index("--dir") + 1])
 
     monkeypatch.setattr(subprocess, "run", download)
-    payload = prepare(tmp_path / "draft", {"windows": "123"}, SHA, VERSION, "develop")
+    payload = prepare(tmp_path / "draft", {"windows": "123"}, SHA, VERSION, BRANCH)
     assert (payload / "ASTAROT.zip.sha256").read_bytes() == (
         candidate / "ASTAROT.zip.sha256"
     ).read_bytes()
@@ -67,7 +68,7 @@ def test_prepare_preserves_installer_checksums(candidate, tmp_path, monkeypatch)
 
 def _draft(candidate, tmp_path, monkeypatch, attestation):
     run = dict(
-        conclusion="success", status="completed", event="workflow_dispatch", head_branch="develop",
+        conclusion="success", status="completed", event="workflow_dispatch", head_branch=BRANCH,
         head_sha=SHA, path=".github/workflows/release.yml",
         repository={"full_name": "kein5/astarot"}, head_repository={"full_name": "kein5/astarot"},
     )
@@ -82,7 +83,7 @@ def _draft(candidate, tmp_path, monkeypatch, attestation):
         shutil.copytree(candidate, argv[argv.index("--dir") + 1])
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    return checked, lambda: prepare(tmp_path / "draft", {"windows": "123"}, SHA, VERSION, "develop")
+    return checked, lambda: prepare(tmp_path / "draft", {"windows": "123"}, SHA, VERSION, BRANCH)
 
 
 def test_every_candidate_file_needs_provenance_from_its_workflow_and_commit(candidate, tmp_path, monkeypatch):
@@ -96,7 +97,7 @@ def test_every_candidate_file_needs_provenance_from_its_workflow_and_commit(cand
         assert options["--repo"] == "kein5/astarot"
         assert options["--signer-workflow"] == "kein5/astarot/.github/workflows/release.yml"
         assert options["--source-digest"] == SHA
-        assert options["--source-ref"] == "refs/heads/develop"
+        assert options["--source-ref"] == f"refs/heads/{BRANCH}"
         assert "--deny-self-hosted-runners" in argv
     assert (payload / "ASTAROT.zip").is_file()
 
@@ -286,14 +287,14 @@ def test_release_draft_only_accepts_successful_canonical_manual_builds(mutation)
         conclusion="success",
         status="completed",
         event="workflow_dispatch",
-        head_branch="develop",
+        head_branch=BRANCH,
         head_sha=SHA,
         path=".github/workflows/build-linux.yml",
         repository={"full_name": "kein5/astarot"},
         head_repository={"full_name": "kein5/astarot"},
     )
     if mutation is None:
-        check_run(run, "linux", SHA, "develop")
+        check_run(run, "linux", SHA, BRANCH)
     else:
         run[mutation] = (
             {"full_name": "someone/fork"}
@@ -301,25 +302,29 @@ def test_release_draft_only_accepts_successful_canonical_manual_builds(mutation)
             else "untrusted"
         )
         with pytest.raises(ValueError):
-            check_run(run, "linux", SHA, "develop")
+            check_run(run, "linux", SHA, BRANCH)
 
 
 @pytest.mark.parametrize("branch,version,channel", [
-    ("main", "0.1.0", "stable"),
-    ("main", "12.0.3", "stable"),
-    ("develop", "0.2.0-beta.1", "beta"),
-    ("develop", "1.0.0-beta.12", "beta"),
+    ("release/0.1", "0.1.0", "stable"),
+    ("release/12.0", "12.0.3", "stable"),
+    ("release/0.2", "0.2.0-beta.1", "beta"),
+    ("release/1.0", "1.0.0-beta.12", "beta"),
+    ("release/0.9", "0.9.1-beta.1", "beta"),
 ])
-def test_main_releases_stable_and_develop_releases_betas(branch, version, channel):
+def test_release_branches_ship_stable_and_beta_by_version(branch, version, channel):
     assert release_channel(branch, version) == channel
 
 
 @pytest.mark.parametrize("branch,version", [
-    ("main", "0.1.0-beta.1"),      # A beta must not be published from main.
-    ("develop", "0.1.0"),          # A stable version must not come from develop.
-    ("develop", "0.1.0-rc.1"),
-    ("develop", "0.1.0-beta.0"),
-    ("main", "01.0.0"),
+    ("main", "0.1.0"),              # Releases no longer ship from main.
+    ("develop", "0.1.0-beta.1"),    # Releases no longer ship from develop.
+    ("release/0.1", "0.2.0"),       # Series must match the branch.
+    ("release/0.1", "0.2.0-beta.1"),
+    ("release/0.1.0", "0.1.0"),     # Branch is release/X.Y, not release/X.Y.Z.
+    ("release/0.1", "0.1.0-rc.1"),
+    ("release/0.1", "0.1.0-beta.0"),
+    ("release/01.0", "01.0.0"),
     ("feature/x", "0.1.0"),
 ])
 def test_branch_and_version_must_agree(branch, version):
@@ -329,10 +334,10 @@ def test_branch_and_version_must_agree(branch, version):
 
 def test_candidate_from_another_branch_is_rejected():
     run = dict(conclusion="success", status="completed", event="workflow_dispatch",
-               head_branch="develop", head_sha=SHA, path=".github/workflows/build-linux.yml",
+               head_branch="release/0.8", head_sha=SHA, path=".github/workflows/build-linux.yml",
                repository={"full_name": "kein5/astarot"}, head_repository={"full_name": "kein5/astarot"})
     with pytest.raises(ValueError):
-        check_run(run, "linux", SHA, "main")
+        check_run(run, "linux", SHA, "release/0.9")
 
 
 # ADR-014, 2.10: releases before 0.8.0 carry each file again under its name up to 0.6.x.

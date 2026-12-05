@@ -162,6 +162,36 @@ class TestBadgesTests(unittest.TestCase):
         self.assertEqual(data["message"], "74.7%")
         self.assertEqual(data["color"], subject.coverage_color(74.7))
 
+    def test_latest_src_tauri_reads_repository_default_branch(self):
+        calls = []
+
+        class StubGitHub:
+            def __init__(self, default_branch, conclusion):
+                self.default_branch = default_branch
+                self.conclusion = conclusion
+
+            def api(self, path, body=None, method="GET", missing_ok=False):
+                calls.append(path)
+                if path == "repos/o/r":
+                    return {"default_branch": self.default_branch}
+                return {"workflow_runs": [{"conclusion": self.conclusion}]}
+
+        self.assertIs(subject._latest_src_tauri_passed(StubGitHub("main", "success"), "o/r"), True)
+        self.assertEqual(
+            calls[-1],
+            "repos/o/r/actions/workflows/app-tests-windows.yml/runs?branch=main&status=completed&per_page=1",
+        )
+        self.assertIs(subject._latest_src_tauri_passed(StubGitHub("develop", "failure"), "o/r"), False)
+        self.assertEqual(
+            calls[-1],
+            "repos/o/r/actions/workflows/app-tests-windows.yml/runs?branch=develop&status=completed&per_page=1",
+        )
+        self.assertIs(subject._latest_src_tauri_passed(StubGitHub("release&stable", "success"), "o/r"), True)
+        self.assertEqual(
+            calls[-1],
+            "repos/o/r/actions/workflows/app-tests-windows.yml/runs?branch=release%26stable&status=completed&per_page=1",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,12 @@
 name: "Publish: pipeline latency on Bencher"
 # Sends the voice pipeline's times, measured by the core-integration job of voice-tests.yml, to
 # Bencher with one testbed for each OS (#738; docs/internals/pipeline-latency-tracking.md).
-# develop's pushes build the history and keep its threshold, a statistical test (t-test) on the
-# median (latency-p50) only; a pull request from this repository is compared with its base and
-# told in a comment. An alert fails no required check. Hand measurements on real models go to
-# their own branch from tools/pipeline_latency_real.py, not through this workflow.
+# Pushes to the default branch build the history and keep its threshold, a statistical test
+# (t-test) on the median (latency-p50) only; a pull request from this repository is compared with
+# its base and told in a comment. An alert fails no required check. Hand measurements on real models
+# go to their own branch from tools/pipeline_latency_real.py, not through this workflow.
 #
-# It runs after that workflow from develop's copy of this file, never a pull request's, and
+# It runs after that workflow from the default branch's copy of this file, never a pull request's, and
 # checks out nothing: what it takes from the measuring run is the JSON of the times. The pull
 # request's number, branches and commits come from GitHub's own record of that run. A pull
 # request from a fork is not sent. Without the BENCHER_API_KEY secret or the BENCHER_PROJECT
@@ -23,7 +23,7 @@ jobs:
       github.repository == 'kein5/astarot' &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.head_repository.full_name == github.repository && (
-        (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'develop') ||
+        (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch) ||
         github.event.workflow_run.event == 'pull_request')
     timeout-minutes: 10
     strategy:
@@ -67,26 +67,32 @@ jobs:
       # The CLI's version follows Bencher Cloud, as Bencher advises for it.
       - if: steps.ready.outputs.send == 'true'
         uses: bencherdev/bencher@b2484bc6734c8e6da4fad141bd13527a11da3988 # v0.6.17
-      # A failure to send is not a failure of develop or of the pull request.
+      # A failure to send is not a failure of the default branch or of the pull request.
       # Only latency-p50 has a threshold (#738, decided 2026-11-21): latency-p95 is the second
       # slowest of 40 utterances, so one hiccup of a runner makes it jump, and 21 of the first 22
       # alerts were on it. It is still sent, kept and drawn; --thresholds-reset removes its old
-      # threshold, and a pull request copies develop's. The threshold alerts only once develop
-      # has 10 times of its own: fewer give limits so narrow that the runners' own spread would
-      # alert. develop's history starts over the first time a new
+      # threshold, and a pull request copies the default branch's. The threshold alerts only once
+      # the default branch has 10 times of its own: fewer give limits so narrow that the runners'
+      # own spread would alert. History starts over the first time a new
       # BENCHER_START_POINT_IDEMPOTENCY_KEY is sent; later sends with the same key add to that
-      # history. Change the key when the measurement changes what it counts.
-      - name: Send develop's times and keep its thresholds
+      # history. When the default branch moves to main (Issue #1792, D7), main starts from develop's
+      # history once under its own idempotency key. Change the key when the measurement changes what
+      # it counts.
+      - name: Send the default branch's times and keep its thresholds
         if: steps.ready.outputs.send == 'true' && github.event.workflow_run.event == 'push'
         continue-on-error: true
         env:
           BENCHER_API_KEY: ${{ secrets.BENCHER_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           # Since the test's fake servers set TCP_NODELAY (2026-11-21): Linux lost about 20 ms.
-          BENCHER_START_POINT_IDEMPOTENCY_KEY: develop-2026-11-21-fake-servers-tcp-nodelay
+          # When the default branch is main, start its history from develop once (Issue #1792, D7).
+          BENCHER_START_POINT_IDEMPOTENCY_KEY: ${{ github.event.repository.default_branch == 'main' && 'main-2026-12-tbd-from-develop' || 'develop-2026-11-21-fake-servers-tcp-nodelay' }}
+          START_POINT: ${{ github.event.repository.default_branch == 'main' && 'develop' || '' }}
         run: >-
-          bencher run --branch develop --hash "$HEAD_SHA" --start-point-reset --adapter json --file "$RESULTS"
+          bencher run --branch "$DEFAULT_BRANCH" --hash "$HEAD_SHA"
+          ${START_POINT:+--start-point "$START_POINT"} --start-point-reset --adapter json --file "$RESULTS"
           --threshold-measure latency-p50 --threshold-test t_test --threshold-min-sample-size 10
           --threshold-max-sample-size 64 --threshold-lower-boundary _ --threshold-upper-boundary 0.99
           --thresholds-reset --github-actions "$GITHUB_TOKEN"

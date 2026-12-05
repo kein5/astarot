@@ -69,6 +69,7 @@ const sidebarGroups = [
       { path: 'features/tts', en: 'Text to speech (TTS)', ja: 'テキスト読み上げ（TTS）' },
       { path: 'features/voice-conversion', en: 'Voice changer (RVC)', ja: 'ボイスチェンジャー（RVC）' },
       { path: 'features/chat-reading', en: 'Chat reading (OCR)', ja: 'チャット読み取り（OCR）' },
+      { path: 'features/talk-ai-proxy', en: 'Proxy conversation (experimental)', ja: '代理会話（試験中）' },
     ],
   },
   {

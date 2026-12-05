@@ -457,6 +457,10 @@ class VersionTest(unittest.TestCase):
             with self.assertRaises(cl.ChangelogError, msg=bad):
                 cl.require_version(bad)
 
+    def test_version_key_follows_semver_ordering(self):
+        ordered = ["0.8.0", "0.9.0-beta.1", "0.9.0-beta.2", "0.9.0-beta.10", "0.9.0", "0.9.1", "0.10.0-beta.1", "0.10.0"]
+        self.assertEqual(sorted(reversed(ordered), key=cl.version_key), ordered)
+
 
 class CogCommandTest(unittest.TestCase):
     """mise on PATH without Cocogitto (a CI job that installs only Node) is no Cocogitto."""
@@ -629,6 +633,170 @@ class EndToEndTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pre-release", result.stderr)
         self.assertFalse((self.repo / "docs").exists())
+
+
+@unittest.skipUnless(shutil.which("git") and cl.cog_command(), "needs git and Cocogitto")
+class ReleaseBranchTest(unittest.TestCase):
+    """D4(a) release/X.Y model: tags live on release/X.Y branches and are not ancestors of main."""
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True,
+                              encoding="utf-8").stdout.strip()
+
+    def commit_file(self, name, content, message):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        self.git("add", name)
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def merge_pr(self, base, number, branch, title, rows):
+        self.git("checkout", "-q", base)
+        self.git("checkout", "-q", "-b", branch)
+        shas = [self.commit_file(name, content, message) for name, content, message in rows]
+        self.git("checkout", "-q", base)
+        self.git("merge", "-q", "--no-ff", branch, "-m", f"Merge pull request #{number} from someone/{branch}", "-m", title)
+        return shas
+
+    def set_version(self, version):
+        (self.repo / "package.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+
+    def run_tool(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "tools" / "changelog.py"), *args, "--root", str(self.repo)],
+                              capture_output=True, text=True, encoding="utf-8")
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        shutil.copy(ROOT / "cog.toml", self.repo)
+        self.set_version("0.8.0")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "user.name", "tester")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "chore: start")
+        self.git("tag", "v0.8.0")
+        # Work merged into main before release/0.9 is cut.
+        self.merge_pr("main", 10, "base-09", "feat(ui): base work for 0.9",
+                      [("shared.txt", "base\n", "feat(ui): base work for 0.9")])
+        # Cut release/0.9 from main.
+        self.git("branch", "release/0.9", "main")
+        # Three fixes land on main and will be cherry-picked to release/0.9 in different ways.
+        [self.clean_x_sha] = self.merge_pr(
+            "main", 11, "fix-clean-x", "fix(tts): clean cherry-pick with -x",
+            [("clean_x.txt", "fix\n", "fix(tts): clean cherry-pick with -x")])
+        [self.clean_nox_sha] = self.merge_pr(
+            "main", 12, "fix-clean-nox", "fix(asr): clean cherry-pick without -x",
+            [("clean_nox.txt", "fix\n", "fix(asr): clean cherry-pick without -x")])
+        [self.conflict_sha] = self.merge_pr(
+            "main", 13, "fix-conflict", "fix(ocr): conflict-edited cherry-pick",
+            [("shared.txt", "base\nmain-edit\n", "fix(ocr): conflict-edited cherry-pick")])
+        # New 0.10-only feature lands on main (never cherry-picked to release/0.9).
+        self.merge_pr(
+            "main", 14, "feat-010", "feat(vr): only in 0.10",
+            [("only_010.txt", "0.10\n", "feat(vr): only in 0.10")])
+        # Ship 0.9.0 from release/0.9 with all three cherry-picks.
+        self.git("checkout", "-q", "release/0.9")
+        self.git("cherry-pick", "-x", self.clean_x_sha)
+        self.git("cherry-pick", self.clean_nox_sha)
+        # Simulate a conflict-resolved cherry-pick -x whose patch-id differs from main's commit.
+        self.commit_file(
+            "shared.txt", "base\nrelease-0.9-adapted\n",
+            f"fix(ocr): conflict-edited cherry-pick\n\n(cherry picked from commit {self.conflict_sha})")
+        self.set_version("0.9.0")
+        self.git("add", "package.json")
+        self.git("commit", "-q", "-m", "chore(release): version 0.9.0")
+        self.git("tag", "v0.9.0")
+
+    def test_next_series_excludes_previous_release_branch_changes_and_cherry_picks(self):
+        # Cut release/0.10 from main: v0.9.0 is NOT an ancestor of HEAD.
+        self.git("checkout", "-q", "-b", "release/0.10", "main")
+        self.set_version("0.10.0-beta.1")
+        beta_notes = self.run_tool("release-notes")
+        self.assertEqual(beta_notes.returncode, 0, beta_notes.stderr)
+        self.assertIn("compare/v0.9.0...v0.10.0-beta.1", beta_notes.stdout)
+        self.assertIn("Only in 0.10", beta_notes.stdout)
+        self.assertNotIn("Base work for 0.9", beta_notes.stdout)
+        self.assertNotIn("Clean cherry-pick with -x", beta_notes.stdout)
+        self.assertNotIn("Clean cherry-pick without -x", beta_notes.stdout)
+        self.assertNotIn("Conflict-edited cherry-pick", beta_notes.stdout)
+        self.git("add", "package.json")
+        self.git("commit", "-q", "-m", "chore(release): version 0.10.0-beta.1")
+        self.git("tag", "v0.10.0-beta.1")
+
+        # Add a beta fix on release/0.10 and prepare 0.10.0 stable.
+        self.merge_pr("release/0.10", 15, "fix-010-beta", "fix(ui): polish 0.10 beta",
+                      [("beta_fix.txt", "ok\n", "fix(ui): polish 0.10 beta")])
+        self.set_version("0.10.0")
+        write = self.run_tool("write", "--date", "2026-12-10")
+        self.assertEqual(write.returncode, 0, write.stderr)
+        changelog = (self.repo / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("from `release/X.Y`", changelog)
+        self.assertIn("compare/v0.9.0...v0.10.0", changelog)
+        self.assertIn("This release includes the changes of 0.10.0-beta.1", changelog)
+        self.assertIn("Only in 0.10", changelog)
+        self.assertIn("Polish 0.10 beta", changelog)
+        self.assertNotIn("Base work for 0.9", changelog)
+        self.assertNotIn("Clean cherry-pick with -x", changelog)
+        self.assertNotIn("Clean cherry-pick without -x", changelog)
+        self.assertNotIn("Conflict-edited cherry-pick", changelog)
+
+        # scaffold-notes also covers only 0.10 PRs (#14, #15), not 0.9 PRs (#10-#13).
+        scaffold = self.run_tool("scaffold-notes", "--date", "2026-12-10")
+        self.assertEqual(scaffold.returncode, 0, scaffold.stderr)
+        notes = (self.repo / "docs" / "release-notes" / "0.10.0.md").read_text(encoding="utf-8")
+        self.assertIn("from v0.9.0 to 0.10.0", notes)
+        self.assertIn("#14", notes)
+        self.assertIn("#15", notes)
+        for old_pr in ("#10", "#11", "#12", "#13"):
+            self.assertNotIn(old_pr, notes)
+
+    def test_patch_and_parallel_beta_with_shared_conflict_edited_cherry_pick(self):
+        # Cut release/0.10 and ship 0.10.0-beta.1 first.
+        self.git("checkout", "-q", "-b", "release/0.10", "main")
+        self.set_version("0.10.0-beta.1")
+        self.git("add", "package.json")
+        self.git("commit", "-q", "-m", "chore(release): version 0.10.0-beta.1")
+        self.git("tag", "v0.10.0-beta.1")
+
+        # Urgent fix lands on main, then is cherry-picked (with different conflict edits) to both
+        # release/0.10 (0.10.0-beta.2) and release/0.9 (0.9.1).
+        [urgent_sha] = self.merge_pr(
+            "main", 20, "fix-urgent", "fix(core): prevent crash on exit",
+            [("urgent.txt", "main-fix\n", "fix(core): prevent crash on exit")])
+
+        self.git("checkout", "-q", "release/0.10")
+        self.commit_file(
+            "urgent.txt", "0.10-adapted-fix\n",
+            f"fix(core): prevent crash on exit\n\n(cherry picked from commit {urgent_sha})")
+        self.set_version("0.10.0-beta.2")
+        self.git("add", "package.json")
+        self.git("commit", "-q", "-m", "chore(release): version 0.10.0-beta.2")
+        self.git("tag", "v0.10.0-beta.2")
+
+        # Patch 0.9.1 on release/0.9 must compare against v0.9.0 (not v0.10.0-beta.2).
+        self.git("checkout", "-q", "release/0.9")
+        self.commit_file(
+            "urgent.txt", "0.9-adapted-fix\n",
+            f"fix(core): prevent crash on exit\n\n(cherry picked from commit {urgent_sha})")
+        self.set_version("0.9.1")
+        patch_out = self.run_tool("print", "--date", "2026-12-11")
+        self.assertEqual(patch_out.returncode, 0, patch_out.stderr)
+        self.assertIn("compare/v0.9.0...v0.9.1", patch_out.stdout)
+        self.assertIn("Prevent crash on exit", patch_out.stdout)
+        self.git("add", "package.json")
+        self.git("commit", "-q", "-m", "chore(release): version 0.9.1")
+        self.git("tag", "v0.9.1")
+
+        # 0.10.0 stable on release/0.10 compares against v0.9.1 and drops the shared urgent fix.
+        self.git("checkout", "-q", "release/0.10")
+        self.set_version("0.10.0")
+        stable_out = self.run_tool("print", "--date", "2026-12-12")
+        self.assertEqual(stable_out.returncode, 0, stable_out.stderr)
+        self.assertIn("compare/v0.9.1...v0.10.0", stable_out.stdout)
+        self.assertIn("Only in 0.10", stable_out.stdout)
+        self.assertNotIn("Prevent crash on exit", stable_out.stdout)
 
 
 if __name__ == "__main__":

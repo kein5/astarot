@@ -8,9 +8,9 @@
 
 Only stable releases go into CHANGELOG.md. A stable section covers every commit since the
 previous stable release, its betas included. A beta (X.Y.Z-beta.N) gets no section; its release
-notes are made from the commits since the nearest earlier release tag. Cocogitto reads the
-commits (`cog changelog <tag>..HEAD` with tools/changelog_commits.tera); this file sorts them for
-readers. A section is written once: running it again gives the same file, and a section that
+notes are made from the commits since the previous release tag by semantic version. Cocogitto reads
+the commits (`cog changelog <tag>..HEAD` with tools/changelog_commits.tera); this file sorts them
+for readers and drops commits already cherry-picked into the previous release. A section is written once: running it again gives the same file, and a section that
 would come out differently is not replaced unless --force is given. The rules are in
 CONTRIBUTING.md, "Changelog and releases".
 
@@ -72,7 +72,7 @@ HEADER = f"""# Changelog
 
 All notable changes to ASTAROT, newest first. Only stable releases are listed: each section
 covers everything since the previous stable release, its betas included. Betas (`X.Y.Z-beta.N`,
-from `develop`) are described in their [GitHub pre-release notes]({REPO_URL}/releases).
+from `release/X.Y`) are described in their [GitHub pre-release notes]({REPO_URL}/releases).
 Versions follow [Semantic Versioning](https://semver.org/). The layout follows the ideas of
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/): changes that users notice come first, and
 changes for developers follow.
@@ -93,6 +93,8 @@ PRODUCT = "ASTAROT"
 MERGED_PULL = re.compile(r"^Merge pull request #(?P<number>\d+) from ")
 # A squashed or rebased pull request ends its subject with the number instead.
 SQUASHED_PULL = re.compile(r" \(#(?P<number>\d+)\)$")
+# git cherry-pick -x appends this line with the original commit's full SHA.
+CHERRY_PICKED_FROM = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.M)
 # The groups of the pull request list, most user-facing first, with what the writer does with each.
 # The notes are in English only (decision of 2026-11-29).
 NOTES_GROUPS = (
@@ -569,10 +571,80 @@ def git(root, *args):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
+def version_key(version):
+    """SemVer 2.0.0 sort key for a validated version string."""
+    match = VERSION.fullmatch(version)
+    if not match:
+        raise ChangelogError(f"'{version}' is not a version like 0.2.0 or 0.2.0-beta.1")
+    major, minor, patch, pre = match.groups()
+    core = (int(major), int(minor), int(patch))
+    if pre is None:
+        return (core, 1, ())
+    identifiers = tuple((0, int(part)) if part.isdigit() else (1, part) for part in pre.split("."))
+    return (core, 0, identifiers)
+
+
 def previous_tag(root, version):
-    """The nearest earlier release tag; for a stable release, the nearest earlier stable one."""
-    stable = [] if is_pre_release(version) else ["--exclude", "v*-*"]
-    return git(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", *stable, "--exclude", f"v{version}", "HEAD")
+    """The highest earlier release tag by semantic version; for a stable release, stable tags only.
+
+    Under trunk-based development with short-lived release/X.Y branches (ADR-020), earlier release
+    tags live on their own release/X.Y branches and are not ancestors of main or of the next
+    release/X.Y branch, so tags are ordered by semantic version rather than git describe reachability.
+    """
+    target = version_key(version)
+    stable_only = not is_pre_release(version)
+    tags = (git(root, "tag", "--list", "v[0-9]*") or "").split()
+    candidates = []
+    for tag in tags:
+        name = tag[1:]
+        if not VERSION.fullmatch(name):
+            continue
+        if stable_only and is_pre_release(name):
+            continue
+        key = version_key(name)
+        if key < target:
+            candidates.append((key, tag))
+    return max(candidates)[1] if candidates else None
+
+
+def _cherry_picked_origins(root, rev_range):
+    """Map each commit SHA in `rev_range` to original commit SHAs named by `git cherry-pick -x`."""
+    log = git(root, "log", "--format=%x1e%H%n%B", rev_range)
+    if log is None:
+        raise ChangelogError(f"git log {rev_range} failed")
+    origins = {}
+    for record in filter(None, log.split("\x1e")):
+        commit_id, _, body = record.partition("\n")
+        commit_id = commit_id.strip()
+        if not commit_id:
+            continue
+        found = set(CHERRY_PICKED_FROM.findall(body))
+        if found:
+            origins[commit_id] = found
+    return origins
+
+
+def already_released_commits(root, since):
+    """Commits in `since..HEAD` that already shipped in `since` via cherry-pick.
+
+    When `since` lives on an earlier release/X.Y branch (not an ancestor of HEAD), a fix that
+    landed on main and was cherry-picked onto that branch still appears in `since..HEAD` under its
+    main SHA. Drop commits that match `HEAD..since` either by git patch-id (`--cherry-mark`) or by
+    `git cherry-pick -x` origin SHA (covering cherry-picks edited to resolve conflicts).
+    """
+    if git(root, "merge-base", "--is-ancestor", since, "HEAD") is not None:
+        return set()
+    marked = git(root, "rev-list", "--cherry-mark", "--right-only", "--no-merges", f"{since}...HEAD")
+    if marked is None:
+        raise ChangelogError(f"git rev-list {since}...HEAD failed")
+    excluded = {line[1:] for line in marked.splitlines() if line.startswith("=")}
+    since_origins = set().union(*_cherry_picked_origins(root, f"HEAD..{since}").values())
+    if since_origins:
+        excluded |= since_origins
+        for commit_id, origins in _cherry_picked_origins(root, f"{since}..HEAD").items():
+            if origins & since_origins:
+                excluded.add(commit_id)
+    return excluded
 
 
 def pre_release_tags(root, version):
@@ -580,8 +652,7 @@ def pre_release_tags(root, version):
     if is_pre_release(version):
         return []
     tags = (git(root, "tag", "--merged", "HEAD", "--list", f"v{version}-*") or "").split()
-    return sorted((tag[1:] for tag in tags), key=lambda name: [int(part) if part.isdigit() else part
-                                                                for part in re.split(r"[.-]", name)])
+    return sorted((tag[1:] for tag in tags if VERSION.fullmatch(tag[1:])), key=version_key)
 
 
 def read_commits(root, since):
@@ -593,6 +664,9 @@ def read_commits(root, since):
     if result.returncode != 0:
         raise ChangelogError(f"cog changelog failed:\n{result.stderr.strip()}")
     commits = parse_commits(result.stdout.splitlines(), load_type_titles(Path(root) / "cog.toml"))
+    excluded = already_released_commits(root, since)
+    if excluded:
+        commits = [commit for commit in commits if commit.id not in excluded]
     files = commit_files(root, since)
     return [replace(commit, files=files.get(commit.id, ())) for commit in commits]
 
@@ -616,7 +690,7 @@ def build_section(root, version, text, date=None, ruled=None):
         raise ChangelogError(f"the tag v{version} already exists; set the next version in package.json first")
     since = previous_tag(root, version)
     if not since:
-        raise ChangelogError("no earlier release tag (v*) is reachable from HEAD")
+        raise ChangelogError("no earlier release tag (v*) was found")
     date = section_date(text, version) or date or datetime.date.today().isoformat()
     return render_section(version, date, since, read_commits(root, since), included=pre_release_tags(root, version),
                           ruled=ruled)
@@ -658,7 +732,7 @@ def build_notes_scaffold(root, version, text, date=None):
         raise ChangelogError(f"the tag v{version} already exists; set the next version in package.json first")
     since = previous_tag(root, version)
     if not since:
-        raise ChangelogError("no earlier release tag (v*) is reachable from HEAD")
+        raise ChangelogError("no earlier release tag (v*) was found")
     written = section_date(text, version)
     entries = notes_entries(read_commits(root, since), merged_pull_requests(root, since))
     scaffold = notes_scaffold(version, written or date or datetime.date.today().isoformat(), since, entries)

@@ -114,12 +114,12 @@ description = "Known vulnerabilities of every lock file (osv-scanner; asks osv.d
 run = "python tools/dev.py check --scope vulns"
 
 [tasks."check:secrets"]
-description = "Keys and tokens in the commits since origin/develop (gitleaks; fetch it first)"
-run = "python tools/dev.py check --scope secrets --base origin/develop"
+description = "Keys and tokens in the commits since origin/HEAD (gitleaks; fetch and run `git remote set-head origin -a` after a default-branch switch)"
+run = "python tools/dev.py check --scope secrets --base origin/HEAD"
 
 [tasks."check:commits"]
-description = "Commit messages since origin/develop (fetch it first)"
-run = "python tools/dev.py check --scope commits --base origin/develop"
+description = "Commit messages since origin/HEAD (fetch and run `git remote set-head origin -a` after a default-branch switch)"
+run = "python tools/dev.py check --scope commits --base origin/HEAD"
 
 [tasks."setup:headless"]
 description = "Python packages for the model-free tests (build/dev/headless-venv)"

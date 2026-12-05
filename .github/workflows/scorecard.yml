@@ -7,14 +7,14 @@
 # otherwise the run fails. No env or defaults at the top or in the job, no write permission at
 # the top, id-token in this job only, a runner label from its list (ubuntu-latest, not
 # ubuntu-24.04), and only checkout, scorecard-action, upload-artifact and upload-sarif in the job,
-# so no run steps. It also takes results for the default branch only, which is develop here.
+# so no run steps. It also takes results for the default branch only.
 # tests/voice/test_security_regressions.py pins these.
 name: "Publish: OpenSSF Scorecard"
 on:
   # For the Branch-Protection check: runs again when a branch protection rule changes.
   branch_protection_rule:
   push:
-    branches: [develop]
+    branches: [develop, main]
   # For the Maintained check, which needs a run now and then.
   schedule:
     - cron: "41 2 * * 3"
@@ -23,8 +23,9 @@ permissions:
   contents: read
 jobs:
   analysis:
-    # The API refuses results from other branches and from forks.
-    if: github.repository == 'kein5/astarot' && github.ref == 'refs/heads/develop'
+    # The API refuses results from other branches and from forks. Scheduled runs always run on the
+    # default branch, where github.event.repository is not populated.
+    if: github.repository == 'kein5/astarot' && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

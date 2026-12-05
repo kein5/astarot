@@ -13,22 +13,32 @@ from urllib.parse import quote
 from tools.release_candidate import REPOSITORY, ROOT, needs_sidecar, verify
 
 WORKFLOWS = {"linux": "build-linux.yml", "windows": "release.yml"}
-# main publishes stable releases; develop publishes betas (GitHub prereleases).
-CHANNELS = {
-    "main": ("stable", r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"),
-    "develop": ("beta", r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.[1-9][0-9]*"),
-}
+# Betas, stable releases and patches all ship from release/X.Y branches (ADR-020); the version
+# format decides the channel and its X.Y series must match the branch.
+RELEASE_BRANCH = re.compile(r"release/(?P<series>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))")
+STABLE_VERSION = re.compile(r"(?P<series>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\.(?:0|[1-9][0-9]*)")
+BETA_VERSION = re.compile(
+    r"(?P<series>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\.(?:0|[1-9][0-9]*)-beta\.[1-9][0-9]*"
+)
 
 
 def release_channel(branch, version):
-    """The channel of a release from `branch`; its version must match it."""
-    if branch not in CHANNELS:
-        raise ValueError("Releases are made only from main (stable) or develop (beta)")
-    channel, pattern = CHANNELS[branch]
-    if not isinstance(version, str) or not re.fullmatch(pattern, version):
-        raise ValueError(
-            "main releases need a version X.Y.Z and develop releases X.Y.Z-beta.N"
-        )
+    """The channel of a release from `branch`; `branch` must be release/X.Y matching `version`."""
+    branch_match = RELEASE_BRANCH.fullmatch(branch) if isinstance(branch, str) else None
+    if branch_match is None:
+        raise ValueError("Releases are made only from a release/X.Y branch")
+    if not isinstance(version, str):
+        raise ValueError("Release versions must be X.Y.Z (stable) or X.Y.Z-beta.N (beta)")
+    stable_match = STABLE_VERSION.fullmatch(version)
+    if stable_match is not None:
+        channel, series = "stable", stable_match.group("series")
+    else:
+        beta_match = BETA_VERSION.fullmatch(version)
+        if beta_match is None:
+            raise ValueError("Release versions must be X.Y.Z (stable) or X.Y.Z-beta.N (beta)")
+        channel, series = "beta", beta_match.group("series")
+    if series != branch_match.group("series"):
+        raise ValueError(f"Version {version} does not match release branch {branch}")
     return channel
 
 
@@ -206,7 +216,7 @@ def main(argv=None):
     parser.add_argument("--linux-run", required=True)
     parser.add_argument("--windows-run", required=True)
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--branch", required=True, choices=sorted(CHANNELS))
+    parser.add_argument("--branch", required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
