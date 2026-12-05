@@ -14,7 +14,7 @@ Issues and pull requests are welcome in English or Japanese. Report security vul
 
 Create a topic branch from `main` (for example `fix/quick-chat-focus`) and open a pull request to `main` (ADR-020).
 
-At the first beta of a minor series, cut a `release/X.Y` branch from `main`. Betas (`X.Y.Z-beta.N`), the stable release (`X.Y.0`) and patches (`X.Y.Z`) all ship from `release/X.Y`, with the channel decided from the version format. Between the first beta (`X.Y.0-beta.1`) and the stable release (`X.Y.0`), only fixes for issues found in the beta merge into `release/X.Y`, while `main` stays open for ongoing work ([beta freeze](docs/internals/release-candidates.md#change-freeze-during-the-beta-period)). Fixes land on `main` first and are cherry-picked to `release/X.Y` through a pull request. Before publishing a stable release, check beta telemetry (`app_started` and `error` events) against the previous stable release to confirm no notable rise in errors ([telemetry check](docs/internals/release-candidates.md#check-the-beta-periods-telemetry-before-publishing)). Each `release/X.Y` branch stays open while `X.Y` is the latest published stable series (including while the next series is in beta) and is deleted after the next series' stable release ships. There is no back-merge pull request into `develop`. See [Changelog and releases](#changelog-and-releases) and [release candidates](docs/internals/release-candidates.md), which draws the whole release flow, betas included, as [one diagram](docs/internals/release-candidates.md#overall-flow).
+At the first beta of a minor series, cut a `release/X.Y` branch from `main`. Betas (`X.Y.Z-beta.N`), the stable release (`X.Y.0`) and patches (`X.Y.Z`) all ship from `release/X.Y`, with the channel decided from the version format. Between the first beta (`X.Y.0-beta.1`) and the stable release (`X.Y.0`), only fixes for issues found in the beta and release-preparation changes (version bumps, `CHANGELOG.md` updates and release notes) merge into `release/X.Y`, while `main` stays open for ongoing work ([beta freeze](docs/internals/release-candidates.md#change-freeze-during-the-beta-period)). Fixes land on `main` first and are cherry-picked to `release/X.Y` through a pull request. Before publishing a stable release, check beta telemetry (`app_started` and `error` events) against the previous stable release to confirm no notable rise in errors ([telemetry check](docs/internals/release-candidates.md#check-the-beta-periods-telemetry-before-publishing)). Each `release/X.Y` branch stays open while `X.Y` is the latest published stable series (including while the next series is in beta) and is deleted after the next series' stable release ships. There is no back-merge pull request into `develop`. See [Changelog and releases](#changelog-and-releases) and [release candidates](docs/internals/release-candidates.md), which draws the whole release flow, betas included, as [one diagram](docs/internals/release-candidates.md#overall-flow).
 
 To fix a published release urgently while `main` already holds the next series' work, bring only the fix and what `release/X.Y` needs to build from `main` onto `release/X.Y` by `git cherry-pick -x` via a pull request. The steps (including cutting `release/0.8` on demand from `v0.8.0` for the 0.8 series) are in [release candidates](docs/internals/release-candidates.md#urgent-fixes-to-a-published-version).
 
@@ -127,7 +127,7 @@ Without hk, `cog install-hook commit-msg` installs the same message check from [
 
 Merge commits pass, as `cog check` ignores them. `fixup!`, `squash!` and `amend!` commits pass locally so that `git rebase --autosquash` keeps working; squash them before you open a pull request, because CI rejects them. To check a message by hand, run `cog verify "feat(ui): ..."`.
 
-CI checks the commits of every pull request, and the commits pushed to `main` and `release/*` (as well as `develop` while workflows keep dual-branch compatibility), with `python tools/dev.py check --scope commits --base <base>`. Old history is not rewritten.
+CI checks the commits of every pull request (including those targeting `release/*`), and the commits pushed to `main` (and `develop` while `repo-checks.yml` keeps dual-branch compatibility), with `python tools/dev.py check --scope commits --base <base>`. Old history is not rewritten.
 
 ## Changelog and releases
 
@@ -220,7 +220,7 @@ Issue や PR は英語でも日本語でも構いません。セキュリティ�
 
 作業ブランチは `main` から作り（たとえば `fix/quick-chat-focus`）、PR は `main` へ出してください（ADR-020）。
 
-あるマイナー系統の最初のベータで `main` から `release/X.Y` を切ります。ベータ版（`X.Y.Z-beta.N`）、正式版（`X.Y.0`）、パッチ版（`X.Y.Z`）はいずれも `release/X.Y` から出し、チャンネルは版の形式で判定します。最初のベータ（`X.Y.0-beta.1`）から正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y` へマージしてよいのはベータで見つかった問題の修正だけです。`main` の開発は止まりません（[ベータ期間の変更凍結](docs/internals/release-candidates.md#ベータ期間の変更凍結)）。修正はまず `main` へ入れ、PR で `release/X.Y` へ cherry-pick します。正式版を公開する前に、ベータ期間のテレメトリ（`app_started` と `error` のイベント）を前の正式版と比べて、エラーが目立って増えていないことを確かめます（[テレメトリの確認](docs/internals/release-candidates.md#公開前にベータ期間のテレメトリを確かめる)）。各 `release/X.Y` ブランチは `X.Y` が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は保持し、次の系統の正式版を公開した後に削除します。`develop` への戻し PR はありません。詳しくは[変更履歴とリリース](#変更履歴とリリース)と[配布候補とリリース下書き](docs/internals/release-candidates.md)を見てください。配布候補とリリース下書きの文書にはベータを含むリリースの流れ全体を描いた [1 つの図](docs/internals/release-candidates.md#全体の流れ)があります。
+あるマイナー系統の最初のベータで `main` から `release/X.Y` を切ります。ベータ版（`X.Y.Z-beta.N`）、正式版（`X.Y.0`）、パッチ版（`X.Y.Z`）はいずれも `release/X.Y` から出し、チャンネルは版の形式で判定します。最初のベータ（`X.Y.0-beta.1`）から正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y` へマージしてよいのはベータで見つかった問題の修正とリリース準備の変更（版番号の更新、`CHANGELOG.md` の追記、リリースノート）だけです。`main` の開発は止まりません（[ベータ期間の変更凍結](docs/internals/release-candidates.md#ベータ期間の変更凍結)）。修正はまず `main` へ入れ、PR で `release/X.Y` へ cherry-pick します。正式版を公開する前に、ベータ期間のテレメトリ（`app_started` と `error` のイベント）を前の正式版と比べて、エラーが目立って増えていないことを確かめます（[テレメトリの確認](docs/internals/release-candidates.md#公開前にベータ期間のテレメトリを確かめる)）。各 `release/X.Y` ブランチは `X.Y` が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は保持し、次の系統の正式版を公開した後に削除します。`develop` への戻し PR はありません。詳しくは[変更履歴とリリース](#変更履歴とリリース)と[配布候補とリリース下書き](docs/internals/release-candidates.md)を見てください。配布候補とリリース下書きの文書にはベータを含むリリースの流れ全体を描いた [1 つの図](docs/internals/release-candidates.md#全体の流れ)があります。
 
 公開済みの版を急いで直したいのに `main` にもう次の系統の作業が入っているときは、その修正と `release/X.Y` のビルドに要る変更だけを `main` から `git cherry-pick -x` で取り込み、PR で `release/X.Y` へ入れます。手順（0.8 系統で必要時に `v0.8.0` から `release/0.8` を切る手順を含む）は[配布候補とリリース下書き](docs/internals/release-candidates.md#公開済みの版を急いで直す)にあります。
 
@@ -333,7 +333,7 @@ hk を使わないときは、`cog install-hook commit-msg` が [`cog.toml`](cog
 
 マージコミットは `cog check` が無視するので通ります。`fixup!`、`squash!`、`amend!` のコミットは、`git rebase --autosquash` を使えるように手元では通ります。ただし CI はこれらを拒否するので、PR を開く前にまとめます。メッセージを手で確かめるときは `cog verify "feat(ui): ..."` を実行します。
 
-CI はすべての PR のコミットと、`main` と `release/*`（ワークフローの両ブランチ互換期間中は `develop` も含む）に push したコミットを `python tools/dev.py check --scope commits --base <base>` で検査します。古い履歴は書き換えません。
+CI はすべての PR（`release/*` 宛てを含む）のコミットと、`main`（および `repo-checks.yml` が両ブランチ互換を保つ間の `develop`）に push したコミットを `python tools/dev.py check --scope commits --base <base>` で検査します。古い履歴は書き換えません。
 
 ## 変更履歴とリリース
 
