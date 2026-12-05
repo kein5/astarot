@@ -3,7 +3,7 @@ date: 2026-12-05
 status: accepted
 era: rust-core
 validity: current
-implementation_status: pending
+implementation_status: implemented
 implementation_checked: 2026-12-05
 evidence:
   - docs/adr/adr-020-trunk-based-development.md
