@@ -1,27 +1,58 @@
 {
-  "updated_at": "2026-12-05T03:30:58Z",
-  "commit": "cd1b5704cb89d26bbb226c734e1f1a8bc80386ee",
-  "workflow_run_id": 47472423478,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47472423478",
-  "ui": null,
-  "rust_coverage": null,
+  "updated_at": "2026-12-05T05:30:02Z",
+  "commit": "41d8948f80d3887e93f3b57f952b32f35b82cf65",
+  "workflow_run_id": 47482511414,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/47482511414",
+  "ui": {
+    "lines": {
+      "covered": 19578,
+      "total": 19891,
+      "pct": 98.42
+    },
+    "unit": {
+      "passed": true,
+      "files": 220,
+      "tests": 2337,
+      "failed": 0
+    },
+    "integration": {
+      "passed": true,
+      "files": 249,
+      "tests": 2118,
+      "failed": 0
+    },
+    "other": {
+      "passed": true,
+      "files": 2,
+      "tests": 38,
+      "failed": 0
+    }
+  },
+  "rust_coverage": {
+    "covered": 70569,
+    "count": 80752,
+    "pct": 87.39,
+    "measured_crates": 27
+  },
   "status": {
     "unit_passed": false,
     "integration_passed": false,
     "jobs": {
-      "headless (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "integration (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "rust-coverage": "success",
-      "integration (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
+      "crates (windows-latest)": "failure",
       "headless (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success"
+      "headless (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "integration (windows-latest)": "success",
+      "crates (ubuntu-latest)": "success",
+      "rust-coverage": "success",
+      "core-integration (windows-latest)": "failure",
+      "integration (ubuntu-latest)": "success"
     },
     "src_tauri_passed": true,
     "reasons": [
-      "missing UI metrics"
+      "native/core integration tests failed",
+      "core-integration (windows-latest): failure",
+      "crates (windows-latest): failure"
     ]
   }
 }
