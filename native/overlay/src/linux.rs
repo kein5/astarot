@@ -362,11 +362,23 @@ impl X11OverlayBackend {
     }
 
     fn destroy_entry(&self, entry: &X11WindowEntry) -> Result<(), OverlayError> {
-        self.conn
+        let destroy_res = self
+            .conn
             .destroy_window(entry.window)
             .map_err(|e| OverlayError::Backend(format!("x11 destroy_window send: {e}")))?
-            .check()
-            .map_err(|e| OverlayError::Backend(format!("x11 destroy_window reply: {e}")))?;
+            .check();
+        match destroy_res {
+            Ok(()) => {}
+            // If the X server reports `BadWindow`, the window was already destroyed externally;
+            // still free any colormap and let `close()` clear the stale tracking entry.
+            Err(x11rb::errors::ReplyError::X11Error(err))
+                if err.error_kind == x11rb::protocol::ErrorKind::Window => {}
+            Err(err) => {
+                return Err(OverlayError::Backend(format!(
+                    "x11 destroy_window reply: {err}"
+                )));
+            }
+        }
         if let Some(cm) = entry.colormap {
             let _ = self.conn.free_colormap(cm);
         }

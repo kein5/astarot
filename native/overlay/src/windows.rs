@@ -188,10 +188,15 @@ impl WindowsOverlayBackend {
 
 impl Drop for WindowsOverlayBackend {
     fn drop(&mut self) {
+        let mut signaled = false;
         if self.coord_hwnd != 0 {
-            let _ = self.dispatch(Command::Shutdown);
+            signaled = self.dispatch(Command::Shutdown).is_ok();
+            if !signaled {
+                signaled =
+                    unsafe { PostMessageW(self.coord_hwnd as HWND, WM_CLOSE, 0, 0) } != 0;
+            }
         }
-        if let Some(worker) = self.worker.take() {
+        if signaled && let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
@@ -916,7 +921,11 @@ mod tests {
         mgr.show(&spec).expect("update decorations");
         unsafe {
             let style = get_window_long_ptr(hwnd1, GWL_STYLE) as u32;
-            assert_ne!(style & WS_OVERLAPPEDWINDOW, 0, "decorations=true must set WS_OVERLAPPEDWINDOW");
+            assert_eq!(
+                style & WS_OVERLAPPEDWINDOW,
+                WS_OVERLAPPEDWINDOW,
+                "decorations=true must set all WS_OVERLAPPEDWINDOW bits"
+            );
         }
 
         // Simulate user closing the decorated window via WM_CLOSE.

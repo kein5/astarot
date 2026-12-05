@@ -491,22 +491,56 @@ mod unix_impl {
     }
 
     #[cfg(target_os = "linux")]
+    struct LateDbusSlot {
+        guard: Option<DbusGuard>,
+        closed: bool,
+    }
+
+    #[cfg(target_os = "linux")]
+    struct DbusHandle {
+        immediate: Option<DbusGuard>,
+        late: Option<std::sync::Arc<std::sync::Mutex<LateDbusSlot>>>,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for DbusHandle {
+        fn drop(&mut self) {
+            drop(self.immediate.take());
+            if let Some(late) = self.late.take() {
+                let pending = {
+                    let mut slot = late.lock().unwrap_or_else(|e| e.into_inner());
+                    slot.closed = true;
+                    slot.guard.take()
+                };
+                drop(pending);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     enum DbusAttempt {
-        Primary(DbusGuard),
+        Primary(DbusHandle),
         Secondary { notified: bool },
-        Unavailable,
+        /// Acquisition did not complete within the startup deadline; carry the late slot so that
+        /// if the background D-Bus request still acquires the well-known name later, it stays
+        /// owned for the lifetime of this process instead of being dropped.
+        Unavailable(Option<std::sync::Arc<std::sync::Mutex<LateDbusSlot>>>),
     }
 
     #[cfg(target_os = "linux")]
     fn try_acquire_dbus(app_id: &str, on_second_instance: SecondInstanceCallback) -> DbusAttempt {
-        use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::mpsc;
+        use std::sync::{Arc, Mutex, mpsc};
 
         let service_name = super::dbus_service_name(app_id);
         let object_path = super::dbus_object_path(&service_name);
         let name_taken = Arc::new(AtomicBool::new(false));
         let name_taken_worker = Arc::clone(&name_taken);
+        let late_slot = Arc::new(Mutex::new(LateDbusSlot {
+            guard: None,
+            closed: false,
+        }));
+        let late_slot_worker = Arc::clone(&late_slot);
         let (tx, rx) = mpsc::sync_channel::<DbusAttempt>(1);
 
         let spawn_result = std::thread::Builder::new()
@@ -525,9 +559,12 @@ mod unix_impl {
                         .await;
 
                     match result {
-                        Ok(connection) => DbusAttempt::Primary(DbusGuard {
-                            connection: Some(connection),
-                            service_name,
+                        Ok(connection) => DbusAttempt::Primary(DbusHandle {
+                            immediate: Some(DbusGuard {
+                                connection: Some(connection),
+                                service_name,
+                            }),
+                            late: None,
                         }),
                         Err(zbus::Error::NameTaken) => {
                             name_taken_worker.store(true, Ordering::Release);
@@ -549,14 +586,21 @@ mod unix_impl {
                             };
                             DbusAttempt::Secondary { notified }
                         }
-                        Err(_) => DbusAttempt::Unavailable,
+                        Err(_) => DbusAttempt::Unavailable(None),
                     }
                 });
-                let _ = tx.send(attempt);
+                if let Err(mpsc::SendError(DbusAttempt::Primary(mut handle))) = tx.send(attempt)
+                    && let Some(guard) = handle.immediate.take()
+                {
+                    let mut slot = late_slot_worker.lock().unwrap_or_else(|e| e.into_inner());
+                    if !slot.closed {
+                        slot.guard = Some(guard);
+                    }
+                }
             });
 
         if spawn_result.is_err() {
-            return DbusAttempt::Unavailable;
+            return DbusAttempt::Unavailable(None);
         }
 
         match rx.recv_timeout(DBUS_TIMEOUT) {
@@ -565,7 +609,7 @@ mod unix_impl {
                 if name_taken.load(Ordering::Acquire) {
                     DbusAttempt::Secondary { notified: false }
                 } else {
-                    DbusAttempt::Unavailable
+                    DbusAttempt::Unavailable(Some(late_slot))
                 }
             }
         }
@@ -573,7 +617,7 @@ mod unix_impl {
 
     pub(super) struct UnixGuard {
         #[cfg(target_os = "linux")]
-        _dbus: Option<DbusGuard>,
+        _dbus: Option<DbusHandle>,
         _file: File,
     }
 
@@ -584,11 +628,14 @@ mod unix_impl {
     ) -> io::Result<SingleInstance> {
         #[cfg(target_os = "linux")]
         let dbus_guard = match try_acquire_dbus(app_id, on_second_instance) {
-            DbusAttempt::Primary(guard) => Some(guard),
+            DbusAttempt::Primary(handle) => Some(handle),
             DbusAttempt::Secondary { notified } => {
                 return Ok(SingleInstance::Secondary { notified });
             }
-            DbusAttempt::Unavailable => None,
+            DbusAttempt::Unavailable(late) => late.map(|slot| DbusHandle {
+                immediate: None,
+                late: Some(slot),
+            }),
         };
         #[cfg(not(target_os = "linux"))]
         let _ = on_second_instance;
