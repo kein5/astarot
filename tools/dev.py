@@ -326,7 +326,7 @@ def checks_plan(args, root):
                 steps.append(Step("osv-scanner, no dependency file changed", argv, warn_on=(OSV_FOUND,),
                     warning="osv-scanner found known vulnerabilities (the table above). They only warn here, "
                             "because no lock file, dependency manifest or osv-scanner.toml changed since the "
-                            "base. Pushes to develop and the daily run fail on them until a pull request fixes "
+                            "base. Pushes to main and the daily run fail on them until a pull request fixes "
                             "them (the ci-triage skill)."))
         elif scope == "secrets":
             # Keys and tokens in the commits after --base, as gitleaks finds them with
@@ -354,7 +354,7 @@ def dependency_changes(args, root):
 def commit_base(args, root, scope):
     """The merge base of --base and HEAD; in a dry run, --base as given (resolved when it runs)."""
     if not args.base or args.base.startswith("-"):
-        raise DevError(f"{scope} requires --base REF (for example origin/develop); old history is not rewritten.")
+        raise DevError(f"{scope} requires --base REF (for example origin/main); old history is not rewritten.")
     if args.dry_run:
         return args.base
     base = probe(["git", "rev-parse", "--verify", "--end-of-options", args.base + "^{commit}"], root)
@@ -634,7 +634,7 @@ def setup(args, root):
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples:\n  python tools/dev.py doctor\n  python tools/dev.py setup --scope headless\n  python tools/dev.py check --scope voice --python .venv/bin/python\n  python tools/dev.py check --scope commits --base origin/develop")
+        epilog="Examples:\n  python tools/dev.py doctor\n  python tools/dev.py setup --scope headless\n  python tools/dev.py check --scope voice --python .venv/bin/python\n  python tools/dev.py check --scope commits --base origin/main")
     commands = result.add_subparsers(dest="command", required=True)
     for command in ("doctor", "check"):
         sub = commands.add_parser(command, help="Inspect local prerequisites" if command == "doctor" else "Run selected model-free checks")

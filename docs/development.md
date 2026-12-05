@@ -22,7 +22,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `doctor` | `python tools/dev.py doctor` |
 | `check`, `check:all` | `python tools/dev.py check` (`quick`), `--scope all` |
 | `check:voice`, `check:ui`, `check:rust`, `check:integration`, `check:workflows`, `check:crates`, `check:links`, `check:hooks` | `python tools/dev.py check --scope <name>` |
-| `check:commits`, `check:secrets` | `python tools/dev.py check --scope <name> --base origin/develop` |
+| `check:commits`, `check:secrets` | `python tools/dev.py check --scope <name> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns` (queries osv.dev) |
 | `setup:headless`, `setup:ui`, `setup:browser`, `setup:rust`, `setup:resources`, `setup:integration`, `setup:hooks` | `python tools/dev.py setup --scope <name>` |
 | `spec` | Rebuilds the lists in the functional specifications (rewrites the core's list, `tools/spec_core_catalog.json`, and the UI's routes, `src-ui/logics/ipc/route_manifest.json`, then runs `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) |
@@ -57,7 +57,7 @@ npm used to have the same shortcuts, and they disagreed with mise (npm's `check:
 | `npm run test:voice`, `npm run test:ui`, `npm run test:integration` | `mise run check:voice`, `mise run check:ui`, `mise run check:integration` |
 | `npm run setup:headless`, `npm run setup:browser` | `mise run setup:headless`, `mise run setup:browser` |
 
-`check:commits` compares against `origin/develop`, the name that a fresh clone uses. When your remote has another name, add `--base` after the task, as in `mise run check:commits --base <remote>/develop`, and that one is used. `tests/devtools/test_dev_shortcuts.py` checks that no npm script calls `tools/dev.py`, that the names of the scope tasks match the scope names (`check:<scope>`, `setup:<scope>`) and that the tasks handing over to npm point at scripts that still exist.
+`check:commits` compares against `origin/HEAD` (which points to `origin/main` in a fresh clone; after a default-branch switch, run `git remote set-head origin -a`). When your remote has another name, add `--base` after the task, as in `mise run check:commits --base <remote>/main`, and that one is used. `tests/devtools/test_dev_shortcuts.py` checks that no npm script calls `tools/dev.py`, that the names of the scope tasks match the scope names (`check:<scope>`, `setup:<scope>`) and that the tasks handing over to npm point at scripts that still exist.
 
 ## Tools to install
 
@@ -228,7 +228,7 @@ The Tauri app (`src-tauri`) and the crates in `native/` are the members of one C
 
 ## Repository checks
 
-Apart from the tests of the product code, some scopes check the repository itself. Every tool they use has its version pinned in `mise.toml`. Locally, install the tools with `mise install` before you run these scopes. If a tool is missing, `check` points to `mise install` and stops. In CI, one job in `repo-checks.yml` runs them, one step per scope. The later steps run even if an earlier step fails. The job also runs on develop every day at 21:37 UTC (06:37 JST), so that an advisory published since the last push shows there.
+Apart from the tests of the product code, some scopes check the repository itself. Every tool they use has its version pinned in `mise.toml`. Locally, install the tools with `mise install` before you run these scopes. If a tool is missing, `check` points to `mise install` and stops. In CI, one job in `repo-checks.yml` runs them, one step per scope. The later steps run even if an earlier step fails. The job also runs on the default branch (`main`) every day at 21:37 UTC (06:37 JST), so that an advisory published since the last push shows there.
 
 | Scope | Tool | What it checks | Where exceptions go |
 | --- | --- | --- | --- |
@@ -245,7 +245,7 @@ Apart from the tests of the product code, some scopes check the repository itsel
 - The licenses in `deny.toml` follow [the license register](internals/licensing.md). Permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 and others) are allowed for any crate; MPL-2.0 and CDLA-Permissive-2.0 are allowed only for the crates checked in the register. If a new dependency stops the check, record it in the register first, then add it to `deny.toml`. cargo-deny is not used for known vulnerabilities.
 - For gitleaks, the 56 findings from the scan of the whole history (4,806 commits) on 2026-11-21 are excluded, split into rules (hashes in measurement results, WebSocket values in tests and encrypted keys) and a list of fingerprints of past commits. None of them were secrets. In CI, gitleaks reads only the commits that the pull request or push added.
 - osv-scanner does not read `tools/translation_onnx/requirements.txt`, because it cannot resolve torch's local version (`+cpu`); nothing from that file goes into the release package. An advisory that is not listed in `osv-scanner.toml` also fails the `vulns` step in CI (decided on 2026-11-21 in #835; for pull requests, see the next item). An advisory that cannot be fixed yet becomes an exception in `osv-scanner.toml`, with a reason and a review date (`ignoreUntil`). After that date the exception expires and the check fails, so either fix the problem or extend the exception with the reason it still cannot be fixed and a new date. As of 2026-11-21 there were 9 exceptions, and an update within the same major version fixes none of them (unmaintained crates, and `glib` 0.18 for GTK 3).
-- Where the `vulns` step fails was decided on 2026-12-02. Pushes to develop and main, the daily run and a run by hand check every lock file and fail on an advisory. A pull request fails only if it changes a lock file, a dependency manifest (`Cargo.toml`, `package.json` or `pyproject.toml`, wherever it is) or `osv-scanner.toml` since its base. On other pull requests an advisory shows as a warning and the step passes, because the pull request did not bring it in. CI passes the pull request's base with `--base`, and `check --scope vulns --base origin/develop` decides the same way locally. When develop or the daily run fails on an advisory, an agent or a maintainer opens a pull request that fixes it ([the ci-triage skill](../skills/ci-triage/SKILL.md)).
+- Where the `vulns` step fails was decided on 2026-12-02. Pushes to develop and main, the daily run and a run by hand check every lock file and fail on an advisory. A pull request fails only if it changes a lock file, a dependency manifest (`Cargo.toml`, `package.json` or `pyproject.toml`, wherever it is) or `osv-scanner.toml` since its base. On other pull requests an advisory shows as a warning and the step passes, because the pull request did not bring it in. CI passes the pull request's base with `--base`, and `check --scope vulns --base origin/main` decides the same way locally. When main or the daily run fails on an advisory, an agent or a maintainer opens a pull request that fixes it ([the ci-triage skill](../skills/ci-triage/SKILL.md)).
 - lychee does not read `site/`. The guide's pages link to each other by route (such as `requirements`), not by file, and the check after the site build (`tools/check_site_anchors.mjs`) covers those links. When you delete a file that other files link to, replace the links in dated records with GitHub links pinned to a commit from before the deletion.
 - In CI, only `crates` runs in a separate workflow, `rust-crates.yml`. It needs every dependency fetched, so it runs only for pull requests that change `Cargo.toml`, `Cargo.lock`, `deny.toml` or similar files, and for pushes to develop and main.
 
@@ -258,7 +258,7 @@ The workflows are in `.github/workflows/`. The audit of 2026-11-29 (`docs/ci/wor
 - The file names stay as they are. The README badges, the provenance check of `tools/prepare_release.py` and `tools/release_automation.py` name the files, and a renamed file starts a new history in the Actions tab.
 - The rulesets require checks by job name, with the matrix value when there is one (`headless (ubuntu-latest)`). Rename such a job only together with the ruleset. `commit-conventions` is a job of `repo-checks.yml`, which checks the repository itself.
 - The jobs that run in a matrix on both systems use `ubuntu-latest` and `windows-latest`, and the names of their checks contain these labels. The other Linux jobs name a fixed version (`ubuntu-24.04`), so that the Linux candidate and the tools do not change when GitHub moves its default. Scorecard uses `ubuntu-latest`, because its API accepts only the labels in its list. `pipeline-latency.yml` and `bencher-measures.yml` only send to Bencher, and may use either.
-- The caches are saved on develop only (`save-if` of `Swatinem/rust-cache`, `cache_save` of `jdx/mise-action`), and pull requests read them. A manual run of `build-linux.yml` or `release.yml` builds a release candidate and restores no cache. `tests/voice/test_security_regressions.py` checks both rules.
+- The caches are saved on the default branch (`main`) only (`save-if` of `Swatinem/rust-cache`, `cache_save` of `jdx/mise-action`), and pull requests read them. A manual run of `build-linux.yml` or `release.yml` builds a release candidate and restores no cache. `tests/voice/test_security_regressions.py` checks both rules.
 
 ## TypeScript and styles in the UI
 
@@ -428,8 +428,8 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 `mise run mutation:changed` (`python tools/mutation_changed.py`) runs mutation testing only on what your working branch changed. It looks at both the UI and Rust, and runs only the side that has changes ([Issue #550](https://github.com/kein5/astarot/issues/550), Phase 3).
 
 ```sh
-mise run mutation:changed                                 # changes since the fork point from origin/develop
-mise run mutation:changed -- --base astarot/develop       # when you fetch develop from a remote with another name
+mise run mutation:changed                                 # changes since the fork point from origin/HEAD (origin/main)
+mise run mutation:changed -- --base astarot/main          # when you fetch main from a remote with another name
 mise run mutation:changed -- --dry-run                    # only show what would run
 mise run mutation:changed -- --ui-only                    # the UI only (--rust-only for Rust only)
 ```
@@ -555,7 +555,7 @@ python tools/dev.py setup --scope hooks
 cog verify "feat(dev): add developer checks"
 
 # name a ref that exists locally as the base
-python tools/dev.py check --scope commits --base origin/develop
+python tools/dev.py check --scope commits --base origin/main
 
 # show the changes for the next release without writing them
 python tools/changelog.py print
@@ -600,7 +600,7 @@ python tools/dev.py check --scope voice --python .venv/bin/python
 python tools/dev.py check --scope lint --python .venv/bin/python
 python tools/dev.py check --scope ui
 python tools/dev.py check --scope integration
-python tools/dev.py check --scope commits --base origin/develop
+python tools/dev.py check --scope commits --base origin/main
 ```
 
 This CLI does not compile the voice gate for you. In Linux CI, `tools/build_voice_gate.py` and the preparation of the OS dependencies it needs keep their existing steps. Browser tests, the native app, real GPUs, microphones and acceptance tests of the release package are also separate, explicit stages.
@@ -640,7 +640,7 @@ The `core-integration` job in CI runs the tests of `native/core` with cargo-next
 
 ### Weekly count of CI failures
 
-"Report: weekly CI failures" (`.github/workflows/ci-failures.yml`) runs every Monday. It counts the CI failures of the 7 days up to the day before (UTC), so the weekly counts meet without a gap, and shows them in the job summary. It covers the runs for pushes to develop and for pull requests. The first table gives, for each workflow and job, the number of failed attempts and the number that passed when the same run was rerun. Those that passed on a rerun are flaky tests or temporary outages. Then the run reads the logs of the failed jobs and lists the flaky tests by name ([Flaky tests](#flaky-tests)). Locally, `python3 -m tools.ci_failures --days 7` prints the same (you need to be logged in to `gh`); `--no-logs` gives the first table only.
+"Report: weekly CI failures" (`.github/workflows/ci-failures.yml`) runs every Monday. It counts the CI failures of the 7 days up to the day before (UTC), so the weekly counts meet without a gap, and shows them in the job summary. It covers the runs for pushes to the default branch (`main`) and for pull requests. The first table gives, for each workflow and job, the number of failed attempts and the number that passed when the same run was rerun. Those that passed on a rerun are flaky tests or temporary outages. Then the run reads the logs of the failed jobs and lists the flaky tests by name ([Flaky tests](#flaky-tests)). Locally, `python3 -m tools.ci_failures --days 7` prints the same (you need to be logged in to `gh`); `--no-logs` gives the first table only.
 
 ### Flaky tests
 
@@ -668,7 +668,7 @@ The owner fixes the test or quarantines it, and records which in `tools/flaky_te
 
 | Decision | What to do | Entry in `tools/flaky_tests.toml` |
 |---|---|---|
-| Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time (the [testing skill](../skills/testing/SKILL.md), "Write tests that do not flake"). Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached develop) and `pull_request` |
+| Fix | Find the cause and fix it. Wait for the event the test is about, not for a fixed time (the [testing skill](../skills/testing/SKILL.md), "Write tests that do not flake"). Run the test many times with a workflow on a temporary branch to show that it no longer fails (#861) | `state = "fixed"`, with `fixed` (the day the fix reached main) and `pull_request` |
 | Quarantine | Skip the test with the reason, and open an issue that tracks its fix. The test's file names that issue: Rust `#[ignore = "flaky: <reason> (#<issue>)"]`, or `#[cfg_attr(windows, ignore = "...")]` for one OS; Playwright `test.fixme(<condition>, "<reason> (#<issue>)")`; Vitest `it.skip` with a comment that names the issue; pytest `@pytest.mark.skip(reason="<reason> (#<issue>)")` | `state = "quarantined"`, with `issue` and `reason` |
 
 - `#[ignore]` does not skip a test that a CI step runs with `--ignored` (the tests of the real OS key stores and of the private PipeWire graph). Quarantine such a test in the step that runs it.
@@ -685,9 +685,9 @@ A failure for which the log names no test (a build error, a step that timed out,
 
 ### OpenSSF Scorecard
 
-"Publish: OpenSSF Scorecard" (`.github/workflows/scorecard.yml`) runs [OpenSSF Scorecard](https://scorecard.dev/) on develop: on each push, every Wednesday, when a branch protection rule changes, and by hand. It publishes the score that the README badge shows ([the viewer](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)) and uploads the findings to code scanning in the Security tab. The run's artifacts also keep the results (SARIF) for 5 days.
+"Publish: OpenSSF Scorecard" (`.github/workflows/scorecard.yml`) runs [OpenSSF Scorecard](https://scorecard.dev/) on the default branch (`main`): on each push, every Wednesday, when a branch protection rule changes, and by hand. It publishes the score that the README badge shows ([the viewer](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)) and uploads the findings to code scanning in the Security tab. The run's artifacts also keep the results (SARIF) for 5 days.
 
-The Scorecard API accepts the published results only from a workflow that keeps its rules ([Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)), and only for the default branch. So, unlike the other workflows, the job runs on `ubuntu-latest`, a runner label that the API accepts, and has no `env`, no `defaults` and no `run` steps. `tests/voice/test_security_regressions.py` pins these rules. If the default branch changes from develop, change the branch in the workflow too.
+The Scorecard API accepts the published results only from a workflow that keeps its rules ([Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)), and only for the default branch. So, unlike the other workflows, the job runs on `ubuntu-latest`, a runner label that the API accepts, and has no `env`, no `defaults` and no `run` steps. `tests/voice/test_security_regressions.py` pins these rules. If the default branch changes from `main`, change the branch in the workflow too.
 
 ---
 
@@ -713,7 +713,7 @@ mise run check               # 軽量チェック
 | `doctor` | `python tools/dev.py doctor` |
 | `check`、`check:all` | `python tools/dev.py check`（`quick`）、`--scope all` |
 | `check:voice`、`check:ui`、`check:rust`、`check:integration`、`check:workflows`、`check:crates`、`check:links`、`check:hooks` | `python tools/dev.py check --scope <名前>` |
-| `check:commits`、`check:secrets` | `python tools/dev.py check --scope <名前> --base origin/develop` |
+| `check:commits`、`check:secrets` | `python tools/dev.py check --scope <名前> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns`（osv.devに問い合わせる） |
 | `setup:headless`、`setup:ui`、`setup:browser`、`setup:rust`、`setup:resources`、`setup:integration`、`setup:hooks` | `python tools/dev.py setup --scope <名前>` |
 | `spec` | 機能仕様書の一覧を作り直す（中核の一覧`tools/spec_core_catalog.json`とUIの経路`src-ui/logics/ipc/route_manifest.json`を書き直してから`python tools/spec_catalog.py --write`と`python tools/spec_diagrams.py --write`） |
@@ -748,7 +748,7 @@ mise run check               # 軽量チェック
 | `npm run test:voice`、`npm run test:ui`、`npm run test:integration` | `mise run check:voice`、`mise run check:ui`、`mise run check:integration` |
 | `npm run setup:headless`、`npm run setup:browser` | `mise run setup:headless`、`mise run setup:browser` |
 
-`check:commits` は、cloneしたときの `origin/develop` と比べます。リモートの名前が違うときは、`mise run check:commits --base <リモート>/develop` のように後ろに `--base` を書くと、そちらが使われます。`tests/devtools/test_dev_shortcuts.py` が、npmのスクリプトから `tools/dev.py` を呼んでいないこと、範囲のタスクの名前が範囲の名前（`check:<範囲>`、`setup:<範囲>`）とそろっていること、npmへ渡すタスクが残っているスクリプトを指していることを確かめます。
+`check:commits` は、既定の `origin/HEAD`（新しくcloneした環境では `origin/main` を指します。既定ブランチを切り替えた後は `git remote set-head origin -a` を実行します）と比べます。リモートの名前が違うときは、`mise run check:commits --base <リモート>/main` のように後ろに `--base` を書くと、そちらが使われます。`tests/devtools/test_dev_shortcuts.py` が、npmのスクリプトから `tools/dev.py` を呼んでいないこと、範囲のタスクの名前が範囲の名前（`check:<範囲>`、`setup:<範囲>`）とそろっていること、npmへ渡すタスクが残っているスクリプトを指していることを確かめます。
 
 ## 用意するツール
 
@@ -919,7 +919,7 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 
 ## リポジトリの検査
 
-製品のコードの試験とは別に、リポジトリそのものを検査するスコープがあります。道具はどれも `mise.toml` で版を固定しています。手元では `mise install` で入れてから実行します。入っていなければ、`check` は `mise install` を案内して止まります。CIでは `repo-checks.yml` の1つのジョブが、スコープごとに1つのステップで実行します。前のステップが失敗しても、後のステップは実行します。このジョブは、毎日21:37 UTC（日本時間6:37）にもdevelopで動きます。前のpushのあとに公開された勧告を、developで見えるようにするためです。
+製品のコードの試験とは別に、リポジトリそのものを検査するスコープがあります。道具はどれも `mise.toml` で版を固定しています。手元では `mise install` で入れてから実行します。入っていなければ、`check` は `mise install` を案内して止まります。CIでは `repo-checks.yml` の1つのジョブが、スコープごとに1つのステップで実行します。前のステップが失敗しても、後のステップは実行します。このジョブは、毎日21:37 UTC（日本時間6:37）にも既定のブランチ（`main`）で動きます。前のpushのあとに公開された勧告を、本線で見えるようにするためです。
 
 | スコープ | 道具 | 確かめること | 例外の置き場所 |
 | --- | --- | --- | --- |
@@ -936,7 +936,7 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - `deny.toml` のライセンスは[ライセンス台帳](internals/licensing.md)に合わせています。許容型（MIT、Apache-2.0、BSD、ISC、Zlib、Unicode-3.0など）はどのクレートにも認め、MPL-2.0とCDLA-Permissive-2.0は台帳で確かめたクレートだけに認めます。新しい依存で検査が止まったら、台帳に記録してから `deny.toml` に足します。既知の脆弱性はcargo-denyでは見ません。
 - gitleaksは、2026-11-21に履歴全体（4,806コミット）を調べたときの56件を、規則（計測結果のハッシュ、試験のWebSocketの値と暗号化した鍵）と、過去のコミットの指紋の一覧に分けて外しています。どれも秘密ではありませんでした。CIでは、PRやpushが足したコミットだけを見ます。
 - osv-scannerは `tools/translation_onnx/requirements.txt` を読みません。torchのローカルの版（`+cpu`）を解決できないためで、そこから配布物に入るものはありません。`osv-scanner.toml` に載っていない通知があると、CIの `vulns` のステップも失敗します（2026-11-21に #835 で決定。PRでの扱いは次の項目）。いま直せない通知は、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。その日を過ぎると例外が切れて検査が失敗するので、直すか、まだ直せない理由と新しい日を書いて例外を延ばします。2026-11-21の時点の例外は9件で、どれも同じメジャー版の中の更新では直らないものです（保守が終わったクレートと、GTK 3の `glib` 0.18）。
-- `vulns` のステップがどこで失敗するかは、2026-12-02に決めました。developとmainへのpush、毎日の定期の実行、手動の実行では、すべてのロックファイルを見て、勧告があれば失敗します。PRでは、基点からロックファイル、依存のマニフェスト（場所を問わず `Cargo.toml`、`package.json`、`pyproject.toml`）、`osv-scanner.toml` のどれかを変えたときだけ失敗します。ほかのPRでは、勧告は警告として出て、ステップは通ります。そのPRが持ち込んだものではないためです。CIはPRの基点を `--base` で渡します。手元でも `check --scope vulns --base origin/develop` で同じように判定します。developか定期の実行が勧告で落ちたら、エージェントか保守担当者が、勧告を直すPRを出します（[ci-triageスキル](../skills/ci-triage/SKILL.md)）。
+- `vulns` のステップがどこで失敗するかは、2026-12-02に決めました。developとmainへのpush、毎日の定期の実行、手動の実行では、すべてのロックファイルを見て、勧告があれば失敗します。PRでは、基点からロックファイル、依存のマニフェスト（場所を問わず `Cargo.toml`、`package.json`、`pyproject.toml`）、`osv-scanner.toml` のどれかを変えたときだけ失敗します。ほかのPRでは、勧告は警告として出て、ステップは通ります。そのPRが持ち込んだものではないためです。CIはPRの基点を `--base` で渡します。手元でも `check --scope vulns --base origin/main` で同じように判定します。mainか定期の実行が勧告で落ちたら、エージェントか保守担当者が、勧告を直すPRを出します（[ci-triageスキル](../skills/ci-triage/SKILL.md)）。
 - lycheeは `site/` を読みません。ガイドのページはファイルではなく道筋（`requirements` など）でつながっているためで、そのリンクはサイトのビルドのあとの検査（`tools/check_site_anchors.mjs`）が確かめます。リンク先のファイルを消したときは、日付の入った記録の中のリンクを、消す前のコミットに固定したGitHubのリンクに替えます。
 - CIでは `crates` だけを別のワークフロー `rust-crates.yml` で実行します。すべての依存の取得が要るので、`Cargo.toml`、`Cargo.lock`、`deny.toml` などを変えたPRと、developとmainへのpushだけで動きます。
 
@@ -949,7 +949,7 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 - ファイル名は変えません。READMEのバッジ、`tools/prepare_release.py`の来歴の検査、`tools/release_automation.py`がファイル名を使い、ファイル名を変えるとActionsのタブで履歴が分かれるためです。
 - ルールセットは、必須のチェックをジョブ名で指定します（matrixがあればその値も入り、`headless (ubuntu-latest)`のようになります）。そのジョブの名前は、ルールセットと一緒にしか変えません。`commit-conventions`は、リポジトリそのものを検査する`repo-checks.yml`のジョブです。
 - 両方のOSでmatrixを組むジョブは`ubuntu-latest`と`windows-latest`を使い、そのチェックの名前にもこの名前が入ります。ほかのLinuxのジョブは固定の版（`ubuntu-24.04`）を指定し、GitHubが既定の版を変えても、Linux候補や道具が変わらないようにします。ScorecardはAPIが一覧の名前しか受け付けないので`ubuntu-latest`です。`pipeline-latency.yml`と`bencher-measures.yml`はBencherに送るだけなので、どちらでも構いません。
-- キャッシュはdevelopでだけ保存し（`Swatinem/rust-cache`の`save-if`、`jdx/mise-action`の`cache_save`）、PRはそれを読みます。`build-linux.yml`と`release.yml`の手動の実行はリリース候補を作るので、キャッシュを戻しません。`tests/voice/test_security_regressions.py`が両方の決まりを確かめます。
+- キャッシュは既定のブランチ（`main`）でだけ保存し（`Swatinem/rust-cache`の`save-if`、`jdx/mise-action`の`cache_save`）、PRはそれを読みます。`build-linux.yml`と`release.yml`の手動の実行はリリース候補を作るので、キャッシュを戻しません。`tests/voice/test_security_regressions.py`が両方の決まりを確かめます。
 
 ## UIのTypeScriptとスタイル
 
@@ -1119,8 +1119,8 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 `mise run mutation:changed`（`python tools/mutation_changed.py`）は、作業中の枝が変えた所だけをミューテーションテストにかけます。画面とRustの両方を見て、変えたものがある側だけを回します（[Issue #550](https://github.com/kein5/astarot/issues/550) の Phase 3）。
 
 ```sh
-mise run mutation:changed                                 # origin/develop との分岐点からの変更
-mise run mutation:changed -- --base astarot/develop       # develop を別の名前のリモートで取っているとき
+mise run mutation:changed                                 # origin/HEAD（origin/main）との分岐点からの変更
+mise run mutation:changed -- --base astarot/main          # main を別の名前のリモートで取っているとき
 mise run mutation:changed -- --dry-run                    # 何を回すかだけを表示する
 mise run mutation:changed -- --ui-only                    # 画面だけ（--rust-only でRustだけ）
 ```
@@ -1246,7 +1246,7 @@ python tools/dev.py setup --scope hooks
 cog verify "feat(dev): add developer checks"
 
 # 基点はローカルに存在するrefを明示する
-python tools/dev.py check --scope commits --base origin/develop
+python tools/dev.py check --scope commits --base origin/main
 
 # 次のリリースの変更を、書き込まずに表示する
 python tools/changelog.py print
@@ -1291,7 +1291,7 @@ python tools/dev.py check --scope voice --python .venv/bin/python
 python tools/dev.py check --scope lint --python .venv/bin/python
 python tools/dev.py check --scope ui
 python tools/dev.py check --scope integration
-python tools/dev.py check --scope commits --base origin/develop
+python tools/dev.py check --scope commits --base origin/main
 ```
 
 このCLIはvoice gateのコンパイルを代行しません。Linux CIの `tools/build_voice_gate.py` と必要なOS依存の準備は既存の手順を維持します。ブラウザ試験、ネイティブアプリ、実GPU、マイク、配布物の受け入れ試験も別の明示的な工程です。
@@ -1331,7 +1331,7 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 ### CIの失敗の週ごとの集計
 
-「Report: weekly CI failures」（`.github/workflows/ci-failures.yml`）は毎週月曜に動きます。前の日まで（UTC）の7日間のCIの失敗を数えるので、週ごとの集計は隙間なくつながります。結果はジョブの要約に出します。対象はdevelopへのpushとPRの実行です。最初の表は、ワークフローとジョブごとに、落ちた試行の数と、同じ実行の再実行で通った数を出します。再実行で通ったものは、揺らぐ試験か一時的な障害です。続けて、落ちたジョブのログを読み、揺らぐ試験を名前で一覧にします（[揺らぐ試験](#揺らぐ試験)）。手元では `python3 -m tools.ci_failures --days 7` で同じものが出ます（`gh` のログインが要ります）。`--no-logs` を付けると最初の表だけを出します。
+「Report: weekly CI failures」（`.github/workflows/ci-failures.yml`）は毎週月曜に動きます。前の日まで（UTC）の7日間のCIの失敗を数えるので、週ごとの集計は隙間なくつながります。結果はジョブの要約に出します。対象は既定のブランチ（`main`）へのpushとPRの実行です。最初の表は、ワークフローとジョブごとに、落ちた試行の数と、同じ実行の再実行で通った数を出します。再実行で通ったものは、揺らぐ試験か一時的な障害です。続けて、落ちたジョブのログを読み、揺らぐ試験を名前で一覧にします（[揺らぐ試験](#揺らぐ試験)）。手元では `python3 -m tools.ci_failures --days 7` で同じものが出ます（`gh` のログインが要ります）。`--no-logs` を付けると最初の表だけを出します。
 
 ### 揺らぐ試験
 
@@ -1359,7 +1359,7 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 | 決めたこと | すること | `tools/flaky_tests.toml` の項目 |
 |---|---|---|
-| 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます（[testingスキル](../skills/testing/SKILL.md)の「揺らがない試験を書く」）。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがdevelopに入った日）と `pull_request` |
+| 直す | 原因を見つけて直します。決まった時間でなく、試験が確かめる出来事を待ちます（[testingスキル](../skills/testing/SKILL.md)の「揺らがない試験を書く」）。一時的なブランチのワークフローで試験を何度も流し、もう落ちないことを示します（#861） | `state = "fixed"`。`fixed`（直しがmainに入った日）と `pull_request` |
 | 隔離する | 理由を付けて試験を飛ばし、直すまでを追うIssueを作ります。試験のファイルにはそのIssueを書きます。Rustは `#[ignore = "flaky: <理由> (#<Issue>)"]`、1つのOSだけなら `#[cfg_attr(windows, ignore = "...")]`。Playwrightは `test.fixme(<条件>, "<理由> (#<Issue>)")`。Vitestは `it.skip` と、Issueを書いたコメント。pytestは `@pytest.mark.skip(reason="<理由> (#<Issue>)")` | `state = "quarantined"`。`issue` と `reason` |
 
 - CIの手順が `--ignored` で流す試験（OSの本物の鍵の保管場所や、専用のPipeWireのグラフの試験）は、`#[ignore]` では飛ばせません。その試験は、流している手順の中で隔離します。
@@ -1376,6 +1376,6 @@ CIの `core-integration` は、`native/core` の試験をcargo-nextestの `ci` �
 
 ### OpenSSF Scorecardによる計測
 
-「Publish: OpenSSF Scorecard」（`.github/workflows/scorecard.yml`）が、developで[OpenSSF Scorecard](https://scorecard.dev/)を実行します。実行するのは、pushのたび、毎週水曜、ブランチの保護の規則が変わったとき、手動で動かしたときです。READMEのバッジが表示する点数を公開し（[結果の画面](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)）、指摘をSecurityタブのcode scanningに上げます。結果（SARIF）は、実行のアーティファクトにも5日間残ります。
+「Publish: OpenSSF Scorecard」（`.github/workflows/scorecard.yml`）が、既定のブランチ（`main`）で[OpenSSF Scorecard](https://scorecard.dev/)を実行します。実行するのは、pushのたび、毎週水曜、ブランチの保護の規則が変わったとき、手動で動かしたときです。READMEのバッジが表示する点数を公開し（[結果の画面](https://scorecard.dev/viewer/?uri=github.com/kein5/astarot)）、指摘をSecurityタブのcode scanningに上げます。結果（SARIF）は、実行のアーティファクトにも5日間残ります。
 
-ScorecardのAPIが受け付けるのは、決まり（[Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)）を守ったワークフローが出した、既定のブランチの結果だけです。そのため、ほかのワークフローと違い、ジョブはAPIが受け付けるランナーの名前の`ubuntu-latest`で動かし、`env`、`defaults`、`run`のステップを持ちません。この決まりは`tests/voice/test_security_regressions.py`で固定しています。既定のブランチをdevelopから変えるときは、ワークフローのブランチも変えます。
+ScorecardのAPIが受け付けるのは、決まり（[Workflow Restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions)）を守ったワークフローが出した、既定のブランチの結果だけです。そのため、ほかのワークフローと違い、ジョブはAPIが受け付けるランナーの名前の`ubuntu-latest`で動かし、`env`、`defaults`、`run`のステップを持ちません。この決まりは`tests/voice/test_security_regressions.py`で固定しています。既定のブランチを`main`から変えるときは、ワークフローのブランチも変えます。
