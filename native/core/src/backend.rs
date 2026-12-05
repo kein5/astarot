@@ -249,6 +249,30 @@ impl Backend {
         &self.inner.dispatcher
     }
 
+    /// Whether the start-up sequence (`core.init`) has completed and `WAIT` endpoints are open.
+    pub fn is_ready(&self) -> bool {
+        *self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Waits up to `timeout` for the start-up sequence to complete, returning `true` once ready
+    /// or `false` if the run ended or the timeout elapsed first.
+    pub fn wait_ready(&self, timeout: Duration) -> bool {
+        let started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (started, _) = self
+            .inner
+            .started_changed
+            .wait_timeout_while(started, timeout, |started| {
+                !*started && !self.inner.ending.load(Ordering::SeqCst)
+            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *started
+    }
+
+    /// Sends one endpoint request in-process using the standard wire framing.
+    pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
+        self.write_line(&crate::protocol::request_line(endpoint, data));
+    }
+
     /// The core's state as the windows show it, now (`ui_snapshot`, #1352). With `settings`, and
     /// once the core is ready, it holds every `/get/data/` read the start-up sends, read now: what
     /// the settings window shows when it opens. The reads are made after the generation is read, so
