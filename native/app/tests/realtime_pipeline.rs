@@ -1275,8 +1275,12 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
         "Dispatcher must not receive /set/enable/transcription_send while Mic B is in flight"
     );
 
-    // Release Mic B's reply and wait until Mic C's selection enters core (proving Mic B's reply
-    // was processed by `RealtimeController` and dispatched Mic C next rather than Start).
+    // Release Mic B's reply and wait until Mic C's selection enters `on_choice`.
+    // Because `Feed::send` holds its mutex across the entire `Sink::line` (`handle_backend_line`)
+    // call and `AudioDevices::publish_locked` emits notifications through `Feed::send` strictly
+    // BEFORE invoking `on_choice`, reaching `mic_c_entered` guarantees Mic B's reply handler has
+    // completely returned and advanced `ui_snapshot().generation`.
+    let gen_before_mic_b_release = realtime.backend().ui_snapshot(false).generation;
     {
         let (lock, cv) = &*gate;
         let mut g = lock.lock().unwrap();
@@ -1289,6 +1293,10 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
             g = cv.wait_timeout(g, rem).unwrap().0;
         }
     }
+    assert!(
+        realtime.backend().ui_snapshot(false).generation > gen_before_mic_b_release,
+        "Mic B's Sink::line handler must have completed and advanced ui_snapshot generation"
+    );
 
     // While Mic C's reply is still held (and Mic B's reply has already been handled by
     // `RealtimeController`), directly verify at `Dispatcher::receive` (via `process.log`) that
@@ -1469,7 +1477,7 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
     realtime.stop_mic_pipeline();
 
     wait_until_dbg(
-        Duration::from_secs(10),
+        Duration::from_secs(2),
         "cancelled SpeechCpp start settles to Stopped while /v1/models is still held",
         || realtime.snapshot().phase == RealtimePhase::Stopped,
         || format!("{:?}", realtime.snapshot()),

@@ -155,7 +155,7 @@ impl RealtimeController {
     /// Pass `overlay_backend = astarot_overlay::default_overlay_backend()` in production, or a
     /// fake/headless backend in tests. Never auto-starts the microphone.
     pub fn start(
-        options: Options,
+        mut options: Options,
         overlay_backend: Result<Box<dyn OverlayBackend>, OverlayError>,
     ) -> Arc<Self> {
         let (overlay_manager, overlay_available, overlay_note) = match overlay_backend {
@@ -250,6 +250,31 @@ impl RealtimeController {
                 }
             }),
         };
+
+        // Revoke any queued `pending_start` synchronously the instant core detects VRChat mute-sync
+        // loss (`osc.rs` calls `mic_mute.sync_lost` strictly before emitting `/set/disable/transcription_send`,
+        // `/set/disable/vrc_mic_mute_sync`, or `/run/enable_osc_query`), so an in-flight mic
+        // selection reply arriving between those notifications can never dispatch a stale Start.
+        {
+            let prev_sync_lost = Arc::clone(&options.services.adapters.mic_mute.sync_lost);
+            let sync_lost_state = Arc::clone(&state);
+            options.services.adapters.mic_mute.sync_lost = Arc::new(move || {
+                prev_sync_lost();
+                let waker = {
+                    let mut guard = sync_lost_state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.pending_start = false;
+                    if guard.snapshot.phase == RealtimePhase::Starting
+                        && guard.pending_stop_request_id.is_none()
+                    {
+                        guard.snapshot.phase = RealtimePhase::Stopped;
+                    }
+                    guard.waker.clone()
+                };
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            });
+        }
 
         let backend = Backend::start(options, sink);
         let _ = sink_dispatcher.set(Arc::downgrade(backend.dispatcher()));
@@ -1357,11 +1382,31 @@ fn handle_backend_line(
                     guard.accepting_speech = false;
                     guard.session_epoch += 1;
                     deactivate_caption_epoch = Some(guard.session_epoch);
-                    if guard.snapshot.phase != RealtimePhase::Error {
+                    if guard.snapshot.phase != RealtimePhase::Error
+                        && guard.pending_stop_request_id.is_none()
+                    {
                         guard.snapshot.phase = RealtimePhase::Stopped;
                     }
-                } else if mute_sync_disabled && guard.snapshot.phase == RealtimePhase::Starting {
+                } else if mute_sync_disabled
+                    && guard.snapshot.phase == RealtimePhase::Starting
+                    && guard.pending_stop_request_id.is_none()
+                {
                     guard.snapshot.phase = RealtimePhase::Stopped;
+                }
+            }
+            "/set/disable/vrc_mic_mute_sync" => {
+                if status == 200
+                    && result.as_bool() == Some(false)
+                    && request_id.is_none()
+                {
+                    // Unsolicited mute-sync disable emitted by core on OSCQuery loss: revoke any
+                    // queued Start before `/run/enable_osc_query` even arrives.
+                    guard.pending_start = false;
+                    if guard.snapshot.phase == RealtimePhase::Starting
+                        && guard.pending_stop_request_id.is_none()
+                    {
+                        guard.snapshot.phase = RealtimePhase::Stopped;
+                    }
                 }
             }
             "/set/enable/vrc_mic_mute_sync" => {
@@ -1873,11 +1918,39 @@ mod tests {
         );
     }
 
+    type RecordedRequests = Arc<Mutex<Vec<(String, Value)>>>;
+
+    struct RecordingOutput {
+        received: RecordedRequests,
+    }
+
+    impl astarot_core::dispatch::Output for RecordingOutput {
+        fn answer(&self, _status: u16, _endpoint: Option<&str>, _result: &Value) {}
+        fn received(&self, endpoint: &str, data: &Value) {
+            self.received
+                .lock()
+                .unwrap()
+                .push((endpoint.to_string(), data.clone()));
+        }
+        fn note(&self, _text: &str) {}
+    }
+
+    fn recording_dispatcher() -> (Arc<Dispatcher>, OnceLock<Weak<Dispatcher>>, RecordedRequests) {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let output = Arc::new(RecordingOutput {
+            received: Arc::clone(&received),
+        });
+        let dispatcher = Dispatcher::new(astarot_core::dispatch::Routes::new(), output, None);
+        let slot = OnceLock::new();
+        let _ = slot.set(Arc::downgrade(&dispatcher));
+        (dispatcher, slot, received)
+    }
+
     #[test]
     fn auto_enable_reply_followed_by_pending_manual_select_keeps_manual_select_queued_until_auto_disabled() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
-        let dispatcher = OnceLock::new();
+        let (_dispatcher_keepalive, dispatcher, received) = recording_dispatcher();
         {
             let mut guard = state.lock().unwrap();
             guard.snapshot.auto_mic_select = false;
@@ -1888,8 +1961,8 @@ mod tests {
             ));
         }
 
-        // In-flight AutoEnable completes -> `auto_mic_select` becomes true, so the queued
-        // ManualSelect must stay pending while `/set/disable/auto_mic_select` is scheduled first.
+        // In-flight AutoEnable completes -> `auto_mic_select` becomes true, so the controller
+        // MUST actually dispatch `/set/disable/auto_mic_select` first while keeping Mic C queued.
         handle_backend_line(
             &json!({
                 "status": 200,
@@ -1913,10 +1986,15 @@ mod tests {
                     json!("mic:c")
                 ))
             );
+            assert_eq!(
+                *received.lock().unwrap(),
+                vec![("/set/disable/auto_mic_select".to_string(), Value::Null)],
+                "AutoEnable reply must dispatch /set/disable/auto_mic_select before Mic C"
+            );
         }
 
         // Next `/set/disable/auto_mic_select` completes -> now `auto_mic_select == false` and the
-        // manual Mic C selection is popped for dispatch.
+        // manual Mic C selection MUST be dispatched to the dispatcher.
         handle_backend_line(
             &json!({
                 "status": 200,
@@ -1934,11 +2012,19 @@ mod tests {
             assert!(!guard.snapshot.auto_mic_select);
             assert!(guard.mic_op_in_flight);
             assert!(guard.pending_mic_op.is_none());
+            assert_eq!(
+                *received.lock().unwrap(),
+                vec![
+                    ("/set/disable/auto_mic_select".to_string(), Value::Null),
+                    ("/set/data/selected_mic_device_id".to_string(), json!("mic:c")),
+                ],
+                "disable auto-select reply must dispatch the queued Mic C selection"
+            );
         }
     }
 
     #[test]
-    fn unsolicited_disable_notification_does_not_complete_pending_stop_before_matching_reply() {
+    fn unsolicited_disable_and_osc_query_notifications_do_not_complete_pending_stop_before_matching_reply() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
         let dispatcher = OnceLock::new();
@@ -1948,7 +2034,7 @@ mod tests {
             guard.pending_stop_request_id = Some("cpui-stop-1".to_string());
         }
 
-        // Unsolicited `/set/disable/transcription_send` notification (no request_id) from
+        // 1. Unsolicited `/set/disable/transcription_send` notification (no request_id) from
         // immediate `/run/stop_realtime_asr` must NOT mark Stop completed yet.
         handle_backend_line(
             &json!({
@@ -1971,7 +2057,34 @@ mod tests {
             );
         }
 
-        // Matching reply for the queued Stop request transitions cleanly to Stopped.
+        // 2. Unsolicited `/run/enable_osc_query` with `microphone_stopped: true` must ALSO keep
+        // `phase == Stopping` while the queued Stop request is still awaiting its matching reply.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/enable_osc_query",
+                "result": {
+                    "data": false,
+                    "disabled_functions": ["vrc_mic_mute_sync"],
+                    "microphone_stopped": true
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.phase, RealtimePhase::Stopping);
+            assert_eq!(
+                guard.pending_stop_request_id.as_deref(),
+                Some("cpui-stop-1")
+            );
+        }
+
+        // 3. Matching reply for the queued Stop request transitions cleanly to Stopped.
         handle_backend_line(
             &json!({
                 "status": 200,
@@ -2065,10 +2178,10 @@ mod tests {
     }
 
     #[test]
-    fn mute_sync_loss_revokes_pending_start_waiting_on_mic_selection() {
+    fn mute_sync_loss_revokes_pending_start_before_osc_query_and_blocks_followup_start() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
-        let dispatcher = OnceLock::new();
+        let (_dispatcher_keepalive, dispatcher, received) = recording_dispatcher();
         {
             let mut guard = state.lock().unwrap();
             guard.snapshot.phase = RealtimePhase::Starting;
@@ -2076,6 +2189,39 @@ mod tests {
             guard.mic_op_in_flight = true;
             guard.pending_start = true;
         }
+
+        // Core emits `/set/disable/vrc_mic_mute_sync` (unsolicited) before `/run/enable_osc_query`.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/disable/vrc_mic_mute_sync",
+                "result": false
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+
+        // Even if the in-flight auto-mic reply arrives BEFORE `/run/enable_osc_query`, it must
+        // NOT dispatch `/set/enable/transcription_send`.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/enable/auto_mic_select",
+                "result": true
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert!(
+            received.lock().unwrap().is_empty(),
+            "in-flight mic op reply after mute-sync loss must not dispatch Start"
+        );
 
         handle_backend_line(
             &json!({
