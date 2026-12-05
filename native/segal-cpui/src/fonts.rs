@@ -5,11 +5,12 @@
 //! [`cpui::FontSet`] through [`cpui::Options::fonts`] so Japanese glyphs render with Japanese
 //! typefaces.
 //!
-//! Because the final font delivery decision (bundled Japanese font vs. OS fonts) is still open,
-//! [`FontStrategy`] lets the caller swap between OS Japanese fonts, bundled bytes, or a custom
-//! font file path without changing UI code.
+//! The adopted font strategy is bundling a Japanese UI typeface (`FontStrategy::BundledBytes` or
+//! `FontStrategy::FontFile` discovered from the app's `fonts/` directory), with platform Japanese
+//! OS fonts (`FontStrategy::OsJapanese`) as fallback for missing glyphs and for Phase 1 builds
+//! before the concrete typeface asset is packaged.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cpui::{FontSet, FontSpec};
 
@@ -45,12 +46,23 @@ pub const DEFAULT_MONO_FONTS: &[&str] = &[
 /// Preset Japanese-capable font choices offered in the settings UI so the strategy can be tested
 /// and swapped without recompiling.
 pub const PRESET_JAPANESE_FAMILIES: &[(&str, &str)] = &[
-    ("", "既定（OS 日本語フォント）"),
+    ("", "既定（同梱／OS 日本語フォント）"),
     ("Yu Gothic UI", "Yu Gothic UI（Windows 標準）"),
     ("BIZ UDGothic", "BIZ UDGothic（Windows UD）"),
     ("Meiryo", "Meiryo（メイリオ）"),
     ("IBM Plex Sans JP", "IBM Plex Sans JP"),
     ("Noto Sans CJK JP", "Noto Sans CJK JP"),
+];
+
+/// Candidate filenames probed inside `<app_dir>/fonts/` or `<data_dir>/fonts/` when locating a
+/// bundled Japanese UI typeface at startup.
+pub const BUNDLED_FONT_CANDIDATES: &[&str] = &[
+    "IBMPlexSansJP-Regular.ttf",
+    "IBMPlexSansJP-Regular.otf",
+    "NotoSansJP-Regular.ttf",
+    "NotoSansJP-Regular.otf",
+    "NotoSansCJKjp-Regular.otf",
+    "BIZUDPGothic-Regular.ttf",
 ];
 
 /// Known Windows system font filenames (`%SystemRoot%\Fonts\<file>`) for fast direct path
@@ -101,6 +113,26 @@ pub enum FontStrategy {
         path: PathBuf,
         fallback_os: bool,
     },
+}
+
+impl FontStrategy {
+    /// Probes `<dir>/fonts/<candidate>` across `search_dirs` for a bundled Japanese typeface,
+    /// falling back to [`Self::OsJapanese`] when no bundled asset is present yet.
+    pub fn discover_bundled_in(search_dirs: &[&Path]) -> Self {
+        for base in search_dirs {
+            let fonts_dir = base.join("fonts");
+            for &name in BUNDLED_FONT_CANDIDATES {
+                let candidate = fonts_dir.join(name);
+                if candidate.is_file() {
+                    return Self::FontFile {
+                        path: candidate,
+                        fallback_os: true,
+                    };
+                }
+            }
+        }
+        Self::OsJapanese
+    }
 }
 
 /// Complete font selection built from persisted settings and a swappable [`FontStrategy`].
@@ -308,5 +340,35 @@ mod tests {
         let set = FontConfig::default().to_cpui_font_set_for_platform(false, false);
         assert_eq!(set.cjk_language.as_deref(), Some("ja"));
         assert_eq!(set.ui[0], FontSpec::Name("Noto Sans CJK JP".into()));
+    }
+
+    #[test]
+    fn discover_bundled_in_finds_packaged_font_or_falls_back_to_os() {
+        let empty = std::env::temp_dir().join("segal-cpui-no-bundled-font-dir");
+        let _ = std::fs::remove_dir_all(&empty);
+        assert_eq!(
+            FontStrategy::discover_bundled_in(&[empty.as_path()]),
+            FontStrategy::OsJapanese
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "segal-cpui-bundled-font-test-{}",
+            std::process::id()
+        ));
+        let fonts_dir = root.join("fonts");
+        std::fs::create_dir_all(&fonts_dir).expect("create fonts dir");
+        let bundled = fonts_dir.join("IBMPlexSansJP-Regular.ttf");
+        std::fs::write(&bundled, b"dummy").expect("write dummy font");
+
+        let strategy = FontStrategy::discover_bundled_in(&[root.as_path()]);
+        assert_eq!(
+            strategy,
+            FontStrategy::FontFile {
+                path: bundled,
+                fallback_os: true,
+            }
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

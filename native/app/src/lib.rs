@@ -74,6 +74,34 @@ pub fn open_config(env: Environment, use_memory_secrets: bool) -> Arc<Config> {
     }
 }
 
+/// Resolves the active [`FontStrategy`] for the bundled-font policy:
+///
+/// 1. Explicit override from `ASTAROT_CPUI_FONT_FILE` (when non-empty).
+/// 2. Bundled Japanese typeface discovered under `<app_dir>/fonts/` or `<data_dir>/fonts/`.
+/// 3. OS Japanese font stack fallback (`FontStrategy::OsJapanese`) when no bundled asset is
+///    packaged yet.
+pub fn resolve_font_strategy(folders: &AppFolders) -> FontStrategy {
+    let env_override = std::env::var("ASTAROT_CPUI_FONT_FILE").ok();
+    resolve_font_strategy_with_override(folders, env_override.as_deref())
+}
+
+/// Deterministic helper behind [`resolve_font_strategy`].
+pub fn resolve_font_strategy_with_override(
+    folders: &AppFolders,
+    override_path: Option<&str>,
+) -> FontStrategy {
+    if let Some(path) = override_path {
+        let trimmed = path.trim();
+        if !trimmed.is_empty() {
+            return FontStrategy::FontFile {
+                path: PathBuf::from(trimmed),
+                fallback_os: true,
+            };
+        }
+    }
+    FontStrategy::discover_bundled_in(&[folders.app_dir.as_path(), folders.data_dir.as_path()])
+}
+
 /// Builds CPUI [`Options`] configured with ASTAROT Dark Studio and explicit Japanese fonts.
 pub fn build_window_options(
     config: &Config,
@@ -137,5 +165,37 @@ mod tests {
         assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
 
         config.close();
+    }
+
+    #[test]
+    fn resolve_font_strategy_discovers_bundled_font_under_app_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let fonts_dir = dir.path().join("fonts");
+        std::fs::create_dir_all(&fonts_dir).expect("create fonts dir");
+        let bundled = fonts_dir.join("IBMPlexSansJP-Regular.ttf");
+        std::fs::write(&bundled, b"dummy").expect("write dummy font");
+
+        let strategy = resolve_font_strategy_with_override(&folders, None);
+        assert_eq!(
+            strategy,
+            FontStrategy::FontFile {
+                path: bundled,
+                fallback_os: true,
+            }
+        );
+
+        let overridden = resolve_font_strategy_with_override(&folders, Some("/custom/font.ttf"));
+        assert_eq!(
+            overridden,
+            FontStrategy::FontFile {
+                path: PathBuf::from("/custom/font.ttf"),
+                fallback_os: true,
+            }
+        );
     }
 }
