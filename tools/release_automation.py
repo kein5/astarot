@@ -1,16 +1,11 @@
 """Release steps that follow a maintainer's action, so that no one has to start them by hand.
 
-    python -m tools.release_automation draft --branch main --commit <sha>
-    python -m tools.release_automation back-merge --tag v0.6.0
+    python -m tools.release_automation draft --branch release/0.9 --commit <sha>
 
-draft runs when a release pull request is merged into main (.github/workflows/release-draft-auto.yml),
-and by hand on main or develop. It reuses or starts the manual Linux and Windows candidate builds at
-the commit, waits for them, then starts "Release: verified draft" with their run IDs.
-That workflow still checks the runs, every hash and the build provenance, and makes a draft only.
-
-back-merge runs when a stable release is published (.github/workflows/release-back-merge.yml). It
-creates chore/merge-main-back-<version> at the release's commit and opens a pull request from it
-into develop. It never merges; conflicts are resolved on that branch.
+draft runs by hand on a release/X.Y branch (.github/workflows/release-draft-auto.yml, ADR-020).
+It reuses or starts the manual Linux and Windows candidate builds at the commit, waits for them,
+then starts "Release: verified draft" with their run IDs. That workflow still checks the runs,
+every hash and the build provenance, and makes a draft only.
 
 Publishing a draft, and the checks on real PCs before it, stay with a maintainer.
 """
@@ -34,7 +29,6 @@ REUSABLE_FOR = datetime.timedelta(days=6)
 POLL_SECONDS = 60
 # A dispatched run is listed by the API a few seconds after the dispatch.
 APPEAR_SECONDS = 300
-BACK_MERGE_BASE = "develop"
 
 
 class ReleaseAutomationError(Exception):
@@ -61,14 +55,6 @@ class GitHub:
 
     def require_unused_tag(self, version):
         prepare_release.require_unused_tag(version)
-
-    def open_pull_request(self, base, head, title, body):
-        result = subprocess.run(["gh", "pr", "create", "--repo", REPOSITORY, "--base", base, "--head", head,
-                                 "--title", title, "--body", body],
-                                capture_output=True, text=True, encoding="utf-8")
-        if result.returncode != 0:
-            raise ReleaseAutomationError(f"gh pr create failed: {result.stderr.strip()}")
-        return result.stdout.strip()
 
 
 def describe(run):
@@ -133,7 +119,7 @@ def wait_for(github, run, deadline, *, clock, sleep):
 def draft(github, branch, commit, version, *, clock=time.monotonic, sleep=time.sleep, now=None,
           wait_seconds=300 * 60, report=print):
     """Gets the candidates at the commit built, then the draft prepared. Returns the draft's run."""
-    release_channel(branch, version)  # ValueError: main makes X.Y.Z, develop X.Y.Z-beta.N
+    release_channel(branch, version)  # ValueError unless branch is release/X.Y matching version
     github.require_unused_tag(version)
     now = now or datetime.datetime.now(datetime.timezone.utc)
     deadline = clock() + wait_seconds
@@ -166,67 +152,6 @@ def draft(github, branch, commit, version, *, clock=time.monotonic, sleep=time.s
     return prepared
 
 
-BACK_MERGE_BODY = """## Summary / 概要
-
-{tag}の公開のあとに`main`を`develop`へ戻すPRです。リリースの公開をきっかけに自動で開きました。自動ではマージしません。
-
-- 戻すコミット: {commit}（{tag}）
-- 競合したら、このブランチ`{branch}`の上で解いてください。`develop`の版を先に次の`-beta.N`へ進めていたときは、版の行は`develop`の側を残します（[配布候補とリリース下書き](https://github.com/{repository}/blob/develop/docs/internals/release-candidates.md)）。
-- 統合はマージコミットで行います。
-
-## Verification / 確認したこと
-
-このPRはGitHub Actionsのトークンで開いたので、PRのチェックは自動では始まりません。一度閉じて開き直すか、競合を解いたコミットをpushするとチェックが始まります。
-"""
-
-
-def back_merge(github, tag, *, report=print):
-    """Opens the pull request that merges a published stable release back into develop. Returns its
-    address, or None when there is nothing to merge back."""
-    version = tag[1:] if tag.startswith("v") else ""
-    try:
-        release_channel("main", version)
-    except ValueError:
-        report(f"{tag} is not a stable release; a beta comes from develop and needs no back-merge.")
-        return None
-    commit = github.api(f"repos/{REPOSITORY}/commits/{quote(tag, safe='')}")["sha"]
-
-    def contains(branch):
-        status = github.api(f"repos/{REPOSITORY}/compare/{quote(branch, safe='')}...{commit}")["status"]
-        return status in ("behind", "identical")
-
-    if not contains("main"):
-        raise ReleaseAutomationError(f"{tag} ({commit[:12]}) is not on main; merge it back by hand if it should be")
-    if contains(BACK_MERGE_BASE):
-        report(f"{BACK_MERGE_BASE} already contains {tag} ({commit[:12]}); no pull request is needed.")
-        return None
-    branch = f"chore/merge-main-back-{version}"
-    owner = REPOSITORY.split("/")[0]
-    pulls = github.api(f"repos/{REPOSITORY}/pulls?state=open&base={BACK_MERGE_BASE}&head={owner}:{quote(branch, safe='')}")
-    if pulls:
-        report(f"The back-merge pull request is already open: {pulls[0]['html_url']}")
-        return pulls[0]["html_url"]
-    refs = github.api(f"repos/{REPOSITORY}/git/matching-refs/heads/{quote(branch, safe='/')}") or []
-    if any(ref.get("ref") == f"refs/heads/{branch}" for ref in refs):
-        # The branch is kept as it is: it may already hold a resolved conflict.
-        report(f"Using the existing branch {branch}.")
-    else:
-        github.api(f"repos/{REPOSITORY}/git/refs", ("ref", f"refs/heads/{branch}"), ("sha", commit), method="POST")
-        report(f"Created {branch} at {commit}.")
-    title = f"chore(release): merge main ({version}) back into develop"
-    body = BACK_MERGE_BODY.format(tag=tag, commit=commit, branch=branch, repository=REPOSITORY)
-    try:
-        address = github.open_pull_request(BACK_MERGE_BASE, branch, title, body)
-    except ReleaseAutomationError as error:
-        link = f"https://github.com/{REPOSITORY}/compare/{BACK_MERGE_BASE}...{branch}?expand=1"
-        raise ReleaseAutomationError(
-            f"{error}. The branch {branch} is ready: open the pull request from {link}, or allow GitHub Actions "
-            "to create pull requests in the repository settings and run this job again") from None
-    report(f"Opened the back-merge pull request: {address}. Its checks start once it is closed and reopened "
-           "or a commit is pushed to it.")
-    return address
-
-
 def summary_writer():
     """Prints each line and adds it to the job summary when the job has one."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -243,19 +168,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     start = commands.add_parser("draft", help="get the candidates built and the release draft prepared")
-    start.add_argument("--branch", required=True, choices=sorted(prepare_release.CHANNELS))
+    start.add_argument("--branch", required=True)
     start.add_argument("--commit", required=True)
     start.add_argument("--wait-minutes", type=int, default=300, help="how long to wait for the candidates")
-    back = commands.add_parser("back-merge", help="open the pull request from main back into develop")
-    back.add_argument("--tag", required=True)
     args = parser.parse_args(argv)
     report = summary_writer()
     try:
-        if args.command == "draft":
-            version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
-            draft(GitHub(), args.branch, args.commit, version, wait_seconds=args.wait_minutes * 60, report=report)
-        else:
-            back_merge(GitHub(), args.tag, report=report)
+        version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+        draft(GitHub(), args.branch, args.commit, version, wait_seconds=args.wait_minutes * 60, report=report)
     except (ReleaseAutomationError, ValueError, subprocess.CalledProcessError) as error:
         print(f"::error::{error}", flush=True)
         report(f"Stopped: {error}")

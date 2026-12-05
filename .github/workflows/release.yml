@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   # Release pull requests build and inspect the Windows candidate too.
   pull_request:
-    branches: [main]
+    branches: ['release/*']
 
 permissions:
   contents: read

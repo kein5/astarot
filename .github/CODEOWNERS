@@ -22,7 +22,6 @@
 /.github/workflows/release.yml @kein5
 /.github/workflows/prepare-release.yml @kein5
 /.github/workflows/release-draft-auto.yml @kein5
-/.github/workflows/release-back-merge.yml @kein5
 /tools/release_candidate.py @kein5
 /tools/prepare_release.py @kein5
 /tools/release_automation.py @kein5

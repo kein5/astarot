@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       linux_run:
-        description: Successful manual Linux candidate run ID at the current commit of this branch (main = stable, develop = beta)
+        description: Successful manual Linux candidate run ID at the current commit of this release/X.Y branch
         type: string
         required: true
       windows_run:
@@ -18,11 +18,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   draft:
-    if: github.repository == 'kein5/astarot' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
+    if: github.repository == 'kein5/astarot' && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # The updater signing key, its password and the token that reads the immutable releases
-    # setting are secrets of this environment, which only main and develop may use.
+    # setting are secrets of this environment, which only release/* branches may use.
     environment: release
     permissions:
       contents: write

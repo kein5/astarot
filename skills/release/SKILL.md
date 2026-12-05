@@ -1,6 +1,6 @@
 ---
 name: release
-description: Steps for releasing an ASTAROT version. Covers the beta change freeze, the release/X.Y.Z branch, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from prepare-release.yml, checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, merging main back into develop and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill). ASTAROTの版を出す手順。ベータ期間の変更凍結、release/X.Y.Zブランチ、版上げとCHANGELOG、リリースノート（docs/release-notes）、候補のビルド、prepare-release.ymlでの下書き、公開前のtag_name・実機・テレメトリの確認、公開、公開後のlatest・Workerのlatest.json・資産の件数の確認、対応環境の表と検証の記録の更新、mainをdevelopへ戻す統合、問題が見つかったときの配信停止を扱う。リリース、版上げ、ベータ、正式版、ホットフィックスの版、下書き、公開、リリースノート、配信停止を頼まれたときに使う。通常のPRはpull-requestスキル。
+description: Steps for releasing an ASTAROT version. Covers the release/X.Y branch, the beta change freeze on that branch, cherry-picking fixes from main, version bump, CHANGELOG, release notes (docs/release-notes), candidate builds, the draft from prepare-release.yml, checks before publishing (tag_name, real PCs, telemetry), publishing, checks after it (latest, the Worker's latest.json, asset count), the support matrix and verification records, retiring old release branches and stopping delivery. Use when asked to prepare, draft, publish, check or halt a release (beta, stable or hotfix), bump a version or write release notes. Not for ordinary pull requests (pull-request skill). ASTAROTの版を出す手順。release/X.Yブランチ、そのブランチ上のベータ期間の変更凍結、mainからの修正のcherry-pick、版上げとCHANGELOG、リリースノート（docs/release-notes）、候補のビルド、prepare-release.ymlでの下書き、公開前のtag_name・実機・テレメトリの確認、公開、公開後のlatest・Workerのlatest.json・資産の件数の確認、対応環境の表と検証の記録の更新、古いreleaseブランチの後始末、問題が見つかったときの配信停止を扱う。リリース、版上げ、ベータ、正式版、ホットフィックスの版、下書き、公開、リリースノート、配信停止を頼まれたときに使う。通常のPRはpull-requestスキル。
 ---
 
 # Releasing a version
@@ -15,66 +15,69 @@ Versions are published on GitHub Releases. A workflow makes the draft, and the m
 
 | Kind | Branch | Version | GitHub Releases |
 |---|---|---|---|
-| Beta | `develop` | `X.Y.Z-beta.N` | A pre-release. Not made the latest |
-| Stable release | `release/X.Y.Z` cut from `develop` | `X.Y.Z` | Made the latest |
-| Hotfix | `release/X.Y.Z` cut from `main` | `X.Y.Z` | Made the latest |
+| Beta | `release/X.Y` cut from `main` | `X.Y.Z-beta.N` | A pre-release. Not made the latest |
+| Stable release | `release/X.Y` | `X.Y.0` | Made the latest |
+| Patch / hotfix | `release/X.Y` | `X.Y.Z` (`Z >= 1`) | Made the latest |
 
 Follow the steps in this order.
 
-1. The release branch (freeze changes to develop during the beta period)
+1. The release branch (`release/X.Y`, with the beta change freeze on that branch only)
 2. Building the candidates
 3. The draft
 4. Checks before publishing (tag_name, real PCs and, for a stable release, the beta period's telemetry)
 5. Publishing
 6. Checks after publishing (make_latest, releases/latest, the Worker's latest.json and the asset count)
-7. Updating the support matrix and the verification records (stable releases and hotfixes)
-8. Merging main back into develop
+7. Updating the support matrix and the verification records (stable releases and patches)
+8. Post-release cleanup (retiring the previous `release/X.(Y-1)` branch)
 
 ## 1. The release branch
 
-Cut a stable release from `origin/develop` and a hotfix from `origin/main`. The steps for bringing fixes into a hotfix are in section 8 of the pull-request skill ("Hotfixes").
+Cut `release/X.Y` from `origin/main` when starting the first beta of a minor series (`X.Y.0-beta.1`). Betas, the stable release (`X.Y.0`) and patches (`X.Y.Z`) all ship from the same `release/X.Y` branch (ADR-020).
 
 ```sh
 git fetch origin --tags
-git worktree add ../<repository-name>-release-<version> -b release/X.Y.Z origin/develop
+git worktree add ../<repository-name>-release-<X.Y> -b release/X.Y origin/main
 ```
 
-1. Set `version` in `package.json` to `X.Y.Z`, and apply it to each file with `npm run update-version`.
-2. Write this version's section in `CHANGELOG.md` with `npm run changelog`. Read the section, and fix lines that are hard to understand in the file. The section is in English only (decision of 2026-11-29); do not add a Japanese section.
-3. Make 1 and 2 one commit, `chore(release): version X.Y.Z`.
-4. Create the scaffold of `docs/release-notes/X.Y.Z.md` with `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`), and rewrite it with the steps of the release-notes skill (see 9). Commit it as `docs(release): add the X.Y.Z release notes`.
-5. Open a pull request into main (`gh pr create --base main`). In its description, write the changes it includes, what you checked and what needs a decision.
-6. Merge the pull request into main with a merge commit after the maintainer has reviewed it. The `CHANGELOG.md` section links to the commits on `release/X.Y.Z`, so do not use squash or rebase.
+Push the branch, then bring changes onto `release/X.Y` through pull requests into `release/X.Y` (passing the required checks, including the candidate checks).
 
-For a stable release, run the full mutation testing (the whole UI side and the list of the main Rust crates) before merging the pull request into main, and comment the results on the issue that keeps the record (for now, #550). The commands and the rough times are in "When to run mutation testing" in `docs/development.md`. Do not run it for a beta.
+- **Beta (`X.Y.Z-beta.N`):** On a PR branch targeting `release/X.Y`, set `package.json` to `X.Y.Z-beta.N`, run `npm run update-version`, commit `chore(release): version X.Y.Z-beta.N` and merge into `release/X.Y` with a merge commit. Do not write a beta in `CHANGELOG.md` or in `docs/release-notes/`; its changes go in the pre-release notes.
+- **Fixes during the beta period and patches (`X.Y.Z`):** Land the fix on `main` first through an ordinary PR, then cherry-pick its commits onto a PR branch targeting `release/X.Y` with `git cherry-pick -x <commit>` (leaving out merge commits). Confirm with `git diff` that the cherry-picked files match `main`.
+- **Stable release (`X.Y.0`) and patches (`X.Y.Z`):**
+  1. Set `version` in `package.json` to `X.Y.Z`, and apply it to each file with `npm run update-version`.
+  2. Write this version's section in `CHANGELOG.md` with `npm run changelog`. Read the section, and fix lines that are hard to understand in the file. The section is in English only (decision of 2026-11-29); do not add a Japanese section.
+  3. Make 1 and 2 one commit, `chore(release): version X.Y.Z`.
+  4. Create the scaffold of `docs/release-notes/X.Y.Z.md` with `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`), and rewrite it with the steps of the release-notes skill (see 9). Commit it as `docs(release): add the X.Y.Z release notes`.
+  5. Open a pull request into `release/X.Y` (`gh pr create --base release/X.Y`). In its description, write the changes it includes, what you checked and what needs a decision.
+  6. Merge the pull request into `release/X.Y` with a merge commit after the maintainer has reviewed it. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
+
+For a stable release, run the full mutation testing (the whole UI side and the list of the main Rust crates) before merging the release pull request into `release/X.Y`, and comment the results on the issue that keeps the record (for now, #550). The commands and the rough times are in "When to run mutation testing" in `docs/development.md`. Do not run it for a beta.
 
 If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`.
 
-For a beta, do not cut `release/`. On a branch from develop, set `package.json` to `X.Y.Z-beta.N`, run `npm run update-version` and bring in `chore(release): version X.Y.Z-beta.N` through a pull request into develop. Do not write a beta in `CHANGELOG.md` or in `docs/release-notes/`. Its changes go in the pre-release notes.
-
-From the time the first beta of a version (`X.Y.Z-beta.1`) is published as a pre-release until the stable release (`X.Y.Z`) is published and the pull request in 8 that merges `main` back into `develop` is merged, the only changes that may be merged into `develop` are fixes for problems found in the betas. Open pull requests for new features and unrelated changes, let them wait, and merge them after the stable release ("Change freeze during the beta period" in `release-candidates.md`).
+During the beta period, the change freeze applies only to `release/X.Y`: only fixes for problems found in the betas may merge into `release/X.Y`, while `main` stays open for ongoing work ("Change freeze during the beta period" in `release-candidates.md`).
 
 ## 2. Building the candidates
 
-For a stable release, merging the pull request into main starts "Release: automatic draft" (`release-draft-auto.yml`). It builds the Linux and Windows candidates from the merge commit and goes straight on to the draft in 3. Its progress appears in that job's Summary.
+For betas, stable releases and patches alike, run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y`. It builds the Linux and Windows candidates at the tip of `release/X.Y` and goes straight on to the draft in 3. Its progress appears in that job's Summary.
 
 ```sh
+gh workflow run release-draft-auto.yml --ref release/X.Y
 gh run list --workflow release-draft-auto.yml --limit 3
 gh run watch <run-id>
 ```
 
-- The workflows that build the candidates are `build-linux.yml` for Linux and `release.yml` for Windows. Build both from the same commit. Candidates are kept for 7 days.
-- If the automatic run stops, fix the cause, then run the same workflow by hand on `main` (`gh workflow run release-draft-auto.yml --ref main`). Candidates that succeeded are used as they are.
-- For a beta, run the same workflow by hand on `develop` (`gh workflow run release-draft-auto.yml --ref develop`).
+- The workflows that build the candidates are `build-linux.yml` for Linux and `release.yml` for Windows. Build both from the same commit on `release/X.Y`. Candidates are kept for 7 days.
+- If the run stops, fix the cause on `release/X.Y`, then run the same workflow by hand on `release/X.Y` again (`gh workflow run release-draft-auto.yml --ref release/X.Y`). Candidates that succeeded at the same commit are reused as they are.
 
 ## 3. The draft
 
-"Release: verified draft" (`prepare-release.yml`) makes the draft. The automatic flow in 2 calls it, so you do not usually run it by hand. The workflow checks the candidates' origin, commit, version, SHA-256 and build provenance, adds the updater signatures and `latest.json`, and then makes the draft for `v<version>`. A stable release is made with `--latest`, and a beta with `--prerelease --latest=false`.
+"Release: verified draft" (`prepare-release.yml`) makes the draft. The automatic flow in 2 calls it, so you do not usually run it by hand. The workflow checks the candidates' origin, commit, branch (`release/X.Y` matching the version series), version, SHA-256 and build provenance, adds the updater signatures and `latest.json`, and then makes the draft for `v<version>`. A stable release (`X.Y.Z`) is made with `--latest`, and a beta (`X.Y.Z-beta.N`) with `--prerelease --latest=false`.
 
-When you run it by hand, pass the run IDs of the candidates built from the same commit on the same branch.
+When you run it by hand, pass the run IDs of the candidates built from the same commit on the same `release/X.Y` branch.
 
 ```sh
-gh workflow run prepare-release.yml --ref main -f linux_run=<run-id> -f windows_run=<run-id>
+gh workflow run prepare-release.yml --ref release/X.Y -f linux_run=<run-id> -f windows_run=<run-id>
 ```
 
 When the draft is ready, note its id and contents.
@@ -116,23 +119,20 @@ If anything differs, fix it or tell the maintainer.
 
 After publishing a stable release or a hotfix version, update the user-facing support matrix (`site/ja/guide/support.md` and `site/en/guide/support.md`) and the evidence behind it, `docs/internals/platform-verification.md`, to match the published version (#516). The steps are in "Update the support matrix after publishing" in `release-candidates.md`.
 
-1. Cut a branch such as `docs/support-matrix-X.Y.Z` from develop.
+1. Cut a branch such as `docs/support-matrix-X.Y.Z` from `main`.
 2. Add the results of the real-PC checks you noted in step 3 of 4 to the evidence list, and update the version and date at the top of the Japanese and English tables, the rows of package formats and the real-PC columns. Do not mark a cell that has only an earlier version's record as checked on this version.
 3. Run `python tools/dev.py check --scope voice` (`tests/voice/test_support_matrix.py`) and the build of `site/`.
-4. Open a pull request into develop. The site is published from develop, so merge it after the version is published.
+4. Open a pull request into `main`. The site is published from `main`, so merge it after the version is published.
 
 For a beta, do not change the tables. When you check a beta on a real PC, add it only to the real-PC records in the evidence list.
 
-## 8. Merge main back into develop
+## 8. Post-release cleanup
 
-When a stable release is published, "Release: back-merge pull request" (`release-back-merge.yml`) opens a pull request from `chore/merge-main-back-X.Y.Z` into develop. Its title is `chore(release): merge main (X.Y.Z) back into develop`. It does not open one for a beta.
+Releases ship from `release/X.Y`, so there is no back-merge pull request into `develop`.
 
-1. This pull request is opened with the Actions token, so its checks do not start automatically. Close the pull request once and reopen it (`gh pr close <number> && gh pr reopen <number>`).
-2. If it conflicts, resolve the conflict on that branch. If you had already moved develop's version on to the next `-beta.N`, keep develop's side for the version lines.
-3. Check the conditions in section 6 of the pull-request skill ("CI and the conditions for merging"), and merge with a merge commit.
-4. Move develop on to the next `-beta.N` (the beta steps in 1).
-
-If the pull request did not open, a person opens it from the link in the job's Summary. If the repository settings do not allow Actions to create pull requests, the job stops after creating the branch.
+1. Keep `release/X.Y` while `X.Y` is the latest published stable series (including while the next series is in beta) so patches (`X.Y.Z`) can ship from it.
+2. Delete the previous series' branch (`release/X.(Y-1)`) after the next series' stable release is published and no further patches are planned for it.
+3. If `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` were written on `release/X.Y`, bring those files back into `main` through a pull request (this can go together with step 7; see Decision D4 in Issue #1792).
 
 ## 9. Release notes
 
@@ -149,7 +149,7 @@ When a serious bug is found in a published version, do not delete the published 
 1. PATCH `make_latest=true` onto the release of the last safe stable version (`v<previous>`), and point `releases/latest`, the stable Worker's `/latest.json` and the official site's download back at the previous version.
 2. To stop delivery on the beta channel as well, replace `beta/latest.json` on the `updater-channels` branch with the previous version's `latest.json` and push (`update-channels.yml` does not point it back automatically).
 3. At the top of the faulty version's release notes, add what the problem is, that delivery is stopped, and guidance for users who already updated.
-4. After the fix is in `develop`, publish a new patch version with the hotfix steps (`release/X.Y.(Z+1)` from `main`).
+4. After the fix is in `main`, cherry-pick it onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`).
 
 ---
 
@@ -163,66 +163,69 @@ When a serious bug is found in a published version, do not delete the published 
 
 | 種類 | ブランチ | 版 | GitHub Releases |
 |---|---|---|---|
-| ベータ | `develop` | `X.Y.Z-beta.N` | プレリリース。latestにしない |
-| 正式版 | `develop`から切った`release/X.Y.Z` | `X.Y.Z` | latestにする |
-| ホットフィックス | `main`から切った`release/X.Y.Z` | `X.Y.Z` | latestにする |
+| ベータ | `main`から切った`release/X.Y` | `X.Y.Z-beta.N` | プレリリース。latestにしない |
+| 正式版 | `release/X.Y` | `X.Y.0` | latestにする |
+| パッチ・ホットフィックス | `release/X.Y` | `X.Y.Z`（`Z >= 1`） | latestにする |
 
 手順は次の順に進めます。
 
-1. releaseブランチ（ベータ期間中はdevelopを変更凍結する）
+1. releaseブランチ（`release/X.Y`。ベータ期間の変更凍結はこのブランチだけ）
 2. 候補のビルド
 3. 下書き
 4. 公開の前の確認（tag_name、実機、正式版はベータ期間のテレメトリ）
 5. 公開
 6. 公開の後の確認（make_latest、releases/latest、Workerのlatest.json、資産の件数）
-7. 対応環境の表と検証の記録の更新（正式版とホットフィックス）
-8. mainをdevelopへ戻す統合
+7. 対応環境の表と検証の記録の更新（正式版とパッチ）
+8. 公開後の片付け（前の`release/X.(Y-1)`ブランチの削除）
 
 ## 1. releaseブランチ
 
-正式版は`origin/develop`から、ホットフィックスは`origin/main`から切ります。ホットフィックスで修正を取り込む手順は、pull-requestスキルの「ホットフィックス」にあります。
+マイナー版の最初のベータ（`X.Y.0-beta.1`）を始めるときに、`origin/main`から`release/X.Y`を切ります。ベータ、正式版（`X.Y.0`）、パッチ（`X.Y.Z`）はすべて同じ`release/X.Y`ブランチから出します（ADR-020）。
 
 ```sh
 git fetch origin --tags
-git worktree add ../<リポジトリ名>-release-<版> -b release/X.Y.Z origin/develop
+git worktree add ../<リポジトリ名>-release-<X.Y> -b release/X.Y origin/main
 ```
 
-1. `package.json`の`version`を`X.Y.Z`にし、`npm run update-version`で各ファイルへ反映します。
-2. `npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。節を読み、分かりにくい行はファイルの上で直します。節は英語だけで、日本語の節は足しません（2026-11-29の決定）。
-3. 1と2を`chore(release): version X.Y.Z`の1つのコミットにします。
-4. `python tools/changelog.py scaffold-notes`（`mise run changelog:notes`）で`docs/release-notes/X.Y.Z.md`の雛形を作り、release-notesスキルの手順で書き直します（9）。`docs(release): add the X.Y.Z release notes`でコミットします。
-5. mainへのPRを開きます（`gh pr create --base main`）。本文には、含める変更、確かめたこと、判断が要ることを書きます。
-6. mainへのPRは保守担当者の確認を受けてからマージコミットで統合します。`CHANGELOG.md`の節が`release/X.Y.Z`のコミットへリンクしているので、squashとrebaseは使いません。
+ブランチをpushしたあと、`release/X.Y`への変更はすべて`release/X.Y`宛てのPRで統合します（候補の検査を含む必須チェックを通します）。
 
-正式版では、mainへのPRをマージするまでに、ミューテーションテストの全体（画面側の全体と、Rustの主なクレートの一覧）を回し、結果を記録のIssue（いまは#550）にコメントします。コマンドと時間の目安は`docs/development.md`の「ミューテーションテストを回す場面」にあります。ベータでは回しません。
+- **ベータ（`X.Y.Z-beta.N`）:** `release/X.Y`宛てのPRブランチで`package.json`を`X.Y.Z-beta.N`にして`npm run update-version`を実行し、`chore(release): version X.Y.Z-beta.N`をマージコミットで`release/X.Y`へ統合します。ベータは`CHANGELOG.md`にも`docs/release-notes/`にも書かず、変更はプレリリースのノートに載せます。
+- **ベータ期間の修正とパッチ（`X.Y.Z`）:** 修正はまず通常のPRで`main`へ統合し、そのコミットを`git cherry-pick -x <コミット>`で`release/X.Y`宛てのPRブランチへ取り込みます（マージコミットは除きます）。取り込んだファイルが`main`と一致することを`git diff`で確かめます。
+- **正式版（`X.Y.0`）とパッチ（`X.Y.Z`）:**
+  1. `package.json`の`version`を`X.Y.Z`にし、`npm run update-version`で各ファイルへ反映します。
+  2. `npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。節を読み、分かりにくい行はファイルの上で直します。節は英語だけで、日本語の節は足しません（2026-11-29の決定）。
+  3. 1と2を`chore(release): version X.Y.Z`の1つのコミットにします。
+  4. `python tools/changelog.py scaffold-notes`（`mise run changelog:notes`）で`docs/release-notes/X.Y.Z.md`の雛形を作り、release-notesスキルの手順で書き直します（9）。`docs(release): add the X.Y.Z release notes`でコミットします。
+  5. `release/X.Y`へのPRを開きます（`gh pr create --base release/X.Y`）。本文には、含める変更、確かめたこと、判断が要ることを書きます。
+  6. `release/X.Y`へのPRは保守担当者の確認を受けてからマージコミットで統合します。`CHANGELOG.md`の節がブランチ上のコミットへリンクしているので、squashとrebaseは使いません。
+
+正式版では、`release/X.Y`へのリリースPRをマージするまでに、ミューテーションテストの全体（画面側の全体と、Rustの主なクレートの一覧）を回し、結果を記録のIssue（いまは#550）にコメントします。コマンドと時間の目安は`docs/development.md`の「ミューテーションテストを回す場面」にあります。ベータでは回しません。
 
 版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。書き直す前に`python tools/changelog.py print`の結果と比べます。
 
-ベータは`release/`を切りません。developからのブランチで`package.json`を`X.Y.Z-beta.N`にして`npm run update-version`を実行し、`chore(release): version X.Y.Z-beta.N`をdevelopへのPRで入れます。ベータは`CHANGELOG.md`にも`docs/release-notes/`にも書きません。変更はプレリリースのノートに載せます。
-
-ある版の最初のベータ（`X.Y.Z-beta.1`）をプレリリースとして公開してから正式版（`X.Y.Z`）を公開し、8の`main`を`develop`へ戻すPRを統合するまでのあいだ、`develop`へマージしてよいのはベータで見つかった問題の修正だけです。新しい機能や無関係な変更はPRを作って待たせ、正式版のあとにマージします（`release-candidates.md`の「ベータ期間の変更凍結」）。
+ベータ期間の変更凍結は`release/X.Y`だけに適用します。`release/X.Y`へマージしてよいのはベータで見つかった問題の修正だけで、`main`の開発は止めません（`release-candidates.md`の「ベータ期間の変更凍結」）。
 
 ## 2. 候補のビルド
 
-正式版ではmainへのPRをマージすると「Release: automatic draft」（`release-draft-auto.yml`）が動きます。マージのコミットでLinuxとWindowsの候補を作り、そのまま3の下書きまで進めます。経過はそのジョブのSummaryに出ます。
+ベータ、正式版、パッチのいずれも、「Release: automatic draft」（`release-draft-auto.yml`）を`release/X.Y`で手動実行します。`release/X.Y`の先頭コミットでLinuxとWindowsの候補を作り、そのまま3の下書きまで進めます。経過はそのジョブのSummaryに出ます。
 
 ```sh
+gh workflow run release-draft-auto.yml --ref release/X.Y
 gh run list --workflow release-draft-auto.yml --limit 3
 gh run watch <run-id>
 ```
 
-- 候補を作るワークフローは、Linuxが`build-linux.yml`、Windowsが`release.yml`です。両方を同じコミットから作ります。候補の保存期間は7日です。
-- 自動の実行が止まったら、原因を直してから同じワークフローを`main`で手動実行します（`gh workflow run release-draft-auto.yml --ref main`）。成功した候補はそのまま使われます。
-- ベータでは同じワークフローを`develop`で手動実行します（`gh workflow run release-draft-auto.yml --ref develop`）。
+- 候補を作るワークフローは、Linuxが`build-linux.yml`、Windowsが`release.yml`です。両方を`release/X.Y`の同じコミットから作ります。候補の保存期間は7日です。
+- 実行が止まったら、`release/X.Y`の上で原因を直してから同じワークフローを`release/X.Y`で手動実行し直します（`gh workflow run release-draft-auto.yml --ref release/X.Y`）。同じコミットで成功した候補はそのまま再利用されます。
 
 ## 3. 下書き
 
-「Release: verified draft」（`prepare-release.yml`）が下書きを作ります。2の自動の流れが呼ぶので、ふつうは手で動かしません。このワークフローは候補の出どころ、コミット、版、SHA-256、ビルドの来歴を確かめ、updaterの署名と`latest.json`を付けてから、`v<版>`の下書きを作ります。正式版は`--latest`、ベータは`--prerelease --latest=false`で作ります。
+「Release: verified draft」（`prepare-release.yml`）が下書きを作ります。2の自動の流れが呼ぶので、ふつうは手で動かしません。このワークフローは候補の出どころ、コミット、ブランチ（版の系統と一致する`release/X.Y`）、版、SHA-256、ビルドの来歴を確かめ、updaterの署名と`latest.json`を付けてから、`v<版>`の下書きを作ります。正式版（`X.Y.Z`）は`--latest`、ベータ（`X.Y.Z-beta.N`）は`--prerelease --latest=false`で作ります。
 
-手で動かすときは、同じブランチの同じコミットで作った候補のrun IDを渡します。
+手で動かすときは、同じ`release/X.Y`ブランチの同じコミットで作った候補のrun IDを渡します。
 
 ```sh
-gh workflow run prepare-release.yml --ref main -f linux_run=<run-id> -f windows_run=<run-id>
+gh workflow run prepare-release.yml --ref release/X.Y -f linux_run=<run-id> -f windows_run=<run-id>
 ```
 
 下書きができたら、そのidと中身を控えます。
@@ -264,23 +267,20 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 正式版とホットフィックスの版を公開したら、利用者向けの対応環境の表（`site/ja/guide/support.md`と`site/en/guide/support.md`）と、その根拠の`docs/internals/platform-verification.md`を、公開した版に合わせて更新します（#516）。手順は`release-candidates.md`の「公開したあとに対応環境の表を更新する」にあります。
 
-1. developから`docs/support-matrix-X.Y.Z`のようなブランチを切ります。
+1. `main`から`docs/support-matrix-X.Y.Z`のようなブランチを切ります。
 2. 4の3で控えた実機の確認の結果を根拠の一覧に足し、日英の表の冒頭の版と日付、配布形式の行、実機の欄を直します。前の版の記録しかない欄を、この版で確かめたことにしません。
 3. `python tools/dev.py check --scope voice`（`tests/voice/test_support_matrix.py`）と、`site/`のビルドを流します。
-4. developへのPRを開きます。サイトはdevelopから公開されるので、版を公開したあとにマージします。
+4. `main`へのPRを開きます。サイトは`main`から公開されるので、版を公開したあとにマージします。
 
 ベータ版では表を変えません。ベータ版を実機で確かめたときは、根拠の一覧の実機の記録にだけ足します。
 
-## 8. mainをdevelopへ戻す
+## 8. 公開後の片付け
 
-正式版を公開すると、「Release: back-merge pull request」（`release-back-merge.yml`）が`chore/merge-main-back-X.Y.Z`からdevelopへのPRを開きます。題は`chore(release): merge main (X.Y.Z) back into develop`です。ベータでは開きません。
+リリースは`release/X.Y`から出すため、`develop`への戻しPRはありません。
 
-1. このPRはActionsのトークンで開くので、チェックが自動では動きません。PRを一度閉じて開き直します（`gh pr close <番号> && gh pr reopen <番号>`）。
-2. 衝突したら、そのブランチの上で解きます。developの版を先に次の`-beta.N`へ進めていたときは、版の行はdevelopの側を残します。
-3. pull-requestスキルの「CIとマージの条件」を確かめ、マージコミットで統合します。
-4. developを次の`-beta.N`へ進めます（1のベータの手順）。
-
-PRが開かなかったときは、ジョブのSummaryにあるリンクから人がPRを開きます。リポジトリの設定でActionsにPRの作成を許していないと、ジョブはブランチを作ったところで止まります。
+1. `X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は、パッチ（`X.Y.Z`）のために`release/X.Y`を保持します。
+2. 次の系統の正式版を公開し、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
+3. `CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`を`release/X.Y`で書いた場合は、それらをPRで`main`へ取り込みます（手順7とまとめても構いません。Issue #1792の判断D4）。
 
 ## 9. リリースノート
 
@@ -297,4 +297,4 @@ PRが開かなかったときは、ジョブのSummaryにあるリンクから�
 1. 直前の安全な安定版（`v<前版>`）のリリースへ`make_latest=true`をPATCHし、`releases/latest`、安定版Workerの`/latest.json`、公式サイトのダウンロード先を前版へ戻します。
 2. ベータチャンネルへの配信も止めるときは、`updater-channels`ブランチの`beta/latest.json`を前版の`latest.json`で置き換えてpushします（`update-channels.yml`は自動で戻しません）。
 3. 問題のある版のリリースノート先頭に、問題の内容、配信停止中であること、すでに更新した利用者向けの案内を書き足します。
-4. 修正を`develop`へ入れたあと、ホットフィックス手順（`main`から`release/X.Y.(Z+1)`）で新しいパッチ版を公開します。
+4. 修正を`main`へ入れたあと、`release/X.Y`へcherry-pickして新しいパッチ版（`X.Y.(Z+1)`）を公開します。
