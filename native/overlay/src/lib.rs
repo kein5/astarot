@@ -17,6 +17,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(windows)]
+pub mod windows;
+
 /// Logical desktop overlay window classes managed by ASTAROT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum OverlayKind {
@@ -172,6 +177,51 @@ pub trait OverlayBackend: Send {
     fn set_click_through(&mut self, kind: OverlayKind, enabled: bool) -> Result<(), OverlayError>;
     fn close(&mut self, kind: OverlayKind) -> Result<(), OverlayError>;
     fn is_open(&self, kind: OverlayKind) -> bool;
+}
+
+impl OverlayBackend for Box<dyn OverlayBackend> {
+    fn capabilities(&self) -> OverlayCapabilities {
+        (**self).capabilities()
+    }
+
+    fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+        (**self).open(spec)
+    }
+
+    fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+        (**self).update(spec)
+    }
+
+    fn set_click_through(&mut self, kind: OverlayKind, enabled: bool) -> Result<(), OverlayError> {
+        (**self).set_click_through(kind, enabled)
+    }
+
+    fn close(&mut self, kind: OverlayKind) -> Result<(), OverlayError> {
+        (**self).close(kind)
+    }
+
+    fn is_open(&self, kind: OverlayKind) -> bool {
+        (**self).is_open(kind)
+    }
+}
+
+/// Constructs the OS-native overlay backend for the current platform, or returns an explicit
+/// [`OverlayError::Unsupported`] when the current OS/display server lacks a native backend.
+pub fn default_overlay_backend() -> Result<Box<dyn OverlayBackend>, OverlayError> {
+    #[cfg(windows)]
+    {
+        Ok(Box::new(windows::WindowsOverlayBackend::new()?))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::default_linux_backend()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        Err(OverlayError::Unsupported(
+            "OS-native overlay backend is only implemented for Windows and Linux X11",
+        ))
+    }
 }
 
 /// Validates that `caps` satisfies every window attribute required by `spec`.
