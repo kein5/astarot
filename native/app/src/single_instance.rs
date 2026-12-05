@@ -59,8 +59,9 @@ impl std::fmt::Debug for InstanceGuard {
 
 /// Attempts to acquire the single-instance lock for `app_id` (normally [`APP_IDENTIFIER`]).
 ///
-/// If another instance already owns the lock, forwards the current process's working directory
-/// and command-line arguments to it (on Windows) and returns [`SingleInstance::Secondary`].
+/// If another instance already owns the lock, sends a wake notification to it (Windows
+/// `WM_COPYDATA` or Linux D-Bus `org.SingleInstance.DBus.ExecuteCallback`) and returns
+/// [`SingleInstance::Secondary`].
 pub fn acquire(
     app_id: &str,
     state_dir: &Path,
@@ -73,9 +74,24 @@ pub fn acquire(
     }
     #[cfg(not(windows))]
     {
-        let _ = on_second_instance;
-        unix_impl::acquire(app_id, state_dir)
+        unix_impl::acquire(app_id, state_dir, on_second_instance)
     }
+}
+
+/// D-Bus well-known service name matching `tauri-plugin-single-instance` on Linux
+/// (`<app_id>.SingleInstance`).
+pub fn dbus_service_name(app_id: &str) -> String {
+    format!("{app_id}.SingleInstance")
+}
+
+/// D-Bus object path matching `tauri-plugin-single-instance` on Linux
+/// (`/<service_name with '.' -> '/' and '-' -> '_'>`).
+pub fn dbus_object_path(service_name: &str) -> String {
+    let mut path = service_name.replace('.', "/").replace('-', "_");
+    if !path.starts_with('/') {
+        path.insert(0, '/');
+    }
+    path
 }
 
 /// Restores and brings a top-level window matching `window_title` to the foreground (Windows).
@@ -429,20 +445,122 @@ mod win_impl {
 
 #[cfg(not(windows))]
 mod unix_impl {
-    use super::{InstanceGuard, SingleInstance};
+    use super::{InstanceGuard, SecondInstanceCallback, SingleInstance};
     use std::fs::{self, File, OpenOptions, TryLockError};
     use std::io;
     use std::path::Path;
 
+    #[cfg(target_os = "linux")]
+    struct DbusGuard {
+        connection: zbus::Connection,
+        service_name: String,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for DbusGuard {
+        fn drop(&mut self) {
+            let _ = zbus::block_on(self.connection.release_name(self.service_name.as_str()));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    struct SingleInstanceDbus {
+        callback: SecondInstanceCallback,
+    }
+
+    #[cfg(target_os = "linux")]
+    #[zbus::interface(name = "org.SingleInstance.DBus")]
+    impl SingleInstanceDbus {
+        fn execute_callback(&self, argv: Vec<String>, cwd: String) {
+            (self.callback)(argv, cwd);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    enum DbusAttempt {
+        Primary(DbusGuard),
+        Secondary { notified: bool },
+        Unavailable,
+    }
+
+    #[cfg(target_os = "linux")]
+    fn try_acquire_dbus(app_id: &str, on_second_instance: SecondInstanceCallback) -> DbusAttempt {
+        let service_name = super::dbus_service_name(app_id);
+        let object_path = super::dbus_object_path(&service_name);
+
+        zbus::block_on(async {
+            let iface = SingleInstanceDbus {
+                callback: on_second_instance,
+            };
+            let result = zbus::connection::Builder::session()
+                .name(service_name.as_str())
+                .replace_existing_names(false)
+                .allow_name_replacements(false)
+                .serve_at(object_path.as_str(), iface)
+                .build()
+                .await;
+
+            match result {
+                Ok(connection) => DbusAttempt::Primary(DbusGuard {
+                    connection,
+                    service_name,
+                }),
+                Err(zbus::Error::NameTaken) => {
+                    // Another instance (`src-tauri` or `astarot-app`) owns the well-known name.
+                    // Send a minimal empty wake payload to `ExecuteCallback` so the running
+                    // primary restores its window without exposing argv or cwd over D-Bus.
+                    let notified = match zbus::Connection::session().await {
+                        Ok(conn) => conn
+                            .call_method(
+                                Some(service_name.as_str()),
+                                object_path.as_str(),
+                                Some("org.SingleInstance.DBus"),
+                                "ExecuteCallback",
+                                &(Vec::<String>::new(), ""),
+                            )
+                            .await
+                            .is_ok(),
+                        Err(_) => false,
+                    };
+                    DbusAttempt::Secondary { notified }
+                }
+                Err(_) => DbusAttempt::Unavailable,
+            }
+        })
+    }
+
     pub(super) struct UnixGuard {
+        #[cfg(target_os = "linux")]
+        _dbus: Option<DbusGuard>,
         _file: File,
     }
 
-    pub(super) fn acquire(app_id: &str, state_dir: &Path) -> io::Result<SingleInstance> {
+    pub(super) fn acquire(
+        app_id: &str,
+        state_dir: &Path,
+        on_second_instance: SecondInstanceCallback,
+    ) -> io::Result<SingleInstance> {
+        #[cfg(target_os = "linux")]
+        let dbus_guard = match try_acquire_dbus(app_id, on_second_instance) {
+            DbusAttempt::Primary(guard) => Some(guard),
+            DbusAttempt::Secondary { notified } => {
+                return Ok(SingleInstance::Secondary { notified });
+            }
+            DbusAttempt::Unavailable => None,
+        };
+        #[cfg(not(target_os = "linux"))]
+        let _ = on_second_instance;
+
         fs::create_dir_all(state_dir)?;
         let sanitized: String = app_id
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let lock_path = state_dir.join(format!(".{sanitized}.instance.lock"));
         let file = OpenOptions::new()
@@ -453,9 +571,16 @@ mod unix_impl {
             .open(&lock_path)?;
         match file.try_lock() {
             Ok(()) => Ok(SingleInstance::Primary(InstanceGuard {
-                _inner: UnixGuard { _file: file },
+                _inner: UnixGuard {
+                    #[cfg(target_os = "linux")]
+                    _dbus: dbus_guard,
+                    _file: file,
+                },
             })),
-            Err(TryLockError::WouldBlock) => Ok(SingleInstance::Secondary { notified: false }),
+            Err(TryLockError::WouldBlock) => {
+                // Dropping `dbus_guard` here releases the D-Bus name before returning Secondary.
+                Ok(SingleInstance::Secondary { notified: false })
+            }
             Err(TryLockError::Error(err)) => Err(err),
         }
     }
@@ -476,9 +601,24 @@ mod tests {
     }
 
     #[test]
+    fn dbus_service_name_and_object_path_match_tauri_single_instance() {
+        let name = dbus_service_name(APP_IDENTIFIER);
+        assert_eq!(name, "io.github.kein5.astarot.SingleInstance");
+        assert_eq!(
+            dbus_object_path(&name),
+            "/io/github/kein5/astarot/SingleInstance"
+        );
+        assert_eq!(
+            dbus_object_path("com.vrct-vox.app.SingleInstance"),
+            "/com/vrct_vox/app/SingleInstance"
+        );
+    }
+
+    #[test]
     fn primary_lock_blocks_second_instance_and_releases_on_drop() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let unique_id = format!("io.github.kein5.astarot.test.{}", std::process::id());
+        // Prefix with 'p' so the bus name element does not start with a digit (D-Bus spec).
+        let unique_id = format!("io.github.kein5.astarot.test.p{}", std::process::id());
         let received = Arc::new(Mutex::new(Vec::<(Vec<String>, String)>::new()));
         let sink = Arc::clone(&received);
 
