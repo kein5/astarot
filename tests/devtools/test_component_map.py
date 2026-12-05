@@ -241,6 +241,9 @@ class ComponentMapFixtureTests(unittest.TestCase):
         self.data(DATA + '\n[unnamed]\npaths = ["native/beta", "native/beta"]\n')
         self.assertFails("path native/beta is listed twice")
 
+        self.data(DATA + '\n[unnamed]\npaths = ["native/./beta"]\n')
+        self.assertFails("must be a plain folder path")
+
     def test_workspace_members_are_compared_too(self):
         (self.root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/*"]\n', encoding="utf-8")
         self.package("crates/gamma", "astarot-gamma")

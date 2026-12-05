@@ -301,26 +301,30 @@ impl SettingsApp {
     pub fn save_now(&mut self) -> SaveOutcome {
         let outcome = self.config.try_save_now();
         self.poll_persistence_status();
-        match &outcome {
-            SaveOutcome::Saved => {
-                self.save_count += 1;
-                self.last_error = None;
-                self.status_tone = ReadoutTone::Active;
-                self.status_message = format!(
-                    "config.json へ即時保存しました（累計 {} 回）",
-                    self.save_count
-                );
-                self.refresh_config_rows();
-            }
-            SaveOutcome::LoadBlocked => {
-                self.active_save_failure = Some("load_failed".to_string());
-                self.status_tone = ReadoutTone::Failed;
-                self.status_message = format_save_failure_message("load_failed");
-            }
-            SaveOutcome::Failed { reason } => {
-                self.active_save_failure = Some(reason.clone());
-                self.status_tone = ReadoutTone::Failed;
-                self.status_message = format_save_failure_message(reason);
+        if let Some(reason) = self.active_save_failure.clone() {
+            self.status_tone = ReadoutTone::Failed;
+            self.status_message = format_save_failure_message(&reason);
+        } else {
+            match &outcome {
+                SaveOutcome::Saved => {
+                    self.save_count += 1;
+                    self.last_error = None;
+                    self.status_tone = ReadoutTone::Active;
+                    self.status_message = format!(
+                        "config.json へ即時保存しました（累計 {} 回）",
+                        self.save_count
+                    );
+                    self.refresh_config_rows();
+                }
+                SaveOutcome::LoadBlocked | SaveOutcome::Failed { .. } => {
+                    // Another save already recovered core's persistence state after this call
+                    // returned; keep the authoritative recovered status instead of resurrecting
+                    // the stale failure.
+                    self.last_error = None;
+                    self.status_tone = ReadoutTone::Active;
+                    self.status_message = "config.json への保存が回復しました".to_string();
+                    self.refresh_config_rows();
+                }
             }
         }
         outcome

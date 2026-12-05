@@ -264,7 +264,13 @@ def read_unnamed(root: Path, data: dict, named_paths: set[str], errors: list[str
     seen: set[str] = set()
     result: list[str] = []
     for path in raw:
-        if not path.strip() or path != path.strip() or not FOLDER.fullmatch(path) or ".." in path.split("/"):
+        if (
+            not path.strip()
+            or path != path.strip()
+            or not FOLDER.fullmatch(path)
+            or ".." in path.split("/")
+            or Path(path).as_posix() != path
+        ):
             errors.append(f"{where}: path '{path}' must be a plain folder path in the repository")
             continue
         if not (root / path).is_dir():

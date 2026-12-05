@@ -302,7 +302,7 @@ impl App for VrRoutesPanel {
 
                             ui.row().gap(8.0).children(|ui| {
                                 for vol in [50_i64, 100, 200] {
-                                    let b = ui.button(format!("TTS {vol}%")).small();
+                                    let b = ui.button(format!("TTS {vol}%")).small().disabled(locked);
                                     let b = if self.state.tts_volume_percent == vol {
                                         b.primary()
                                     } else {
@@ -315,7 +315,7 @@ impl App for VrRoutesPanel {
                             });
                             ui.row().gap(8.0).children(|ui| {
                                 for vol in [50_i64, 100, 200] {
-                                    let b = ui.button(format!("RVC {vol}%")).small();
+                                    let b = ui.button(format!("RVC {vol}%")).small().disabled(locked);
                                     let b = if self.state.rvc_volume_percent == vol {
                                         b.primary()
                                     } else {
@@ -355,11 +355,13 @@ impl App for VrRoutesPanel {
         if let Some(preset) = clicked_preset {
             self.state.apply_preset(preset);
         }
-        if let Some(vol) = clicked_tts_vol {
-            self.state.tts_volume_percent = vol;
-        }
-        if let Some(vol) = clicked_rvc_vol {
-            self.state.rvc_volume_percent = vol;
+        if !self.state.locked_by_desktop_settings {
+            if let Some(vol) = clicked_tts_vol {
+                self.state.tts_volume_percent = vol;
+            }
+            if let Some(vol) = clicked_rvc_vol {
+                self.state.rvc_volume_percent = vol;
+            }
         }
     }
 }

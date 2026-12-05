@@ -103,12 +103,12 @@ mod win_impl {
     use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         self as w32wm, AllowSetForegroundWindow, CREATESTRUCTW, CreateWindowExW, DefWindowProcW,
-        DestroyWindow, DispatchMessageW, FindWindowW, GWLP_USERDATA, GetMessageW,
-        GetWindowThreadProcessId, IsIconic, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
-        SMTO_NORMAL, SW_RESTORE, SW_SHOW, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
-        TranslateMessage, UnregisterClassW, WM_CLOSE, WM_COPYDATA, WM_CREATE, WM_DESTROY,
-        WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-        WS_OVERLAPPED,
+        DestroyWindow, DispatchMessageW, EnumWindows, FindWindowW, GWLP_USERDATA, GetMessageW,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, MSG,
+        PostMessageW, PostQuitMessage, RegisterClassExW, SMTO_NORMAL, SW_RESTORE, SW_SHOW,
+        SendMessageTimeoutW, SetForegroundWindow, ShowWindow, TranslateMessage, UnregisterClassW,
+        WM_CLOSE, WM_COPYDATA, WM_CREATE, WM_DESTROY, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_OVERLAPPED,
     };
 
     const WMCOPYDATA_SINGLE_INSTANCE_DATA: usize = 1542;
@@ -170,11 +170,20 @@ mod win_impl {
         }
 
         let (tx, rx) = mpsc::sync_channel::<isize>(1);
-        let pump_thread = thread::Builder::new()
+        let pump_thread = match thread::Builder::new()
             .name("astarot-single-instance".to_string())
             .spawn(move || {
                 run_message_loop(class_name, window_name, on_second_instance, tx);
-            })?;
+            }) {
+            Ok(handle) => handle,
+            Err(err) => {
+                unsafe {
+                    ReleaseMutex(hmutex);
+                    CloseHandle(hmutex);
+                }
+                return Err(err);
+            }
+        };
 
         let window = rx.recv().unwrap_or(0);
         Ok(SingleInstance::Primary(InstanceGuard {
@@ -206,20 +215,13 @@ mod win_impl {
                 AllowSetForegroundWindow(pid);
             }
 
-            let mut data = std::env::current_dir()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            for arg in std::env::args_os() {
-                data.push('\0');
-                data.push_str(&arg.to_string_lossy());
-            }
-
-            let bytes = data.as_bytes();
+            // Both `astarot-app` and `src-tauri` discard forwarded arguments/cwd and only restore
+            // the running window, so send a minimal empty wake payload rather than exposing
+            // command-line arguments or working directory over Windows messaging.
             let cds = COPYDATASTRUCT {
                 dwData: WMCOPYDATA_SINGLE_INSTANCE_DATA_NUL,
-                cbData: bytes.len() as u32,
-                lpData: bytes.as_ptr() as *mut _,
+                cbData: 0,
+                lpData: std::ptr::null_mut(),
             };
 
             let sent = SendMessageTimeoutW(
@@ -354,10 +356,44 @@ mod win_impl {
         }
     }
 
+    struct WindowSearch {
+        pid: u32,
+        target_title: Vec<u16>,
+        found: HWND,
+    }
+
+    unsafe extern "system" fn match_own_process_window(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let ctx = unsafe { &mut *(lparam as *mut WindowSearch) };
+        let mut win_pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut win_pid) };
+        if win_pid != ctx.pid {
+            return 1;
+        }
+        let len = unsafe { GetWindowTextLengthW(hwnd) };
+        if len <= 0 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (len as usize) + 1];
+        let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if copied > 0 && buf[..copied as usize] == ctx.target_title[..] {
+            ctx.found = hwnd;
+            return 0;
+        }
+        1
+    }
+
     pub(super) fn focus_window_by_title(window_title: &str) {
-        let wide = encode_wide(window_title);
+        let mut search = WindowSearch {
+            pid: std::process::id(),
+            target_title: window_title.encode_utf16().collect(),
+            found: std::ptr::null_mut(),
+        };
         unsafe {
-            let hwnd = FindWindowW(std::ptr::null(), wide.as_ptr());
+            EnumWindows(
+                Some(match_own_process_window),
+                &mut search as *mut WindowSearch as LPARAM,
+            );
+            let hwnd = search.found;
             if hwnd.is_null() {
                 return;
             }
@@ -468,7 +504,12 @@ mod tests {
                 #[cfg(windows)]
                 {
                     assert!(notified, "Windows secondary must notify primary via WM_COPYDATA");
-                    assert_eq!(received.lock().unwrap().len(), 1);
+                    let events = received.lock().unwrap();
+                    assert_eq!(events.len(), 1);
+                    assert!(
+                        events[0].0.is_empty() && events[0].1.is_empty(),
+                        "wake payload must not expose args/cwd"
+                    );
                 }
                 #[cfg(not(windows))]
                 let _ = notified;
