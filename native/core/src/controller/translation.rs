@@ -1280,6 +1280,36 @@ impl Core {
         history.items.drain(..excess);
     }
 
+    /// Initializes translation engines for direct in-process use: runs the same start-up
+    /// engine check as the backend and loads the local translation model when available.
+    pub fn prepare_translation(&self) -> Map<String, Value> {
+        let weight = self.config().read(keys::CTRANSLATE2_WEIGHT_TYPE);
+        let local_available = (self.services.translation.weight_available)(&weight);
+        let status = self.check_translation_engines(local_available);
+        if local_available {
+            let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if self.translation.local.loaded().is_none() {
+                let setup = self.local_setup();
+                let _ = self.translation.local.load(&setup);
+            }
+        }
+        status
+    }
+
+    /// Executes a single in-process text translation using the configured engine and weight
+    /// (falling back to the local translation engine on error, matching the message pipeline).
+    pub fn translate_text(
+        &self,
+        engine: &str,
+        weight: &str,
+        source: Option<&str>,
+        target: &str,
+        country: &str,
+        text: &str,
+    ) -> Result<Translated, String> {
+        self.translate(engine, weight, source, target, country, text, None, 0)
+    }
+
     /// `getTranslate`: the selected engine, then the local translation when it failed or
     /// lacked the languages. `Err` only when the GPU ran out of memory. `voices`: who spoke `text`
     /// (#1034), for the AI providers' prompt.

@@ -488,3 +488,61 @@ fn malformed_config_backup_path_is_surfaced_to_ui() {
 
     config.close();
 }
+
+#[test]
+fn settings_compute_device_selector_binds_to_enumerated_devices_and_reconciles_compute_type() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gpu = serde_json::json!({
+        "device": "directml",
+        "device_index": 0,
+        "device_name": "DirectML GPU 0",
+        "compute_types": ["auto", "float16", "int8"],
+        "restart_required": true
+    });
+    let env = Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::current(),
+        compute_devices: vec![Environment::cpu_device(), gpu],
+        devices: None,
+        websocket_token: Some("test-token".to_string()),
+    };
+    let config = Config::open_with(env, MemoryStore::new());
+    config
+        .write(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, "float32".to_string())
+        .expect("write float32 on cpu");
+
+    let mut app = SettingsApp::new(
+        Arc::clone(&config),
+        Platform::noop("0.8.0-cpui-test", true),
+        FontConfig::default(),
+    )
+    .with_close_config_on_exit(false)
+    .with_bench_disabled();
+
+    // Enumerated devices must populate SettingsApp directly (not hardcoded).
+    assert_eq!(app.compute_devices().len(), 2);
+    assert_eq!(app.compute_devices()[0].device, "cpu");
+    assert_eq!(app.compute_devices()[1].device, "directml");
+    assert!(app.compute_devices()[1].restart_required);
+
+    // Selecting DirectML (which does not list float32) reconciles compute type to "auto".
+    assert!(app.select_compute_device("directml", 0));
+    let stored = config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE);
+    assert_eq!(stored.device, "directml");
+    assert_eq!(stored.device_name, "DirectML GPU 0");
+    assert_eq!(config.read(keys::SELECTED_TRANSLATION_COMPUTE_TYPE), "auto");
+
+    // Selecting a supported compute type for DirectML persists cleanly; unsupported type is rejected.
+    assert!(app.select_compute_type("float16"));
+    assert_eq!(config.read(keys::SELECTED_TRANSLATION_COMPUTE_TYPE), "float16");
+    assert!(!app.select_compute_type("float32"));
+
+    let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+
+    config.close();
+}
