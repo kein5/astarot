@@ -6,7 +6,7 @@
 
 This page shows the packages of the Cargo workspace (`Cargo.toml`, [#1353](https://github.com/kein5/astarot/issues/1353)) and the dependencies between them, as their manifests give them, with the parts of ASTAROT that are not Cargo packages. The code names of the components and the repositories kept outside ASTAROT are on the [component map](component-map.md).
 
-The workspace has 32 packages, with 86 dependencies between them in the builds: 1 applies only on some systems and 1 is optional. The diagram draws 54 of them. The manifests also name 4 dev-dependencies or build-dependencies between packages of the workspace, which only the table lists.
+The workspace has 32 packages, with 86 dependencies between them in the builds: 1 applies only on some systems and 1 is optional. The diagram draws 54 of them. The manifests also name 5 dev-dependencies or build-dependencies between packages of the workspace, which only the table lists.
 
 ## Diagram
 
@@ -132,7 +132,7 @@ flowchart TB
 |---|---|---|---|---|---|
 | `astarot` | `src-tauri` | Entrypoints and workers | `astarot-app-identity`, `astarot-core`, `astarot-error-codes` |  |  |
 | `astarot-adapters` | `native/adapters` | Domain crates | `astarot-app-identity`, `astarot-net-transport` | `astarot-browser-core-bridge`, `astarot-core` |  |
-| `astarot-app` | `native/app` | Entrypoints and workers | `astarot-app-identity`, `astarot-core`, `astarot-platform`, `astarot-ui`, `segal-cpui` |  |  |
+| `astarot-app` | `native/app` | Entrypoints and workers | `astarot-app-identity`, `astarot-core`, `astarot-platform`, `astarot-ui`, `segal-cpui` |  | `astarot-translation` |
 | `astarot-app-identity` | `native/app-identity` | Foundation crates |  | `astarot`, `astarot-adapters`, `astarot-app`, `astarot-audio-routing`, `astarot-core`, `astarot-ocr-runtime`, `astarot-openvr-client`, `astarot-ops`, `astarot-server-runner`, `astarot-tts`, `astarot-voice-conversion`, `astarot-vr-overlay` |  |
 | `astarot-audio-routing` | `native/audio-routing` | Domain crates | `astarot-app-identity`, `astarot-error-codes`, `astarot-ops` | `astarot-browser-core-bridge`, `astarot-core`, `astarot-test-fakes`, `astarot-transcription`, `astarot-voice-conversion` |  |
 | `astarot-browser-core-bridge` | `native/browser-core-bridge` | Entrypoints and workers | `astarot-adapters`, `astarot-audio-routing`, `astarot-core`, `astarot-ops`, `astarot-test-fakes`, `astarot-transcription`, `astarot-translation`, `astarot-voice-conversion` |  |  |
@@ -202,7 +202,7 @@ The packages and their dependencies come from the Cargo manifests: `Cargo.toml` 
 
 Cargoのワークスペース（`Cargo.toml`、[#1353](https://github.com/kein5/astarot/issues/1353)）のパッケージと、その間の依存を、マニフェストに書いてあるとおりに示します。Cargoのパッケージでない、ASTAROTの部品も載せます。コンポーネントのコードネームと、ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にあります。
 
-ワークスペースのパッケージは32個で、ビルドで使うその間の依存は86本です。そのうち1本は一部のOSだけ、1本は任意です。図には54本を描きます。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も4本あり、表だけに載せます。
+ワークスペースのパッケージは32個で、ビルドで使うその間の依存は86本です。そのうち1本は一部のOSだけ、1本は任意です。図には54本を描きます。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も5本あり、表だけに載せます。
 
 ## 図
 
@@ -328,7 +328,7 @@ flowchart TB
 |---|---|---|---|---|---|
 | `astarot` | `src-tauri` | 入口とワーカー | `astarot-app-identity`、`astarot-core`、`astarot-error-codes` |  |  |
 | `astarot-adapters` | `native/adapters` | 機能のクレート | `astarot-app-identity`、`astarot-net-transport` | `astarot-browser-core-bridge`、`astarot-core` |  |
-| `astarot-app` | `native/app` | 入口とワーカー | `astarot-app-identity`、`astarot-core`、`astarot-platform`、`astarot-ui`、`segal-cpui` |  |  |
+| `astarot-app` | `native/app` | 入口とワーカー | `astarot-app-identity`、`astarot-core`、`astarot-platform`、`astarot-ui`、`segal-cpui` |  | `astarot-translation` |
 | `astarot-app-identity` | `native/app-identity` | 土台のクレート |  | `astarot`、`astarot-adapters`、`astarot-app`、`astarot-audio-routing`、`astarot-core`、`astarot-ocr-runtime`、`astarot-openvr-client`、`astarot-ops`、`astarot-server-runner`、`astarot-tts`、`astarot-voice-conversion`、`astarot-vr-overlay` |  |
 | `astarot-audio-routing` | `native/audio-routing` | 機能のクレート | `astarot-app-identity`、`astarot-error-codes`、`astarot-ops` | `astarot-browser-core-bridge`、`astarot-core`、`astarot-test-fakes`、`astarot-transcription`、`astarot-voice-conversion` |  |
 | `astarot-browser-core-bridge` | `native/browser-core-bridge` | 入口とワーカー | `astarot-adapters`、`astarot-audio-routing`、`astarot-core`、`astarot-ops`、`astarot-test-fakes`、`astarot-transcription`、`astarot-translation`、`astarot-voice-conversion` |  |  |

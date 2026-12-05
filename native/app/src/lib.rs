@@ -11,6 +11,10 @@ use std::sync::Arc;
 
 use astarot_core::config::secrets::{MemoryStore, SECRET_SETTINGS};
 use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+use astarot_core::controller::translation::Translated;
+use astarot_core::controller::{Core, Services};
+use astarot_core::dispatch::Output;
+use astarot_core::log::Log;
 use astarot_platform::Platform;
 use cpui::{Appearance, Options};
 use segal_cpui::{FontConfig, FontStrategy, SegalTheme};
@@ -52,64 +56,58 @@ pub fn resolve_folders(executable: &Path) -> AppFolders {
     }
 }
 
-/// Reads `state_dir/config.json` (best-effort) so that opening an existing profile without
-/// initializing ONNX Runtime preserves any previously saved GPU compute device instead of
-/// resetting `SELECTED_TRANSLATION_COMPUTE_DEVICE` back to CPU on startup.
-pub fn preserved_compute_devices(state_dir: &Path) -> Vec<Value> {
-    let mut devices = vec![Environment::cpu_device()];
-    let Some(saved) = read_saved_config_object(state_dir) else {
-        return devices;
-    };
-
-    let saved_compute_type = saved
-        .get("SELECTED_TRANSLATION_COMPUTE_TYPE")
-        .and_then(Value::as_str);
-
-    let mut push_device = |candidate: &Value| {
-        let Some(obj) = candidate.as_object() else {
-            return;
-        };
-        let (Some(dev), Some(idx), Some(name)) = (
-            obj.get("device").and_then(Value::as_str),
-            obj.get("device_index").and_then(Value::as_i64),
-            obj.get("device_name").and_then(Value::as_str),
-        ) else {
-            return;
-        };
-        let already_present = devices.iter().any(|existing| {
-            existing.get("device").and_then(Value::as_str) == Some(dev)
-                && existing.get("device_index").and_then(Value::as_i64) == Some(idx)
-                && existing.get("device_name").and_then(Value::as_str) == Some(name)
-        });
-        if already_present {
-            return;
-        }
-        let mut entry = obj.clone();
-        if !entry.get("compute_types").is_some_and(Value::is_array) {
-            let mut types = vec![Value::String("auto".to_string())];
-            if let Some(ct) = saved_compute_type
-                && !ct.is_empty()
-                && ct != "auto"
-            {
-                types.push(Value::String(ct.to_string()));
-            }
-            entry.insert("compute_types".to_string(), Value::Array(types));
-        }
-        devices.push(Value::Object(entry));
-    };
-
-    if let Some(list) = saved
-        .get("SELECTABLE_COMPUTE_DEVICE_LIST")
-        .and_then(Value::as_array)
-    {
-        for item in list {
-            push_device(item);
-        }
+/// Builds an [`Environment`] using the same shipped-library registration and real ONNX Runtime
+/// compute device enumeration (`use_libraries` + `compute_devices_for`) as the shipping Tauri host.
+pub fn build_environment(folders: &AppFolders, version: impl Into<String>) -> Environment {
+    astarot_core::shipped_libraries::use_libraries(&folders.app_dir, &folders.state_dir);
+    let compute_devices =
+        astarot_core::controller::translation::compute_devices_for(&folders.state_dir);
+    Environment {
+        version: version.into(),
+        state_dir: folders.state_dir.clone(),
+        app_dir: folders.app_dir.clone(),
+        data_dir: folders.data_dir.clone(),
+        platform: CorePlatform::current(),
+        compute_devices,
+        devices: None,
+        websocket_token: None,
     }
-    if let Some(selected) = saved.get("SELECTED_TRANSLATION_COMPUTE_DEVICE") {
-        push_device(selected);
-    }
-    devices
+}
+
+/// Minimal in-process [`Output`] sink used when invoking `astarot-core` directly without stdio IPC.
+struct HeadlessOutput;
+
+impl Output for HeadlessOutput {
+    fn answer(&self, _status: u16, _endpoint: Option<&str>, _result: &Value) {}
+    fn received(&self, _endpoint: &str, _data: &Value) {}
+    fn note(&self, _text: &str) {}
+}
+
+/// Instantiates [`astarot_core::controller::Core`] directly in-process over `config` and `services`
+/// without WebView IPC.
+pub fn open_core(config: Arc<Config>, services: Services) -> Arc<Core> {
+    Core::new(
+        config,
+        Arc::new(Log::disabled()),
+        Arc::new(HeadlessOutput),
+        services,
+    )
+}
+
+/// Executes a single in-process text translation through [`Core::translate_text`] using the
+/// active weight from `core.config()`.
+pub fn translate_text_in_process(
+    core: &Core,
+    engine: &str,
+    source: Option<&str>,
+    target: &str,
+    country: &str,
+    text: &str,
+) -> Result<Translated, String> {
+    let weight = core
+        .config()
+        .read(astarot_core::config::keys::CTRANSLATE2_WEIGHT_TYPE);
+    core.translate_text(engine, &weight, source, target, country, text)
 }
 
 /// Returns `true` when `state_dir/config.json` still contains non-empty legacy inline values
@@ -121,9 +119,9 @@ pub fn has_legacy_inline_secrets(state_dir: &Path) -> bool {
     let Some(saved) = read_saved_config_object(state_dir) else {
         return false;
     };
-    SECRET_SETTINGS.iter().any(|&key| {
-        saved.get(key).is_some_and(value_has_non_empty_secret)
-    })
+    SECRET_SETTINGS
+        .iter()
+        .any(|&key| saved.get(key).is_some_and(value_has_non_empty_secret))
 }
 
 fn value_has_non_empty_secret(value: &Value) -> bool {
@@ -137,23 +135,6 @@ fn value_has_non_empty_secret(value: &Value) -> bool {
 fn read_saved_config_object(state_dir: &Path) -> Option<Map<String, Value>> {
     let raw = std::fs::read_to_string(state_dir.join("config.json")).ok()?;
     serde_json::from_str::<Value>(&raw).ok()?.as_object().cloned()
-}
-
-/// Builds a lightweight [`Environment`] for opening `Config` directly in-process without starting
-/// ONNX Runtime or audio devices, while preserving any saved GPU compute device from an existing
-/// `config.json`.
-pub fn build_environment(folders: &AppFolders, version: impl Into<String>) -> Environment {
-    let compute_devices = preserved_compute_devices(&folders.state_dir);
-    Environment {
-        version: version.into(),
-        state_dir: folders.state_dir.clone(),
-        app_dir: folders.app_dir.clone(),
-        data_dir: folders.data_dir.clone(),
-        platform: CorePlatform::current(),
-        compute_devices,
-        devices: None,
-        websocket_token: None,
-    }
 }
 
 /// Opens `astarot_core::config::Config` directly in-process.
@@ -296,56 +277,133 @@ mod tests {
     }
 
     #[test]
-    fn opening_existing_profile_preserves_saved_gpu_compute_device() {
+    fn build_environment_enumerates_real_compute_devices_and_binds_settings_app() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let gpu_device = serde_json::json!({
-            "device": "cuda",
-            "device_index": 0,
-            "device_name": "NVIDIA GeForce RTX 3060 Ti",
-            "compute_types": ["auto", "float16", "int8"]
-        });
-        let initial_config = serde_json::json!({
-            "SELECTED_TRANSLATION_COMPUTE_DEVICE": gpu_device,
-            "SELECTED_TRANSLATION_COMPUTE_TYPE": "float16"
-        });
-        std::fs::write(
-            dir.path().join("config.json"),
-            serde_json::to_string_pretty(&initial_config).unwrap(),
-        )
-        .expect("write initial config");
-
         let folders = AppFolders {
             state_dir: dir.path().to_path_buf(),
             app_dir: dir.path().to_path_buf(),
             data_dir: dir.path().to_path_buf(),
         };
         let env = build_environment(&folders, "0.8.0-cpui");
-        assert!(env.compute_devices.iter().any(|d| d["device"] == "cuda"));
+        assert!(
+            env.compute_devices.iter().any(|d| d["device"] == "cpu"),
+            "compute_devices_for must always include at least CPU"
+        );
 
         let config = open_config(env, true);
-        let stored_device = config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE);
-        assert_eq!(stored_device.device, "cuda");
-        assert_eq!(stored_device.device_name, "NVIDIA GeForce RTX 3060 Ti");
-        assert_eq!(
-            config.read(keys::SELECTED_TRANSLATION_COMPUTE_TYPE),
-            "float16"
-        );
+        let listed = config.read(keys::SELECTABLE_COMPUTE_DEVICE_LIST);
+        assert!(!listed.is_empty());
 
-        config.save_now();
-        config.close();
-
-        let disk: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.path().join("config.json")).expect("read config"),
+        let app = astarot_ui::SettingsApp::new(
+            Arc::clone(&config),
+            Platform::noop("0.8.0-cpui", true),
+            FontConfig::default(),
         )
-        .expect("parse config");
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+
+        assert_eq!(app.compute_devices().len(), listed.len());
+        assert!(app.compute_devices().iter().any(|d| d.device == "cpu"));
+        config.close();
+    }
+
+    #[test]
+    fn in_process_text_translation_executes_via_local_and_http_providers() {
+        use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
+        use astarot_translation::fake::FakeProviders;
+        use astarot_translation::providers::Endpoints;
+        use std::sync::Mutex;
+
+        struct StubLocal {
+            loaded: Mutex<Option<LocalSetup>>,
+        }
+        impl LocalTranslation for StubLocal {
+            fn load(&self, setup: &LocalSetup) -> Result<(), LocalError> {
+                *self.loaded.lock().unwrap() = Some(setup.clone());
+                Ok(())
+            }
+            fn loaded(&self) -> Option<LocalSetup> {
+                self.loaded.lock().unwrap().clone()
+            }
+            fn translate(
+                &self,
+                text: &str,
+                source: &str,
+                target: &str,
+            ) -> Result<String, LocalError> {
+                Ok(format!("[local:{source}->{target}] {text}"))
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let fake = FakeProviders::start();
+        let deepl_key = "fake-deepl-test-key";
+        fake.key("/deepl", deepl_key);
+
+        let env = build_environment(&folders, "0.8.0-cpui");
+        let config = open_config(env, true);
+        let mut auth = config.read(keys::AUTH_KEYS);
+        auth.set("DeepL_API", Some(deepl_key));
+        config.write(keys::AUTH_KEYS, auth).expect("write auth key");
+
+        let stub_local: Arc<dyn LocalTranslation> = Arc::new(StubLocal {
+            loaded: Mutex::new(None),
+        });
+        let local_for_port = Arc::clone(&stub_local);
+        let mut services = Services::default();
+        services.translation.endpoints = Endpoints::all_at(&fake.url());
+        services.translation.weight_available = Arc::new(|_| true);
+        services.translation.local = Arc::new(move |_| Arc::clone(&local_for_port));
+
+        let core = open_core(Arc::clone(&config), services);
+        let engine_status = core.prepare_translation();
+        assert_eq!(engine_status.get("DeepL_API"), Some(&Value::Bool(true)));
+        assert_eq!(engine_status.get("CTranslate2"), Some(&Value::Bool(true)));
+        let loaded_setup = stub_local
+            .loaded()
+            .expect("prepare_translation must load local backend with enumerated compute device");
         assert_eq!(
-            disk["SELECTED_TRANSLATION_COMPUTE_DEVICE"]["device"],
-            Value::String("cuda".into())
+            loaded_setup.device,
+            config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE)
         );
+
+        // 1. Real HTTP provider round-trip (DeepL_API -> loopback FakeProviders -> Core::translate).
+        let http_reply = translate_text_in_process(
+            &core,
+            "DeepL_API",
+            Some("Japanese"),
+            "English",
+            "United States",
+            "こんにちは世界",
+        )
+        .expect("HTTP provider translation must succeed");
+        assert!(http_reply.success, "expected success: {http_reply:?}");
+        assert_eq!(http_reply.provenance, "translated");
         assert_eq!(
-            disk["SELECTED_TRANSLATION_COMPUTE_TYPE"],
-            Value::String("float16".into())
+            http_reply.text, "deepl:EN-US:こんにちは世界",
+            "HTTP provider translation must return the DeepL response without falling back to local"
         );
+
+        // 2. In-process local translation round-trip (CTranslate2 -> LocalTranslation).
+        let local_reply = translate_text_in_process(
+            &core,
+            "CTranslate2",
+            Some("Japanese"),
+            "English",
+            "United States",
+            "テスト翻訳",
+        )
+        .expect("local translation must succeed");
+        assert!(local_reply.success, "expected success: {local_reply:?}");
+        assert_eq!(local_reply.provenance, "translated");
+        assert_eq!(local_reply.text, "[local:ja->en] テスト翻訳");
+
+        config.close();
     }
 
     #[test]

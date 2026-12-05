@@ -1,4 +1,4 @@
-//! CPUI desktop entry point for ASTAROT (Phase 2 foundation).
+//! CPUI desktop entry point for ASTAROT (Phase 3).
 //!
 //! Disconnected from the shipping Tauri executable (`src-tauri`) per ADR-020 D5.
 
@@ -16,6 +16,10 @@ use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
+    // SAFETY: invoked at process start before any threads or ONNX Runtime initialization,
+    // matching `src-tauri/src/lib.rs` so ONNX Runtime never sends usage telemetry.
+    unsafe { astarot_core::shipped_libraries::disable_onnx_runtime_telemetry() };
+
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     let folders = resolve_folders(&executable);
 

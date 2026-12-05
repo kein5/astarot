@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{Config, SaveOutcome, keys, schema};
+use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_platform::Platform;
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
@@ -58,6 +58,8 @@ pub struct SettingsSnapshot {
     pub ui_scaling: u32,
     pub foreground: bool,
     pub tts_output_volume: i64,
+    pub compute_device_key: String,
+    pub compute_type: String,
     pub auto_clear_message_box: bool,
     pub show_resend_button: bool,
     pub check_software_updates: bool,
@@ -85,6 +87,13 @@ pub struct SettingsApp {
     // Editable fields synchronized with `astarot_core::config::Config`.
     llm_instructions: String,
     persisted_llm_instructions: String,
+    compute_devices: Vec<ComputeDevice>,
+    compute_device_options: Vec<(String, String)>,
+    selected_compute_device_key: String,
+    persisted_compute_device_key: String,
+    compute_type: String,
+    persisted_compute_type: String,
+    compute_type_options: Vec<(String, String)>,
     font_family: String,
     persisted_font_family: String,
     font_options: Vec<(String, String)>,
@@ -165,6 +174,13 @@ impl SettingsApp {
             bench: BenchHooks::from_env(),
             llm_instructions: String::new(),
             persisted_llm_instructions: String::new(),
+            compute_devices: Vec::new(),
+            compute_device_options: Vec::new(),
+            selected_compute_device_key: String::new(),
+            persisted_compute_device_key: String::new(),
+            compute_type: String::new(),
+            persisted_compute_type: String::new(),
+            compute_type_options: Vec::new(),
             font_family: String::new(),
             persisted_font_family: String::new(),
             font_options: Vec::new(),
@@ -225,6 +241,8 @@ impl SettingsApp {
             ui_scaling: self.ui_scaling,
             foreground: self.foreground,
             tts_output_volume: self.tts_output_volume,
+            compute_device_key: self.selected_compute_device_key.clone(),
+            compute_type: self.compute_type.clone(),
             auto_clear_message_box: self.auto_clear_message_box,
             show_resend_button: self.show_resend_button,
             check_software_updates: self.check_software_updates,
@@ -242,6 +260,41 @@ impl SettingsApp {
     /// Returns the active Segal theme (reflecting live UI scaling and reduced-motion preference).
     pub fn theme(&self) -> &SegalTheme {
         &self.theme
+    }
+
+    /// Returns the compute devices enumerated by core (`SELECTABLE_COMPUTE_DEVICE_LIST`).
+    pub fn compute_devices(&self) -> &[ComputeDevice] {
+        &self.compute_devices
+    }
+
+    /// Selects an enumerated compute device by `(device, device_index)` and writes it to `Config`.
+    /// Returns `false` if no enumerated device matches.
+    pub fn select_compute_device(&mut self, device: &str, device_index: u32) -> bool {
+        let Some(found) = self
+            .compute_devices
+            .iter()
+            .find(|d| d.device == device && d.device_index == device_index)
+        else {
+            return false;
+        };
+        self.selected_compute_device_key = compute_device_key(found);
+        self.commit_compute_device();
+        true
+    }
+
+    /// Selects a compute quantization type supported by the active compute device and writes it
+    /// to `Config`. Returns `false` if the type is not offered for the active device.
+    pub fn select_compute_type(&mut self, compute_type: &str) -> bool {
+        if !self
+            .compute_type_options
+            .iter()
+            .any(|(value, _)| value == compute_type)
+        {
+            return false;
+        }
+        self.compute_type = compute_type.to_string();
+        self.commit_compute_type();
+        true
     }
 
     /// Returns the formatted display string for a key in the settings overview list, if present.
@@ -341,6 +394,36 @@ impl SettingsApp {
         self.llm_instructions = translation.llm_instructions.clone();
         self.persisted_llm_instructions = translation.llm_instructions;
 
+        let raw_devices = self.config.read(keys::SELECTABLE_COMPUTE_DEVICE_LIST);
+        self.compute_devices = raw_devices.iter().map(ComputeDevice::from_stored).collect();
+        if self.compute_devices.is_empty() {
+            self.compute_devices.push(ComputeDevice::cpu());
+        }
+        self.compute_device_options = self
+            .compute_devices
+            .iter()
+            .map(|dev| (compute_device_key(dev), format_compute_device_label(dev)))
+            .collect();
+        let selected_device = translation.compute_device;
+        let selected_key = compute_device_key(&selected_device);
+        if !self
+            .compute_device_options
+            .iter()
+            .any(|(key, _)| key == &selected_key)
+        {
+            self.compute_devices.push(selected_device.clone());
+            self.compute_device_options.push((
+                selected_key.clone(),
+                format_compute_device_label(&selected_device),
+            ));
+        }
+        self.selected_compute_device_key = selected_key.clone();
+        self.persisted_compute_device_key = selected_key;
+        self.compute_type = translation.compute_type.clone();
+        self.persisted_compute_type = translation.compute_type;
+        self.compute_type_options =
+            build_compute_type_options(&selected_device.compute_types, &self.compute_type);
+
         self.font_family = appearance.font_family.clone();
         self.persisted_font_family = appearance.font_family;
         self.font_options = build_font_options(&self.font_family);
@@ -412,6 +495,95 @@ impl SettingsApp {
                 self.record_write_err(
                     keys::LLM_TRANSLATION_INSTRUCTIONS.name(),
                     "文字数上限超過または制御文字を含みます",
+                );
+            }
+        }
+    }
+
+    fn commit_compute_device(&mut self) {
+        if self.selected_compute_device_key == self.persisted_compute_device_key {
+            return;
+        }
+        let Some(chosen) = self
+            .compute_devices
+            .iter()
+            .find(|dev| compute_device_key(dev) == self.selected_compute_device_key)
+            .cloned()
+        else {
+            return;
+        };
+        match self
+            .config
+            .write(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE, chosen)
+        {
+            Ok(stored) => {
+                let key = compute_device_key(&stored);
+                self.selected_compute_device_key = key.clone();
+                self.persisted_compute_device_key = key;
+                // Reconcile compute type against the newly selected device's supported types.
+                let next_type = if stored.compute_types.iter().any(|t| t == &self.compute_type) {
+                    self.compute_type.clone()
+                } else if stored.compute_types.iter().any(|t| t == "auto") {
+                    "auto".to_string()
+                } else {
+                    stored
+                        .compute_types
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "auto".to_string())
+                };
+                if next_type != self.persisted_compute_type {
+                    if let Ok(saved_type) = self
+                        .config
+                        .write(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, next_type.clone())
+                    {
+                        self.compute_type = saved_type.clone();
+                        self.persisted_compute_type = saved_type;
+                    }
+                } else {
+                    self.compute_type = next_type;
+                }
+                self.compute_type_options =
+                    build_compute_type_options(&stored.compute_types, &self.compute_type);
+                let suffix = if stored.restart_required {
+                    "（反映には再起動が必要です）"
+                } else {
+                    ""
+                };
+                self.record_write_ok(format!(
+                    "翻訳演算デバイスを {} に変更しました{}",
+                    stored.device_name, suffix
+                ));
+            }
+            Err(_) => {
+                self.selected_compute_device_key = self.persisted_compute_device_key.clone();
+                self.record_write_err(
+                    keys::SELECTED_TRANSLATION_COMPUTE_DEVICE.name(),
+                    "演算デバイスの更新に失敗しました",
+                );
+            }
+        }
+    }
+
+    fn commit_compute_type(&mut self) {
+        if self.compute_type == self.persisted_compute_type {
+            return;
+        }
+        let next = self.compute_type.clone();
+        match self
+            .config
+            .write(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, next)
+        {
+            Ok(stored) => {
+                self.compute_type = stored.clone();
+                self.persisted_compute_type = stored.clone();
+                self.record_write_ok(format!("翻訳の計算精度を {stored} に変更しました"));
+            }
+            Err(_) => {
+                self.compute_type = self.persisted_compute_type.clone();
+                self.record_write_err(
+                    keys::SELECTED_TRANSLATION_COMPUTE_TYPE.name(),
+                    "計算精度の更新に失敗しました",
                 );
             }
         }
@@ -663,6 +835,8 @@ impl App for SettingsApp {
 
         // Apply mutations directly against `astarot_core::config::Config`.
         self.commit_llm_instructions();
+        self.commit_compute_device();
+        self.commit_compute_type();
         self.commit_font_family();
         self.commit_ui_scaling(ui);
 
@@ -788,8 +962,8 @@ impl SettingsApp {
             status_readout(ui, theme, ReadoutTone::Warning, &notice);
         }
 
-        // Group 1: IME text input & translation prompt (first focusable widget for Tab)
-        setting_group(ui, theme, "翻訳・日本語入力（IME 確認）", |ui| {
+        // Group 1: IME text input, translation prompt & enumerated compute devices (first focusable widget for Tab)
+        setting_group(ui, theme, "翻訳・日本語入力（IME・演算デバイス）", |ui| {
             setting_row(
                 ui,
                 theme,
@@ -798,6 +972,31 @@ impl SettingsApp {
                 |ui| {
                     ui.text_input(&mut self.llm_instructions)
                         .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
+                        .w_fill();
+                },
+            );
+
+            setting_row(
+                ui,
+                theme,
+                "翻訳演算デバイス",
+                Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）"),
+                |ui| {
+                    ui.select(
+                        &mut self.selected_compute_device_key,
+                        &self.compute_device_options,
+                    )
+                    .w_fill();
+                },
+            );
+
+            setting_row(
+                ui,
+                theme,
+                "計算精度",
+                Some("選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）"),
+                |ui| {
+                    ui.select(&mut self.compute_type, &self.compute_type_options)
                         .w_fill();
                 },
             );
@@ -1016,6 +1215,38 @@ pub fn format_unreadable_backup_message(backup_path: &Path) -> String {
         "破損した config.json を退避し既定値で起動しました。退避先: {}",
         backup_path.display()
     )
+}
+
+fn compute_device_key(device: &ComputeDevice) -> String {
+    format!("{}:{}:{}", device.device, device.device_index, device.device_name)
+}
+
+fn format_compute_device_label(device: &ComputeDevice) -> String {
+    if device.restart_required {
+        format!(
+            "{} ({}:{}) [再起動が必要]",
+            device.device_name, device.device, device.device_index
+        )
+    } else {
+        format!("{} ({}:{})", device.device_name, device.device, device.device_index)
+    }
+}
+
+fn build_compute_type_options(
+    supported: &[String],
+    current: &str,
+) -> Vec<(String, String)> {
+    let mut options: Vec<(String, String)> = supported
+        .iter()
+        .map(|t| (t.clone(), t.clone()))
+        .collect();
+    if options.is_empty() {
+        options.push(("auto".to_string(), "auto".to_string()));
+    }
+    if !current.is_empty() && !options.iter().any(|(v, _)| v == current) {
+        options.push((current.to_string(), format!("{current}（現在の設定）")));
+    }
+    options
 }
 
 fn build_font_options(current_family: &str) -> Vec<(String, String)> {
