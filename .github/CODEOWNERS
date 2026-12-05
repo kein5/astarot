@@ -76,8 +76,8 @@
 /native/ocr-runtime/src/models.rs @kein5
 /tools/translation_onnx/publish.py @kein5
 
-# The public pages: the user documentation, deployed to GitHub Pages when it reaches develop, and
-# the repository's front page, which shows the default branch (develop).
+# The public pages: the user documentation, deployed to GitHub Pages when it reaches main, and
+# the repository's front page, which shows the default branch (main).
 /site/ @kein5
 /.github/workflows/pages.yml @kein5
 /README.md @kein5
