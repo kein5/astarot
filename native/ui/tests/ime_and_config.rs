@@ -17,8 +17,8 @@ use astarot_core::config::{Config, Environment, Platform as CorePlatform, SaveOu
 use astarot_platform::Platform;
 use astarot_ui::settings::{format_save_failure_message, format_scaling_label};
 use astarot_ui::SettingsApp;
-use cpui::{Context, Key, Offscreen};
-use segal_cpui::{FontConfig, ReadoutTone, SegalTheme};
+use cpui::{App, Color, Context, FontWeight, Key, Offscreen};
+use segal_cpui::{FontConfig, FontStrategy, ReadoutTone, SegalTheme};
 
 fn open_temp_config(dir: &Path) -> Arc<Config> {
     let env = Environment {
@@ -485,6 +485,169 @@ fn malformed_config_backup_path_is_surfaced_to_ui() {
     let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
+
+    config.close();
+}
+
+#[test]
+fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_from_body_regular() {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("repository root");
+    let expected_font = repo_root.join("fonts").join("NotoSansJP[wght].ttf");
+    assert!(
+        expected_font.is_file(),
+        "bundled variable font must exist at {}",
+        expected_font.display()
+    );
+
+    let strategy = FontStrategy::discover_bundled_in(&[repo_root]);
+    assert_eq!(
+        strategy,
+        FontStrategy::FontFile {
+            path: expected_font.clone(),
+            fallback_os: true,
+        },
+        "discover_bundled_in must select fonts/NotoSansJP[wght].ttf"
+    );
+
+    // 1. Render SettingsApp with bundled Noto Sans JP under the exact Phase 2 sample conditions
+    //    (860x640 logical px, 1.25 scale, Dark Studio, reduced motion).
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let font_config = FontConfig::default().with_strategy(strategy);
+    let font_set = font_config.to_cpui_font_set();
+    assert!(
+        font_config.summary_ja().contains("NotoSansJP[wght].ttf"),
+        "summary must report bundled font: {}",
+        font_config.summary_ja()
+    );
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+
+    let mut bundled_target =
+        Offscreen::with_fonts(860.0, 640.0, 1.25, &font_set).expect("offscreen with bundled font");
+    let mut ctx = Context::new(theme.to_cpui_theme());
+    let mut app = SettingsApp::new(Arc::clone(&config), platform, font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let out = ctx.frame(&mut bundled_target, &mut app);
+    assert!(out.drawn, "settings screen must draw with bundled Noto Sans JP");
+    let bundled_snap = bundled_target.snapshot();
+    let bg_pixel = bundled_snap.pixels[0];
+    let non_bg_pixels = bundled_snap
+        .pixels
+        .iter()
+        .filter(|&&px| px != bg_pixel)
+        .count();
+    assert!(
+        non_bg_pixels > 10_000,
+        "settings screen must render substantive UI pixels, got {non_bg_pixels}"
+    );
+    maybe_dump_ppm("font_01_settings_noto_sans_jp", &bundled_target);
+
+    // 2. Measure ink coverage of identical Japanese text across Thin (100), Regular (400 / body),
+    //    and Bold (700 / heading) using ONLY fonts/NotoSansJP[wght].ttf (`fallback_os: false`).
+    struct TextSampleApp {
+        text: &'static str,
+        weight: FontWeight,
+    }
+    impl App for TextSampleApp {
+        fn ui(&mut self, ui: &mut cpui::Ui<'_>) {
+            ui.text(self.text)
+                .text_size(24.0)
+                .font_weight(self.weight)
+                .text_color(Color::hex(0xffffff));
+        }
+    }
+
+    let font_only_set = FontConfig::default()
+        .with_strategy(FontStrategy::FontFile {
+            path: expected_font,
+            fallback_os: false,
+        })
+        .to_cpui_font_set();
+
+    let sample_text = "設定・音声認識・翻訳・字幕オーバーレイ";
+    let measure_ink = |weight: FontWeight, dump_name: &str| -> (u64, usize) {
+        let mut target =
+            Offscreen::with_fonts(640.0, 96.0, 1.25, &font_only_set).expect("sample offscreen");
+        let mut sample_ctx = Context::new(theme.to_cpui_theme());
+        let mut sample_app = TextSampleApp {
+            text: sample_text,
+            weight,
+        };
+        assert!(sample_ctx.frame(&mut target, &mut sample_app).drawn);
+        maybe_dump_ppm(dump_name, &target);
+        let snap = target.snapshot();
+        let bg = snap.pixels[0];
+        let bg_r = i32::try_from((bg >> 16) & 0xff).unwrap_or(0);
+        let bg_g = i32::try_from((bg >> 8) & 0xff).unwrap_or(0);
+        let bg_b = i32::try_from(bg & 0xff).unwrap_or(0);
+        let mut ink_sum: u64 = 0;
+        let mut lit_pixels: usize = 0;
+        for &argb in &snap.pixels {
+            if argb == bg {
+                continue;
+            }
+            let r = i32::try_from((argb >> 16) & 0xff).unwrap_or(0);
+            let g = i32::try_from((argb >> 8) & 0xff).unwrap_or(0);
+            let b = i32::try_from(argb & 0xff).unwrap_or(0);
+            let delta = ((r - bg_r).abs() + (g - bg_g).abs() + (b - bg_b).abs()) as u64;
+            if delta > 0 {
+                ink_sum += delta;
+                lit_pixels += 1;
+            }
+        }
+        (ink_sum, lit_pixels)
+    };
+
+    let (ink_thin, px_thin) = measure_ink(FontWeight::THIN, "font_02_weight_100_thin");
+    let (ink_regular, px_regular) = measure_ink(FontWeight::NORMAL, "font_03_weight_400_regular");
+    let (ink_bold, px_bold) = measure_ink(FontWeight::BOLD, "font_04_weight_700_bold");
+
+    assert!(
+        ink_thin > 0 && px_thin > 500,
+        "Thin (100) Japanese glyphs must render from NotoSansJP[wght].ttf: ink={ink_thin}, px={px_thin}"
+    );
+    assert!(
+        ink_regular > ink_thin * 13 / 10,
+        "Regular (400 / body) must be clearly heavier than Thin (100), confirming cpui pins wght=400 instead of the font's 100 default: regular={ink_regular}, thin={ink_thin}"
+    );
+    assert!(
+        ink_bold > ink_regular * 12 / 10,
+        "Bold (700 / heading) must be clearly heavier than Regular (400 / body): bold={ink_bold}, regular={ink_regular}"
+    );
+
+    if let Ok(shot_dir) = std::env::var("ASTAROT_CPUI_IME_SHOTS_DIR") {
+        let report = format!(
+            concat!(
+                "{{\n",
+                "  \"window\": [860.0, 640.0],\n",
+                "  \"scale\": 1.25,\n",
+                "  \"settings_non_bg_pixels\": {},\n",
+                "  \"sample_text\": \"{}\",\n",
+                "  \"thin_100\": {{\"ink_sum\": {}, \"lit_pixels\": {}}},\n",
+                "  \"regular_400\": {{\"ink_sum\": {}, \"lit_pixels\": {}}},\n",
+                "  \"bold_700\": {{\"ink_sum\": {}, \"lit_pixels\": {}}},\n",
+                "  \"regular_to_thin_ratio\": {:.3},\n",
+                "  \"bold_to_regular_ratio\": {:.3}\n",
+                "}}\n"
+            ),
+            non_bg_pixels,
+            sample_text,
+            ink_thin,
+            px_thin,
+            ink_regular,
+            px_regular,
+            ink_bold,
+            px_bold,
+            ink_regular as f64 / ink_thin as f64,
+            ink_bold as f64 / ink_regular as f64,
+        );
+        let _ = std::fs::write(Path::new(&shot_dir).join("font_mechanical_report.json"), report);
+    }
 
     config.close();
 }

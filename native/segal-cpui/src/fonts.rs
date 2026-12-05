@@ -56,7 +56,12 @@ pub const PRESET_JAPANESE_FAMILIES: &[(&str, &str)] = &[
 
 /// Candidate filenames probed inside `<app_dir>/fonts/` or `<data_dir>/fonts/` when locating a
 /// bundled Japanese UI typeface at startup.
+///
+/// The bundled variable font (`NotoSansJP[wght].ttf`, weights 100–900 in a single file) is probed
+/// first, followed by alternate variable/static filenames for local overrides.
 pub const BUNDLED_FONT_CANDIDATES: &[&str] = &[
+    "NotoSansJP[wght].ttf",
+    "NotoSansJP-VF.ttf",
     "IBMPlexSansJP-Regular.ttf",
     "IBMPlexSansJP-Regular.otf",
     "NotoSansJP-Regular.ttf",
@@ -357,7 +362,7 @@ mod tests {
         ));
         let fonts_dir = root.join("fonts");
         std::fs::create_dir_all(&fonts_dir).expect("create fonts dir");
-        let bundled = fonts_dir.join("IBMPlexSansJP-Regular.ttf");
+        let bundled = fonts_dir.join("NotoSansJP[wght].ttf");
         std::fs::write(&bundled, b"dummy").expect("write dummy font");
 
         let strategy = FontStrategy::discover_bundled_in(&[root.as_path()]);
@@ -370,5 +375,22 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discover_bundled_in_finds_repository_noto_sans_jp_variable_font() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("repository root");
+        let strategy = FontStrategy::discover_bundled_in(&[repo_root]);
+        let expected = repo_root.join("fonts").join("NotoSansJP[wght].ttf");
+        assert_eq!(
+            strategy,
+            FontStrategy::FontFile {
+                path: expected,
+                fallback_os: true,
+            }
+        );
     }
 }
