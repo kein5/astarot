@@ -46,7 +46,7 @@ def _compile_pattern(pattern: str) -> re.Pattern[str]:
     """Compile a GitHub Actions `paths` glob (where `*` does not cross `/` and `/**` matches a subtree)."""
     if pattern.endswith("/**"):
         prefix = re.escape(pattern[:-2])
-        return re.compile(rf"\A{prefix}.+\Z")
+        return re.compile(rf"\A{prefix}.+\Z", re.DOTALL)
     parts = []
     for char in pattern:
         if char == "*":
@@ -55,7 +55,7 @@ def _compile_pattern(pattern: str) -> re.Pattern[str]:
             parts.append(r"[^/]")
         else:
             parts.append(re.escape(char))
-    return re.compile(r"\A" + "".join(parts) + r"\Z")
+    return re.compile(r"\A" + "".join(parts) + r"\Z", re.DOTALL)
 
 
 _COMPILED = tuple((pattern, _compile_pattern(pattern)) for pattern in LINUX_CANDIDATE_PATHS)
@@ -82,11 +82,15 @@ def changed_files(root: Path, base: str, head: str) -> list[str] | None:
         return None
     diff = subprocess.run(
         ["git", "-C", str(root), "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", base, head],
-        capture_output=True, text=True, encoding="utf-8", check=False,
+        capture_output=True, check=False,
     )
     if diff.returncode != 0:
         return None
-    return [entry for entry in diff.stdout.split("\0") if entry]
+    try:
+        decoded = diff.stdout.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return [entry for entry in decoded.split("\0") if entry]
 
 
 def main(argv: list[str] | None = None) -> int:

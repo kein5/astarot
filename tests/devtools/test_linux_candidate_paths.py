@@ -39,6 +39,7 @@ class PathMatchingTests(unittest.TestCase):
             "docs/internals/licensing.md",
             "LICENSE",
             "NOTICE.md",
+            "src-ui/a\nb.ts",
         ):
             with self.subTest(path=path):
                 self.assertIsNotNone(subject.matches_linux_candidate(path))
@@ -135,6 +136,16 @@ class GitDiffCLITests(unittest.TestCase):
 
     def test_non_merge_commit_fails_open(self):
         code, out, err = self.run_cli()
+        self.assertEqual((code, out), (0, "run=true"))
+        self.assertIn("failing open", err)
+
+    def test_non_utf8_diff_output_fails_open(self):
+        from unittest import mock
+
+        parents_ok = subprocess.CompletedProcess([], 0, stdout="aaa bbb ccc\n", stderr="")
+        bad_bytes = subprocess.CompletedProcess([], 0, stdout=b"src-ui/\xff.ts\x00", stderr=b"")
+        with mock.patch.object(subject.subprocess, "run", side_effect=[parents_ok, bad_bytes]):
+            code, out, err = self.run_cli()
         self.assertEqual((code, out), (0, "run=true"))
         self.assertIn("failing open", err)
 
