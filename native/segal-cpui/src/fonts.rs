@@ -5,10 +5,11 @@
 //! [`cpui::FontSet`] through [`cpui::Options::fonts`] so Japanese glyphs render with Japanese
 //! typefaces.
 //!
-//! The adopted font strategy is bundling a Japanese UI typeface (`FontStrategy::BundledBytes` or
-//! `FontStrategy::FontFile` discovered from the app's `fonts/` directory), with platform Japanese
-//! OS fonts (`FontStrategy::OsJapanese`) as fallback for missing glyphs and for Phase 1 builds
-//! before the concrete typeface asset is packaged.
+//! The adopted font strategy places the unmodified variable font `NotoSansJP[wght].ttf`
+//! (weights 100–900 in a single external file) under `fonts/`, discovered at startup via
+//! [`FontStrategy::discover_bundled_in`] (`FontStrategy::FontFile`), with platform Japanese OS
+//! fonts (`FontStrategy::OsJapanese`) as fallback for missing glyphs and when no external font
+//! folder is present.
 
 use std::path::{Path, PathBuf};
 
