@@ -738,9 +738,15 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         .id
         .clone();
     realtime.select_mic_device(&mic_b_id);
-    wait_until(Duration::from_secs(5), "selected mic B", || {
-        realtime.snapshot().selected_mic_name == "Mic B"
-    });
+    wait_until_dbg(
+        Duration::from_secs(5),
+        "selected mic B with auto_mic_select disabled",
+        || {
+            let s = realtime.snapshot();
+            s.selected_mic_name == "Mic B" && !s.auto_mic_select
+        },
+        || format!("{:?}", realtime.snapshot()),
+    );
 
     realtime.set_translation_enabled(true);
     wait_until_dbg(
@@ -780,10 +786,13 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
 
     wait_until_dbg(
         Duration::from_secs(10),
-        "translated state",
+        "translated state and caption overlay update",
         || {
             let s = realtime.snapshot();
-            s.phase == RealtimePhase::Translated && s.utterance_count >= 1
+            s.phase == RealtimePhase::Translated
+                && s.utterance_count >= 1
+                && s.caption_overlay_open
+                && s.caption_updates >= 1
         },
         || {
             format!(
@@ -900,6 +909,10 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     }
 
     realtime.shutdown();
+    assert!(
+        !realtime.is_ready(),
+        "is_ready() must return false after shutdown"
+    );
 }
 
 #[test]
@@ -986,6 +999,10 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     assert!(ctx.frame(&mut target, &mut app).drawn);
 
     realtime.shutdown();
+    assert!(
+        !realtime.is_ready(),
+        "is_ready() must return false after shutdown"
+    );
 }
 
 #[test]
@@ -1044,4 +1061,8 @@ fn host_audio_device_enumeration_initializes_without_auto_starting_mic() {
     }
 
     realtime.shutdown();
+    assert!(
+        !realtime.is_ready(),
+        "is_ready() must return false after shutdown"
+    );
 }

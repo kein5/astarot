@@ -40,7 +40,9 @@ pub enum RealtimePhase {
     Listening,
     /// At least one utterance has been translated and delivered through the pipeline.
     Translated,
-    /// Pipeline was explicitly stopped by the user.
+    /// User requested stop (`/set/disable/transcription_send`) and core teardown is in progress.
+    Stopping,
+    /// Pipeline was explicitly stopped and acknowledged by core.
     Stopped,
     /// Pipeline encountered a device, engine, or output error.
     Error,
@@ -55,6 +57,7 @@ impl RealtimePhase {
             Self::Starting => "開始中",
             Self::Listening => "認識中",
             Self::Translated => "翻訳済み",
+            Self::Stopping => "停止中",
             Self::Stopped => "停止",
             Self::Error => "エラー",
         }
@@ -91,16 +94,23 @@ pub struct RealtimeSnapshot {
     pub latest_translation: String,
     pub latest_caption: String,
     pub utterance_count: u64,
+    pub mute_sync_notice: Option<String>,
     pub last_error: Option<String>,
     pub backend_exit_code: Option<i32>,
 }
 
 struct SharedState {
     snapshot: RealtimeSnapshot,
+    latest_caption_item_id: Option<String>,
     waker: Option<Waker>,
 }
 
-type CaptionOverlaySlot = Arc<Mutex<Option<OverlayManager<Box<dyn OverlayBackend>>>>>;
+struct CaptionOverlayState {
+    manager: Option<OverlayManager<Box<dyn OverlayBackend>>>,
+    enabled: bool,
+}
+
+type CaptionOverlaySlot = Arc<Mutex<CaptionOverlayState>>;
 
 /// In-process controller driving `astarot_core::Backend` and `astarot-overlay`'s Caption window.
 pub struct RealtimeController {
@@ -146,15 +156,20 @@ impl RealtimeController {
             latest_translation: String::new(),
             latest_caption: String::new(),
             utterance_count: 0,
+            mute_sync_notice: None,
             last_error: None,
             backend_exit_code: None,
         };
 
         let state = Arc::new(Mutex::new(SharedState {
             snapshot: initial,
+            latest_caption_item_id: None,
             waker: None,
         }));
-        let caption_overlay = Arc::new(Mutex::new(overlay_manager));
+        let caption_overlay = Arc::new(Mutex::new(CaptionOverlayState {
+            manager: overlay_manager,
+            enabled: overlay_available,
+        }));
         let shutting_down = Arc::new(AtomicBool::new(false));
 
         let line_state = Arc::clone(&state);
@@ -188,6 +203,34 @@ impl RealtimeController {
         };
 
         let backend = Backend::start(options, sink);
+
+        // Sync `tts_enabled` / `tts_generation` immediately when a bundled speech server stops or
+        // crashes (`Voice::server_ended` disables TTS without emitting a push line). Registered
+        // after `Backend::start` so it runs strictly after `Voice`'s own `on_end` listener.
+        {
+            let weak_dispatcher = Arc::downgrade(backend.dispatcher());
+            let end_state = Arc::clone(&state);
+            let end_shutting_down = Arc::clone(&shutting_down);
+            backend.core().speech_servers().on_end(Arc::new(move |_| {
+                if end_shutting_down.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(dispatcher) = weak_dispatcher.upgrade() {
+                    let reply = dispatcher.call(Some("/get/data/voice_status"), &Value::Null);
+                    if reply.status == 200 {
+                        let waker = {
+                            let mut guard =
+                                end_state.lock().unwrap_or_else(|e| e.into_inner());
+                            apply_voice_status(&mut guard.snapshot, &reply.result);
+                            guard.waker.clone()
+                        };
+                        if let Some(waker) = waker {
+                            waker.wake();
+                        }
+                    }
+                }
+            }));
+        }
 
         // Seed persisted toggle values immediately from `Config` (available synchronously right
         // after `Backend::start` returns, before `core.init()` completes).
@@ -234,6 +277,11 @@ impl RealtimeController {
             .clone()
     }
 
+    /// Returns `true` when `core.init()` has completed and the backend has not begun shutting down.
+    pub fn is_ready(&self) -> bool {
+        self.backend.is_ready()
+    }
+
     /// Waits up to `timeout` for `core.init()` to finish opening endpoints.
     pub fn wait_ready(&self, timeout: Duration) -> bool {
         self.backend.wait_ready(timeout)
@@ -274,37 +322,44 @@ impl RealtimeController {
             .send_request("/set/enable/transcription_send", None);
     }
 
-    /// Stops microphone recognition, immediately halts queued TTS playback, and hides Caption overlay.
+    /// Requests microphone recognition teardown, immediately halts queued TTS playback, and hides
+    /// Caption overlay. Transitions to `Stopping` until core acknowledges `/set/disable/transcription_send`.
     pub fn stop_mic_pipeline(&self) {
-        self.backend
-            .send_request("/set/disable/transcription_send", None);
-        self.backend.send_request("/run/stop_voice", None);
         self.hide_caption_overlay();
         let waker = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.snapshot.mic_active = false;
-            guard.snapshot.phase = RealtimePhase::Stopped;
+            guard.snapshot.phase = RealtimePhase::Stopping;
             guard.waker.clone()
         };
         if let Some(waker) = waker {
             waker.wake();
         }
+        self.backend
+            .send_request("/set/disable/transcription_send", None);
+        self.backend.send_request("/run/stop_voice", None);
     }
 
-    /// Selects a microphone device by its enumerated ID (disabling auto-select inside `AudioDevices`).
+    /// Selects a microphone device by its enumerated ID and disables `auto_mic_select` so both
+    /// recorder and realtime `capture_endpoint` paths open the user-chosen microphone rather than
+    /// the OS default.
     pub fn select_mic_device(&self, id_or_name: &str) {
         let trimmed = id_or_name.trim();
         if trimmed.is_empty() {
             return;
         }
-        let has_id_match = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .snapshot
-            .mic_options
-            .iter()
-            .any(|opt| opt.id == trimmed && !opt.id.is_empty());
+        let (has_id_match, auto_select_on) = {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let matched = guard
+                .snapshot
+                .mic_options
+                .iter()
+                .any(|opt| opt.id == trimmed && !opt.id.is_empty());
+            (matched, guard.snapshot.auto_mic_select)
+        };
+        if auto_select_on {
+            self.backend
+                .send_request("/set/disable/auto_mic_select", None);
+        }
         let val = json!(trimmed);
         if has_id_match {
             self.backend
@@ -370,17 +425,27 @@ impl RealtimeController {
     }
 
     /// Enables or disables forwarding recognized/translated captions to `astarot-overlay`.
+    ///
+    /// Serializes `enabled` state changes with `show`/`hide` under `caption_overlay`'s mutex so
+    /// an in-flight caption update cannot reopen the window after disabling.
     pub fn set_caption_overlay_enabled(&self, enabled: bool) {
-        let pending_caption = {
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.snapshot.caption_overlay_enabled = enabled;
-            if enabled && !guard.snapshot.latest_caption.is_empty() {
-                Some(guard.snapshot.latest_caption.clone())
-            } else {
-                None
-            }
-        };
         if enabled {
+            {
+                let mut overlay = self
+                    .caption_overlay
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                overlay.enabled = true;
+            }
+            let pending_caption = {
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.snapshot.caption_overlay_enabled = true;
+                if !guard.snapshot.latest_caption.is_empty() {
+                    Some(guard.snapshot.latest_caption.clone())
+                } else {
+                    None
+                }
+            };
             if let Some(text) = pending_caption {
                 push_caption_to_overlay(
                     &text,
@@ -390,7 +455,28 @@ impl RealtimeController {
                 );
             }
         } else {
-            self.hide_caption_overlay();
+            let hide_result = {
+                let mut overlay = self
+                    .caption_overlay
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                overlay.enabled = false;
+                overlay
+                    .manager
+                    .as_mut()
+                    .map(|mgr| mgr.hide(OverlayKind::Caption))
+            };
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.snapshot.caption_overlay_enabled = false;
+            match hide_result {
+                Some(Ok(())) | None => {
+                    guard.snapshot.caption_overlay_open = false;
+                }
+                Some(Err(err)) => {
+                    guard.snapshot.caption_overlay_open = false;
+                    guard.snapshot.caption_overlay_note = Some(err.to_string());
+                }
+            }
         }
         let waker = self
             .state
@@ -413,24 +499,32 @@ impl RealtimeController {
         if self.shutting_down.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.hide_caption_overlay();
         {
-            let mut guard = self
+            let mut overlay = self
                 .caption_overlay
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let _ = guard.take();
+            overlay.enabled = false;
+            if let Some(mgr) = overlay.manager.as_mut() {
+                let _ = mgr.hide(OverlayKind::Caption);
+            }
+            let _ = overlay.manager.take();
+        }
+        {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.snapshot.caption_overlay_open = false;
         }
         let _ = self.backend.kill_and_wait(Duration::from_secs(3));
     }
 
     fn hide_caption_overlay(&self) {
         let result = {
-            let mut guard = self
+            let mut overlay = self
                 .caption_overlay
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            guard
+            overlay
+                .manager
                 .as_mut()
                 .map(|mgr| mgr.hide(OverlayKind::Caption))
         };
@@ -522,15 +616,7 @@ fn push_caption_to_overlay(
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
 ) {
-    if shutting_down.load(Ordering::SeqCst) {
-        return;
-    }
-    let enabled = state
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .snapshot
-        .caption_overlay_enabled;
-    if !enabled || caption.trim().is_empty() {
+    if shutting_down.load(Ordering::SeqCst) || caption.trim().is_empty() {
         return;
     }
 
@@ -540,16 +626,21 @@ fn push_caption_to_overlay(
         truncate_chars(caption, MAX_CAPTION_TITLE_CHARS)
     );
 
+    // Check `enabled` and `shutting_down` under the same mutex that serializes `hide()` on disable
+    // and shutdown, so a concurrent disable can never be undone by an in-flight `show()`.
     let outcome = {
-        let mut guard = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
-        if shutting_down.load(Ordering::SeqCst) {
-            None
-        } else {
-            guard.as_mut().map(|mgr| mgr.show(&spec))
+        let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
+        if shutting_down.load(Ordering::SeqCst) || !overlay.enabled {
+            return;
         }
+        overlay.manager.as_mut().map(|mgr| mgr.show(&spec))
     };
 
     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.snapshot.caption_overlay_enabled || shutting_down.load(Ordering::SeqCst) {
+        guard.snapshot.caption_overlay_open = false;
+        return;
+    }
     match outcome {
         Some(Ok(())) => {
             guard.snapshot.caption_overlay_open = true;
@@ -585,7 +676,11 @@ fn handle_backend_line(
 
     let waker = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-        let snap = &mut guard.snapshot;
+        let SharedState {
+            snapshot: snap,
+            latest_caption_item_id,
+            waker: waker_slot,
+        } = &mut *guard;
 
         match endpoint {
             "/run/initialization_complete" => {
@@ -682,9 +777,18 @@ fn handle_backend_line(
                 }
             }
             "/set/disable/transcription_send" => {
-                snap.mic_active = false;
-                if snap.phase != RealtimePhase::Error {
-                    snap.phase = RealtimePhase::Stopped;
+                if status == 200 && result.as_bool() != Some(true) {
+                    snap.mic_active = false;
+                    if snap.phase != RealtimePhase::Error {
+                        snap.phase = RealtimePhase::Stopped;
+                    }
+                } else {
+                    snap.phase = RealtimePhase::Error;
+                    snap.last_error = Some(if status >= 400 {
+                        extract_error_text(status, result)
+                    } else {
+                        "マイク認識の停止を確認できませんでした".to_string()
+                    });
                 }
             }
             "/run/transcription_send_mic_message" => {
@@ -694,6 +798,7 @@ fn handle_backend_line(
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 let trans_joined = extract_translations(result).join(" / ");
+                *latest_caption_item_id = None;
                 snap.latest_original = orig.to_string();
                 snap.latest_translation = trans_joined.clone();
                 snap.utterance_count += 1;
@@ -710,6 +815,11 @@ fn handle_backend_line(
             }
             "/run/realtime_caption" => {
                 let caption_state = result.get("state").and_then(Value::as_str).unwrap_or("");
+                let item_id = result
+                    .get("item_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 let text = result
                     .get("original")
                     .and_then(|o| o.get("message"))
@@ -719,6 +829,15 @@ fn handle_backend_line(
                 let trans_joined = extract_translations(result).join(" / ");
                 match caption_state {
                     "partial" | "final" => {
+                        let utterance_changed = item_id.is_none()
+                            || *latest_caption_item_id != item_id
+                            || caption_state == "partial";
+                        if utterance_changed {
+                            snap.latest_translation.clear();
+                        }
+                        if item_id.is_some() {
+                            *latest_caption_item_id = item_id;
+                        }
                         snap.latest_original = text.to_string();
                         if caption_state == "final" {
                             snap.utterance_count += 1;
@@ -733,16 +852,29 @@ fn handle_backend_line(
                         }
                     }
                     "translated" => {
-                        if !text.is_empty() {
-                            snap.latest_original = text.to_string();
-                        }
-                        snap.latest_translation = trans_joined.clone();
-                        snap.phase = RealtimePhase::Translated;
-                        let caption =
-                            format_caption_line(&snap.latest_original, &snap.latest_translation);
-                        if !caption.is_empty() {
-                            snap.latest_caption = caption.clone();
-                            caption_to_push = Some(caption);
+                        // Drop late translations that belong to a superseded utterance so an old
+                        // translation is never combined with the next utterance's original text.
+                        let stale_item = match (latest_caption_item_id.as_ref(), item_id.as_ref()) {
+                            (Some(current), Some(incoming)) => current != incoming,
+                            _ => false,
+                        };
+                        if !stale_item {
+                            if item_id.is_some() {
+                                *latest_caption_item_id = item_id;
+                            }
+                            if !text.is_empty() {
+                                snap.latest_original = text.to_string();
+                            }
+                            snap.latest_translation = trans_joined.clone();
+                            snap.phase = RealtimePhase::Translated;
+                            let caption = format_caption_line(
+                                &snap.latest_original,
+                                &snap.latest_translation,
+                            );
+                            if !caption.is_empty() {
+                                snap.latest_caption = caption.clone();
+                                caption_to_push = Some(caption);
+                            }
                         }
                     }
                     _ => {}
@@ -777,6 +909,32 @@ fn handle_backend_line(
                     snap.last_error = Some(extract_error_text(status, result));
                 }
             }
+            "/run/enable_osc_query" => {
+                let enabled = result.get("data").and_then(Value::as_bool).unwrap_or(true);
+                let mute_sync_disabled = result
+                    .get("disabled_functions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("vrc_mic_mute_sync")));
+                if mute_sync_disabled {
+                    snap.mute_sync_notice = Some(
+                        "OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）"
+                            .to_string(),
+                    );
+                } else if enabled {
+                    snap.mute_sync_notice = None;
+                }
+                if result.get("microphone_stopped").and_then(Value::as_bool) == Some(true) {
+                    snap.mic_active = false;
+                    if snap.phase != RealtimePhase::Error {
+                        snap.phase = RealtimePhase::Stopped;
+                    }
+                }
+            }
+            "/set/enable/vrc_mic_mute_sync" => {
+                if status == 200 && result.as_bool() == Some(true) {
+                    snap.mute_sync_notice = None;
+                }
+            }
             "/run/error_device"
             | "/run/message_output_error"
             | "/run/error_translation_mic_vram_overflow"
@@ -790,7 +948,7 @@ fn handle_backend_line(
             _ => {}
         }
 
-        guard.waker.clone()
+        waker_slot.clone()
     };
 
     if let Some(caption) = caption_to_push {
@@ -826,5 +984,237 @@ fn apply_voice_status(snap: &mut RealtimeSnapshot, value: &Value) {
     }
     if let Some(generation) = value.get("tts_generation").and_then(Value::as_u64) {
         snap.tts_generation = generation;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_overlay::OverlayCapabilities;
+
+    struct CountingOverlayBackend {
+        shows: Arc<Mutex<Vec<String>>>,
+        open: bool,
+    }
+
+    impl OverlayBackend for CountingOverlayBackend {
+        fn capabilities(&self) -> OverlayCapabilities {
+            OverlayCapabilities {
+                frameless: true,
+                transparent: true,
+                always_on_top: true,
+                click_through: true,
+                skip_taskbar: true,
+                programmatic_placement: true,
+            }
+        }
+
+        fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+            self.open = true;
+            self.shows.lock().unwrap().push(spec.title.clone());
+            Ok(())
+        }
+
+        fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+            self.shows.lock().unwrap().push(spec.title.clone());
+            Ok(())
+        }
+
+        fn set_click_through(
+            &mut self,
+            _kind: OverlayKind,
+            _enabled: bool,
+        ) -> Result<(), OverlayError> {
+            Ok(())
+        }
+
+        fn close(&mut self, _kind: OverlayKind) -> Result<(), OverlayError> {
+            self.open = false;
+            Ok(())
+        }
+
+        fn is_open(&self, _kind: OverlayKind) -> bool {
+            self.open
+        }
+    }
+
+    fn test_state(overlay_enabled: bool, shows: Arc<Mutex<Vec<String>>>) -> (Arc<Mutex<SharedState>>, CaptionOverlaySlot, AtomicBool) {
+        let snapshot = RealtimeSnapshot {
+            ready: true,
+            phase: RealtimePhase::Listening,
+            mic_active: true,
+            translation_enabled: true,
+            send_to_chatbox: true,
+            tts_enabled: false,
+            tts_generation: 0,
+            caption_overlay_enabled: overlay_enabled,
+            caption_overlay_open: false,
+            caption_overlay_available: true,
+            caption_overlay_note: None,
+            caption_updates: 0,
+            auto_mic_select: true,
+            selected_mic_id: String::new(),
+            selected_mic_name: String::new(),
+            mic_options: Vec::new(),
+            latest_original: String::new(),
+            latest_translation: String::new(),
+            latest_caption: String::new(),
+            utterance_count: 0,
+            mute_sync_notice: None,
+            last_error: None,
+            backend_exit_code: None,
+        };
+        let state = Arc::new(Mutex::new(SharedState {
+            snapshot,
+            latest_caption_item_id: None,
+            waker: None,
+        }));
+        let overlay = Arc::new(Mutex::new(CaptionOverlayState {
+            manager: Some(OverlayManager::new(
+                Box::new(CountingOverlayBackend { shows, open: false }) as Box<dyn OverlayBackend>,
+            )),
+            enabled: overlay_enabled,
+        }));
+        (state, overlay, AtomicBool::new(false))
+    }
+
+    #[test]
+    fn new_partial_clears_previous_translation_and_drops_stale_item_translation() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(true, Arc::clone(&shows));
+
+        // Utterance A translated.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/realtime_caption",
+                "result": {
+                    "state": "translated",
+                    "item_id": "item-a",
+                    "original": { "message": "おはよう" },
+                    "translations": [{ "message": "Good morning" }]
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.latest_original, "おはよう");
+            assert_eq!(guard.snapshot.latest_translation, "Good morning");
+        }
+
+        // Utterance B partial arrives -> must clear A's translation immediately.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/realtime_caption",
+                "result": {
+                    "state": "partial",
+                    "item_id": "item-b",
+                    "text": "こんばんは"
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.latest_original, "こんばんは");
+            assert!(
+                guard.snapshot.latest_translation.is_empty(),
+                "new utterance partial must clear previous utterance translation"
+            );
+        }
+
+        // Late translation for superseded item-a must not attach to item-b.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/realtime_caption",
+                "result": {
+                    "state": "translated",
+                    "item_id": "item-a",
+                    "original": { "message": "おはよう" },
+                    "translations": [{ "message": "Late A" }]
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.latest_original, "こんばんは");
+            assert!(guard.snapshot.latest_translation.is_empty());
+        }
+    }
+
+    #[test]
+    fn disabled_caption_overlay_cannot_be_reopened_by_inflight_push() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, Arc::clone(&shows));
+        // Simulate stale `snapshot.caption_overlay_enabled = true` while overlay lock already disabled it.
+        state.lock().unwrap().snapshot.caption_overlay_enabled = true;
+
+        push_caption_to_overlay("should not appear", &state, &overlay, &shutting_down);
+        assert!(shows.lock().unwrap().is_empty());
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn rejected_stop_and_mute_sync_loss_are_surfaced_truthfully() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, shows);
+
+        handle_backend_line(
+            &json!({
+                "status": 423,
+                "endpoint": "/set/disable/transcription_send",
+                "result": { "error_code": "BACKEND_BUSY" }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.phase, RealtimePhase::Error);
+            assert!(guard.snapshot.mic_active, "failed stop must not claim mic stopped");
+            assert!(
+                guard
+                    .snapshot
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("BACKEND_BUSY"))
+            );
+        }
+
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/enable_osc_query",
+                "result": {
+                    "data": false,
+                    "disabled_functions": ["vrc_mic_mute_sync"],
+                    "microphone_stopped": true
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert!(!guard.snapshot.mic_active);
+            assert!(guard.snapshot.mute_sync_notice.is_some());
+        }
     }
 }

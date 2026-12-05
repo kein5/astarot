@@ -251,7 +251,8 @@ impl Backend {
 
     /// Whether the start-up sequence (`core.init`) has completed and `WAIT` endpoints are open.
     pub fn is_ready(&self) -> bool {
-        *self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        let started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *started && !self.inner.ending.load(Ordering::SeqCst)
     }
 
     /// Waits up to `timeout` for the start-up sequence to complete, returning `true` once ready

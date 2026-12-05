@@ -1113,9 +1113,9 @@ impl SettingsApp {
                     let phase_tone = match snap.phase {
                         RealtimePhase::Listening | RealtimePhase::Translated => ReadoutTone::Active,
                         RealtimePhase::Error => ReadoutTone::Failed,
-                        RealtimePhase::Initializing | RealtimePhase::Starting => {
-                            ReadoutTone::Warning
-                        }
+                        RealtimePhase::Initializing
+                        | RealtimePhase::Starting
+                        | RealtimePhase::Stopping => ReadoutTone::Warning,
                         RealtimePhase::Idle | RealtimePhase::Stopped => ReadoutTone::Info,
                     };
                     let caption_label = if !snap.caption_overlay_available {
@@ -1143,6 +1143,14 @@ impl SettingsApp {
                             theme,
                             ReadoutTone::Failed,
                             &format!("音声経路エラー: {err}"),
+                        );
+                    }
+                    if let Some(ref note) = snap.mute_sync_notice {
+                        status_readout(
+                            ui,
+                            theme,
+                            ReadoutTone::Warning,
+                            &format!("VRChat ミュート同期注意: {note}"),
                         );
                     }
                     if let Some(ref note) = snap.caption_overlay_note {
@@ -1174,7 +1182,10 @@ impl SettingsApp {
                             ui.row().gap(6.0).items_center().children(|ui| {
                                 let can_start = snap.ready
                                     && !snap.mic_active
-                                    && snap.phase != RealtimePhase::Starting;
+                                    && !matches!(
+                                        snap.phase,
+                                        RealtimePhase::Starting | RealtimePhase::Stopping
+                                    );
                                 if ui.button("開始").disabled(!can_start).clicked() {
                                     realtime_actions.start_mic = true;
                                 }
