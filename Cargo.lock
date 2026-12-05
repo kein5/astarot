@@ -346,6 +346,7 @@ dependencies = [
  "segal-cpui",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -508,6 +509,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "astarot-overlay"
+version = "0.0.0"
+
+[[package]]
 name = "astarot-platform"
 version = "0.0.0"
 dependencies = [
@@ -635,6 +640,15 @@ dependencies = [
  "segal-cpui",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "astarot-ui-vr"
+version = "0.0.0"
+dependencies = [
+ "astarot-vr-overlay",
+ "cpui",
+ "segal-cpui",
 ]
 
 [[package]]

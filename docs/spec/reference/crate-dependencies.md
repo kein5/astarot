@@ -6,7 +6,7 @@
 
 This page shows the packages of the Cargo workspace (`Cargo.toml`, [#1353](https://github.com/kein5/astarot/issues/1353)) and the dependencies between them, as their manifests give them, with the parts of ASTAROT that are not Cargo packages. The code names of the components and the repositories kept outside ASTAROT are on the [component map](component-map.md).
 
-The workspace has 30 packages, with 84 dependencies between them in the builds: 1 applies only on some systems and 1 is optional. The diagram draws 52 of them. The manifests also name 4 dev-dependencies or build-dependencies between packages of the workspace, which only the table lists.
+The workspace has 32 packages, with 86 dependencies between them in the builds: 1 applies only on some systems and 1 is optional. The diagram draws 54 of them. The manifests also name 4 dev-dependencies or build-dependencies between packages of the workspace, which only the table lists.
 
 ## Diagram
 
@@ -25,7 +25,9 @@ flowchart TB
     astarot["<b>astarot</b><br/>src-tauri"]
     astarot_app["<b>astarot-app</b><br/>native/app"]
     astarot_browser_core_bridge["<b>astarot-browser-core-bridge</b><br/>native/browser-core-bridge"]
+    astarot_overlay["<b>astarot-overlay</b><br/>native/overlay"]
     astarot_rvc_runtime["<b>astarot-rvc-runtime</b><br/>native/rvc-runtime"]
+    astarot_ui_vr["<b>astarot-ui-vr</b><br/>native/ui-vr"]
   end
   subgraph hub["Core"]
     astarot_test_fakes["<b>astarot-test-fakes</b><br/>native/test-fakes"]
@@ -108,6 +110,8 @@ flowchart TB
   astarot_ui --> astarot_core
   astarot_ui --> astarot_platform
   astarot_ui --> segal_cpui
+  astarot_ui_vr --> astarot_vr_overlay
+  astarot_ui_vr --> segal_cpui
   astarot_voice_conversion --> astarot_audio_routing
   astarot_voice_conversion --> astarot_voicevox
   astarot_vr_overlay --> astarot_openvr_client
@@ -117,7 +121,7 @@ flowchart TB
 
 | Layer | Packages | Rule |
 |---|---|---|
-| Entrypoints and workers | 4 | No package of the workspace depends on it |
+| Entrypoints and workers | 6 | No package of the workspace depends on it |
 | Core | 2 | Only entrypoints depend on it, and it depends on packages of the workspace |
 | Domain crates | 16 | Other packages depend on it, and it depends on packages of the workspace |
 | Foundation crates | 8 | It depends on no package of the workspace |
@@ -141,6 +145,7 @@ flowchart TB
 | `astarot-onnx-runtime` | `native/onnx-runtime` | Foundation crates |  | `astarot-core`, `astarot-ocr-runtime`, `astarot-rvc-runtime`, `astarot-translate-onnx` |  |
 | `astarot-openvr-client` | `native/openvr-client` | Domain crates | `astarot-app-identity` | `astarot-core`, `astarot-ocr-runtime`, `astarot-vr-overlay` |  |
 | `astarot-ops` | `native/ops` | Domain crates | `astarot-app-identity`, `astarot-model-catalog`, `astarot-net-transport` | `astarot-audio-routing`, `astarot-browser-core-bridge`, `astarot-core`, `astarot-llama-server`, `astarot-speech-server`, `astarot-test-fakes`, `astarot-tts`, `astarot-voice-conversion` |  |
+| `astarot-overlay` | `native/overlay` | Entrypoints and workers |  |  |  |
 | `astarot-platform` | `native/platform` | Foundation crates |  | `astarot-app`, `astarot-ui` |  |
 | `astarot-rvc-runtime` | `native/rvc-runtime` | Entrypoints and workers | `astarot-error-codes`, `astarot-onnx-runtime` |  |  |
 | `astarot-server-runner` | `native/server-runner` | Domain crates | `astarot-app-identity`, `astarot-net-transport` | `astarot-llama-server`, `astarot-speech-server` |  |
@@ -152,10 +157,11 @@ flowchart TB
 | `astarot-translation` | `native/translation` | Domain crates | `astarot-net-transport` | `astarot-browser-core-bridge`, `astarot-core`, `astarot-transcription` | `astarot-translation` (itself) |
 | `astarot-tts` | `native/tts` | Domain crates | `astarot-app-identity`, `astarot-error-codes`, `astarot-model-catalog`, `astarot-net-transport`, `astarot-ops`, `astarot-voicevox` | `astarot-core` |  |
 | `astarot-ui` | `native/ui` | Core | `astarot-core`, `astarot-platform`, `segal-cpui` | `astarot-app` |  |
+| `astarot-ui-vr` | `native/ui-vr` | Entrypoints and workers | `astarot-vr-overlay`, `segal-cpui` |  |  |
 | `astarot-voice-conversion` | `native/voice-conversion` | Domain crates | `astarot-app-identity`, `astarot-audio-routing`, `astarot-error-codes`, `astarot-ops`, `astarot-voicevox` | `astarot-browser-core-bridge`, `astarot-core` | `astarot-test-fakes` |
 | `astarot-voicevox` | `native/voicevox` | Foundation crates |  | `astarot-core`, `astarot-tts`, `astarot-voice-conversion` |  |
-| `astarot-vr-overlay` | `native/vr-overlay` | Domain crates | `astarot-app-identity`, `astarot-openvr-client` | `astarot-core` |  |
-| `segal-cpui` | `native/segal-cpui` | Foundation crates |  | `astarot-app`, `astarot-ui` |  |
+| `astarot-vr-overlay` | `native/vr-overlay` | Domain crates | `astarot-app-identity`, `astarot-openvr-client` | `astarot-core`, `astarot-ui-vr` |  |
+| `segal-cpui` | `native/segal-cpui` | Foundation crates |  | `astarot-app`, `astarot-ui`, `astarot-ui-vr` |  |
 
 ## Outside Cargo
 
@@ -196,7 +202,7 @@ The packages and their dependencies come from the Cargo manifests: `Cargo.toml` 
 
 Cargoのワークスペース（`Cargo.toml`、[#1353](https://github.com/kein5/astarot/issues/1353)）のパッケージと、その間の依存を、マニフェストに書いてあるとおりに示します。Cargoのパッケージでない、ASTAROTの部品も載せます。コンポーネントのコードネームと、ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にあります。
 
-ワークスペースのパッケージは30個で、ビルドで使うその間の依存は84本です。そのうち1本は一部のOSだけ、1本は任意です。図には52本を描きます。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も4本あり、表だけに載せます。
+ワークスペースのパッケージは32個で、ビルドで使うその間の依存は86本です。そのうち1本は一部のOSだけ、1本は任意です。図には54本を描きます。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も4本あり、表だけに載せます。
 
 ## 図
 
@@ -215,7 +221,9 @@ flowchart TB
     astarot["<b>astarot</b><br/>src-tauri"]
     astarot_app["<b>astarot-app</b><br/>native/app"]
     astarot_browser_core_bridge["<b>astarot-browser-core-bridge</b><br/>native/browser-core-bridge"]
+    astarot_overlay["<b>astarot-overlay</b><br/>native/overlay"]
     astarot_rvc_runtime["<b>astarot-rvc-runtime</b><br/>native/rvc-runtime"]
+    astarot_ui_vr["<b>astarot-ui-vr</b><br/>native/ui-vr"]
   end
   subgraph hub["Core"]
     astarot_test_fakes["<b>astarot-test-fakes</b><br/>native/test-fakes"]
@@ -298,6 +306,8 @@ flowchart TB
   astarot_ui --> astarot_core
   astarot_ui --> astarot_platform
   astarot_ui --> segal_cpui
+  astarot_ui_vr --> astarot_vr_overlay
+  astarot_ui_vr --> segal_cpui
   astarot_voice_conversion --> astarot_audio_routing
   astarot_voice_conversion --> astarot_voicevox
   astarot_vr_overlay --> astarot_openvr_client
@@ -307,7 +317,7 @@ flowchart TB
 
 | 層 | パッケージ | 決め方 |
 |---|---|---|
-| 入口とワーカー | 4 | ワークスペースのどのパッケージも依存しない |
+| 入口とワーカー | 6 | ワークスペースのどのパッケージも依存しない |
 | 中核 | 2 | 入口だけが依存し、ワークスペースのパッケージに依存する |
 | 機能のクレート | 16 | ほかのパッケージが依存し、ワークスペースのパッケージに依存する |
 | 土台のクレート | 8 | ワークスペースのパッケージに依存しない |
@@ -331,6 +341,7 @@ flowchart TB
 | `astarot-onnx-runtime` | `native/onnx-runtime` | 土台のクレート |  | `astarot-core`、`astarot-ocr-runtime`、`astarot-rvc-runtime`、`astarot-translate-onnx` |  |
 | `astarot-openvr-client` | `native/openvr-client` | 機能のクレート | `astarot-app-identity` | `astarot-core`、`astarot-ocr-runtime`、`astarot-vr-overlay` |  |
 | `astarot-ops` | `native/ops` | 機能のクレート | `astarot-app-identity`、`astarot-model-catalog`、`astarot-net-transport` | `astarot-audio-routing`、`astarot-browser-core-bridge`、`astarot-core`、`astarot-llama-server`、`astarot-speech-server`、`astarot-test-fakes`、`astarot-tts`、`astarot-voice-conversion` |  |
+| `astarot-overlay` | `native/overlay` | 入口とワーカー |  |  |  |
 | `astarot-platform` | `native/platform` | 土台のクレート |  | `astarot-app`、`astarot-ui` |  |
 | `astarot-rvc-runtime` | `native/rvc-runtime` | 入口とワーカー | `astarot-error-codes`、`astarot-onnx-runtime` |  |  |
 | `astarot-server-runner` | `native/server-runner` | 機能のクレート | `astarot-app-identity`、`astarot-net-transport` | `astarot-llama-server`、`astarot-speech-server` |  |
@@ -342,10 +353,11 @@ flowchart TB
 | `astarot-translation` | `native/translation` | 機能のクレート | `astarot-net-transport` | `astarot-browser-core-bridge`、`astarot-core`、`astarot-transcription` | `astarot-translation`（自身） |
 | `astarot-tts` | `native/tts` | 機能のクレート | `astarot-app-identity`、`astarot-error-codes`、`astarot-model-catalog`、`astarot-net-transport`、`astarot-ops`、`astarot-voicevox` | `astarot-core` |  |
 | `astarot-ui` | `native/ui` | 中核 | `astarot-core`、`astarot-platform`、`segal-cpui` | `astarot-app` |  |
+| `astarot-ui-vr` | `native/ui-vr` | 入口とワーカー | `astarot-vr-overlay`、`segal-cpui` |  |  |
 | `astarot-voice-conversion` | `native/voice-conversion` | 機能のクレート | `astarot-app-identity`、`astarot-audio-routing`、`astarot-error-codes`、`astarot-ops`、`astarot-voicevox` | `astarot-browser-core-bridge`、`astarot-core` | `astarot-test-fakes` |
 | `astarot-voicevox` | `native/voicevox` | 土台のクレート |  | `astarot-core`、`astarot-tts`、`astarot-voice-conversion` |  |
-| `astarot-vr-overlay` | `native/vr-overlay` | 機能のクレート | `astarot-app-identity`、`astarot-openvr-client` | `astarot-core` |  |
-| `segal-cpui` | `native/segal-cpui` | 土台のクレート |  | `astarot-app`、`astarot-ui` |  |
+| `astarot-vr-overlay` | `native/vr-overlay` | 機能のクレート | `astarot-app-identity`、`astarot-openvr-client` | `astarot-core`、`astarot-ui-vr` |  |
+| `segal-cpui` | `native/segal-cpui` | 土台のクレート |  | `astarot-app`、`astarot-ui`、`astarot-ui-vr` |  |
 
 ## Cargoの外
 
