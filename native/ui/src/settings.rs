@@ -4,11 +4,12 @@
 //! (no WebView IPC or JSON line protocol). Layout is based on the 860×640 Dark Studio PoC
 //! settings prototype while keeping every control backed by real persisted settings.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{Config, keys, schema};
+use astarot_core::config::{Config, SaveOutcome, keys, schema};
 use astarot_platform::Platform;
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
@@ -28,18 +29,14 @@ const EXTRA_SENSITIVE_KEYS: &[&str] = &[
 const UI_SCALING_SLIDER_MIN: u32 = UI_SCALING_MIN as u32;
 const UI_SCALING_SLIDER_MAX: u32 = UI_SCALING_MAX as u32;
 
-/// Thread-safe bridge for `Config::set_save_callbacks` (invoked on background saver threads).
+/// Thread-safe wake bridge for `Config::set_save_callbacks` and
+/// `Config::set_unreadable_backup_callback` (callbacks only wake the UI; authoritative persistence
+/// state is always queried from `Config::persistence_status()` so delayed failure threads cannot
+/// overwrite a recovered state).
 #[derive(Default)]
 struct SaveCallbackState {
     waker: Option<Waker>,
-    active_failure: Option<String>,
-    pending_event: Option<SaveEvent>,
-}
-
-#[derive(Debug, Clone)]
-enum SaveEvent {
-    Failed(String),
-    Recovered,
+    backup_notified: Option<PathBuf>,
 }
 
 /// Measured layout rectangles captured during the most recent frame (used by layout tests).
@@ -102,6 +99,7 @@ pub struct SettingsApp {
     // Diagnostics & virtualized setting list state.
     save_state: Arc<Mutex<SaveCallbackState>>,
     active_save_failure: Option<String>,
+    unreadable_backup: Option<PathBuf>,
     save_count: u32,
     status_tone: ReadoutTone,
     status_message: String,
@@ -125,28 +123,36 @@ impl SettingsApp {
         {
             let on_failed_state = Arc::clone(&save_state);
             let on_recovered_state = Arc::clone(&save_state);
+            let on_backup_state = Arc::clone(&save_state);
             config.set_save_callbacks(
-                Arc::new(move |reason, _path| {
-                    let waker = on_failed_state.lock().ok().and_then(|mut guard| {
-                        guard.active_failure = Some(reason.to_string());
-                        guard.pending_event = Some(SaveEvent::Failed(reason.to_string()));
-                        guard.waker.clone()
-                    });
+                Arc::new(move |_reason, _path| {
+                    let waker = on_failed_state
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.waker.clone());
                     if let Some(waker) = waker {
                         waker.wake();
                     }
                 }),
                 Arc::new(move || {
-                    let waker = on_recovered_state.lock().ok().and_then(|mut guard| {
-                        guard.active_failure = None;
-                        guard.pending_event = Some(SaveEvent::Recovered);
-                        guard.waker.clone()
-                    });
+                    let waker = on_recovered_state
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.waker.clone());
                     if let Some(waker) = waker {
                         waker.wake();
                     }
                 }),
             );
+            config.set_unreadable_backup_callback(Arc::new(move |backup_path| {
+                let waker = on_backup_state.lock().ok().and_then(|mut guard| {
+                    guard.backup_notified = Some(backup_path.to_path_buf());
+                    guard.waker.clone()
+                });
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            }));
         }
 
         let mut app = Self {
@@ -171,6 +177,7 @@ impl SettingsApp {
             check_software_updates: true,
             save_state,
             active_save_failure: None,
+            unreadable_backup: None,
             save_count: 0,
             status_tone: ReadoutTone::Info,
             status_message: String::new(),
@@ -186,7 +193,7 @@ impl SettingsApp {
             app.font_config.summary_ja(),
             if app.theme.motion.reduced { "有効" } else { "無効" }
         );
-        app.poll_save_callbacks();
+        app.poll_persistence_status();
         app
     }
 
@@ -245,6 +252,11 @@ impl SettingsApp {
             .map(|row| row.display.as_str())
     }
 
+    /// Returns the backup path created if a malformed `config.json` was moved aside at start-up.
+    pub fn unreadable_backup(&self) -> Option<&Path> {
+        self.unreadable_backup.as_deref()
+    }
+
     /// Returns the status tone and message displayed in the status bar, prioritizing any active
     /// persistence failure until core reports recovery.
     pub fn effective_status(&self) -> (ReadoutTone, String) {
@@ -255,24 +267,63 @@ impl SettingsApp {
         }
     }
 
-    fn poll_save_callbacks(&mut self) {
-        let (active_failure, event) = match self.save_state.lock() {
-            Ok(mut guard) => (guard.active_failure.clone(), guard.pending_event.take()),
-            Err(_) => return,
-        };
-        self.active_save_failure = active_failure;
-        match event {
-            Some(SaveEvent::Failed(reason)) => {
-                self.active_save_failure = Some(reason);
+    /// Synchronizes UI persistence state directly from `Config::persistence_status()` so delayed
+    /// background callbacks can never resurrect a stale failure warning after recovery.
+    pub fn poll_persistence_status(&mut self) {
+        let status = self.config.persistence_status();
+        let was_failed = self.active_save_failure.is_some();
+        self.active_save_failure = status.failure_reason;
+        if was_failed && self.active_save_failure.is_none() {
+            self.last_error = None;
+            self.status_tone = ReadoutTone::Active;
+            self.status_message = "config.json への保存が回復しました".to_string();
+        }
+
+        let callback_backup = self
+            .save_state
+            .lock()
+            .ok()
+            .and_then(|guard| guard.backup_notified.clone());
+        let backup = status.unreadable_backup.or(callback_backup);
+        if backup.is_some() && self.unreadable_backup != backup {
+            self.unreadable_backup = backup;
+            if self.active_save_failure.is_none()
+                && let Some(ref path) = self.unreadable_backup
+            {
+                self.status_tone = ReadoutTone::Warning;
+                self.status_message = format_unreadable_backup_message(path);
             }
-            Some(SaveEvent::Recovered) => {
-                self.active_save_failure = None;
+        }
+    }
+
+    /// Triggers an explicit synchronous save via `Config::try_save_now()` and updates the UI
+    /// status according to the verified outcome.
+    pub fn save_now(&mut self) -> SaveOutcome {
+        let outcome = self.config.try_save_now();
+        self.poll_persistence_status();
+        match &outcome {
+            SaveOutcome::Saved => {
+                self.save_count += 1;
                 self.last_error = None;
                 self.status_tone = ReadoutTone::Active;
-                self.status_message = "config.json への保存が回復しました".to_string();
+                self.status_message = format!(
+                    "config.json へ即時保存しました（累計 {} 回）",
+                    self.save_count
+                );
+                self.refresh_config_rows();
             }
-            None => {}
+            SaveOutcome::LoadBlocked => {
+                self.active_save_failure = Some("load_failed".to_string());
+                self.status_tone = ReadoutTone::Failed;
+                self.status_message = format_save_failure_message("load_failed");
+            }
+            SaveOutcome::Failed { reason } => {
+                self.active_save_failure = Some(reason.clone());
+                self.status_tone = ReadoutTone::Failed;
+                self.status_message = format_save_failure_message(reason);
+            }
         }
+        outcome
     }
 
     /// Reloads every field and the overview list from `astarot_core::config::Config`.
@@ -426,7 +477,7 @@ impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
-        self.poll_save_callbacks();
+        self.poll_persistence_status();
 
         if !self.appearance_initialized {
             self.appearance_initialized = true;
@@ -435,7 +486,7 @@ impl App for SettingsApp {
             }
             // Re-poll after registering the waker so notifications arriving between the start of
             // `ui()` and waker registration are reflected on this first frame.
-            self.poll_save_callbacks();
+            self.poll_persistence_status();
             let cpui_theme = self.theme.to_cpui_theme();
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
@@ -682,32 +733,7 @@ impl App for SettingsApp {
             self.selected_row = Some(i);
         }
         if clicked_save {
-            if self.active_save_failure.as_deref() == Some("load_failed") {
-                // Core skips writing after a startup load failure and does not schedule retries.
-                self.status_tone = ReadoutTone::Failed;
-                self.status_message = format_save_failure_message("load_failed");
-            } else {
-                self.config.save_now();
-                self.poll_save_callbacks();
-                if let Some(ref reason) = self.active_save_failure {
-                    self.status_tone = ReadoutTone::Failed;
-                    self.status_message = if reason == "load_failed" {
-                        format_save_failure_message(reason)
-                    } else {
-                        format!(
-                            "config.json の保存に失敗しています: {reason}（再試行を要求しました）"
-                        )
-                    };
-                } else {
-                    self.save_count += 1;
-                    self.status_tone = ReadoutTone::Info;
-                    self.status_message = format!(
-                        "config.json への保存を要求しました（累計 {} 回・失敗時は自動通知されます）",
-                        self.save_count
-                    );
-                    self.refresh_config_rows();
-                }
-            }
+            let _ = self.save_now();
         }
         if clicked_reload {
             self.sync_from_config();
@@ -752,6 +778,12 @@ impl SettingsApp {
         clicked_row: &mut Option<usize>,
         list_response: &mut Option<Response>,
     ) {
+        // Surface any unreadable-config backup notice prominently above the form groups.
+        if let Some(ref backup_path) = self.unreadable_backup {
+            let notice = format_unreadable_backup_message(backup_path);
+            status_readout(ui, theme, ReadoutTone::Warning, &notice);
+        }
+
         // Group 1: IME text input & translation prompt (first focusable widget for Tab)
         setting_group(ui, theme, "翻訳・日本語入力（IME 確認）", |ui| {
             setting_row(
@@ -944,7 +976,7 @@ fn render_footer_bar(
                 *clicked_reload = true;
             }
             ui.text(format_args!(
-                "保存要求 {} 回 | 音量 {}% | 倍率 {} | 設定 {} 件",
+                "保存 {} 回 | 音量 {}% | 倍率 {} | 設定 {} 件",
                 save_count, tts_output_volume, scaling_display, row_count
             ))
             .text_size(theme.typography.readout)
@@ -964,7 +996,7 @@ pub fn format_scaling_label(saved: u32, applied: i64) -> String {
     }
 }
 
-/// Formats a persistence failure reason reported by `Config::set_save_callbacks`.
+/// Formats a persistence failure reason reported by `Config::persistence_status`.
 pub fn format_save_failure_message(reason: &str) -> String {
     if reason == "load_failed" {
         "config.json の起動時読み込みに失敗したため保存できません。原因を解消して再起動してください"
@@ -972,6 +1004,14 @@ pub fn format_save_failure_message(reason: &str) -> String {
     } else {
         format!("config.json の保存に失敗しました: {reason}（コアが自動再試行します）")
     }
+}
+
+/// Formats the warning banner shown when a malformed `config.json` was moved aside at start-up.
+pub fn format_unreadable_backup_message(backup_path: &Path) -> String {
+    format!(
+        "破損した config.json を退避し既定値で起動しました。退避先: {}",
+        backup_path.display()
+    )
 }
 
 fn build_font_options(current_family: &str) -> Vec<(String, String)> {

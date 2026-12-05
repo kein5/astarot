@@ -129,11 +129,44 @@ const SAVE_RETRY: Duration = Duration::from_secs(30);
 /// Where a failed or recovered save is reported.
 pub type SaveFailed = Arc<dyn Fn(&str, &Path) + Send + Sync>;
 pub type SaveRecovered = Arc<dyn Fn() + Send + Sync>;
+/// Where an unreadable `config.json` backup path is reported once a malformed file is moved aside.
+pub type UnreadableBackupNotice = Arc<dyn Fn(&Path) + Send + Sync>;
 /// Where a failure of the key store is reported: what failed (`"read"`, `"write"`, `"delete"`,
 /// `"migrate"`), the entries (names such as `AUTH_KEYS/DeepL_API`, never values) and the reason.
 pub type SecretFailed = Arc<dyn Fn(&str, &[String], &str) + Send + Sync>;
 /// Called once the store holds a key given to [`Config::keep_secret`].
 pub type SecretStored = Box<dyn FnOnce() + Send>;
+
+/// Result of an explicit persistence attempt ([`Config::try_save_now`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SaveOutcome {
+    /// `config.json` was written (or left untouched when already identical on start-up).
+    Saved,
+    /// Saving is blocked because the initial `config.json` could not be loaded (`load_failed`).
+    LoadBlocked,
+    /// Writing `config.json` failed with the reported reason; automatic retry is scheduled.
+    Failed { reason: String },
+}
+
+/// Authoritative snapshot of `config.json` persistence health ([`Config::persistence_status`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistenceStatus {
+    /// Whether the initial `config.json` loaded successfully (`false` blocks saving).
+    pub loaded: bool,
+    /// Active persistence failure reason (`"load_failed"` or a write error), `None` when healthy.
+    pub failure_reason: Option<String>,
+    /// Whether the background saver has an automatic retry scheduled.
+    pub retry_scheduled: bool,
+    /// Backup path created when a malformed `config.json` was moved aside at start-up.
+    pub unreadable_backup: Option<PathBuf>,
+}
+
+impl PersistenceStatus {
+    /// Returns `true` when persistence is currently in a failed state.
+    pub fn is_failed(&self) -> bool {
+        self.failure_reason.is_some()
+    }
+}
 
 /// Where a key given to [`Config::keep_secret`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,6 +256,7 @@ pub(super) struct FileState {
     failure_reason: Option<String>,
     on_failed: Option<SaveFailed>,
     on_recovered: Option<SaveRecovered>,
+    on_unreadable_backup: Option<UnreadableBackupNotice>,
     unreadable_backup: Option<PathBuf>,
     invalid_saved_api_urls: Vec<String>,
     closed: bool,
@@ -245,6 +279,7 @@ impl FileState {
             failure_reason: None,
             on_failed: None,
             on_recovered: None,
+            on_unreadable_backup: None,
             unreadable_backup: None,
             invalid_saved_api_urls: Vec::new(),
             closed: false,
@@ -301,6 +336,33 @@ fn failure_reason(error: &io::Error) -> &'static str {
 impl Config {
     pub fn unreadable_backup(&self) -> Option<PathBuf> {
         self.state.lock().unwrap().file.unreadable_backup.clone()
+    }
+
+    /// Returns the authoritative persistence status of `config.json`.
+    ///
+    /// UI code can query this after any callback wake-up so out-of-order background notifications
+    /// cannot overwrite a recovered state with an older failure.
+    pub fn persistence_status(&self) -> PersistenceStatus {
+        let state = self.state.lock().unwrap();
+        PersistenceStatus {
+            loaded: state.file.loaded,
+            failure_reason: state.file.save_failed.then(|| state.file.failure_reason.clone()).flatten(),
+            retry_scheduled: state.file.retry_due.is_some(),
+            unreadable_backup: state.file.unreadable_backup.clone(),
+        }
+    }
+
+    /// Registers a listener for the backup path created when a malformed `config.json` is moved
+    /// aside. If a backup was already created during start-up, `on_backup` is called immediately.
+    pub fn set_unreadable_backup_callback(&self, on_backup: UnreadableBackupNotice) {
+        let existing = {
+            let mut state = self.state.lock().unwrap();
+            state.file.on_unreadable_backup = Some(on_backup.clone());
+            state.file.unreadable_backup.clone()
+        };
+        if let Some(backup) = existing {
+            on_backup(&backup);
+        }
     }
 
     pub fn invalid_saved_api_urls(&self) -> Vec<String> {
@@ -637,7 +699,13 @@ impl Config {
 
     /// Writes `config.json` now (`saveConfigToFile`), after handing changed keys to the store.
     pub fn save_now(&self) {
-        self.save(false);
+        let _ = self.save(false);
+    }
+
+    /// Writes `config.json` now and returns the synchronous persistence outcome without changing
+    /// [`Config::save_now`]'s existing signature.
+    pub fn try_save_now(&self) -> SaveOutcome {
+        self.save(false)
     }
 
     /// The start-up save: as [`Config::save_now`], but the file is left alone when it already
@@ -645,10 +713,10 @@ impl Config {
     /// another one, and does not touch it at all when nothing changed. On Unix a file others may
     /// read is written anyway, so that it becomes the owner's only.
     fn save_if_changed(&self) {
-        self.save(true);
+        let _ = self.save(true);
     }
 
-    fn save(&self, only_if_changed: bool) {
+    fn save(&self, only_if_changed: bool) -> SaveOutcome {
         let has_secrets = self.state.lock().unwrap().file.secrets.left();
         if has_secrets {
             self.flush_secrets();
@@ -657,12 +725,12 @@ impl Config {
         let snapshot = {
             let state = self.state.lock().unwrap();
             if !state.file.loaded {
-                return;
+                return SaveOutcome::LoadBlocked;
             }
             let snapshot = self.snapshot(&state);
             // The comparison is by keys and values; the order of the keys does not matter.
             if only_if_changed && snapshot == state.file.saved && owner_only(&self.path()) {
-                return;
+                return SaveOutcome::Saved;
             }
             snapshot
         };
@@ -682,10 +750,12 @@ impl Config {
                         callback();
                     }
                 }
+                SaveOutcome::Saved
             }
             Err(error) => {
                 let reason = failure_reason(&error);
                 self.failed(state, reason, true);
+                SaveOutcome::Failed { reason: reason.to_string() }
             }
         }
     }
@@ -784,7 +854,14 @@ impl Config {
             Some(Value::Object(object)) => Ok(object),
             _ => {
                 let backup = self.move_aside(&path)?;
-                self.state.lock().unwrap().file.unreadable_backup = Some(backup);
+                let callback = {
+                    let mut state = self.state.lock().unwrap();
+                    state.file.unreadable_backup = Some(backup.clone());
+                    state.file.on_unreadable_backup.clone()
+                };
+                if let Some(callback) = callback {
+                    callback(&backup);
+                }
                 Ok(Map::new())
             }
         }
@@ -1229,5 +1306,100 @@ pub(super) mod lock {
             let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
             unsafe { UnlockFileEx(file.as_raw_handle() as _, 0, 1, 0, &mut overlapped) };
         }
+    }
+}
+
+#[cfg(test)]
+mod persistence_api_tests {
+    use super::*;
+    use crate::config::{Environment, Platform, secrets::MemoryStore};
+    use std::sync::Mutex;
+
+    fn test_env(dir: &Path) -> Environment {
+        Environment {
+            version: "0.8.0-test".to_string(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.to_path_buf(),
+            data_dir: dir.to_path_buf(),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("token".to_string()),
+        }
+    }
+
+    #[test]
+    fn try_save_now_and_persistence_status_report_healthy_and_load_blocked() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let status = config.persistence_status();
+        assert!(status.loaded);
+        assert!(!status.is_failed());
+        assert_eq!(status.failure_reason, None);
+        assert_eq!(status.unreadable_backup, None);
+        config.close();
+
+        // Directory at config.json blocks startup load (load_failed, no automatic retry).
+        let blocked_dir = tempfile::tempdir().unwrap();
+        fs::create_dir(blocked_dir.path().join("config.json")).unwrap();
+        let blocked = Config::open_with(test_env(blocked_dir.path()), MemoryStore::new());
+        assert_eq!(blocked.try_save_now(), SaveOutcome::LoadBlocked);
+        let blocked_status = blocked.persistence_status();
+        assert!(!blocked_status.loaded);
+        assert!(blocked_status.is_failed());
+        assert_eq!(blocked_status.failure_reason.as_deref(), Some("load_failed"));
+        assert!(!blocked_status.retry_scheduled);
+        blocked.close();
+    }
+
+    #[test]
+    fn unreadable_backup_callback_and_status_report_backup_path() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("config.json"), "{ malformed json").unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+
+        let status = config.persistence_status();
+        assert!(status.loaded);
+        assert!(!status.is_failed());
+        let backup = status.unreadable_backup.expect("malformed config.json must be backed up");
+        assert!(backup.is_file());
+        assert!(backup.file_name().unwrap().to_string_lossy().starts_with("config.json.unreadable-"));
+
+        let notified = Arc::new(Mutex::new(None::<PathBuf>));
+        let sink = Arc::clone(&notified);
+        config.set_unreadable_backup_callback(Arc::new(move |path| {
+            *sink.lock().unwrap() = Some(path.to_path_buf());
+        }));
+        assert_eq!(*notified.lock().unwrap(), Some(backup));
+        config.close();
+    }
+
+    #[test]
+    fn try_save_now_returns_failed_then_recovers_and_clears_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+
+        // Replace config.json with a directory so writing fails on both Windows and Linux.
+        let cfg_path = dir.path().join("config.json");
+        fs::remove_file(&cfg_path).unwrap();
+        fs::create_dir(&cfg_path).unwrap();
+
+        let outcome = config.try_save_now();
+        assert!(matches!(outcome, SaveOutcome::Failed { .. }), "expected Failed, got {outcome:?}");
+        let failed = config.persistence_status();
+        assert!(failed.loaded);
+        assert!(failed.is_failed());
+        assert!(failed.retry_scheduled);
+
+        // Restore writable path -> next save succeeds and clears failure status.
+        fs::remove_dir(&cfg_path).unwrap();
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        let recovered = config.persistence_status();
+        assert!(recovered.loaded);
+        assert!(!recovered.is_failed());
+        assert_eq!(recovered.failure_reason, None);
+        config.close();
     }
 }
