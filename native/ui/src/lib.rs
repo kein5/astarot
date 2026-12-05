@@ -6,4 +6,4 @@
 pub mod bench;
 pub mod settings;
 
-pub use settings::{SettingsApp, SettingsSnapshot};
+pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};
