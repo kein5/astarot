@@ -69,7 +69,7 @@ After a change, run the light checks and the scope that matches what you changed
 | The Rust backend core (`native/core`) and the crates in `native/`, Tauri (`src-tauri/`) | `check --scope rust` (the crates it covers are `NATIVE_CRATES` in `tools/dev.py`; for other crates, `cargo test --manifest-path native/<crate>/Cargo.toml`) |
 | Flows from the UI through the core (changes that touch both `src-ui/` and `native/core`), integration tests (`tests/integration/`, `native/browser-core-bridge`) | `check --scope integration` (run `setup --scope integration` first; ADR-017) |
 | Several areas, or before a merge | `check --scope all` |
-| Commits | `check --scope commits --base origin/develop` |
+| Commits | `check --scope commits --base origin/main` |
 
 - Run browser tests, native GUI tests and checks of audio and model inference on a real machine explicitly, by their own procedures. The steps are in the sections of the documents above. The usual `check` does not include them.
 - If the display turns off while you test the GUI on a real machine, rendering stops and the cause of the failure is misread. On a Linux desktop, run the tests under `tools/display_power_guard.py` (`docs/internals/linux-build-pipeline.md`).
@@ -95,7 +95,7 @@ The rules are the same as for human developers. The table of types, examples, th
 - Choose the type by what the change does: `feat` when users can do something new, `fix` for a bug users run into, and `feat(dev)`, `ci`, `build`, `chore` and the like for changes to development tools or CI only.
 - When a setting, a file format, an IPC or OSC contract, or a supported environment can no longer be used as before, mark it with `!` and a `BREAKING CHANGE:` footer. In the footer, write what users or developers need to do.
 - When the type alone would put a commit under the wrong CHANGELOG heading, add a `Changelog: user`, `Changelog: security`, `Changelog: internal` or `Changelog: skip` footer.
-- Some environments do not have the commit-msg hook installed. Before you commit, check the message with `cog verify "<message>"`, and also pass `python tools/dev.py check --scope commits --base origin/develop`.
+- Some environments do not have the commit-msg hook installed. Before you commit, check the message with `cog verify "<message>"`, and also pass `python tools/dev.py check --scope commits --base origin/main`.
 - `CHANGELOG.md` is written by `tools/changelog.py` and lists stable releases only. Do not edit it unless you were asked to prepare a stable release. To fix a section that has been written, first compare it with the output of `python tools/changelog.py print`. Changes in betas go in the notes of the GitHub prerelease, not in the CHANGELOG.
 - Do not use `cog bump`. Do not create tags or push them. A tag is created when a maintainer publishes the GitHub Releases draft.
 - When asked to prepare a release, set the version in `package.json`, then run `npm run update-version`. For a stable release only, then run `npm run changelog`. Make all of it one commit, `chore(release): version X.Y.Z`.
@@ -115,12 +115,12 @@ The rules are the same as for human developers. The table of types, examples, th
 Skills that set out work procedures are in `skills/`. `.claude/skills` and `.agents/skills` are symbolic links to `skills/`. When your work matches a skill, read the skill before you go on.
 
 - `adr`: when you write a design decision as an ADR, read one, correct its state or replace it
-- `pull-request`: from cutting a branch to merging into develop, including the pull request description, the conditions for merging, stacked pull requests and hotfixes cut from main
-- `release`: version bumps, release notes, drafts, publishing, the checks after publishing, and the merge that brings main back into develop
+- `pull-request`: from cutting a branch to merging into main, including the pull request description, the conditions for merging, stacked pull requests and hotfixes cherry-picked to `release/X.Y`
+- `release`: version bumps, release notes, drafts, publishing and post-publish checks from `release/X.Y` branches
 - `jp-writing`: writing and revising Japanese text. Release notes are in English only, so it does not cover them.
 - `e2e`: running the native GUI acceptance tests (`tools/native_acceptance.py`) and the SERGULATH real-machine E2E suite, posting results, and connecting them to the test overview and E2E badge
 - `real-machine-check`: post-release verification on a real Windows PC, covering installer checks, placement and registry migration, user data preservation, SERGULATH update-channel checks, and `cua-driver` UI checks
-- `ci-triage`: triaging failing or warning CI checks on pull requests and develop, including Bencher Report alerts, flaky test tracking in Issue #1073, and rerun scope selection
+- `ci-triage`: triaging failing or warning CI checks on pull requests and main, including Bencher Report alerts, flaky test tracking in Issue #1073, and rerun scope selection
 - `release-notes`: writing, revising and checking the release notes of a stable release or a beta, including the range of pull requests, UI text and settings locations, wording for users, and putting the notes into the draft. The notes are in English only
 - `docs`: deciding which documents a change has to update and updating them, including the generated spec lists, the English and Japanese versions in one file, dated records, and the user guide's pages and screenshots
 - `testing`: choosing the layer for a test, writing tests that do not flake, choosing which checks to run, and running and reporting mutation testing for changed code and at milestones (#550)
@@ -137,7 +137,7 @@ The details are in the authoritative document for each. Only the main points are
 - **User actions and consent**: Download a model only after showing its license and size and getting consent. Make sure a UI change does not by itself turn on a microphone, download a model, send a message or change an audio route.
 - **Audio AI runtimes**: Bring in a new audio AI model first as an upstream contribution to speech.cpp. Add an app-specific inference engine or a separate runtime only when you have confirmed both a technical reason the existing foundation cannot do it and a clear advantage in performance, maintenance and distribution costs, and an ADR for that exception has approved it. The split is: audio AI inference (ASR, TTS, VAD, speaker, speech enhancement) goes to speech.cpp; OCR and local translation to ONNX Runtime; audio input and output and non-AI DSP to Rust and the OS; and control specific to the app, such as captions and OSC, to the app. As a managed exception, RVC keeps its ONNX Runtime implementation, and moving it is not required. The steps, non-functional requirements and verification are in ADR-012 (`docs/adr/adr-012-audio-ai-runtime-consolidation.md`).
 - **Stop and independent controls**: Keep the behavior of stop and mute, the separate switches for TTS and RVC, Quick Chat, the VR UI and hotkeys (`PRODUCT.md`, `DESIGN.md`).
-- **UI**: Keep the stack of React 19, vanilla-extract, Jotai and i18next. The staged move to TypeScript and Radix UI follows ADR-010. For TypeScript, the finishing work of stage 8 (removing `allowJs` and the like) remains, and the conventions are in `docs/development.md`. Do not migrate frameworks or bring in remote fonts. Put the text the app shows in `locales/`, and always update both `en.yml` and `ja.yml`. The text check in `check` (`tools/i18n_gate/check.mjs`) blocks missing keys, interpolation variables that differ and text hard-coded into the UI. Give a reason for any string left untranslated on purpose (`docs/development.md`, section "UIの文言と翻訳の検査" on checks of UI text and translations). Keyboard operation, visible focus, long Japanese text and narrow windows are also part of what you check. The UI is expected to run on both WebView2 on Windows and WebKitGTK on Linux. Use features that are Baseline Widely available as they are, and use newer features only with feature detection and a fallback display.
+- **UI**: The project is migrating the desktop and VR UI to native Rust (`cpui` and `segal-cpui`), keeping unfinished screens disconnected from the shipping app on `main` (ADR-020 D5). During the transition, the shipping Tauri frontend keeps React 19, vanilla-extract, Jotai and i18next. Its staged move to TypeScript and Radix UI follows ADR-010; for TypeScript, the finishing work of stage 8 (removing `allowJs` and the like) remains, and the conventions are in `docs/development.md`. Do not bring in remote fonts. Put the text the app shows in `locales/`, and always update both `en.yml` and `ja.yml`. The text check in `check` (`tools/i18n_gate/check.mjs`) blocks missing keys, interpolation variables that differ and text hard-coded into the UI. Give a reason for any string left untranslated on purpose (`docs/development.md`, section "UIの文言と翻訳の検査" on checks of UI text and translations). Keyboard operation, visible focus, long Japanese text and narrow windows are also part of what you check. The shipping Tauri UI is expected to run on both WebView2 on Windows and WebKitGTK on Linux. Use features that are Baseline Widely available as they are, and use newer features only with feature detection and a fallback display.
 - **Parallel work**: When you have split the work with another session, do not edit or commit files outside the scope you agreed on.
 
 ## Updating AGENTS.md itself
@@ -220,7 +220,7 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 | Rust のバックエンド中核（`native/core`）と `native/` のクレート、Tauri（`src-tauri/`） | `check --scope rust`（対象のクレートは `tools/dev.py` の `NATIVE_CRATES`。ほかのクレートは `cargo test --manifest-path native/<crate>/Cargo.toml`） |
 | 画面から中核を通る流れ（`src-ui/` と `native/core` の両方にかかる変更）、結合テスト（`tests/integration/`、`native/browser-core-bridge`） | `check --scope integration`（先に `setup --scope integration`。ADR-017） |
 | 複数の領域、統合の前 | `check --scope all` |
-| コミット | `check --scope commits --base origin/develop` |
+| コミット | `check --scope commits --base origin/main` |
 
 - ブラウザ試験、ネイティブ GUI 試験、実機での音声やモデル推論の確認は、別の手順で明示して実行します。手順は上の資料の各節にあります。通常の `check` には含まれません。
 - 実機で GUI を試験している間にディスプレイが消えると、描画が止まり、失敗の原因を取り違えます。Linux のデスクトップでは `tools/display_power_guard.py` の下で実行します（`docs/internals/linux-build-pipeline.md`）。
@@ -246,7 +246,7 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 - 種別は変更の中身で選びます。利用者ができることが増えたら `feat`、利用者が出会う不具合の修正は `fix`、開発の道具や CI だけの変更は `feat(dev)`、`ci`、`build`、`chore` などです。
 - 設定、ファイルの形式、IPC や OSC の契約、対応する環境が前と同じに使えなくなるときは、`!` と `BREAKING CHANGE:` のフッターで明示します。フッターには利用者や開発者がすることを書きます。
 - 種別だけでは CHANGELOG の分類がずれるときは `Changelog: user`、`Changelog: security`、`Changelog: internal`、`Changelog: skip` のフッターを付けます。
-- commit-msg フックが入っていない環境もあります。コミットする前に `cog verify "<メッセージ>"` で確かめ、`python tools/dev.py check --scope commits --base origin/develop` も通します。
+- commit-msg フックが入っていない環境もあります。コミットする前に `cog verify "<メッセージ>"` で確かめ、`python tools/dev.py check --scope commits --base origin/main` も通します。
 - `CHANGELOG.md` は `tools/changelog.py` が書くファイルで、載せるのは正式版だけです。正式版のリリースの準備を頼まれたとき以外は編集しません。書いた節を直すときは、まず `python tools/changelog.py print` の結果と比べます。ベータ版の変更は GitHub のプレリリースのノートに載せ、CHANGELOG には書きません。
 - `cog bump` は使いません。タグを作らず、タグを push しません。タグは保守担当者が GitHub Releases の下書きを公開したときにできます。
 - リリースの準備を頼まれたら、`package.json` の版、`npm run update-version` の順に進めます。正式版のときだけ、続けて `npm run changelog` を実行します。`chore(release): version X.Y.Z` で1つのコミットにします。
@@ -266,12 +266,12 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 作業の手順をまとめたスキルを `skills/` に置いています。`.claude/skills` と `.agents/skills` は `skills/` へのシンボリックリンクです。作業が当てはまるときは、スキルを読んでから進めます。
 
 - `adr`: 設計判断を ADR に書く、読む、状態を直す、置き換えるとき
-- `pull-request`: ブランチを切ってから develop にマージするまで。PR の本文、マージの条件、積み重ねた PR、main から切るホットフィックスを含む
-- `release`: 版上げ、リリースノート、下書き、公開、公開後の確認、main を develop へ戻す統合
+- `pull-request`: ブランチを切ってから main にマージするまで。PR の本文、マージの条件、積み重ねた PR、`release/X.Y` へ cherry-pick するホットフィックスを含む
+- `release`: `release/X.Y` ブランチでの版上げ、リリースノート、下書き、公開、公開後の確認
 - `jp-writing`: 日本語の文章の執筆と推敲。リリースノートは英語だけなので対象外
 - `e2e`: 実機のGUIの受け入れ試験（`tools/native_acceptance.py`）とSERGULATHの実機のE2Eの実行、結果の報告、試験の概要とE2Eのシールドへのつなぎ方
 - `real-machine-check`: 公開のあとのWindowsの実機での確認。インストーラー、配置とレジストリの移行、利用者のデータの引き継ぎ、SERGULATHでの更新のチャンネルの確認、`cua-driver`での画面の確認
-- `ci-triage`: PRとdevelopのCIの失敗や警告の切り分け。Bencher Reportの警告、Issue #1073でのフレーキーな試験の記録、再実行の単位の選び方
+- `ci-triage`: PRとmainのCIの失敗や警告の切り分け。Bencher Reportの警告、Issue #1073でのフレーキーな試験の記録、再実行の単位の選び方
 - `release-notes`: 正式版とベータ版のリリースノートの執筆、推敲、検査。範囲のPR、画面の文言と設定の場所、利用者向けの言い回し、下書きへの反映。ノートは英語だけで書く
 - `docs`: 変更から直す文書を決めて直す手順。生成する仕様の一覧、1つのファイルに載せる英語版と日本語版、日付付きの記録、マニュアルのページと写真
 - `testing`: 試験の層の選び方、揺らがない試験の書き方、流す検査の選び方、変更した部分と節目の変異テストの回し方と報告（#550）
@@ -288,7 +288,7 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 - **ユーザーの操作と同意**: モデルの取得は、ライセンスとサイズを示して同意を得てから行います。UI の変更によって、マイクの有効化、モデルの取得、メッセージの送信、音声経路の変更が勝手に起きないようにします。
 - **音声 AI のランタイム**: 新しい音声 AI モデルは、まず speech.cpp への上流の貢献で入れます。アプリ固有の推論エンジンや独立したランタイムは、既存の基盤で実現できない技術的な理由と、性能・保守・配布のコストでの明確な優位性の両方を確かめ、例外ごとの ADR で承認したときだけ足します。分担は、音声 AI の推論（ASR、TTS、VAD、話者、音声強調）が speech.cpp、OCR とローカル翻訳が ONNX Runtime、音声の入出力と AI でない DSP が Rust と OS の機能、字幕や OSC など固有の制御がアプリです。RVC は管理対象の例外として ONNX Runtime の実装を続け、移行は義務にしません。手順、非機能要件、検証は ADR-012（`docs/adr/adr-012-audio-ai-runtime-consolidation.md`）にあります。
 - **停止と独立した制御**: 停止・ミュート、TTS と RVC の独立したスイッチ、Quick Chat、VR パネル、ホットキーの振る舞いを保ちます（`PRODUCT.md`、`DESIGN.md`）。
-- **UI**: React 19、vanilla-extract、Jotai、i18next の構成を保ちます。TypeScript と Radix UI への段階移行は ADR-010 のとおりです。TypeScript は第 8 段の仕上げ（`allowJs` を外すことなど）が残っていて、規約は `docs/development.md` にあります。フレームワークの移行や、リモートのフォントは入れません。表示する文言は `locales/` に置き、`en.yml` と `ja.yml` は必ず更新します。キーの不足、補間変数の食い違い、UI への直書きは `check` に含まれる文言の検査（`tools/i18n_gate/check.mjs`）が止めます。わざと訳さない文字列には理由を書きます（`docs/development.md` の「UIの文言と翻訳の検査」）。キーボード操作、フォーカスの表示、長い日本語の表示、狭いウィンドウも確認の対象です。Windows の WebView2 と Linux の WebKitGTK の両方で動くことを前提にします。Baseline Widely available の機能はそのまま使い、それより新しい機能は機能検出と代わりの表示を付けたときだけ使います。
+- **UI**: デスクトップと VR の UI は Rust ネイティブ（`cpui`、`segal-cpui`）へ全面移行を進めており、未完成の画面は `main` 上で配布中のアプリから切り離して置きます（ADR-020 D5）。移行期間中、配布中の Tauri フロントエンドは React 19、vanilla-extract、Jotai、i18next の構成を保ちます。TypeScript と Radix UI への段階移行は ADR-010 のとおりです。TypeScript は第 8 段の仕上げ（`allowJs` を外すことなど）が残っていて、規約は `docs/development.md` にあります。リモートのフォントは入れません。表示する文言は `locales/` に置き、`en.yml` と `ja.yml` は必ず更新します。キーの不足、補間変数の食い違い、UI への直書きは `check` に含まれる文言の検査（`tools/i18n_gate/check.mjs`）が止めます。わざと訳さない文字列には理由を書きます（`docs/development.md` の「UIの文言と翻訳の検査」）。キーボード操作、フォーカスの表示、長い日本語の表示、狭いウィンドウも確認の対象です。配布中の Tauri の UI は Windows の WebView2 と Linux の WebKitGTK の両方で動くことを前提にします。Baseline Widely available の機能はそのまま使い、それより新しい機能は機能検出と代わりの表示を付けたときだけ使います。
 - **並行作業**: 別のセッションと担当を分けているときは、合意した範囲の外のファイルを編集・コミットしません。
 
 ## AGENTS.md 自体の更新

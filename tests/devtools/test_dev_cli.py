@@ -443,7 +443,7 @@ class DeveloperCLITests(unittest.TestCase):
         (self.root / "node_modules/some/package.json").write_text("{}")
         step = self.vulns_plan("--base", "base")
         self.assertEqual(step.warn_on, (1,))
-        self.assertIn("develop and the daily run fail", step.warning)
+        self.assertIn("main and the daily run fail", step.warning)
         # A manifest anywhere, added or not yet, and the list of exceptions.
         for name, add in (("native/app/Cargo.toml", True), ("site/motion/package.json", True),
                           ("osv-scanner.toml", True), ("native/new/Cargo.toml", False)):
