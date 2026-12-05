@@ -443,9 +443,145 @@ mod win_impl {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+mod timed_slot {
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Outcome {
+        Primary,
+        Secondary { notified: bool },
+        Unavailable,
+    }
+
+    struct State<G> {
+        guard: Option<G>,
+        outcome: Option<Outcome>,
+        name_taken: bool,
+        closed: bool,
+    }
+
+    /// Synchronized handoff between a timed startup wait and a background acquisition thread.
+    ///
+    /// Both the completion write and the timeout decision happen under the same mutex, eliminating
+    /// the race where a late-arriving guard could be silently dropped after a channel timeout.
+    pub(crate) struct TimedGuardSlot<G> {
+        state: Mutex<State<G>>,
+        cvar: Condvar,
+    }
+
+    pub(crate) struct TimedGuardHandle<G> {
+        slot: Arc<TimedGuardSlot<G>>,
+    }
+
+    impl<G> Drop for TimedGuardHandle<G> {
+        fn drop(&mut self) {
+            let guard = {
+                let mut state = self.slot.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.closed = true;
+                state.guard.take()
+            };
+            drop(guard);
+        }
+    }
+
+    pub(crate) enum TimedWaitResult<G> {
+        Primary(TimedGuardHandle<G>),
+        Secondary { notified: bool },
+        Unavailable(Option<TimedGuardHandle<G>>),
+    }
+
+    impl<G> TimedGuardSlot<G> {
+        pub(crate) fn new() -> Arc<Self> {
+            Arc::new(Self {
+                state: Mutex::new(State {
+                    guard: None,
+                    outcome: None,
+                    name_taken: false,
+                    closed: false,
+                }),
+                cvar: Condvar::new(),
+            })
+        }
+
+        pub(crate) fn mark_name_taken(&self) {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.name_taken = true;
+        }
+
+        pub(crate) fn finish_primary(&self, guard: G) {
+            let dropped = {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.outcome = Some(Outcome::Primary);
+                if state.closed {
+                    Some(guard)
+                } else {
+                    state.guard = Some(guard);
+                    None
+                }
+            };
+            self.cvar.notify_all();
+            drop(dropped);
+        }
+
+        pub(crate) fn finish_secondary(&self, notified: bool) {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.outcome = Some(Outcome::Secondary { notified });
+            self.cvar.notify_all();
+        }
+
+        pub(crate) fn finish_unavailable(&self) {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.outcome = Some(Outcome::Unavailable);
+            self.cvar.notify_all();
+        }
+
+        pub(crate) fn wait(self: &Arc<Self>, timeout: Duration) -> TimedWaitResult<G> {
+            let deadline = Instant::now() + timeout;
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            while state.outcome.is_none() {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    break;
+                };
+                if remaining.is_zero() {
+                    break;
+                }
+                let (next_state, wait_res) = self
+                    .cvar
+                    .wait_timeout(state, remaining)
+                    .unwrap_or_else(|e| e.into_inner());
+                state = next_state;
+                if wait_res.timed_out() {
+                    break;
+                }
+            }
+
+            match state.outcome {
+                Some(Outcome::Primary) => TimedWaitResult::Primary(TimedGuardHandle {
+                    slot: Arc::clone(self),
+                }),
+                Some(Outcome::Secondary { notified }) => TimedWaitResult::Secondary { notified },
+                Some(Outcome::Unavailable) => TimedWaitResult::Unavailable(None),
+                None => {
+                    if state.name_taken {
+                        TimedWaitResult::Secondary { notified: false }
+                    } else {
+                        TimedWaitResult::Unavailable(Some(TimedGuardHandle {
+                            slot: Arc::clone(self),
+                        }))
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(not(windows))]
 mod unix_impl {
     use super::{InstanceGuard, SecondInstanceCallback, SingleInstance};
+    #[cfg(target_os = "linux")]
+    use super::timed_slot::{TimedGuardHandle, TimedGuardSlot, TimedWaitResult};
     use std::fs::{self, File, OpenOptions, TryLockError};
     use std::io;
     use std::path::Path;
@@ -491,62 +627,21 @@ mod unix_impl {
     }
 
     #[cfg(target_os = "linux")]
-    struct LateDbusSlot {
-        guard: Option<DbusGuard>,
-        closed: bool,
-    }
-
-    #[cfg(target_os = "linux")]
-    struct DbusHandle {
-        immediate: Option<DbusGuard>,
-        late: Option<std::sync::Arc<std::sync::Mutex<LateDbusSlot>>>,
-    }
-
-    #[cfg(target_os = "linux")]
-    impl Drop for DbusHandle {
-        fn drop(&mut self) {
-            drop(self.immediate.take());
-            if let Some(late) = self.late.take() {
-                let pending = {
-                    let mut slot = late.lock().unwrap_or_else(|e| e.into_inner());
-                    slot.closed = true;
-                    slot.guard.take()
-                };
-                drop(pending);
-            }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    enum DbusAttempt {
-        Primary(DbusHandle),
-        Secondary { notified: bool },
-        /// Acquisition did not complete within the startup deadline; carry the late slot so that
-        /// if the background D-Bus request still acquires the well-known name later, it stays
-        /// owned for the lifetime of this process instead of being dropped.
-        Unavailable(Option<std::sync::Arc<std::sync::Mutex<LateDbusSlot>>>),
-    }
-
-    #[cfg(target_os = "linux")]
-    fn try_acquire_dbus(app_id: &str, on_second_instance: SecondInstanceCallback) -> DbusAttempt {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::{Arc, Mutex, mpsc};
+    fn try_acquire_dbus(
+        app_id: &str,
+        on_second_instance: SecondInstanceCallback,
+    ) -> TimedWaitResult<DbusGuard> {
+        use std::sync::Arc;
 
         let service_name = super::dbus_service_name(app_id);
         let object_path = super::dbus_object_path(&service_name);
-        let name_taken = Arc::new(AtomicBool::new(false));
-        let name_taken_worker = Arc::clone(&name_taken);
-        let late_slot = Arc::new(Mutex::new(LateDbusSlot {
-            guard: None,
-            closed: false,
-        }));
-        let late_slot_worker = Arc::clone(&late_slot);
-        let (tx, rx) = mpsc::sync_channel::<DbusAttempt>(1);
+        let slot = TimedGuardSlot::<DbusGuard>::new();
+        let worker_slot = Arc::clone(&slot);
 
         let spawn_result = std::thread::Builder::new()
             .name("astarot-dbus-single-instance".to_string())
             .spawn(move || {
-                let attempt = zbus::block_on(async {
+                zbus::block_on(async {
                     let iface = SingleInstanceDbus {
                         callback: on_second_instance,
                     };
@@ -559,15 +654,12 @@ mod unix_impl {
                         .await;
 
                     match result {
-                        Ok(connection) => DbusAttempt::Primary(DbusHandle {
-                            immediate: Some(DbusGuard {
-                                connection: Some(connection),
-                                service_name,
-                            }),
-                            late: None,
+                        Ok(connection) => worker_slot.finish_primary(DbusGuard {
+                            connection: Some(connection),
+                            service_name,
                         }),
                         Err(zbus::Error::NameTaken) => {
-                            name_taken_worker.store(true, Ordering::Release);
+                            worker_slot.mark_name_taken();
                             // Another instance (`src-tauri` or `astarot-app`) owns the well-known
                             // name. Send a minimal empty wake payload to `ExecuteCallback` so the
                             // running primary restores its window without exposing argv or cwd.
@@ -584,40 +676,23 @@ mod unix_impl {
                                     .is_ok(),
                                 Err(_) => false,
                             };
-                            DbusAttempt::Secondary { notified }
+                            worker_slot.finish_secondary(notified);
                         }
-                        Err(_) => DbusAttempt::Unavailable(None),
+                        Err(_) => worker_slot.finish_unavailable(),
                     }
                 });
-                if let Err(mpsc::SendError(DbusAttempt::Primary(mut handle))) = tx.send(attempt)
-                    && let Some(guard) = handle.immediate.take()
-                {
-                    let mut slot = late_slot_worker.lock().unwrap_or_else(|e| e.into_inner());
-                    if !slot.closed {
-                        slot.guard = Some(guard);
-                    }
-                }
             });
 
         if spawn_result.is_err() {
-            return DbusAttempt::Unavailable(None);
+            return TimedWaitResult::Unavailable(None);
         }
 
-        match rx.recv_timeout(DBUS_TIMEOUT) {
-            Ok(attempt) => attempt,
-            Err(_) => {
-                if name_taken.load(Ordering::Acquire) {
-                    DbusAttempt::Secondary { notified: false }
-                } else {
-                    DbusAttempt::Unavailable(Some(late_slot))
-                }
-            }
-        }
+        slot.wait(DBUS_TIMEOUT)
     }
 
     pub(super) struct UnixGuard {
         #[cfg(target_os = "linux")]
-        _dbus: Option<DbusHandle>,
+        _dbus: Option<TimedGuardHandle<DbusGuard>>,
         _file: File,
     }
 
@@ -628,14 +703,11 @@ mod unix_impl {
     ) -> io::Result<SingleInstance> {
         #[cfg(target_os = "linux")]
         let dbus_guard = match try_acquire_dbus(app_id, on_second_instance) {
-            DbusAttempt::Primary(handle) => Some(handle),
-            DbusAttempt::Secondary { notified } => {
+            TimedWaitResult::Primary(handle) => Some(handle),
+            TimedWaitResult::Secondary { notified } => {
                 return Ok(SingleInstance::Secondary { notified });
             }
-            DbusAttempt::Unavailable(late) => late.map(|slot| DbusHandle {
-                immediate: None,
-                late: Some(slot),
-            }),
+            TimedWaitResult::Unavailable(late_handle) => late_handle,
         };
         #[cfg(not(target_os = "linux"))]
         let _ = on_second_instance;
@@ -750,5 +822,87 @@ mod tests {
         let after_release = acquire(&unique_id, dir.path(), Arc::new(|_, _| {}))
             .expect("acquire after drop");
         assert!(matches!(after_release, SingleInstance::Primary(_)));
+    }
+
+    #[test]
+    fn timed_guard_slot_retains_late_primary_after_timeout_without_drop_race() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        use timed_slot::{TimedGuardSlot, TimedWaitResult};
+
+        struct FlagGuard(Arc<AtomicBool>);
+        impl Drop for FlagGuard {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        // Case 1: Timeout occurs first, then background thread completes primary acquisition.
+        // The guard must stay alive until the returned handle drops.
+        let dropped = Arc::new(AtomicBool::new(false));
+        let slot = TimedGuardSlot::<FlagGuard>::new();
+        let late_handle = match slot.wait(Duration::from_millis(1)) {
+            TimedWaitResult::Unavailable(Some(h)) => h,
+            _ => panic!("expected Unavailable with late handle on timeout"),
+        };
+        slot.finish_primary(FlagGuard(Arc::clone(&dropped)));
+        assert!(
+            !dropped.load(Ordering::SeqCst),
+            "late primary guard must stay owned after timeout while caller is alive"
+        );
+        drop(late_handle);
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "late primary guard must be released when handle drops"
+        );
+
+        // Case 2: Caller drops handle before late primary completes; guard must drop immediately.
+        let dropped_after_close = Arc::new(AtomicBool::new(false));
+        let slot2 = TimedGuardSlot::<FlagGuard>::new();
+        let late_handle2 = match slot2.wait(Duration::from_millis(1)) {
+            TimedWaitResult::Unavailable(Some(h)) => h,
+            _ => panic!("expected Unavailable with late handle on timeout"),
+        };
+        drop(late_handle2);
+        slot2.finish_primary(FlagGuard(Arc::clone(&dropped_after_close)));
+        assert!(
+            dropped_after_close.load(Ordering::SeqCst),
+            "late primary completing after handle drop must be released immediately"
+        );
+
+        // Case 3: Timeout after NameTaken returns Secondary { notified: false }.
+        let slot3 = TimedGuardSlot::<FlagGuard>::new();
+        slot3.mark_name_taken();
+        assert!(matches!(
+            slot3.wait(Duration::from_millis(1)),
+            TimedWaitResult::Secondary { notified: false }
+        ));
+
+        // Case 4: Immediate Primary retains guard until handle drops.
+        let dropped_immediate = Arc::new(AtomicBool::new(false));
+        let slot4 = TimedGuardSlot::<FlagGuard>::new();
+        slot4.finish_primary(FlagGuard(Arc::clone(&dropped_immediate)));
+        let immediate_handle = match slot4.wait(Duration::from_millis(50)) {
+            TimedWaitResult::Primary(h) => h,
+            _ => panic!("expected Primary"),
+        };
+        assert!(!dropped_immediate.load(Ordering::SeqCst));
+        drop(immediate_handle);
+        assert!(dropped_immediate.load(Ordering::SeqCst));
+
+        // Case 5: Secondary and Unavailable immediate completions propagate cleanly.
+        let slot5 = TimedGuardSlot::<FlagGuard>::new();
+        slot5.finish_secondary(true);
+        assert!(matches!(
+            slot5.wait(Duration::from_millis(50)),
+            TimedWaitResult::Secondary { notified: true }
+        ));
+
+        let slot6 = TimedGuardSlot::<FlagGuard>::new();
+        slot6.finish_unavailable();
+        assert!(matches!(
+            slot6.wait(Duration::from_millis(50)),
+            TimedWaitResult::Unavailable(None)
+        ));
     }
 }
