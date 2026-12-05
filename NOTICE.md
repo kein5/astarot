@@ -85,6 +85,20 @@ bundle Outfit font files for the subtitle and other brand text; that is part
 of the P1 UI work, and no build ships them yet. The license text and the
 sources are in `licenses/outfit/`.
 
+## Noto Sans JP typeface (CPUI Japanese UI font)
+
+The CPUI desktop interface uses the variable font Noto Sans JP
+(`fonts/NotoSansJP[wght].ttf`, weight axis 100–900) as an unmodified external
+font file placed in `fonts/`. Noto Sans JP is licensed under the SIL Open Font
+License 1.1, Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved
+Font Name 'Source'. The full license text and provenance are in
+`licenses/noto-sans-jp/`. Shipping Tauri release packages do not include this
+file while the CPUI executable remains disconnected from release packaging.
+
+| Component | File | Version | Size | SHA-256 | License |
+|---|---|---|---|---|---|
+| Noto Sans JP (variable, `wght` 100–900) | `fonts/NotoSansJP[wght].ttf` | `2.004-H2` (`Sans2.004`, Google Fonts commit `66a36c8c94b1`) | 9,589,900 bytes (9.15 MiB) | `c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f` | SIL Open Font License 1.1 |
+
 ## shadcn/ui (component design)
 
 The app's components are aligned with the components of
