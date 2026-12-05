@@ -368,9 +368,10 @@ impl RealtimeController {
         self.backend.send_request("/run/stop_voice", None);
     }
 
-    /// Selects a microphone device by its enumerated ID and strictly sequences disabling
-    /// `auto_mic_select` before applying the device selection (and before any queued Start), so
-    /// realtime `capture_endpoint` never races and opens the OS default instead of the chosen mic.
+    /// Selects a microphone device by its enumerated ID with strict single-flight serialization:
+    /// at most one auto-disable or device-selection request is in flight at a time, overlapping
+    /// selections coalesce to the latest device, and any queued Start waits until the final
+    /// selection acknowledges `200` so realtime `capture_endpoint` always opens the last chosen mic.
     pub fn select_mic_device(&self, id_or_name: &str) {
         let trimmed = id_or_name.trim();
         if trimmed.is_empty() {
@@ -389,15 +390,16 @@ impl RealtimeController {
             } else {
                 "/set/data/selected_mic_device"
             };
+            let was_in_flight = guard.selecting_mic;
             guard.selecting_mic = true;
-            if guard.snapshot.auto_mic_select {
-                let already_disabling = guard.pending_mic_selection.is_some();
+            if was_in_flight {
+                // Keep only the latest pending selection; it will be dispatched once the
+                // currently in-flight auto-disable or device-selection reply arrives.
                 guard.pending_mic_selection = Some((select_endpoint, val));
-                if already_disabling {
-                    None
-                } else {
-                    Some(("/set/disable/auto_mic_select", None))
-                }
+                None
+            } else if guard.snapshot.auto_mic_select {
+                guard.pending_mic_selection = Some((select_endpoint, val));
+                Some(("/set/disable/auto_mic_select", None))
             } else {
                 guard.pending_mic_selection = None;
                 Some((select_endpoint, Some(val)))
@@ -806,21 +808,26 @@ fn handle_backend_line(
                             snap.selected_mic_name = val.to_string();
                         }
                     }
-                    if pending_mic_selection.is_none() {
+                    if let Some((next_ep, next_val)) = pending_mic_selection.take() {
+                        // A newer manual selection arrived while this one was in flight: apply
+                        // it before clearing `selecting_mic` or releasing any queued Start.
+                        follow_up_request = Some((next_ep, Some(next_val)));
+                    } else {
                         *selecting_mic = false;
                         if *pending_start {
                             *pending_start = false;
                             follow_up_request = Some(("/set/enable/transcription_send", None));
                         }
                     }
+                } else if let Some((next_ep, next_val)) = pending_mic_selection.take() {
+                    // Superseded by a newer selection: proceed to the latest choice.
+                    follow_up_request = Some((next_ep, Some(next_val)));
                 } else {
                     snap.last_error = Some(extract_error_text(status, result));
-                    if pending_mic_selection.is_none() {
-                        *selecting_mic = false;
-                        if *pending_start {
-                            *pending_start = false;
-                            snap.phase = RealtimePhase::Error;
-                        }
+                    *selecting_mic = false;
+                    *pending_start = false;
+                    if !snap.mic_active {
+                        snap.phase = RealtimePhase::Error;
                     }
                 }
             }
@@ -853,8 +860,8 @@ fn handle_backend_line(
                     });
                     *pending_mic_selection = None;
                     *selecting_mic = false;
-                    if *pending_start {
-                        *pending_start = false;
+                    *pending_start = false;
+                    if !snap.mic_active {
                         snap.phase = RealtimePhase::Error;
                     }
                 }

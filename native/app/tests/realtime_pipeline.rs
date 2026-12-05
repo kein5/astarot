@@ -1100,22 +1100,28 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
     )
     .expect("write config.json");
 
-    // OS default is Mic A ("{a}"), user manually selects Mic B ("{b}").
-    let fake_audio = FakeAudio::with_mics(&[("Mic A", "{a}"), ("Mic B", "{b}")], Some("{a}"), &[]);
+    // OS default is Mic A ("{a}"), user rapidly selects Mic B ("{b}") then Mic C ("{c}") and
+    // immediately clicks Start.
+    let fake_audio = FakeAudio::with_mics(
+        &[("Mic A", "{a}"), ("Mic B", "{b}"), ("Mic C", "{c}")],
+        Some("{a}"),
+        &[],
+    );
     let fake_capture = FakeCapture::default();
-    // Expose ONLY Mic B in `endpoints()` and refuse `default_endpoint()`.
-    // If `capture_endpoint` saw `auto == true`, it would fail with `realtime_default_endpoint_missing`.
-    // If it saw stale `Mic A`, it would fail with `realtime_device_missing`.
-    // Only when `auto == false` and `Mic B` are both applied strictly BEFORE `start_mic_pipeline`
-    // does `capture_endpoint` resolve Mic B and proceed to `realtime_models_unavailable`.
+    // Expose ONLY Mic C in `endpoints()` and refuse `default_endpoint()`.
+    // - If `capture_endpoint` saw `auto == true`, it fails with `realtime_default_endpoint_missing`.
+    // - If Start raced before Mic C replaced Mic B (or stale Mic A), `endpoint_of_device` fails
+    //   with `realtime_device_missing` and never reaches `GET /v1/models`.
+    // Only strict single-flight serialization (`disable_auto` -> `Mic B` -> `Mic C` -> `Start`)
+    // lets `capture_endpoint` resolve Mic C and reach `GET /v1/models`.
     fake_capture.set_endpoints(vec![(
         Endpoint {
             cookie: 1,
-            serial: 2,
-            name: "{b}".to_string(),
+            serial: 3,
+            name: "{c}".to_string(),
             media_class: "Audio/Source".to_string(),
         },
-        "Mic B".to_string(),
+        "Mic C".to_string(),
     )]);
 
     let capture_for_service = fake_capture.clone();
@@ -1148,7 +1154,7 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
     assert!(realtime.wait_ready(Duration::from_secs(10)));
     wait_until(Duration::from_secs(5), "ready with auto mic on", || {
         let s = realtime.snapshot();
-        s.ready && s.auto_mic_select && s.mic_options.len() == 2
+        s.ready && s.auto_mic_select && s.mic_options.len() == 3
     });
 
     let mic_b_id = realtime
@@ -1159,28 +1165,45 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
         .expect("Mic B")
         .id
         .clone();
+    let mic_c_id = realtime
+        .snapshot()
+        .mic_options
+        .iter()
+        .find(|m| m.label.contains("Mic C"))
+        .expect("Mic C")
+        .id
+        .clone();
 
-    // Call select and start BACK-TO-BACK with zero sleep between them!
+    // First select Mic B and wait for auto-select to be disabled (so overlapping manual selections
+    // while `auto_mic_select == false` are also exercised!), then select Mic B -> Mic C -> Start
+    // BACK-TO-BACK with zero sleep between them!
     realtime.select_mic_device(&mic_b_id);
+    wait_until(Duration::from_secs(5), "Mic B selected and auto off", || {
+        let s = realtime.snapshot();
+        !s.auto_mic_select && s.selected_mic_name == "Mic B"
+    });
+    // Now exercise overlapping manual selections (`Mic B` -> `Mic C`) followed immediately by Start.
+    realtime.select_mic_device(&mic_b_id);
+    realtime.select_mic_device(&mic_c_id);
     realtime.start_mic_pipeline();
 
     wait_until_dbg(
         Duration::from_secs(10),
-        "realtime start resolves Mic B then reaches server probe",
+        "realtime start resolves Mic C then reaches server probe",
         || realtime.snapshot().phase == RealtimePhase::Error,
         || format!("{:?}", realtime.snapshot()),
     );
 
     let snap = realtime.snapshot();
     assert!(!snap.auto_mic_select, "auto_mic_select must be disabled");
-    assert_eq!(snap.selected_mic_name, "Mic B");
+    assert_eq!(snap.selected_mic_name, "Mic C");
     assert!(
         !fake_capture.default_endpoint_queried.load(Ordering::SeqCst),
         "capture_endpoint must not query OS default_endpoint after manual selection"
     );
     assert!(
         fake_capture.endpoints_queried.load(Ordering::SeqCst),
-        "capture_endpoint must resolve manually selected Mic B via endpoints()"
+        "capture_endpoint must resolve manually selected Mic C via endpoints()"
     );
     assert!(
         survey_server
@@ -1189,7 +1212,7 @@ fn realtime_capture_endpoint_uses_manually_selected_mic_after_back_to_back_selec
             .unwrap()
             .iter()
             .any(|req| req == "GET /v1/models"),
-        "prepare_realtime must resolve Mic B via capture_endpoint and proceed to GET /v1/models; requests={:?}, err={:?}",
+        "prepare_realtime must resolve Mic C via capture_endpoint and proceed to GET /v1/models; requests={:?}, err={:?}",
         survey_server.requests.lock().unwrap(),
         snap.last_error
     );
