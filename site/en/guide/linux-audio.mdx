@@ -12,13 +12,13 @@ For VRChat to hear speech or converted voice, ASTAROT's audio has to reach VRCha
 
 1. Under Settings → "Device" → "More settings" → "Audio route", choose "Managed virtual microphone (Linux)" and save. Setup starts automatically. You can also start it with "Prepare and use virtual microphone" on the "Voice changer (RVC)" page.
 2. When it is ready, press "Unmute". The virtual microphone is created muted.
-3. In VRChat, choose "VRCT Managed Virtual Microphone" as your microphone.
+3. In VRChat, choose "ASTAROT Managed Virtual Microphone" as your microphone.
 
 You do not need administrator rights. You need PipeWire and systemd user services.
 
 ### What the app does
 
-- Creates and enables three user services, `vrct-managed-source`, `vrct-managed-tts` and `vrct-managed-vc`, in <CopyText>\~/.config/systemd/user/</CopyText>.
+- Creates and enables three user services, `astarot-managed-source`, `astarot-managed-tts` and `astarot-managed-vc`, in <CopyText>\~/.config/systemd/user/</CopyText>.
 - Keeps the virtual microphone after ASTAROT exits. At your next login it is created again, muted.
 - If a working virtual microphone already exists, it uses that one instead of making a new one.
 
@@ -30,7 +30,7 @@ You do not need administrator rights. You need PipeWire and systemd user service
 
 ## Mute and resume
 
-"Mute now" under "Device" → "More settings" → "Audio route" stops both speech and the voice changer going through this virtual microphone. Press "Unmute" to unmute. When you start ASTAROT again, it starts muted.
+"Mute now" under "Device" → "More settings" → "Audio route" stops speech, the voice changer and the Talk AI's answer going through this virtual microphone. Press "Unmute" to unmute. When you start ASTAROT again, it starts muted.
 
 ## Removing the virtual microphone
 
@@ -39,9 +39,9 @@ You do not need administrator rights. You need PipeWire and systemd user service
 3. Stop and disable only the three user services above.
 
 ```sh
-systemctl --user disable --now vrct-managed-source.service vrct-managed-tts.service vrct-managed-vc.service
+systemctl --user disable --now astarot-managed-source.service astarot-managed-tts.service astarot-managed-vc.service
 ```
 
 ## Using an existing external cable
 
-If you already have a virtual cable, set "Audio route" to "Existing external cable" and choose the cable under "Output device" on the "Text to speech (TTS)" page. In VRChat, choose the cable's recording end as your microphone. In this mode, "Mute now" stops ASTAROT's speech only.
+If you already have a virtual cable, set "Audio route" to "Existing external cable" and choose the cable under "Output device" on the "Text to speech (TTS)" page. In VRChat, choose the cable's recording end as your microphone. In this mode, "Mute now" stops ASTAROT's speech and the Talk AI's answer only (not the voice changer).

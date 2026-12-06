@@ -12,13 +12,13 @@ route: linux-audio
 
 1. 「設定」→「デバイス」→「詳細設定」→「音声経路」で「管理対象の仮想マイク（Linux）」を選んで保存します。準備が自動で始まります。「ボイスチェンジャー（RVC）」のページの「仮想マイクを準備して使用」からも始められます。
 2. 準備が終わったら「ミュートを解除」を押します。仮想マイクはミュートした状態で作られます。
-3. VRChatのマイクに「VRCT Managed Virtual Microphone」を選びます。
+3. VRChatのマイクに「ASTAROT Managed Virtual Microphone」を選びます。
 
 管理者の権限は必要ありません。PipeWireと、systemdのユーザーサービスが使える環境が必要です。
 
 ### アプリがすること
 
-- `vrct-managed-source`、`vrct-managed-tts`、`vrct-managed-vc`の3つのユーザーサービスを作り、有効にします。保存先は<CopyText>\~/.config/systemd/user/</CopyText>です。
+- `astarot-managed-source`、`astarot-managed-tts`、`astarot-managed-vc`の3つのユーザーサービスを作り、有効にします。保存先は<CopyText>\~/.config/systemd/user/</CopyText>です。
 - 仮想マイクはASTAROTを終了しても残します。次にログインしたときはミュートした状態で作り直します。
 - 正しく動く仮想マイクがすでにあれば、新しく作らずにそれを使います。
 
@@ -30,7 +30,7 @@ route: linux-audio
 
 ## ミュートと再開
 
-「デバイス」→「詳細設定」→「音声経路」の「ミュートする」は、この仮想マイクを通る読み上げとボイスチェンジャーの声をまとめて止めます。解除するには「ミュートを解除」を押します。ASTAROTを起動し直したときはミュートした状態から始まります。
+「デバイス」→「詳細設定」→「音声経路」の「ミュートする」は、この仮想マイクを通る読み上げ、ボイスチェンジャー、おしゃべりAIの応答をまとめて止めます。解除するには「ミュートを解除」を押します。ASTAROTを起動し直したときはミュートした状態から始まります。
 
 ## 仮想マイクを消すとき
 
@@ -39,9 +39,9 @@ route: linux-audio
 3. 上の3つのユーザーサービスだけを停止して、無効にします。
 
 ```sh
-systemctl --user disable --now vrct-managed-source.service vrct-managed-tts.service vrct-managed-vc.service
+systemctl --user disable --now astarot-managed-source.service astarot-managed-tts.service astarot-managed-vc.service
 ```
 
 ## 既存の外部ケーブルを使う
 
-すでに仮想ケーブルなどを用意しているときは、「音声経路」を「既存の外部ケーブル」にして、「テキスト読み上げ（TTS）」の「出力デバイス」でそのケーブルを選びます。VRChatではケーブルの録音側をマイクに選んでください。このとき「ミュートする」が止めるのは、ASTAROTの読み上げだけです。
+すでに仮想ケーブルなどを用意しているときは、「音声経路」を「既存の外部ケーブル」にして、「テキスト読み上げ（TTS）」の「出力デバイス」でそのケーブルを選びます。VRChatではケーブルの録音側をマイクに選んでください。このとき「ミュートする」が止めるのは、ASTAROTの読み上げとおしゃべりAIの応答だけです（ボイスチェンジャーは止まりません）。

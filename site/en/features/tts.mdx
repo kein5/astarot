@@ -20,7 +20,7 @@ A new installation starts with "Translation" under "Used for", which hides the s
 ### First steps
 
 1. Under Settings → "Text to speech (TTS)" → "Models and servers", download a model with "Download a default model", or enter the path of a <Term tip="A file format that holds an AI model in one file. speech.cpp reads it; the file name ends in .gguf.">GGUF</Term> file you have.
-2. Settings save by themselves: a typed path when you press Enter or leave the field. Then press "Start server". Saving alone does not load the model.
+2. Settings save by themselves: a typed path when you press Enter or leave the field. The bundled server starts automatically when you turn on "Text to speech (TTS)" or press "Play sample".
 
    ![Settings → Text to speech (TTS)](/screenshots/en/tts.webp)
 
@@ -78,7 +78,7 @@ On Windows, choose "CABLE Input" as the output device and "CABLE Output" as VRCh
 </OsTab>
 <OsTab os="linux">
 
-On Linux, use "VRCT Managed Virtual Microphone" ([Linux audio route](../guide/linux-audio)).
+On Linux, use "ASTAROT Managed Virtual Microphone" ([Linux audio route](../guide/linux-audio)).
 
 </OsTab>
 </OsTabs>
@@ -99,7 +99,7 @@ There are three ways to stop, each with a different scope. "Stop speech" and "Mu
 |---|---|
 | Turn off "Text to speech (TTS)" on the main screen | New speech, the speech playing now and the speech waiting its turn. Text sending, the voice changer and translation continue |
 | "Stop speech" | The speech playing now, the speech waiting its turn, a voice sample and the virtual microphone's test tone. With nothing to stop, it cannot be pressed. Pressed, it shows "Stopping…" and then "Stopped". "Stop speech" under Settings → "Text to speech (TTS)" does the same |
-| "Mute ASTAROT's audio output" | What ASTAROT sends to VRChat: with the managed virtual microphone, both speech and the voice changer; with an external virtual cable, speech only. It lasts until you unmute, and the button shows "Muted" meanwhile. Press it again to unmute. "Mute now" and "Unmute" under Settings → "Device" → "More settings" → "Audio route" do the same |
+| "Mute ASTAROT's audio output" | What ASTAROT sends to VRChat: on Windows (virtual cable) and on Linux's managed virtual microphone, speech, the voice changer and the Talk AI's answer; on Linux's "Existing external cable" route, speech and the Talk AI's answer only. It lasts until you unmute, and the button shows "Muted" meanwhile. Press it again to unmute. "Mute now" and "Unmute" under Settings → "Device" → "More settings" → "Audio route" do the same |
 
 All can be assigned to [hotkeys](./quick-chat#hotkeys). After a restart, speech and the bundled servers start off.
 
@@ -119,8 +119,7 @@ Under "More settings" → "Monitor", turn on "Hear it on my speakers" and choose
 You can hear the voice of the model in use on your own, without turning speech on. After changing the voice or the seed, play it again to compare.
 
 1. Under "More settings" → "Monitor", turn on "Hear it on my speakers" and choose a "Monitor output".
-2. Under "Models and servers", start the server of the model you use.
-3. On the card of the model in use, press "Play sample". A short fixed sentence is read and played only on the monitor output. Japanese models read a Japanese sentence; the other models read an English one.
+2. On the card of the model in use under "Models and servers", press "Play sample". If the bundled server is not running yet, ASTAROT starts it for the sample and stops it afterwards unless text to speech uses it. A short fixed sentence is read and played only on the monitor output: Japanese models read a Japanese sentence, and the other models read an English one.
 
 - The sample is never sent to VRChat. It never plays on the speech output device or on a virtual cable.
 - While it plays, "Stop sample" stops it. "Stop speech" and "Mute ASTAROT's audio output" stop it too. No sample plays while muted.

@@ -27,12 +27,12 @@ The list shows the models you have downloaded, the ones you can download and the
 
 The catalog offers the int8 versions of the models in this table.
 
-| Model | Approximate size (int8) | License |
+| Model | Size (int8) | License |
 |---|---|---|
-| M2M100 418M · int8 (default) | 506 MB | MIT (commercial use allowed) |
-| M2M100 1.2B · int8 | 1.3 GB | MIT (commercial use allowed) |
-| NLLB-200 distilled 600M · int8 | 643 MB | CC-BY-NC-4.0 (non-commercial) |
-| NLLB-200 distilled 1.3B · int8 | 1.4 GB | CC-BY-NC-4.0 (non-commercial) |
+| M2M100 418M · int8 (default) | 0.47 GiB | MIT (commercial use allowed) |
+| M2M100 1.2B · int8 | 1.18 GiB | MIT (commercial use allowed) |
+| NLLB-200 distilled 600M · int8 | 0.60 GiB | CC-BY-NC-4.0 (non-commercial) |
+| NLLB-200 distilled 1.3B · int8 | 1.31 GiB | CC-BY-NC-4.0 (non-commercial) |
 
 ::: warning NLLB is non-commercial
 NLLB models may not be used for commercial purposes. Selecting or downloading one asks for confirmation, so you can use it only after reading and accepting its license.
@@ -47,7 +47,7 @@ Some models cannot translate some languages. For example, M2M100 does not suppor
 You can use DeepL, PLaMo, Gemini, OpenAI, Groq, OpenRouter, Google Cloud Translation and Papago Translation (NAVER Cloud Platform). Register the credentials for your service (for Papago, the client ID and client secret) under "API (cloud or your own server)", then choose it under "Engine used for translation" at the top of the page or under "Translator" on the main screen.
 
 - The text to translate is sent to the service you choose.
-- LLM engines (Gemini, OpenAI, Groq, OpenRouter, a local LLM and so on) also receive up to five recent messages of the conversation, each with the time it was said. Terms from the term dictionary that appear in the text are passed on as names.
+- LLM engines (Gemini, OpenAI, Groq, OpenRouter, a local LLM and so on) also receive up to five recent messages of the conversation, each with the time it was said, and the speaker labels (`voice A` and so on, never the names you gave them) when game audio voices are told apart. Terms from the term dictionary that appear in the text are passed on as names.
 - API keys are kept in the OS credential store (Credential Manager on Windows, the Secret Service on Linux), not in the settings file (`config.json`). On Linux, if no keyring (GNOME Keyring, KWallet and so on) is running or it is locked, a key you enter lasts only until the app closes.
 
 Under "What the LLM engines are asked" in "More settings", you can set how much the translation varies ("Temperature") and "Additional instructions" added to the prompt (for example, "Translate without honorifics"). Both are sent to LLM engines only.

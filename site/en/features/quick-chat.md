@@ -15,7 +15,7 @@ To open the small window with a key, set a hotkey under Settings → "Hotkeys". 
 You can send text from the Quick Chat window without bringing ASTAROT's main window forward. It works even while the main window is minimized. While Quick Chat is open, it stays in front of other windows.
 
 - To open it, assign a key to "Open quick chat" under Settings → "Hotkeys" → "More settings". No key is assigned at first. The "Open input window" button opens it too.
-- Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Design" set to "Show and disable sending using the Enter key.", Enter adds a line break.
+- Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
 
 Translation, sending to the chatbox and speech work the same as when you send from the main window.
@@ -39,7 +39,7 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 - A phrase you send works the same as text sent from the input box. It appears in the conversation log, and it is translated, sent to the chatbox and read aloud by the switches and settings you use then. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
 - A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
 - Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
-- While "Hexagram overlay" is on under Settings → "Experimental", the saved phrases with text or audio in them are also listed under the switches in the control panel. Pressing one sends it.
+- In the tray's control panel (and with "Show the hexagram at the screen edge" on under Settings → "Appearance" → "Hexagram overlay"), the saved phrases with text or audio in them are also listed under the switches. Pressing one sends it.
 
 ### Add audio to a saved phrase
 
@@ -90,10 +90,14 @@ Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop spe
 | Stop speech | The same as "Stop speech" at the top of the main screen |
 | Mute or unmute ASTAROT's audio output | The same as "Mute ASTAROT's audio output" at the top of the main screen |
 | Toggle Text to speech (TTS), Voice changer (RVC) | Flips the switch of the same name on the main screen |
+| End the Talk AI conversation | Ends an open Talk AI conversation (no hotkey starts one) |
+| Stop the Talk AI answer | Stops the answer the Talk AI is speaking now |
+| Done speaking (vLLM-Omni) | Ends your turn when talking with a vLLM-Omni server |
+| Resume the proxy conversation | Resumes a paused Talk AI proxy conversation |
 
 The keys that send saved phrases are not assigned on this page, but beside each phrase under Settings → "Saved phrases".
 
-Hotkeys are paused while the settings are open, so they don't fire by accident.
+Hotkeys are paused while the "Hotkeys" or "Saved phrases" page of the settings is open, so they do not fire while you assign them.
 
 On Wayland, a window minimized with the visibility hotkey comes back with the same key. Only KDE (KWin) can bring it in front of other windows.
 
@@ -103,6 +107,6 @@ Open Quick Chat and send a test message. Check that it appears in the conversati
 
 ## Troubleshooting
 
-If a key does not work, close the settings and check its assignment. On Linux, see the Wayland notes above.
+If a key does not work, leave the "Hotkeys" and "Saved phrases" pages (or close the settings) and check its assignment. On Linux, see the Wayland notes above.
 
 If a phrase's audio does not play, check that "Text to speech (TTS)" is on, that ASTAROT's audio output is not muted and that "Chat voice" is not "Off / silent send". If a recording or a file is refused, the message in the phrase's audio row says what to change.

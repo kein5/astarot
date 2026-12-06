@@ -10,7 +10,7 @@ VB-CABLE is a VB-Audio product and has nothing to do with ASTAROT. Check its ter
 
 ## Install the virtual cable
 
-From 0.4.0, if no virtual cable is found when the app starts, the app shows how to install one. Later you can open the same guide with "Check the virtual microphone" under Settings → "Text to speech (TTS)". It finds the cable once it is installed, checks it with a test sound and shows which microphone to choose in VRChat. If you only use translation and captions, you do not need a virtual cable.
+Open the virtual microphone guide with "Check the virtual microphone" under Settings → "Text to speech (TTS)" (or from First-run setup). It shows how to install a cable, finds the cable once it is installed, checks it with a test sound and shows which microphone to choose in VRChat. If you only use translation and captions, you do not need a virtual cable.
 
 1. Download VB-CABLE from its page and install it as the page describes.
 2. Restart your PC after installing it.
@@ -35,7 +35,7 @@ If "Input to forward" for the voice changer is "CABLE Output", it does not start
 
 ## Mute
 
-"Mute ASTAROT's audio output" at the top of the main screen stops speech and the voice changer together. While it is on, the app plays silence into the cable.
+"Mute ASTAROT's audio output" at the top of the main screen stops speech, the voice changer and the Talk AI's answer together. While it is on, the app plays silence into the cable.
 
 ## Check with a test sound
 

@@ -27,7 +27,7 @@ A message says "VRChat not found" in the log if no VRChat with OSC enabled was f
 
 1. If the button at the top of the main screen shows "Muted", the voice is muted. Press "Unmute" under Settings → "Device" → "More settings" → "Audio route".
 2. Check that the output under "Text to speech (TTS)" and the microphone chosen in VRChat match (see [Windows audio route](./windows-audio) or [Linux audio route](./linux-audio)).
-3. Check that the bundled server is running. Servers are stopped again after you restart the app.
+3. Check that "Text to speech (TTS)" is on on the main screen (it starts off again after you restart the app). If you chose "External server" or an external speech engine, check that it is running too.
 4. VRChat's microphone test records for a moment and then plays it back. Start the test while VRChat's microphone input meter is moving.
 
 ### Text is spoken twice
@@ -59,7 +59,7 @@ Only one copy of ASTAROT runs. If you start it while it is running, the running 
 
 ### It says models are missing
 
-On that feature's page, download the model; it is put in the settings when the download finishes (see [Model downloads](./models)). For speech recognition, choose it under "Mic input's model" or "Listening's model" if those still name no model. With a bundled server selected, turning on speech or realtime captions starts the server too. With the microphone's input sensitivity under "Device" set to "VAD (auto)", also press "Start server" under "Models and servers" in "Speech recognition (ASR)".
+On that feature's page, download the model; it is put in the settings when the download finishes (see [Model downloads](./models)). For speech recognition, choose it under "Mic input's model" or "Listening's model" if those still name no model. With a bundled server selected, turning on speech, realtime captions or "VAD (auto)" recording starts the server automatically.
 
 ### A model you brought does not work
 

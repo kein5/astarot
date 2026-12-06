@@ -21,7 +21,7 @@ See [First setup](./first-setup) and [Translation](../features/translation).
 <Needs>You need: a speech recognition (ASR) model</Needs>
 
 1. Under Settings → "Speech recognition (ASR)", download a recognition model. [First-run setup](./first-setup) can download it too.
-2. On the same page, under "More settings" → "Realtime captions", choose the microphone that picks up your voice in "Microphone". It is saved at once. At first it follows the system's default input.
+2. Under Settings → "Device", choose the microphone that picks up your voice in "Microphone" (it starts at the system's default input, and can be overridden for captions only under "Speech recognition (ASR)" → "More settings" → "Realtime captions"). It is saved at once.
 3. Turn on "Mic input" on the main screen and speak. With "Translation" on too, the translation is sent with it.
 
 See [Speech recognition (ASR) and realtime captions](../features/transcription).
@@ -30,7 +30,7 @@ See [Speech recognition (ASR) and realtime captions](../features/transcription).
 
 <Needs>You need: a speech recognition (ASR) model, and SteamVR to see them in VR</Needs>
 
-1. Under Settings → "Speech recognition (ASR)" → "More settings" → "Realtime captions", choose an output device that plays only VRChat's sound in "Listening output". It is saved at once.
+1. Under Settings → "Device", choose an output device that plays only VRChat's sound in "Speaker" (or override it for captions only in "Listening output" under Settings → "Speech recognition (ASR)" → "More settings" → "Realtime captions"). It is saved at once.
 2. Turn on "Listening" on the main screen. Captions appear in the main screen's log.
 3. To lay them over the screen, turn on the desktop caption overlay; to see them in VR, turn on the caption overlay.
 
@@ -102,7 +102,7 @@ See [Inputs and outputs](../features/io-flow).
 ## Stop speech or voice at once
 
 - "Stop speech" stops the speech playing now and the speech waiting, as well as a voice sample and the virtual microphone's test tone.
-- "Mute ASTAROT's audio output" stops speech and the changed voice on the managed virtual microphone, and speech only on an external virtual cable.
+- "Mute ASTAROT's audio output" stops speech, the changed voice and the Talk AI's answer on Windows (virtual cable) and on Linux's managed virtual microphone, and speech and the Talk AI's answer only on Linux's "Existing external cable" route.
 
 Both are always at the top of the main screen. "Stop speech" looks unavailable while there is nothing to stop. Both can have hotkeys.
 
