@@ -768,6 +768,19 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         || format!("{:?}", realtime.snapshot()),
     );
 
+    assert!(!initial.caption_overlay_enabled, "desktop caption overlay must default to OFF per config.json");
+
+    realtime.set_caption_overlay_enabled(true);
+    wait_until_dbg(
+        Duration::from_secs(5),
+        "caption overlay enabled and persisted",
+        || {
+            realtime.snapshot().caption_overlay_enabled
+                && realtime.config().read(astarot_core::config::keys::OVERLAY_DESKTOP)
+        },
+        || format!("{:?}", realtime.snapshot()),
+    );
+
     realtime.set_translation_enabled(true);
     wait_until_dbg(
         Duration::from_secs(5),
@@ -1543,4 +1556,186 @@ fn stop_cancels_inflight_speechcpp_start_without_error() {
 
     realtime.shutdown();
     assert!(!realtime.is_ready());
+}
+
+#[test]
+fn caption_overlay_switch_initializes_from_config_and_persists_toggles() {
+    // 1. Fresh/default config.json (`OVERLAY_DESKTOP` omitted -> false): caption overlay starts OFF
+    //    even when an overlay backend is available.
+    {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("config.json"),
+            serde_json::to_string(&json!({
+                "UI_LANGUAGE": "ja",
+                "OSC_QUERY": false
+            }))
+            .unwrap(),
+        )
+        .expect("write config.json");
+
+        let services = Services {
+            secret_store: Arc::new(|_| MemoryStore::new()),
+            audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
+            ..Services::default()
+        };
+        let env = Environment {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Windows,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let fake_overlay: Box<dyn OverlayBackend> = Box::new(RecordingOverlayBackend {
+            state: Arc::new(Mutex::new(RecordingOverlayState::default())),
+        });
+        let realtime = start_realtime_controller(
+            env,
+            true,
+            Some(services),
+            Ok(fake_overlay),
+        );
+        // Must be OFF synchronously from Config even before `/run/initialization_complete`.
+        assert!(
+            !realtime.snapshot().caption_overlay_enabled,
+            "default OVERLAY_DESKTOP=false must keep caption_overlay_enabled false before init completes"
+        );
+        assert!(realtime.wait_ready(Duration::from_secs(10)));
+        wait_until(Duration::from_secs(5), "ready", || realtime.snapshot().ready);
+        let snap = realtime.snapshot();
+        assert!(snap.caption_overlay_available);
+        assert!(
+            !snap.caption_overlay_enabled,
+            "default OVERLAY_DESKTOP=false must keep caption_overlay_enabled false after init"
+        );
+
+        // Toggle ON -> persisted in Config and written to config.json on save.
+        realtime.set_caption_overlay_enabled(true);
+        wait_until(Duration::from_secs(5), "OVERLAY_DESKTOP persisted true", || {
+            realtime.config().read(astarot_core::config::keys::OVERLAY_DESKTOP)
+        });
+        assert!(realtime.snapshot().caption_overlay_enabled);
+        realtime.config().save_now();
+        realtime.shutdown();
+
+        let saved: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("config.json")).expect("read config.json"),
+        )
+        .expect("parse config.json");
+        assert_eq!(saved["OVERLAY_DESKTOP"], json!(true));
+        // Also verify `astarot-app`'s real package version (not "0.0.0") is written as NEWEST_SAVING_VERSION.
+        assert_ne!(
+            saved[astarot_core::config::NEWEST_SAVING_VERSION],
+            json!("0.0.0"),
+            "astarot-app must not stamp 0.0.0 into NEWEST_SAVING_VERSION"
+        );
+        assert_eq!(
+            saved[astarot_core::config::NEWEST_SAVING_VERSION],
+            json!(env!("CARGO_PKG_VERSION"))
+        );
+
+        // 2. Restarting against the same config.json (OVERLAY_DESKTOP: true) restores ON,
+        //    and toggling OFF persists false back to config.json.
+        let services2 = Services {
+            secret_store: Arc::new(|_| MemoryStore::new()),
+            audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
+            ..Services::default()
+        };
+        let env2 = Environment {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Windows,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        };
+        let fake_overlay2: Box<dyn OverlayBackend> = Box::new(RecordingOverlayBackend {
+            state: Arc::new(Mutex::new(RecordingOverlayState::default())),
+        });
+        let realtime2 = start_realtime_controller(
+            env2,
+            true,
+            Some(services2),
+            Ok(fake_overlay2),
+        );
+        assert!(
+            realtime2.snapshot().caption_overlay_enabled,
+            "persisted OVERLAY_DESKTOP=true must initialize caption_overlay_enabled true"
+        );
+        assert!(realtime2.wait_ready(Duration::from_secs(10)));
+        wait_until(Duration::from_secs(5), "ready2", || realtime2.snapshot().ready);
+        assert!(realtime2.snapshot().caption_overlay_enabled);
+
+        realtime2.set_caption_overlay_enabled(false);
+        wait_until(Duration::from_secs(5), "OVERLAY_DESKTOP persisted false", || {
+            !realtime2.config().read(astarot_core::config::keys::OVERLAY_DESKTOP)
+        });
+        assert!(!realtime2.snapshot().caption_overlay_enabled);
+        realtime2.config().save_now();
+        realtime2.shutdown();
+
+        let saved2: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("config.json")).expect("read config.json"),
+        )
+        .expect("parse config.json");
+        assert_eq!(saved2["OVERLAY_DESKTOP"], json!(false));
+    }
+}
+
+#[test]
+fn shutdown_immediately_after_caption_overlay_disable_still_persists_false() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({
+            "SELECTED_TAB_NO": "1",
+            "OVERLAY_DESKTOP": true,
+            "AUTO_MIC_SELECT": true,
+            "ENABLE_TRANSLATION": false,
+            "SEND_MESSAGE_TO_VRC": false,
+            "ENABLE_TTS": false,
+            "VRC_MIC_MUTE_SYNC": false,
+            "USE_OSC_QUERY": false
+        }))
+        .expect("serialize config"),
+    )
+    .expect("write config.json");
+
+    let services = Services {
+        secret_store: Arc::new(|_| MemoryStore::new()),
+        audio: Arc::new(FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[])),
+        ..Services::default()
+    };
+    let env = Environment {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        state_dir: dir.path().to_path_buf(),
+        app_dir: dir.path().to_path_buf(),
+        data_dir: dir.path().to_path_buf(),
+        platform: CorePlatform::Windows,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    };
+    let fake_overlay: Box<dyn OverlayBackend> = Box::new(RecordingOverlayBackend {
+        state: Arc::new(Mutex::new(RecordingOverlayState::default())),
+    });
+    let realtime = start_realtime_controller(env, true, Some(services), Ok(fake_overlay));
+    assert!(realtime.snapshot().caption_overlay_enabled);
+
+    // Immediately disable captions and shut down without waiting for `ready`, `/set/disable`
+    // reply, or an explicit `save_now()` call: the shutdown drain/fallback must still persist
+    // `OVERLAY_DESKTOP: false` to `config.json`.
+    realtime.set_caption_overlay_enabled(false);
+    realtime.shutdown();
+
+    let saved: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join("config.json")).expect("read config.json"),
+    )
+    .expect("parse config.json");
+    assert_eq!(saved["OVERLAY_DESKTOP"], json!(false));
 }
