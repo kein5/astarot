@@ -2,14 +2,14 @@
 
 [日本語版](#エージェントが使う道具日本語版)
 
-This document lists which tools the agents working in this repository use, and in which situations. Each entry gives only three things: what the tool does, when to use it and the authoritative source for its rules. The rules themselves are in those sources and are not copied here. When a source and this document disagree, follow the source.
+This document lists which tools the agents working in this repository use, and in which situations. Each entry gives what the tool does, when to use it and the authoritative source for its rules (plus the pinned version and install step when the repository has no lock file for it). The rules themselves are in those sources and are not copied here. When a source and this document disagree, follow the source.
 
 The tools fall into two groups.
 
 - Recommended: tools with a track record, used whenever the work calls for them
 - On trial: tools that have been tried, where full adoption is not yet decided
 
-How to install the tools and how to set up their connections differ from one working environment to another, so this document does not cover them.
+How to install the tools and how to set up their connections differ from one working environment to another, so this document does not cover them except where a tool's pinned source is recorded here.
 
 ## Recommended
 
@@ -30,6 +30,13 @@ How to install the tools and how to set up their connections differ from one wor
 - What it is: Jakob Nielsen's 10 usability heuristics (the system status is visible, users can undo an action, and so on). One of the viewpoints for evaluating a UI.
 - When to use it: in a UI audit, as a viewpoint alongside impeccable. Say which heuristic each finding falls under.
 - Source: the rules for operation and behavior are in [DESIGN.md](../DESIGN.md) and [PRODUCT.md](../PRODUCT.md). The heuristics are a viewpoint and do not replace those rules.
+
+### tsuzuri for planning Japanese documents
+
+- What it does: records a Japanese document's requirements, structure and sentence-by-sentence writing intent before drafting ([MaryCache/tsuzuri](https://github.com/MaryCache/tsuzuri)).
+- When to use it: before drafting developer documents, user-facing text, or pull request and issue text in Japanese (not for short notes, ordinary replies, or English-only release notes and changelogs).
+- Source: the jp-writing skill ([skills/jp-writing/SKILL.md](../skills/jp-writing/SKILL.md)) for when and how to run it (for installation, follow the pinned commit below rather than the bare repository name) and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md) for the prose rules. When tsuzuri's conventions and the Japanese writing guideline disagree, follow the guideline.
+- Version and installation: `tsuzuri` is pinned to `v1.0.0` (`1ee82cb91424ad793fca0d64f55a9d6c271805c4`, published `2026-11-23T10:06:50Z`, the earliest release in `MaryCache/tsuzuri`), and the `skills` CLI is pinned to `1.9.0` (published `2026-11-16`). Before reading `~/.claude/skills/tsuzuri/SKILL.md` (`$CLAUDE_CONFIG_DIR/skills/tsuzuri/SKILL.md` when `CLAUDE_CONFIG_DIR` is set), check `~/.agents/.skill-lock.json` (`$XDG_STATE_HOME/skills/.skill-lock.json` when `XDG_STATE_HOME` is set) and confirm that `skills.tsuzuri.commit` is `1ee82cb91424ad793fca0d64f55a9d6c271805c4`. When `tsuzuri` is not installed, has no lock entry, or points to another commit, skip it until 14 full days have passed since `v1.0.0` was published (`2026-12-07T10:06:50Z`, per "Versions of the tools" in [docs/development.md](development.md)), and after that install or replace it with `npx skills@1.9.0 add https://github.com/MaryCache/tsuzuri/tree/1ee82cb91424ad793fca0d64f55a9d6c271805c4 -g -a claude-code --skill tsuzuri -y` rather than an unpinned command or `npx skills update` (`-a claude-code` writes to Claude Code's skill directory even when run from Codex or another agent; pass additional `-a <agent>` flags alongside it if needed). When updating either `skills` or `MaryCache/tsuzuri`, pick the latest release that has been public for at least 14 days (except for security fixes), review the diff from the previous pinned version or commit (`SKILL.md` and bundled files), and update the version, 40-character commit SHA and release date here in a pull request.
 
 ### humanizer and yomiyasu
 
@@ -63,14 +70,14 @@ None at the moment.
 
 # エージェントが使う道具（日本語版）
 
-このリポジトリで作業するエージェントが、どの場面でどの道具を使うかをまとめます。どの項目も「何をする道具か」「いつ使うか」「決まりの正本」の3点だけを書きます。決まりそのものは正本にあり、ここには写しません。正本とこの文書が食い違うときは、正本に従います。
+このリポジトリで作業するエージェントが、どの場面でどの道具を使うかをまとめます。どの項目も「何をする道具か」「いつ使うか」「決まりの正本」を書き、リポジトリにロックファイルがない道具は固定する版と導入手順も添えます。決まりそのものは正本にあり、ここには写しません。正本とこの文書が食い違うときは、正本に従います。
 
 道具は2つに分けます。
 
 - 推奨: 使った実績があり、該当する作業では使うもの
 - 試行中: 試した実績はあるが、本格的に導入するかは決まっていないもの
 
-道具の導入方法や接続の設定は、作業する環境ごとに違うので、ここには書きません。
+道具の導入方法や接続の設定は、作業する環境ごとに違うので、固定する取得先をここに記録するものを除いて書きません。
 
 ## 推奨
 
@@ -91,6 +98,13 @@ None at the moment.
 - 何をする: ヤコブ・ニールセンのユーザビリティの10原則（システムの状態が見える、利用者が操作を取り消せる、など）。UIを評価する観点のひとつ。
 - いつ使う: UIの監査で、impeccableと併せて観点として使う。指摘にはどの原則に当たるかを添える。
 - 正本: 操作と振る舞いの決まりは[DESIGN.md](../DESIGN.md)と[PRODUCT.md](../PRODUCT.md)。原則は観点で、決まりの代わりにはしない。
+
+### tsuzuri
+
+- 何をする: 日本語の文書の要件定義、設計、一文ごとの執筆意図を下書きの前に記録する（[MaryCache/tsuzuri](https://github.com/MaryCache/tsuzuri)）。
+- いつ使う: 開発者向け文書、利用者向け文面、PRやIssueの文面など、日本語の文章を下書きする前（短いメモ、通常の返事、英語専用のリリースノートと変更履歴は対象外）。
+- 正本: 実行の手順はjp-writingスキル（[skills/jp-writing/SKILL.md](../skills/jp-writing/SKILL.md)。ただし導入時は版なしの指定ではなく下の固定コミットに従う）、文章の決まりは[docs/writing/japanese-guideline.md](writing/japanese-guideline.md)。tsuzuriの作法と日本語の文章ルールが食い違うときは、日本語の文章ルールに従う。
+- 版の固定と導入: `tsuzuri`は`MaryCache/tsuzuri`で最も古い公開版である`v1.0.0`（`1ee82cb91424ad793fca0d64f55a9d6c271805c4`、`2026-11-23T10:06:50Z`公開）に、`skills` CLIは`1.9.0`（2026-11-16公開）に固定する。既存の環境でもそのまま読まず、`~/.claude/skills/tsuzuri/SKILL.md`（`CLAUDE_CONFIG_DIR`設定時は`$CLAUDE_CONFIG_DIR/skills/tsuzuri/SKILL.md`）を読む前に`~/.agents/.skill-lock.json`（`XDG_STATE_HOME`設定時は`$XDG_STATE_HOME/skills/.skill-lock.json`）の`skills.tsuzuri.commit`が`1ee82cb91424ad793fca0d64f55a9d6c271805c4`と一致するか確かめる。未導入のときや記録がないとき、別のコミットが入っているときは、`v1.0.0`の公開から丸14日が経過する`2026-12-07T10:06:50Z`（[docs/development.md](development.md)の「道具の版」）まで`tsuzuri`を飛ばし、それ以降に`npx skills@1.9.0 add https://github.com/MaryCache/tsuzuri/tree/1ee82cb91424ad793fca0d64f55a9d6c271805c4 -g -a claude-code --skill tsuzuri -y`で固定コミットを入れ直す（版なしの指定や`npx skills update`は使わない。`-a claude-code`を付けるとCodexなど別のエージェントから実行してもClaude Code向けの配置先に入り、必要ならほかの`-a <agent>`も併記できる）。`skills`または`MaryCache/tsuzuri`を更新するときは、公開から14日以上たった最新の版（セキュリティ修正を除く）を選び、前の固定版・固定コミットからの差分（`SKILL.md`と同梱ファイル）を確かめたうえで、ここの版番号・40桁のコミットSHA・公開日をPRで更新する。
 
 ### humanizer と yomiyasu
 
