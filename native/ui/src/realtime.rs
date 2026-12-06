@@ -7,7 +7,8 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
+use std::thread;
 use std::time::Duration;
 
 use astarot_core::config::{Config, keys};
@@ -28,6 +29,11 @@ const DEFAULT_CAPTION_RECT: OverlayRect = OverlayRect {
 };
 
 const MAX_CAPTION_TITLE_CHARS: usize = 240;
+
+/// Maximum time stop, disable, shutdown, and caption push wait for the caption overlay worker
+/// before returning so a stalled compositor (e.g. a wedged Wayland worker) can never delay
+/// microphone teardown or freeze the UI thread.
+const OVERLAY_OP_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// Major lifecycle states of the in-process realtime voice pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +120,7 @@ struct SharedState {
     snapshot: RealtimeSnapshot,
     latest_caption_item_id: Option<String>,
     latest_caption_epoch: Option<u64>,
+    latest_caption_seq: u64,
     pending_mic_op: Option<PendingMicOp>,
     mic_op_in_flight: bool,
     pending_start: bool,
@@ -133,15 +140,404 @@ impl SharedState {
     }
 }
 
-struct CaptionOverlayState {
-    manager: Option<OverlayManager<Box<dyn OverlayBackend>>>,
+struct CaptionOverlayGate {
     enabled: bool,
     session_active: bool,
     session_epoch: u64,
     font_path: Option<PathBuf>,
 }
 
-type CaptionOverlaySlot = Arc<Mutex<CaptionOverlayState>>;
+struct ShowRequest {
+    spec: OverlayWindowSpec,
+    expected_epoch: Option<u64>,
+    caption_seq: Option<u64>,
+    reply: mpsc::SyncSender<()>,
+}
+
+struct HideRequest {
+    /// `Some(epoch)` for stop-path hides (skipped only when a caption from a newer epoch
+    /// `displayed_epoch > epoch` is already on screen); `None` for unconditional hides
+    /// (disable switch / shutdown).
+    epoch: Option<u64>,
+    replies: Vec<mpsc::SyncSender<Result<(), String>>>,
+}
+
+#[derive(Default)]
+struct OverlayWorkerInbox {
+    shutdown: bool,
+    shutdown_replies: Vec<mpsc::SyncSender<()>>,
+    pending_hide: Option<HideRequest>,
+    pending_show: Option<ShowRequest>,
+    /// Highest `caption_seq` already handed to or executed by the worker so a delayed
+    /// re-enable push carrying an older cached caption cannot overwrite a newer caption.
+    last_shown_seq: u64,
+}
+
+struct CaptionOverlayHandle {
+    gate: Arc<Mutex<CaptionOverlayGate>>,
+    inbox: Option<Arc<(Mutex<OverlayWorkerInbox>, Condvar)>>,
+    worker: Mutex<Option<thread::JoinHandle<()>>>,
+    op_timeout: Duration,
+}
+
+impl CaptionOverlayHandle {
+    fn new(
+        manager: Option<OverlayManager<Box<dyn OverlayBackend>>>,
+        enabled: bool,
+        session_active: bool,
+        session_epoch: u64,
+        state: Arc<Mutex<SharedState>>,
+        shutting_down: Arc<AtomicBool>,
+        op_timeout: Duration,
+    ) -> Self {
+        let gate = Arc::new(Mutex::new(CaptionOverlayGate {
+            enabled,
+            session_active,
+            session_epoch,
+            font_path: None,
+        }));
+        let (inbox, worker) = match manager {
+            Some(mut mgr) => {
+                let inbox = Arc::new((Mutex::new(OverlayWorkerInbox::default()), Condvar::new()));
+                let worker_inbox = Arc::clone(&inbox);
+                let worker_gate = Arc::clone(&gate);
+                let worker_state = state;
+                let handle = thread::Builder::new()
+                    .name("astarot-caption-overlay".to_string())
+                    .spawn(move || {
+                        // Epoch of the caption currently displayed by `mgr` (if open). Tracked
+                        // on the worker thread so stop-path hides close stale captions even if
+                        // `gate.session_epoch` already advanced to a newer session before the
+                        // worker ran `Hide`.
+                        let mut displayed_epoch: Option<u64> = None;
+                        loop {
+                            enum Action {
+                                Shutdown(Vec<mpsc::SyncSender<()>>),
+                                Hide(HideRequest),
+                                Show(ShowRequest),
+                            }
+                            let action = {
+                                let (lock, cv) = &*worker_inbox;
+                                let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                while !q.shutdown
+                                    && q.pending_hide.is_none()
+                                    && q.pending_show.is_none()
+                                {
+                                    q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                                }
+                                if q.shutdown {
+                                    let replies = std::mem::take(&mut q.shutdown_replies);
+                                    q.pending_hide = None;
+                                    q.pending_show = None;
+                                    Action::Shutdown(replies)
+                                } else if let Some(hide) = q.pending_hide.take() {
+                                    Action::Hide(hide)
+                                } else if let Some(show) = q.pending_show.take() {
+                                    if let Some(seq) = show.caption_seq
+                                        && seq > q.last_shown_seq
+                                    {
+                                        q.last_shown_seq = seq;
+                                    }
+                                    Action::Show(show)
+                                } else {
+                                    continue;
+                                }
+                            };
+                            match action {
+                                Action::Shutdown(replies) => {
+                                    let _ = mgr.hide(OverlayKind::Caption);
+                                    drop(mgr);
+                                    for reply in replies {
+                                        let _ = reply.send(());
+                                    }
+                                    return;
+                                }
+                                Action::Hide(hide) => {
+                                    let skip_for_newer_caption = hide.epoch.is_some_and(|epoch| {
+                                        displayed_epoch.is_some_and(|shown| shown > epoch)
+                                    });
+                                    let outcome = if skip_for_newer_caption {
+                                        Ok(())
+                                    } else {
+                                        let res = mgr
+                                            .hide(OverlayKind::Caption)
+                                            .map_err(|err| err.to_string());
+                                        match &res {
+                                            Ok(()) => {
+                                                displayed_epoch = None;
+                                                let waker = {
+                                                    let mut guard = worker_state
+                                                        .lock()
+                                                        .unwrap_or_else(|e| e.into_inner());
+                                                    guard.snapshot.caption_overlay_open = false;
+                                                    guard.waker.clone()
+                                                };
+                                                if let Some(waker) = waker {
+                                                    waker.wake();
+                                                }
+                                            }
+                                            Err(err_msg) => {
+                                                let still_relevant = {
+                                                    let g = worker_gate
+                                                        .lock()
+                                                        .unwrap_or_else(|e| e.into_inner());
+                                                    match hide.epoch {
+                                                        None => !g.enabled,
+                                                        Some(ep) => g.session_epoch <= ep,
+                                                    }
+                                                };
+                                                if still_relevant {
+                                                    let waker = {
+                                                        let mut guard = worker_state
+                                                            .lock()
+                                                            .unwrap_or_else(|e| e.into_inner());
+                                                        guard.snapshot.caption_overlay_open = false;
+                                                        guard.snapshot.caption_overlay_note =
+                                                            Some(err_msg.clone());
+                                                        guard.waker.clone()
+                                                    };
+                                                    if let Some(waker) = waker {
+                                                        waker.wake();
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        res
+                                    };
+                                    for reply in hide.replies {
+                                        let _ = reply.send(outcome.clone());
+                                    }
+                                }
+                                Action::Show(mut show) => {
+                                    let shown_epoch = {
+                                        let g = worker_gate
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
+                                        let stale = show
+                                            .expected_epoch
+                                            .is_some_and(|e| e != g.session_epoch);
+                                        if shutting_down.load(Ordering::SeqCst)
+                                            || !g.enabled
+                                            || !g.session_active
+                                            || stale
+                                        {
+                                            None
+                                        } else {
+                                            show.spec.font_path = g.font_path.clone();
+                                            Some(show.expected_epoch.unwrap_or(g.session_epoch))
+                                        }
+                                    };
+                                    if let Some(epoch) = shown_epoch {
+                                        let res = mgr.show(&show.spec);
+                                        if res.is_ok() {
+                                            // Always record the displayed epoch regardless of gate
+                                            // changes that raced with `mgr.show()` so any queued
+                                            // `Hide` knows which session's caption is on screen.
+                                            displayed_epoch = Some(epoch);
+                                        }
+                                        let gate_still_valid = {
+                                            let g = worker_gate
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
+                                            !shutting_down.load(Ordering::SeqCst)
+                                                && g.enabled
+                                                && g.session_active
+                                                && show
+                                                    .expected_epoch
+                                                    .is_none_or(|e| e == g.session_epoch)
+                                        };
+                                        let waker = {
+                                            let mut guard = worker_state
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
+                                            let state_still_valid = guard
+                                                .snapshot
+                                                .caption_overlay_enabled
+                                                && guard.accepting_speech
+                                                && show
+                                                    .expected_epoch
+                                                    .is_none_or(|e| e == guard.session_epoch)
+                                                && !shutting_down.load(Ordering::SeqCst);
+                                            if gate_still_valid && state_still_valid {
+                                                match res {
+                                                    Ok(()) => {
+                                                        guard.snapshot.caption_overlay_open = true;
+                                                        guard.snapshot.caption_overlay_note = None;
+                                                        guard.snapshot.caption_updates += 1;
+                                                    }
+                                                    Err(err) => {
+                                                        guard.snapshot.caption_overlay_open = false;
+                                                        guard.snapshot.caption_overlay_note =
+                                                            Some(err.to_string());
+                                                    }
+                                                }
+                                            } else {
+                                                guard.snapshot.caption_overlay_open = false;
+                                            }
+                                            guard.waker.clone()
+                                        };
+                                        if let Some(waker) = waker {
+                                            waker.wake();
+                                        }
+                                    }
+                                    let _ = show.reply.send(());
+                                }
+                            }
+                        }
+                    })
+                    .ok();
+                (handle.as_ref().map(|_| inbox), handle)
+            }
+            None => (None, None),
+        };
+        Self {
+            gate,
+            inbox,
+            worker: Mutex::new(worker),
+            op_timeout,
+        }
+    }
+
+    fn enqueue_show(
+        &self,
+        spec: OverlayWindowSpec,
+        expected_epoch: Option<u64>,
+        caption_seq: Option<u64>,
+    ) -> Option<mpsc::Receiver<()>> {
+        let inbox = self.inbox.as_ref()?;
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let (lock, cv) = &**inbox;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if q.shutdown {
+            return None;
+        }
+        // Reject strictly older captions (e.g. a re-enable push reading a cached caption A after
+        // newer caption B was already queued or shown) while still allowing re-showing the same
+        // latest sequence (`seq == last_shown_seq`) after a disable/re-enable cycle.
+        if let Some(seq) = caption_seq {
+            if seq < q.last_shown_seq {
+                return None;
+            }
+            if q.pending_show
+                .as_ref()
+                .and_then(|s| s.caption_seq)
+                .is_some_and(|pending_seq| seq < pending_seq)
+            {
+                return None;
+            }
+        }
+        // Coalesce pending Show requests to the latest caption so slow backends never accumulate
+        // an unbounded backlog of stale frames.
+        q.pending_show = Some(ShowRequest {
+            spec,
+            expected_epoch,
+            caption_seq,
+            reply: reply_tx,
+        });
+        cv.notify_one();
+        Some(reply_rx)
+    }
+
+    fn close_epoch_and_enqueue_hide(
+        &self,
+        epoch: u64,
+    ) -> Option<mpsc::Receiver<Result<(), String>>> {
+        {
+            let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            if epoch >= gate.session_epoch {
+                gate.session_epoch = epoch;
+                gate.session_active = false;
+            }
+        }
+        // Always enqueue the epoch-tagged hide: if a newer session already rendered on screen
+        // (`displayed_epoch > epoch`), the worker skips it; if the stopped session's caption is
+        // still displayed, the worker closes it even if `gate.session_epoch` already advanced.
+        self.enqueue_hide(Some(epoch))
+    }
+
+    fn enqueue_hide(&self, epoch: Option<u64>) -> Option<mpsc::Receiver<Result<(), String>>> {
+        let inbox = self.inbox.as_ref()?;
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let (lock, cv) = &**inbox;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if q.shutdown {
+            return None;
+        }
+        match epoch {
+            None => {
+                // Unconditional hide (disable / shutdown) supersedes any queued Show.
+                q.pending_show = None;
+            }
+            Some(hide_epoch) => {
+                if q.pending_show
+                    .as_ref()
+                    .is_some_and(|s| s.expected_epoch.is_none_or(|e| e <= hide_epoch))
+                {
+                    q.pending_show = None;
+                }
+            }
+        }
+        match &mut q.pending_hide {
+            Some(existing) => {
+                existing.epoch = match (existing.epoch, epoch) {
+                    (None, _) | (_, None) => None,
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                };
+                existing.replies.push(reply_tx);
+            }
+            None => {
+                q.pending_hide = Some(HideRequest {
+                    epoch,
+                    replies: vec![reply_tx],
+                });
+            }
+        }
+        cv.notify_one();
+        Some(reply_rx)
+    }
+
+    fn wait_hide(
+        &self,
+        rx: Option<mpsc::Receiver<Result<(), String>>>,
+    ) -> Option<Result<(), String>> {
+        rx?.recv_timeout(self.op_timeout).ok()
+    }
+
+    fn shutdown_bounded(&self) {
+        {
+            let mut gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+            gate.enabled = false;
+            gate.session_active = false;
+        }
+        let Some(inbox) = self.inbox.as_ref() else {
+            return;
+        };
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        {
+            let (lock, cv) = &**inbox;
+            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+            q.shutdown = true;
+            q.pending_show = None;
+            q.pending_hide = None;
+            q.shutdown_replies.push(reply_tx);
+            cv.notify_one();
+        }
+        let handle = self
+            .worker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if reply_rx.recv_timeout(self.op_timeout).is_ok()
+            && let Some(worker) = handle
+        {
+            let _ = worker.join();
+        }
+        // If the overlay worker timed out (e.g. wedged inside a stalled Wayland backend), detach
+        // the JoinHandle rather than blocking `shutdown()` / `Drop`.
+    }
+}
+
+type CaptionOverlaySlot = Arc<CaptionOverlayHandle>;
 
 /// In-process controller driving `astarot_core::Backend` and `astarot-overlay`'s Caption window.
 pub struct RealtimeController {
@@ -202,6 +598,7 @@ impl RealtimeController {
             snapshot: initial,
             latest_caption_item_id: None,
             latest_caption_epoch: None,
+            latest_caption_seq: 0,
             pending_mic_op: None,
             mic_op_in_flight: false,
             pending_start: false,
@@ -213,14 +610,16 @@ impl RealtimeController {
             accepting_speech: false,
             waker: None,
         }));
-        let caption_overlay = Arc::new(Mutex::new(CaptionOverlayState {
-            manager: overlay_manager,
-            enabled: overlay_available,
-            session_active: false,
-            session_epoch: 0,
-            font_path: None,
-        }));
         let shutting_down = Arc::new(AtomicBool::new(false));
+        let caption_overlay = Arc::new(CaptionOverlayHandle::new(
+            overlay_manager,
+            overlay_available,
+            false,
+            0,
+            Arc::clone(&state),
+            Arc::clone(&shutting_down),
+            OVERLAY_OP_TIMEOUT,
+        ));
         let sink_dispatcher: Arc<OnceLock<Weak<Dispatcher>>> = Arc::new(OnceLock::new());
 
         let line_state = Arc::clone(&state);
@@ -337,11 +736,12 @@ impl RealtimeController {
     /// Configures the preferred bundled/user TrueType font path used by the caption overlay's
     /// dedicated glyph rendering layer.
     pub fn set_caption_font_path(&self, path: Option<PathBuf>) {
-        let mut overlay = self
+        let mut gate = self
             .caption_overlay
+            .gate
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        overlay.font_path = path;
+        gate.font_path = path;
     }
 
     /// Registers a CPUI `Waker` so background pipeline events trigger an immediate repaint.
@@ -448,15 +848,22 @@ impl RealtimeController {
             ));
             (stop_epoch, guard.waker.clone())
         };
-        // Mark the session inactive and hide the Caption window under `caption_overlay`'s lock so
-        // no in-flight caption push from the stopped session can reopen it.
-        self.hide_caption_overlay_for_epoch(stop_epoch);
-        // Immediate endpoints invoke `Sink::line` synchronously on the caller thread, so dispatch
-        // them strictly after releasing `self.state` and `caption_overlay`.
+        // 1. Close the caption session epoch synchronously on the fast gate (never blocks on the
+        //    overlay backend) and enqueue Hide asynchronously so no in-flight caption push from
+        //    the stopped session can reopen the window.
+        let hide_rx = self.caption_overlay.close_epoch_and_enqueue_hide(stop_epoch);
+        // 2. Dispatch immediate stop endpoints strictly BEFORE any bounded wait on the overlay
+        //    worker so a stalled Wayland/X11 compositor can never delay microphone teardown.
         let mic_source = json!({ "source": "mic" });
         self.backend
             .send_request("/run/stop_realtime_asr", Some(&mic_source));
         self.backend.send_request("/run/stop_voice", None);
+        // 3. Wait at most `op_timeout` for Hide to finish: responsive backends complete
+        //    synchronously, while stalled backends time out cleanly without blocking Stop.
+        if let Some(Err(err)) = self.caption_overlay.wait_hide(hide_rx) {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.snapshot.caption_overlay_note = Some(err);
+        }
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -588,51 +995,64 @@ impl RealtimeController {
     /// an in-flight caption update cannot reopen the window after disabling.
     pub fn set_caption_overlay_enabled(&self, enabled: bool) {
         if enabled {
-            let (accepting_speech, session_epoch, pending_caption) = {
+            let (accepting_speech, session_epoch) = {
                 let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.snapshot.caption_overlay_enabled = true;
-                let caption = if guard.accepting_speech
+                (guard.accepting_speech, guard.session_epoch)
+            };
+            {
+                let mut gate = self
+                    .caption_overlay
+                    .gate
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                gate.enabled = true;
+                if accepting_speech && session_epoch >= gate.session_epoch {
+                    gate.session_epoch = session_epoch;
+                    gate.session_active = true;
+                }
+            }
+            // Read the latest caption and its sequence AFTER opening the gate so any caption
+            // arriving right before `gate.enabled = true` (which skipped enqueue while disabled)
+            // is captured here; any newer caption arriving after this read carries a higher
+            // `caption_seq` and supersedes this replay via `enqueue_show`.
+            let pending_caption = {
+                let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.snapshot.caption_overlay_enabled
+                    && guard.accepting_speech
                     && guard.latest_caption_epoch == Some(guard.session_epoch)
                     && !guard.snapshot.latest_caption.is_empty()
                 {
-                    Some(guard.snapshot.latest_caption.clone())
+                    Some((
+                        guard.snapshot.latest_caption.clone(),
+                        guard.session_epoch,
+                        guard.latest_caption_seq,
+                    ))
                 } else {
                     None
-                };
-                (guard.accepting_speech, guard.session_epoch, caption)
-            };
-            {
-                let mut overlay = self
-                    .caption_overlay
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                overlay.enabled = true;
-                if accepting_speech && session_epoch >= overlay.session_epoch {
-                    overlay.session_epoch = session_epoch;
-                    overlay.session_active = true;
                 }
-            }
-            if let Some(text) = pending_caption {
-                push_caption_to_overlay(
+            };
+            if let Some((text, epoch, caption_seq)) = pending_caption {
+                push_caption_to_overlay_with_seq(
                     &text,
-                    Some(session_epoch),
-                    &self.state,
+                    Some(epoch),
+                    Some(caption_seq),
                     &self.caption_overlay,
                     &self.shutting_down,
+                    true,
                 );
             }
         } else {
-            let hide_result = {
-                let mut overlay = self
+            {
+                let mut gate = self
                     .caption_overlay
+                    .gate
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                overlay.enabled = false;
-                overlay
-                    .manager
-                    .as_mut()
-                    .map(|mgr| mgr.hide(OverlayKind::Caption))
-            };
+                gate.enabled = false;
+            }
+            let hide_rx = self.caption_overlay.enqueue_hide(None);
+            let hide_result = self.caption_overlay.wait_hide(hide_rx);
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.caption_overlay_enabled = false;
             match hide_result {
@@ -641,7 +1061,7 @@ impl RealtimeController {
                 }
                 Some(Err(err)) => {
                     guard.snapshot.caption_overlay_open = false;
-                    guard.snapshot.caption_overlay_note = Some(err.to_string());
+                    guard.snapshot.caption_overlay_note = Some(err);
                 }
             }
         }
@@ -667,50 +1087,12 @@ impl RealtimeController {
             return;
         }
         {
-            let mut overlay = self
-                .caption_overlay
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            overlay.enabled = false;
-            overlay.session_active = false;
-            if let Some(mgr) = overlay.manager.as_mut() {
-                let _ = mgr.hide(OverlayKind::Caption);
-            }
-            let _ = overlay.manager.take();
-        }
-        {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.accepting_speech = false;
             guard.snapshot.caption_overlay_open = false;
         }
+        self.caption_overlay.shutdown_bounded();
         let _ = self.backend.kill_and_wait(Duration::from_secs(3));
-    }
-
-    fn hide_caption_overlay_for_epoch(&self, epoch: u64) {
-        let result = {
-            let mut overlay = self
-                .caption_overlay
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if epoch >= overlay.session_epoch {
-                overlay.session_epoch = epoch;
-                overlay.session_active = false;
-            }
-            overlay
-                .manager
-                .as_mut()
-                .map(|mgr| mgr.hide(OverlayKind::Caption))
-        };
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        match result {
-            Some(Ok(())) | None => {
-                guard.snapshot.caption_overlay_open = false;
-            }
-            Some(Err(err)) => {
-                guard.snapshot.caption_overlay_open = false;
-                guard.snapshot.caption_overlay_note = Some(err.to_string());
-            }
-        }
     }
 }
 
@@ -907,12 +1289,31 @@ fn extract_core_mic_generation(result: &Value) -> Option<u64> {
         .and_then(Value::as_u64)
 }
 
+#[cfg(test)]
 fn push_caption_to_overlay(
     caption: &str,
     expected_epoch: Option<u64>,
-    state: &Arc<Mutex<SharedState>>,
+    _state: &Arc<Mutex<SharedState>>,
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
+) {
+    push_caption_to_overlay_with_seq(
+        caption,
+        expected_epoch,
+        None,
+        caption_overlay,
+        shutting_down,
+        true,
+    );
+}
+
+fn push_caption_to_overlay_with_seq(
+    caption: &str,
+    expected_epoch: Option<u64>,
+    caption_seq: Option<u64>,
+    caption_overlay: &CaptionOverlaySlot,
+    shutting_down: &AtomicBool,
+    wait_for_completion: bool,
 ) {
     if shutting_down.load(Ordering::SeqCst) || caption.trim().is_empty() {
         return;
@@ -925,46 +1326,29 @@ fn push_caption_to_overlay(
     );
     spec.caption_text = Some(caption.trim().to_string());
 
-    // Check `enabled`, `session_active`, `session_epoch`, and `shutting_down` under the same
-    // mutex that serializes `hide()` on disable, Stop, and shutdown, so neither a concurrent
-    // disable nor a Stop can be undone by an in-flight `show()`.
-    let outcome = {
-        let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
-        let stale_epoch = expected_epoch.is_some_and(|epoch| epoch != overlay.session_epoch);
-        if shutting_down.load(Ordering::SeqCst)
-            || !overlay.enabled
-            || !overlay.session_active
-            || stale_epoch
-        {
+    // Fast pre-check under the non-blocking gate so disabled/stopped/stale captions never even
+    // touch the overlay worker queue; the worker re-checks the same gate right before `show()`.
+    {
+        let gate = caption_overlay
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let stale_epoch = expected_epoch.is_some_and(|epoch| epoch != gate.session_epoch);
+        if shutting_down.load(Ordering::SeqCst) || !gate.enabled || !gate.session_active || stale_epoch {
             return;
         }
-        spec.font_path = overlay.font_path.clone();
-        overlay.manager.as_mut().map(|mgr| mgr.show(&spec))
-    };
-
-    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-    let stale_state = expected_epoch.is_some_and(|epoch| epoch != guard.session_epoch);
-    if !guard.snapshot.caption_overlay_enabled
-        || !guard.accepting_speech
-        || stale_state
-        || shutting_down.load(Ordering::SeqCst)
-    {
-        guard.snapshot.caption_overlay_open = false;
-        return;
+        spec.font_path = gate.font_path.clone();
     }
-    match outcome {
-        Some(Ok(())) => {
-            guard.snapshot.caption_overlay_open = true;
-            guard.snapshot.caption_overlay_note = None;
-            guard.snapshot.caption_updates += 1;
-        }
-        Some(Err(err)) => {
-            guard.snapshot.caption_overlay_open = false;
-            guard.snapshot.caption_overlay_note = Some(err.to_string());
-        }
-        None => {
-            guard.snapshot.caption_overlay_open = false;
-        }
+
+    let Some(reply_rx) = caption_overlay.enqueue_show(spec, expected_epoch, caption_seq) else {
+        return;
+    };
+    // Core notification paths (`handle_backend_line`) pass `wait_for_completion = false` so they
+    // never hold `Feed::send`'s delivery lock waiting on the overlay worker (which would delay
+    // `/run/stop_realtime_asr` / `/run/stop_voice` by up to `op_timeout`); the worker still
+    // updates `SharedState` and wakes the UI waker on completion.
+    if wait_for_completion {
+        let _ = reply_rx.recv_timeout(caption_overlay.op_timeout);
     }
 }
 
@@ -1003,7 +1387,7 @@ fn handle_backend_line(
             None
         };
 
-    let mut caption_to_push: Option<(String, u64)> = None;
+    let mut caption_to_push: Option<(String, u64, u64)> = None;
     let mut activate_caption_epoch: Option<u64> = None;
     let mut deactivate_caption_epoch: Option<u64> = None;
 
@@ -1264,7 +1648,9 @@ fn handle_backend_line(
                     if !caption.is_empty() {
                         guard.snapshot.latest_caption = caption.clone();
                         guard.latest_caption_epoch = Some(guard.session_epoch);
-                        caption_to_push = Some((caption, guard.session_epoch));
+                        guard.latest_caption_seq += 1;
+                        caption_to_push =
+                            Some((caption, guard.session_epoch, guard.latest_caption_seq));
                     }
                 }
             }
@@ -1321,7 +1707,9 @@ fn handle_backend_line(
                             if !caption.is_empty() {
                                 guard.snapshot.latest_caption = caption.clone();
                                 guard.latest_caption_epoch = Some(guard.session_epoch);
-                                caption_to_push = Some((caption, guard.session_epoch));
+                                guard.latest_caption_seq += 1;
+                                caption_to_push =
+                                    Some((caption, guard.session_epoch, guard.latest_caption_seq));
                             }
                         }
                         "translated" => {
@@ -1350,7 +1738,12 @@ fn handle_backend_line(
                                 if !caption.is_empty() {
                                     guard.snapshot.latest_caption = caption.clone();
                                     guard.latest_caption_epoch = Some(guard.session_epoch);
-                                    caption_to_push = Some((caption, guard.session_epoch));
+                                    guard.latest_caption_seq += 1;
+                                    caption_to_push = Some((
+                                        caption,
+                                        guard.session_epoch,
+                                        guard.latest_caption_seq,
+                                    ));
                                 }
                             }
                         }
@@ -1449,36 +1842,37 @@ fn handle_backend_line(
     if let Some(epoch) = activate_caption_epoch
         && !shutting_down.load(Ordering::SeqCst)
     {
-        let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
-        if epoch > overlay.session_epoch {
-            overlay.session_epoch = epoch;
-            overlay.session_active = true;
+        let mut gate = caption_overlay
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if epoch > gate.session_epoch {
+            gate.session_epoch = epoch;
+            gate.session_active = true;
         }
     }
 
     if let Some(epoch) = deactivate_caption_epoch {
-        let hide_err = {
-            let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
-            if epoch >= overlay.session_epoch {
-                overlay.session_epoch = epoch;
-                overlay.session_active = false;
-            }
-            overlay
-                .manager
-                .as_mut()
-                .and_then(|mgr| mgr.hide(OverlayKind::Caption).err())
-        };
+        let hide_rx = caption_overlay.close_epoch_and_enqueue_hide(epoch);
+        let hide_err = caption_overlay.wait_hide(hide_rx).and_then(Result::err);
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         if epoch >= guard.session_epoch {
             guard.snapshot.caption_overlay_open = false;
         }
         if let Some(err) = hide_err {
-            guard.snapshot.caption_overlay_note = Some(err.to_string());
+            guard.snapshot.caption_overlay_note = Some(err);
         }
     }
 
-    if let Some((caption, epoch)) = caption_to_push {
-        push_caption_to_overlay(&caption, Some(epoch), state, caption_overlay, shutting_down);
+    if let Some((caption, epoch, caption_seq)) = caption_to_push {
+        push_caption_to_overlay_with_seq(
+            &caption,
+            Some(epoch),
+            Some(caption_seq),
+            caption_overlay,
+            shutting_down,
+            false,
+        );
     }
 
     if let Some(waker) = waker {
@@ -1569,7 +1963,20 @@ mod tests {
         }
     }
 
-    fn test_state(overlay_enabled: bool, shows: Arc<Mutex<Vec<String>>>) -> (Arc<Mutex<SharedState>>, CaptionOverlaySlot, AtomicBool) {
+    fn test_state(
+        overlay_enabled: bool,
+        shows: Arc<Mutex<Vec<String>>>,
+    ) -> (Arc<Mutex<SharedState>>, CaptionOverlaySlot, Arc<AtomicBool>) {
+        test_state_with_backend(
+            overlay_enabled,
+            Box::new(CountingOverlayBackend { shows, open: false }),
+        )
+    }
+
+    fn test_state_with_backend(
+        overlay_enabled: bool,
+        backend: Box<dyn OverlayBackend>,
+    ) -> (Arc<Mutex<SharedState>>, CaptionOverlaySlot, Arc<AtomicBool>) {
         let snapshot = RealtimeSnapshot {
             ready: true,
             phase: RealtimePhase::Listening,
@@ -1601,6 +2008,7 @@ mod tests {
             snapshot,
             latest_caption_item_id: None,
             latest_caption_epoch: None,
+            latest_caption_seq: 0,
             pending_mic_op: None,
             mic_op_in_flight: false,
             pending_start: false,
@@ -1612,16 +2020,17 @@ mod tests {
             accepting_speech: true,
             waker: None,
         }));
-        let overlay = Arc::new(Mutex::new(CaptionOverlayState {
-            manager: Some(OverlayManager::new(
-                Box::new(CountingOverlayBackend { shows, open: false }) as Box<dyn OverlayBackend>,
-            )),
-            enabled: overlay_enabled,
-            session_active: true,
-            session_epoch: 1,
-            font_path: None,
-        }));
-        (state, overlay, AtomicBool::new(false))
+        let shutting_down = Arc::new(AtomicBool::new(false));
+        let overlay = Arc::new(CaptionOverlayHandle::new(
+            Some(OverlayManager::new(backend)),
+            overlay_enabled,
+            true,
+            1,
+            Arc::clone(&state),
+            Arc::clone(&shutting_down),
+            OVERLAY_OP_TIMEOUT,
+        ));
+        (state, overlay, shutting_down)
     }
 
     #[test]
@@ -1732,7 +2141,7 @@ mod tests {
             guard.snapshot.caption_overlay_open = false;
         }
         {
-            let mut ov = overlay.lock().unwrap();
+            let mut ov = overlay.gate.lock().unwrap();
             ov.session_epoch = 2;
             ov.session_active = false;
         }
@@ -2191,8 +2600,14 @@ mod tests {
             let guard = state.lock().unwrap();
             assert_eq!(guard.snapshot.latest_original, "新セッションの字幕");
             assert_eq!(guard.latest_caption_epoch, Some(1));
-            assert_eq!(shows.lock().unwrap().len(), 1);
         }
+        // `handle_backend_line` enqueues Show without blocking `Feed::send`; wait briefly for the
+        // overlay worker to deliver the accepted caption.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline && shows.lock().unwrap().is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(shows.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -2315,17 +2730,16 @@ mod tests {
         }
 
         let specs = Arc::new(Mutex::new(Vec::new()));
-        let shows = Arc::new(Mutex::new(Vec::new()));
-        let (state, overlay, shutting_down) = test_state(true, shows);
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(CaptureSpecBackend {
+                specs: Arc::clone(&specs),
+                open: false,
+            }),
+        );
         let font_path = PathBuf::from("fonts/NotoSansJP[wght].ttf");
         {
-            let mut guard = overlay.lock().unwrap();
-            guard.manager = Some(OverlayManager::new(
-                Box::new(CaptureSpecBackend {
-                    specs: Arc::clone(&specs),
-                    open: false,
-                }) as Box<dyn OverlayBackend>,
-            ));
+            let mut guard = overlay.gate.lock().unwrap();
             guard.font_path = Some(font_path.clone());
         }
 
@@ -2339,5 +2753,829 @@ mod tests {
             Some("こんにちは / Hello")
         );
         assert_eq!(captured[0].font_path.as_deref(), Some(font_path.as_path()));
+    }
+
+    #[test]
+    fn stalled_overlay_hide_returns_within_bounded_timeout_and_keeps_stop_unblocked() {
+        use std::time::Instant;
+
+        struct StallingCloseBackend {
+            open: bool,
+            close_entered: mpsc::SyncSender<()>,
+            release_close: mpsc::Receiver<()>,
+            close_finished: Arc<AtomicBool>,
+        }
+
+        impl OverlayBackend for StallingCloseBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.open = true;
+                Ok(())
+            }
+            fn update(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                let _ = self.close_entered.send(());
+                let _ = self.release_close.recv_timeout(Duration::from_secs(5));
+                self.open = false;
+                self.close_finished.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open
+            }
+        }
+
+        let (close_entered_tx, close_entered_rx) = mpsc::sync_channel(1);
+        let (release_close_tx, release_close_rx) = mpsc::sync_channel(1);
+        let close_finished = Arc::new(AtomicBool::new(false));
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(StallingCloseBackend {
+                open: false,
+                close_entered: close_entered_tx,
+                release_close: release_close_rx,
+                close_finished: Arc::clone(&close_finished),
+            }),
+        );
+        let dispatcher = OnceLock::new();
+
+        // Open caption first so `hide()` actually invokes `close()`.
+        push_caption_to_overlay("表示中字幕", Some(1), &state, &overlay, &shutting_down);
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+
+        // Simulate core acknowledging stop while backend `close()` is wedged: `handle_backend_line`
+        // must finish within a bounded timeout instead of hanging indefinitely.
+        let started = Instant::now();
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/disable/transcription_send",
+                "result": false
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "stalled overlay hide must time out promptly, took {elapsed:?}"
+        );
+        close_entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker should have started hide()");
+        assert!(
+            !close_finished.load(Ordering::SeqCst),
+            "stop path must have returned while close() was still stalled"
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.phase, RealtimePhase::Stopped);
+            assert!(!guard.snapshot.mic_active);
+            assert!(!guard.snapshot.caption_overlay_open);
+        }
+
+        // Shutdown while hide is still stalled must also return promptly without deadlocking.
+        let shutdown_started = Instant::now();
+        overlay.shutdown_bounded();
+        assert!(
+            shutdown_started.elapsed() < Duration::from_secs(1),
+            "shutdown_bounded must not hang on a stalled overlay backend"
+        );
+
+        // Unblock the fake backend so its detached thread exits cleanly.
+        let _ = release_close_tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !close_finished.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(close_finished.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn stalled_overlay_show_does_not_block_stop_and_queued_hide_closes_after_unblock() {
+        use std::time::Instant;
+
+        struct StallingOpenBackend {
+            open: Arc<AtomicBool>,
+            open_entered: mpsc::SyncSender<()>,
+            release_open: mpsc::Receiver<()>,
+            close_count: Arc<Mutex<u32>>,
+        }
+
+        impl OverlayBackend for StallingOpenBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                let _ = self.open_entered.send(());
+                let _ = self.release_open.recv_timeout(Duration::from_secs(5));
+                self.open.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            fn update(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                self.open.store(false, Ordering::SeqCst);
+                *self.close_count.lock().unwrap() += 1;
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open.load(Ordering::SeqCst)
+            }
+        }
+
+        let open_flag = Arc::new(AtomicBool::new(false));
+        let close_count = Arc::new(Mutex::new(0_u32));
+        let (open_entered_tx, open_entered_rx) = mpsc::sync_channel(1);
+        let (release_open_tx, release_open_rx) = mpsc::sync_channel(1);
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(StallingOpenBackend {
+                open: Arc::clone(&open_flag),
+                open_entered: open_entered_tx,
+                release_open: release_open_rx,
+                close_count: Arc::clone(&close_count),
+            }),
+        );
+
+        // Start a caption push that stalls inside `open()`.
+        let push_state = Arc::clone(&state);
+        let push_overlay = Arc::clone(&overlay);
+        let push_shutdown = Arc::clone(&shutting_down);
+        let pusher = thread::spawn(move || {
+            push_caption_to_overlay("滞留中の字幕", Some(1), &push_state, &push_overlay, &push_shutdown);
+        });
+        open_entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker should enter stalling open()");
+
+        // Closing the epoch and enqueuing Hide must not block on the stuck open().
+        let t0 = Instant::now();
+        let hide_rx = overlay.close_epoch_and_enqueue_hide(2);
+        assert!(
+            t0.elapsed() < Duration::from_millis(50),
+            "closing epoch and enqueuing Hide must be non-blocking"
+        );
+        let _ = overlay.wait_hide(hide_rx);
+        assert!(
+            t0.elapsed() < Duration::from_secs(1),
+            "wait_hide must return within bounded timeout while open() is stalled"
+        );
+        let _ = pusher.join();
+
+        // Once the stalled open() unblocks, the queued Hide runs immediately and closes the window.
+        let _ = release_open_tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && *close_count.lock().unwrap() == 0 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*close_count.lock().unwrap(), 1);
+        assert!(!open_flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn rapid_caption_pushes_while_show_is_stalled_coalesce_to_latest_caption() {
+        struct CoalescingShowBackend {
+            open: bool,
+            first_entered: Option<mpsc::SyncSender<()>>,
+            release_first: Option<mpsc::Receiver<()>>,
+            delivered: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl OverlayBackend for CoalescingShowBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                if let Some(tx) = self.first_entered.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.release_first.take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+                self.open = true;
+                self.delivered
+                    .lock()
+                    .unwrap()
+                    .push(spec.caption_text.clone().unwrap_or_default());
+                Ok(())
+            }
+            fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.delivered
+                    .lock()
+                    .unwrap()
+                    .push(spec.caption_text.clone().unwrap_or_default());
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                self.open = false;
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open
+            }
+        }
+
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let delivered = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(CoalescingShowBackend {
+                open: false,
+                first_entered: Some(entered_tx),
+                release_first: Some(release_rx),
+                delivered: Arc::clone(&delivered),
+            }),
+        );
+
+        // Start a first Show that stalls inside `open()`.
+        let first_state = Arc::clone(&state);
+        let first_overlay = Arc::clone(&overlay);
+        let first_shutdown = Arc::clone(&shutting_down);
+        let first_thread = thread::spawn(move || {
+            push_caption_to_overlay("caption-0", Some(1), &first_state, &first_overlay, &first_shutdown);
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker entered stalled open()");
+
+        // Enqueue 8 more captions while `open()` is blocked: pending_show must coalesce to the
+        // latest ("caption-8") instead of queuing all 8.
+        for i in 1..=8 {
+            let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
+            spec.caption_text = Some(format!("caption-{i}"));
+            let _ = overlay.enqueue_show(spec, Some(1), Some(i as u64));
+        }
+
+        // Release the stalled first Show and wait for the latest coalesced caption to land.
+        let _ = release_tx.send(());
+        let _ = first_thread.join();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline && delivered.lock().unwrap().len() < 2 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            *delivered.lock().unwrap(),
+            vec!["caption-0".to_string(), "caption-8".to_string()],
+            "intermediate captions must coalesce to the latest pending caption"
+        );
+    }
+
+    #[test]
+    fn stale_epoch_hide_does_not_close_newer_session_caption_overlay() {
+        struct CloseCountingBackend {
+            open: bool,
+            closes: Arc<Mutex<u32>>,
+        }
+
+        impl OverlayBackend for CloseCountingBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.open = true;
+                Ok(())
+            }
+            fn update(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                self.open = false;
+                *self.closes.lock().unwrap() += 1;
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open
+            }
+        }
+
+        let closes = Arc::new(Mutex::new(0_u32));
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(CloseCountingBackend {
+                open: false,
+                closes: Arc::clone(&closes),
+            }),
+        );
+
+        // Advance to session epoch 3 and open a caption in epoch 3.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.session_epoch = 3;
+            guard.accepting_speech = true;
+        }
+        {
+            let mut gate = overlay.gate.lock().unwrap();
+            gate.session_epoch = 3;
+            gate.session_active = true;
+        }
+        push_caption_to_overlay("epoch-3 caption", Some(3), &state, &overlay, &shutting_down);
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+
+        // Both `close_epoch_and_enqueue_hide(2)` and a direct stale `enqueue_hide(Some(2))` must
+        // be skipped because epoch 3's caption is already displayed (`displayed_epoch == Some(3)`).
+        let rx0 = overlay.close_epoch_and_enqueue_hide(2);
+        assert_eq!(overlay.wait_hide(rx0), Some(Ok(())));
+        let rx = overlay.enqueue_hide(Some(2));
+        assert_eq!(overlay.wait_hide(rx), Some(Ok(())));
+        assert_eq!(*closes.lock().unwrap(), 0, "stale epoch hide must not invoke backend close()");
+        assert!(overlay.gate.lock().unwrap().session_active);
+        assert_eq!(overlay.gate.lock().unwrap().session_epoch, 3);
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+
+        // Unconditional hide (disable switch) still closes regardless of epoch.
+        let rx_uncond = overlay.enqueue_hide(None);
+        assert_eq!(overlay.wait_hide(rx_uncond), Some(Ok(())));
+        assert_eq!(*closes.lock().unwrap(), 1, "unconditional hide must invoke backend close()");
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn slow_show_reflects_open_state_after_caller_timeout() {
+        use std::time::Instant;
+
+        struct DelayedOpenBackend {
+            open: bool,
+            entered: Option<mpsc::SyncSender<()>>,
+            release: Option<mpsc::Receiver<()>>,
+        }
+
+        impl OverlayBackend for DelayedOpenBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                if let Some(tx) = self.entered.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.release.take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+                self.open = true;
+                Ok(())
+            }
+            fn update(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                self.open = false;
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open
+            }
+        }
+
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(DelayedOpenBackend {
+                open: false,
+                entered: Some(entered_tx),
+                release: Some(release_rx),
+            }),
+        );
+
+        let started = Instant::now();
+        push_caption_to_overlay("遅延表示字幕", Some(1), &state, &overlay, &shutting_down);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "caller must return within bounded timeout"
+        );
+        entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker entered delayed open()");
+        assert!(
+            !state.lock().unwrap().snapshot.caption_overlay_open,
+            "not open yet while delayed open() is still blocked"
+        );
+
+        // Once the delayed open() finishes after the caller timed out, the worker must still
+        // update `caption_overlay_open` and `caption_updates` in `SharedState`.
+        let _ = release_tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !state.lock().unwrap().snapshot.caption_overlay_open {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let guard = state.lock().unwrap();
+        assert!(guard.snapshot.caption_overlay_open);
+        assert_eq!(guard.snapshot.caption_updates, 1);
+        assert!(guard.snapshot.caption_overlay_note.is_none());
+    }
+
+    #[test]
+    fn stale_epoch_1_caption_is_closed_by_hide_2_even_after_gate_advances_to_epoch_3() {
+        use std::time::Instant;
+
+        struct StallingFirstOpenBackend {
+            open: Arc<AtomicBool>,
+            entered: Option<mpsc::SyncSender<()>>,
+            release: Option<mpsc::Receiver<()>>,
+            closes: Arc<Mutex<u32>>,
+        }
+
+        impl OverlayBackend for StallingFirstOpenBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                if let Some(tx) = self.entered.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.release.take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+                self.open.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+            fn update(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                self.open.store(false, Ordering::SeqCst);
+                *self.closes.lock().unwrap() += 1;
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open.load(Ordering::SeqCst)
+            }
+        }
+
+        let open_flag = Arc::new(AtomicBool::new(false));
+        let closes = Arc::new(Mutex::new(0_u32));
+        let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+        let (release_tx, release_rx) = mpsc::sync_channel(1);
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(StallingFirstOpenBackend {
+                open: Arc::clone(&open_flag),
+                entered: Some(entered_tx),
+                release: Some(release_rx),
+                closes: Arc::clone(&closes),
+            }),
+        );
+
+        // Epoch 1 Show stalls inside `open()`.
+        push_caption_to_overlay("epoch-1 caption", Some(1), &state, &overlay, &shutting_down);
+        entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker entered epoch-1 open()");
+
+        // Stop enqueues `Hide(2)` and times out; then a new session starts and moves gate to epoch 3
+        // BEFORE epoch 1's `open()` returns.
+        let _ = overlay.close_epoch_and_enqueue_hide(2);
+        {
+            let mut gate = overlay.gate.lock().unwrap();
+            gate.session_epoch = 3;
+            gate.session_active = true;
+        }
+        {
+            let mut guard = state.lock().unwrap();
+            guard.session_epoch = 3;
+            guard.accepting_speech = true;
+        }
+
+        // Release epoch 1's stalled `open()`: worker records `displayed_epoch = Some(1)`, so the
+        // queued `Hide(2)` must NOT be skipped and must close the stale epoch-1 caption window.
+        let _ = release_tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && *closes.lock().unwrap() == 0 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            *closes.lock().unwrap(),
+            1,
+            "Hide(2) must close stale epoch-1 caption even after gate advanced to epoch 3"
+        );
+        assert!(!open_flag.load(Ordering::SeqCst));
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn timed_out_hide_error_records_caption_overlay_note_only_when_still_relevant() {
+        use std::time::Instant;
+
+        struct DelayedFailCloseBackend {
+            open: bool,
+            close_entered: mpsc::SyncSender<()>,
+            release_close: mpsc::Receiver<()>,
+        }
+
+        impl OverlayBackend for DelayedFailCloseBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.open = true;
+                Ok(())
+            }
+            fn update(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                let _ = self.close_entered.send(());
+                let _ = self.release_close.recv_timeout(Duration::from_secs(5));
+                Err(OverlayError::Unsupported("delayed hide failure"))
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open
+            }
+        }
+
+        // Case 1: Disabled (epoch = None) and stays disabled -> late error must populate note.
+        {
+            let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+            let (release_tx, release_rx) = mpsc::sync_channel(1);
+            let (state, overlay, shutting_down) = test_state_with_backend(
+                true,
+                Box::new(DelayedFailCloseBackend {
+                    open: false,
+                    close_entered: entered_tx,
+                    release_close: release_rx,
+                }),
+            );
+            push_caption_to_overlay("字幕", Some(1), &state, &overlay, &shutting_down);
+            overlay.gate.lock().unwrap().enabled = false;
+            let rx = overlay.enqueue_hide(None);
+            entered_rx
+                .recv_timeout(Duration::from_secs(1))
+                .expect("worker entered delayed close()");
+            // Caller times out and drops receiver before close() finishes.
+            assert!(overlay.wait_hide(rx).is_none());
+
+            let _ = release_tx.send(());
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline
+                && state.lock().unwrap().snapshot.caption_overlay_note.is_none()
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                state
+                    .lock()
+                    .unwrap()
+                    .snapshot
+                    .caption_overlay_note
+                    .as_deref()
+                    .is_some_and(|n| n.contains("delayed hide failure")),
+                "late close error while disabled must be recorded in caption_overlay_note"
+            );
+        }
+
+        // Case 2: Re-enabled before delayed disable-hide fails -> stale error must NOT clobber note.
+        {
+            let (entered_tx, entered_rx) = mpsc::sync_channel(1);
+            let (release_tx, release_rx) = mpsc::sync_channel(1);
+            let (state, overlay, shutting_down) = test_state_with_backend(
+                true,
+                Box::new(DelayedFailCloseBackend {
+                    open: false,
+                    close_entered: entered_tx,
+                    release_close: release_rx,
+                }),
+            );
+            push_caption_to_overlay("字幕", Some(1), &state, &overlay, &shutting_down);
+            overlay.gate.lock().unwrap().enabled = false;
+            let rx = overlay.enqueue_hide(None);
+            entered_rx
+                .recv_timeout(Duration::from_secs(1))
+                .expect("worker entered delayed close()");
+            assert!(overlay.wait_hide(rx).is_none());
+
+            // Re-enable before the delayed close() fails.
+            overlay.gate.lock().unwrap().enabled = true;
+            let _ = release_tx.send(());
+            // Deterministically synchronize with the worker AFTER the delayed close() error
+            // handler completes by awaiting a subsequent epoch-0 Hide (skipped because
+            // `displayed_epoch == Some(1) > 0`, and never clears `caption_overlay_note`).
+            let sync_rx = overlay.enqueue_hide(Some(0));
+            assert_eq!(
+                overlay.wait_hide(sync_rx),
+                Some(Ok(())),
+                "worker must finish processing the delayed hide error before asserting note"
+            );
+            assert!(
+                state.lock().unwrap().snapshot.caption_overlay_note.is_none(),
+                "stale disable close error must not overwrite note after re-enable"
+            );
+        }
+    }
+
+    #[test]
+    fn disable_and_reenable_during_stalled_show_resets_caption_overlay_open_on_hide_before_next_show() {
+        use std::time::Instant;
+
+        struct SyncedTwoShowBackend {
+            open: bool,
+            open_calls: usize,
+            show_a_entered: mpsc::SyncSender<()>,
+            release_show_a: mpsc::Receiver<()>,
+            hide_done: mpsc::SyncSender<()>,
+            show_b_entered: mpsc::SyncSender<()>,
+            release_show_b: mpsc::Receiver<()>,
+        }
+
+        impl OverlayBackend for SyncedTwoShowBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.open_calls += 1;
+                if self.open_calls == 1 {
+                    let _ = self.show_a_entered.send(());
+                    let _ = self.release_show_a.recv_timeout(Duration::from_secs(5));
+                } else {
+                    let _ = self.show_b_entered.send(());
+                    let _ = self.release_show_b.recv_timeout(Duration::from_secs(5));
+                }
+                self.open = true;
+                Ok(())
+            }
+            fn update(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                self.open = false;
+                let _ = self.hide_done.send(());
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open
+            }
+        }
+
+        let (show_a_entered_tx, show_a_entered_rx) = mpsc::sync_channel(1);
+        let (release_show_a_tx, release_show_a_rx) = mpsc::sync_channel(1);
+        let (hide_done_tx, hide_done_rx) = mpsc::sync_channel(1);
+        let (show_b_entered_tx, show_b_entered_rx) = mpsc::sync_channel(1);
+        let (release_show_b_tx, release_show_b_rx) = mpsc::sync_channel(1);
+
+        let (state, overlay, shutting_down) = test_state_with_backend(
+            true,
+            Box::new(SyncedTwoShowBackend {
+                open: false,
+                open_calls: 0,
+                show_a_entered: show_a_entered_tx,
+                release_show_a: release_show_a_rx,
+                hide_done: hide_done_tx,
+                show_b_entered: show_b_entered_tx,
+                release_show_b: release_show_b_rx,
+            }),
+        );
+
+        // 1. Show A stalls inside `open()`.
+        push_caption_to_overlay_with_seq("Show A", Some(1), Some(1), &overlay, &shutting_down, true);
+        show_a_entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker entered Show A");
+
+        // 2. Disable enqueues unconditional Hide (times out because Show A holds worker),
+        //    then user re-enables and queues Show B while Show A is still finishing.
+        overlay.gate.lock().unwrap().enabled = false;
+        let _ = overlay.enqueue_hide(None);
+        overlay.gate.lock().unwrap().enabled = true;
+        {
+            let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
+            spec.caption_text = Some("Show B".to_string());
+            let _ = overlay.enqueue_show(spec, Some(1), Some(2));
+        }
+
+        // 3. Release Show A: Show A finishes, then worker executes Hide (closing the window),
+        //    then worker enters Show B (which stalls). Between Hide finishing and Show B
+        //    completing, `caption_overlay_open` MUST be `false`.
+        let _ = release_show_a_tx.send(());
+        hide_done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker executed Hide after Show A");
+        show_b_entered_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker entered Show B after Hide");
+        assert!(
+            !state.lock().unwrap().snapshot.caption_overlay_open,
+            "caption_overlay_open must be false after Hide closes the window and before Show B finishes"
+        );
+
+        // 4. Release Show B: once Show B completes, `caption_overlay_open` becomes `true`.
+        let _ = release_show_b_tx.send(());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && !state.lock().unwrap().snapshot.caption_overlay_open {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn older_caption_seq_from_reenable_cannot_overwrite_newer_caption() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(true, Arc::clone(&shows));
+
+        // Newer caption B (seq 2) is pushed and displayed.
+        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down, true);
+        assert_eq!(shows.lock().unwrap().len(), 1);
+        assert!(shows.lock().unwrap()[0].contains("Caption B"));
+
+        // Older caption A (seq 1) from a racing re-enable must be rejected so Caption B stays.
+        push_caption_to_overlay_with_seq("Caption A", Some(1), Some(1), &overlay, &shutting_down, true);
+        assert_eq!(
+            shows.lock().unwrap().len(),
+            1,
+            "older caption seq 1 must not overwrite newer caption seq 2"
+        );
+
+        // Re-showing the same latest seq 2 (e.g. after disable -> re-enable with no newer caption)
+        // is still allowed.
+        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down, true);
+        assert_eq!(shows.lock().unwrap().len(), 2);
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
     }
 }

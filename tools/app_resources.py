@@ -50,6 +50,8 @@ SUDACHI_FILES = ('system.dic', 'LEGAL', 'LICENSE-2.0.txt', 'dictionary.json')
 INCLUDE_CPUI_FONTS_ENV = 'ASTAROT_INCLUDE_CPUI_FONTS'
 BUNDLED_FONT_FILES = ('fonts/NotoSansJP[wght].ttf',)
 BUNDLED_FONT_LICENSE_FILES = ('licenses/noto-sans-jp/NOTICE.md', 'licenses/noto-sans-jp/OFL.txt')
+BUNDLED_FONT_DIRS = ('fonts', 'licenses/noto-sans-jp')
+BUNDLED_FONT_DECLARED = frozenset((*BUNDLED_FONT_FILES, *BUNDLED_FONT_LICENSE_FILES))
 
 
 def include_cpui_fonts_from_env(env=None):
@@ -141,12 +143,24 @@ def missing(internal, platform, *, include_cpui_fonts=False):
 
 
 def unexpected(internal, *, include_cpui_fonts=False):
-    """CPUI font/notice files present in `internal` even though `--include-cpui-fonts` is off."""
-    if include_cpui_fonts:
-        return []
+    """Undeclared files under `_internal/fonts/` or `_internal/licenses/noto-sans-jp/`."""
+    allowed = BUNDLED_FONT_DECLARED if include_cpui_fonts else frozenset()
     internal = Path(internal)
-    return [name for name in (*BUNDLED_FONT_FILES, *BUNDLED_FONT_LICENSE_FILES)
-            if (internal / name).exists()]
+    found = []
+    for subdir in BUNDLED_FONT_DIRS:
+        folder = internal / subdir
+        if not folder.exists() and not folder.is_symlink():
+            continue
+        if folder.is_symlink() or not folder.is_dir():
+            found.append(subdir)
+            continue
+        for path in sorted(folder.rglob('*')):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            rel = path.relative_to(internal).as_posix()
+            if rel not in allowed:
+                found.append(rel)
+    return found
 
 
 def stage(output, platform, build=ROOT / 'build', root=ROOT, *, include_cpui_fonts=False):
@@ -187,7 +201,8 @@ def main(argv=None):
         absent = missing(args.internal, args.platform, include_cpui_fonts=include_cpui_fonts)
         extra = unexpected(args.internal, include_cpui_fonts=include_cpui_fonts)
     if extra:
-        print(f'Unexpected CPUI font files in {args.platform} _internal (--include-cpui-fonts is off): {", ".join(extra)}',
+        reason = 'undeclared' if include_cpui_fonts else '--include-cpui-fonts is off'
+        print(f'Unexpected CPUI font files in {args.platform} _internal ({reason}): {", ".join(extra)}',
               file=sys.stderr)
     if absent:
         print(f'Missing from {args.platform} _internal: {", ".join(absent)}', file=sys.stderr)

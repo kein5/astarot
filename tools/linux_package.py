@@ -33,6 +33,46 @@ INCLUDE_CPUI_FONTS_ENV = 'ASTAROT_INCLUDE_CPUI_FONTS'
 CPUI_FONT_RUNTIME = ('_internal/fonts/NotoSansJP[wght].ttf',
                      '_internal/licenses/noto-sans-jp/NOTICE.md',
                      '_internal/licenses/noto-sans-jp/OFL.txt')
+CPUI_FONT_DIRS = ('_internal/fonts', '_internal/licenses/noto-sans-jp')
+_CPUI_FONT_ALLOWED = frozenset(CPUI_FONT_RUNTIME)
+
+
+def unexpected_cpui_font_files(root, *, include_cpui_fonts=False):
+    """Undeclared files under `_internal/fonts/` or `_internal/licenses/noto-sans-jp/`."""
+    allowed = _CPUI_FONT_ALLOWED if include_cpui_fonts else frozenset()
+    root = Path(root)
+    found = []
+    for subdir in CPUI_FONT_DIRS:
+        folder = root / subdir
+        if not folder.exists() and not folder.is_symlink():
+            continue
+        if folder.is_symlink() or not folder.is_dir():
+            found.append(subdir)
+            continue
+        for path in sorted(folder.rglob('*')):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            rel = path.relative_to(root).as_posix()
+            if rel not in allowed:
+                found.append(rel)
+    return found
+
+
+def _unexpected_cpui_font_members(root_name, members, *, include_cpui_fonts):
+    allowed = {f'{root_name}/{rel}' for rel in CPUI_FONT_RUNTIME} if include_cpui_fonts else set()
+    prefixes = tuple(f'{root_name}/{subdir}/' for subdir in CPUI_FONT_DIRS)
+    exact_dirs = {f'{root_name}/{subdir}' for subdir in CPUI_FONT_DIRS}
+    found = []
+    for name, member in sorted(members.items()):
+        if name in exact_dirs and not member.isdir():
+            found.append(name.removeprefix(f'{root_name}/'))
+            continue
+        if any(name.startswith(prefix) for prefix in prefixes):
+            if member.isdir():
+                continue
+            if name not in allowed:
+                found.append(name.removeprefix(f'{root_name}/'))
+    return found
 
 
 def resolve_include_cpui_fonts(flag, env=None):
@@ -78,10 +118,10 @@ def check_tree(root, *, require_runtime=False, allow_directory_links=False, incl
                     header = src.read(20)
                 if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00' or not os.access(path, os.X_OK):
                     raise ValueError(f'Expected executable x86_64 ELF runtime: {name}')
-        if not include_cpui_fonts:
-            for name in CPUI_FONT_RUNTIME:
-                if (root / name).exists() or (root / name).is_symlink():
-                    raise ValueError(f'Unexpected CPUI font file when --include-cpui-fonts is off: {name}')
+        extras = unexpected_cpui_font_files(root, include_cpui_fonts=include_cpui_fonts)
+        if extras:
+            reason = 'undeclared' if include_cpui_fonts else '--include-cpui-fonts is off'
+            raise ValueError(f'Unexpected CPUI font file ({reason}): {", ".join(extras)}')
 
 
 def inspect_tar(path, *, include_cpui_fonts=None):
@@ -128,10 +168,11 @@ def inspect_tar(path, *, include_cpui_fonts=None):
                     entry = members.get(f'{root}/{rel}')
                     if entry is None or not entry.isfile():
                         raise ValueError(f'Missing CPUI font archive entry: {rel}')
-            elif include_cpui_fonts is False:
-                for rel in CPUI_FONT_RUNTIME:
-                    if f'{root}/{rel}' in members:
-                        raise ValueError(f'Unexpected CPUI font archive entry when --include-cpui-fonts is off: {rel}')
+            if include_cpui_fonts is not None:
+                extras = _unexpected_cpui_font_members(root, members, include_cpui_fonts=include_cpui_fonts)
+                if extras:
+                    reason = 'undeclared' if include_cpui_fonts else '--include-cpui-fonts is off'
+                    raise ValueError(f'Unexpected CPUI font archive entry ({reason}): {", ".join(extras)}')
             return len(members)
     except (tarfile.TarError, OSError) as exc:
         raise ValueError(f'Cannot inspect archive: {path}') from exc

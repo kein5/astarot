@@ -168,6 +168,48 @@ class AppResourcesTests(unittest.TestCase):
                 self.assertTrue((env_out / rel).is_file(), f"env-flagged staging must include {rel}")
             self.assertEqual(app_resources.main(["--platform", "windows", "check", str(env_out)]), 0)
 
+    def test_cpui_font_staging_copies_only_declared_files_and_rejects_extras_or_missing(self):
+        fake_root = self.base / "fake_repo"
+        fake_root.mkdir(parents=True)
+        (fake_root / "LICENSE").write_text("license", encoding="utf-8")
+        (fake_root / "NOTICE.md").write_text("notice", encoding="utf-8")
+        (fake_root / "src-tauri/nsis/licenses/nscurl").mkdir(parents=True)
+        (fake_root / "src-tauri/nsis/licenses/nscurl/LICENSE.md").write_text("nscurl", encoding="utf-8")
+        (fake_root / "fonts").mkdir(parents=True)
+        (fake_root / "fonts/NotoSansJP[wght].ttf").write_bytes(b"ttf")
+        (fake_root / "fonts/stray-extra.ttf").write_bytes(b"stray")
+        (fake_root / "licenses/noto-sans-jp").mkdir(parents=True)
+        (fake_root / "licenses/noto-sans-jp/NOTICE.md").write_text("notice", encoding="utf-8")
+        (fake_root / "licenses/noto-sans-jp/OFL.txt").write_text("ofl", encoding="utf-8")
+        (fake_root / "licenses/noto-sans-jp/stray-notes.txt").write_text("stray", encoding="utf-8")
+
+        build = _build(self.base / "explicit_b", "windows")
+        out = self.base / "explicit_out"
+        self.assertEqual(app_resources.stage(out, "windows", build, fake_root, include_cpui_fonts=True), [])
+        # Only the 3 explicitly declared files are copied; stray files in the source folders are skipped.
+        self.assertTrue((out / "fonts/NotoSansJP[wght].ttf").is_file())
+        self.assertTrue((out / "licenses/noto-sans-jp/NOTICE.md").is_file())
+        self.assertTrue((out / "licenses/noto-sans-jp/OFL.txt").is_file())
+        self.assertFalse((out / "fonts/stray-extra.ttf").exists())
+        self.assertFalse((out / "licenses/noto-sans-jp/stray-notes.txt").exists())
+        self.assertEqual(app_resources.unexpected(out, include_cpui_fonts=True), [])
+
+        # Planting a stray file in `_internal/fonts` or `_internal/licenses/noto-sans-jp` is rejected
+        # in both flag-on and flag-off check modes.
+        stray = out / "fonts/stray-extra.ttf"
+        stray.write_bytes(b"stray")
+        self.assertEqual(app_resources.unexpected(out, include_cpui_fonts=True), ["fonts/stray-extra.ttf"])
+        self.assertEqual(app_resources.main(["--platform", "windows", "check", "--include-cpui-fonts", str(out)]), 1)
+        self.assertEqual(app_resources.main(["--platform", "windows", "check", "--no-include-cpui-fonts", str(out)]), 1)
+        stray.unlink()
+
+        # Missing any one of the 3 declared files fails staging & check.
+        (fake_root / "licenses/noto-sans-jp/OFL.txt").unlink()
+        out_missing = self.base / "explicit_missing"
+        absent = app_resources.stage(out_missing, "windows", build, fake_root, include_cpui_fonts=True)
+        self.assertEqual(absent, ["licenses/noto-sans-jp/OFL.txt"])
+        self.assertEqual(app_resources.main(["--platform", "windows", "check", "--include-cpui-fonts", str(out_missing)]), 1)
+
     def test_windows_zip_packaging_respects_cpui_font_flag_without_cpui_binary(self):
         import importlib
         import types

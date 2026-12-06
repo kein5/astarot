@@ -40,6 +40,14 @@ use wayland_client::{Connection, Proxy, QueueHandle};
 /// before reporting a connection error instead of blocking startup indefinitely.
 const WAYLAND_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Maximum number of unreleased Wayland `wl_shm` buffers retained per overlay surface.
+///
+/// A double-buffered compositor normally holds at most 1–2 buffers at a time. Capping
+/// unreleased buffers prevents unbounded `SlotPool` mmap growth if a compositor stalls or
+/// never emits `wl_buffer::release`; intermediate updates are dropped and the latest
+/// [`OverlayWindowSpec`] is flushed once a buffer is released.
+const MAX_IN_FLIGHT_BUFFERS_PER_SURFACE: usize = 4;
+
 use crate::caption::{CaptionRenderer, CaptionSurface};
 use crate::{
     OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec,
@@ -156,7 +164,11 @@ struct WaylandSurfaceEntry {
     configured: bool,
     width: u32,
     height: u32,
-    active_buffer: Option<Buffer>,
+    /// Buffers attached to this surface whose `wl_buffer::release` has not yet arrived.
+    in_flight_buffers: Vec<Buffer>,
+    /// Set when a frame was dropped because `in_flight_buffers` reached
+    /// [`MAX_IN_FLIGHT_BUFFERS_PER_SURFACE`]; cleared once the latest `spec` is committed.
+    pending_redraw: bool,
 }
 
 struct WaylandWorkerState {
@@ -236,6 +248,20 @@ impl WaylandWorkerState {
             return Ok(());
         }
 
+        // Reclaim every buffer the compositor has already released (`canvas()` returns `Some` only
+        // once `wl_buffer::release` has fired for the slot).
+        let pool = &mut self.pool;
+        entry
+            .in_flight_buffers
+            .retain(|buf| pool.canvas(buf).is_none());
+        if entry.in_flight_buffers.len() >= MAX_IN_FLIGHT_BUFFERS_PER_SURFACE {
+            // Compositor is not releasing older buffers: drop this intermediate frame rather than
+            // growing `SlotPool` unboundedly. `entry.spec` already holds the newest state, so mark
+            // `pending_redraw` to flush it as soon as a buffer is released.
+            entry.pending_redraw = true;
+            return Ok(());
+        }
+
         let width = entry.width.max(1);
         let height = entry.height.max(1);
         let rendered = match entry.spec.caption_text.as_deref() {
@@ -285,10 +311,44 @@ impl WaylandWorkerState {
             .attach_to(wl_surface)
             .map_err(|err| OverlayError::Backend(format!("wayland buffer attach: {err}")))?;
         entry.layer.commit();
-        // Retain the active buffer until the next frame replaces it so SlotPool reclaims slots
-        // cleanly upon compositor release.
-        entry.active_buffer = Some(buffer);
+        // Track the attached buffer until `wl_buffer::release` arrives so `SlotPool` memory stays
+        // bounded by `MAX_IN_FLIGHT_BUFFERS_PER_SURFACE` even if a compositor stops releasing.
+        entry.in_flight_buffers.push(buffer);
+        entry.pending_redraw = false;
         Ok(())
+    }
+
+    /// Reclaims released `wl_shm` buffers across all surfaces and flushes the latest deferred
+    /// update for any surface that previously hit [`MAX_IN_FLIGHT_BUFFERS_PER_SURFACE`].
+    fn flush_pending_redraws(&mut self) {
+        let pool = &mut self.pool;
+        let ready_kinds: Vec<OverlayKind> = self
+            .surfaces
+            .iter_mut()
+            .filter_map(|(&kind, entry)| {
+                entry
+                    .in_flight_buffers
+                    .retain(|buf| pool.canvas(buf).is_none());
+                (entry.configured
+                    && entry.pending_redraw
+                    && entry.in_flight_buffers.len() < MAX_IN_FLIGHT_BUFFERS_PER_SURFACE)
+                    .then_some(kind)
+            })
+            .collect();
+        let mut flushed = false;
+        for kind in ready_kinds {
+            if let Err(err) = self.render_and_commit_kind(kind) {
+                eprintln!(
+                    "astarot-overlay (wayland): deferred redraw failed for {}: {err}",
+                    kind.label()
+                );
+            } else {
+                flushed = true;
+            }
+        }
+        if flushed {
+            let _ = self.conn.flush();
+        }
     }
 
     fn handle_command(&mut self, cmd: WaylandCommand) {
@@ -354,7 +414,8 @@ impl WaylandWorkerState {
             width: placement.width,
             height: placement.height,
             configured: false,
-            active_buffer: None,
+            in_flight_buffers: Vec::new(),
+            pending_redraw: false,
             spec: spec.clone(),
         };
         self.surfaces.insert(spec.kind, entry);
@@ -385,6 +446,9 @@ impl WaylandWorkerState {
         let Some(entry) = self.surfaces.get_mut(&spec.kind) else {
             return Err(OverlayError::NotOpen(spec.kind));
         };
+        let prev_spec = entry.spec.clone();
+        let prev_width = entry.width;
+        let prev_height = entry.height;
         Self::apply_layer_props(
             &self.compositor,
             &entry.layer,
@@ -394,11 +458,24 @@ impl WaylandWorkerState {
         entry.width = spec.bounds.width.max(1);
         entry.height = spec.bounds.height.max(1);
         entry.spec = spec.clone();
+        if let Err(err) = self.render_and_commit_kind(spec.kind) {
+            if let Some(entry) = self.surfaces.get_mut(&spec.kind) {
+                let _ = Self::apply_layer_props(
+                    &self.compositor,
+                    &entry.layer,
+                    &prev_spec,
+                    prev_layer != next_layer,
+                );
+                entry.width = prev_width;
+                entry.height = prev_height;
+                entry.spec = prev_spec;
+            }
+            return Err(err);
+        }
         self.open_kinds
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(spec.kind, spec.clone());
-        self.render_and_commit_kind(spec.kind)?;
+            .insert(spec.kind, spec);
         Ok(())
     }
 
@@ -832,7 +909,9 @@ fn run_wayland_worker(
     };
 
     let _ = ready_tx.send(Ok(()));
-    let _ = event_loop.run(None, &mut state, |_| {});
+    let _ = event_loop.run(None, &mut state, |state| {
+        state.flush_pending_redraws();
+    });
     state.surfaces.clear();
     state
         .open_kinds
@@ -910,6 +989,7 @@ mod tests {
             bound_interfaces: Vec<String>,
             layer_surfaces: Vec<(u32, u32, String)>, // (id, layer, namespace)
             shm_buffers: Vec<(u32, i32, i32, i32, u32)>, // (id, w, h, stride, format)
+            shm_pool_resizes: Vec<i32>,
             attached_buffers: Vec<u32>,
             input_regions: Vec<u32>,
             damaged_rects: Vec<(i32, i32, i32, i32)>,
@@ -960,12 +1040,17 @@ mod tests {
             let _ = stream.write_all(&frame);
         }
 
+        struct MockServerControls {
+            close_tx: mpsc::Sender<()>,
+            release_buffer_tx: mpsc::Sender<u32>,
+        }
+
         fn spawn_mock_wayland_server(
             expose_layer_shell: bool,
         ) -> (
             UnixStream,
             Arc<Mutex<RecordedWaylandTraffic>>,
-            mpsc::Sender<()>,
+            MockServerControls,
             thread::JoinHandle<()>,
         ) {
             spawn_mock_wayland_server_with_versions(4, if expose_layer_shell { Some(4) } else { None })
@@ -977,7 +1062,7 @@ mod tests {
         ) -> (
             UnixStream,
             Arc<Mutex<RecordedWaylandTraffic>>,
-            mpsc::Sender<()>,
+            MockServerControls,
             thread::JoinHandle<()>,
         ) {
             let (client, mut server) = UnixStream::pair().expect("UnixStream::pair");
@@ -987,6 +1072,7 @@ mod tests {
             let recorded = Arc::new(Mutex::new(RecordedWaylandTraffic::default()));
             let rec = Arc::clone(&recorded);
             let (close_tx, close_rx) = mpsc::channel::<()>();
+            let (release_buffer_tx, release_buffer_rx) = mpsc::channel::<u32>();
 
             let handle = thread::spawn(move || {
                 let mut objects: HashMap<u32, String> = HashMap::new();
@@ -997,6 +1083,10 @@ mod tests {
 
                 let mut hdr = [0_u8; 8];
                 loop {
+                    while let Ok(buf_id) = release_buffer_rx.try_recv() {
+                        // wl_buffer::release (event opcode 0, empty payload).
+                        send_msg(&mut server, buf_id, 0, &[]);
+                    }
                     if close_rx.try_recv().is_ok()
                         && let Some(layer_id) = last_layer_id
                     {
@@ -1100,6 +1190,11 @@ mod tests {
                                 .shm_buffers
                                 .push((id, w, h, stride, format));
                         }
+                        // wl_shm_pool::resize(size)
+                        ("wl_shm_pool", 2) => {
+                            let size = read_i32(&payload, 0);
+                            rec.lock().unwrap().shm_pool_resizes.push(size);
+                        }
                         // zwlr_layer_shell_v1::get_layer_surface(id, surface, output, layer, ns)
                         ("zwlr_layer_shell_v1", 0) => {
                             let id = read_u32(&payload, 0);
@@ -1187,7 +1282,15 @@ mod tests {
                 }
             });
 
-            (client, recorded, close_tx, handle)
+            (
+                client,
+                recorded,
+                MockServerControls {
+                    close_tx,
+                    release_buffer_tx,
+                },
+                handle,
+            )
         }
 
         fn wait_for(timeout: Duration, mut pred: impl FnMut() -> bool) {
@@ -1203,7 +1306,7 @@ mod tests {
 
         #[test]
         fn mock_wlroots_compositor_full_layer_shell_click_through_and_shm_glyph_lifecycle() {
-            let (client, recorded, close_tx, server_thread) = spawn_mock_wayland_server(true);
+            let (client, recorded, controls, server_thread) = spawn_mock_wayland_server(true);
             let conn = Connection::from_socket(client).expect("Connection::from_socket");
             let backend = WaylandOverlayBackend::connect_with_connection(conn)
                 .expect("connect to mock wlroots/KDE Wayland compositor");
@@ -1271,7 +1374,10 @@ mod tests {
             });
 
             // Compositor-initiated closed event removes the overlay from `is_open`.
-            close_tx.send(()).expect("trigger compositor closed event");
+            controls
+                .close_tx
+                .send(())
+                .expect("trigger compositor closed event");
             wait_for(Duration::from_secs(3), || !mgr.is_open(OverlayKind::Caption));
 
             drop(mgr);
@@ -1361,6 +1467,87 @@ mod tests {
                 started.elapsed() < Duration::from_secs(2),
                 "timeout must return promptly without blocking on worker.join()"
             );
+        }
+
+        #[test]
+        fn mock_wayland_caps_unreleased_slot_pool_buffers_and_flushes_latest_on_release() {
+            let (client, recorded, controls, server_thread) = spawn_mock_wayland_server(true);
+            let conn = Connection::from_socket(client).expect("Connection::from_socket");
+            let backend = WaylandOverlayBackend::connect_with_connection(conn)
+                .expect("connect to mock Wayland compositor");
+            let mut mgr = OverlayManager::new(backend);
+
+            let mut spec = OverlayWindowSpec::caption_default(OverlayRect {
+                x: 80,
+                y: 40,
+                width: 480,
+                height: 96,
+            })
+            .with_caption_text("初期字幕");
+            mgr.show(&spec).expect("open Wayland caption surface");
+
+            // Wait for initial configure + first buffer attach.
+            wait_for(Duration::from_secs(3), || {
+                !recorded.lock().unwrap().attached_buffers.is_empty()
+            });
+
+            // Push 10 rapid updates while the mock compositor withholds `wl_buffer::release`.
+            for i in 1..=10 {
+                spec.caption_text = Some(format!("更新字幕 #{i}"));
+                mgr.show(&spec).expect("update Wayland caption");
+            }
+            // Wait until the surface fills its unreleased buffer budget.
+            wait_for(Duration::from_secs(3), || {
+                recorded.lock().unwrap().attached_buffers.len()
+                    >= MAX_IN_FLIGHT_BUFFERS_PER_SURFACE
+            });
+            // Give the socket a brief moment to verify no extra buffers arrive above the cap.
+            thread::sleep(Duration::from_millis(60));
+
+            let oldest_buf_id = {
+                let r = recorded.lock().unwrap();
+                assert_eq!(
+                    r.attached_buffers.len(),
+                    MAX_IN_FLIGHT_BUFFERS_PER_SURFACE,
+                    "frames beyond MAX_IN_FLIGHT_BUFFERS_PER_SURFACE must be dropped when compositor withholds wl_buffer::release"
+                );
+                assert_eq!(
+                    r.shm_buffers.len(),
+                    MAX_IN_FLIGHT_BUFFERS_PER_SURFACE,
+                    "SlotPool must not allocate unbounded wl_buffers while older buffers remain unreleased"
+                );
+                let frame_bytes = 480_i32 * 96 * 4;
+                if let Some(&max_pool_size) = r.shm_pool_resizes.iter().max() {
+                    assert!(
+                        max_pool_size <= frame_bytes * (MAX_IN_FLIGHT_BUFFERS_PER_SURFACE as i32) * 2,
+                        "SlotPool mmap size grew unexpectedly: {max_pool_size} bytes"
+                    );
+                }
+                r.attached_buffers[0]
+            };
+
+            // Release the oldest buffer -> worker should reclaim its slot and flush the latest
+            // coalesced caption update exactly once (not all dropped intermediate frames).
+            controls
+                .release_buffer_tx
+                .send(oldest_buf_id)
+                .expect("send wl_buffer::release");
+            wait_for(Duration::from_secs(3), || {
+                recorded.lock().unwrap().attached_buffers.len()
+                    > MAX_IN_FLIGHT_BUFFERS_PER_SURFACE
+            });
+            thread::sleep(Duration::from_millis(60));
+            {
+                let r = recorded.lock().unwrap();
+                assert_eq!(
+                    r.attached_buffers.len(),
+                    MAX_IN_FLIGHT_BUFFERS_PER_SURFACE + 1,
+                    "all dropped intermediate updates must coalesce into one latest redraw upon release"
+                );
+            }
+
+            drop(mgr);
+            let _ = server_thread.join();
         }
     }
 }
