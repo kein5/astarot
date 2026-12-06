@@ -5,7 +5,7 @@
 //! right (minimize, maximize or restore, close), as the Tauri title bar is
 //! (`WindowTitleBar.css.ts`). What differs from it is on purpose: title and icons dim while the
 //! window is not the active one, minimize and maximize show a press, a hairline closes the bar,
-//! and its sizes stay within bounds at any UI scaling.
+//! and its sizes stay within bounds at any UI scaling. The icons are drawn on whole pixels.
 //!
 //! The window buttons are declared after the content, so they come last in the Tab order. Their
 //! keyboard focus is one inset frame: CPUI's own ring, drawn outside a canvas, is clipped away
@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use cpui::accesskit::Role;
-use cpui::{Align, Font, FontWeight, IconName, Key, Motion, Place, Rect, Side, Ui};
+use cpui::{Align, Color, Font, FontWeight, Key, Motion, Painter, Place, Rect, Side, Ui};
 
 use crate::tokens::SegalTheme;
 
@@ -28,8 +28,10 @@ pub const TITLE_BAR_HEIGHT_BASE: f32 = 34.0;
 pub const TITLE_BAR_BUTTON_WIDTH_BASE: f32 = 44.0;
 /// The hairline under the title bar and the border around the window, in logical px.
 const HAIRLINE: f32 = 1.0;
-/// Side of the window button icons, in logical px. One size, so the three share a stroke.
-const ICON_SIZE: f32 = 12.0;
+/// Side of the window button icons, in logical px, as the system's caption glyphs are.
+const ICON_SIZE: f32 = 10.0;
+/// How far the back square of the restore icon stands out behind the front one, in logical px.
+const ICON_RESTORE_OFFSET: f32 = 2.0;
 /// The keyboard focus frame: this far inside the button, and this thick.
 const FOCUS_INSET: f32 = 1.0;
 const FOCUS_WIDTH: f32 = 2.0;
@@ -91,6 +93,9 @@ pub struct TitleBarConfig<'a> {
     pub labels: TitleBarLabels<'a>,
     /// `None`: CPUI's own pointer drives the buttons.
     pub native_pointer: Option<TitleBarPointer>,
+    /// The radius the system rounds the window's corners with, in logical px; 0 where it does
+    /// not. The border follows it, so the line is not cut off at the corners.
+    pub corner_radius: f32,
 }
 
 /// What the user asked of the window this frame.
@@ -108,6 +113,8 @@ pub struct TitleBarMetrics {
     pub button_width: f32,
     /// The border around the window: none while it is maximized.
     pub frame_inset: f32,
+    /// The line under the bar.
+    pub hairline: f32,
 }
 
 impl TitleBarMetrics {
@@ -116,15 +123,23 @@ impl TitleBarMetrics {
     /// Height and button width follow the UI scaling within bounds, so that 40% leaves a bar
     /// that can be hit and 200% leaves room to work. In a window too narrow for them, the buttons
     /// shrink to a fifth of the width each, and not below 32 px.
-    pub fn new(theme: &SegalTheme, window_width: f32, maximized: bool) -> Self {
+    ///
+    /// `pixels` is the display's scale, physical pixels per logical one. Every size is a whole
+    /// number of physical pixels, so the bar's edges and its buttons' lie on pixels at 125% or
+    /// 150% too: fills and lines stay sharp, and the box around each button cuts CPUI's focus
+    /// ring off exactly instead of letting a pixel of it through.
+    pub fn new(theme: &SegalTheme, window_width: f32, maximized: bool, pixels: f32) -> Self {
+        let pixels = pixels.max(0.25);
+        let whole = |logical: f32| (logical * pixels).round().max(1.0) / pixels;
         let scale = theme.ui_scaling_percent as f32 / 100.0;
         let bar_height = (TITLE_BAR_HEIGHT_BASE * scale).round().clamp(32.0, 48.0);
         let button_width = (TITLE_BAR_BUTTON_WIDTH_BASE * scale).round().clamp(40.0, 56.0);
         let button_width = (window_width * 0.2).floor().clamp(32.0, button_width);
         Self {
-            bar_height,
-            button_width,
-            frame_inset: if maximized { 0.0 } else { HAIRLINE },
+            bar_height: whole(bar_height),
+            button_width: whole(button_width),
+            frame_inset: if maximized { 0.0 } else { whole(HAIRLINE) },
+            hairline: whole(HAIRLINE),
         }
     }
 
@@ -136,7 +151,7 @@ impl TitleBarMetrics {
 
     /// The height the title bar and its hairline take from the content.
     pub fn content_top(&self) -> f32 {
-        self.bar_height + HAIRLINE
+        self.bar_height + self.hairline
     }
 }
 
@@ -174,6 +189,12 @@ struct ButtonResult {
     activated: bool,
 }
 
+/// The color of the border around the window: quieter while the window is not the active one.
+/// Where the system draws a border of its own over a rounded window, it is given this color.
+pub fn window_border_color(theme: &SegalTheme, window_focused: bool) -> Color {
+    if window_focused { theme.palette.border } else { theme.palette.surface }
+}
+
 /// Draws the window: its border, `content`, and the title bar over the top of it.
 ///
 /// Fills its parent, so call it at the root of the window. `content` gets the area below the
@@ -188,15 +209,20 @@ pub fn window_frame<R>(
     let p = theme.palette;
     let window_focused = ui.window_focused();
     let (window_width, _) = ui.window_size();
-    let metrics = TitleBarMetrics::new(theme, window_width, ui.window_maximized());
+    let metrics = TitleBarMetrics::new(theme, window_width, ui.window_maximized(), ui.scale_factor());
 
     let mut result = None;
     let mut actions = TitleBarActions::default();
     let mut shell = ui.stack().fill().bg(p.canvas);
     if metrics.frame_inset > 0.0 {
         // The window is opaque and dark: the border tells it from a dark desktop.
-        let border = if window_focused { p.border } else { p.surface };
+        let border = window_border_color(theme, window_focused);
         shell = shell.p(metrics.frame_inset).border(metrics.frame_inset, border);
+        if config.corner_radius > 0.0 {
+            // The system cuts the corners round: the border bends with them, and the bar's
+            // fill stays inside it.
+            shell = shell.rounded(config.corner_radius).overflow_hidden();
+        }
     }
     shell.children(|ui| {
         ui.column().fill().pt(metrics.content_top()).children(|ui| {
@@ -258,6 +284,7 @@ fn title_bar(
                         resting,
                         hover,
                         native_pointer: config.native_pointer,
+                        window_focused,
                     },
                 );
                 if buttons[i].hovered != state.hovered[i] {
@@ -269,7 +296,7 @@ fn title_bar(
         });
         // `rail` over `canvas`: the same quiet line as the settings groups.
         let hairline = p.canvas.mix(p.border, 0.62);
-        ui.row().w_fill().h(HAIRLINE).bg(hairline).children(|_| {});
+        ui.row().w_fill().h(metrics.hairline).bg(hairline).children(|_| {});
     });
 
     show_tooltip(ui, theme, &config, state, &buttons, window_focused);
@@ -293,6 +320,61 @@ struct ButtonSpec<'a> {
     /// How far the hover fill has eased in, 0 to 1.
     hover: f32,
     native_pointer: Option<TitleBarPointer>,
+    window_focused: bool,
+}
+
+/// Draws a window button's icon in `ink`, centered in a `w` by `h` canvas whose top left is at
+/// `origin` in the window.
+///
+/// Every edge is put on a whole physical pixel and every stroke is a whole number of them, so the
+/// lines are sharp at any display scale: an icon font's 1 px strokes fall between pixels at 100%.
+fn draw_icon(
+    painter: &mut Painter<'_>,
+    button: TitleBarButton,
+    maximized: bool,
+    origin: (f32, f32),
+    (w, h): (f32, f32),
+    pixels: f32,
+    ink: Color,
+) {
+    let stroke = pixels.round().max(1.0);
+    let side = (ICON_SIZE * pixels).round();
+    // The box's top left, in physical pixels of the window.
+    let left = ((origin.0 + (w - ICON_SIZE) * 0.5) * pixels).round();
+    let top = ((origin.1 + (h - ICON_SIZE) * 0.5) * pixels).round();
+    // A rectangle given in physical pixels of the window, drawn in the canvas's own units.
+    let mut fill = |x: f32, y: f32, width: f32, height: f32| {
+        let rect = Rect::new(x / pixels - origin.0, y / pixels - origin.1, width / pixels, height / pixels);
+        painter.rect(rect, ink);
+    };
+    let frame = |fill: &mut dyn FnMut(f32, f32, f32, f32), x: f32, y: f32, size: f32| {
+        fill(x, y, size, stroke);
+        fill(x, y + size - stroke, size, stroke);
+        fill(x, y + stroke, stroke, size - 2.0 * stroke);
+        fill(x + size - stroke, y + stroke, stroke, size - 2.0 * stroke);
+    };
+    match button {
+        TitleBarButton::Minimize => fill(left, top + ((side - stroke) * 0.5).floor(), side, stroke),
+        TitleBarButton::Maximize if !maximized => frame(&mut fill, left, top, side),
+        TitleBarButton::Maximize => {
+            // Two squares: the front one whole, and of the back one what shows behind it.
+            let offset = (ICON_RESTORE_OFFSET * pixels).round();
+            let size = side - offset;
+            frame(&mut fill, left, top + offset, size);
+            fill(left + offset, top, size, stroke);
+            fill(left + offset + size - stroke, top + stroke, stroke, size - stroke);
+            fill(left + offset, top + stroke, stroke, offset - stroke);
+            fill(left + size, top + size - stroke, offset - stroke, stroke);
+        }
+        TitleBarButton::Close => {
+            // Diagonals cannot sit on pixels: they run between the centers of the corner pixels.
+            let at = |x: f32, y: f32| (x / pixels - origin.0, y / pixels - origin.1);
+            let (near, far) = (0.5, side - 0.5);
+            let width = stroke / pixels;
+            painter.line(at(left + near, top + near), at(left + far, top + far), width, ink);
+            painter.line(at(left + far, top + near), at(left + near, top + far), width, ink);
+        }
+    }
 }
 
 fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> ButtonResult {
@@ -306,7 +388,9 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
         resting,
         hover,
         native_pointer,
+        window_focused,
     } = spec;
+    let pixels = ui.scale_factor().max(0.25);
     let close = button == TitleBarButton::Close;
     let mut result = ButtonResult::default();
 
@@ -338,16 +422,11 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
                 }
                 let lit = if close { p.on_danger } else { p.text };
                 let ink = resting.mix(lit, strength);
-                let icon = match button {
-                    TitleBarButton::Minimize => IconName::Minus,
-                    TitleBarButton::Maximize if maximized => IconName::WindowRestore,
-                    TitleBarButton::Maximize => IconName::WindowMaximize,
-                    TitleBarButton::Close => IconName::Close,
-                };
-                let at = (((w - ICON_SIZE) * 0.5).round(), ((h - ICON_SIZE) * 0.5).round());
-                painter.icon(icon, Rect::new(at.0, at.1, ICON_SIZE, ICON_SIZE), ink);
+                let origin = (r.rect().x, r.rect().y);
+                draw_icon(painter, button, maximized, origin, (w, h), pixels, ink);
 
-                let ring = r.focus_ring();
+                // A window that is not the active one shows no keyboard focus.
+                let ring = if window_focused { r.focus_ring() } else { 0.0 };
                 if ring > 0.0 {
                     let color = p.focus.alpha(ring);
                     let (i, t) = (FOCUS_INSET, FOCUS_WIDTH);
@@ -367,7 +446,7 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
             hovered,
             pressed,
             // The ring fades out after focus has left: only the button that has it counts.
-            keyboard: response.focused() && response.focus_ring() > 0.0,
+            keyboard: window_focused && response.focused() && response.focus_ring() > 0.0,
             activated: response.clicked() || key,
         };
     });
@@ -470,6 +549,7 @@ mod tests {
         theme: SegalTheme,
         state: TitleBarState,
         native_pointer: Option<TitleBarPointer>,
+        corner_radius: f32,
         actions: TitleBarActions,
         content_clicks: u32,
     }
@@ -480,6 +560,7 @@ mod tests {
                 theme: SegalTheme::dark_studio().with_reduced_motion(true),
                 state: TitleBarState::default(),
                 native_pointer: None,
+                corner_radius: 0.0,
                 actions: TitleBarActions::default(),
                 content_clicks: 0,
             }
@@ -492,6 +573,7 @@ mod tests {
                 title: "ASTAROT",
                 labels: LABELS,
                 native_pointer: self.native_pointer,
+                corner_radius: self.corner_radius,
             };
             let theme = self.theme;
             let (clicked, actions) = window_frame(ui, &theme, config, &mut self.state, |ui| {
@@ -592,7 +674,7 @@ mod tests {
     #[test]
     fn sizes_follow_the_scaling_within_bounds() {
         let at = |percent: i64, width: f32| {
-            TitleBarMetrics::new(&SegalTheme::dark_studio().with_ui_scaling(percent), width, false)
+            TitleBarMetrics::new(&SegalTheme::dark_studio().with_ui_scaling(percent), width, false, 1.0)
         };
         let normal = at(100, 860.0);
         assert_eq!((normal.bar_height, normal.button_width, normal.frame_inset), (34.0, 44.0, 1.0));
@@ -603,8 +685,20 @@ mod tests {
         assert_eq!(at(100, 400.0).button_width, 44.0);
         assert_eq!(at(200, 200.0).button_width, 40.0);
         assert_eq!(at(200, 120.0).button_width, 32.0);
-        let maximized = TitleBarMetrics::new(&SegalTheme::dark_studio(), 860.0, true);
+        let maximized = TitleBarMetrics::new(&SegalTheme::dark_studio(), 860.0, true, 1.0);
         assert_eq!((maximized.frame_inset, maximized.bar_bottom()), (0.0, 34.0));
+
+        // On a display that is not at 100%, each size is a whole number of physical pixels.
+        for pixels in [1.25_f32, 1.5, 1.75, 2.0, 2.25] {
+            let m = TitleBarMetrics::new(&SegalTheme::dark_studio(), 860.0, false, pixels);
+            for size in [m.bar_height, m.button_width, m.frame_inset, m.hairline, m.bar_bottom(), m.content_top()] {
+                let physical = size * pixels;
+                assert!((physical - physical.round()).abs() < 1e-3, "{size} at {pixels}: {physical} px");
+            }
+            assert!((m.bar_height - 34.0).abs() <= 0.5 && (m.button_width - 44.0).abs() <= 0.5, "{m:?}");
+        }
+        let m = TitleBarMetrics::new(&SegalTheme::dark_studio(), 860.0, false, 1.25);
+        assert_eq!((m.frame_inset * 1.25, m.bar_height * 1.25, m.button_width * 1.25), (1.0, 43.0, 55.0));
     }
 
     #[test]
@@ -890,11 +984,109 @@ mod tests {
         assert!(stage.app.actions.close);
     }
 
+    #[test]
+    fn icons_are_drawn_on_whole_pixels_at_every_display_scale() {
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            for maximized in [false, true] {
+                let mut stage = Stage::at_scale(860.0, 640.0, scale);
+                stage.ctx.set_window_maximized(maximized);
+                stage.frames(2);
+                let p = stage.app.theme.palette;
+                // Minimize and maximize, inside the border and above the hairline: nothing but
+                // the bar's fill and the ink, so no line lies between two pixels.
+                let inset = if maximized { 0.0 } else { 1.0 };
+                let x = ((860.0 - inset - 132.0 + 1.0) * scale).ceil() as u32..((860.0 - inset - 44.0 - 1.0) * scale) as u32;
+                let y = ((inset + 2.0) * scale).ceil() as u32..((inset + 32.0) * scale) as u32;
+                let mut inked = 0;
+                for (x, y) in x.flat_map(|x| y.clone().map(move |y| (x, y))) {
+                    let pixel = stage.pixel(x, y);
+                    if pixel == rgb(p.secondary_text) {
+                        inked += 1;
+                    } else {
+                        assert_eq!(pixel, rgb(p.rail), "a blurred pixel at ({x}, {y}), scale {scale}");
+                    }
+                }
+                assert!(inked > 30, "both icons are drawn at scale {scale}: {inked} px");
+            }
+        }
+    }
+
+    #[test]
+    fn focus_ring_of_cpui_never_shows_beside_a_button_at_any_display_scale() {
+        // At 125% a button's edge used to fall between two pixels, and the box that cuts
+        // CPUI's outer ring off let one column of it through.
+        for scale in [1.0_f32, 1.25, 1.5, 1.75, 2.0] {
+            let mut stage = Stage::at_scale(860.0, 640.0, scale);
+            let p = stage.app.theme.palette;
+            let (inset, button, bar) = (scale.round() as u32, (44.0 * scale).round() as u32, (34.0 * scale).round() as u32);
+            let width = (860.0 * scale).round() as u32;
+            stage.key(Key::Tab);
+            for from_right in [3, 2, 1] {
+                stage.key(Key::Tab);
+                stage.frames(2);
+                let left = width - inset - from_right * button;
+                let right = left + button;
+                let rows = [inset + 2, inset + bar / 2, inset + bar - 3];
+                for y in rows {
+                    assert_eq!(stage.pixel(left + inset + 1, y), rgb(p.focus), "our frame, scale {scale}");
+                    for x in [left - 1, left - 2, left - 3] {
+                        assert_eq!(stage.pixel(x, y), rgb(p.rail), "ring left of button {from_right} at ({x}, {y}), scale {scale}");
+                    }
+                    if from_right > 1 {
+                        for x in [right, right + 1, right + 2] {
+                            assert_eq!(stage.pixel(x, y), rgb(p.rail), "ring right of button {from_right} at ({x}, {y}), scale {scale}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn window_that_is_not_active_shows_no_keyboard_focus() {
+        let mut stage = Stage::new(860.0, 640.0);
+        let p = stage.app.theme.palette;
+        for _ in 0..3 {
+            stage.key(Key::Tab);
+        }
+        let (left, top) = (860 - 1 - 88, 1);
+        assert_eq!(stage.pixel(left + 2, top + 17), rgb(p.focus));
+        stage.ctx.set_window_focused(false);
+        stage.frames(2);
+        assert_eq!(stage.pixel(left + 2, top + 17), rgb(p.rail), "no frame while another window has the keyboard");
+        assert_eq!(stage.app.state.tooltip(), None);
+        stage.ctx.set_window_focused(true);
+        stage.frames(2);
+        assert_eq!(stage.pixel(left + 2, top + 17), rgb(p.focus), "and it is back with the window");
+        assert_eq!(stage.focused_label().as_deref(), Some(LABELS.maximize), "focus never moved");
+    }
+
+    #[test]
+    fn border_follows_the_corners_the_system_rounds() {
+        let mut stage = Stage::new(860.0, 640.0);
+        let p = stage.app.theme.palette;
+        assert_eq!(stage.pixel(0, 0), rgb(p.border), "square: the line reaches the corner");
+        stage.app.corner_radius = 8.0;
+        stage.frames(2);
+        assert_ne!(stage.pixel(0, 0), rgb(p.border), "round: the corner pixel is outside the line");
+        assert_ne!(stage.pixel(859, 0), rgb(p.border));
+        assert_ne!(stage.pixel(1, 1), rgb(p.rail), "and the bar's fill does not stick out of it");
+        assert_eq!(stage.pixel(0, 300), rgb(p.border), "the sides are straight as before");
+        assert_eq!(stage.pixel(400, 0), rgb(p.border));
+        assert_eq!(stage.pixel(400, 10), rgb(p.rail));
+        // Maximized, the system rounds nothing and there is no border to bend.
+        stage.ctx.set_window_maximized(true);
+        stage.frames(2);
+        assert_eq!(stage.pixel(0, 0), rgb(p.rail));
+    }
+
     /// Not a check: with `SEGAL_TITLE_BAR_DUMP` set, leaves pictures of the states to look at.
     #[test]
     fn dumps_states_when_asked() {
         for (scale, tag) in [(1.0, "100"), (1.25, "125"), (1.5, "150")] {
             let mut stage = Stage::at_scale(860.0, 640.0, scale);
+            stage.app.corner_radius = 8.0;
+            stage.frames(2);
             dump(&stage, &format!("normal-{tag}"));
             stage.ctx.set_window_maximized(true);
             stage.frames(2);

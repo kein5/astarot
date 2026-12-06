@@ -5,15 +5,19 @@
 //!
 //! - **Hit testing** (`WM_NCHITTEST`). The title bar answers as a caption and its buttons as
 //!   caption buttons, so Windows moves, snaps and maximizes the window itself, and CPUI's own
-//!   resize band (5 px, 14 px at the corners) no longer takes the top of the bar and the corner
-//!   of the close button. The maximize button answers `HTMAXBUTTON`, which brings Windows 11's
+//!   resize band (5 px, 14 px at the corners) no longer takes the top of the buttons. The top
+//!   5 px of the bar and the corner's own 2 px still resize. The maximize button answers `HTMAXBUTTON`, which brings Windows 11's
 //!   snap layouts.
 //! - **The buttons' pointer.** A caption button gets no client mouse messages, so hover, press
 //!   and click are followed here and handed to the title bar through [`WindowChrome::sync`].
 //! - **The system menu.** Alt+Space goes to Windows instead of winit, which swallows it. A right
 //!   click on the caption opens the same menu here: Windows does not do it for a caption that
 //!   is only claimed by hit testing.
-//! - **Hiding** the window (`SW_HIDE`), for closing to the tray.
+//! - **Round corners.** Windows 11 rounds a window without a frame only when asked
+//!   (`DWMWA_WINDOW_CORNER_PREFERENCE`); the title bar then bends its border to match, and the
+//!   border Windows draws over a rounded window gets the same color (`DWMWA_BORDER_COLOR`).
+//! - **Hiding** the window (`SW_HIDE`), for closing to the tray, and showing it again, for the
+//!   tray's "open".
 //! - **One way to close.** The close button posts `WM_CLOSE`, as Alt+F4 and the system menu do,
 //!   so `App::close_requested` decides for all of them.
 //!
@@ -63,6 +67,7 @@ pub(crate) mod hit {
         Top,
         Left,
         TopLeft,
+        TopRight,
     }
 
     /// The title bar in physical pixels of the window's client area.
@@ -79,6 +84,8 @@ pub(crate) mod hit {
         pub side_band: i32,
         /// How far from the corner, along an edge, a press resizes by the corner.
         pub corner: i32,
+        /// The square at the top right corner that resizes instead of closing.
+        pub close_corner: i32,
     }
 
     /// CPUI's band on the left, right and bottom edges, in logical pixels: kept on the left of
@@ -86,9 +93,12 @@ pub(crate) mod hit {
     pub const SIDE_BAND: f32 = 5.0;
     /// CPUI's reach of a corner along an edge, in logical pixels.
     pub const CORNER: f32 = 14.0;
-    /// The band at the top of the title bar that resizes, in logical pixels. Narrower than
-    /// CPUI's 5: most of the bar's height should move the window.
-    pub const TOP_BAND: f32 = 3.0;
+    /// The band at the top of the title bar that resizes, in logical pixels: as wide as CPUI's
+    /// on the other edges.
+    pub const TOP_BAND: f32 = 5.0;
+    /// The square at the top right corner that resizes by that corner, in logical pixels. The
+    /// close button gives up this much and no more: a press a little inside the corner closes.
+    pub const CLOSE_CORNER: f32 = 2.0;
 
     impl Layout {
         pub fn new(bar_bottom: f32, button_width: f32, frame_inset: f32, scale: f32) -> Self {
@@ -100,6 +110,7 @@ pub(crate) mod hit {
                 top_band: px(TOP_BAND).max(1),
                 side_band: px(SIDE_BAND).max(1),
                 corner: px(CORNER).max(1),
+                close_corner: px(CLOSE_CORNER).max(1),
             }
         }
     }
@@ -110,7 +121,11 @@ pub(crate) mod hit {
         if layout.bar_bottom <= 0 || y < 0 || y >= layout.bar_bottom || x < 0 || x >= width {
             return Hit::Elsewhere;
         }
-        // The buttons win over every band: a press on the corner of the close button closes.
+        // The very corner resizes, as a window's corner does.
+        if resizable && x >= width - layout.close_corner && y < layout.close_corner {
+            return Hit::TopRight;
+        }
+        // Otherwise the buttons win over every band: the top of each button is the button.
         let buttons_right = width - layout.frame_inset;
         let from_right = (buttons_right - 1 - x).max(0) / layout.button_width.max(1);
         match from_right {
@@ -144,7 +159,11 @@ pub(crate) mod hit {
             let l = layout();
             // The audit pressed 2 px from the top right corner and the window resized.
             assert_eq!(test(l, 860, 857, 2, true), Hit::Close);
-            assert_eq!(test(l, 860, 859, 0, true), Hit::Close, "the border pixel too");
+            assert_eq!(test(l, 860, 857, 0, true), Hit::Close, "the top row left of the corner");
+            assert_eq!(test(l, 860, 859, 2, true), Hit::Close, "the right column below the corner");
+            // Only the corner's own 2 px square resizes.
+            assert_eq!(test(l, 860, 859, 0, true), Hit::TopRight);
+            assert_eq!(test(l, 860, 858, 1, true), Hit::TopRight);
             assert_eq!(test(l, 860, 815, 0, true), Hit::Close);
             assert_eq!(test(l, 860, 814, 0, true), Hit::Maximize);
             assert_eq!(test(l, 860, 771, 34, true), Hit::Maximize);
@@ -156,9 +175,9 @@ pub(crate) mod hit {
         #[test]
         fn bar_moves_the_window_except_a_thin_band_at_the_top_and_left() {
             let l = layout();
-            assert_eq!(test(l, 860, 400, 3, true), Hit::Caption, "CPUI took 5 px here");
-            assert_eq!(test(l, 860, 400, 4, true), Hit::Caption);
-            assert_eq!(test(l, 860, 400, 2, true), Hit::Top);
+            assert_eq!(test(l, 860, 400, 5, true), Hit::Caption);
+            assert_eq!(test(l, 860, 400, 4, true), Hit::Top, "5 px, as on the other edges");
+            assert_eq!(test(l, 860, 400, 0, true), Hit::Top);
             assert_eq!(test(l, 860, 13, 2, true), Hit::TopLeft);
             assert_eq!(test(l, 860, 14, 2, true), Hit::Top);
             assert_eq!(test(l, 860, 4, 13, true), Hit::TopLeft);
@@ -189,7 +208,10 @@ pub(crate) mod hit {
         fn layout_follows_the_display_scale() {
             let l = Layout::new(35.0, 44.0, 1.0, 1.25);
             assert_eq!((l.bar_bottom, l.button_width, l.frame_inset), (44, 55, 1));
-            assert_eq!((l.top_band, l.side_band, l.corner), (4, 6, 18));
+            assert_eq!((l.top_band, l.side_band, l.corner, l.close_corner), (6, 6, 18, 3));
+            assert_eq!(test(l, 1075, 1072, 2, true), Hit::TopRight);
+            assert_eq!(test(l, 1075, 1071, 2, true), Hit::Close);
+            assert_eq!(test(l, 1075, 1072, 3, true), Hit::Close);
             // 1075 px wide: close 1019..1075 with the border, maximize 964..1019, minimize 909..964.
             assert_eq!(test(l, 1075, 1019, 10, true), Hit::Close);
             assert_eq!(test(l, 1075, 1018, 10, true), Hit::Maximize);
@@ -212,6 +234,9 @@ pub mod win32 {
 
     use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, WindowChrome};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -220,7 +245,7 @@ pub mod win32 {
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DefWindowProcW, EnableMenuItem, EnumThreadWindows, GetClientRect, GetSystemMenu,
-        GetWindowTextLengthW, GetWindowTextW, HTCAPTION, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, IsIconic,
+        GetWindowTextLengthW, GetWindowTextW, HTCAPTION, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic,
         IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, SC_CLOSE, SC_MAXIMIZE,
         SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
         SetMenuDefaultItem, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
@@ -240,6 +265,10 @@ pub mod win32 {
     struct State {
         /// The window, once found and subclassed. 0 before that and after it is destroyed.
         hwnd: isize,
+        /// Whether Windows rounds the window's corners at our asking (Windows 11).
+        rounded: bool,
+        /// The color last given to the border Windows draws over a rounded window, as 0xRRGGBB.
+        frame_color: Option<u32>,
         layout: Layout,
         hovered: Option<ChromeButton>,
         pressed: Option<ChromeButton>,
@@ -314,7 +343,19 @@ pub mod win32 {
                 drop(unsafe { Arc::from_raw(reference) });
                 return false;
             }
-            self.shared.state().hwnd = hwnd as isize;
+            // Windows 11 leaves a window without a frame square unless asked; older versions
+            // refuse the attribute and the border stays square.
+            let preference = DWMWCP_ROUND;
+            let rounded = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                    (&raw const preference).cast(),
+                    std::mem::size_of_val(&preference) as u32,
+                )
+            } >= 0;
+            let mut state = self.shared.state();
+            (state.hwnd, state.rounded) = (hwnd as isize, rounded);
             true
         }
 
@@ -360,12 +401,36 @@ pub mod win32 {
             if self.shared.hwnd().is_none() {
                 self.find_and_attach();
             }
+            // Windows draws a border of its own over a window it rounds. It gets the title
+            // bar's color, so the two are one line.
+            let recolor = {
+                let mut state = self.shared.state();
+                let stale = state.rounded && state.frame_color != Some(metrics.frame_color);
+                stale.then(|| {
+                    state.frame_color = Some(metrics.frame_color);
+                    state.hwnd as HWND
+                })
+            };
+            if let Some(hwnd) = recolor {
+                let rgb = metrics.frame_color;
+                // COLORREF is 0x00BBGGRR.
+                let color: u32 = ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff);
+                unsafe {
+                    DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_BORDER_COLOR as u32,
+                        (&raw const color).cast(),
+                        std::mem::size_of_val(&color) as u32,
+                    );
+                }
+            }
             let mut state = self.shared.state();
             state.layout =
                 Layout::new(metrics.bar_bottom, metrics.button_width, metrics.frame_inset, metrics.scale_factor);
             state.waker = Some(Arc::clone(waker));
             ChromeInput {
                 native_pointer: state.hwnd != 0,
+                rounded_corners: state.rounded,
                 hovered: state.hovered,
                 pressed: state.pressed,
                 clicked: std::mem::take(&mut state.clicked),
@@ -439,6 +504,7 @@ pub mod win32 {
             Hit::Top => Some(HTTOP),
             Hit::Left => Some(HTLEFT),
             Hit::TopLeft => Some(HTTOPLEFT),
+            Hit::TopRight => Some(HTTOPRIGHT),
         }
     }
 

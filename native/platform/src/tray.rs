@@ -21,6 +21,15 @@ pub enum TrayAction {
     Quit,
 }
 
+/// What became of a [`TrayAction`] handed to `Platform::tray_action`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayOutcome {
+    /// The platform carried it out.
+    Done,
+    /// The application has to: the action is handed back.
+    ForApp(TrayAction),
+}
+
 /// OS tray icon integration boundary.
 pub trait TrayService: Send + Sync {
     fn is_available(&self) -> bool;
