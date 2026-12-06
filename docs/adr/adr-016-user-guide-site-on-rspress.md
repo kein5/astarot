@@ -27,6 +27,8 @@ Related: PR #701, [Site redesign](../design/site-redesign/README.md), [Site inve
 
 In this ADR, "the site" means the guide and manual for users that are published on GitHub Pages (`site/`).
 
+> **Status note** (2026-12-07): The decision to build the user-facing site on Rspress has not changed. Under [ADR-020](adr-020-trunk-based-development.md) (D6), `.github/workflows/pages.yml` now publishes the site to GitHub Pages on merges into `main` rather than `develop`. The UI kit named in section 7 (`src-ui/views/kit/`) moved into `packages/segal/` (#1431).
+
 ## 1. Context
 
 As of 2026-11-19, the site is built with VitePress 1.6.4 (Vue 3). The theme has about 20 Vue components, and the search screen is a copy (`LocalSearchBox.vue`, 1,019 lines) that imports internal files of VitePress 1.6.4. VitePress 1.6.4 does not emit each page's `*.lean.js` under Vite 8, so the site's Vite is pinned to the 6 series (PR #690).
@@ -99,6 +101,8 @@ Decision owners: リポジトリの保守担当者
 Related: PR #701、[サイトの再設計](../design/site-redesign/README.md)、[サイトの棚卸し](../design/site-redesign/inventory.md)、[ADR-010](adr-010-frontend-stack.md)、DESIGN.md の「Components」、Issue #680、PR #690
 
 この ADR の「サイト」は、GitHub Pages で公開している利用者向けのガイドとマニュアル（`site/`）を指す。
+
+> **状態の注記**（2026-12-07）：利用者向けサイトを Rspress で構築する決定自体は変わらない。[ADR-020](adr-020-trunk-based-development.md)（D6）により、`.github/workflows/pages.yml` が GitHub Pages へ公開する契機は `develop` へのマージから `main` へのマージへ移った。また7節の UI 部品キット（`src-ui/views/kit/`）は `packages/segal/` へ移動した（#1431）。
 
 ## 1. Context（背景）
 

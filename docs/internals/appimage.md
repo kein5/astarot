@@ -4,8 +4,8 @@
 
 The Linux builder can also produce an x86_64 AppImage containing the release GUI, which
 runs the Rust backend core in its own process, and the `_internal` folder of the
-[Linux candidate](linux-build-pipeline.md): both pinned speech.cpp builds (CPU and Vulkan), the RVC worker and the
-audio and capture helpers. Since 0.5.0 no Python runtime is shipped. The
+[Linux candidate](linux-build-pipeline.md): both pinned speech.cpp builds (CPU and Vulkan), the RVC worker (`astarot-rvc-worker`), the in-app VOICEVOX worker (`astarot-voicevox-worker`), the
+audio and capture helpers, SudachiDict, ONNX Runtime and OpenVR. Since 0.5.0 no Python runtime is shipped. The
 releases published since the
 [`v0.1.0-beta.1` prerelease](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)
 ship an AppImage built by the hosted Linux candidate workflow; an image you
@@ -110,8 +110,8 @@ GTK/GIO settings as `ASTAROT_APPIMAGE_HOST_<NAME>` and `ASTAROT_APPIMAGE_HOST_<N
 changes them. Up to 0.4 a separate launcher gave them back to the Python backend. Now the
 backend runs inside the GUI process, so every program it starts gets the host values back
 through one function, `astarot_app_identity::appimage::restore_host_environment` (#924, item
-22): speech.cpp and the translation LLM (`native/speech-server`), the GPU listing of the
-model downloads (`native/ops`), the RVC worker (`native/voice-conversion`), the audio helpers
+22): speech.cpp (`native/speech-server`) and the translation LLM's `llama-server` (`native/llama-server`, both through `native/server-runner`), the GPU listing of the
+model downloads (`native/ops`), the RVC worker (`native/voice-conversion`), the in-app VOICEVOX worker (`native/tts`), the audio helpers
 (`native/audio-routing`'s `ProcessEnv`), the clipboard tools, `xdg-open`, `nvidia-smi` and the
 screen capture helper. A variable the code that starts a program sets itself is left as it
 sets it. The Tauri plugins start programs that function does not reach (#1016). The URL
@@ -192,7 +192,7 @@ as described in [release candidates](release-candidates.md).
 
 # LinuxのAppImageの候補（日本語版）
 
-Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリースビルドのGUIと、[Linuxの候補](linux-build-pipeline.md)の`_internal`フォルダーが入ります。GUIはRustのバックエンドの中核を自分のプロセスの中で動かします。`_internal`には固定したspeech.cppの2つのビルド（CPU版とVulkan版）、RVCのワーカー、音声と取り込みのヘルパーが入っています。0.5.0からはPythonの実行環境を同梱しません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースには、GitHubがホストするLinuxの候補のワークフローでビルドしたAppImageが入っています。手元でビルドしたイメージは公開していない候補です。ビルダーはGTKとWebKitの依存を配置してから、`_internal`を`usr/lib/astarot/`（0.6.xまでは`usr/lib/vrct-vox/`）の下に足します。そのため、GUIのライブラリを書き換える処理がエンジンやヘルパーのバイト列を変えることはありません。中核はエンジンとヘルパーをそこから探します（`native/core/src/resources.rs`）。
+Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリースビルドのGUIと、[Linuxの候補](linux-build-pipeline.md)の`_internal`フォルダーが入ります。GUIはRustのバックエンドの中核を自分のプロセスの中で動かします。`_internal`には固定したspeech.cppの2つのビルド（CPU版とVulkan版）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVRが入っています。0.5.0からはPythonの実行環境を同梱しません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースには、GitHubがホストするLinuxの候補のワークフローでビルドしたAppImageが入っています。手元でビルドしたイメージは公開していない候補です。ビルダーはGTKとWebKitの依存を配置してから、`_internal`を`usr/lib/astarot/`（0.6.xまでは`usr/lib/vrct-vox/`）の下に足します。そのため、GUIのライブラリを書き換える処理がエンジンやヘルパーのバイト列を変えることはありません。中核はエンジンとヘルパーをそこから探します（`native/core/src/resources.rs`）。
 
 ## ビルド
 
@@ -244,7 +244,7 @@ linuxdeployは`libpipewire-0.3.so.0`をホストに任せます。除外の一�
 
 イメージが読み込むのは同梱したGTKの入力メソッドのモジュールだけで、その中にfcitxとibusのモジュールはありません。`XMODIFIERS`が設定されておらず、fcitxかfcitx5かibus-daemonが動いているときは、起動スクリプトが`XMODIFIERS`をその入力メソッドに設定し、GTKのXIMのモジュールを選びます。これでMozcなどホストの入力メソッドからウィンドウに文字を入力できます。利用者が設定した`XMODIFIERS`はそのまま残します。
 
-起動スクリプトはこれらの変数と`LD_LIBRARY_PATH`、`PATH`、GTKとGIOの設定を変える前に、ホストでの値を`ASTAROT_APPIMAGE_HOST_<NAME>`と`ASTAROT_APPIMAGE_HOST_<NAME>_SET`に記録します。0.4までは、別の起動処理がこれらの値をPythonのバックエンドに戻していました。今はバックエンドがGUIのプロセスの中で動くので、バックエンドが起動するプログラムにはすべて、1つの関数`astarot_app_identity::appimage::restore_host_environment`を通してホストの値を戻します（#924の項目22）。対象はspeech.cppと翻訳のLLM（`native/speech-server`）、モデルの取得でGPUを一覧にする処理（`native/ops`）、RVCのワーカー（`native/voice-conversion`）、音声のヘルパー（`native/audio-routing`の`ProcessEnv`）、クリップボードのツール、`xdg-open`、`nvidia-smi`、画面の取り込みのヘルパーです。プログラムを起動するコードが自分で設定する変数はその値のまま残します。Tauriのプラグインが起動するプログラムには、この関数が届きません（#1016）。URLを開く処理は`xdg-open`を起動します。GUIの`PATH`の先頭にあるイメージの`usr/bin/xdg-open`（`tools/appimage/xdg-open`）が、記録からホストの値を戻してから、ホストの`xdg-open`を起動します。これがないと、URLを開く処理が起動したブラウザーはイメージのGTKとGLibを読み込みます。updaterはLinuxではプログラムを起動しません。イメージを置き換えたあと、アプリは自分の環境のままイメージを起動し直します。そのとき起動スクリプトは、受け取った記録をそのまま使い、GUIの値をホストの値として記録し直しません。
+起動スクリプトはこれらの変数と`LD_LIBRARY_PATH`、`PATH`、GTKとGIOの設定を変える前に、ホストでの値を`ASTAROT_APPIMAGE_HOST_<NAME>`と`ASTAROT_APPIMAGE_HOST_<NAME>_SET`に記録します。0.4までは、別の起動処理がこれらの値をPythonのバックエンドに戻していました。今はバックエンドがGUIのプロセスの中で動くので、バックエンドが起動するプログラムにはすべて、1つの関数`astarot_app_identity::appimage::restore_host_environment`を通してホストの値を戻します（#924の項目22）。対象はspeech.cpp（`native/speech-server`）と翻訳のLLMの`llama-server`（`native/llama-server`、どちらも`native/server-runner`経由）、モデルの取得でGPUを一覧にする処理（`native/ops`）、RVCのワーカー（`native/voice-conversion`）、アプリ内VOICEVOXのワーカー（`native/tts`）、音声のヘルパー（`native/audio-routing`の`ProcessEnv`）、クリップボードのツール、`xdg-open`、`nvidia-smi`、画面の取り込みのヘルパーです。プログラムを起動するコードが自分で設定する変数はその値のまま残します。Tauriのプラグインが起動するプログラムには、この関数が届きません（#1016）。URLを開く処理は`xdg-open`を起動します。GUIの`PATH`の先頭にあるイメージの`usr/bin/xdg-open`（`tools/appimage/xdg-open`）が、記録からホストの値を戻してから、ホストの`xdg-open`を起動します。これがないと、URLを開く処理が起動したブラウザーはイメージのGTKとGLibを読み込みます。updaterはLinuxではプログラムを起動しません。イメージを置き換えたあと、アプリは自分の環境のままイメージを起動し直します。そのとき起動スクリプトは、受け取った記録をそのまま使い、GUIの値をホストの値として記録し直しません。
 
 NVIDIA向けのフォールバックが有効なときは、メインのウィンドウも不透明にします。元の透明なウィンドウは最初のWebDriverの撮影の試験には通っていましたが、このホストでは通常の起動とホバーのときに中身が消えました。条件をそろえて比べると、透明をやめるだけで表示が戻りました。そのため、このモードではデスクトップが透けて見える表示と透明な角丸を使えません。代わりに「透明度」の設定がウィンドウの背景に対して中身を薄くすることがあります。Windowsとほかの描画の経路では設定した透明度を保ちます。
 

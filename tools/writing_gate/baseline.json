@@ -72,9 +72,6 @@
   "docs/adr/README.md": {
     "ja-long-vowel-er|ドライバ": 4
   },
-  "docs/agent-tools.md": {
-    "ja-terms|VRパネル": 1
-  },
   "docs/design/components/shadcn-alignment.md": {
     "ja-unit-space|0ms": 2
   },

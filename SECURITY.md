@@ -6,8 +6,8 @@
 
 | Version | Supported |
 |---|---|
-| Latest stable release (from `main`) | Yes |
-| Latest beta release (from `develop`) | Yes, until the next beta or stable release |
+| Latest stable release (from `release/X.Y`) | Yes |
+| Latest beta release (from `release/X.Y`) | Yes, until the next beta or stable release |
 | Older releases and unreleased builds | No |
 
 ## Scope
@@ -32,8 +32,8 @@ This project is maintained by one person on a best-effort basis. We aim to ackno
 
 | 版 | サポート |
 |---|---|
-| 最新の正式版（`main` から公開） | あり |
-| 最新のベータ版（`develop` から公開） | あり（次のベータ版か正式版を公開するまで） |
+| 最新の正式版（`release/X.Y` から公開） | あり |
+| 最新のベータ版（`release/X.Y` から公開） | あり（次のベータ版か正式版を公開するまで） |
 | それより前の版と、公開していないビルド | なし |
 
 ### 対象

@@ -28,7 +28,7 @@ When TTS is off or fails, the existing text sending keeps working. Received mess
 Deduplication of internal events remembers the same source/event ID for 120 seconds, up to the latest 512 entries.
 A stop or a settings change during translation invalidates the old request through the generation number.
 Logs and status hold only numbers and error codes, and no HTTP bodies or audio are newly saved.
-In the settings UI, the voice name is typed in as the name registered with serve; voices are not listed automatically. The default model can be downloaded from the settings screen ([model downloads](model-downloads.md)).
+From 0.7.0 (#1152), the settings UI reads the list of voices from the speech.cpp server's `/v1/models` endpoint when the server is running, and you can also type a voice name registered with serve directly. The default model can be downloaded from the settings screen ([model downloads](model-downloads.md)).
 
 ---
 
@@ -60,4 +60,4 @@ TTSが無効/失敗しても既存の文字送信を維持する。受信/マイ
 内部イベントの重複除去は同じsource/event IDを120秒・最新512件まで記憶する。
 翻訳中のstop/設定変更は世代番号で旧要求を無効化する。
 ログ/状態は数値とエラーコードだけで、HTTP本文や音声を新たに保存しない。
-設定UIの声名はserveの登録名を入力する方式で、自動voice列挙はない。既定モデルは設定画面から取得できる（[取得機能](model-downloads.md)）。
+0.7.0（#1152）からは、speech.cppのサーバーが動いているときに`/v1/models`から声の一覧を自動で取得して設定UIに出し、serveの登録名を直接入力することもできる。既定モデルは設定画面から取得できる（[取得機能](model-downloads.md)）。

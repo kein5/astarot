@@ -4,9 +4,9 @@
 
 This is the list of records behind the user-facing [Platform support](../../site/en/guide/support.md) page and its Japanese version ([対応環境と検証の範囲](../../site/ja/guide/support.md)). Every cell of the matrix rests on one of the records in this list. A cell with no record says "Not verified".
 
-This list was created on 2026-11-18. Its target version is 0.6.0, and it was last updated on 2026-11-22.
+This list was created on 2026-11-18. Its target version is 0.8.0 (published on 2026-12-05), and it was last updated on 2026-12-07.
 
-This list and the matrix are the record for 0.6.0 and do not cover 0.7.0 (published on 2026-11-28). It was decided on 2026-12-03 not to bring them up to 0.7.0 and to bring them up to date at 0.8.0.
+0.7.0 (published on 2026-11-28) was skipped by the decision of 2026-12-03, and both 0.7.0 and 0.8.0 pre-release records are now collected below. Where the OS version or package format was not recorded in a pre-release note, or where a real-PC check was not run, the corresponding matrix cell keeps its earlier verified version or says "Not verified".
 
 ## Terms
 
@@ -32,13 +32,25 @@ A real-PC record always gives the version that was checked. 0.5.0 rebuilt the ba
 | `crates` in `voice-tests.yml` | `ubuntu-latest`, `windows-latest` | Tests of the crates the other jobs do not test: downloads and operations (`ops`), management of the speech servers, the OSC and OBS adapters, OCR for chat reading, the RVC runtime | Models, devices, the real VRChat |
 | `integration` in `voice-tests.yml` | `ubuntu-latest`, `windows-latest` | Integration tests (`tests/integration`) that drive the app's screens in Chromium and WebKit, connected to the real core. Translation, the OSC receiver and the speech servers are stand-ins | The app window (WebView2, WebKitGTK), real audio devices, models, VRChat |
 | `build-linux.yml` | `ubuntu-24.04` | Builds the tar.gz, AppImage, deb and rpm. On Xvfb (X11), runs a test that starts the tar.gz from a read-only location and a test that starts the AppImage by extraction, covering start, drawing, using the settings screen and shutdown. Installs the deb and rpm in Ubuntu 24.04, Debian 13 and Fedora 44 containers and checks that the libraries resolve, that the bundled speech engine starts and that removal leaves nothing | Starting through FUSE, Wayland, real audio, models, VRChat. The deb and rpm windows |
-| `release.yml` | `windows-latest` | Builds the ZIP (`VRCT-VOX.zip`) and the NSIS installer, and checks for files that must not be distributed, size, SHA-256 and the built-in hash | Starting the app, screens, audio |
+| `release.yml` | `windows-latest` | Builds the ZIP (`ASTAROT.zip`, `VRCT-VOX.zip` up to 0.6.x) and the NSIS installer, and checks for files that must not be distributed, size, SHA-256 and the built-in hash | Starting the app, screens, audio |
 | `windows-package.yml` | `windows-latest` | That the files for `_internal` are all present | Starting the app |
 | `installer-update-tests.yml` | `windows-latest` | With the real NSIS installer and a light dummy payload: new installation, update, rollback, recovery from an interruption and the change of display name | The contents of the real release files, starting the app |
 
-`build-linux.yml`, `windows-package.yml` and `installer-update-tests.yml` run only on PRs that change related files and on manual runs. `release.yml` runs on PRs into main and on manual runs. No CI opens the app window (WebView2) on Windows. The only screen tests are the integration tests that open the screens in a browser (`integration`).
+`build-linux.yml` (on non-`release/*` PRs), `windows-package.yml` and `installer-update-tests.yml` run only on PRs that change related files and on manual runs. `release.yml` and `build-linux.yml` run on PRs into `release/*` and on manual runs. No CI opens the app window (WebView2) on Windows. The only screen tests are the integration tests that open the screens in a browser (`integration`).
 
 ## Records on real PCs
+
+### 0.8 series
+
+| Record | Version | OS and package | What was checked | What was not checked |
+|---|---|---|---|---|
+| "Known issues" in the [0.8.0 release notes](../release-notes/0.8.0.md) | 0.8.0 (before publishing) | A real Windows PC (with a Steam Frame headset for VR) and a real Linux PC. Exact OS versions and package formats not recorded | On Windows: setting up in-app VOICEVOX and reading aloud with it (also on GPU through DirectML), the bundled speech servers stopping on a GPU, the first-run setup, "Update channel" on the "Updater" page, the tray menu's "Stop speech" and mute, the hexagram keeping the game's focus, Ctrl+Shift+R not reloading the main window, and the Talk AI's pill during a conversation. On a Steam Frame with a Windows PC: the VR UI in the headset with the launcher on the left wrist, "Switch all routes" in the "Routes" window with the models downloaded, and the "Volume" row of the "Routes" window. On Linux: the bundled speech.cpp 0.11.4 with the Vulkan build | The Talk AI with the real Gemini Live service, proxy conversation with real services in VRChat on a real PC, a vLLM-Omni server seeing the screen, the AI's avatar in the app's window on Windows and Linux, the avatar link with an avatar in VRChat, the level meter of "Mic input" with a cloud speech recognition engine on Windows, and most of 0.8.0 on a Linux PC |
+
+### 0.7 series
+
+| Record | Version | OS and package | What was checked | What was not checked |
+|---|---|---|---|---|
+| "Known issues" in the [0.7.0 release notes](../release-notes/0.7.0.md) | 0.7.0 (before publishing) | A real Windows PC with a Steam Frame headset. Exact OS version and package format not recorded | On Windows: "Listening" with a model of its own on a second server beside Mic input's, the first-run setup getting both speech recognition models, the switches starting and stopping the speech recognition servers, choosing a model from its card, the "VR settings" window, and SteamVR adding ASTAROT to its list and starting it. On a Steam Frame with a Windows PC: the VR UI's launcher and panels, captions in the headset, Mic input with the headset's microphone, and the "Inputs and outputs" window | Linux real-PC checks of 0.7.0 and items listed under "Known issues" in the 0.7.0 release notes |
 
 ### 0.6 series
 
@@ -84,9 +96,9 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 利用者向けの[対応環境と検証の範囲](../../site/ja/guide/support.md)（英語は[Platform support](../../site/en/guide/support.md)）の根拠にした記録の一覧です。マトリクスのどの欄もこの一覧のどれかの記録に基づきます。記録がない欄は「未検証」と書きます。
 
-作成日は 2026-11-18 です。対象の版は 0.6.0 で、2026-11-22 に更新しました。
+作成日は 2026-11-18 です。対象の版は 0.8.0（2026-12-05 公開）で、2026-12-07 に更新しました。
 
-この一覧とマトリクスは 0.6.0 の記録で、0.7.0（2026-11-28 公開）は対象にしていません。2026-12-03 の決定で、0.7.0 には合わせず、0.8.0 で更新します。
+0.7.0（2026-11-28 公開）は 2026-12-03 の決定で見送りましたが、今回の更新で 0.7.0 と 0.8.0 の公開前の記録を下にまとめました。公開前の記録に OS の版や配布形式が残っていない項目や、実機で確かめていない項目は、マトリクスでは前の版の実機記録を保つか「未検証」と明記します。
 
 ## 言葉の決まり
 
@@ -112,13 +124,25 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 | `voice-tests.yml` の `crates` | `ubuntu-latest`、`windows-latest` | ほかのジョブが試さないクレートの試験。取得と運用（`ops`）、音声のサーバーの管理、OSC と OBS のアダプター、チャット読み取りの OCR、RVC の実行環境 | モデル、機器、実際の VRChat |
 | `voice-tests.yml` の `integration` | `ubuntu-latest`、`windows-latest` | アプリの画面を Chromium と WebKit で操作し、本物の中核につなぐ結合テスト（`tests/integration`）。翻訳、OSC の受け手、音声のサーバーは代わりの部品を使う | アプリの窓（WebView2、WebKitGTK）、実際の音声機器、モデル、VRChat |
 | `build-linux.yml` | `ubuntu-24.04` | tar.gz、AppImage、deb、rpm を作る。tar.gz を読み取り専用の場所に置いて起動する試験と、AppImage を展開方式で起動する試験を Xvfb（X11）で行う。起動、描画、設定画面の操作、終了まで。deb と rpm は Ubuntu 24.04、Debian 13、Fedora 44 のコンテナに入れて、ライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で残らないことを確かめる | FUSE での起動、Wayland、実際の音声、モデル、VRChat。deb と rpm の画面 |
-| `release.yml` | `windows-latest` | ZIP（`VRCT-VOX.zip`）と NSIS のインストーラーを作り、配布してはいけないファイル、容量、SHA-256、組み込んだハッシュを確かめる | アプリの起動、画面、音声 |
+| `release.yml` | `windows-latest` | ZIP（`ASTAROT.zip`、0.6.x までは `VRCT-VOX.zip`）と NSIS のインストーラーを作り、配布してはいけないファイル、容量、SHA-256、組み込んだハッシュを確かめる | アプリの起動、画面、音声 |
 | `windows-package.yml` | `windows-latest` | `_internal` に入るファイルがそろっていること | アプリの起動 |
 | `installer-update-tests.yml` | `windows-latest` | 実際の NSIS のインストーラーで、軽いダミーの中身を使った新規インストール、更新、巻き戻し、中断からの復旧、表示名の変更 | 実際の配布物の中身、アプリの起動 |
 
-`build-linux.yml`、`windows-package.yml`、`installer-update-tests.yml` は、関係するファイルを変えた PR と手動の実行でだけ動きます。`release.yml` は main 宛ての PR と手動の実行で動きます。Windows でアプリの窓（WebView2）を開く CI はありません。画面はブラウザーで開く結合テスト（`integration`）だけです。
+`build-linux.yml`（`release/*` 以外への PR）、`windows-package.yml`、`installer-update-tests.yml` は、関係するファイルを変えた PR と手動の実行でだけ動きます。`release.yml` と `build-linux.yml` は `release/*` 宛ての PR と手動の実行で動きます。Windows でアプリの窓（WebView2）を開く CI はありません。画面はブラウザーで開く結合テスト（`integration`）だけです。
 
 ## 実機の記録
+
+### 0.8 系
+
+| 記録 | 版 | OS と形式 | 確かめたこと | 確かめなかったこと |
+|---|---|---|---|---|
+| [0.8.0 のリリースノート](../release-notes/0.8.0.md)の「Known issues」 | 0.8.0（公開前） | Windows の実機（VR は Steam Frame ヘッドセット併用）と Linux の実機。OS の版と配布形式の記録なし | Windows では、アプリ内 VOICEVOX の準備と読み上げ（DirectML による GPU 実行を含む）、GPU 上での同梱音声サーバーの停止、初期設定、「アップデート」ページの「更新チャンネル」、トレイメニューの「読み上げを停止」とミュート、六芒星オーバーレイがゲームのフォーカスを奪わないこと、Ctrl+Shift+R でメイン画面が再読み込みされないこと、おしゃべりAIの対話中のピル表示。Steam Frame と Windows PC では、左手のランチャーによるヘッドセット内の VR UI、モデル取得済みの状態での「経路」ウィンドウの「すべての経路を切り替え」と「音量」。Linux では、Vulkan 版の同梱 speech.cpp 0.11.4 | 本物の Gemini Live サービスとのおしゃべりAI、実機の VRChat での本物のサービスを使った代理会話、自分の vLLM-Omni サーバーへの画面共有、Windows と Linux のアプリ画面での AI の姿の表示、VRChat のアバターとのアバター連携、Windows のクラウド音声認識エンジンでの「マイク入力」のレベルメーター、Linux 実機での 0.8.0 の大半の機能 |
+
+### 0.7 系
+
+| 記録 | 版 | OS と形式 | 確かめたこと | 確かめなかったこと |
+|---|---|---|---|---|
+| [0.7.0 のリリースノート](../release-notes/0.7.0.md)の「Known issues」 | 0.7.0（公開前） | Windows の実機と Steam Frame ヘッドセット。OS の版と配布形式の記録なし | Windows では、マイク入力と別の2つ目のサーバー・専用モデルでの「聞き取り」、初期設定での2つの音声認識モデルの取得、スイッチによる音声認識サーバーの起動と停止、モデルカードからの選択、「VR の設定」ウィンドウ、SteamVR のアプリ一覧への自動登録と起動。Steam Frame と Windows PC では、VR UI のランチャーとパネル、ヘッドセット内の字幕、ヘッドセットのマイクによるマイク入力、「入力と出力」ウィンドウ | 0.7.0 の Linux 実機での確認と、0.7.0 のリリースノートの「Known issues」に挙げた未確認項目 |
 
 ### 0.6 系
 

@@ -2,7 +2,7 @@
 
 [日本語版](#アクセシビリティ日本語)
 
-ASTAROT puts captions, text to speech and chat reading into one app, so that people who find hearing, speaking or reading hard can still hold a conversation in VRChat. This page lists the help the app gives, how the app itself tries to be easy to use, and what it cannot do yet. It describes version 0.7.0. Anything planned for a later version is marked as planned.
+ASTAROT puts captions, text to speech and chat reading into one app, so that people who find hearing, speaking or reading hard can still hold a conversation in VRChat. This page lists the help the app gives, how the app itself tries to be easy to use, and what it cannot do yet. It describes version 0.8.0. Anything planned for a later version is marked as planned.
 
 ## Help the app gives
 
@@ -20,12 +20,12 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 - **Quick Chat.** A hotkey opens a small input box, so you can send a message without switching to the main window.
 - **Voice changer (RVC).** Your voice is changed into the voice of the model you choose. It has its own switch, separate from text to speech.
 - **Stop and mute.** Speech can be stopped, and the voice muted, from the main window or with a hotkey.
-- **Planned for 0.8.0: checking recognized lines before they are sent.** A setting of Speech recognition puts what the microphone recognizes in the message box instead of sending it, so that a misheard line can be corrected or left out before anyone sees or hears it ([#1516](https://github.com/kein5/astarot/issues/1516)). It is off by default. The message box is in the main window. Versions up to 0.7.0 do not have this.
-- **Planned for 0.8.0, as an experimental feature: saved phrases.** Up to 8 phrases you save in advance, each read aloud and sent with its own hotkey ([#445](https://github.com/kein5/astarot/issues/445)). A phrase can play a sound file you prepared (WAV) instead of being read aloud ([#1746](https://github.com/kein5/astarot/issues/1746)). Versions up to 0.7.0 do not have this.
+- **Checking recognized lines before they are sent.** "Check recognized lines before sending" in Speech recognition puts what the microphone recognizes in the message box instead of sending it, so that a misheard line can be corrected or left out before anyone sees or hears it ([#1516](https://github.com/kein5/astarot/issues/1516), from 0.8.0). It is off by default, and the message box is in the main window.
+- **Saved phrases (experimental).** Turn on "Saved phrases" under Settings → Experimental → Features to try, then save up to 8 phrases in advance and send and read aloud each one with its own hotkey ([#445](https://github.com/kein5/astarot/issues/445), from 0.8.0). A phrase can play a sound file you prepared (WAV) instead of being read aloud ([#1746](https://github.com/kein5/astarot/issues/1746)).
 
 ### Seeing
 
-- **Chat reading (OCR).** The app reads the text in VRChat's chat bubbles, shows it in the conversation log and the captions, and translates it. Small bubble text can be read there at the size you choose. Version 0.7.0 does not read this text aloud.
+- **Chat reading (OCR).** The app reads the text in VRChat's chat bubbles, shows it in the conversation log and the captions, and translates it. Small bubble text can be read there at the size you choose. Version 0.8.0 does not read this text aloud.
 - **Font and text size.**
   - Main window: UI size, the log's font size, and the font.
   - Desktop captions: the text size (also Ctrl and + or − while the pointer is over the captions), the background's opacity, and the captions' font.
@@ -34,7 +34,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 
 ### Choosing what the app shows
 
-These came after version 0.7.0.
+From version 0.8.0:
 
 - **Captions and reading support.** At the top of Settings, "Used for" chooses where you use ASTAROT (VR, desktop, or both) and what for, and the app shows the switches, pages and settings those uses need. Nothing is turned on or off by the choice. "Captions and reading support" is the use for following other people in the same language: it shows Listening and chat reading, and offers the diarization model (the labels A, B, … for each voice in Listening captions) beside Listening's model. It also brings out of "More settings" the log's font size, the font, the reading aids (hiragana and romaji), and the size, opacity, display time and font of the caption overlays for where you use the app. Combine it with "Silent (text and TTS)" to speak, or with "Translation" for other languages.
 - **First-run setup.** On a new install, setup first asks the UI language, where you use ASTAROT and what for. The language changes at once, so the rest of setup is in it. When your choices suggest display settings that are off, one checkbox offers them: captions on the desktop, the one-line captions in VR, and for captions and reading support larger text (desktop captions at 36 px and 80% opacity, the window at 120%). It is not ticked for you, and nothing is applied unless you tick it.
@@ -42,7 +42,7 @@ These came after version 0.7.0.
 
 ## How the app itself tries to be easy to use
 
-- **Keyboard.** The buttons, switches, input boxes and option lists in the main window and settings are made to work with the keyboard. Sliders move with the arrow keys, Page Up, Page Down, Home and End. Option lists open with Enter, Space or the arrow keys and close with Esc. In Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, turn translation and voice recognition on or off, stop speech, mute, and turn TTS or the voice changer on or off. No hotkey is assigned at first, and hotkeys do not work while Settings is open.
+- **Keyboard.** The buttons, switches, input boxes and option lists in the main window and settings are made to work with the keyboard. Sliders move with the arrow keys, Page Up, Page Down, Home and End. Option lists open with Enter, Space or the arrow keys and close with Esc. In Settings → Hotkeys you can assign keys to show or hide the window, open Quick Chat, turn translation and voice recognition on or off, stop speech, mute, turn TTS or the voice changer on or off, and control an open Talk AI conversation. No hotkey is assigned at first, and hotkeys pause while the Hotkeys or Saved phrases page is open in Settings.
   - Moving the desktop captions by dragging needs a mouse. Choosing the top or the bottom of the screen in the settings works with the keyboard.
   - The VR UI is used with VR controllers.
 - **Focus.** When you move with the keyboard, the selected control gets a blue outline.
@@ -69,7 +69,7 @@ These came after version 0.7.0.
 
 ## アクセシビリティ（日本語）
 
-ASTAROT は字幕と読み上げとチャットの読み取りを1つにまとめたアプリです。聞くことや話すこと、文字を読むことに困りごとがある人も VRChat で会話できるようにします。この文書には、アプリが提供する支援と、アプリ自体の使いやすさへの配慮と、まだできないことを書きます。対象は 0.7.0 です。後の版で予定しているものは、予定と書きます。
+ASTAROT は字幕と読み上げとチャットの読み取りを1つにまとめたアプリです。聞くことや話すこと、文字を読むことに困りごとがある人も VRChat で会話できるようにします。この文書には、アプリが提供する支援と、アプリ自体の使いやすさへの配慮と、まだできないことを書きます。対象は 0.8.0 です。後の版で予定しているものは、予定と書きます。
 
 ### アプリが提供する支援
 
@@ -87,12 +87,12 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 - 入力の小窓（Quick Chat）：ホットキーで小さな入力欄を開きます。メイン画面に切り替えずに文を送れます。
 - ボイスチェンジャー（RVC）：自分の声を選んだモデルの声に変えて届けます。読み上げとは別のスイッチで入り切りできます。
 - 停止とミュート：読み上げの停止とミュートは、メイン画面からもホットキーからもできます。
-- 認識した文を送る前に確かめる（0.8.0 で予定）：音声認識の設定で、マイクで認識した文を送らずにメッセージ入力欄に入れます。聞き違えた文は、誰かが見聞きする前に直すか、送らずにおけます（[#1516](https://github.com/kein5/astarot/issues/1516)）。既定はオフです。入力欄はメイン画面にあります。0.7.0 までの版にはありません。
-- 定型文（0.8.0 で実験的機能として予定）：登録しておいた 8 つまでの文を、それぞれのホットキーから読み上げて送ります（[#445](https://github.com/kein5/astarot/issues/445)）。読み上げの代わりに、用意した音声ファイル（WAV）を流すこともできます（[#1746](https://github.com/kein5/astarot/issues/1746)）。0.7.0 までの版にはありません。
+- 認識した文を送る前に確かめる：音声認識の「認識した文を送る前に確かめる」で、マイクで認識した文を送らずにメッセージ入力欄に入れます。聞き違えた文は、誰かが見聞きする前に直すか、送らずにおけます（[#1516](https://github.com/kein5/astarot/issues/1516)、0.8.0 から）。既定はオフで、入力欄はメイン画面にあります。
+- 定型文（実験的機能）：設定の「実験的機能」→「試せる機能」で「定型文」をオンにし、登録しておいた 8 つまでの文をそれぞれのホットキーから読み上げて送ります（[#445](https://github.com/kein5/astarot/issues/445)、0.8.0 から）。読み上げの代わりに、用意した音声ファイル（WAV）を流すこともできます（[#1746](https://github.com/kein5/astarot/issues/1746)）。
 
 #### 見えの支援
 
-- チャット読み取り（OCR）：VRChat のチャットの吹き出しの文字を読み取って、会話ログと字幕に出し、翻訳します。吹き出しの小さな文字を好きな大きさで読めます。読み取った文の読み上げは、0.7.0 ではできません。
+- チャット読み取り（OCR）：VRChat のチャットの吹き出しの文字を読み取って、会話ログと字幕に出し、翻訳します。吹き出しの小さな文字を好きな大きさで読めます。読み取った文の読み上げは、0.8.0 ではできません。
 - 文字の大きさと書体
   - メイン画面：UI サイズ、ログのフォントサイズ、使用フォント
   - デスクトップの字幕：字幕の文字の大きさ（字幕の上にマウスを置いて Ctrl と「+」か「-」でも変えられます）、字幕の背景の濃さ、字幕の書体
@@ -101,7 +101,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 
 #### 表示するものを選ぶ
 
-0.7.0 より後の版で入りました。
+0.8.0 から入りました。
 
 - 字幕・読み取り支援：設定の上の「用途」で、ASTAROT を使う場所（VR、デスクトップ、両方）と何に使うかを選ぶと、その用途に要るスイッチ、ページ、設定を出します。選んでも、機能のオンとオフは変わりません。「字幕・読み取り支援」は、同じ言語の相手の話を追うための用途です。聞き取りとチャット読み取りを出し、聞き取りのモデルの隣に話者分離のモデル（聞き取りの字幕で声ごとに付く A、B…の印）への案内を出します。また、ログのフォントサイズ、使用フォント、読みの補助（ひらがなとローマ字）、使う場所の字幕オーバーレイの大きさ、濃さ、表示時間、書体を「詳細設定」の外に出します。話すには「無言勢」を、ほかの言語には「翻訳」を一緒に選びます。
 - 初期設定：新しく入れたときは、初期設定が最初に UI の言語、使う場所、何に使うかを尋ねます。言語はすぐに切り替わるので、そのあとの初期設定はその言語で読めます。選んだものに合う表示の設定でオフのものがあれば、1 つのチェックボックスで勧めます。デスクトップの字幕、VR の 1 行の字幕、字幕・読み取り支援では大きな文字（デスクトップの字幕を 36px・不透明度 80%、ウィンドウを 120%）です。チェックは自分で入れるまで入らず、入れなければ何も変わりません。
@@ -109,7 +109,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 
 ### アプリ自体の配慮
 
-- キーボード：メイン画面と設定画面のボタン、スイッチ、入力欄、選択肢は、キーボードで操作できるように作っています。スライダーは矢印キーと Page Up、Page Down、Home、End で動きます。選択肢の一覧は Enter か Space か矢印キーで開き、Esc で閉じます。設定の「ホットキー」では次の操作にキーを割り当てられます：ウィンドウの表示と非表示、入力の小窓、翻訳と音声認識のオンとオフ、読み上げの停止、ミュート、TTS とボイスチェンジャーのオンとオフ。最初はどれも割り当てていません。設定画面を開いている間は、ホットキーは効きません。
+- キーボード：メイン画面と設定画面のボタン、スイッチ、入力欄、選択肢は、キーボードで操作できるように作っています。スライダーは矢印キーと Page Up、Page Down、Home、End で動きます。選択肢の一覧は Enter か Space か矢印キーで開き、Esc で閉じます。設定の「ホットキー」では、ウィンドウの表示と非表示、入力の小窓、翻訳と音声認識のオンとオフ、読み上げの停止、ミュート、TTS とボイスチェンジャーのオンとオフ、おしゃべりAIの対話中の操作にキーを割り当てられます。最初はどれも割り当てていません。設定の「ホットキー」または「定型文」のページを開いている間は、ホットキーは一時停止します。
   - デスクトップの字幕をドラッグで動かすには、マウスが要ります。設定で字幕を画面の上か下に出す選択は、キーボードでもできます。
   - VR UI は VR のコントローラーで操作します。
 - フォーカスの表示：キーボードで移動すると、選んでいる部品に青い枠が付きます。

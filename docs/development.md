@@ -25,7 +25,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `check:commits`, `check:secrets` | `python tools/dev.py check --scope <name> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns` (queries osv.dev) |
 | `setup:headless`, `setup:ui`, `setup:browser`, `setup:rust`, `setup:resources`, `setup:integration`, `setup:hooks` | `python tools/dev.py setup --scope <name>` |
-| `spec` | Rebuilds the lists in the functional specifications (rewrites the core's list, `tools/spec_core_catalog.json`, and the UI's routes, `src-ui/logics/ipc/route_manifest.json`, then runs `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) |
+| `spec` | Rebuilds the lists in the functional specifications (rewrites the core's list `tools/spec_core_catalog.json`, the core answers `src-ui/logics/ipc/codecs/core_payloads.json` and the UI's routes `src-ui/logics/ipc/route_manifest.json`, then runs `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) |
 | `adr` | Rebuilds the ADR index table (`python tools/adr_catalog.py --write`) |
 | `component-map` | Rebuilds the [component map](spec/reference/component-map.md) (`python tools/component_map.py --write`) |
 | `diagrams` | Rebuilds the [crate dependencies](spec/reference/crate-dependencies.md) and the [state machines](spec/reference/state-machines.md) (`python tools/spec_diagrams.py --write`) |
@@ -354,7 +354,7 @@ node node_modules/@playwright/test/cli.js test --config tests/integration/playwr
 
 ### Mutation testing for the UI
 
-Mutation testing puts small deliberate changes (mutants) into the source and checks whether any test fails. Coverage only looks at whether code ran; mutation testing measures whether the tests notice a difference in values. The tool is [@mizchi/mutator](https://www.npmjs.com/package/@mizchi/mutator) (pinned to 0.2.0). It does not run in CI; you run it by hand. When to run it is in "When to run mutation testing" below.
+Mutation testing puts small deliberate changes (mutants) into the source and checks whether any test fails. Coverage only looks at whether code ran; mutation testing measures whether the tests notice a difference in values. The tool is [@mizchi/mutator](https://www.npmjs.com/package/@mizchi/mutator) (pinned to 0.5.3 in `package.json`). It does not run in CI; you run it by hand. When to run it is in "When to run mutation testing" below.
 
 ```sh
 npm run test:mutation                                                  # the whole target set
@@ -504,7 +504,7 @@ node tools/writing_gate/check.mjs --file <file>        # check text outside the 
 - It reads the Markdown that git tracks, the manual's `.mdx` files and the text in `locales/*.yml`. It does not read code blocks, inline code, URLs, link targets, HTML or quotes (lines that start with `>`). Generated files and files brought in from elsewhere are left out through `tools/writing_gate/exceptions.yml`. Code comments fall under the guidelines, but the gate does not read them for now (decision of 2026-11-23).
 - The rules are in `tools/writing_gate/rules.mjs`, and each one notes the guideline section it comes from. The Japanese rules apply to lines that contain kana, and the English rules to lines written only in Latin script. The rules for user-facing text apply to `site/`, `docs/readmes/`, the release notes and `locales/`.
 - A heading that gives both languages puts English first ("Summary / 概要"; decision of 2026-11-23).
-- The release notes (`docs/release-notes/<version>.md`, not its README) are also checked for commas and line breaks (`tools/writing_gate/release_notes.mjs`, decided on 2026-11-25 in PR #1157). A Japanese sentence with four or more 「、」 outside brackets, and a comma that only makes a pause after a short noun topic at the start of a sentence (「Windowsでは、」), are flagged; a comma after a condition or a purpose is not. A paragraph must be one line, blocks are separated by one blank line, a heading has a blank line before and after it, and no line ends in spaces or in 「：」. A beta's notes are not in the repository: copy them under `docs/release-notes/` for the check (`--file docs/release-notes/<file> --user`) and delete the copy afterwards.
+- The release notes (`docs/release-notes/<version>.md`, not its README) are also checked for line breaks, and in Japanese sections (the notes up to 0.6.0; from 0.7.0 the notes are in English only) for commas (`tools/writing_gate/release_notes.mjs`, decided on 2026-11-25 in PR #1157). A Japanese sentence with four or more 「、」 outside brackets, and a comma that only makes a pause after a short noun topic at the start of a sentence (「Windowsでは、」), are flagged; a comma after a condition or a purpose is not. A paragraph must be one line, blocks are separated by one blank line, a heading has a blank line before and after it, and no line ends in spaces or in 「：」. A beta's notes are not in the repository: copy them under `docs/release-notes/` for the check (`--file docs/release-notes/<file> --user`) and delete the copy afterwards.
 - Where a document lists forms to avoid as bad examples, exclude those places with markers. A reason is required.
 
   ```md
@@ -718,7 +718,7 @@ mise run check               # 軽量チェック
 | `check:commits`、`check:secrets` | `python tools/dev.py check --scope <名前> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns`（osv.devに問い合わせる） |
 | `setup:headless`、`setup:ui`、`setup:browser`、`setup:rust`、`setup:resources`、`setup:integration`、`setup:hooks` | `python tools/dev.py setup --scope <名前>` |
-| `spec` | 機能仕様書の一覧を作り直す（中核の一覧`tools/spec_core_catalog.json`とUIの経路`src-ui/logics/ipc/route_manifest.json`を書き直してから`python tools/spec_catalog.py --write`と`python tools/spec_diagrams.py --write`） |
+| `spec` | 機能仕様書の一覧を作り直す（中核の一覧`tools/spec_core_catalog.json`、中核の応答`src-ui/logics/ipc/codecs/core_payloads.json`、UIの経路`src-ui/logics/ipc/route_manifest.json`を書き直してから`python tools/spec_catalog.py --write`と`python tools/spec_diagrams.py --write`） |
 | `adr` | ADR の索引の表を作り直す（`python tools/adr_catalog.py --write`） |
 | `component-map` | [構成図](spec/reference/component-map.md#astarotの構成図日本語版)を作り直す（`python tools/component_map.py --write`） |
 | `diagrams` | [クレートの依存](spec/reference/crate-dependencies.md#クレートの依存日本語版)と[状態機械](spec/reference/state-machines.md#状態機械日本語版)を作り直す（`python tools/spec_diagrams.py --write`） |
@@ -1047,7 +1047,7 @@ node node_modules/@playwright/test/cli.js test --config tests/integration/playwr
 
 ### UIのミューテーションテスト
 
-ミューテーションテストは、ソースにわざと小さな変更（ミュータント）を入れ、どれかのテストが失敗するかを確かめます。カバレッジは「実行されたか」しか見ませんが、こちらは「値の違いをテストが見ているか」を測ります。道具は [@mizchi/mutator](https://www.npmjs.com/package/@mizchi/mutator)（0.2.0 に固定）です。CIでは回さず、手で回します。回す場面は下の「ミューテーションテストを回す場面」にあります。
+ミューテーションテストは、ソースにわざと小さな変更（ミュータント）を入れ、どれかのテストが失敗するかを確かめます。カバレッジは「実行されたか」しか見ませんが、こちらは「値の違いをテストが見ているか」を測ります。道具は [@mizchi/mutator](https://www.npmjs.com/package/@mizchi/mutator)（`package.json`で0.5.3に固定）です。CIでは回さず、手で回します。回す場面は下の「ミューテーションテストを回す場面」にあります。
 
 ```sh
 npm run test:mutation                                                  # 対象の全体
@@ -1197,7 +1197,7 @@ node tools/writing_gate/check.mjs --file <ファイル>     # PRの本文や報�
 - 読むのは、gitが管理する Markdown、マニュアルの `.mdx`、`locales/*.yml` の文言です。コードブロック、インラインのコード、URL、リンクの行き先、HTML、引用（`>` の行）は読みません。生成するファイルと外から持ってきたファイルは `tools/writing_gate/exceptions.yml` で外します。コードのコメントは、ガイドラインの対象ですが、いまは読みません（2026-11-23 の決定）。
 - 決まりは `tools/writing_gate/rules.mjs` にあり、それぞれがガイドラインのどの節から来たかを書いています。日本語の決まりは仮名を含む行に、英語の決まりはラテン文字だけの行に当てます。利用者向けの決まりは、`site/`、`docs/readmes/`、リリースノート、`locales/` に当てます。
 - 両方の言語を並べる見出しは、英語を先に書きます（「Summary / 概要」。2026-11-23 の決定）。
-- リリースノート（`docs/release-notes/<版>.md`。README は除く）は、読点と改行も検査します（`tools/writing_gate/release_notes.mjs`。2026-11-25 に PR #1157 で決定）。括弧の外に「、」が4つ以上ある日本語の文と、文の頭の短い名詞の主題のあとの間を置くだけの読点（「Windowsでは、」）を指摘します。条件や目的のあとの読点は指摘しません。段落は1行に書き、ブロックの間は空行1つにし、見出しの前後に空行を置き、行末に空白も「：」も置きません。ベータ版のノートはリポジトリにないので、`docs/release-notes/` の下にコピーして検査し（`--file docs/release-notes/<ファイル> --user`）、終わったらコピーを消します。
+- リリースノート（`docs/release-notes/<版>.md`。README は除く）は改行も検査し、日本語の節（0.6.0 までのノート。0.7.0 からは英語のみ）は読点も検査します（`tools/writing_gate/release_notes.mjs`。2026-11-25 に PR #1157 で決定）。括弧の外に「、」が4つ以上ある日本語の文と、文の頭の短い名詞の主題のあとの間を置くだけの読点（「Windowsでは、」）を指摘します。条件や目的のあとの読点は指摘しません。段落は1行に書き、ブロックの間は空行1つにし、見出しの前後に空行を置き、行末に空白も「：」も置きません。ベータ版のノートはリポジトリにないので、`docs/release-notes/` の下にコピーして検査し（`--file docs/release-notes/<ファイル> --user`）、終わったらコピーを消します。
 - 文書の中で、悪い例として避ける形を挙げる所は、目印で外します。理由が要ります。
 
   ```md

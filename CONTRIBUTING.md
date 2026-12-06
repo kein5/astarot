@@ -60,7 +60,7 @@ When a pull request changes this flow or the release flow, it updates the diagra
 - The UI reads its text with `t()` and does not write it into the code. `tools/i18n_gate/check.mjs`, part of `python tools/dev.py check` and CI, fails on keys missing in one language, empty text, `{{variables}}` that differ between the languages, keys the UI names that do not exist, and new text hard-coded in the UI. Text that stays untranslated on purpose (product names, units) needs a reason: see [the i18n check](docs/development.md#uiの文言と翻訳の検査).
 - The brand assets are in `docs/brand/astarot/`. The app's icons and in-app logos are generated from them with `tools/astarot_app_assets.py`, and the README logos are the horizontal logo PNGs there; edit the sources in `docs/brand/astarot/`, not the generated files ([brand README](docs/brand/README.md)).
 
-Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities and licenses), and CodeQL code scanning. Pull requests to `main` and `release/*` must pass the required checks of their rulesets before merging.
+Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities of `moderate` severity or higher in runtime dependencies; licenses are checked separately by `cargo-deny` and `tests/voice/`), and CodeQL code scanning. Pull requests to `main` and `release/*` must pass the required checks of their rulesets before merging.
 
 ### CodeRabbit, SonarCloud and Bencher
 
@@ -179,7 +179,7 @@ Each line starts with its area in bold, such as `**ui:**`. It is the commit's sc
 
 ### GitHub Releases
 
-The CHANGELOG section is the full list of a stable release; the GitHub release helps users decide whether to update. Its text is written by hand in `docs/release-notes/X.Y.Z.md`, in English only from 0.7.0. From 0.5.0 it opens with two to four sentences on the biggest change, then gives each change that matters to users its own heading (one emoji and a short title), written in plain paragraphs with lists only where they help; the upgrade notes and known issues come last among these. It ends with one heading for internal changes, a short list in technical terms with the pull request number on each line. The format is in [docs/release-notes/README.md](docs/release-notes/README.md). The draft that `tools/changelog.py` starts (Highlights, Upgrade Notes, Known Issues and the changes) is replaced with these notes before publishing. Keep the two consistent: change the CHANGELOG first, then the release text.
+The CHANGELOG section is the full list of a stable release; the GitHub release helps users decide whether to update. Its text is written by hand in `docs/release-notes/X.Y.Z.md`, in English only from 0.7.0. From 0.5.0 it opens with two to four sentences on the biggest change, then gives each change that matters to users its own heading (one emoji and a short title), written in plain paragraphs with lists only where they help; the upgrade notes and known issues come last among these. It ends with one heading for internal changes, a short list in technical terms with the pull request number on each line. The format is in [docs/release-notes/README.md](docs/release-notes/README.md). The draft that `tools/changelog.py` starts (Highlights, Breaking Changes, Upgrade Notes, Known Issues and the changes) is replaced with these notes before publishing. Keep the two consistent: change the CHANGELOG first, then the release text.
 
 ### Troubleshooting
 
@@ -266,7 +266,7 @@ flowchart TD
 - UI は文言を `t()` で取り出し、コードに直接書きません。`python tools/dev.py check` と CI に含まれる `tools/i18n_gate/check.mjs` は、片方の言語にないキー、空の文言、言語で食い違う `{{variables}}`、UI が参照する存在しないキー、UI に新しく直書きした文言があると失敗します。わざと訳さない文字列（製品名や単位など）には理由が要ります。書き方は [i18n の検査](docs/development.md#uiの文言と翻訳の検査)にあります。
 - ブランドの素材は `docs/brand/astarot/` にあります。アプリのアイコンとアプリの中のロゴは `tools/astarot_app_assets.py` でそこから生成します。README のロゴはそこにある横長のロゴの PNG です。生成したファイルではなく `docs/brand/astarot/` の元のファイルを編集します（[ブランドの README](docs/brand/README.md)）。
 
-すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（既知の脆弱性とライセンス）、CodeQL のコードスキャンです。`main` と `release/*` への PR はマージの前にそれぞれのルールセットの必須の検査に通らなければなりません。
+すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（実行時の依存における `moderate` 以上の既知の脆弱性。ライセンスは別に `cargo-deny` と `tests/voice/` が検査します）、CodeQL のコードスキャンです。`main` と `release/*` への PR はマージの前にそれぞれのルールセットの必須の検査に通らなければなりません。
 
 ### CodeRabbit、SonarCloud、Bencher
 
@@ -385,7 +385,7 @@ CI はすべての PR（`release/*` 宛てを含む）のコミットと、`main
 
 ### GitHub のリリース
 
-CHANGELOG の節は正式版の変更をすべて並べた一覧で、GitHub のリリースは利用者が更新するかどうかを決める助けになります。その文章は `docs/release-notes/X.Y.Z.md` に手で書き、0.7.0 からは英語だけで書きます。0.5.0 からはいちばん大きな変更についての 2〜4 文で始めます。続いて、利用者にとって意味のある変更ごとに見出し（絵文字 1 つと短い題）を立て、普通の段落で書きます。箇条書きは役に立つところでだけ使います。これらの見出しの最後には更新するときの注意と既知の問題を置きます。最後に内部の変更の見出しを 1 つ置き、技術の言葉で短い一覧を書きます。一覧の各行には PR の番号を付けます。書式は [docs/release-notes/README.md](docs/release-notes/README.md) にあります。`tools/changelog.py` が作り始める下書き（Highlights、Upgrade Notes、Known Issues と変更）は、公開の前にこのノートで置き換えます。2 つは食い違わないようにします。先に CHANGELOG を直し、次にリリースの文章を直します。
+CHANGELOG の節は正式版の変更をすべて並べた一覧で、GitHub のリリースは利用者が更新するかどうかを決める助けになります。その文章は `docs/release-notes/X.Y.Z.md` に手で書き、0.7.0 からは英語だけで書きます。0.5.0 からはいちばん大きな変更についての 2〜4 文で始めます。続いて、利用者にとって意味のある変更ごとに見出し（絵文字 1 つと短い題）を立て、普通の段落で書きます。箇条書きは役に立つところでだけ使います。これらの見出しの最後には更新するときの注意と既知の問題を置きます。最後に内部の変更の見出しを 1 つ置き、技術の言葉で短い一覧を書きます。一覧の各行には PR の番号を付けます。書式は [docs/release-notes/README.md](docs/release-notes/README.md) にあります。`tools/changelog.py` が作り始める下書き（Highlights、Breaking Changes、Upgrade Notes、Known Issues と変更）は、公開の前にこのノートで置き換えます。2 つは食い違わないようにします。先に CHANGELOG を直し、次にリリースの文章を直します。
 
 ### うまくいかないとき
 

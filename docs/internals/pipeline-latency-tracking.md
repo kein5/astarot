@@ -2,7 +2,7 @@
 
 [日本語版](#音声パイプラインの遅延の継続計測bencher日本語版)
 
-CI sends the p50 and p95 of the voice pipeline latency to Bencher, which tracks them over time (#738). Pushes to develop build up the history and the thresholds; on a pull request, the result compared with that start point appears in a comment. The threshold is an alert from a statistical test (t-test) set on p50 only. p95 is recorded and viewed in the graph. An alert does not fail CI and does not block merging.
+CI sends the p50 and p95 of the voice pipeline latency to Bencher, which tracks them over time (#738). Pushes to `main` build up the history and the thresholds (starting from `develop`'s history at the switch to trunk-based development; ADR-020 D7); on a pull request, the result compared with that start point appears in a comment. The threshold is an alert from a statistical test (t-test) set on p50 only. p95 is recorded and viewed in the graph. An alert does not fail CI and does not block merging.
 
 What CI measures is the time that the core adds by itself. The recognition, translation and speech synthesis engines are replaced with fakes that answer at once. These values therefore cannot be compared with the #556 target (from the end of speech until the translated voice starts to be heard, p50 0.7 seconds or less, p95 1.0 second or less). The values to compare with the target are the ones `pipeline_latency` measures with real models ([Real-model values](#real-model-values)).
 
@@ -60,23 +60,23 @@ The percentiles are computed the same way as in the `pipeline_latency` summary. 
 
 The workflow `pipeline-latency.yml` sends the values. It runs after `voice-tests.yml` finishes, receives the results that `core-integration` left for each OS and sends them with the Bencher CLI (`bencherdev/bencher`) through `bencher run --adapter json`.
 
-This workflow runs on `workflow_run`, so the version on develop always runs, not the version in the pull request. Changing this file in a pull request therefore does not change the steps that hold the Bencher key. A change takes effect once it is merged into develop. The workflow does not check out the repository's code; it receives only the JSON with the measurement results. It reads the pull request number, branch and commit from the values GitHub recorded for that run. The repository's security test (`tests/voice/test_security_regressions.py`) checks this workflow's permissions and the steps that receive the key.
+This workflow runs on `workflow_run`, so the version on the default branch (`main`) always runs, not the version in the pull request. Changing this file in a pull request therefore does not change the steps that hold the Bencher key. A change takes effect once it is merged into `main`. The workflow does not check out the repository's code; it receives only the JSON with the measurement results. It reads the pull request number, branch and commit from the values GitHub recorded for that run. The repository's security test (`tests/voice/test_security_regressions.py`) checks this workflow's permissions and the steps that receive the key.
 
 | Trigger | How it sends |
 |---|---|
-| Push to develop | Sends to the branch `develop`. Resets the thresholds to this configuration every time (`--thresholds-reset`). The history is kept separately for each value of `BENCHER_START_POINT_IDEMPOTENCY_KEY` in the workflow (see below). |
+| Push to `main` | Sends to the branch `main` (starting from `develop` once under `main-2026-12-tbd-from-develop`; ADR-020 D7). Resets the thresholds to this configuration every time (`--thresholds-reset`). The history is kept separately for each value of `BENCHER_START_POINT_IDEMPOTENCY_KEY` in the workflow (see below). |
 | Pull request from a branch in the same repository | Sends to the pull request's branch. The start point is the target branch and its commit, and the start point's thresholds are copied. The results and alerts appear in a comment on the pull request. |
 | Pull request from a fork, push to any other branch | Does not send. |
 
-Thresholds are set on `latency-p50` only. `latency-p95` has no threshold; its values are sent, recorded and viewed in the graph (decided on 2026-11-21, decision 5 of #738). p95 is the second-highest value of the 40 utterances, so a single hiccup on the runner makes it jump. Of the 22 alerts from 2026-11-20 to 21, while it still had a threshold, 21 were on p95, and every one was a one-off. If the core really gets slower, p50 rises too, so the p50 alert catches it. The sends from develop use `--thresholds-reset`, so the p95 threshold, which is no longer specified, disappears on the next send. The p50 threshold is set as follows:
+Thresholds are set on `latency-p50` only. `latency-p95` has no threshold; its values are sent, recorded and viewed in the graph (decided on 2026-11-21, decision 5 of #738). p95 is the second-highest value of the 40 utterances, so a single hiccup on the runner makes it jump. Of the 22 alerts from 2026-11-20 to 21, while it still had a threshold, 21 were on p95, and every one was a one-off. If the core really gets slower, p50 rises too, so the p50 alert catches it. The sends from `main` use `--thresholds-reset`, so the p95 threshold, which is no longer specified, disappears on the next send. The p50 threshold is set as follows:
 
 - Test: t-test (`t_test`)
 - History compared: up to the latest 64 results. No alert until 10 results have accumulated (`--threshold-min-sample-size 10`), because with few results the boundary is narrow and the runner's noise alone raises alerts.
 - Upper boundary: 0.99. No alert on the lower side (when the values get faster).
 
-When what is measured changes and the values shift by a step, the develop history is restarted from empty. Change `BENCHER_START_POINT_IDEMPOTENCY_KEY` for the develop send in `pipeline-latency.yml` to a new value: the first send with that value empties the history (`--start-point-reset`), and from the second send with the same value on, results are added to it. On 2026-11-21, the fake servers of the test got `TCP_NODELAY` (#738, #556) and the Linux values dropped by about 20 ms, so the history was restarted with `develop-2026-11-21-fake-servers-tcp-nodelay`.
+When what is measured changes and the values shift by a step, the `main` history is restarted from empty (or from an explicit start point). Change `BENCHER_START_POINT_IDEMPOTENCY_KEY` for the default-branch send in `pipeline-latency.yml` to a new value: the first send with that value resets the history (`--start-point-reset`), and from the second send with the same value on, results are added to it. On 2026-11-21, the fake servers of the test got `TCP_NODELAY` (#738, #556) and the Linux values dropped by about 20 ms, so the history was restarted with `develop-2026-11-21-fake-servers-tcp-nodelay`; when `main` became the default branch, `main-2026-12-tbd-from-develop` carried that history forward from `develop` (ADR-020 D7).
 
-An alert does not make `bencher run` fail (`--error-on-alert` is not set). The send step has `continue-on-error`, so the workflow does not fail when Bencher cannot be reached either. Because the send uses `--github-actions`, however, Bencher creates a check called "Bencher Report", and that check fails when there is an alert. This check is not one of the required checks in the develop ruleset, so it does not block merging.
+An alert does not make `bencher run` fail (`--error-on-alert` is not set). The send step has `continue-on-error`, so the workflow does not fail when Bencher cannot be reached either. Because the send uses `--github-actions`, however, Bencher creates a check called "Bencher Report", and that check fails when there is an alert. This check is not one of the required checks in the `main` ruleset, so it does not block merging.
 
 ### Setup by the maintainer
 
@@ -85,7 +85,7 @@ While the repository has no Bencher key and project, `pipeline-latency.yml` send
 1. Create a public project on Bencher Cloud. Public projects can use the free plan. The free plan allows up to 65,535 metrics a day, and one CI send is 8 metrics (2 benchmarks × 2 measures × 2 OSes). Do not set up billing.
 2. Create a project API key (a project key that starts with `bencher_run_`) and register it as the repository secret `BENCHER_API_KEY`.
 3. Register the project slug as the repository variable `BENCHER_PROJECT`.
-4. Run the workflow `bencher-measures.yml` by hand on develop (`gh workflow run bencher-measures.yml --ref develop`). It creates the measures `latency-p50` and `latency-p95` if they do not exist, and sets the unit of both to milliseconds (`milliseconds (ms)`). This step exists because the Bencher Console has no screen for creating measures, and a measure that Bencher creates by itself when values arrive first has no unit. Running it again gives the same result.
+4. Run the workflow `bencher-measures.yml` by hand on `main` (`gh workflow run bencher-measures.yml --ref main`). It creates the measures `latency-p50` and `latency-p95` if they do not exist, and sets the unit of both to milliseconds (`milliseconds (ms)`). This step exists because the Bencher Console has no screen for creating measures, and a measure that Bencher creates by itself when values arrive first has no unit. Running it again gives the same result.
 
 Steps 1 to 3 were done on 2026-11-21, with the project `astarot`.
 
@@ -126,9 +126,9 @@ The names differ from the CI testbeds (`ubuntu-latest`, `windows-latest`), so th
 
 ### Where the values go in Bencher and when to measure
 
-- Send to the dedicated branch `real-models`. When the CI send from develop restarts the history (`--start-point-reset`), it empties the history of the develop branch. If the hand measurements went to the `develop` branch, their series would be cut along with it. Link the measured commit with `--hash`.
+- Send to the dedicated branch `real-models`. When the CI send from `main` restarts the history (`--start-point-reset`), it resets the history of the `main` branch. If the hand measurements went to the `main` branch, their series would be cut along with it. Link the measured commit with `--hash`.
 - No thresholds are set, so there are no alerts. Once a testbed has 10 results, review whether to set them.
-- Measure when a #556 change goes into develop, before a release, and otherwise once every 2 weeks. When measuring on more than one PC, measure the same commit.
+- Measure when a #556 change goes into `main`, before a release, and otherwise once every 2 weeks. When measuring on more than one PC, measure the same commit.
 - One measurement uses `--runs 10`. The six inputs are played in 10 rounds, and the utterances that were not split in two are counted. In the end-to-end check on 2026-11-21, 4 to 5 of the 6 were counted, which gives 40 to 50 per measurement. p95 uses the nearest rank, so with 20 or more counted, the single slowest one does not decide it. A measurement takes 15 to 20 minutes.
 
 ### Inputs and models
@@ -171,7 +171,7 @@ The maintainer enters the key for sending to Bencher on each PC. The CI key (the
 
 ### One-time setup on each PC
 
-1. Check out develop and install the tools with `mise install`. On Windows, Rust's MSVC toolchain also needs the Visual Studio C++ build tools.
+1. Check out `main` and install the tools with `mise install`. On Windows, Rust's MSVC toolchain also needs the Visual Studio C++ build tools.
 2. Gather the inputs and models above. The tool checks their SHA-256 at every measurement.
 3. Get the Bencher CLI at the version CI uses (the version in the comment after `bencherdev/bencher` in `pipeline-latency.yml`) from [the official releases](https://github.com/bencherdev/bencher/releases), compare it with the `.sha256` value in the release, and put it in a directory on the PATH under the name `bencher`, or give its path with `--bencher`. The file is `bencher-v<version>-linux-x86-64` on Linux and `bencher-v<version>-windows-x86-64.exe` on Windows. The tool refuses another version.
 4. The maintainer creates the key for the PC as described in "The key for sending" above.
@@ -180,7 +180,7 @@ The maintainer enters the key for sending to Bencher on each PC. The CI key (the
 
 `tools/pipeline_latency_real.py` runs the measurement in two steps: `measure` measures and checks the result without a key, and `send` sends it.
 
-1. Update the checkout to the latest develop and leave no changes in it. The measurement is sent under the commit, so the tool does not send a measurement of a checkout with changes or of a commit that is not on develop.
+1. Update the checkout to the latest `main` and leave no changes in it. The measurement is sent under the commit, so the tool does not send a measurement of a checkout with changes or of a commit that is not on the default branch (`main`).
 2. Stop VRChat, SteamVR and any other heavy work. On Linux, wait until the load average (1 minute) is 1 or less. On Windows, start after checking in Task Manager or a similar tool that the CPU usage has settled.
 3. Run `measure` with the PC's testbed and GPU (commands below). It does the following, in this order:
    - It compares the inputs, the models and the Bencher CLI with the values above, and stops if one differs.
@@ -213,7 +213,7 @@ python tools/pipeline_latency_real.py send build\pipeline-latency\<folder that m
 
 # 音声パイプラインの遅延の継続計測（Bencher）（日本語版）
 
-音声パイプラインの遅延のp50とp95を、CIでBencherへ送って時系列で追います（#738）。developへのpushで履歴としきい値を積み、プルリクエストではその基点と比べた結果をコメントに出します。しきい値は、p50だけに付けた統計的な検定（t検定）によるアラートです。p95は記録してグラフで見ます。アラートでCIは失敗せず、マージも止めません。
+音声パイプラインの遅延のp50とp95を、CIでBencherへ送って時系列で追います（#738）。`main`へのpushで履歴としきい値を積み（トランクベース開発への切り替え時は`develop`の履歴を引き継ぎます。ADR-020のD7）、プルリクエストではその基点と比べた結果をコメントに出します。しきい値は、p50だけに付けた統計的な検定（t検定）によるアラートです。p95は記録してグラフで見ます。アラートでCIは失敗せず、マージも止めません。
 
 CIで測るのは、中核が自分で足す時間です。認識、翻訳、音声合成のエンジンを、すぐに答える偽物に替えて測ります。そのため、#556の目標（話し終わりから訳した声が聞こえ始めるまで、p50で0.7秒以下、p95で1.0秒以下）と比べられる値ではありません。目標と比べる値は、実モデルで測る`pipeline_latency`の値です（[実モデルの値](#実モデルの値)）。
 
@@ -271,23 +271,23 @@ ASTAROT_PIPELINE_BMF=pipeline-latency.json cargo test --locked --manifest-path n
 
 ワークフロー`pipeline-latency.yml`が送ります。`voice-tests.yml`が終わると動き、`core-integration`が残した結果をOSごとに受け取って、Bencher CLI（`bencherdev/bencher`）の`bencher run --adapter json`で送ります。
 
-このワークフローは`workflow_run`で動くので、プルリクエストの版ではなく、常にdevelopにある版が動きます。そのため、プルリクエストでこのファイルを変えても、Bencherの鍵を持つ処理は変わりません。変更はdevelopにマージしてから効きます。リポジトリのコードはチェックアウトせず、計測の結果のJSONだけを受け取ります。プルリクエストの番号、ブランチ、コミットは、GitHubがその実行について記録した値から読みます。リポジトリの安全の試験（`tests/voice/test_security_regressions.py`）が、このワークフローの権限と、鍵を受け取る手順を確かめます。
+このワークフローは`workflow_run`で動くので、プルリクエストの版ではなく、常に既定のブランチ（`main`）にある版が動きます。そのため、プルリクエストでこのファイルを変えても、Bencherの鍵を持つ処理は変わりません。変更は`main`にマージしてから効きます。リポジトリのコードはチェックアウトせず、計測の結果のJSONだけを受け取ります。プルリクエストの番号、ブランチ、コミットは、GitHubがその実行について記録した値から読みます。リポジトリの安全の試験（`tests/voice/test_security_regressions.py`）が、このワークフローの権限と、鍵を受け取る手順を確かめます。
 
 | きっかけ | 送り方 |
 |---|---|
-| developへのpush | ブランチ`develop`に送ります。しきい値を毎回この設定に合わせます（`--thresholds-reset`）。履歴は、ワークフローの`BENCHER_START_POINT_IDEMPOTENCY_KEY`の値ごとに分かれます（下記）。 |
+| `main`へのpush | ブランチ`main`に送ります（`main-2026-12-tbd-from-develop`で最初に1回`develop`から引き継ぎます。ADR-020のD7）。しきい値を毎回この設定に合わせます（`--thresholds-reset`）。履歴は、ワークフローの`BENCHER_START_POINT_IDEMPOTENCY_KEY`の値ごとに分かれます（下記）。 |
 | 同じリポジトリのブランチからのプルリクエスト | プルリクエストのブランチに送ります。基点はマージ先のブランチとそのコミットで、基点のしきい値を写します。結果とアラートはプルリクエストのコメントに出ます。 |
 | フォークからのプルリクエスト、ほかのブランチへのpush | 送りません。 |
 
-しきい値は `latency-p50` だけに付けます。`latency-p95` にはしきい値を付けず、値を送って記録し、グラフで見ます（2026-11-21に決定、#738の判断5）。p95は40の発話の上から2番目の値なので、ランナーの1回の引っかかりで跳ねます。しきい値を付けていた2026-11-20から21日にかけてのアラート22件のうち21件がp95で、どれも単発でした。中核が本当に遅くなればp50も上がるので、p50のアラートで気づけます。developの送信は `--thresholds-reset` を付けているので、指定しなくなったp95のしきい値は次の送信で消えます。p50のしきい値は次の設定です。
+しきい値は `latency-p50` だけに付けます。`latency-p95` にはしきい値を付けず、値を送って記録し、グラフで見ます（2026-11-21に決定、#738の判断5）。p95は40の発話の上から2番目の値なので、ランナーの1回の引っかかりで跳ねます。しきい値を付けていた2026-11-20から21日にかけてのアラート22件のうち21件がp95で、どれも単発でした。中核が本当に遅くなればp50も上がるので、p50のアラートで気づけます。`main`の送信は `--thresholds-reset` を付けているので、指定しなくなったp95のしきい値は次の送信で消えます。p50のしきい値は次の設定です。
 
 - 検定: t検定（`t_test`）
 - 比べる履歴: 直近の64件まで。10件たまるまではアラートを出しません（`--threshold-min-sample-size 10`）。件数が少ないうちは境界が狭く、ランナーのぶれだけでアラートが出るためです。
 - 上側の境界: 0.99。下側（速くなったとき）はアラートを出しません。
 
-測るものが変わって値が一段変わったときは、developの履歴を空からやり直します。`pipeline-latency.yml`のdevelopの送信の`BENCHER_START_POINT_IDEMPOTENCY_KEY`を新しい値に替えると、その値で最初に送ったときに履歴が空になり（`--start-point-reset`）、同じ値の2回目からは続きに積まれます。2026-11-21に、試験の偽のサーバーに`TCP_NODELAY`を付けて（#738、#556）、Linuxの値が約20 ms下がったので、`develop-2026-11-21-fake-servers-tcp-nodelay`でやり直しました。
+測るものが変わって値が一段変わったときは、`main`の履歴をやり直します。`pipeline-latency.yml`の既定ブランチの送信の`BENCHER_START_POINT_IDEMPOTENCY_KEY`を新しい値に替えると、その値で最初に送ったときに履歴が切り替わり（`--start-point-reset`）、同じ値の2回目からは続きに積まれます。2026-11-21に、試験の偽のサーバーに`TCP_NODELAY`を付けて（#738、#556）、Linuxの値が約20 ms下がったので、`develop-2026-11-21-fake-servers-tcp-nodelay`でやり直しました。既定ブランチが`main`へ移ったときは、`main-2026-12-tbd-from-develop`で`develop`の履歴を引き継ぎました（ADR-020のD7）。
 
-アラートが出ても、`bencher run`は失敗しません（`--error-on-alert`を付けていません）。送る手順は`continue-on-error`なので、Bencherに届かないときもワークフローは失敗しません。ただし`--github-actions`を付けて送ると、Bencherが「Bencher Report」というチェックを作り、アラートがあるとそのチェックが失敗になります。このチェックはdevelopのルールセットの必須のチェックに入っていないので、マージは止まりません。
+アラートが出ても、`bencher run`は失敗しません（`--error-on-alert`を付けていません）。送る手順は`continue-on-error`なので、Bencherに届かないときもワークフローは失敗しません。ただし`--github-actions`を付けて送ると、Bencherが「Bencher Report」というチェックを作り、アラートがあるとそのチェックが失敗になります。このチェックは`main`のルールセットの必須のチェックに入っていないので、マージは止まりません。
 
 ### 保守担当者がする準備
 
@@ -296,7 +296,7 @@ ASTAROT_PIPELINE_BMF=pipeline-latency.json cargo test --locked --manifest-path n
 1. Bencher Cloudで公開のプロジェクトを作ります。公開のプロジェクトは無料のプランで使えます。無料のプランの上限は1日65,535メトリクスで、CIの1回の送信は8メトリクス（ベンチマーク2つ×measure 2つ×OS 2つ）です。課金の設定はしません。
 2. プロジェクトのAPIキー（`bencher_run_`で始まるプロジェクトのキー）を作り、リポジトリのシークレット`BENCHER_API_KEY`に登録します。
 3. プロジェクトのスラッグを、リポジトリの変数`BENCHER_PROJECT`に登録します。
-4. ワークフロー`bencher-measures.yml`をdevelopで手動で実行します（`gh workflow run bencher-measures.yml --ref develop`）。measureの`latency-p50`と`latency-p95`がなければ作り、どちらも単位をミリ秒（`milliseconds (ms)`）にします。BencherのConsoleにはmeasureを作る画面がなく、先に値が送られてBencherが自動で作ったmeasureには単位がないためです。何度実行しても同じ結果になります。
+4. ワークフロー`bencher-measures.yml`を`main`で手動で実行します（`gh workflow run bencher-measures.yml --ref main`）。measureの`latency-p50`と`latency-p95`がなければ作り、どちらも単位をミリ秒（`milliseconds (ms)`）にします。BencherのConsoleにはmeasureを作る画面がなく、先に値が送られてBencherが自動で作ったmeasureには単位がないためです。何度実行しても同じ結果になります。
 
 2026-11-21に、プロジェクト`astarot`で1〜3を済ませました。
 
@@ -337,9 +337,9 @@ CIのテストベッド（`ubuntu-latest`、`windows-latest`）とは名前が�
 
 ### Bencherでの置き場所と測る時期
 
-- 専用の枝`real-models`に送ります。developのCIの送信は、履歴をやり直すとき（`--start-point-reset`）にdevelopの枝の履歴を空にします。手測りを`develop`の枝に送ると、手測りの系列も一緒に切れるためです。測ったコミットは`--hash`で結び付けます。
+- 専用の枝`real-models`に送ります。`main`のCIの送信は、履歴をやり直すとき（`--start-point-reset`）に`main`の枝の履歴をリセットします。手測りを`main`の枝に送ると、手測りの系列も一緒に切れるためです。測ったコミットは`--hash`で結び付けます。
 - しきい値は付けないので、アラートは出ません。テストベッドごとに10回分たまったら、付けるかどうかを見直します。
-- 測るのは、#556の変更がdevelopに入ったとき、版を出す前、それ以外は2週間に1回です。複数のPCで測るときは、同じコミットで測ります。
+- 測るのは、#556の変更が`main`に入ったとき、版を出す前、それ以外は2週間に1回です。複数のPCで測るときは、同じコミットで測ります。
 - 1回の計測は`--runs 10`です。6つの入力を10巡し、2つに分かれなかった発話を数えます。2026-11-21の通し確認では6つのうち4〜5つを数えたので、1回に40〜50件になります。p95は最近接順位なので、数えた件数が20件以上あれば、最も遅い1件だけで決まりません。所要時間は15〜20分です。
 
 ### 入力とモデル
@@ -382,7 +382,7 @@ Bencherに送る鍵は、保守担当者が各PCで自分で入れます。CIの
 
 ### 各PCで1回だけする準備
 
-1. developをcheckoutし、`mise install`で道具をそろえる。Windowsでは、RustのMSVCのためにVisual StudioのC++のビルドツールも要る。
+1. `main`をcheckoutし、`mise install`で道具をそろえる。Windowsでは、RustのMSVCのためにVisual StudioのC++のビルドツールも要る。
 2. 上の入力とモデルをそろえる。SHA-256は、道具が計測のたびに確かめる。
 3. BencherのCLIをCIと同じ版（`pipeline-latency.yml`の`bencherdev/bencher`の後ろのコメントにある版）で[公式のリリース](https://github.com/bencherdev/bencher/releases)から取り、リリースにある`.sha256`の値と比べてから、`bencher`の名前でPATHの通った場所に置く。PATHに置かないときは、`--bencher`でパスを渡す。Linuxは`bencher-v<版>-linux-x86-64`、Windowsは`bencher-v<版>-windows-x86-64.exe`です。道具は、ほかの版を断ります。
 4. 保守担当者が、上の「送る鍵」のとおりにPCのキーを作る。
@@ -391,7 +391,7 @@ Bencherに送る鍵は、保守担当者が各PCで自分で入れます。CIの
 
 `tools/pipeline_latency_real.py`は、計測を2つの段階で行います。`measure`は鍵なしで測って結果を確かめ、`send`が送ります。
 
-1. checkoutを最新のdevelopにし、変更を残さない。計測はコミットの名前で送るので、変更のあるcheckoutの計測と、developにないコミットの計測は、道具が送りません。
+1. checkoutを最新の`main`にし、変更を残さない。計測はコミットの名前で送るので、変更のあるcheckoutの計測と、既定ブランチ（`main`）にないコミットの計測は、道具が送りません。
 2. VRChat、SteamVR、ほかの重い処理を止める。Linuxでは、負荷平均（1分）が1以下になるまで待つ。Windowsでは、タスクマネージャーなどでCPUの使用率が落ち着いたことを見てから始める。
 3. PCのテストベッドとGPUを渡して`measure`を実行する（下のコマンド）。次のことを、この順に行います。
    - 入力、モデル、BencherのCLIを上の値と比べ、1つでも違えば止まる。

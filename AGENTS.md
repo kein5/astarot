@@ -23,11 +23,11 @@ Reading only what is relevant is enough. You do not need to read everything ever
 | What you change | Read first |
 |---|---|
 | The product's purpose, the features it must keep, how users use it | `PRODUCT.md` |
-| Features, the API (IPC endpoints), data formats, cross-cutting behavior, contracts | `docs/spec/README.md` (regenerate the list with `mise run spec`, which writes the core's `tools/spec_core_catalog.json` and then runs `python tools/spec_catalog.py --write`) |
+| Features, the API (IPC endpoints), data formats, cross-cutting behavior, contracts | `docs/spec/README.md` (regenerate the list with `mise run spec`, which writes `tools/spec_core_catalog.json`, `src-ui/logics/ipc/codecs/core_payloads.json` and `src-ui/logics/ipc/route_manifest.json`, and then runs `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) |
 | The UI's look, operation and accessibility | `DESIGN.md` |
 | The development environment, verification commands, commit format | `docs/development.md` |
-| English text (documents, UI text, commit messages, pull requests and issues, work reports) | `docs/writing/english-guideline.md` |
-| Japanese text (documents, UI text, release notes, pull requests and issues, work reports) | `docs/writing/japanese-guideline.md` |
+| English text (documents, UI text, release notes, commit messages, pull requests and issues, work reports) | `docs/writing/english-guideline.md` |
+| Japanese text (documents, UI text, pull requests and issues, work reports) | `docs/writing/japanese-guideline.md` |
 | Launching, builds, CI, release candidates | `docs/readme_build.md`, `docs/internals/release-candidates.md` |
 | Branches, pull requests, dependencies, models offered for download, text the app shows | `CONTRIBUTING.md` |
 | Licenses of bundled components, models and dependency libraries | `NOTICE.md`, `docs/internals/licensing.md` |
@@ -174,11 +174,11 @@ ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み
 | 変更の対象 | 先に読む資料 |
 |---|---|
 | 製品の目的、守る機能、利用者の使い方 | `PRODUCT.md` |
-| 機能、API（IPCのエンドポイント）、データ形式、横断的な振る舞い、契約 | `docs/spec/README.md`（一覧は `mise run spec` で作り直す。中核の `tools/spec_core_catalog.json` を書き出してから `python tools/spec_catalog.py --write` を流す） |
+| 機能、API（IPCのエンドポイント）、データ形式、横断的な振る舞い、契約 | `docs/spec/README.md`（一覧は `mise run spec` で作り直す。`tools/spec_core_catalog.json`、`src-ui/logics/ipc/codecs/core_payloads.json`、`src-ui/logics/ipc/route_manifest.json` を書き出してから `python tools/spec_catalog.py --write` と `python tools/spec_diagrams.py --write` を流す） |
 | UI の見た目、操作、アクセシビリティ | `DESIGN.md` |
 | 開発環境、検証コマンド、コミット形式 | `docs/development.md` |
-| 英語の文章（文書、画面の文言、コミットメッセージ、PR と Issue、作業の報告） | `docs/writing/english-guideline.md` |
-| 日本語の文章（文書、画面の文言、リリースノート、PR と Issue、作業の報告） | `docs/writing/japanese-guideline.md` |
+| 英語の文章（文書、画面の文言、リリースノート、コミットメッセージ、PR と Issue、作業の報告） | `docs/writing/english-guideline.md` |
+| 日本語の文章（文書、画面の文言、PR と Issue、作業の報告） | `docs/writing/japanese-guideline.md` |
 | 起動、ビルド、CI、配布候補 | `docs/readme_build.md`、`docs/internals/release-candidates.md` |
 | ブランチ、PR、依存、ダウンロードするモデル、表示する文言 | `CONTRIBUTING.md` |
 | 同梱物、モデル、依存ライブラリのライセンス | `NOTICE.md`、`docs/internals/licensing.md` |
