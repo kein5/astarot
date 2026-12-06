@@ -1,4 +1,4 @@
-# Weekly update PRs against develop; security updates are opened as needed.
+# Weekly update PRs against main; security updates are opened as needed.
 # Exact pins are intentional: review each update with the CI results.
 # A version update waits until the release is 14 days old (cooldown), the age docs/development.md
 # asks of every tool (decided 2026-11-21, #833). Security updates do not wait.
@@ -6,7 +6,7 @@ version: 2
 updates:
   - package-ecosystem: uv
     directory: /
-    target-branch: develop
+    target-branch: main
     schedule:
       interval: weekly
     cooldown:
@@ -18,7 +18,7 @@ updates:
       prefix: build(deps)
   - package-ecosystem: npm
     directory: /
-    target-branch: develop
+    target-branch: main
     schedule:
       interval: weekly
     cooldown:
@@ -60,7 +60,7 @@ updates:
   # The root Cargo workspace (#1353): every crate's manifest and the one Cargo.lock.
   - package-ecosystem: cargo
     directory: /
-    target-branch: develop
+    target-branch: main
     schedule:
       interval: weekly
     cooldown:
@@ -75,7 +75,7 @@ updates:
     # actions, through which release.yml builds the Windows package. With "/" alone, #490
     # bumped jdx/mise-action in the workflows and left .github/actions/windows-package behind.
     directories: ["/", "/.github/actions/*"]
-    target-branch: develop
+    target-branch: main
     schedule:
       interval: weekly
     cooldown:
