@@ -133,13 +133,13 @@ impl Mailbox {
     }
 }
 #[tauri::command]
-pub fn quick_chat_context(window: WebviewWindow) -> Result<Context, Code> {
+pub fn quick_chat_context<R: tauri::Runtime>(window: WebviewWindow<R>) -> Result<Context, Code> {
     sender(window.label(), "quick_chat")?;
     Ok(Context::of(&crate::ui_state::slices(window.app_handle())))
 }
 #[tauri::command]
-pub fn quick_chat_submit(
-    window: WebviewWindow,
+pub fn quick_chat_submit<R: tauri::Runtime>(
+    window: WebviewWindow<R>,
     state: State<QuickChatState>,
     request: Request,
 ) -> Result<Option<Reply>, Code> {
@@ -159,16 +159,16 @@ pub fn quick_chat_submit(
     Ok(reply)
 }
 #[tauri::command]
-pub fn quick_chat_take(
-    window: WebviewWindow,
+pub fn quick_chat_take<R: tauri::Runtime>(
+    window: WebviewWindow<R>,
     state: State<QuickChatState>,
 ) -> Result<Option<Request>, Code> {
     sender(window.label(), "main")?;
     Ok(state.0.lock().map_err(|_| Code::QuickChatUnavailable)?.take())
 }
 #[tauri::command]
-pub fn quick_chat_finish(
-    window: WebviewWindow,
+pub fn quick_chat_finish<R: tauri::Runtime>(
+    window: WebviewWindow<R>,
     state: State<QuickChatState>,
     id: String,
     accepted: bool,
@@ -284,29 +284,43 @@ pub async fn quick_chat_show(
 }
 const TITLE: &str = "ASTAROT Quick Chat";
 
+fn is_wayland_session(is_linux: bool, wayland_display: bool, xdg_session_type: Option<&str>) -> bool {
+    is_linux && (wayland_display || xdg_session_type == Some("wayland"))
+}
+
+fn is_native_wayland(wayland: bool, gdk_backend: Option<&str>) -> bool {
+    wayland && gdk_backend != Some("x11")
+}
+
+fn shortcut_platform(wayland: bool, native: bool) -> &'static str {
+    if native {
+        "wayland"
+    } else if wayland {
+        "xwayland"
+    } else {
+        "native"
+    }
+}
+
 pub(crate) fn wayland_session() -> bool {
-    cfg!(target_os = "linux")
-        && (std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland"))
+    is_wayland_session(
+        cfg!(target_os = "linux"),
+        std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+    )
 }
 
 pub(crate) fn native_wayland() -> bool {
-    wayland_session() && std::env::var("GDK_BACKEND").as_deref() != Ok("x11")
+    is_native_wayland(wayland_session(), std::env::var("GDK_BACKEND").ok().as_deref())
 }
 
 #[tauri::command]
-pub fn quick_chat_shortcut_platform(window: WebviewWindow) -> Result<&'static str, Code> {
+pub fn quick_chat_shortcut_platform<R: tauri::Runtime>(window: WebviewWindow<R>) -> Result<&'static str, Code> {
     // The Hotkeys page asks, in the settings window since #1236.
     if !crate::settings_window::main_or_settings(window.label()) {
         return Err(Code::QuickChatForbidden);
     }
-    Ok(if native_wayland() {
-        "wayland"
-    } else if wayland_session() {
-        "xwayland"
-    } else {
-        "native"
-    })
+    Ok(shortcut_platform(wayland_session(), native_wayland()))
 }
 #[cfg(test)]
 mod tests {
@@ -401,5 +415,112 @@ mod tests {
         assert!(queue.finish("test-1", true).unwrap().accepted);
         assert!(queue.submit(request(), true).unwrap().unwrap().accepted);
         assert!(queue.take().is_none());
+    }
+
+    #[test]
+    fn wayland_and_shortcut_platform_detection_handles_each_session_kind() {
+        // Non-Linux is never a Wayland session regardless of env variables.
+        assert!(!is_wayland_session(false, true, Some("wayland")));
+        assert!(!is_wayland_session(false, false, None));
+
+        // On Linux, either WAYLAND_DISPLAY or XDG_SESSION_TYPE=wayland marks a Wayland session.
+        assert!(is_wayland_session(true, true, None));
+        assert!(is_wayland_session(true, false, Some("wayland")));
+        assert!(!is_wayland_session(true, false, Some("x11")));
+        assert!(!is_wayland_session(true, false, None));
+
+        // GDK_BACKEND=x11 forces XWayland; anything else on Wayland is native Wayland.
+        assert!(is_native_wayland(true, None));
+        assert!(is_native_wayland(true, Some("wayland")));
+        assert!(!is_native_wayland(true, Some("x11")));
+        assert!(!is_native_wayland(false, None));
+
+        assert_eq!(shortcut_platform(true, true), "wayland");
+        assert_eq!(shortcut_platform(true, false), "xwayland");
+        assert_eq!(shortcut_platform(false, false), "native");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn quick_chat_commands_enforce_callers_and_drive_the_full_handoff() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::{Arc, Mutex as StdMutex};
+        use tauri::Listener;
+
+        let app = crate::ui_state::mock::app(r#"{"UI_LANGUAGE": "ja"}"#);
+        app.manage(QuickChatState::default());
+        let main = crate::webview_environment::window(&app, "main", WebviewUrl::default()).build().unwrap();
+        let chat = crate::webview_environment::window(&app, "quick_chat", WebviewUrl::default()).build().unwrap();
+        let settings = crate::webview_environment::window(&app, crate::settings_window::LABEL, WebviewUrl::default()).build().unwrap();
+
+        let requested = Arc::new(AtomicUsize::new(0));
+        let req_count = Arc::clone(&requested);
+        main.listen("quick-chat-requested", move |_| {
+            req_count.fetch_add(1, SeqCst);
+        });
+        let results: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let res_sink = Arc::clone(&results);
+        chat.listen("quick-chat-result", move |event| {
+            res_sink.lock().unwrap().push(event.payload().to_owned());
+        });
+
+        // Context is only answered to the quick_chat window.
+        assert_eq!(quick_chat_context(main.clone()), Err(Code::QuickChatForbidden));
+        let ctx = quick_chat_context(chat.clone()).unwrap();
+        assert!(!ctx.ready);
+        assert_eq!(ctx.language, "ja");
+
+        // Before the core is ready, submit refuses with QuickChatNotReady and emits nothing.
+        assert_eq!(quick_chat_submit(main.clone(), app.state::<QuickChatState>(), request()), Err(Code::QuickChatForbidden));
+        assert_eq!(quick_chat_submit(chat.clone(), app.state::<QuickChatState>(), request()), Err(Code::QuickChatNotReady));
+        assert_eq!(requested.load(SeqCst), 0);
+
+        // Once the core is ready: submit queues and notifies main; main takes and finishes, which
+        // notifies quick_chat; retrying the completed id replays the reply without notifying main again.
+        let mut live = crate::ui_state::slices(&app);
+        live.status.ready = true;
+        crate::ui_state::mock::run_sends(&app, &live);
+
+        assert_eq!(quick_chat_submit(chat.clone(), app.state::<QuickChatState>(), request()), Ok(None));
+        assert_eq!(requested.load(SeqCst), 1);
+
+        assert!(matches!(quick_chat_take(chat.clone(), app.state::<QuickChatState>()), Err(Code::QuickChatForbidden)));
+        let taken = quick_chat_take(main.clone(), app.state::<QuickChatState>()).unwrap().unwrap();
+        assert_eq!(taken.id, "test-1");
+        assert!(quick_chat_take(main.clone(), app.state::<QuickChatState>()).unwrap().is_none());
+
+        assert_eq!(quick_chat_finish(chat.clone(), app.state::<QuickChatState>(), "test-1".into(), true), Err(Code::QuickChatForbidden));
+        assert_eq!(quick_chat_finish(main.clone(), app.state::<QuickChatState>(), "other".into(), true), Err(Code::QuickChatInvalidRequest));
+        assert_eq!(quick_chat_finish(main.clone(), app.state::<QuickChatState>(), "test-1".into(), true), Ok(()));
+        assert_eq!(results.lock().unwrap().len(), 1);
+        let payload: serde_json::Value = serde_json::from_str(&results.lock().unwrap()[0]).unwrap();
+        assert_eq!(payload, serde_json::json!({ "id": "test-1", "accepted": true }));
+
+        assert_eq!(
+            quick_chat_submit(chat.clone(), app.state::<QuickChatState>(), request()),
+            Ok(Some(Reply { id: "test-1".into(), accepted: true }))
+        );
+        assert_eq!(requested.load(SeqCst), 1, "completed replay does not re-notify main");
+
+        // Shortcut platform is answered to main and settings, refused to quick_chat.
+        assert_eq!(quick_chat_shortcut_platform(chat.clone()), Err(Code::QuickChatForbidden));
+        let expected_platform = shortcut_platform(wayland_session(), native_wayland());
+        assert_eq!(quick_chat_shortcut_platform(main.clone()), Ok(expected_platform));
+        assert_eq!(quick_chat_shortcut_platform(settings), Ok(expected_platform));
+
+        // A poisoned QuickChatState returns QuickChatUnavailable across submit, take and finish.
+        let handle = app.handle().clone();
+        assert!(
+            std::thread::spawn(move || {
+                let state = handle.state::<QuickChatState>();
+                let _held = state.0.lock().unwrap();
+                panic!("poison quick chat state");
+            })
+            .join()
+            .is_err()
+        );
+        assert_eq!(quick_chat_submit(chat, app.state::<QuickChatState>(), Request { id: "q-poison".into(), message: "hi".into() }), Err(Code::QuickChatUnavailable));
+        assert!(matches!(quick_chat_take(main.clone(), app.state::<QuickChatState>()), Err(Code::QuickChatUnavailable)));
+        assert_eq!(quick_chat_finish(main, app.state::<QuickChatState>(), "q-poison".into(), false), Err(Code::QuickChatUnavailable));
     }
 }

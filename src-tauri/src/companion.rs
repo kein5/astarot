@@ -512,7 +512,7 @@ fn sender_is(label: &str, expected: &[&str], on: bool) -> Result<(), Code> {
     Ok(())
 }
 
-fn sender(window: &WebviewWindow, expected: &[&str]) -> Result<(), Code> {
+fn sender<R: Runtime>(window: &WebviewWindow<R>, expected: &[&str]) -> Result<(), Code> {
     sender_is(window.label(), expected, hexagram_on(window))
 }
 
@@ -1598,31 +1598,87 @@ mod tray {
         });
     }
 
+    /// Whether the top "End Talk AI" item and its separator are inserted, removed or left alone.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum TalkAiItem {
+        Keep,
+        Insert,
+        Remove,
+    }
+
+    /// The labels, enabled flags, check mark and Talk AI item action `refresh` applies to the tray menu.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) struct MenuState<'a> {
+        pub toggle_text: &'a str,
+        pub toggle_enabled: bool,
+        pub stop_speech_text: &'a str,
+        pub stop_speech_enabled: bool,
+        pub mute_text: &'a str,
+        pub mute_checked: bool,
+        pub mute_enabled: bool,
+        pub panel_text: &'a str,
+        pub main_text: &'a str,
+        pub settings_text: &'a str,
+        pub quit_text: &'a str,
+        pub monitors_text: &'a str,
+        pub talk_ai_text: &'a str,
+        pub talk_ai_item: TalkAiItem,
+    }
+
+    pub(super) fn menu_state(status: &Status, talk_ai_listed: bool) -> MenuState<'_> {
+        let menu = &status.menu;
+        let talk_ai_item = match (status.talk_ai.active, talk_ai_listed) {
+            (true, false) => TalkAiItem::Insert,
+            (false, true) => TalkAiItem::Remove,
+            _ => TalkAiItem::Keep,
+        };
+        MenuState {
+            toggle_text: if status.mic.on { &menu.stop } else { &menu.start },
+            toggle_enabled: status.ready && !status.mic.pending,
+            stop_speech_text: &menu.stop_speech,
+            stop_speech_enabled: status.ready && status.voice.can_stop(),
+            mute_text: &menu.mute,
+            mute_checked: status.voice.muted,
+            mute_enabled: status.ready && status.voice.can_toggle_mute(),
+            panel_text: &menu.panel,
+            main_text: &menu.main,
+            settings_text: &menu.settings,
+            quit_text: &menu.quit,
+            monitors_text: &menu.monitor,
+            talk_ai_text: &menu.talk_ai_stop,
+            talk_ai_item,
+        }
+    }
+
     pub fn refresh(app: &AppHandle, status: &Status) {
         let status = status.clone();
         on_main(app, move |app| {
             let Some(items) = items(app) else { return };
-            let menu = &status.menu;
-            let _ = items.toggle.set_text(if status.mic.on { &menu.stop } else { &menu.start });
-            let _ = items.toggle.set_enabled(status.ready && !status.mic.pending);
-            let _ = items.stop_speech.set_text(&menu.stop_speech);
-            let _ = items.stop_speech.set_enabled(status.ready && status.voice.can_stop());
-            let _ = items.mute.set_text(&menu.mute);
-            let _ = items.mute.set_checked(status.voice.muted);
-            let _ = items.mute.set_enabled(status.ready && status.voice.can_toggle_mute());
-            let _ = items.panel.set_text(&menu.panel);
-            let _ = items.main.set_text(&menu.main);
-            let _ = items.settings.set_text(&menu.settings);
-            let _ = items.quit.set_text(&menu.quit);
-            let _ = items.monitors.set_text(&menu.monitor);
-            let _ = items.talk_ai.set_text(&menu.talk_ai_stop);
             // "End Talk AI" at the top while a conversation is open (#1501), and gone after it.
             let listed = items.menu.get(items.talk_ai.id()).is_some();
-            if status.talk_ai.active && !listed {
-                let _ = items.menu.insert_items(&[&items.talk_ai as &dyn IsMenuItem<Wry>, &items.talk_ai_line], 0);
-            } else if !status.talk_ai.active && listed {
-                let _ = items.menu.remove(&items.talk_ai);
-                let _ = items.menu.remove(&items.talk_ai_line);
+            let next = menu_state(&status, listed);
+            let _ = items.toggle.set_text(next.toggle_text);
+            let _ = items.toggle.set_enabled(next.toggle_enabled);
+            let _ = items.stop_speech.set_text(next.stop_speech_text);
+            let _ = items.stop_speech.set_enabled(next.stop_speech_enabled);
+            let _ = items.mute.set_text(next.mute_text);
+            let _ = items.mute.set_checked(next.mute_checked);
+            let _ = items.mute.set_enabled(next.mute_enabled);
+            let _ = items.panel.set_text(next.panel_text);
+            let _ = items.main.set_text(next.main_text);
+            let _ = items.settings.set_text(next.settings_text);
+            let _ = items.quit.set_text(next.quit_text);
+            let _ = items.monitors.set_text(next.monitors_text);
+            let _ = items.talk_ai.set_text(next.talk_ai_text);
+            match next.talk_ai_item {
+                TalkAiItem::Insert => {
+                    let _ = items.menu.insert_items(&[&items.talk_ai as &dyn IsMenuItem<Wry>, &items.talk_ai_line], 0);
+                }
+                TalkAiItem::Remove => {
+                    let _ = items.menu.remove(&items.talk_ai);
+                    let _ = items.menu.remove(&items.talk_ai_line);
+                }
+                TalkAiItem::Keep => {}
             }
             refresh_feature(app);
             refresh_monitors(app);
@@ -1639,29 +1695,44 @@ mod tray {
     }
 }
 
-/// The main window reports the switches and the words of the panel and the tray ([`Report`]). The
-/// tray icon and the panel are there whether or not the hexagram is on, so this is taken either way.
-#[tauri::command]
-pub fn companion_publish(window: WebviewWindow, state: State<Companion>, report: Report) -> Result<(), Code> {
-    from_main(window.label())?;
+fn publish_report<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    state: &Companion,
+    report: Report,
+    notify_shell: impl FnOnce(&AppHandle<R>, &Status),
+) -> Result<(), Code> {
+    from_main(label)?;
     validate(&report)?;
     state.lock()?.report = report.clone();
-    let app = window.app_handle();
-    tray::refresh(app, &status_now(app, &report));
-    // While a Talk AI conversation is open, the pill watches whether a window shows its band (#1501).
-    talk_ai::follow(app);
+    notify_shell(app, &status_now(app, &report));
     // The panel or the handle may not exist yet: they read the state when they open.
     let _ = app.emit_to(PANEL, "companion-changed", ());
     let _ = app.emit_to(HANDLE, "companion-changed", ());
     Ok(())
 }
 
+/// The main window reports the switches and the words of the panel and the tray ([`Report`]). The
+/// tray icon and the panel are there whether or not the hexagram is on, so this is taken either way.
+#[tauri::command]
+pub fn companion_publish(window: WebviewWindow, state: State<Companion>, report: Report) -> Result<(), Code> {
+    publish_report(window.app_handle(), window.label(), &state, report, |app, status| {
+        tray::refresh(app, status);
+        // While a Talk AI conversation is open, the pill watches whether a window shows its band (#1501).
+        talk_ai::follow(app);
+    })
+}
+
+fn take_actions(label: &str, state: &Companion) -> Result<Vec<String>, Code> {
+    from_main(label)?;
+    Ok(state.lock()?.actions.drain(..).collect())
+}
+
 /// The main window takes what the panel, the hexagram or the tray asked for (the tray and the panel
 /// ask whether or not the hexagram is on).
 #[tauri::command]
-pub fn companion_take(window: WebviewWindow, state: State<Companion>) -> Result<Vec<String>, Code> {
-    from_main(window.label())?;
-    Ok(state.lock()?.actions.drain(..).collect())
+pub fn companion_take<R: Runtime>(window: WebviewWindow<R>, state: State<Companion>) -> Result<Vec<String>, Code> {
+    take_actions(window.label(), &state)
 }
 
 /// The main window needs the user, for a consent dialog for example. It may be hidden in the tray
@@ -1781,37 +1852,67 @@ fn may_quit(label: &str) -> bool {
     label == PANEL
 }
 
-/// The panel or the handle asks for a switch to change, or for the main window; the panel may also
-/// ask to quit.
-#[tauri::command]
-pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), Code> {
-    sender(&window, &[PANEL, HANDLE, talk_ai::PILL])?;
+/// What a companion window's request does, decided from who asked, whether the hexagram is on,
+/// and the action name.
+#[derive(Debug, PartialEq, Eq)]
+enum CompanionAction<'a> {
+    Quit,
+    OpenMain { retract_handle: bool },
+    OpenSettings { retract_handle: bool },
+    Forward(&'a str),
+}
+
+fn plan_request<'a>(label: &str, hexagram_is_on: bool, action: &'a str) -> Result<CompanionAction<'a>, Code> {
+    sender_is(label, &[PANEL, HANDLE, talk_ai::PILL], hexagram_is_on)?;
     // The Talk AI pill only ends the conversation it shows (#1501).
-    if window.label() == talk_ai::PILL && action != "talk_ai_stop" {
+    if label == talk_ai::PILL && action != "talk_ai_stop" {
         return Err(Code::CompanionForbidden);
     }
     // The panel's Quit (#1538) ends the app as the tray menu's does; the hexagram has none.
     if action == "quit" {
-        if !may_quit(window.label()) {
+        if !may_quit(label) {
             return Err(Code::CompanionForbidden);
         }
-        crate::log_hide_failure(window.label(), window.hide());
-        tray::quit_app(window.app_handle());
-        return Ok(());
+        return Ok(CompanionAction::Quit);
     }
-    if action == "open_main" || action == "open_settings" {
-        if window.label() == HANDLE {
-            go_in_now(window.app_handle())?;
-        } else {
+    if action == "open_main" {
+        return Ok(CompanionAction::OpenMain { retract_handle: label == HANDLE });
+    }
+    if action == "open_settings" {
+        return Ok(CompanionAction::OpenSettings { retract_handle: label == HANDLE });
+    }
+    Ok(CompanionAction::Forward(action))
+}
+
+/// The panel or the handle asks for a switch to change, or for the main window; the panel may also
+/// ask to quit.
+#[tauri::command]
+pub fn companion_request(window: WebviewWindow, action: String) -> Result<(), Code> {
+    match plan_request(window.label(), hexagram_on(&window), &action)? {
+        CompanionAction::Quit => {
             crate::log_hide_failure(window.label(), window.hide());
+            tray::quit_app(window.app_handle());
+            Ok(())
         }
-        if action == "open_settings" {
+        CompanionAction::OpenMain { retract_handle } => {
+            if retract_handle {
+                go_in_now(window.app_handle())?;
+            } else {
+                crate::log_hide_failure(window.label(), window.hide());
+            }
+            show_main(window.app_handle())
+        }
+        CompanionAction::OpenSettings { retract_handle } => {
+            if retract_handle {
+                go_in_now(window.app_handle())?;
+            } else {
+                crate::log_hide_failure(window.label(), window.hide());
+            }
             open_settings(window.app_handle());
-            return Ok(());
+            Ok(())
         }
-        return show_main(window.app_handle());
+        CompanionAction::Forward(action) => request(window.app_handle(), action),
     }
-    request(window.app_handle(), &action)
 }
 
 #[tauri::command]
@@ -1891,23 +1992,37 @@ fn layout_out(out: Out, edge: &'static str, leaving: bool) -> HandleLayout {
     }
 }
 
-#[tauri::command]
-pub fn companion_handle_layout(window: WebviewWindow, state: State<Companion>) -> Result<HandleLayout, Code> {
-    sender(&window, &[HANDLE])?;
-    let hexagram = state.lock()?.hexagram.hexagram();
-    let name = |edge: Edge| match edge {
+fn edge_name(edge: Edge) -> &'static str {
+    match edge {
         Edge::Right => "right",
         Edge::Left => "left",
         Edge::Top => "top",
         Edge::Bottom => "bottom",
-    };
-    Ok(match hexagram {
-        Hexagram::Out(out) => layout_out(out, name(out.edge), false),
-        Hexagram::Leaving(out) => layout_out(out, name(out.edge), true),
+    }
+}
+
+fn handle_layout(hexagram: Hexagram, fallback_edge: Edge) -> HandleLayout {
+    match hexagram {
+        Hexagram::Out(out) => layout_out(out, edge_name(out.edge), false),
+        Hexagram::Leaving(out) => layout_out(out, edge_name(out.edge), true),
         _ => HandleLayout {
-            out: false, edge: name(place_now(window.app_handle()).0), x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false, peek: false,
+            out: false,
+            edge: edge_name(fallback_edge),
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            leaving: false,
+            peek: false,
         },
-    })
+    }
+}
+
+#[tauri::command]
+pub fn companion_handle_layout<R: Runtime>(window: WebviewWindow<R>, state: State<Companion>) -> Result<HandleLayout, Code> {
+    sender(&window, &[HANDLE])?;
+    let hexagram = state.lock()?.hexagram.hexagram();
+    Ok(handle_layout(hexagram, place_now(window.app_handle()).0))
 }
 
 /// The hexagram's page has slid it back behind its edge (#1500): its window hides now. Said late,
@@ -2466,5 +2581,190 @@ mod tests {
         let after = Instant::now();
         let hidden_at = app.state::<Companion>().lock().unwrap().panel_hidden_at;
         assert!(hidden_at.is_some_and(|at| before <= at && at <= after), "noted when it was hidden");
+    }
+
+    #[test]
+    fn tray_menu_state_reflects_readiness_voice_controls_and_talk_ai_item() {
+        let mut status = status_of(&Report::default(), astarot_core::config::bootstrap::BootstrapConfig::default().ui_slices());
+        status.menu = MenuLabels {
+            start: "Start".into(),
+            stop: "Stop".into(),
+            stop_speech: "Silence".into(),
+            mute: "Mute".into(),
+            panel: "Panel".into(),
+            main: "Open".into(),
+            settings: "Settings".into(),
+            monitor: "Monitor".into(),
+            primary: "Primary".into(),
+            display: "Display".into(),
+            missing: "Missing".into(),
+            quit: "Quit".into(),
+            talk_ai_stop: "End Talk AI".into(),
+        };
+        status.voice = Voice { stop_offered: true, stop_phase: StopPhase::Idle, muted: true, ..Voice::default() };
+
+        // While the backend is not ready, live controls stay disabled even if voice is active,
+        // while the mute check mark still follows the reported muted state.
+        let unready = tray::menu_state(&status, false);
+        assert_eq!(unready.toggle_text, "Start");
+        assert!(!unready.toggle_enabled);
+        assert!(!unready.stop_speech_enabled);
+        assert!(unready.mute_checked);
+        assert!(!unready.mute_enabled);
+        assert_eq!(unready.panel_text, "Panel");
+        assert_eq!(unready.main_text, "Open");
+        assert_eq!(unready.settings_text, "Settings");
+        assert_eq!(unready.quit_text, "Quit");
+        assert_eq!(unready.monitors_text, "Monitor");
+        assert_eq!(unready.talk_ai_text, "End Talk AI");
+        assert_eq!(unready.talk_ai_item, tray::TalkAiItem::Keep);
+
+        // Ready with mic on and Talk AI active: labels switch to Stop, controls enable, and
+        // "End Talk AI" is inserted only when not already listed.
+        status.ready = true;
+        status.mic.on = true;
+        status.talk_ai.active = true;
+        let ready = tray::menu_state(&status, false);
+        assert_eq!(ready.toggle_text, "Stop");
+        assert!(ready.toggle_enabled);
+        assert!(ready.stop_speech_enabled);
+        assert!(ready.mute_enabled);
+        assert_eq!(ready.talk_ai_item, tray::TalkAiItem::Insert);
+        assert_eq!(tray::menu_state(&status, true).talk_ai_item, tray::TalkAiItem::Keep);
+
+        // A pending mic toggle disables the toggle item; ending Talk AI removes the item when listed.
+        status.mic.pending = true;
+        status.talk_ai.active = false;
+        let pending = tray::menu_state(&status, true);
+        assert!(!pending.toggle_enabled);
+        assert_eq!(pending.talk_ai_item, tray::TalkAiItem::Remove);
+    }
+
+    #[test]
+    fn companion_request_dispatch_enforces_window_permissions_and_retract_rules() {
+        // Unauthorized windows are refused.
+        for label in ["main", crate::settings_window::LABEL, "quick_chat", "vr_panel"] {
+            assert_eq!(plan_request(label, true, "toggle_mic"), Err(Code::CompanionForbidden), "{label}");
+        }
+        // The hexagram is refused whenever it is turned off.
+        assert_eq!(plan_request(HANDLE, false, "toggle_mic"), Err(Code::CompanionOff));
+        assert_eq!(plan_request(HANDLE, false, "open_main"), Err(Code::CompanionOff));
+
+        // The Talk AI pill may only end Talk AI.
+        assert_eq!(plan_request(talk_ai::PILL, false, "talk_ai_stop"), Ok(CompanionAction::Forward("talk_ai_stop")));
+        for denied in ["quit", "open_main", "open_settings", "toggle_mic"] {
+            assert_eq!(plan_request(talk_ai::PILL, true, denied), Err(Code::CompanionForbidden), "{denied}");
+        }
+
+        // Only the control panel may quit; the hexagram cannot.
+        assert_eq!(plan_request(PANEL, false, "quit"), Ok(CompanionAction::Quit));
+        assert_eq!(plan_request(HANDLE, true, "quit"), Err(Code::CompanionForbidden));
+
+        // Opening main or settings retracts the hexagram when asked from the handle, and hides
+        // the panel otherwise.
+        assert_eq!(plan_request(PANEL, false, "open_main"), Ok(CompanionAction::OpenMain { retract_handle: false }));
+        assert_eq!(plan_request(HANDLE, true, "open_main"), Ok(CompanionAction::OpenMain { retract_handle: true }));
+        assert_eq!(plan_request(PANEL, false, "open_settings"), Ok(CompanionAction::OpenSettings { retract_handle: false }));
+        assert_eq!(plan_request(HANDLE, true, "open_settings"), Ok(CompanionAction::OpenSettings { retract_handle: true }));
+
+        // Other actions are forwarded to the main window's queue.
+        assert_eq!(plan_request(PANEL, false, "toggle_mic"), Ok(CompanionAction::Forward("toggle_mic")));
+        assert_eq!(plan_request(HANDLE, true, "saved_phrase_1"), Ok(CompanionAction::Forward("saved_phrase_1")));
+    }
+
+    #[test]
+    fn handle_layout_maps_every_edge_and_hexagram_state() {
+        let out = |edge: Edge, held_until: Option<Instant>| Out {
+            edge,
+            along: Along::default(),
+            work: (0, 0, 1920, 1080),
+            rect: (0, 0, 80, 90),
+            centre: (100, 200),
+            local: (12.5, 34.5),
+            size: (80.0, 90.0),
+            held_until,
+        };
+        for (edge, name) in [(Edge::Right, "right"), (Edge::Left, "left"), (Edge::Top, "top"), (Edge::Bottom, "bottom")] {
+            let layout = handle_layout(Hexagram::Out(out(edge, None)), Edge::Right);
+            assert_eq!(layout, HandleLayout { out: true, edge: name, x: 12.5, y: 34.5, width: 80.0, height: 90.0, leaving: false, peek: false });
+
+            let leaving = handle_layout(Hexagram::Leaving(out(edge, Some(Instant::now()))), Edge::Right);
+            assert_eq!(leaving, HandleLayout { out: true, edge: name, x: 12.5, y: 34.5, width: 80.0, height: 90.0, leaving: true, peek: true });
+
+            let hidden = handle_layout(Hexagram::In, edge);
+            assert_eq!(hidden, HandleLayout { out: false, edge: name, x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false, peek: false });
+        }
+    }
+
+    #[test]
+    fn companion_take_only_drains_for_the_main_window() {
+        let state = Companion::default();
+        state.lock().unwrap().actions.extend(["toggle_mic".into(), "unmute".into()]);
+        assert_eq!(take_actions(PANEL, &state), Err(Code::CompanionForbidden));
+        assert_eq!(state.lock().unwrap().actions.len(), 2);
+        assert_eq!(take_actions("main", &state), Ok(vec!["toggle_mic".into(), "unmute".into()]));
+        assert_eq!(take_actions("main", &state), Ok(Vec::new()));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn companion_publish_take_and_handle_layout_commands_enforce_callers_and_notify_windows() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        use tauri::Listener;
+
+        let app = companion_app(r#"{"TRAY_COMPANION_EDGE": "left"}"#);
+        let main = crate::webview_environment::window(&app, "main", tauri::WebviewUrl::default()).build().unwrap();
+        let panel = crate::webview_environment::window(&app, PANEL, tauri::WebviewUrl::default()).build().unwrap();
+        let handle = crate::webview_environment::window(&app, HANDLE, tauri::WebviewUrl::default()).build().unwrap();
+
+        let panel_events = Arc::new(AtomicUsize::new(0));
+        let handle_events = Arc::new(AtomicUsize::new(0));
+        let pc = Arc::clone(&panel_events);
+        panel.listen("companion-changed", move |_| { pc.fetch_add(1, SeqCst); });
+        let hc = Arc::clone(&handle_events);
+        handle.listen("companion-changed", move |_| { hc.fetch_add(1, SeqCst); });
+
+        // publish_report refuses non-main callers and invalid reports before touching state or notifying.
+        let mut report = Report::default();
+        report.tts.on = true;
+        let notified = Arc::new(AtomicUsize::new(0));
+        let nc = Arc::clone(&notified);
+        assert_eq!(publish_report(app.handle(), PANEL, &app.state::<Companion>(), report.clone(), |_, _| { nc.fetch_add(1, SeqCst); }), Err(Code::CompanionForbidden));
+        let mut bad = report.clone();
+        bad.menu.quit = "bad\nline".into();
+        let nc = Arc::clone(&notified);
+        assert_eq!(publish_report(app.handle(), "main", &app.state::<Companion>(), bad, |_, _| { nc.fetch_add(1, SeqCst); }), Err(Code::CompanionInvalid));
+        assert_eq!((notified.load(SeqCst), panel_events.load(SeqCst), handle_events.load(SeqCst)), (0, 0, 0));
+
+        // A valid report from main stores the report, passes the computed status to the shell hook,
+        // and emits companion-changed to both panel and handle.
+        let mut saw_tts = false;
+        assert_eq!(
+            publish_report(app.handle(), "main", &app.state::<Companion>(), report.clone(), |_, status| {
+                saw_tts = status.tts.on && status.edge == "left";
+            }),
+            Ok(())
+        );
+        assert!(saw_tts);
+        assert!(app.state::<Companion>().lock().unwrap().report.tts.on);
+        assert_eq!((panel_events.load(SeqCst), handle_events.load(SeqCst)), (1, 1));
+
+        // companion_take drains queued actions for main only.
+        app.state::<Companion>().lock().unwrap().actions.push_back("toggle_mic".into());
+        assert_eq!(companion_take(panel.clone(), app.state::<Companion>()), Err(Code::CompanionForbidden));
+        assert_eq!(companion_take(main, app.state::<Companion>()), Ok(vec!["toggle_mic".into()]));
+
+        // companion_handle_layout requires the hexagram window while the hexagram is on.
+        assert_eq!(companion_handle_layout(panel, app.state::<Companion>()), Err(Code::CompanionForbidden));
+        assert_eq!(companion_handle_layout(handle.clone(), app.state::<Companion>()), Err(Code::CompanionOff));
+        {
+            let companion = app.state::<Companion>();
+            let mut inner = companion.lock().unwrap();
+            let generation = inner.hexagram.begin_start().unwrap();
+            assert!(inner.hexagram.started(generation, true));
+        }
+        let layout = companion_handle_layout(handle, app.state::<Companion>()).unwrap();
+        assert_eq!(layout, HandleLayout { out: false, edge: "left", x: 0.0, y: 0.0, width: 0.0, height: 0.0, leaving: false, peek: false });
     }
 }

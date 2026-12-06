@@ -60,13 +60,35 @@ impl BackendHost {
     }
 }
 
-fn main_only(window: &tauri::WebviewWindow) -> Result<(), Code> {
-    if window.label() == "main" { Ok(()) } else { Err(Code::BackendForbidden) }
+fn main_only(label: &str) -> Result<(), Code> {
+    if label == "main" { Ok(()) } else { Err(Code::BackendForbidden) }
 }
 
 /// The windows that may write requests: the main window, and the settings window (#1236).
-fn writer(window: &tauri::WebviewWindow) -> Result<(), Code> {
-    if window.label() == "main" || window.label() == crate::settings_window::LABEL { Ok(()) } else { Err(Code::BackendForbidden) }
+fn writer(label: &str) -> Result<(), Code> {
+    if label == "main" || label == crate::settings_window::LABEL { Ok(()) } else { Err(Code::BackendForbidden) }
+}
+
+/// The request line as the backend receives it from `label`: the main window's lines stay as
+/// written, the settings window's lines get their origin stamped, and any other window is refused.
+fn request_line_for(label: &str, line: &str) -> Result<String, Code> {
+    writer(label)?;
+    Ok(if label == crate::settings_window::LABEL {
+        with_origin(line, SETTINGS_WINDOW_ORIGIN)
+    } else {
+        line.to_string()
+    })
+}
+
+/// Removes the running session from `slot` only when its id matches `session`.
+fn take_matching<T>(slot: &mut Option<(String, T)>, session: &str) -> Option<T> {
+    match slot.take() {
+        Some((id, value)) if id == session => Some(value),
+        other => {
+            *slot = other;
+            None
+        }
+    }
 }
 
 impl BackendHost {
@@ -91,7 +113,7 @@ pub(crate) fn state_dir(executable: &Path) -> PathBuf {
 ///
 /// [`runtime_paths.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/runtime_paths.py
 /// [`config.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/config.py
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Folders {
     state_dir: PathBuf,
     app_dir: PathBuf,
@@ -122,31 +144,57 @@ fn folders(executable: &Path) -> Folders {
 }
 
 fn resolve(executable: &Path) -> (Folders, Option<String>) {
-    use astarot_app_identity::env::{CONFIG_DIR, DATA_DIR};
+    use astarot_app_identity::env::CONFIG_DIR;
+    #[cfg(target_os = "linux")]
+    use astarot_app_identity::env::DATA_DIR;
+    resolve_with(
+        executable,
+        CONFIG_DIR.value_os().map(PathBuf::from),
+        #[cfg(target_os = "linux")]
+        (option_env!("ASTAROT_LINUX_BUNDLE") == Some("1")),
+        #[cfg(target_os = "linux")]
+        DATA_DIR.value_os().map(PathBuf::from),
+        #[cfg(target_os = "linux")]
+        std::env::var_os,
+        #[cfg(target_os = "linux")]
+        astarot_core::storage::linux::other_instance,
+        cfg!(windows),
+    )
+}
+
+fn resolve_with(
+    executable: &Path,
+    config_dir: Option<PathBuf>,
+    #[cfg(target_os = "linux")] linux_bundle: bool,
+    #[cfg(target_os = "linux")] data_dir: Option<PathBuf>,
+    #[cfg(target_os = "linux")] env: impl Fn(&'static str) -> Option<std::ffi::OsString>,
+    #[cfg(target_os = "linux")] other_instance: impl FnOnce() -> astarot_core::storage::linux::Others,
+    check_installer_move: bool,
+) -> (Folders, Option<String>) {
     let app_dir = executable.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     #[cfg(target_os = "linux")]
-    if option_env!("ASTAROT_LINUX_BUNDLE") == Some("1") {
-        use astarot_core::storage::linux::{Location, other_instance, settle};
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    if linux_bundle {
+        use astarot_core::storage::linux::{Location, settle};
+        let home = PathBuf::from(env("HOME").unwrap_or_default());
         // ASTAROT_CONFIG_DIR and ASTAROT_DATA_DIR, or the VRCT_ names 0.5.x documented, name a
         // folder that is used as it is. Otherwise the XDG folder, under its old and new names.
-        let location = |configured: astarot_app_identity::env::Variable, variable: &str, fallback: &str| match configured.value_os() {
-            Some(dir) => Location::Given(PathBuf::from(dir)),
+        let location = |configured: Option<PathBuf>, variable: &'static str, fallback: &str| match configured {
+            Some(dir) => Location::Given(dir),
             None => {
-                let base = std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(fallback));
+                let base = env(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(fallback));
                 let name = astarot_app_identity::LINUX_FOLDER;
                 Location::Default { legacy: base.join(name.legacy), current: base.join(name.current()) }
             }
         };
-        let settled = settle(location(CONFIG_DIR, "XDG_CONFIG_HOME", ".config"), location(DATA_DIR, "XDG_DATA_HOME", ".local/share"), other_instance);
+        let settled = settle(location(config_dir, "XDG_CONFIG_HOME", ".config"), location(data_dir, "XDG_DATA_HOME", ".local/share"), other_instance);
         let line = settled.summary();
         return (Folders { state_dir: settled.state_dir, app_dir, data_dir: settled.data_dir }, Some(line));
     }
-    let state_dir = CONFIG_DIR.value_os().map_or_else(|| app_dir.clone(), PathBuf::from);
+    let state_dir = config_dir.unwrap_or_else(|| app_dir.clone());
     // Windows keeps the settings and models in the install folder. When the installer moved it
     // from VRCT-VOX to ASTAROT it left a file naming the old folder (ADR-014, 2.5): the paths
     // saved under the old folder are rewritten here, before anything reads the settings.
-    let line = cfg!(windows)
+    let line = check_installer_move
         .then(|| astarot_core::storage::installer::take_installer_move(&app_dir, &state_dir))
         .flatten()
         .map(|taken| taken.summary());
@@ -198,7 +246,7 @@ pub async fn backend_start(
     lines: Channel<String>,
     exit: Channel<i32>,
 ) -> Result<(), Code> {
-    main_only(&window)?;
+    main_only(window.label())?;
     let _starting = STARTING.lock().await;
     let host = app.state::<BackendHost>();
     let previous = host.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
@@ -282,9 +330,13 @@ fn with_session<T>(host: &BackendHost, session: &str, action: impl FnOnce(&Backe
 /// window's lines are named its own here, whatever the page wrote, so the core answers them so and
 /// each window tells its answers from the other's (#1236).
 #[tauri::command]
-pub fn backend_write(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String, line: String) -> Result<(), Code> {
-    writer(&window)?;
-    let line = if window.label() == crate::settings_window::LABEL { with_origin(&line, SETTINGS_WINDOW_ORIGIN) } else { line };
+pub fn backend_write<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    host: tauri::State<'_, BackendHost>,
+    session: String,
+    line: String,
+) -> Result<(), Code> {
+    let line = request_line_for(window.label(), &line)?;
     with_session(&host, &session, |backend| backend.write_line(&line))
 }
 
@@ -302,25 +354,27 @@ fn with_origin(line: &str, origin: &str) -> String {
 
 /// Ends the session's run, as killing the sidecar did.
 #[tauri::command]
-pub fn backend_kill(window: tauri::WebviewWindow, host: tauri::State<'_, BackendHost>, session: String) -> Result<(), Code> {
-    main_only(&window)?;
+pub fn backend_kill<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    host: tauri::State<'_, BackendHost>,
+    session: String,
+) -> Result<(), Code> {
+    main_only(window.label())?;
     let mut current = host.session.lock().unwrap();
-    match current.take() {
-        Some((id, backend)) if id == session => {
-            backend.kill();
-            Ok(())
-        }
-        other => {
-            *current = other;
-            Ok(())
-        }
+    if let Some(backend) = take_matching(&mut current, &session) {
+        backend.kill();
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BackendHost, Code, with_origin, with_session};
+    use super::{
+        BackendHost, Code, Folders, main_only, request_line_for, resolve_with, take_matching, with_origin,
+        with_session, writer,
+    };
     use serde_json::{Value, json};
+    use std::path::{Path, PathBuf};
 
     /// A request line names its run. Before the main window has started one, or once it has been
     /// ended, the line is refused, and the page that wrote it hears that the run is over.
@@ -341,5 +395,155 @@ mod tests {
         // A line the core cannot read stays as it is.
         assert_eq!(with_origin("not json", "settings"), "not json");
         assert_eq!(with_origin("[1]", "settings"), "[1]");
+    }
+
+    #[test]
+    fn only_the_main_window_controls_the_run_and_the_settings_window_may_also_write() {
+        assert_eq!(main_only("main"), Ok(()));
+        for other in [crate::settings_window::LABEL, "quick_chat", "vr_panel", "Main", ""] {
+            assert_eq!(main_only(other), Err(Code::BackendForbidden), "{other:?}");
+        }
+        assert_eq!(writer("main"), Ok(()));
+        assert_eq!(writer(crate::settings_window::LABEL), Ok(()));
+        for other in ["quick_chat", "vr_panel", crate::companion::PANEL, "Main", ""] {
+            assert_eq!(writer(other), Err(Code::BackendForbidden), "{other:?}");
+        }
+
+        // Main window lines pass unchanged; settings window lines are stamped with its origin.
+        let raw = r#"{"endpoint":"/get/data/ui_language"}"#;
+        assert_eq!(request_line_for("main", raw), Ok(raw.into()));
+        let from_settings: Value = serde_json::from_str(&request_line_for(crate::settings_window::LABEL, raw).unwrap()).unwrap();
+        assert_eq!(from_settings, json!({ "endpoint": "/get/data/ui_language", "origin": "settings" }));
+        assert_eq!(request_line_for("quick_chat", raw), Err(Code::BackendForbidden));
+    }
+
+    #[test]
+    fn a_kill_ends_only_the_matching_session() {
+        let mut empty: Option<(String, &str)> = None;
+        assert_eq!(take_matching(&mut empty, "s1"), None);
+        assert_eq!(empty, None);
+
+        let mut running = Some(("s1".to_string(), "active"));
+        assert_eq!(take_matching(&mut running, "s0"), None);
+        assert_eq!(running, Some(("s1".to_string(), "active")));
+        assert_eq!(take_matching(&mut running, "s1"), Some("active"));
+        assert_eq!(running, None);
+    }
+
+    #[test]
+    fn resolve_places_portable_folders_beside_the_binary_or_in_the_configured_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("astarot");
+        let run = |exe: &Path, config: Option<PathBuf>, installer: bool| {
+            #[cfg(target_os = "linux")]
+            {
+                resolve_with(exe, config, false, None, |_| None, || unreachable!(), installer)
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                resolve_with(exe, config, installer)
+            }
+        };
+
+        let (folders, summary) = run(&exe, None, false);
+        assert_eq!(folders, Folders { state_dir: dir.path().into(), app_dir: dir.path().into(), data_dir: dir.path().into() });
+        assert_eq!(summary, None);
+
+        let custom = dir.path().join("custom-state");
+        let (folders, summary) = run(&exe, Some(custom.clone()), false);
+        assert_eq!(folders, Folders { state_dir: custom, app_dir: dir.path().into(), data_dir: dir.path().into() });
+        assert_eq!(summary, None);
+
+        // An executable path without a parent falls back to `.`.
+        let (folders, _) = run(Path::new(""), None, false);
+        assert_eq!(folders.app_dir, PathBuf::from("."));
+
+        // With installer-move checking enabled: nothing when no marker exists, a summary when one does.
+        let (_, summary) = run(&exe, None, true);
+        assert_eq!(summary, None);
+        let old = dir.path().join("old-install");
+        std::fs::write(dir.path().join(astarot_core::storage::installer::MOVED_FROM), old.to_string_lossy().as_bytes()).unwrap();
+        let (_, summary) = run(&exe, None, true);
+        assert_eq!(summary.as_deref(), Some("installer_move=unchanged"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn resolve_uses_given_or_xdg_folders_in_a_linux_bundle() {
+        use astarot_core::storage::linux::Others;
+        use std::ffi::OsString;
+
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("bin").join("astarot");
+        let home = dir.path().join("home");
+        let xdg_cfg = dir.path().join("xdg-cfg");
+        let xdg_data = dir.path().join("xdg-data");
+
+        // Explicit CONFIG_DIR / DATA_DIR are used as given.
+        let given_cfg = dir.path().join("given-cfg");
+        let given_data = dir.path().join("given-data");
+        let (folders, summary) = resolve_with(&exe, Some(given_cfg.clone()), true, Some(given_data.clone()), |_| None, || Others::None, false);
+        assert_eq!(folders, Folders { state_dir: given_cfg, app_dir: dir.path().join("bin"), data_dir: given_data });
+        assert!(summary.is_some());
+
+        // Absolute XDG paths place the folders under the new app name.
+        let name = astarot_app_identity::LINUX_FOLDER.current();
+        let (folders, summary) = resolve_with(
+            &exe,
+            None,
+            true,
+            None,
+            |var| match var {
+                "HOME" => Some(OsString::from(&home)),
+                "XDG_CONFIG_HOME" => Some(OsString::from(&xdg_cfg)),
+                "XDG_DATA_HOME" => Some(OsString::from(&xdg_data)),
+                _ => None,
+            },
+            || Others::None,
+            false,
+        );
+        assert_eq!(folders.state_dir, xdg_cfg.join(name));
+        assert_eq!(folders.data_dir, xdg_data.join(name));
+        assert!(summary.is_some());
+
+        // Relative XDG paths are ignored per XDG spec and fall back to $HOME/.config and $HOME/.local/share.
+        let (folders, summary) = resolve_with(
+            &exe,
+            None,
+            true,
+            None,
+            |var| match var {
+                "HOME" => Some(OsString::from(&home)),
+                "XDG_CONFIG_HOME" => Some(OsString::from("relative/cfg")),
+                "XDG_DATA_HOME" => Some(OsString::from("relative/data")),
+                _ => None,
+            },
+            || Others::None,
+            false,
+        );
+        assert_eq!(folders.state_dir, home.join(".config").join(name));
+        assert_eq!(folders.data_dir, home.join(".local/share").join(name));
+        assert!(summary.is_some());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn backend_commands_check_the_window_and_handle_an_idle_host() {
+        use super::{backend_kill, backend_write};
+        use tauri::Manager;
+
+        let app = crate::ui_state::mock::app("{}");
+        app.manage(BackendHost::default());
+        let main = crate::webview_environment::window(&app, "main", tauri::WebviewUrl::default()).build().unwrap();
+        let settings = crate::webview_environment::window(&app, crate::settings_window::LABEL, tauri::WebviewUrl::default()).build().unwrap();
+        let chat = crate::webview_environment::window(&app, "quick_chat", tauri::WebviewUrl::default()).build().unwrap();
+
+        assert_eq!(backend_write(chat.clone(), app.state::<BackendHost>(), "s1".into(), "{}".into()), Err(Code::BackendForbidden));
+        assert_eq!(backend_write(main.clone(), app.state::<BackendHost>(), "s1".into(), "{}".into()), Err(Code::BackendSessionEnded));
+        assert_eq!(backend_write(settings.clone(), app.state::<BackendHost>(), "s1".into(), "{}".into()), Err(Code::BackendSessionEnded));
+
+        assert_eq!(backend_kill(settings, app.state::<BackendHost>(), "s1".into()), Err(Code::BackendForbidden));
+        assert_eq!(backend_kill(chat, app.state::<BackendHost>(), "s1".into()), Err(Code::BackendForbidden));
+        assert_eq!(backend_kill(main, app.state::<BackendHost>(), "s1".into()), Ok(()));
     }
 }
