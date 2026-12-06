@@ -145,6 +145,11 @@ class AppResourcesTests(unittest.TestCase):
                 app_resources.main(["--platform", platform, "check", "--include-cpui-fonts", str(flagged_out)]),
                 0,
             )
+            # Flag-off check must reject a reused _internal that still contains CPUI font files.
+            self.assertEqual(
+                app_resources.main(["--platform", platform, "check", "--no-include-cpui-fonts", str(flagged_out)]),
+                1,
+            )
 
         # Environment variable ASTAROT_INCLUDE_CPUI_FONTS=1 enables staging; --no-include-cpui-fonts overrides.
         with patch.dict("os.environ", {app_resources.INCLUDE_CPUI_FONTS_ENV: "1"}, clear=False):

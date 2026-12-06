@@ -72,12 +72,42 @@ def test_check_tree_enforces_cpui_font_flag(tmp_path):
     with pytest.raises(ValueError, match='NotoSansJP'):
         check_tree(root, require_runtime=True, include_cpui_fonts=True)
 
-    # Adding the 3 declared font/license files satisfies flag-on verification.
+    # Adding the 3 declared font/license files satisfies flag-on verification,
+    # while flag-off verification rejects leftover CPUI font files in a reused candidate.
     for rel in CPUI_FONT_RUNTIME:
         target = root / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b'font-or-license')
     check_tree(root, require_runtime=True, include_cpui_fonts=True)
+    with pytest.raises(ValueError, match='Unexpected CPUI font'):
+        check_tree(root, require_runtime=True, include_cpui_fonts=False)
+
+
+def test_inspect_tar_and_cli_enforce_cpui_font_flag(tmp_path):
+    from tools.linux_package import CPUI_FONT_RUNTIME, main as linux_package_main
+
+    no_font_dir = tmp_path / 'no_font'
+    no_font_dir.mkdir()
+    default_tar = tar_with(no_font_dir, [('ASTAROT/astarot', tarfile.REGTYPE, '')])
+    assert inspect_tar(default_tar, include_cpui_fonts=False) == 1
+    with pytest.raises(ValueError, match='Missing CPUI font'):
+        inspect_tar(default_tar, include_cpui_fonts=True)
+    linux_package_main([str(default_tar), '--no-include-cpui-fonts'])
+    with pytest.raises(ValueError, match='Missing CPUI font'):
+        linux_package_main([str(default_tar), '--include-cpui-fonts'])
+
+    with_font_dir = tmp_path / 'with_font'
+    with_font_dir.mkdir()
+    flagged_entries = [('ASTAROT/astarot', tarfile.REGTYPE, '')] + [
+        (f'ASTAROT/{rel}', tarfile.REGTYPE, '') for rel in CPUI_FONT_RUNTIME
+    ]
+    flagged_tar = tar_with(with_font_dir, flagged_entries)
+    assert inspect_tar(flagged_tar, include_cpui_fonts=True) == 4
+    with pytest.raises(ValueError, match='Unexpected CPUI font'):
+        inspect_tar(flagged_tar, include_cpui_fonts=False)
+    linux_package_main([str(flagged_tar), '--include-cpui-fonts'])
+    with pytest.raises(ValueError, match='Unexpected CPUI font'):
+        linux_package_main([str(flagged_tar), '--no-include-cpui-fonts'])
 
 
 def test_pack_requires_complete_runtime(tmp_path):

@@ -13,13 +13,13 @@ from urllib.request import Request, urlopen
 
 try:
     from .build_linux import prepare_work, run
-    from .linux_package import (INCLUDE_CPUI_FONTS_ENV, check_tree, inventory, normalize_modes,
-                                resolve_include_cpui_fonts, runtime_files, sha256)
+    from .linux_package import (CPUI_FONT_RUNTIME, INCLUDE_CPUI_FONTS_ENV, check_tree, inventory,
+                                normalize_modes, resolve_include_cpui_fonts, runtime_files, sha256)
     from .speechcpp_bundle import verify_bundle
 except ImportError:
     from build_linux import prepare_work, run
-    from linux_package import (INCLUDE_CPUI_FONTS_ENV, check_tree, inventory, normalize_modes,
-                               resolve_include_cpui_fonts, runtime_files, sha256)
+    from linux_package import (CPUI_FONT_RUNTIME, INCLUDE_CPUI_FONTS_ENV, check_tree, inventory,
+                               normalize_modes, resolve_include_cpui_fonts, runtime_files, sha256)
     from speechcpp_bundle import verify_bundle
 try:
     from .download_retry import retrying
@@ -188,6 +188,11 @@ def check_appdir(appdir, *, include_cpui_fonts=False):
     for name in runtime_files(include_cpui_fonts=include_cpui_fonts):
         if name != 'astarot' and not (appdir / 'usr/lib/astarot' / name).is_file():
             raise ValueError(f'missing AppDir runtime file: {name}')
+    if not include_cpui_fonts:
+        for name in CPUI_FONT_RUNTIME:
+            path = appdir / 'usr/lib/astarot' / name
+            if path.exists() or path.is_symlink():
+                raise ValueError(f'unexpected AppDir CPUI font file when --include-cpui-fonts is off: {name}')
     check_fallback_libraries(appdir)
     verify_bundle(appdir / 'usr/lib/astarot/_internal/build/speechcpp')
 

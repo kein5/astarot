@@ -140,6 +140,15 @@ def missing(internal, platform, *, include_cpui_fonts=False):
             if not (internal / name).is_file()]
 
 
+def unexpected(internal, *, include_cpui_fonts=False):
+    """CPUI font/notice files present in `internal` even though `--include-cpui-fonts` is off."""
+    if include_cpui_fonts:
+        return []
+    internal = Path(internal)
+    return [name for name in (*BUNDLED_FONT_FILES, *BUNDLED_FONT_LICENSE_FILES)
+            if (internal / name).exists()]
+
+
 def stage(output, platform, build=ROOT / 'build', root=ROOT, *, include_cpui_fonts=False):
     """Replaces `output` with the staged files and returns what is still missing."""
     output = Path(output)
@@ -173,11 +182,17 @@ def main(argv=None):
     include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if args.command == 'stage':
         absent = stage(args.output, args.platform, args.build_dir, include_cpui_fonts=include_cpui_fonts)
+        extra = []
     else:
         absent = missing(args.internal, args.platform, include_cpui_fonts=include_cpui_fonts)
+        extra = unexpected(args.internal, include_cpui_fonts=include_cpui_fonts)
+    if extra:
+        print(f'Unexpected CPUI font files in {args.platform} _internal (--include-cpui-fonts is off): {", ".join(extra)}',
+              file=sys.stderr)
     if absent:
         print(f'Missing from {args.platform} _internal: {", ".join(absent)}', file=sys.stderr)
-        return 0 if getattr(args, 'allow_missing', False) else 1
+    if extra or absent:
+        return 0 if getattr(args, 'allow_missing', False) and not extra else 1
     print(f'{args.platform} _internal complete')
     return 0
 

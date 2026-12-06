@@ -78,9 +78,13 @@ def check_tree(root, *, require_runtime=False, allow_directory_links=False, incl
                     header = src.read(20)
                 if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00' or not os.access(path, os.X_OK):
                     raise ValueError(f'Expected executable x86_64 ELF runtime: {name}')
+        if not include_cpui_fonts:
+            for name in CPUI_FONT_RUNTIME:
+                if (root / name).exists() or (root / name).is_symlink():
+                    raise ValueError(f'Unexpected CPUI font file when --include-cpui-fonts is off: {name}')
 
 
-def inspect_tar(path):
+def inspect_tar(path, *, include_cpui_fonts=None):
     """Inventory before extraction. No devices, hardlinks, ambiguous paths or outside links."""
     budget = _InspectionBudget()
     try:
@@ -119,6 +123,15 @@ def inspect_tar(path):
                     member = members[target]
                 if seen and not member.isfile():
                     raise ValueError(f'Link must resolve to a regular file: {name}')
+            if include_cpui_fonts is True:
+                for rel in CPUI_FONT_RUNTIME:
+                    entry = members.get(f'{root}/{rel}')
+                    if entry is None or not entry.isfile():
+                        raise ValueError(f'Missing CPUI font archive entry: {rel}')
+            elif include_cpui_fonts is False:
+                for rel in CPUI_FONT_RUNTIME:
+                    if f'{root}/{rel}' in members:
+                        raise ValueError(f'Unexpected CPUI font archive entry when --include-cpui-fonts is off: {rel}')
             return len(members)
     except (tarfile.TarError, OSError) as exc:
         raise ValueError(f'Cannot inspect archive: {path}') from exc
@@ -167,7 +180,7 @@ def pack(root, destination, *, require_runtime=True, include_cpui_fonts=False):
             temporary = Path(src.name)
         with tarfile.open(temporary, 'w:gz', dereference=False, compresslevel=3) as archive:
             archive.add(root, arcname=root.name)
-        inspect_tar(temporary)
+        inspect_tar(temporary, include_cpui_fonts=include_cpui_fonts if require_runtime else None)
         os.replace(temporary, destination)
         checksum = destination.with_name(destination.name + '.sha256')
         checksum.write_text(f'{sha256(destination)}  {destination.name}\n', encoding='utf-8')
@@ -189,7 +202,8 @@ def main(argv=None):
     elif args.path.is_dir():
         check_tree(args.path, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     else:
-        print(json.dumps({'entries': inspect_tar(args.path), 'sha256': sha256(args.path)}))
+        print(json.dumps({'entries': inspect_tar(args.path, include_cpui_fonts=include_cpui_fonts),
+                          'sha256': sha256(args.path)}))
 
 
 if __name__ == '__main__':
