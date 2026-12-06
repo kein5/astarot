@@ -16,6 +16,7 @@ Write the test in the smallest layer that fits what you want to check.
 | What you want to check | Layer and location | Scope to run |
 |---|---|---|
 | UI logic (computing values, state, choosing text) | Vitest. `*.test.ts` in `src-ui`. The environment is Node, with no DOM | `node`, `ui` |
+| Rust CPUI screens, platform boundary and desktop overlays (in transition) | `cpui::Offscreen` layout, rendering, IME and accessibility-tree (`ctx.accessibility()`) tests with `Platform::noop` (`native/segal-cpui`, `native/platform`, `native/ui`, `native/ui-vr`, `native/app`); mock Wayland/X11 socket tests and Win32 layered-window tests (`native/overlay`) | `rust` |
 | Pure logic in a Rust crate | The crate's unit tests. Check boundaries with proptest too | `rust` |
 | Behavior of the core (settings, audio routes, stop and mute) | The integration tests in `native/core/tests`. Use the fake `Services` (`native/core/tests/common`) | `rust` |
 | From the UI through the core and out of the app | The Playwright integration tests (`tests/integration/`, [ADR-017](../../docs/adr/adr-017-integration-tests-through-the-core.md)). Both Chromium and WebKit | `integration` |
@@ -25,6 +26,7 @@ Write the test in the smallest layer that fits what you want to check.
 | Starting in the form of the release package, VR, VRChat | Acceptance tests on a real machine (`tests/platform/`, `tools/native_acceptance.py`). Most are skipped in CI | The e2e skill |
 
 - Do not check the core's behavior with UI tests alone. Write the core's promises in the core's tests, and let the UI tests check what the UI is responsible for.
+- During the CPUI transition (ADR-020), `src-ui` (`Vitest` and the Playwright `integration` suite) remains the path for the shipping Tauri shell, while the six CPUI crates above are tested headless under `rust` (real-window Windows UI Automation checks use `cua-driver` when running a binary by hand). Reorganize the screen rows above and the milestone mutation list when the shipping shell switches to CPUI.
 - Check VR handling with the fake SteamVR (`runtime::fake::FakeVr` in `native/vr-overlay`).
 - Even when the tests in `tests/platform/` are skipped in CI, `tests/devtools/test_platform_imports.py` finds broken imports in them. If you delete or rename a helper, fix the tests that call it in the same pull request.
 
@@ -105,6 +107,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 | 確かめたいこと | 層と場所 | 流すスコープ |
 |---|---|---|
 | 画面の論理（値の計算、状態、文言の選び方） | Vitest。`src-ui`の`*.test.ts`。Nodeの環境で、DOMはない | `node`、`ui` |
+| RustのCPUI画面・OS境界・デスクトップオーバーレイ（移行期間中） | `Platform::noop`と`cpui::Offscreen`によるオフライン描画・レイアウト・IME・アクセシビリティ木（`ctx.accessibility()`）の試験（`native/segal-cpui`、`native/platform`、`native/ui`、`native/ui-vr`、`native/app`）、モックWayland/X11ソケット試験とWin32レイヤードウィンドウ試験（`native/overlay`） | `rust` |
 | Rustのクレートの純粋な論理 | クレートの単体の試験。境界はproptestでも確かめる | `rust` |
 | 中核の振る舞い（設定、音声経路、停止とミュート） | `native/core/tests`の結合の試験。偽の`Services`（`native/core/tests/common`）を使う | `rust` |
 | 画面から中核を通って外へ出るまで | Playwrightの結合テスト（`tests/integration/`、[ADR-017](../../docs/adr/adr-017-integration-tests-through-the-core.md)）。ChromiumとWebKitの両方 | `integration` |
@@ -114,6 +117,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 | 配布物の形での起動、VR、VRChat | 実機の受け入れ試験（`tests/platform/`、`tools/native_acceptance.py`）。CIではほとんどがskipされる | e2eスキル |
 
 - 中核の動きを画面の試験だけで確かめません。中核の約束は中核の試験に書き、画面の試験は画面の受け持ちを確かめます。
+- CPUIへの移行期間中（ADR-020）は、`src-ui`（`Vitest`とPlaywrightの`integration`）が現行の配布シェルの経路であり、上のCPUI関連6クレートは`rust`スコープでヘッドレスに試験します（Windows実ウィンドウのUI Automation確認はバイナリを手動起動した際の`cua-driver`で行います）。配布シェルがCPUIへ切り替わるときに、上の画面の行と節目の変異テスト対象一覧を再整理します。
 - VRの扱いは偽のSteamVR（`native/vr-overlay`の`runtime::fake::FakeVr`）で確かめます。
 - `tests/platform/`の試験はCIでskipされても、読み込みが壊れていれば`tests/devtools/test_platform_imports.py`が見つけます。補助を消したり名前を変えたりしたら、呼んでいる試験も同じPRで直します。
 

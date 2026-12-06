@@ -2,14 +2,14 @@
 
 [日本語版](#エージェントが使う道具日本語版)
 
-This document lists which tools the agents working in this repository use, and in which situations. Each entry gives only three things: what the tool does, when to use it and the authoritative source for its rules. The rules themselves are in those sources and are not copied here. When a source and this document disagree, follow the source.
+This document lists which tools the agents working in this repository use, and in which situations. Each entry gives what the tool does, when to use it and the authoritative source for its rules (plus the pinned version and install step when the repository has no lock file for it). The rules themselves are in those sources and are not copied here. When a source and this document disagree, follow the source.
 
 The tools fall into two groups.
 
 - Recommended: tools with a track record, used whenever the work calls for them
 - On trial: tools that have been tried, where full adoption is not yet decided
 
-How to install the tools and how to set up their connections differ from one working environment to another, so this document does not cover them.
+How to install the tools and how to set up their connections differ from one working environment to another, so this document does not cover them except where a tool's pinned source is recorded here.
 
 ## Recommended
 
@@ -30,6 +30,13 @@ How to install the tools and how to set up their connections differ from one wor
 - What it is: Jakob Nielsen's 10 usability heuristics (the system status is visible, users can undo an action, and so on). One of the viewpoints for evaluating a UI.
 - When to use it: in a UI audit, as a viewpoint alongside impeccable. Say which heuristic each finding falls under.
 - Source: the rules for operation and behavior are in [DESIGN.md](../DESIGN.md) and [PRODUCT.md](../PRODUCT.md). The heuristics are a viewpoint and do not replace those rules.
+
+### tsuzuri for planning Japanese documents
+
+- What it does: records a Japanese document's requirements, structure and sentence-by-sentence writing intent before drafting ([MaryCache/tsuzuri](https://github.com/MaryCache/tsuzuri)).
+- When to use it: before drafting developer documents, user-facing text, or pull request and issue text in Japanese (not for short notes, ordinary replies, or English-only release notes and changelogs).
+- Source: the jp-writing skill ([skills/jp-writing/SKILL.md](../skills/jp-writing/SKILL.md)) and [docs/writing/japanese-guideline.md](writing/japanese-guideline.md). When tsuzuri's conventions and the Japanese writing guideline disagree, follow the guideline.
+- Version and installation: pinned to `v1.0.0` (`1ee82cb91424ad793fca0d64f55a9d6c271805c4`, released 2026-11-23). Install at the pinned commit with `npx skills add https://github.com/MaryCache/tsuzuri/tree/1ee82cb91424ad793fca0d64f55a9d6c271805c4 -g --skill tsuzuri` rather than an unpinned repository name or `npx skills update`. When updating, pick the latest tagged release on `MaryCache/tsuzuri` that has been public for at least 14 days ("Versions of the tools" in [docs/development.md](development.md), except for security fixes), review the diff from the previous pinned commit (`SKILL.md` and bundled files), and update the tag, 40-character commit SHA and release date here in a pull request.
 
 ### humanizer and yomiyasu
 
@@ -63,14 +70,14 @@ None at the moment.
 
 # エージェントが使う道具（日本語版）
 
-このリポジトリで作業するエージェントが、どの場面でどの道具を使うかをまとめます。どの項目も「何をする道具か」「いつ使うか」「決まりの正本」の3点だけを書きます。決まりそのものは正本にあり、ここには写しません。正本とこの文書が食い違うときは、正本に従います。
+このリポジトリで作業するエージェントが、どの場面でどの道具を使うかをまとめます。どの項目も「何をする道具か」「いつ使うか」「決まりの正本」を書き、リポジトリにロックファイルがない道具は固定する版と導入手順も添えます。決まりそのものは正本にあり、ここには写しません。正本とこの文書が食い違うときは、正本に従います。
 
 道具は2つに分けます。
 
 - 推奨: 使った実績があり、該当する作業では使うもの
 - 試行中: 試した実績はあるが、本格的に導入するかは決まっていないもの
 
-道具の導入方法や接続の設定は、作業する環境ごとに違うので、ここには書きません。
+道具の導入方法や接続の設定は、作業する環境ごとに違うので、固定する取得先をここに記録するものを除いて書きません。
 
 ## 推奨
 
@@ -91,6 +98,13 @@ None at the moment.
 - 何をする: ヤコブ・ニールセンのユーザビリティの10原則（システムの状態が見える、利用者が操作を取り消せる、など）。UIを評価する観点のひとつ。
 - いつ使う: UIの監査で、impeccableと併せて観点として使う。指摘にはどの原則に当たるかを添える。
 - 正本: 操作と振る舞いの決まりは[DESIGN.md](../DESIGN.md)と[PRODUCT.md](../PRODUCT.md)。原則は観点で、決まりの代わりにはしない。
+
+### tsuzuri
+
+- 何をする: 日本語の文書の要件定義、設計、一文ごとの執筆意図を下書きの前に記録する（[MaryCache/tsuzuri](https://github.com/MaryCache/tsuzuri)）。
+- いつ使う: 開発者向け文書、利用者向け文面、PRやIssueの文面など、日本語の文章を下書きする前（短いメモ、通常の返事、英語専用のリリースノートと変更履歴は対象外）。
+- 正本: jp-writingスキル（[skills/jp-writing/SKILL.md](../skills/jp-writing/SKILL.md)）と[docs/writing/japanese-guideline.md](writing/japanese-guideline.md)。tsuzuriの作法と日本語の文章ルールが食い違うときは、日本語の文章ルールに従う。
+- 版の固定と導入: `v1.0.0`（`1ee82cb91424ad793fca0d64f55a9d6c271805c4`、2026-11-23公開）に固定する。導入するときは版なしの指定や`npx skills update`を使わず、`npx skills add https://github.com/MaryCache/tsuzuri/tree/1ee82cb91424ad793fca0d64f55a9d6c271805c4 -g --skill tsuzuri`で固定コミットを指定する。更新するときは`MaryCache/tsuzuri`で公開から14日以上たった最新のタグ付きリリース（セキュリティ修正を除く。[docs/development.md](development.md)の「道具の版」）を選び、前の固定コミットからの差分（`SKILL.md`と同梱ファイル）を確かめたうえで、ここのタグ、40桁のコミットSHA、公開日をPRで更新する。
 
 ### humanizer と yomiyasu
 
