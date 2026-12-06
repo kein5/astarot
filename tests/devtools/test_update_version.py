@@ -23,10 +23,25 @@ edition = "2024"
 [dependencies]
 serde = { version = "1.0.0" }
 """
+CPUI_MANIFEST = """[package]
+name = "app-cpui"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+app-core = { path = "../core" }
+"""
 LOCK = """version = 4
 
 [[package]]
 name = "app"
+version = "0.0.0"
+dependencies = [
+ "app-core",
+]
+
+[[package]]
+name = "app-cpui"
 version = "0.0.0"
 dependencies = [
  "app-core",
@@ -53,13 +68,16 @@ class UpdateVersionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         (self.root / "src-tauri").mkdir()
+        (self.root / "native/app").mkdir(parents=True)
         (self.root / "src-tauri/tauri.conf.json").write_text(json.dumps({"version": "0.6.0"}, indent=4) + "\n",
                                                              encoding="utf-8")
         (self.root / "src-tauri/Cargo.toml").write_text(MANIFEST, encoding="utf-8")
+        (self.root / "native/app/Cargo.toml").write_text(CPUI_MANIFEST, encoding="utf-8")
         (self.root / "Cargo.lock").write_text(LOCK, encoding="utf-8")
         (self.root / "package-lock.json").write_text(json.dumps(PACKAGE_LOCK, indent=2) + "\n", encoding="utf-8")
         (self.root / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
-        self.files = [self.root / name for name in ("src-tauri/tauri.conf.json", "src-tauri/Cargo.toml", "Cargo.lock",
+        self.files = [self.root / name for name in ("src-tauri/tauri.conf.json", "src-tauri/Cargo.toml",
+                                                    "native/app/Cargo.toml", "Cargo.lock",
                                                     "package-lock.json", "pyproject.toml")]
 
     def tearDown(self):
@@ -75,9 +93,15 @@ class UpdateVersionTest(unittest.TestCase):
         self.update("0.8.0-beta.1")
         manifest = (self.root / "src-tauri/Cargo.toml").read_text(encoding="utf-8")
         self.assertEqual(manifest, MANIFEST.replace('version = "0.0.0"', 'version = "0.8.0-beta.1"'))
+        cpui_manifest = (self.root / "native/app/Cargo.toml").read_text(encoding="utf-8")
+        self.assertEqual(cpui_manifest, CPUI_MANIFEST.replace('version = "0.0.0"', 'version = "0.8.0-beta.1"'))
         lock = (self.root / "Cargo.lock").read_text(encoding="utf-8")
-        # Only the app's entry: the other members keep their own versions.
-        self.assertEqual(lock, LOCK.replace('name = "app"\nversion = "0.0.0"', 'name = "app"\nversion = "0.8.0-beta.1"'))
+        # Both app crates take the version; the other workspace members keep their own versions.
+        expected_lock = (
+            LOCK.replace('name = "app"\nversion = "0.0.0"', 'name = "app"\nversion = "0.8.0-beta.1"')
+                .replace('name = "app-cpui"\nversion = "0.0.0"', 'name = "app-cpui"\nversion = "0.8.0-beta.1"')
+        )
+        self.assertEqual(lock, expected_lock)
         conf = json.loads((self.root / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(conf, {"version": "0.8.0-beta.1"})
         self.assertIn('version = "0.8.0-beta.1"', (self.root / "pyproject.toml").read_text(encoding="utf-8"))
@@ -91,20 +115,26 @@ class UpdateVersionTest(unittest.TestCase):
         self.assertTrue((self.root / "package-lock.json").read_text(encoding="utf-8").endswith("}\n"))
 
     def test_files_that_already_hold_the_version_are_not_written(self):
-        self.assertEqual(len(self.update("0.7.0")), 5)
+        self.assertEqual(len(self.update("0.7.0")), 6)
         for path in self.files:
             os.utime(path, ns=(0, 0))
         # An unchanged Cargo.toml keeps its time, so a build after `npm run dev` compiles nothing again.
         self.assertEqual(self.update("0.7.0"), [])
-        self.assertEqual([path.stat().st_mtime_ns for path in self.files], [0] * 5)
+        self.assertEqual([path.stat().st_mtime_ns for path in self.files], [0] * 6)
 
     def test_a_lock_without_the_app_entry_stops_the_update_before_any_write(self):
-        (self.root / "Cargo.lock").write_text(LOCK.replace('name = "app"\n', 'name = "other"\n'), encoding="utf-8")
-        before = self.texts()
-        with self.assertRaises(SystemExit):
-            self.update("0.7.0")
-        # tauri.conf.json, read first, keeps its version too: a run after the repair starts from all as they were.
-        self.assertEqual(self.texts(), before)
+        for missing in ("app", "app-cpui"):
+            with self.subTest(missing=missing):
+                (self.root / "Cargo.lock").write_text(
+                    LOCK.replace(f'name = "{missing}"\n', 'name = "other"\n'), encoding="utf-8"
+                )
+                before = self.texts()
+                with self.assertRaises(SystemExit):
+                    self.update("0.7.0")
+                # tauri.conf.json and earlier Cargo.toml files keep their versions too: a run after
+                # the repair starts from all as they were.
+                self.assertEqual(self.texts(), before)
+                (self.root / "Cargo.lock").write_text(LOCK, encoding="utf-8")
 
     def test_an_unreadable_package_lock_stops_the_update_before_any_write(self):
         (self.root / "package-lock.json").write_text('{"version": ', encoding="utf-8")

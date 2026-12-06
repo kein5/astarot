@@ -120,6 +120,8 @@ struct SharedState {
     in_flight_starts: u64,
     stop_request_seq: u64,
     pending_stop_request_id: Option<String>,
+    caption_overlay_request_seq: u64,
+    pending_caption_overlay_request_id: Option<String>,
     core_mic_generation: Option<u64>,
     session_epoch: u64,
     accepting_speech: bool,
@@ -178,7 +180,7 @@ impl RealtimeController {
             send_to_chatbox: false,
             tts_enabled: false,
             tts_generation: 0,
-            caption_overlay_enabled: overlay_available,
+            caption_overlay_enabled: false,
             caption_overlay_open: false,
             caption_overlay_available: overlay_available,
             caption_glyph_rendering: glyph_rendering,
@@ -208,6 +210,8 @@ impl RealtimeController {
             in_flight_starts: 0,
             stop_request_seq: 0,
             pending_stop_request_id: None,
+            caption_overlay_request_seq: 0,
+            pending_caption_overlay_request_id: None,
             core_mic_generation: None,
             session_epoch: 0,
             accepting_speech: false,
@@ -215,7 +219,7 @@ impl RealtimeController {
         }));
         let caption_overlay = Arc::new(Mutex::new(CaptionOverlayState {
             manager: overlay_manager,
-            enabled: overlay_available,
+            enabled: false,
             session_active: false,
             session_epoch: 0,
             font_path: None,
@@ -308,9 +312,15 @@ impl RealtimeController {
         // after `Backend::start` returns, before `core.init()` completes).
         {
             let cfg = backend.core().config();
+            let overlay_desktop = cfg.read(keys::OVERLAY_DESKTOP);
+            {
+                let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
+                overlay.enabled = overlay_desktop;
+            }
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.translation_enabled = cfg.read(keys::ENABLE_TRANSLATION);
             guard.snapshot.send_to_chatbox = cfg.read(keys::SEND_MESSAGE_TO_VRC);
+            guard.snapshot.caption_overlay_enabled = overlay_desktop;
             guard.snapshot.auto_mic_select = cfg.read(keys::AUTO_MIC_SELECT);
             guard.snapshot.selected_mic_id = cfg.read(keys::SELECTED_MIC_DEVICE_ID);
             guard.snapshot.selected_mic_name = cfg.read(keys::SELECTED_MIC_DEVICE);
@@ -582,7 +592,8 @@ impl RealtimeController {
         }
     }
 
-    /// Enables or disables forwarding recognized/translated captions to `astarot-overlay`.
+    /// Enables or disables forwarding recognized/translated captions to `astarot-overlay`,
+    /// persisting the choice to core's `OVERLAY_DESKTOP` setting (`/set/{enable,disable}/overlay_desktop`).
     ///
     /// Serializes `enabled` state changes with `show`/`hide` under `caption_overlay`'s mutex so
     /// an in-flight caption update cannot reopen the window after disabling.
@@ -591,6 +602,14 @@ impl RealtimeController {
             let (accepting_speech, session_epoch, pending_caption) = {
                 let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.snapshot.caption_overlay_enabled = true;
+                guard.caption_overlay_request_seq += 1;
+                let req_id = format!("cpui-overlay-desktop-{}", guard.caption_overlay_request_seq);
+                guard.pending_caption_overlay_request_id = Some(req_id.clone());
+                self.backend.write_line(&request_line_with_id(
+                    "/set/enable/overlay_desktop",
+                    None,
+                    &req_id,
+                ));
                 let caption = if guard.accepting_speech
                     && guard.latest_caption_epoch == Some(guard.session_epoch)
                     && !guard.snapshot.latest_caption.is_empty()
@@ -635,6 +654,14 @@ impl RealtimeController {
             };
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.caption_overlay_enabled = false;
+            guard.caption_overlay_request_seq += 1;
+            let req_id = format!("cpui-overlay-desktop-{}", guard.caption_overlay_request_seq);
+            guard.pending_caption_overlay_request_id = Some(req_id.clone());
+            self.backend.write_line(&request_line_with_id(
+                "/set/disable/overlay_desktop",
+                None,
+                &req_id,
+            ));
             match hide_result {
                 Some(Ok(())) | None => {
                     guard.snapshot.caption_overlay_open = false;
@@ -1006,6 +1033,7 @@ fn handle_backend_line(
     let mut caption_to_push: Option<(String, u64)> = None;
     let mut activate_caption_epoch: Option<u64> = None;
     let mut deactivate_caption_epoch: Option<u64> = None;
+    let mut sync_caption_overlay_enabled: Option<bool> = None;
 
     let waker = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1056,6 +1084,14 @@ fn handle_backend_line(
                         .and_then(Value::as_bool)
                     {
                         snap.translation_enabled = en;
+                    }
+                    if guard.pending_caption_overlay_request_id.is_none()
+                        && let Some(en) = obj
+                            .get("/get/data/overlay_desktop")
+                            .and_then(Value::as_bool)
+                    {
+                        guard.snapshot.caption_overlay_enabled = en;
+                        sync_caption_overlay_enabled = Some(en);
                     }
                 }
             }
@@ -1387,6 +1423,23 @@ fn handle_backend_line(
                     guard.snapshot.last_error = Some(extract_error_text(status, result));
                 }
             }
+            "/set/enable/overlay_desktop" | "/set/disable/overlay_desktop" => {
+                let matches_pending = match guard.pending_caption_overlay_request_id.as_deref() {
+                    Some(expected) => request_id == Some(expected),
+                    None => true,
+                };
+                if matches_pending {
+                    guard.pending_caption_overlay_request_id = None;
+                    if status == 200
+                        && let Some(val) = result.as_bool()
+                    {
+                        guard.snapshot.caption_overlay_enabled = val;
+                        sync_caption_overlay_enabled = Some(val);
+                    } else if status >= 400 {
+                        guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    }
+                }
+            }
             "/run/enable_osc_query" => {
                 let enabled = result.get("data").and_then(Value::as_bool).unwrap_or(true);
                 let mute_sync_disabled = result
@@ -1445,6 +1498,28 @@ fn handle_backend_line(
 
         guard.waker.clone()
     };
+
+    if let Some(enabled) = sync_caption_overlay_enabled {
+        let hide_err = {
+            let mut overlay = caption_overlay.lock().unwrap_or_else(|e| e.into_inner());
+            overlay.enabled = enabled;
+            if !enabled {
+                overlay
+                    .manager
+                    .as_mut()
+                    .and_then(|mgr| mgr.hide(OverlayKind::Caption).err())
+            } else {
+                None
+            }
+        };
+        if !enabled {
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.snapshot.caption_overlay_open = false;
+            if let Some(err) = hide_err {
+                guard.snapshot.caption_overlay_note = Some(err.to_string());
+            }
+        }
+    }
 
     if let Some(epoch) = activate_caption_epoch
         && !shutting_down.load(Ordering::SeqCst)
@@ -1607,6 +1682,8 @@ mod tests {
             in_flight_starts: 0,
             stop_request_seq: 0,
             pending_stop_request_id: None,
+            caption_overlay_request_seq: 0,
+            pending_caption_overlay_request_id: None,
             core_mic_generation: None,
             session_epoch: 1,
             accepting_speech: true,

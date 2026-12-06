@@ -1,8 +1,9 @@
 """Carry the app's version from package.json to the files that repeat it.
 
 package.json's `version` is the one to change. This writes it to src-tauri/tauri.conf.json (the
-version the app reports), src-tauri/Cargo.toml and its entry in Cargo.lock, package-lock.json,
-pyproject.toml and uv.lock, and regenerates docs/spec/reference/config-keys.md, which lists it.
+version the app reports), src-tauri/Cargo.toml, native/app/Cargo.toml and their entries in
+Cargo.lock, package-lock.json, pyproject.toml and uv.lock, and regenerates
+docs/spec/reference/config-keys.md, which lists it.
 Every file is read and checked before any is written, so a file it cannot read or update stops
 the run with none of them changed. A file that already holds the version is left as it is.
 `npm run dev`, `npm run build` and `npm run release` run it first (docs/readme_build.md).
@@ -64,16 +65,29 @@ def tauri_conf_file(root, version):
     return json_file(os.path.join(root, "src-tauri", "tauri.conf.json"), change, 4)
 
 
+APP_CARGO_MANIFESTS = (
+    ("src-tauri", "Cargo.toml"),
+    ("native", "app", "Cargo.toml"),
+)
+
+
 def cargo_files(root, version):
-    """src-tauri/Cargo.toml's version, and Cargo.lock's entry for it: CI builds with --locked."""
-    manifest_path, lock_path = os.path.join(root, "src-tauri", "Cargo.toml"), os.path.join(root, "Cargo.lock")
-    manifest, lock = read(manifest_path), read(lock_path)
-    updated_manifest = set_first_version(manifest, version)
-    package = tomllib.loads(updated_manifest)["package"]
-    if package["version"] != version:
-        raise SystemExit(f"{manifest_path}: the first version line is not [package]'s")
-    return [(manifest_path, manifest, updated_manifest),
-            (lock_path, lock, set_locked_version(lock, package["name"], version))]
+    """App crates' Cargo.toml versions, and Cargo.lock's entries for them: CI builds with --locked."""
+    lock_path = os.path.join(root, "Cargo.lock")
+    lock = read(lock_path)
+    updated_lock = lock
+    files = []
+    for parts in APP_CARGO_MANIFESTS:
+        manifest_path = os.path.join(root, *parts)
+        manifest = read(manifest_path)
+        updated_manifest = set_first_version(manifest, version)
+        package = tomllib.loads(updated_manifest)["package"]
+        if package["version"] != version:
+            raise SystemExit(f"{manifest_path}: the first version line is not [package]'s")
+        files.append((manifest_path, manifest, updated_manifest))
+        updated_lock = set_locked_version(updated_lock, package["name"], version)
+    files.append((lock_path, lock, updated_lock))
+    return files
 
 
 def package_lock_file(root, version):

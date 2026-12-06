@@ -377,7 +377,11 @@ fn a_value_only_a_newer_version_accepts_is_written_back_until_it_is_changed_here
     let dir = tempfile::tempdir().unwrap();
     let mark = astarot_core::config::NEWEST_SAVING_VERSION;
     let write = |saved: Value| std::fs::write(dir.path().join("config.json"), serde_json::to_string(&saved).unwrap()).unwrap();
-    let open = || Config::open_with(environment(dir.path()), MemoryStore::new());
+    let open = || {
+        let mut env = environment(dir.path());
+        env.version = "0.6.0".into();
+        Config::open_with(env, MemoryStore::new())
+    };
 
     write(json!({ mark: "0.7.0", "CATALOG_LAYOUT": "compact", "UI_LANGUAGE": "ja" }));
     let config = open();
@@ -400,7 +404,7 @@ fn a_value_only_a_newer_version_accepts_is_written_back_until_it_is_changed_here
     config.close();
 
     // Saved by this version, or by one that did not mark the file: not a newer version's value.
-    for marked in [Some("0.0.0"), None] {
+    for marked in [Some("0.6.0"), None] {
         let mut saved = json!({ "CATALOG_LAYOUT": "compact" });
         if let Some(version) = marked {
             saved[mark] = json!(version);
@@ -409,9 +413,83 @@ fn a_value_only_a_newer_version_accepts_is_written_back_until_it_is_changed_here
         let config = open();
         config.save_now();
         let saved = read(dir.path());
-        assert_eq!((saved["CATALOG_LAYOUT"].clone(), saved[mark].clone()), (json!("grid"), json!("0.0.0")), "{marked:?}");
+        assert_eq!((saved["CATALOG_LAYOUT"].clone(), saved[mark].clone()), (json!("grid"), json!("0.6.0")), "{marked:?}");
         config.close();
     }
+}
+
+/// Dev or placeholder build versions (`0.0.0`, `0.0.0-dev`, empty, or unparseable) must never
+/// stamp `NEWEST_SAVING_VERSION` on an unmarked/fresh file or downgrade a recorded version.
+#[test]
+fn placeholder_or_older_version_never_overwrites_or_stamps_newest_saving_version() {
+    let mark = astarot_core::config::NEWEST_SAVING_VERSION;
+    let open_version = |dir: &Path, version: &str| {
+        let mut env = environment(dir);
+        env.version = version.into();
+        Config::open_with(env, MemoryStore::new())
+    };
+
+    // 1. Fresh config.json with placeholder version: NEWEST_SAVING_VERSION is omitted, not "0.0.0".
+    for placeholder in ["0.0.0", "0.0.0-dev", "", "not-a-semver"] {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_version(dir.path(), placeholder);
+        config.save_now();
+        let saved = read(dir.path());
+        assert!(!saved.contains_key(mark), "placeholder {placeholder:?} must not stamp {mark}");
+        config.close();
+    }
+
+    // 2. Existing unmarked config.json opened by "0.0.0": does not stamp "0.0.0".
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.json"), r#"{"UI_LANGUAGE":"ja"}"#).unwrap();
+    let config = open_version(dir.path(), "0.0.0");
+    config.save_now();
+    let saved = read(dir.path());
+    assert!(!saved.contains_key(mark), "0.0.0 must not stamp an unmarked config.json");
+    assert_eq!(saved["UI_LANGUAGE"], "ja");
+    config.close();
+
+    // 3. Existing config.json marked by a real version opened by "0.0.0" or an older version:
+    //    preserves the newer recorded version untouched.
+    for (existing, running) in [
+        ("0.8.0", "0.0.0"),
+        ("0.8.0-beta.1", "0.0.0"),
+        ("0.8.0", "0.7.0"),
+        ("0.8.0", "0.8.0-beta.1"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.json"),
+            serde_json::to_string(&json!({ mark: existing, "UI_LANGUAGE": "ja" })).unwrap(),
+        )
+        .unwrap();
+        let config = open_version(dir.path(), running);
+        config.save_now();
+        let saved = read(dir.path());
+        assert_eq!(
+            saved[mark], existing,
+            "running {running} must preserve recorded {existing}"
+        );
+        config.close();
+    }
+
+    // 4. A file previously polluted with "0.0.0" is cleaned up rather than perpetuating "0.0.0",
+    //    and a real version upgrades it cleanly.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("config.json"),
+        serde_json::to_string(&json!({ mark: "0.0.0", "UI_LANGUAGE": "ja" })).unwrap(),
+    )
+    .unwrap();
+    let config = open_version(dir.path(), "0.0.0");
+    config.save_now();
+    assert!(!read(dir.path()).contains_key(mark), "bogus 0.0.0 mark is dropped");
+    config.close();
+
+    let config = open_version(dir.path(), "0.8.0");
+    config.save_now();
+    assert_eq!(read(dir.path())[mark], "0.8.0");
+    config.close();
 }
 
 /// The speech and direct voice settings are written in a form older versions read

@@ -1,6 +1,6 @@
 [package]
 name = "astarot-app"
-version = "0.0.0"
+version = "0.8.0"
 description = "CPUI desktop application executable for ASTAROT (disconnected from the shipping Tauri shell)"
 edition = "2024"
 license.workspace = true
