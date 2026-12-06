@@ -2696,6 +2696,9 @@ mod tests {
         }
     }
 
+    /// Dropping `Companion` pulls `tray::Items` (`muda`/Common Controls v6) into the test binary,
+    /// which lacks the Windows manifest (same as the mock-runtime tests below).
+    #[cfg(not(windows))]
     #[test]
     fn companion_take_only_drains_for_the_main_window() {
         let state = Companion::default();

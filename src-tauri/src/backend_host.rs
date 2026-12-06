@@ -60,24 +60,30 @@ impl BackendHost {
     }
 }
 
-fn main_only(label: &str) -> Result<(), Code> {
+fn main_only_label(label: &str) -> Result<(), Code> {
     if label == "main" { Ok(()) } else { Err(Code::BackendForbidden) }
 }
 
+fn main_only<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> Result<(), Code> {
+    main_only_label(window.label())
+}
+
 /// The windows that may write requests: the main window, and the settings window (#1236).
-fn writer(label: &str) -> Result<(), Code> {
+fn writer_label(label: &str) -> Result<(), Code> {
     if label == "main" || label == crate::settings_window::LABEL { Ok(()) } else { Err(Code::BackendForbidden) }
 }
 
-/// The request line as the backend receives it from `label`: the main window's lines stay as
-/// written, the settings window's lines get their origin stamped, and any other window is refused.
-fn request_line_for(label: &str, line: &str) -> Result<String, Code> {
-    writer(label)?;
-    Ok(if label == crate::settings_window::LABEL {
+fn writer<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) -> Result<(), Code> {
+    writer_label(window.label())
+}
+
+/// Stamps the settings window's lines with its origin and leaves the main window's lines as written.
+fn stamp_line(label: &str, line: &str) -> String {
+    if label == crate::settings_window::LABEL {
         with_origin(line, SETTINGS_WINDOW_ORIGIN)
     } else {
         line.to_string()
-    })
+    }
 }
 
 /// Removes the running session from `slot` only when its id matches `session`.
@@ -246,7 +252,7 @@ pub async fn backend_start(
     lines: Channel<String>,
     exit: Channel<i32>,
 ) -> Result<(), Code> {
-    main_only(window.label())?;
+    main_only(&window)?;
     let _starting = STARTING.lock().await;
     let host = app.state::<BackendHost>();
     let previous = host.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
@@ -336,7 +342,8 @@ pub fn backend_write<R: tauri::Runtime>(
     session: String,
     line: String,
 ) -> Result<(), Code> {
-    let line = request_line_for(window.label(), &line)?;
+    writer(&window)?;
+    let line = stamp_line(window.label(), &line);
     with_session(&host, &session, |backend| backend.write_line(&line))
 }
 
@@ -359,7 +366,7 @@ pub fn backend_kill<R: tauri::Runtime>(
     host: tauri::State<'_, BackendHost>,
     session: String,
 ) -> Result<(), Code> {
-    main_only(window.label())?;
+    main_only(&window)?;
     let mut current = host.session.lock().unwrap();
     if let Some(backend) = take_matching(&mut current, &session) {
         backend.kill();
@@ -370,8 +377,8 @@ pub fn backend_kill<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        BackendHost, Code, Folders, main_only, request_line_for, resolve_with, take_matching, with_origin,
-        with_session, writer,
+        BackendHost, Code, Folders, main_only_label, resolve_with, stamp_line, take_matching, with_origin,
+        with_session, writer_label,
     };
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
@@ -399,22 +406,21 @@ mod tests {
 
     #[test]
     fn only_the_main_window_controls_the_run_and_the_settings_window_may_also_write() {
-        assert_eq!(main_only("main"), Ok(()));
+        assert_eq!(main_only_label("main"), Ok(()));
         for other in [crate::settings_window::LABEL, "quick_chat", "vr_panel", "Main", ""] {
-            assert_eq!(main_only(other), Err(Code::BackendForbidden), "{other:?}");
+            assert_eq!(main_only_label(other), Err(Code::BackendForbidden), "{other:?}");
         }
-        assert_eq!(writer("main"), Ok(()));
-        assert_eq!(writer(crate::settings_window::LABEL), Ok(()));
+        assert_eq!(writer_label("main"), Ok(()));
+        assert_eq!(writer_label(crate::settings_window::LABEL), Ok(()));
         for other in ["quick_chat", "vr_panel", crate::companion::PANEL, "Main", ""] {
-            assert_eq!(writer(other), Err(Code::BackendForbidden), "{other:?}");
+            assert_eq!(writer_label(other), Err(Code::BackendForbidden), "{other:?}");
         }
 
         // Main window lines pass unchanged; settings window lines are stamped with its origin.
         let raw = r#"{"endpoint":"/get/data/ui_language"}"#;
-        assert_eq!(request_line_for("main", raw), Ok(raw.into()));
-        let from_settings: Value = serde_json::from_str(&request_line_for(crate::settings_window::LABEL, raw).unwrap()).unwrap();
+        assert_eq!(stamp_line("main", raw), raw);
+        let from_settings: Value = serde_json::from_str(&stamp_line(crate::settings_window::LABEL, raw)).unwrap();
         assert_eq!(from_settings, json!({ "endpoint": "/get/data/ui_language", "origin": "settings" }));
-        assert_eq!(request_line_for("quick_chat", raw), Err(Code::BackendForbidden));
     }
 
     #[test]
