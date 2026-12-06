@@ -182,7 +182,7 @@ Follow these rules for the order.
 When you fix a bug in a published version or an active beta while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
 
 1. First merge the fix through a pull request to main, as usual.
-2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist for a series that predates `release/*` branches, create `release/X.Y` from its published tag and push it first (for `0.8`, `docs/internals/release-candidates.md` shows `git branch release/0.8 v0.8.0 && git push -u origin release/0.8` and cherry-picking the `release/*` workflow and release-tooling commits from `main`).
+2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist yet for a series that predates `release/*` branches, create `release/X.Y` from its published tag, push it, and merge a pull request into `release/X.Y` that cherry-picks the `release/*` workflow and release-tooling commits from `main` before cutting the hotfix branch (for `0.8`, `docs/internals/release-candidates.md` starts from `git branch release/0.8 v0.8.0 && git push -u origin release/0.8`).
 
    ```sh
    git fetch origin
@@ -382,7 +382,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 公開済みの版や進行中のベータの不具合を直すときに、mainにすでに次の版の作業が入っていれば、`release/X.Y`へ修正を取り込みます（ADR-020）。正本は`docs/internals/release-candidates.md`の「公開済みの版を急いで直す」です。
 
 1. 修正はまず通常どおりmainへのPRでマージします。
-2. `origin/release/X.Y`から作業ブランチを切ります。`release/*`導入前の系列で`origin/release/X.Y`がまだない場合は、公開済みのタグから`release/X.Y`を作って先にリモートへpushします（`0.8`系統については`docs/internals/release-candidates.md`に`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`と、`main`から`release/*`対応のワークフローとリリース用ツールのコミットをcherry-pickする手順があります）。
+2. `origin/release/X.Y`から作業ブランチを切ります。`release/*`導入前の系列で`origin/release/X.Y`がまだない場合は、公開済みのタグから`release/X.Y`を作ってpushしたうえで、`main`から`release/*`対応のワークフローとリリース用ツールのコミットをcherry-pickするPRを`release/X.Y`へ先にマージしてから作業ブランチを切ります（`0.8`系統の基点は`docs/internals/release-candidates.md`のとおり`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`です）。
 
    ```sh
    git fetch origin

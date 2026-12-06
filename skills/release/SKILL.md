@@ -32,14 +32,19 @@ Follow the steps in this order.
 
 ## 1. The release branch
 
-Cut `release/X.Y` from `origin/main` when starting the first beta of a minor series (`X.Y.0-beta.1`). Betas, the stable release (`X.Y.0`) and patches (`X.Y.Z`) all ship from the same `release/X.Y` branch (ADR-020). For a patch to the `0.8` series before `0.9.0` ships, cut `release/0.8` from `v0.8.0` and cherry-pick the `release/*` workflow and release-tooling commits from `main` ("Urgent fixes to a published version" in `release-candidates.md`).
+Cut `release/X.Y` from `origin/main` when starting the first beta of a minor series (`X.Y.0-beta.1`), and reuse `origin/release/X.Y` for later betas, the stable release (`X.Y.0`) and patches (`X.Y.Z`) of that series (ADR-020). For a series that predates `release/*` branches (such as `0.8` before `0.9.0` ships), create `release/0.8` from `v0.8.0` only when `origin/release/0.8` does not exist yet, push it, merge a pull request into `release/0.8` that cherry-picks the `release/*` workflow and release-tooling commits from `main`, and reuse `origin/release/0.8` for subsequent patches ("Urgent fixes to a published version" in `release-candidates.md`).
 
 ```sh
 git fetch origin --tags
+# First beta of a new minor series (creates release/X.Y from main)
 git worktree add ../<repository-name>-release-<X.Y> -b release/X.Y origin/main
+# First patch of a pre-release/* series when origin/release/X.Y does not exist yet
+git worktree add ../<repository-name>-release-<X.Y> -b release/X.Y v<X.Y>.0
+# Existing release/X.Y (later betas, stable release and subsequent patches)
+git worktree add ../<repository-name>-release-<X.Y> -b <work-branch> origin/release/X.Y
 ```
 
-Push the branch, then bring changes onto `release/X.Y` through pull requests into `release/X.Y` (passing the required checks, including the candidate checks).
+When creating a new `release/X.Y`, push it to `origin` first; after that, bring changes onto `release/X.Y` through pull requests into `release/X.Y` (passing the required checks, including the candidate checks).
 
 - **Beta (`X.Y.Z-beta.N`):** On a PR branch targeting `release/X.Y`, set `package.json` to `X.Y.Z-beta.N`, run `npm run update-version`, commit `chore(release): version X.Y.Z-beta.N` and merge into `release/X.Y` with a merge commit. Do not write a beta in `CHANGELOG.md` or in `docs/release-notes/`; its changes go in the pre-release notes.
 - **Fixes during the beta period and patches (`X.Y.Z`):** Land the fix on `main` first through an ordinary PR, then cherry-pick its commits onto a PR branch targeting `release/X.Y` with `git cherry-pick -x <commit>` (leaving out merge commits). Confirm with `git diff` that the cherry-picked files match `main`.
@@ -180,14 +185,19 @@ When a serious bug is found in a published version, do not delete the published 
 
 ## 1. releaseブランチ
 
-マイナー版の最初のベータ（`X.Y.0-beta.1`）を始めるときに、`origin/main`から`release/X.Y`を切ります。ベータ、正式版（`X.Y.0`）、パッチ（`X.Y.Z`）はすべて同じ`release/X.Y`ブランチから出します（ADR-020）。`0.9.0`公開前に`0.8`系統のパッチを出すときは、`v0.8.0`から`release/0.8`を切り、`main`から`release/*`対応のワークフローとリリース用ツールのコミットもcherry-pickします（`release-candidates.md`の「公開済みの版を急いで直す」）。
+マイナー版の最初のベータ（`X.Y.0-beta.1`）を始めるときに`origin/main`から`release/X.Y`を切り、同じ系列の以降のベータ、正式版（`X.Y.0`）、パッチ（`X.Y.Z`）はすべて既存の`origin/release/X.Y`を再利用します（ADR-020）。`release/*`導入前の系列（`0.9.0`公開前の`0.8`系統など）にパッチを出すときは、`origin/release/0.8`がまだない初回だけ`v0.8.0`から`release/0.8`を作ってpushし、`main`から`release/*`対応のワークフローとリリース用ツールのコミットをcherry-pickするPRを`release/0.8`へマージしたうえで、以降のパッチでは既存の`origin/release/0.8`を再利用します（`release-candidates.md`の「公開済みの版を急いで直す」）。
 
 ```sh
 git fetch origin --tags
+# 新しいマイナー系列の最初のベータ（main から release/X.Y を新規作成）
 git worktree add ../<リポジトリ名>-release-<X.Y> -b release/X.Y origin/main
+# release/* 導入前の系列で origin/release/X.Y がまだない初回のパッチ
+git worktree add ../<リポジトリ名>-release-<X.Y> -b release/X.Y v<X.Y>.0
+# 既存の release/X.Y を使う場合（2回目以降のベータ、正式版、2回目以降のパッチ）
+git worktree add ../<リポジトリ名>-release-<X.Y> -b <作業ブランチ> origin/release/X.Y
 ```
 
-ブランチをpushしたあと、`release/X.Y`への変更はすべて`release/X.Y`宛てのPRで統合します（候補の検査を含む必須チェックを通します）。
+`release/X.Y`を新しく作ったときは先に`origin`へpushし、以降の変更はすべて`release/X.Y`宛てのPRで統合します（候補の検査を含む必須チェックを通します）。
 
 - **ベータ（`X.Y.Z-beta.N`）:** `release/X.Y`宛てのPRブランチで`package.json`を`X.Y.Z-beta.N`にして`npm run update-version`を実行し、`chore(release): version X.Y.Z-beta.N`をマージコミットで`release/X.Y`へ統合します。ベータは`CHANGELOG.md`にも`docs/release-notes/`にも書かず、変更はプレリリースのノートに載せます。
 - **ベータ期間の修正とパッチ（`X.Y.Z`）:** 修正はまず通常のPRで`main`へ統合し、そのコミットを`git cherry-pick -x <コミット>`で`release/X.Y`宛てのPRブランチへ取り込みます（マージコミットは除きます）。取り込んだファイルが`main`と一致することを`git diff`で確かめます。

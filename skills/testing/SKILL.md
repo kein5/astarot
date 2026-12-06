@@ -88,7 +88,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 - On the UI side, add `--full-dry-run` when you do a full run after a run narrowed with `--include`, and when you narrow to a range that differs from the previous run. Without it, even mutations in files whose tests pass can become NoCoverage.
 - Run the UI side with `npm run test:mutation` (`vitest.mutator.config.js`). With another configuration, the cache makes the score drop to near 0%. Do not run two at the same time in one working tree.
 - When you run Rust in parallel with `-j`, do not set `CARGO_TARGET_DIR`. Run `native/core` one mutant at a time with `--in-place`, and do not edit that crate's files while it runs.
-- In the Cargo workspace, pass workspace-root paths to `cargo mutants -f` (for example `native/ops/src/downloads/catalog.rs`; a crate-relative path matches 0 mutants without failing), `--output .` when running in a crate folder, and `--config .cargo/mutants.toml` where a crate has one.
+- In the Cargo workspace, run `cargo mutants` in the crate's folder with `--output .` (and `--config .cargo/mutants.toml` where the crate has one, or `--config <crate>/.cargo/mutants.toml` from the workspace root), while passing workspace-root paths to `-f` (for example `native/ops/src/downloads/catalog.rs`; a crate-relative path matches 0 mutants without failing).
 - Run crates that use proptest with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
 - With `-- --lib`, only the unit tests run, so also state in the report which kinds of tests ran.
 
@@ -177,6 +177,6 @@ Mutation testing puts small changes into the source and checks whether any test 
 - 画面の側で、`--include`で絞って回したあとに全体を回すときと、前回と違う範囲に絞るときは、`--full-dry-run`を付けます。付けないと、試験が通るファイルの変異までNoCoverageになることがあります。
 - 画面の側は`npm run test:mutation`（`vitest.mutator.config.js`）で回します。ほかの設定で回すと、キャッシュのせいで率が0%近くに落ちます。1つの作業ツリーで2つを同時に回しません。
 - Rustで`-j`を付けて並列に回すときは、`CARGO_TARGET_DIR`を設定しません。`native/core`は`--in-place`で1つずつ回し、回している間はそのクレートのファイルを直しません。
-- Cargoワークスペースでは、`cargo mutants -f`にワークスペースのルートからのパス（例：`native/ops/src/downloads/catalog.rs`。クレート相対パスは0件のまま失敗せず終わる）を渡し、クレートのフォルダーで回すときは`--output .`を、設定ファイルがあるクレートでは`--config .cargo/mutants.toml`を付けます。
+- Cargoワークスペースでは、クレートのフォルダーで`--output .`を付けて回し（設定ファイルがあるクレートでは`--config .cargo/mutants.toml`、ワークスペースのルートから実行するときは`--config <crate>/.cargo/mutants.toml`）、`cargo mutants -f`にはワークスペースのルートからのパス（例：`native/ops/src/downloads/catalog.rs`。クレート相対パスは0件のまま失敗せず終わる）を渡します。
 - proptestを使うクレートは`PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`で回します。
 - `-- --lib`で回したときは単体の試験しか流れないので、報告に流した試験の種類も書きます。
