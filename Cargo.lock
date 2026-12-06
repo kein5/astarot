@@ -589,6 +589,10 @@ version = "0.0.0"
 dependencies = [
  "astarot-audio-routing",
  "astarot-ops",
+ "astarot-transcription",
+ "base64 0.23.1",
+ "serde_json",
+ "tungstenite",
 ]
 
 [[package]]
@@ -598,6 +602,7 @@ dependencies = [
  "astarot-audio-routing",
  "astarot-error-codes",
  "astarot-net-transport",
+ "astarot-test-fakes",
  "astarot-translation",
  "serde_json",
  "tungstenite",

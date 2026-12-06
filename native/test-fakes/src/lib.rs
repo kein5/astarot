@@ -6,6 +6,9 @@
 //! - [`capture`]: a microphone that gives a quiet tone at the pace of a device.
 //! - [`transport`]: downloads served from memory.
 //! - [`archive`]: zip archives of stored files, as the runtime setups unpack them.
+//! - [`asr`] (`transcription` feature): recognition APIs and a speech.cpp Realtime server on 127.0.0.1.
+//! - [`transcription_capture`] (`transcription` feature): microphones and speakers in memory for
+//!   `astarot-transcription`.
 //!
 //! The stand-in workers are programs, not part of this library: `tests/fixture/` holds their
 //! sources. A crate whose tests start one names the file as a `[[bin]]` of its own, because its
@@ -15,6 +18,10 @@
 //! test code does.
 
 pub mod archive;
+#[cfg(feature = "transcription")]
+pub mod asr;
 pub mod capture;
 pub mod output;
+#[cfg(feature = "transcription")]
+pub mod transcription_capture;
 pub mod transport;
