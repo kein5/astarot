@@ -42,9 +42,42 @@ def test_forbidden_assets_blocked(tmp_path, name):
 
 
 def test_runtime_has_no_python_backend():
-    from tools.linux_package import RUNTIME
+    from tools.linux_package import CPUI_FONT_RUNTIME, RUNTIME, runtime_files
     assert not any('sidecar' in name or 'base_library' in name or 'seed_vc' in name for name in RUNTIME)
     assert '_internal/build/speechcpp/speech' in RUNTIME
+    for font_rel in CPUI_FONT_RUNTIME:
+        assert font_rel not in RUNTIME
+        assert font_rel not in runtime_files(include_cpui_fonts=False)
+        assert font_rel in runtime_files(include_cpui_fonts=True)
+
+
+def test_check_tree_enforces_cpui_font_flag(tmp_path):
+    from tools.linux_package import CPUI_FONT_RUNTIME, RUNTIME
+
+    root = tmp_path / 'ASTAROT'
+    elf = b'\x7fELF\x02\x01' + b'\x00' * 12 + b'\x3e\x00'
+    for rel in RUNTIME:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if rel == 'astarot' or rel.endswith('/speech'):
+            target.write_bytes(elf)
+            if os.name == 'posix':
+                target.chmod(0o755)
+        else:
+            target.write_bytes(b'data')
+
+    # Flag off: passes without CPUI font files.
+    check_tree(root, require_runtime=True, include_cpui_fonts=False)
+    # Flag on: rejects missing CPUI font / OFL notice files.
+    with pytest.raises(ValueError, match='NotoSansJP'):
+        check_tree(root, require_runtime=True, include_cpui_fonts=True)
+
+    # Adding the 3 declared font/license files satisfies flag-on verification.
+    for rel in CPUI_FONT_RUNTIME:
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b'font-or-license')
+    check_tree(root, require_runtime=True, include_cpui_fonts=True)
 
 
 def test_pack_requires_complete_runtime(tmp_path):

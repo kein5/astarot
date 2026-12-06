@@ -25,13 +25,29 @@ RUNTIME = ('astarot',
            '_internal/build/speechcpp/speech', '_internal/build/speechcpp/bundle.json',
            '_internal/build/speechcpp-cpu/speech', '_internal/build/speechcpp-cpu/bundle.json',
            '_internal/licenses/VRCT/LICENSE', '_internal/licenses/VRCT/NOTICE.md',
-           '_internal/licenses/rust/crates.json', '_internal/licenses/rust/README.md',
-           '_internal/fonts/NotoSansJP[wght].ttf',
-           '_internal/licenses/noto-sans-jp/NOTICE.md',
-           '_internal/licenses/noto-sans-jp/OFL.txt')
+           '_internal/licenses/rust/crates.json', '_internal/licenses/rust/README.md')
+
+# Opt-in CPUI bundled font and SIL OFL 1.1 notices (enabled via `--include-cpui-fonts` or
+# `ASTAROT_INCLUDE_CPUI_FONTS=1`; omitted from default current Tauri releases).
+INCLUDE_CPUI_FONTS_ENV = 'ASTAROT_INCLUDE_CPUI_FONTS'
+CPUI_FONT_RUNTIME = ('_internal/fonts/NotoSansJP[wght].ttf',
+                     '_internal/licenses/noto-sans-jp/NOTICE.md',
+                     '_internal/licenses/noto-sans-jp/OFL.txt')
 
 
-def check_tree(root, *, require_runtime=False, allow_directory_links=False):
+def resolve_include_cpui_fonts(flag, env=None):
+    """Explicit CLI flag wins over `ASTAROT_INCLUDE_CPUI_FONTS`; default is False."""
+    if flag is not None:
+        return bool(flag)
+    source = os.environ if env is None else env
+    return source.get(INCLUDE_CPUI_FONTS_ENV, '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def runtime_files(*, include_cpui_fonts=False):
+    return RUNTIME + CPUI_FONT_RUNTIME if include_cpui_fonts else RUNTIME
+
+
+def check_tree(root, *, require_runtime=False, allow_directory_links=False, include_cpui_fonts=False):
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f'Expected a real installation directory: {root}')
@@ -53,7 +69,7 @@ def check_tree(root, *, require_runtime=False, allow_directory_links=False):
         elif not stat.S_ISDIR(mode):
             raise ValueError(f'Special file in distribution: {path}')
     if require_runtime:
-        for name in RUNTIME:
+        for name in runtime_files(include_cpui_fonts=include_cpui_fonts):
             path = root / name
             if not path.is_file():
                 raise ValueError(f'Missing runtime component: {name}')
@@ -139,9 +155,9 @@ def inventory(root):
     return rows
 
 
-def pack(root, destination, *, require_runtime=True):
+def pack(root, destination, *, require_runtime=True, include_cpui_fonts=False):
     root, destination = Path(root), Path(destination)
-    check_tree(root, require_runtime=require_runtime)
+    check_tree(root, require_runtime=require_runtime, include_cpui_fonts=include_cpui_fonts)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.resolve().is_relative_to(root.resolve()):
         raise ValueError('Archive must be outside its source tree')
@@ -160,15 +176,18 @@ def pack(root, destination, *, require_runtime=True):
             temporary.unlink(missing_ok=True)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', type=Path)
     parser.add_argument('--output', type=Path)
-    args = parser.parse_args()
+    parser.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
+                        help=f'require the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
+    args = parser.parse_args(argv)
+    include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if args.output:
-        pack(args.path, args.output)
+        pack(args.path, args.output, include_cpui_fonts=include_cpui_fonts)
     elif args.path.is_dir():
-        check_tree(args.path, require_runtime=True)
+        check_tree(args.path, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     else:
         print(json.dumps({'entries': inspect_tar(args.path), 'sha256': sha256(args.path)}))
 

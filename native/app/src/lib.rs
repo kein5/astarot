@@ -475,4 +475,34 @@ mod tests {
         let strategy = resolve_font_strategy_with_override(&folders, None);
         assert_eq!(strategy.font_file_path(), Some(packaged_font.as_path()));
     }
+
+    #[test]
+    fn resolve_font_strategy_falls_back_to_os_japanese_when_packaged_internal_has_no_fonts() {
+        // Default current Tauri releases omit `_internal/fonts/NotoSansJP[wght].ttf` until the
+        // CPUI switch (`--include-cpui-fonts` / `ASTAROT_INCLUDE_CPUI_FONTS=1` is off by default).
+        // Verify CPUI cleanly falls back to the OS Japanese font stack without errors.
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("_internal").join("build").join("speechcpp"))
+            .expect("create default _internal without fonts");
+
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let strategy = resolve_font_strategy_with_override(&folders, None);
+        assert_eq!(strategy, FontStrategy::OsJapanese);
+        assert_eq!(strategy.font_file_path(), None);
+
+        let env = build_environment(&folders, "0.8.0-cpui");
+        let config = open_config(env, true);
+        let platform = Platform::noop("0.8.0-cpui", true);
+        let (options, _, font_config) = build_window_options(&config, &platform, strategy);
+        assert_eq!(font_config.strategy, FontStrategy::OsJapanese);
+        assert!(
+            !options.fonts.ui.is_empty(),
+            "OS Japanese fallback must populate a non-empty UI font stack"
+        );
+        config.close();
+    }
 }

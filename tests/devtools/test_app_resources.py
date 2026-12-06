@@ -104,19 +104,66 @@ class AppResourcesTests(unittest.TestCase):
         (build / "sudachi/system.dic").unlink()
         self.assertEqual(app_resources.stage(self.output, "windows", build, ROOT), ["build/sudachi/system.dic"])
 
-    def test_bundled_noto_sans_jp_font_and_ofl_notices_are_staged_for_windows_and_linux(self):
-        for platform in ("windows", "linux"):
-            self.assertIn("fonts/NotoSansJP[wght].ttf", app_resources.required(platform))
-            self.assertIn("licenses/noto-sans-jp/NOTICE.md", app_resources.required(platform))
-            self.assertIn("licenses/noto-sans-jp/OFL.txt", app_resources.required(platform))
-            output = self.base / f"font_stage_{platform}"
-            absent = app_resources.stage(output, platform, _build(self.base / f"b_{platform}", platform), ROOT)
-            self.assertEqual(absent, [])
-            self.assertTrue((output / "fonts/NotoSansJP[wght].ttf").is_file())
-            self.assertTrue((output / "licenses/noto-sans-jp/NOTICE.md").is_file())
-            self.assertTrue((output / "licenses/noto-sans-jp/OFL.txt").is_file())
+    def test_bundled_noto_sans_jp_font_is_excluded_by_default_and_staged_when_flagged(self):
+        from unittest.mock import patch
 
-    def test_windows_zip_packaging_carries_bundled_font_and_ofl_notices_without_cpui_binary(self):
+        expected = (
+            "fonts/NotoSansJP[wght].ttf",
+            "licenses/noto-sans-jp/NOTICE.md",
+            "licenses/noto-sans-jp/OFL.txt",
+        )
+        for platform in ("windows", "linux"):
+            # Default (flag off): current Tauri releases omit the 9.15 MiB CPUI font and OFL notices.
+            for rel in expected:
+                self.assertNotIn(rel, app_resources.required(platform))
+                self.assertIn(rel, app_resources.required(platform, include_cpui_fonts=True))
+
+            build = _build(self.base / f"b_{platform}", platform)
+            default_out = self.base / f"default_stage_{platform}"
+            self.assertEqual(app_resources.stage(default_out, platform, build, ROOT), [])
+            for rel in expected:
+                self.assertFalse((default_out / rel).exists(), f"default {platform} should omit {rel}")
+            with patch.dict("os.environ", {}, clear=False):
+                self.assertEqual(
+                    app_resources.main(["--platform", platform, "check", "--no-include-cpui-fonts", str(default_out)]),
+                    0,
+                )
+                self.assertEqual(
+                    app_resources.main(["--platform", platform, "check", "--include-cpui-fonts", str(default_out)]),
+                    1,
+                )
+
+            # Flag on (explicit CLI / include_cpui_fonts=True): stages the exact 3 declared files.
+            flagged_out = self.base / f"flagged_stage_{platform}"
+            self.assertEqual(
+                app_resources.stage(flagged_out, platform, build, ROOT, include_cpui_fonts=True),
+                [],
+            )
+            for rel in expected:
+                self.assertTrue((flagged_out / rel).is_file(), f"flagged {platform} must include {rel}")
+            self.assertEqual(
+                app_resources.main(["--platform", platform, "check", "--include-cpui-fonts", str(flagged_out)]),
+                0,
+            )
+
+        # Environment variable ASTAROT_INCLUDE_CPUI_FONTS=1 enables staging; --no-include-cpui-fonts overrides.
+        with patch.dict("os.environ", {app_resources.INCLUDE_CPUI_FONTS_ENV: "1"}, clear=False):
+            self.assertTrue(app_resources.resolve_include_cpui_fonts(None))
+            self.assertFalse(app_resources.resolve_include_cpui_fonts(False))
+            env_out = self.base / "env_stage_windows"
+            self.assertEqual(
+                app_resources.main([
+                    "--platform", "windows", "stage",
+                    "--output", str(env_out),
+                    "--build-dir", str(_build(self.base / "env_b", "windows")),
+                ]),
+                0,
+            )
+            for rel in expected:
+                self.assertTrue((env_out / rel).is_file(), f"env-flagged staging must include {rel}")
+            self.assertEqual(app_resources.main(["--platform", "windows", "check", str(env_out)]), 0)
+
+    def test_windows_zip_packaging_respects_cpui_font_flag_without_cpui_binary(self):
         import importlib
         import types
         from unittest.mock import patch
@@ -126,23 +173,44 @@ class AppResourcesTests(unittest.TestCase):
         tqdm_stub.tqdm = lambda iterable, **_: iterable
         with patch.dict(sys.modules, {"tqdm": sys.modules.get("tqdm", tqdm_stub)}):
             zip_tool = importlib.import_module("zip")
-            stage_root = self.base / "win_pkg"
-            internal = stage_root / "_internal"
-            self.assertEqual(app_resources.stage(internal, "windows", _build(self.base / "wb", "windows"), ROOT), [])
-            fake_exe = stage_root / "astarot.exe"
-            fake_exe.write_bytes(b"MZfake")
-            fake_manifest = stage_root / "astarot.vrmanifest"
-            fake_manifest.write_text("{}", encoding="utf-8")
+            for include_fonts in (False, True):
+                label = "flagged" if include_fonts else "default"
+                stage_root = self.base / f"win_pkg_{label}"
+                internal = stage_root / "_internal"
+                self.assertEqual(
+                    app_resources.stage(
+                        internal,
+                        "windows",
+                        _build(self.base / f"wb_{label}", "windows"),
+                        ROOT,
+                        include_cpui_fonts=include_fonts,
+                    ),
+                    [],
+                )
+                fake_exe = stage_root / "astarot.exe"
+                fake_exe.write_bytes(b"MZfake")
+                fake_manifest = stage_root / "astarot.vrmanifest"
+                fake_manifest.write_text("{}", encoding="utf-8")
 
-            archive_path = self.base / "ASTAROT.zip"
-            zip_tool.zip_files_and_directory(str(archive_path), [str(fake_exe), str(fake_manifest)], [str(internal)])
-        with zipfile.ZipFile(archive_path) as archive:
-            names = set(archive.namelist())
-        self.assertIn("_internal/fonts/NotoSansJP[wght].ttf", names)
-        self.assertIn("_internal/licenses/noto-sans-jp/OFL.txt", names)
-        self.assertIn("_internal/licenses/noto-sans-jp/NOTICE.md", names)
-        # ADR-020 D5: CPUI binary remains disconnected from release packages.
-        self.assertFalse(any("astarot-app" in name for name in names))
+                archive_path = self.base / f"ASTAROT_{label}.zip"
+                zip_tool.zip_files_and_directory(
+                    str(archive_path),
+                    [str(fake_exe), str(fake_manifest)],
+                    [str(internal)],
+                )
+                with zipfile.ZipFile(archive_path) as archive:
+                    names = set(archive.namelist())
+                for rel in (
+                    "_internal/fonts/NotoSansJP[wght].ttf",
+                    "_internal/licenses/noto-sans-jp/OFL.txt",
+                    "_internal/licenses/noto-sans-jp/NOTICE.md",
+                ):
+                    if include_fonts:
+                        self.assertIn(rel, names, f"{label} ZIP must include {rel}")
+                    else:
+                        self.assertNotIn(rel, names, f"{label} ZIP must omit {rel}")
+                # ADR-020 D5: CPUI binary remains disconnected from release packages in both modes.
+                self.assertFalse(any("astarot-app" in name for name in names))
 
     def test_a_missing_engine_is_reported(self):
         build = self.base / "build"
