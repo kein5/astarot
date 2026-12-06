@@ -880,7 +880,7 @@ mod tests {
                 min_installed_maps: 1,
                 max_installed_maps: 1,
                 root_visual: 0x21,
-                backing_stores: BackingStore::NEVER,
+                backing_stores: BackingStore::NOT_USEFUL,
                 save_unders: false,
                 root_depth: 24,
                 allowed_depths: vec![
