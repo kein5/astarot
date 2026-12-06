@@ -1119,6 +1119,15 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
                     send(&mut ws, "conversation.item.input_audio_transcription.delta", json!({ "item_id": "blocker_1", "delta": "hold" }));
                     send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "exp_1" }));
                     send(&mut ws, "conversation.item.input_audio_transcription.delta", json!({ "item_id": "exp_1", "delta": "par" }));
+                    // Empty final queued right after `exp_1`'s delta: `Session::stream` runs
+                    // `final_waited` (invoking the diagnostics clock) only after `exp_1` has
+                    // already been stamped with `received` and pushed into the mailbox.
+                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "probe_1" }));
+                    send(
+                        &mut ws,
+                        "conversation.item.input_audio_transcription.completed",
+                        json!({ "item_id": "probe_1", "transcript": "", "stop": "complete", "languages": [{ "code": "ja" }] }),
+                    );
                 }
                 Some("input_audio_buffer.append") if stage == 1 && send_late_final_rx.try_recv().is_ok() => {
                     stage = 2;
@@ -1139,9 +1148,18 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
         }
     });
 
+    let (probe_seen_tx, probe_seen_rx) = channel::<()>();
+    let mut options = session_options(&base);
+    options.diagnostics = Some(astarot_transcription::diagnostics::Diagnostics::with_clock(
+        Arc::new(move || {
+            let _ = probe_seen_tx.send(());
+            0.0
+        }),
+        Arc::new(|_| {}),
+    ));
     let session = Session::new(
         Source::Mic,
-        session_options(&base),
+        options,
         endpoint("alsa.mic", "Audio/Source"),
         Arc::new(FakeCapture::new()),
     );
@@ -1155,6 +1173,9 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
     let published = Arc::new(Mutex::new(Vec::<Value>::new()));
     let processed = Arc::new(Mutex::new(Vec::<String>::new()));
     let hold_blocker = Arc::new(AtomicBool::new(true));
+    let (read_blocked_tx, read_blocked_rx) = channel::<()>();
+    let (release_read_tx, release_read_rx) = channel::<()>();
+    let release_read_rx = Arc::new(Mutex::new(release_read_rx));
     let pub_log = Arc::clone(&published);
     let proc_log = Arc::clone(&processed);
     let hold_flag = Arc::clone(&hold_blocker);
@@ -1162,10 +1183,11 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
     let delivery = Delivery::new(
         session,
         Arc::new(move |update: &Update| {
-            // Block `Delivery::read` for > FINAL_WINDOW (2s) on `blocker_1` so `exp_1`'s queued
-            // partial expires in `read` and records `exp_1` in `Delivery::terminal`.
+            // Pause `Delivery::read` on `blocker_1` until the test confirms `exp_1` is in
+            // `Session`'s mailbox and has aged past FINAL_WINDOW (2s).
             if update.item_id == "blocker_1" && hold_flag.swap(false, Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(2200));
+                let _ = read_blocked_tx.send(());
+                let _ = release_read_rx.lock().unwrap().recv();
             }
             let log = Arc::clone(&pub_log);
             let procs = Arc::clone(&proc_log);
@@ -1187,6 +1209,15 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
         Box::new(|| {}),
     );
     delivery.start().unwrap();
+
+    read_blocked_rx.recv_timeout(Duration::from_secs(5)).expect("Delivery::read paused on blocker_1");
+    probe_seen_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("Session queued exp_1 and moved on to probe_1");
+    // `exp_1.received` was already stamped before `probe_1` ran, so sleeping 2.05s from here
+    // guarantees `exp_1` has exceeded FINAL_WINDOW (2s) before `Delivery::read` pops it.
+    std::thread::sleep(Duration::from_millis(2050));
+    release_read_tx.send(()).unwrap();
 
     eventually_within(
         "expired partial for exp_1 discarded at read",
