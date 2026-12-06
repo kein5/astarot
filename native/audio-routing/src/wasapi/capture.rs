@@ -366,7 +366,9 @@ impl Capture for WasapiCapture {
             }
             drop(stream);
             drop(_com);
-            if let Some(error) = read_error {
+            if let Some(error) = read_error
+                && !stop.load(Ordering::SeqCst)
+            {
                 (callbacks.on_error)(error.code());
                 if let Some(cause) = error.cause() {
                     astarot_error_codes::report_cause(error.code(), cause);

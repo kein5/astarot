@@ -639,13 +639,14 @@ impl Core {
                 legacy.recorder = Some(recorder);
                 Ok(Reconfigured::Running { device, previous: shown_previous.or(Some(requested)) })
             }
-            Err(failure) => {
+            Err(open_err) => {
                 legacy.transcript = false;
                 legacy.energy = false;
                 drop(legacy);
                 self.step(&format!("{}: the recorder could not open a device", source.as_str()));
                 self.disable_after_pipeline_error(source);
-                self.notify("transcription_recognition_error", Self::failure_payload(source, failure));
+                self.notify("transcription_recognition_error", Self::failure_payload(source, open_err.failure));
+                open_err.report_causes();
                 Err(StartError::Device)
             }
         }

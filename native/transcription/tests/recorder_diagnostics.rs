@@ -147,7 +147,10 @@ fn recorder_open_and_read_failures_report_wasapi_hresult_causes() {
     let err = Recorder::start(&platform, Source::Mic, &candidates, settings(), None, false, None, Arc::clone(&noop_events))
         .err()
         .expect("all candidates failed");
-    assert_eq!(err, Failure::OPEN);
+    assert_eq!(err.failure, Failure::OPEN);
+    // Start must not synchronously write to the sink before returning to the caller.
+    assert!(lines.take().is_empty());
+    err.report_causes();
     assert_eq!(
         lines.take(),
         vec!["AUDIO_OPEN_ERROR: audio_routing.wasapi_capture: initialize_failed (os error -2147024891)"]
@@ -166,7 +169,9 @@ fn recorder_open_and_read_failures_report_wasapi_hresult_causes() {
     let err = Recorder::start(&platform, Source::Mic, &candidates, settings(), None, false, None, Arc::clone(&noop_events))
         .err()
         .expect("all candidates failed");
-    assert_eq!(err, Failure::OPEN);
+    assert_eq!(err.failure, Failure::OPEN);
+    assert!(lines.take().is_empty());
+    err.report_causes();
     assert_eq!(
         lines.take(),
         vec![
@@ -190,7 +195,9 @@ fn recorder_open_and_read_failures_report_wasapi_hresult_causes() {
     let err = Recorder::start(&platform, Source::Mic, &candidates[..1], settings(), None, false, None, Arc::clone(&noop_events))
         .err()
         .expect("single candidate failed");
-    assert_eq!(err, Failure::OPEN);
+    assert_eq!(err.failure, Failure::OPEN);
+    assert!(lines.take().is_empty());
+    err.report_causes();
     assert_eq!(
         lines.take(),
         vec!["AUDIO_OPEN_ERROR: transcription.recorder.capture: asr_capture_endpoint_missing"]
@@ -201,7 +208,9 @@ fn recorder_open_and_read_failures_report_wasapi_hresult_causes() {
     let err = Recorder::start(&platform, Source::Mic, &[], settings(), None, false, None, Arc::clone(&noop_events))
         .err()
         .expect("no candidates");
-    assert_eq!(err, Failure::OPEN);
+    assert_eq!(err.failure, Failure::OPEN);
+    assert!(lines.take().is_empty());
+    err.report_causes();
     assert_eq!(lines.take(), vec!["AUDIO_OPEN_ERROR: transcription.recorder.capture: no_candidates"]);
 
     // 6. Mid-stream read error carrying a WASAPI HRESULT cause reports Event::Failed BEFORE
