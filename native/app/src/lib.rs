@@ -505,4 +505,28 @@ mod tests {
         );
         config.close();
     }
+
+    #[test]
+    fn cpui_014_overlay_window_options_are_configurable_without_changing_defaults() {
+        // Default main window options must keep standard decorations and non-transparent behavior.
+        let defaults = Options::new(MAIN_WINDOW_TITLE);
+        assert!(defaults.decorations);
+        assert!(!defaults.transparent);
+        assert!(!defaults.click_through);
+        assert!(!defaults.skip_taskbar);
+        assert!(defaults.focused);
+
+        // New cpui 0.1.4 overlay window builders must be callable from ASTAROT.
+        let overlay = Options::new("ASTAROT Caption Overlay")
+            .decorations(false)
+            .transparent(true)
+            .click_through(true)
+            .skip_taskbar(true)
+            .focused(false);
+        assert!(!overlay.decorations);
+        assert!(overlay.transparent);
+        assert!(overlay.click_through);
+        assert!(overlay.skip_taskbar);
+        assert!(!overlay.focused);
+    }
 }

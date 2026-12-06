@@ -330,6 +330,7 @@ impl SegalTheme {
             font_size_sm: self.typography.description,
             font_size_heading: self.typography.heading,
             font_size_title: self.typography.display,
+            text_scale: 1.0,
             radius_sm: self.radii.small,
             radius: self.radii.control,
             radius_lg: self.radii.group,
