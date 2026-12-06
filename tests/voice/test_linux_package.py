@@ -82,6 +82,16 @@ def test_check_tree_enforces_cpui_font_flag(tmp_path):
     with pytest.raises(ValueError, match='Unexpected CPUI font'):
         check_tree(root, require_runtime=True, include_cpui_fonts=False)
 
+    # Extra undeclared files inside `_internal/fonts/` or `_internal/licenses/noto-sans-jp/`
+    # must be rejected even when `--include-cpui-fonts` is enabled.
+    stray = root / '_internal/fonts/stray.ttf'
+    stray.write_bytes(b'stray')
+    with pytest.raises(ValueError, match='stray.ttf'):
+        check_tree(root, require_runtime=True, include_cpui_fonts=True)
+    with pytest.raises(ValueError, match='stray.ttf'):
+        check_tree(root, require_runtime=True, include_cpui_fonts=False)
+    stray.unlink()
+
 
 def test_inspect_tar_and_cli_enforce_cpui_font_flag(tmp_path):
     from tools.linux_package import CPUI_FONT_RUNTIME, main as linux_package_main
@@ -108,6 +118,17 @@ def test_inspect_tar_and_cli_enforce_cpui_font_flag(tmp_path):
     linux_package_main([str(flagged_tar), '--include-cpui-fonts'])
     with pytest.raises(ValueError, match='Unexpected CPUI font'):
         linux_package_main([str(flagged_tar), '--no-include-cpui-fonts'])
+
+    stray_dir = tmp_path / 'with_stray'
+    stray_dir.mkdir()
+    stray_tar = tar_with(
+        stray_dir,
+        flagged_entries + [('ASTAROT/_internal/licenses/noto-sans-jp/extra.txt', tarfile.REGTYPE, '')],
+    )
+    with pytest.raises(ValueError, match='extra.txt'):
+        inspect_tar(stray_tar, include_cpui_fonts=True)
+    with pytest.raises(ValueError, match='extra.txt'):
+        inspect_tar(stray_tar, include_cpui_fonts=False)
 
 
 def test_pack_requires_complete_runtime(tmp_path):
