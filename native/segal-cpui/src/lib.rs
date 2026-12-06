@@ -19,7 +19,7 @@ pub mod tokens;
 
 pub use components::{
     NARROW_BREAKPOINT, ReadoutTone, section_header, setting_group, setting_row,
-    setting_row_label_width, status_readout,
+    setting_row_label_width, setting_row_with_focus, status_readout,
 };
 pub use fonts::{
     DEFAULT_LINUX_UI_FONTS, DEFAULT_MACOS_UI_FONTS, DEFAULT_MONO_FONTS, DEFAULT_WINDOWS_UI_FONTS,

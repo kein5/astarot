@@ -6,7 +6,8 @@
 //! - Domain layout shells (`setting_group`, `setting_row`, `status_readout`, `section_header`)
 //!   live here so ASTAROT's spacing, borders, and narrow-width stacking rules stay consistent.
 
-use cpui::{FontWeight, Ui};
+use cpui::accesskit::Role;
+use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side, Ui, Widget};
 
 use crate::tokens::SegalTheme;
 
@@ -14,10 +15,10 @@ use crate::tokens::SegalTheme;
 /// (`DESIGN.md`: "Field labels stack below 700px").
 pub const NARROW_BREAKPOINT: f32 = 700.0;
 
-const MIN_LABEL_WIDTH_AT_100: f32 = 300.0;
-const MAX_LABEL_WIDTH_AT_100: f32 = 380.0;
-const MIN_CONTROL_WIDTH_AT_100: f32 = 240.0;
-const LABEL_WIDTH_RATIO: f32 = 0.42;
+const MIN_LABEL_WIDTH_AT_100: f32 = 220.0;
+const MAX_LABEL_WIDTH_AT_100: f32 = 280.0;
+const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
+const LABEL_WIDTH_RATIO: f32 = 0.34;
 
 /// Computes the label column width (logical px) for a two-column [`setting_row`], or returns
 /// `None` when the row should stack vertically.
@@ -53,17 +54,178 @@ pub enum ReadoutTone {
     Failed,
 }
 
-/// Top-level page or section heading with an optional muted subtitle.
+/// Shows a tooltip bubble anchored to `anchor` when triggered by keyboard focus.
+///
+/// Mirrors CPUI's built-in hover tooltip styling (`Theme::tooltip` / `tooltip_foreground`) and
+/// exposes `Role::Tooltip` to AccessKit so keyboard users get the same explanation as pointer hover.
+/// Opens above the anchor in stacked narrow layouts (`DESIGN.md`: does not cover the control below).
+fn show_focus_tooltip(
+    ui: &mut Ui<'_>,
+    anchor: Rect,
+    text: &str,
+    max_width: Option<f32>,
+    above: bool,
+) {
+    if anchor.w <= 0.0 || anchor.h <= 0.0 {
+        return;
+    }
+    let t = ui.theme();
+    let place = if above {
+        Place::Anchored {
+            anchor,
+            side: Side::Top,
+            align: Align::Start,
+        }
+    } else {
+        Place::Below(anchor)
+    };
+    const PAD_X: f32 = 8.0;
+    let constrained_text_w = max_width.and_then(|limit| {
+        let inner = (limit - PAD_X * 2.0).max(0.0);
+        let natural = ui.font_system().measure(Font::ui(t.font_size_sm), text).ceil();
+        (natural > inner).then_some(inner)
+    });
+    let mut overlay = ui
+        .overlay(place)
+        .px(PAD_X)
+        .py(4.0)
+        .bg(t.tooltip)
+        .rounded(t.radius_sm);
+    if let Some(limit) = max_width {
+        overlay = overlay.max_w(limit);
+    }
+    overlay.children(|ui| {
+        let mut tip = ui
+            .text(text)
+            .text_sm()
+            .text_color(t.tooltip_foreground)
+            .aria_role(Role::Tooltip);
+        if let Some(w) = constrained_text_w {
+            tip = tip.w(w);
+        }
+        drop(tip);
+    });
+}
+
+/// Hoverable text with a trailing info icon so [`cpui::Element::tooltip`] attaches to a real
+/// interactive container (`children_with_response` registers in `ctx.widgets`, unlike plain
+/// non-selectable `ui.text`), while constraining long labels so they wrap inside the remaining
+/// column width without pushing or clipping the info icon.
+struct TooltipLabel<'a> {
+    text: &'a str,
+    description: &'a str,
+    text_size: f32,
+    font_weight: FontWeight,
+    text_color: Color,
+    fixed_width: Option<f32>,
+    fill_width: bool,
+    icon_size: f32,
+    icon_color: Color,
+    icon_gap: f32,
+    focusable_icon: bool,
+    icon_focused: Option<&'a mut bool>,
+}
+
+impl Widget for TooltipLabel<'_> {
+    fn show(mut self, ui: &mut Ui<'_>) -> Response {
+        let reserved_icon = self.icon_size + self.icon_gap;
+        let max_text_width = match self.fixed_width {
+            Some(width) => Some((width - reserved_icon).max(0.0)),
+            None => {
+                let avail = ui.available_width();
+                (avail > 0.0).then(|| (avail - reserved_icon).max(0.0))
+            }
+        };
+        let text_font = Font::ui(self.text_size).weight(self.font_weight);
+        let natural_width = ui.font_system().measure(text_font, self.text).ceil();
+        let constrained_width = max_text_width.filter(|&max_w| natural_width > max_w);
+
+        let row = match self.fixed_width {
+            Some(width) => ui.row().w(width).overflow_hidden(),
+            None if self.fill_width => ui.row().w_fill(),
+            None => ui.row(),
+        }
+        .gap(self.icon_gap)
+        .items_center();
+
+        let (_, response) = row.children_with_response(|ui| {
+            let mut label_el = ui
+                .text(self.text)
+                .text_size(self.text_size)
+                .font_weight(self.font_weight)
+                .text_color(self.text_color);
+            if let Some(w) = constrained_width {
+                label_el = label_el.w(w);
+            }
+            drop(label_el);
+
+            let icon_size = self.icon_size;
+            let icon_color = self.icon_color;
+            let aria_label = format!("{}: {}", self.text, self.description);
+            let mut icon = ui
+                .canvas(icon_size, icon_size)
+                .rounded(icon_size * 0.5)
+                .aria_label(aria_label);
+            icon = if self.focusable_icon {
+                icon.focusable().aria_role(Role::Button)
+            } else {
+                icon.aria_role(Role::Note)
+            };
+            let icon_resp = icon.paint(|p| {
+                let color = if p.response().focused() || p.response().hovered() {
+                    p.theme().foreground
+                } else {
+                    icon_color
+                };
+                p.icon(
+                    IconName::Info,
+                    Rect::new(0.0, 0.0, icon_size, icon_size),
+                    color,
+                );
+            });
+            if let Some(slot) = self.icon_focused.as_deref_mut() {
+                *slot = icon_resp.focused();
+            }
+        });
+        response
+    }
+}
+
+/// Top-level page or section heading with an optional tooltip subtitle.
+///
+/// The subtitle is exposed via CPUI's `.tooltip(...)` on pointer hover, via a keyboard-focusable
+/// info mark (`DESIGN.md`: "a heading's mark takes focus itself"), and in the info mark's
+/// AccessKit label even before hover or focus.
 pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle: Option<&str>) {
-    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        ui.text(title)
-            .text_size(theme.typography.heading)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.palette.text);
-        if let Some(sub) = subtitle {
-            ui.text(sub)
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.description_text);
+    ui.row().w_fill().items_center().children(|ui| match subtitle {
+        Some(sub) => {
+            let mut info_focused = false;
+            let widget = TooltipLabel {
+                text: title,
+                description: sub,
+                text_size: theme.typography.heading,
+                font_weight: FontWeight::SEMIBOLD,
+                text_color: theme.palette.text,
+                fixed_width: None,
+                fill_width: false,
+                icon_size: theme.typography.body,
+                icon_color: theme.palette.description_text,
+                icon_gap: theme.spacing.xsmall + 2.0,
+                focusable_icon: true,
+                icon_focused: Some(&mut info_focused),
+            };
+            let label_resp = ui.add(widget).tooltip(sub).response();
+            if info_focused && !label_resp.hovered() {
+                let avail = ui.available_width();
+                let max_w = (avail > 0.0).then_some(avail);
+                show_focus_tooltip(ui, label_resp.rect(), sub, max_w, false);
+            }
+        }
+        None => {
+            ui.text(title)
+                .text_size(theme.typography.heading)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.palette.text);
         }
     });
 }
@@ -92,10 +254,14 @@ pub fn setting_group(
         });
 }
 
-/// One settings row with a label, optional description, and right-aligned control.
+/// One settings row with a label, optional tooltip description, and right-aligned control.
 ///
-/// Automatically stacks the control under the label when the available width is narrower than
-/// [`NARROW_BREAKPOINT`] or too tight for a scaled two-column layout.
+/// The optional `description` is exposed via CPUI's `.tooltip(...)` on pointer hover, via a
+/// focusable info mark for keyboard users, and in AccessKit before hover. Callers that want
+/// focusing the row's own control to reveal the tooltip without adding an extra Tab stop on the
+/// info mark can use [`setting_row_with_focus`]. Automatically stacks the control under the label
+/// when the available width is narrower than [`NARROW_BREAKPOINT`] or too tight for a scaled
+/// two-column layout.
 pub fn setting_row(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -103,28 +269,93 @@ pub fn setting_row(
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>),
 ) {
-    match setting_row_label_width(ui.available_width(), theme) {
+    render_setting_row(ui, theme, label, description, true, |ui| {
+        control(ui);
+        false
+    });
+}
+
+/// One settings row whose optional tooltip description opens on pointer hover over the label AND
+/// while any control rendered by `control` reports keyboard focus (`Response::focused()`).
+///
+/// Keeps Tab order strictly on the setting controls (matching `DESIGN.md`: the tooltip opens while
+/// the pointer is on the label and while the row has keyboard focus) while keeping the description
+/// in the AccessKit tree before hover.
+pub fn setting_row_with_focus(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    description: Option<&str>,
+    control: impl FnOnce(&mut Ui<'_>) -> bool,
+) {
+    render_setting_row(ui, theme, label, description, false, control);
+}
+
+fn render_setting_row(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    description: Option<&str>,
+    focusable_info: bool,
+    control: impl FnOnce(&mut Ui<'_>) -> bool,
+) {
+    let label_width = setting_row_label_width(ui.available_width(), theme);
+    let stacked = label_width.is_none();
+    let mut info_focused = false;
+    let mut label_resp: Option<Response> = None;
+    let mut control_focused = false;
+
+    match label_width {
         None => {
             ui.column()
                 .w_fill()
-                .py(2.0)
+                .py(theme.spacing.xsmall)
                 .gap(theme.spacing.xsmall)
                 .children(|ui| {
-                    row_label(ui, theme, label, description, None);
-                    control(ui);
+                    label_resp = row_label(
+                        ui,
+                        theme,
+                        label,
+                        description,
+                        None,
+                        focusable_info,
+                        &mut info_focused,
+                    );
+                    control_focused = control(ui);
                 });
         }
-        Some(label_width) => {
+        Some(width) => {
             ui.row()
                 .w_fill()
-                .py(2.0)
+                .py(theme.spacing.xsmall)
                 .gap(theme.spacing.medium)
                 .items_center()
                 .children(|ui| {
-                    row_label(ui, theme, label, description, Some(label_width));
-                    control(ui);
+                    label_resp = row_label(
+                        ui,
+                        theme,
+                        label,
+                        description,
+                        Some(width),
+                        focusable_info,
+                        &mut info_focused,
+                    );
+                    control_focused = control(ui);
                 });
         }
+    }
+
+    if let (Some(desc), Some(resp)) = (description, label_resp)
+        && (info_focused || control_focused)
+        && !resp.hovered()
+    {
+        // Cap width to the label column in two-column layouts so a long focus tooltip never
+        // extends over an adjacent open Select dropdown menu.
+        let max_w = label_width.or_else(|| {
+            let avail = ui.available_width();
+            (avail > 0.0).then_some(avail)
+        });
+        show_focus_tooltip(ui, resp.rect(), desc, max_w, stacked);
     }
 }
 
@@ -134,26 +365,44 @@ fn row_label(
     label: &str,
     description: Option<&str>,
     fixed_width: Option<f32>,
-) {
-    let col = match fixed_width {
-        None => ui.column().w_fill(),
-        Some(width) => ui.column().w(width),
-    };
-    // `.w_fill()` on each text node binds wrapping to the label column's width rather than
-    // letting an unbroken token's `min_content` width overflow across the row gap into the control.
-    col.gap(2.0).children(|ui| {
-        ui.text(label)
-            .w_fill()
-            .text_size(theme.typography.body)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.palette.text);
-        if let Some(desc) = description {
-            ui.text(desc)
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.description_text);
+    focusable_icon: bool,
+    info_focused: &mut bool,
+) -> Option<Response> {
+    let icon_size = (theme.typography.description + 2.0).max(12.0);
+    let icon_gap = theme.spacing.xsmall + 2.0;
+    match description {
+        Some(desc) => {
+            let widget = TooltipLabel {
+                text: label,
+                description: desc,
+                text_size: theme.typography.body,
+                font_weight: FontWeight::MEDIUM,
+                text_color: theme.palette.text,
+                fixed_width,
+                fill_width: fixed_width.is_none(),
+                icon_size,
+                icon_color: theme.palette.description_text,
+                icon_gap,
+                focusable_icon,
+                icon_focused: Some(info_focused),
+            };
+            Some(ui.add(widget).tooltip(desc).response())
         }
-    });
+        None => {
+            let col = match fixed_width {
+                None => ui.column().w_fill(),
+                Some(width) => ui.column().w(width).overflow_hidden(),
+            };
+            col.children(|ui| {
+                ui.text(label)
+                    .w_fill()
+                    .text_size(theme.typography.body)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.palette.text);
+            });
+            None
+        }
+    }
 }
 
 /// Environment/status readout modeled after `DESIGN.md`'s `env-readout` (surface card with a
@@ -257,23 +506,240 @@ mod tests {
         assert_eq!(setting_row_label_width(699.0, &normal), None);
         // 860 logical px window (1077 physical px at 125% DPI) has ~802 px inside the group card.
         let at_860_inner = setting_row_label_width(802.0, &normal).expect("two-column at 802px");
-        assert!((300.0..=380.0).contains(&at_860_inner));
+        assert!((220.0..=280.0).contains(&at_860_inner));
         // Wide window caps label width so the control keeps generous horizontal room.
-        assert_eq!(setting_row_label_width(1400.0, &normal), Some(380.0));
+        assert_eq!(setting_row_label_width(1400.0, &normal), Some(280.0));
         // High UI scaling on a compact window stacks rather than crushing label/control.
         let high_scale = SegalTheme::dark_studio().with_ui_scaling(150);
-        assert_eq!(setting_row_label_width(802.0, &high_scale), None);
+        assert_eq!(setting_row_label_width(720.0, &high_scale), None);
         assert!(setting_row_label_width(1280.0, &high_scale).is_some());
+    }
+
+    #[test]
+    fn descriptions_render_in_tooltips_not_inline() {
+        use cpui::Key;
+        use cpui::accesskit::Role;
+        use std::time::{Duration, Instant};
+
+        const HEADER_SUBTITLE: &str = "既存コアの設定をプロセス内で直接読み書きします";
+        const ROW1_DESC: &str =
+            "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）";
+        const ROW2_DESC: &str = "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）";
+
+        struct TooltipHarness {
+            theme: SegalTheme,
+            dev: String,
+            compute: String,
+            dev_opts: Vec<(String, String)>,
+            compute_opts: Vec<(String, String)>,
+            header_rect: cpui::Rect,
+            row1_rect: cpui::Rect,
+            row2_rect: cpui::Rect,
+        }
+
+        impl App for TooltipHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(12.0).gap(6.0).children(|ui| {
+                    let (_, h) = ui.column().w_fill().children_with_response(|ui| {
+                        section_header(ui, &self.theme, "ASTAROT 設定（CPUI 基盤）", Some(HEADER_SUBTITLE));
+                    });
+                    self.header_rect = h.rect();
+                    setting_group(ui, &self.theme, "翻訳・日本語入力", |ui| {
+                        let (_, r1) = ui.column().w_fill().children_with_response(|ui| {
+                            setting_row_with_focus(
+                                ui,
+                                &self.theme,
+                                "翻訳演算デバイス",
+                                Some(ROW1_DESC),
+                                |ui| {
+                                    ui.select(&mut self.dev, &self.dev_opts)
+                                        .w_fill()
+                                        .aria_label(format!("翻訳演算デバイス — {ROW1_DESC}"))
+                                        .response()
+                                        .focused()
+                                },
+                            );
+                        });
+                        self.row1_rect = r1.rect();
+                        let (_, r2) = ui.column().w_fill().children_with_response(|ui| {
+                            setting_row_with_focus(
+                                ui,
+                                &self.theme,
+                                "計算精度",
+                                Some(ROW2_DESC),
+                                |ui| {
+                                    ui.select(&mut self.compute, &self.compute_opts)
+                                        .w_fill()
+                                        .aria_label(format!("計算精度 — {ROW2_DESC}"))
+                                        .response()
+                                        .focused()
+                                },
+                            );
+                        });
+                        self.row2_rect = r2.rect();
+                    });
+                });
+            }
+        }
+
+        let tooltip_text = |ctx: &mut Context| -> Option<String> {
+            let nodes = ctx.accessibility().nodes;
+            let (_, tip) = nodes.iter().find(|(_, n)| n.role() == Role::Tooltip)?;
+            if let Some(val) = tip.value() {
+                return Some(val.to_owned());
+            }
+            nodes
+                .iter()
+                .filter(|(id, _)| tip.children().contains(id))
+                .filter_map(|(_, n)| n.value())
+                .next()
+                .map(str::to_owned)
+        };
+        let has_inline_text = |ctx: &mut Context, needle: &str| -> bool {
+            ctx.accessibility()
+                .nodes
+                .iter()
+                .any(|(_, n)| n.role() == Role::Label && n.value() == Some(needle))
+        };
+        let has_accessible_description = |ctx: &mut Context, needle: &str| -> bool {
+            ctx.accessibility().nodes.iter().any(|(_, n)| {
+                n.role() != Role::Tooltip
+                    && (n.label().is_some_and(|l| l.contains(needle))
+                        || n.description().is_some_and(|d| d.contains(needle)))
+            })
+        };
+
+        let theme = SegalTheme::dark_studio();
+        let font_set = crate::FontConfig::default().to_cpui_font_set();
+        let mut target = Offscreen::with_fonts(860.0, 400.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = TooltipHarness {
+            theme,
+            dev: "cpu:0".to_string(),
+            compute: "int8".to_string(),
+            dev_opts: vec![("cpu:0".to_string(), "cpu (cpu:0)".to_string())],
+            compute_opts: vec![("int8".to_string(), "int8".to_string())],
+            header_rect: cpui::Rect::default(),
+            row1_rect: cpui::Rect::default(),
+            row2_rect: cpui::Rect::default(),
+        };
+
+        let t0 = Instant::now();
+        let frame_at = |ctx: &mut Context, target: &mut Offscreen, app: &mut TooltipHarness, ms: u64| {
+            ctx.input.time = Some(t0 + Duration::from_millis(ms));
+            ctx.frame(target, app)
+        };
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 0);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
+
+        // Before hover/focus: descriptions are NOT rendered inline and no tooltip popup is open,
+        // yet assistive technology can still read every description via accessible labels.
+        assert!(!has_inline_text(&mut ctx, HEADER_SUBTITLE));
+        assert!(!has_inline_text(&mut ctx, ROW1_DESC));
+        assert!(!has_inline_text(&mut ctx, ROW2_DESC));
+        assert_eq!(tooltip_text(&mut ctx), None);
+        assert!(has_accessible_description(&mut ctx, HEADER_SUBTITLE));
+        assert!(has_accessible_description(&mut ctx, ROW1_DESC));
+        assert!(has_accessible_description(&mut ctx, ROW2_DESC));
+
+        // Keyboard focus: Tab 1 focuses section_header's info mark -> shows header subtitle tooltip.
+        ctx.input.push_key(Key::Tab);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 24);
+        assert_eq!(
+            tooltip_text(&mut ctx).as_deref(),
+            Some(HEADER_SUBTITLE),
+            "focusing section_header info mark should reveal subtitle tooltip"
+        );
+
+        // Tab 2 focuses row 1's Select control -> shows row 1 description tooltip constrained
+        // to the label column so it never overlaps the adjacent Select dropdown menu.
+        ctx.input.push_key(Key::Tab);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 32);
+        assert_eq!(
+            tooltip_text(&mut ctx).as_deref(),
+            Some(ROW1_DESC),
+            "focusing row 1 control should reveal row 1 tooltip"
+        );
+        {
+            let tree = ctx.accessibility();
+            let tip_bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Tooltip)
+                .and_then(|(_, n)| n.bounds())
+                .expect("focus tooltip bounds");
+            let select_bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == Role::ComboBox
+                        && n.label().is_some_and(|l| l.contains("翻訳演算デバイス"))
+                })
+                .and_then(|(_, n)| n.bounds())
+                .expect("row 1 select bounds");
+            assert!(
+                tip_bounds.x1 <= select_bounds.x0 - theme.spacing.medium as f64 + 1.0,
+                "focus tooltip must stay within label column and not overlap Select: tip={tip_bounds:?}, select={select_bounds:?}"
+            );
+        }
+
+        // Tab 3 focuses row 2's Select control -> switches to row 2 description tooltip.
+        ctx.input.push_key(Key::Tab);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 40);
+        assert_eq!(
+            tooltip_text(&mut ctx).as_deref(),
+            Some(ROW2_DESC),
+            "focusing row 2 control should reveal row 2 tooltip"
+        );
+
+        // Reset focus by clicking neutral background, then verify pointer hover path still works.
+        ctx.input.pointer = Some((4.0, 4.0));
+        ctx.input.pressed = true;
+        ctx.input.down = true;
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 48);
+        ctx.input.pressed = false;
+        ctx.input.down = false;
+        ctx.input.released = true;
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 56);
+        ctx.input.released = false;
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 64);
+        assert_eq!(tooltip_text(&mut ctx), None);
+
+        // Hover row 1's label: stays hidden before TOOLTIP_DELAY, then shows exact description.
+        ctx.input.pointer = Some((app.row1_rect.x + 24.0, app.row1_rect.y + app.row1_rect.h * 0.5));
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 80);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 96);
+        assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");
+
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 300);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(ROW1_DESC));
+
+        // Moving to row 2 within the warm window switches immediately to row 2's description.
+        ctx.input.pointer = Some((app.row2_rect.x + 24.0, app.row2_rect.y + app.row2_rect.h * 0.5));
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 316);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 332);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(ROW2_DESC));
+
+        // Hovering section_header shows its subtitle in a tooltip.
+        ctx.input.pointer = Some((
+            app.header_rect.x + 24.0,
+            app.header_rect.y + app.header_rect.h * 0.5,
+        ));
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 348);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 364);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(HEADER_SUBTITLE));
     }
 
     #[test]
     fn long_unbroken_description_never_touches_adjacent_select_control() {
         use cpui::Rect;
+        use cpui::accesskit::Role;
 
         struct ComputeDeviceRowHarness {
             theme: SegalTheme,
             selected: String,
             options: Vec<(String, String)>,
+            label: &'static str,
             description: &'static str,
             row_rect: Rect,
             control_rect: Rect,
@@ -289,7 +755,7 @@ mod tests {
                             setting_row(
                                 ui,
                                 &self.theme,
-                                "翻訳演算デバイス",
+                                self.label,
                                 Some(self.description),
                                 |ui| {
                                     let resp = ui
@@ -306,14 +772,22 @@ mod tests {
             }
         }
 
-        let descriptions = [
-            "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
-            "非常に長い識別子（VERY_LONG_UNBROKEN_SETTING_KEY_NAME_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
+        let cases = [
+            (
+                "翻訳演算デバイス",
+                "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
+                false,
+            ),
+            (
+                "翻訳演算デバイス（VERY_LONG_UNBROKEN_LABEL_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
+                "非常に長い識別子（VERY_LONG_UNBROKEN_SETTING_KEY_NAME_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
+                true,
+            ),
         ];
 
         // Cover narrow stacked, breakpoint, default 860 (1077px @ 125% DPI), 1077 logical px, and wide.
         let font_set = crate::FontConfig::default().to_cpui_font_set();
-        for &desc in &descriptions {
+        for &(label, desc, expect_wrap_in_two_col) in &cases {
             for &scale in &[100_i64, 125, 150] {
                 let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
                 for &(width, dpi) in &[
@@ -331,6 +805,7 @@ mod tests {
                         theme,
                         selected: "cpu:0".to_string(),
                         options: vec![("cpu:0".to_string(), "cpu (cpu:0)".to_string())],
+                        label,
                         description: desc,
                         row_rect: Rect::default(),
                         control_rect: Rect::default(),
@@ -341,9 +816,45 @@ mod tests {
                     let out = ctx.frame(&mut target, &mut app);
                     assert!(out.drawn);
 
+                    let tree = ctx.accessibility();
+                    let label_bounds = tree
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label))
+                        .and_then(|(_, n)| n.bounds())
+                        .expect("label text bounds");
+                    let expected_aria = format!("{label}: {desc}");
+                    let icon_bounds = tree
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.label() == Some(expected_aria.as_str()))
+                        .and_then(|(_, n)| n.bounds())
+                        .expect("info icon bounds");
+
                     let expected_label_w = setting_row_label_width(app.row_available, &theme);
                     match expected_label_w {
                         Some(label_w) => {
+                            let label_col_right = f64::from(app.row_rect.x + label_w);
+                            assert!(
+                                label_bounds.x1 <= label_col_right + 1.0,
+                                "label text overflowed column at width={width} dpi={dpi} scale={scale}: text_x1={}, col_right={label_col_right}",
+                                label_bounds.x1
+                            );
+                            assert!(
+                                icon_bounds.x0 >= label_bounds.x1 - 1.0
+                                    && icon_bounds.x1 <= label_col_right + 1.0
+                                    && (icon_bounds.x1 - icon_bounds.x0) >= 11.5,
+                                "info icon clipped or pushed outside label column at width={width} dpi={dpi} scale={scale}: icon={icon_bounds:?}, text_x1={}, col_right={label_col_right}",
+                                label_bounds.x1
+                            );
+                            if expect_wrap_in_two_col {
+                                assert!(
+                                    (label_bounds.y1 - label_bounds.y0) > f64::from(theme.typography.body) * 1.6,
+                                    "long label should wrap onto multiple lines instead of clipping horizontally at width={width} scale={scale}: height={}",
+                                    label_bounds.y1 - label_bounds.y0
+                                );
+                            }
+
                             let expected_control_x =
                                 app.row_rect.x + label_w + theme.spacing.medium;
                             assert!(
@@ -393,7 +904,13 @@ mod tests {
                             }
                         }
                         None => {
-                            // Stacked layout: control fills the row width underneath the label.
+                            // Stacked layout: both label and info icon stay inside row width,
+                            // and control fills the row width underneath the label.
+                            let row_right = f64::from(app.row_rect.x + app.row_rect.w);
+                            assert!(
+                                icon_bounds.x1 <= row_right + 1.0,
+                                "stacked info icon overflowed row width at width={width} scale={scale}: icon={icon_bounds:?}, row_right={row_right}"
+                            );
                             assert!(
                                 (app.control_rect.x - app.row_rect.x).abs() <= 1.0,
                                 "stacked control should align to row left at width={width} scale={scale}"

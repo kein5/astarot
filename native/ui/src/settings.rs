@@ -14,7 +14,7 @@ use astarot_platform::Platform;
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, UI_SCALING_MAX, UI_SCALING_MIN,
-    section_header, setting_group, setting_row, status_readout,
+    section_header, setting_group, setting_row_with_focus, status_readout,
 };
 use serde_json::Value;
 
@@ -1192,12 +1192,14 @@ impl SettingsApp {
                         status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
-                    setting_row(
+                    let desc = "手動操作でのみ開始します（起動時にマイクは自動有効化しません）";
+                    setting_row_with_focus(
                         ui,
                         theme,
                         "音声認識の開始／停止",
-                        Some("手動操作でのみ開始します（起動時にマイクは自動有効化しません）"),
+                        Some(desc),
                         |ui| {
+                            let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
                                 let can_start = snap.ready
                                     && !snap.mic_active
@@ -1205,180 +1207,196 @@ impl SettingsApp {
                                         snap.phase,
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
-                                if ui.button("開始").disabled(!can_start).clicked() {
+                                let start_resp = ui
+                                    .button("開始")
+                                    .disabled(!can_start)
+                                    .aria_label(format!("開始 — {desc}"))
+                                    .response();
+                                if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
-                                if ui.button("停止").clicked() {
+                                let stop_resp = ui
+                                    .button("停止")
+                                    .aria_label(format!("停止 — {desc}"))
+                                    .response();
+                                if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
-                                if ui.button("デバイス更新").clicked() {
+                                let refresh_resp = ui
+                                    .button("デバイス更新")
+                                    .aria_label(format!("デバイス更新 — {desc}"))
+                                    .response();
+                                if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
                                 }
+                                focused = start_resp.focused()
+                                    || stop_resp.focused()
+                                    || refresh_resp.focused();
                             });
+                            focused
                         },
                     );
 
-                    setting_row(
-                        ui,
-                        theme,
-                        "マイクデバイス",
-                        Some("「自動選択（OS 既定）」で既定マイクに追従、個別選択で手動固定"),
-                        |ui| {
-                            ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
-                                .w_fill();
-                        },
-                    );
+                    let desc = "「自動選択（OS 既定）」で既定マイクに追従、個別選択で手動固定";
+                    setting_row_with_focus(ui, theme, "マイクデバイス", Some(desc), |ui| {
+                        ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
+                            .w_fill()
+                            .aria_label(format!("マイクデバイス — {desc}"))
+                            .response()
+                            .focused()
+                    });
 
-                    setting_row(
+                    let desc = "翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え";
+                    setting_row_with_focus(
                         ui,
                         theme,
                         "出力・連携スイッチ",
-                        Some("翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え"),
+                        Some(desc),
                         |ui| {
+                            let mut focused = false;
                             ui.column().w_fill().gap(4.0).children(|ui| {
-                                if ui
+                                let r1 = ui
                                     .checkbox(&mut self.realtime_translation, "翻訳を有効化")
-                                    .changed()
-                                {
+                                    .aria_label(format!("翻訳を有効化 — {desc}"))
+                                    .response();
+                                if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
-                                if ui
+                                let r2 = ui
                                     .checkbox(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
-                                    .changed()
-                                {
+                                    .aria_label(format!("Chatbox 送信 (OSC) — {desc}"))
+                                    .response();
+                                if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
                                 }
-                                if ui
+                                let r3 = ui
                                     .checkbox(
                                         &mut self.realtime_caption_overlay,
                                         "字幕オーバーレイ (Caption)",
                                     )
-                                    .changed()
-                                {
+                                    .aria_label(format!("字幕オーバーレイ (Caption) — {desc}"))
+                                    .response();
+                                if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
-                                if ui
+                                let r4 = ui
                                     .checkbox(&mut self.realtime_tts, "TTS 音声出力")
-                                    .changed()
-                                {
+                                    .aria_label(format!("TTS 音声出力 — {desc}"))
+                                    .response();
+                                if r4.changed() {
                                     realtime_actions.tts_toggled = true;
                                 }
+                                focused =
+                                    r1.focused() || r2.focused() || r3.focused() || r4.focused();
                             });
+                            focused
                         },
                     );
                 },
             );
         }
 
-        // Group 1: IME text input, translation prompt & enumerated compute devices (first focusable widget for Tab)
+        // Group 1: IME text input, translation prompt & enumerated compute devices (first setting control for Tab, after the page heading's info mark)
         setting_group(ui, theme, "翻訳・日本語入力（IME・演算デバイス）", |ui| {
-            setting_row(
-                ui,
-                theme,
-                "翻訳への追加指示",
-                Some("LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）"),
-                |ui| {
-                    ui.text_input(&mut self.llm_instructions)
-                        .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
-                        .w_fill();
-                },
-            );
+            let desc = "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）";
+            setting_row_with_focus(ui, theme, "翻訳への追加指示", Some(desc), |ui| {
+                ui.text_input(&mut self.llm_instructions)
+                    .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
+                    .w_fill()
+                    .aria_label(format!("翻訳への追加指示 — {desc}"))
+                    .response()
+                    .focused()
+            });
 
-            setting_row(
-                ui,
-                theme,
-                "翻訳演算デバイス",
-                Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）"),
-                |ui| {
-                    ui.select(
-                        &mut self.selected_compute_device_key,
-                        &self.compute_device_options,
-                    )
-                    .w_fill();
-                },
-            );
+            let desc = "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）";
+            setting_row_with_focus(ui, theme, "翻訳演算デバイス", Some(desc), |ui| {
+                ui.select(
+                    &mut self.selected_compute_device_key,
+                    &self.compute_device_options,
+                )
+                .w_fill()
+                .aria_label(format!("翻訳演算デバイス — {desc}"))
+                .response()
+                .focused()
+            });
 
-            setting_row(
-                ui,
-                theme,
-                "計算精度",
-                Some("選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）"),
-                |ui| {
-                    ui.select(&mut self.compute_type, &self.compute_type_options)
-                        .w_fill();
-                },
-            );
+            let desc = "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）";
+            setting_row_with_focus(ui, theme, "計算精度", Some(desc), |ui| {
+                ui.select(&mut self.compute_type, &self.compute_type_options)
+                    .w_fill()
+                    .aria_label(format!("計算精度 — {desc}"))
+                    .response()
+                    .focused()
+            });
         });
 
         // Group 2: Display, font strategy & behavior
         setting_group(ui, theme, "表示と読み上げ", |ui| {
-            setting_row(
-                ui,
-                theme,
-                "UI フォント（差し替え可能）",
-                Some("日本語優先フォント（FONT_FAMILY）"),
-                |ui| {
-                    ui.select(&mut self.font_family, &self.font_options)
-                        .w_fill();
-                },
-            );
+            let desc = "日本語優先フォント（FONT_FAMILY）";
+            setting_row_with_focus(ui, theme, "UI フォント（差し替え可能）", Some(desc), |ui| {
+                ui.select(&mut self.font_family, &self.font_options)
+                    .w_fill()
+                    .aria_label(format!("UI フォント（差し替え可能） — {desc}"))
+                    .response()
+                    .focused()
+            });
 
-            setting_row(
-                ui,
-                theme,
-                "UI スケーリング",
-                Some("文字と余白の倍率（UI_SCALING: 40〜200%）"),
-                |ui| {
-                    ui.row()
-                        .w_fill()
-                        .gap(theme.spacing.small)
-                        .items_center()
-                        .children(|ui| {
-                            let mut slider_val = self
-                                .ui_scaling
-                                .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
-                            if ui
-                                .slider(
-                                    &mut slider_val,
-                                    UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
-                                )
-                                .step(5)
-                                .changed()
-                            {
-                                self.ui_scaling = slider_val;
-                            }
-                            ui.text(scaling_display)
-                                .text_align(Align::End)
-                                .text_color(theme.palette.secondary_text);
-                        });
-                },
-            );
-
-            setting_row(
-                ui,
-                theme,
-                "読み上げの音量",
-                Some("3 段階（TTS_OUTPUT_VOLUME: 50 / 100 / 200%）"),
-                |ui| {
-                    ui.row().gap(theme.spacing.small).children(|ui| {
-                        for (percent, label) in [
-                            (i64::from(schema::OUTPUT_VOLUMES[0]), "小 (50%)"),
-                            (i64::from(schema::OUTPUT_VOLUMES[1]), "中 (100%)"),
-                            (i64::from(schema::OUTPUT_VOLUMES[2]), "大 (200%)"),
-                        ] {
-                            let btn = ui.button(label).small();
-                            let resp = if self.tts_output_volume == percent {
-                                btn.primary()
-                            } else {
-                                btn
-                            };
-                            if resp.clicked() {
-                                *clicked_volume = Some(percent);
-                            }
+            let desc = "文字と余白の倍率（UI_SCALING: 40〜200%）";
+            setting_row_with_focus(ui, theme, "UI スケーリング", Some(desc), |ui| {
+                let mut focused = false;
+                ui.row()
+                    .w_fill()
+                    .gap(theme.spacing.small)
+                    .items_center()
+                    .children(|ui| {
+                        let mut slider_val = self
+                            .ui_scaling
+                            .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
+                        let slider_resp = ui
+                            .slider(
+                                &mut slider_val,
+                                UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
+                            )
+                            .step(5)
+                            .aria_label(format!("UI スケーリング — {desc}"))
+                            .response();
+                        if slider_resp.changed() {
+                            self.ui_scaling = slider_val;
                         }
+                        focused = slider_resp.focused();
+                        ui.text(scaling_display)
+                            .text_align(Align::End)
+                            .text_color(theme.palette.secondary_text);
                     });
-                },
-            );
+                focused
+            });
+
+            let desc = "3 段階（TTS_OUTPUT_VOLUME: 50 / 100 / 200%）";
+            setting_row_with_focus(ui, theme, "読み上げの音量", Some(desc), |ui| {
+                let mut focused = false;
+                ui.row().gap(theme.spacing.small).children(|ui| {
+                    for (percent, label) in [
+                        (i64::from(schema::OUTPUT_VOLUMES[0]), "小 (50%)"),
+                        (i64::from(schema::OUTPUT_VOLUMES[1]), "中 (100%)"),
+                        (i64::from(schema::OUTPUT_VOLUMES[2]), "大 (200%)"),
+                    ] {
+                        let btn = ui
+                            .button(label)
+                            .small()
+                            .aria_label(format!("読み上げの音量 {label} — {desc}"));
+                        let resp = if self.tts_output_volume == percent {
+                            btn.primary().response()
+                        } else {
+                            btn.response()
+                        };
+                        if resp.clicked() {
+                            *clicked_volume = Some(percent);
+                        }
+                        focused |= resp.focused();
+                    }
+                });
+                focused
+            });
 
             ui.row()
                 .w_fill()
