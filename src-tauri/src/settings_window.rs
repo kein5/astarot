@@ -145,13 +145,20 @@ pub async fn settings_window_open(
     open(&app, navigation, focus.unwrap_or(true))
 }
 
-/// The settings window takes where it was asked to go when it was made, once.
-#[tauri::command]
-pub fn settings_window_take_navigation(window: WebviewWindow, state: tauri::State<'_, SettingsWindowState>) -> Result<Option<Navigation>, Code> {
-    if window.label() != LABEL {
+fn take_navigation(label: &str, state: &SettingsWindowState) -> Result<Option<Navigation>, Code> {
+    if label != LABEL {
         return Err(Code::SettingsWindowForbidden);
     }
     Ok(state.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take())
+}
+
+/// The settings window takes where it was asked to go when it was made, once.
+#[tauri::command]
+pub fn settings_window_take_navigation<R: tauri::Runtime>(
+    window: WebviewWindow<R>,
+    state: tauri::State<'_, SettingsWindowState>,
+) -> Result<Option<Navigation>, Code> {
+    take_navigation(window.label(), &state)
 }
 
 /// Whether the settings window is open: the main window asks when it starts again (a reload).
@@ -230,7 +237,7 @@ pub async fn settings_window_hand_over(window: WebviewWindow, app: AppHandle, ac
 
 #[cfg(test)]
 mod tests {
-    use super::{Code, LABEL, Navigation, checked, main_or_settings};
+    use super::{Code, LABEL, Navigation, SettingsWindowState, checked, main_or_settings, take_navigation};
 
     /// The commands of the settings pages answer the main window, which showed the settings until
     /// #1236, and the settings window; no other window, which may show a page of its own.
@@ -263,5 +270,38 @@ mod tests {
         }
         assert!(Navigation::default().is_empty());
         assert!(!Navigation { page: Some("vr".into()), target: None }.is_empty());
+    }
+
+    #[test]
+    fn pending_navigation_is_taken_once_and_only_by_the_settings_window() {
+        let state = SettingsWindowState::default();
+        let wanted = Navigation { page: Some("translation".into()), target: Some("model".into()) };
+        *state.pending.lock().unwrap() = Some(wanted.clone());
+
+        assert_eq!(take_navigation("main", &state), Err(Code::SettingsWindowForbidden));
+        assert_eq!(take_navigation("quick_chat", &state), Err(Code::SettingsWindowForbidden));
+        // Refused callers do not consume the pending navigation.
+        assert_eq!(take_navigation(LABEL, &state), Ok(Some(wanted)));
+        assert_eq!(take_navigation(LABEL, &state), Ok(None));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn settings_window_take_navigation_command_enforces_the_window_label() {
+        use super::settings_window_take_navigation;
+        use tauri::Manager;
+
+        let app = crate::ui_state::mock::app("{}");
+        let state = SettingsWindowState::default();
+        let wanted = Navigation { page: Some("hotkeys".into()), target: None };
+        *state.pending.lock().unwrap() = Some(wanted.clone());
+        app.manage(state);
+
+        let main = crate::webview_environment::window(&app, "main", tauri::WebviewUrl::default()).build().unwrap();
+        let settings = crate::webview_environment::window(&app, LABEL, tauri::WebviewUrl::default()).build().unwrap();
+
+        assert_eq!(settings_window_take_navigation(main, app.state::<SettingsWindowState>()), Err(Code::SettingsWindowForbidden));
+        assert_eq!(settings_window_take_navigation(settings.clone(), app.state::<SettingsWindowState>()), Ok(Some(wanted)));
+        assert_eq!(settings_window_take_navigation(settings, app.state::<SettingsWindowState>()), Ok(None));
     }
 }

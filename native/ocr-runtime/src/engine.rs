@@ -182,8 +182,8 @@ impl Engine {
         if original.is_empty() {
             return Ok(OcrOutput::default());
         }
-        let (img, ratio_h, ratio_w) = self.within_bounds(original)?;
-        let (img, pad_top) = self.vertical_padding(img);
+        let (img, ratio_h, ratio_w) = within_bounds(&self.config, original)?;
+        let (img, pad_top) = vertical_padding(&self.config, img);
 
         let Some((tensor, h, w)) = det::preprocess(&img, &self.config.det) else {
             return Ok(OcrOutput::default());
@@ -223,39 +223,6 @@ impl Engine {
         Ok(out)
     }
 
-    /// `resize_image_within_bounds`: returns the picture and the ratios back to the input
-    /// (only the last resize's ratios, as RapidOCR keeps them).
-    fn within_bounds(&self, img: &BgrImage) -> Result<(BgrImage, f64, f64)> {
-        let mut current = img.clone();
-        let (mut ratio_h, mut ratio_w) = (1.0, 1.0);
-        let max_side = self.config.max_side_len as f64;
-        let min_side = self.config.min_side_len as f64;
-        if current.height.max(current.width) as f64 > max_side {
-            let (h, w) = (current.height as f64, current.width as f64);
-            let ratio = if h > w { max_side / h } else { max_side / w };
-            (current, ratio_h, ratio_w) = resize_rounded(&current, ratio)?;
-        }
-        if (current.height.min(current.width) as f64) < min_side {
-            let (h, w) = (current.height as f64, current.width as f64);
-            let ratio = if h < w { min_side / h } else { min_side / w };
-            (current, ratio_h, ratio_w) = resize_rounded(&current, ratio)?;
-        }
-        Ok((current, ratio_h, ratio_w))
-    }
-
-    /// `apply_vertical_padding`: black rows above and below a low or very wide picture.
-    fn vertical_padding(&self, img: BgrImage) -> (BgrImage, usize) {
-        let (h, w) = (img.height, img.width);
-        let ratio = self.config.width_height_ratio;
-        let use_limit_ratio = ratio != -1.0 && w as f64 / h as f64 > ratio;
-        if h <= self.config.min_height || use_limit_ratio {
-            let new_h = ((w as f64 / ratio) as i64).max(self.config.min_height as i64) * 2;
-            let padding = ((new_h - h as i64).abs() as f64 / 2.0) as usize;
-            return (img.pad_vertical(padding, padding), padding);
-        }
-        (img, 0)
-    }
-
     /// `TextRecognizer.__call__`: texts and scores in the order of `crops`.
     fn recognize(&mut self, crops: &[BgrImage]) -> Result<(Vec<String>, Vec<f64>)> {
         let ratios: Vec<f64> = crops.iter().map(|c| c.width as f64 / c.height as f64).collect();
@@ -290,6 +257,39 @@ impl Engine {
         }
         Ok((texts, scores))
     }
+}
+
+/// `resize_image_within_bounds`: returns the picture and the ratios back to the input
+/// (only the last resize's ratios, as RapidOCR keeps them).
+fn within_bounds(config: &EngineConfig, img: &BgrImage) -> Result<(BgrImage, f64, f64)> {
+    let mut current = img.clone();
+    let (mut ratio_h, mut ratio_w) = (1.0, 1.0);
+    let max_side = config.max_side_len as f64;
+    let min_side = config.min_side_len as f64;
+    if current.height.max(current.width) as f64 > max_side {
+        let (h, w) = (current.height as f64, current.width as f64);
+        let ratio = if h > w { max_side / h } else { max_side / w };
+        (current, ratio_h, ratio_w) = resize_rounded(&current, ratio)?;
+    }
+    if (current.height.min(current.width) as f64) < min_side {
+        let (h, w) = (current.height as f64, current.width as f64);
+        let ratio = if h < w { min_side / h } else { min_side / w };
+        (current, ratio_h, ratio_w) = resize_rounded(&current, ratio)?;
+    }
+    Ok((current, ratio_h, ratio_w))
+}
+
+/// `apply_vertical_padding`: black rows above and below a low or very wide picture.
+fn vertical_padding(config: &EngineConfig, img: BgrImage) -> (BgrImage, usize) {
+    let (h, w) = (img.height, img.width);
+    let ratio = config.width_height_ratio;
+    let use_limit_ratio = ratio != -1.0 && w as f64 / h as f64 > ratio;
+    if h <= config.min_height || use_limit_ratio {
+        let new_h = ((w as f64 / ratio) as i64).max(config.min_height as i64) * 2;
+        let padding = ((new_h - h as i64).abs() as f64 / 2.0) as usize;
+        return (img.pad_vertical(padding, padding), padding);
+    }
+    (img, 0)
 }
 
 /// `reduce_max_side` / `increase_min_side`: scale by `ratio`, round each side to a
@@ -342,5 +342,74 @@ mod tests {
     #[test]
     fn a_picture_that_rounds_to_no_rows_is_refused_as_rapidocr_refuses_it() {
         assert!(matches!(resize_rounded(&BgrImage::filled(100, 10, 0), 1.0), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn within_bounds_keeps_a_picture_inside_the_limits_and_scales_those_outside() {
+        let config = EngineConfig { min_side_len: 40, max_side_len: 200, ..EngineConfig::default() };
+
+        // Inside the limits, including the boundaries themselves: no resize, ratios stay 1.
+        let (same, rh, rw) = within_bounds(&config, &BgrImage::filled(200, 40, 7)).unwrap();
+        assert_eq!((same.width, same.height, rh, rw), (200, 40, 1.0, 1.0));
+        assert!(same.data.iter().all(|&v| v == 7));
+
+        // Too tall (h > w): scales by max_side / h (200 / 400 = 0.5 -> 80x200 -> 64x192).
+        let (tall, rh, rw) = within_bounds(&config, &BgrImage::filled(160, 400, 3)).unwrap();
+        assert_eq!((tall.width, tall.height), (64, 192));
+        assert_eq!((rh, rw), (400.0 / 192.0, 160.0 / 64.0));
+
+        // Too wide (w >= h): scales by max_side / w (200 / 400 = 0.5 -> 200x160 -> 192x160).
+        let (wide, rh, rw) = within_bounds(&config, &BgrImage::filled(400, 320, 4)).unwrap();
+        assert_eq!((wide.width, wide.height), (192, 160));
+        assert_eq!((rh, rw), (320.0 / 160.0, 400.0 / 192.0));
+
+        // Too short (h < w): scales by min_side / h (40 / 20 = 2.0 -> 160x40 -> 160x32).
+        let (short, rh, rw) = within_bounds(&config, &BgrImage::filled(80, 20, 5)).unwrap();
+        assert_eq!((short.width, short.height), (160, 32));
+        assert_eq!((rh, rw), (20.0 / 32.0, 80.0 / 160.0));
+
+        // Too narrow (w <= h): scales by min_side / w (40 / 20 = 2.0 -> 40x160 -> 32x160).
+        let (narrow, rh, rw) = within_bounds(&config, &BgrImage::filled(20, 80, 6)).unwrap();
+        assert_eq!((narrow.width, narrow.height), (32, 160));
+        assert_eq!((rh, rw), (80.0 / 160.0, 20.0 / 32.0));
+
+        // Both bounds trigger in order: 400x80 -> down by 0.5 to 192x32, then up by 50/32 to
+        // 300x50 -> 288x64. Only the last resize's ratios are kept, as RapidOCR does.
+        let both_config = EngineConfig { min_side_len: 50, max_side_len: 200, ..EngineConfig::default() };
+        let (both, rh, rw) = within_bounds(&both_config, &BgrImage::filled(400, 80, 8)).unwrap();
+        assert_eq!((both.width, both.height), (288, 64));
+        assert_eq!((rh, rw), (32.0 / 64.0, 192.0 / 288.0));
+
+        // A very wide strip whose height rounds to 0 after scaling down is refused.
+        assert!(matches!(within_bounds(&config, &BgrImage::filled(400, 20, 1)), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn vertical_padding_pads_short_and_wide_pictures_with_black_rows() {
+        let config = EngineConfig { min_height: 30, width_height_ratio: 8.0, ..EngineConfig::default() };
+
+        // Above min_height and at the aspect limit (w / h == 8.0): untouched.
+        let (same, pad) = vertical_padding(&config, BgrImage::filled(320, 40, 11));
+        assert_eq!((same.width, same.height, pad), (320, 40, 0));
+        assert!(same.data.iter().all(|&v| v == 11));
+
+        // At min_height (h == 30) and narrow: new_h = max(40/8, 30) * 2 = 60, pad = (60 - 30) / 2 = 15.
+        let (short, pad) = vertical_padding(&config, BgrImage::filled(40, 30, 12));
+        assert_eq!((short.width, short.height, pad), (40, 60, 15));
+        let row_bytes = 40 * 3;
+        assert!(short.data[..pad * row_bytes].iter().all(|&v| v == 0));
+        assert!(short.data[pad * row_bytes..(pad + 30) * row_bytes].iter().all(|&v| v == 12));
+        assert!(short.data[(pad + 30) * row_bytes..].iter().all(|&v| v == 0));
+
+        // Above min_height but wider than ratio (400 / 40 = 10 > 8): new_h = max(50, 30) * 2 = 100, pad = 30.
+        let (wide, pad) = vertical_padding(&config, BgrImage::filled(400, 40, 13));
+        assert_eq!((wide.width, wide.height, pad), (400, 100, 30));
+
+        // width_height_ratio == -1.0 turns off the aspect-ratio check; min_height still applies.
+        let no_ratio = EngineConfig { min_height: 30, width_height_ratio: -1.0, ..EngineConfig::default() };
+        let (wide_unpadded, pad) = vertical_padding(&no_ratio, BgrImage::filled(400, 40, 14));
+        assert_eq!((wide_unpadded.width, wide_unpadded.height, pad), (400, 40, 0));
+        let (short_padded, pad) = vertical_padding(&no_ratio, BgrImage::filled(40, 20, 15));
+        assert_eq!((short_padded.width, short_padded.height, pad), (40, 60, 20));
     }
 }

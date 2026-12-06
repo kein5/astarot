@@ -21,13 +21,14 @@ test("only the main window can start, feed or retire the backend", async () => {
     // The app's own commands refuse every window but main: only it starts and stops a run. The
     // settings window (#1236) may write to it, and reads the core through its own view (#1325).
     const host = await readFile(new URL("../../../src-tauri/src/backend_host.rs", import.meta.url), "utf8");
-    const body = (command: string) => host.split(new RegExp(`pub (?:async )?fn ${command}\\(`))[1].split("\n}\n")[0];
+    const body = (command: string) => host.split(new RegExp(`pub (?:async )?fn ${command}(?:<[^>]+>)?\\(`))[1].split("\n}\n")[0];
     for (const command of ["backend_start", "backend_kill"]) {
         // backend_start is async: it waits for a failed run off the main thread.
         assert.match(body(command), /main_only\(&window\)\?/, command);
     }
     assert.match(body("backend_write"), /writer\(&window\)\?/);
-    assert.match(host, /fn writer\(window: &tauri::WebviewWindow\) -> Result<\(\), Code> \{\n {4}if window\.label\(\) == "main" \|\| window\.label\(\) == crate::settings_window::LABEL/);
+    assert.match(host, /fn writer_label\(label: &str\) -> Result<\(\), Code> \{\n {4}if label == "main" \|\| label == crate::settings_window::LABEL/);
+    assert.match(host, /fn writer<R: tauri::Runtime>\(window: &tauri::WebviewWindow<R>\) -> Result<\(\), Code> \{\n {4}writer_label\(window\.label\(\)\)/);
     assert.doesNotMatch(host, /backend_attach/, "no window joins the main window's lines");
     const settings = await readFile(new URL("../../../src-tauri/src/settings_window.rs", import.meta.url), "utf8");
     const view = settings.split(/pub async fn settings_view_open\(/)[1].split("\n}\n")[0];

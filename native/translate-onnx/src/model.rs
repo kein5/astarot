@@ -69,19 +69,68 @@ fn session(path: &Path, at: Accelerator) -> Result<Session> {
     builder.commit_from_file(path).map_err(failed)
 }
 
-pub struct Translator {
+/// The language codes, token boundaries and length limit of a loaded model: what turns text into
+/// source ids, checks a request before the graphs run, and turns a hypothesis back into text.
+struct Codec {
     tokens: Tokens,
+    end: u32,
+    language_token: String,
+    languages: Vec<String>,
+    max_input_length: usize,
+}
+
+impl Codec {
+    fn from_bundle(bundle: &Bundle, tokens: Tokens, end: u32) -> Codec {
+        let manifest = bundle.manifest();
+        Codec {
+            tokens,
+            end,
+            language_token: manifest.language_token.clone(),
+            languages: manifest.languages.clone(),
+            max_input_length: manifest.max_input_length,
+        }
+    }
+
+    fn language(&self, code: &str) -> Result<u32> {
+        let unsupported = || Error::new(codes::LANGUAGE_UNSUPPORTED);
+        if !self.languages.iter().any(|known| known == code) {
+            return Err(unsupported());
+        }
+        self.tokens.id(&self.language_token.replace("{}", code)).ok_or_else(unsupported)
+    }
+
+    fn source_ids(&self, text: &str, source: &str) -> Result<Vec<u32>> {
+        let mut ids = vec![self.language(source)?];
+        ids.extend(self.tokens.encode(text)?);
+        ids.push(self.end);
+        Ok(ids)
+    }
+
+    fn target_prefix(&self, source_ids: &[u32], target: &str) -> Result<Vec<u32>> {
+        let prefix = vec![self.language(target)?];
+        if source_ids.len() > self.max_input_length {
+            return Err(Error::new(codes::INPUT_TOO_LONG));
+        }
+        Ok(prefix)
+    }
+
+    fn text(&self, hypothesis: &[u32]) -> Result<String> {
+        if hypothesis.len() < 2 || hypothesis.last() != Some(&self.end) {
+            return Err(Error::new(codes::UNFINISHED));
+        }
+        self.tokens.decode(&hypothesis[1..hypothesis.len() - 1])
+    }
+}
+
+pub struct Translator {
+    codec: Codec,
     encoder: Session,
     decoder: Session,
     used: Accelerator,
     fallback: Option<Fallback>,
     variant: Variant,
     start: u32,
-    end: u32,
-    language_token: String,
-    languages: Vec<String>,
     beam_size: usize,
-    max_input_length: usize,
     max_decoding_length: usize,
     shape: Shape,
 }
@@ -182,18 +231,14 @@ impl Translator {
         })?;
         let (encoder, decoder) = opened.value;
         Ok(Translator {
-            tokens,
+            codec: Codec::from_bundle(bundle, tokens, end),
             encoder,
             decoder,
             used: opened.used,
             fallback: opened.fallback,
             variant: manifest.variant(),
             start,
-            end,
-            language_token: manifest.language_token.clone(),
-            languages: manifest.languages.clone(),
             beam_size: manifest.beam_size,
-            max_input_length: manifest.max_input_length,
             max_decoding_length: manifest.max_decoding_length,
             shape,
         })
@@ -214,35 +259,21 @@ impl Translator {
         self.variant
     }
 
-    fn language(&self, code: &str) -> Result<u32> {
-        let unsupported = || Error::new(codes::LANGUAGE_UNSUPPORTED);
-        if !self.languages.iter().any(|known| known == code) {
-            return Err(unsupported());
-        }
-        self.tokens.id(&self.language_token.replace("{}", code)).ok_or_else(unsupported)
-    }
-
     /// The source ids the encoder reads: the source language, the text and the end token.
     pub fn source_ids(&self, text: &str, source: &str) -> Result<Vec<u32>> {
-        let mut ids = vec![self.language(source)?];
-        ids.extend(self.tokens.encode(text)?);
-        ids.push(self.end);
-        Ok(ids)
+        self.codec.source_ids(text, source)
     }
 
     /// The best hypothesis for source ids: the target language, the text and the end token
     /// when the sentence ended.
     pub fn translate_ids(&mut self, source_ids: &[u32], target: &str) -> Result<Vec<u32>> {
-        let prefix = vec![self.language(target)?];
-        if source_ids.len() > self.max_input_length {
-            return Err(Error::new(codes::INPUT_TOO_LONG));
-        }
+        let prefix = self.codec.target_prefix(source_ids, target)?;
         let hidden = encode(&mut self.encoder, source_ids)?;
         let settings = beam::Search {
             beam_size: self.beam_size,
             max_length: self.max_decoding_length,
             start: self.start,
-            end: self.end,
+            end: self.codec.end,
             prefix,
         };
         let mut steps = Steps::new(&mut self.decoder, hidden, source_ids.len(), self.shape);
@@ -261,10 +292,7 @@ impl Translator {
     /// The text of a hypothesis from [`Translator::translate_ids`]. A sentence the length
     /// limit cut is an error, as in the app.
     pub fn text(&self, hypothesis: &[u32]) -> Result<String> {
-        if hypothesis.len() < 2 || hypothesis.last() != Some(&self.end) {
-            return Err(Error::new(codes::UNFINISHED));
-        }
-        self.tokens.decode(&hypothesis[1..hypothesis.len() - 1])
+        self.codec.text(hypothesis)
     }
 }
 
@@ -494,5 +522,72 @@ mod tests {
         .unwrap();
         assert_eq!(opened.used, Accelerator::CPU);
         assert_eq!(opened.fallback, Some(Fallback { requested: gpu, code: codes::PROVIDER_CHECK_FAILED }));
+    }
+
+    fn codec(model: &crate::model_folders::Model) -> Codec {
+        let folder = model.write();
+        let bundle = Bundle::open(&folder.0).unwrap();
+        let tokens = Tokens::load(&bundle).unwrap();
+        let end = tokens.id(&bundle.manifest().end_token).unwrap();
+        Codec::from_bundle(&bundle, tokens, end)
+    }
+
+    #[test]
+    fn source_ids_frame_the_encoded_text_with_its_language_and_end_token() {
+        let m2m = codec(&crate::model_folders::Model::m2m100());
+        let en = m2m.language("en").unwrap();
+        let ja = m2m.language("ja").unwrap();
+        assert_ne!(en, ja);
+        let encoded = m2m.tokens.encode("Hello, world").unwrap();
+        let mut expected = vec![en];
+        expected.extend(&encoded);
+        expected.push(m2m.end);
+        assert_eq!(m2m.source_ids("Hello, world", "en").unwrap(), expected);
+        assert_eq!(m2m.source_ids("", "ja").unwrap(), vec![ja, m2m.end]);
+
+        // NLLB uses its bare language codes without a template wrapper.
+        let nllb = codec(&crate::model_folders::Model::nllb());
+        let eng = nllb.language("eng_Latn").unwrap();
+        let nllb_ids = nllb.source_ids("Hello, world!", "eng_Latn").unwrap();
+        assert_eq!(nllb_ids.first(), Some(&eng));
+        assert_eq!(nllb_ids.last(), Some(&nllb.end));
+        assert_eq!(nllb.text(&nllb_ids).unwrap(), "Hello, world!");
+
+        // An unlisted language code (even if its token exists in the vocabulary), or one whose
+        // token is absent from the vocabulary, is refused.
+        assert_eq!(m2m.language("fr"), Err(Error::new(codes::LANGUAGE_UNSUPPORTED)));
+        assert_eq!(m2m.source_ids("Hello", "fr"), Err(Error::new(codes::LANGUAGE_UNSUPPORTED)));
+        let mut only_en = codec(&crate::model_folders::Model::m2m100());
+        only_en.languages.retain(|code| code == "en");
+        assert_eq!(only_en.language("ja"), Err(Error::new(codes::LANGUAGE_UNSUPPORTED)));
+        let mut missing_token = codec(&crate::model_folders::Model::m2m100());
+        missing_token.languages.push("de".into());
+        assert_eq!(missing_token.language("de"), Err(Error::new(codes::LANGUAGE_UNSUPPORTED)));
+    }
+
+    #[test]
+    fn target_prefix_checks_the_target_language_and_the_input_length_limit() {
+        let mut model = crate::model_folders::Model::m2m100();
+        model.manifest["max_input_length"] = serde_json::json!(4);
+        let codec = codec(&model);
+        let ja = codec.language("ja").unwrap();
+
+        assert_eq!(codec.target_prefix(&[1, 2, 3, 4], "ja"), Ok(vec![ja]));
+        assert_eq!(codec.target_prefix(&[1, 2, 3, 4, 5], "ja"), Err(Error::new(codes::INPUT_TOO_LONG)));
+        // The target language is checked before the input length.
+        assert_eq!(codec.target_prefix(&[1, 2, 3, 4, 5], "fr"), Err(Error::new(codes::LANGUAGE_UNSUPPORTED)));
+    }
+
+    #[test]
+    fn text_decodes_a_finished_hypothesis_and_refuses_one_cut_off_without_the_end_token() {
+        let codec = codec(&crate::model_folders::Model::m2m100());
+        let ids = codec.source_ids("Hello, world", "en").unwrap();
+        assert_eq!(codec.text(&ids).unwrap(), "Hello, world");
+
+        let ja = codec.language("ja").unwrap();
+        assert_eq!(codec.text(&[ja, codec.end]).unwrap(), "");
+        assert_eq!(codec.text(&[]), Err(Error::new(codes::UNFINISHED)));
+        assert_eq!(codec.text(&[codec.end]), Err(Error::new(codes::UNFINISHED)));
+        assert_eq!(codec.text(&ids[..ids.len() - 1]), Err(Error::new(codes::UNFINISHED)));
     }
 }
