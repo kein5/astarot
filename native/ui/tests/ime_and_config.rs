@@ -709,3 +709,92 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
 
     config.close();
 }
+
+#[test]
+fn settings_screen_moves_inline_descriptions_to_tooltips() {
+    use cpui::accesskit::Role;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(
+        Arc::clone(&config),
+        Platform::noop("0.8.0-cpui-test", true),
+        font_config,
+    )
+    .with_close_config_on_exit(false)
+    .with_bench_disabled();
+
+    let mut target = Offscreen::with_fonts(860.0, 720.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    let t0 = Instant::now();
+    let frame_at = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, ms: u64| {
+        ctx.input.time = Some(t0 + Duration::from_millis(ms));
+        ctx.frame(target, app)
+    };
+    assert!(frame_at(&mut ctx, &mut target, &mut app, 0).drawn);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
+
+    let hidden_descriptions = [
+        "既存コアの設定をプロセス内で直接読み書きします",
+        "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）",
+        "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
+        "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）",
+        "日本語優先フォント（FONT_FAMILY）",
+        "文字と余白の倍率（UI_SCALING: 40〜200%）",
+        "3 段階（TTS_OUTPUT_VOLUME: 50 / 100 / 200%）",
+    ];
+    let nodes = ctx.accessibility().nodes;
+    for desc in hidden_descriptions {
+        assert!(
+            !nodes
+                .iter()
+                .any(|(_, n)| n.value() == Some(desc) || n.label() == Some(desc)),
+            "description should not appear inline before hover: {desc}"
+        );
+    }
+
+    let label_center = |needle: &str| -> (f32, f32) {
+        let (_, node) = nodes
+            .iter()
+            .find(|(_, n)| n.value() == Some(needle) || n.label() == Some(needle))
+            .unwrap_or_else(|| panic!("label node not found: {needle}"));
+        let b = node.bounds().expect("label bounds");
+        (((b.x0 + b.x1) * 0.5) as f32, ((b.y0 + b.y1) * 0.5) as f32)
+    };
+    let tooltip_text = |ctx: &mut Context| -> Option<String> {
+        let nodes = ctx.accessibility().nodes;
+        let (_, tip) = nodes.iter().find(|(_, n)| n.role() == Role::Tooltip)?;
+        nodes
+            .iter()
+            .filter(|(id, _)| tip.children().contains(id))
+            .filter_map(|(_, n)| n.value())
+            .next()
+            .map(str::to_owned)
+    };
+
+    // Hovering the compute-device label displays its exact description in a CPUI tooltip.
+    ctx.input.pointer = Some(label_center("翻訳演算デバイス"));
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 32);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 48);
+    assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 250);
+    assert_eq!(
+        tooltip_text(&mut ctx).as_deref(),
+        Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）")
+    );
+    maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
+
+    // Moving to the page heading shows the section_header subtitle in a tooltip.
+    ctx.input.pointer = Some(label_center("ASTAROT 設定（CPUI 基盤）"));
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 266);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 282);
+    assert_eq!(
+        tooltip_text(&mut ctx).as_deref(),
+        Some("既存コアの設定をプロセス内で直接読み書きします")
+    );
+
+    config.close();
+}

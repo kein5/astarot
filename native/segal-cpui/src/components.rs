@@ -6,7 +6,7 @@
 //! - Domain layout shells (`setting_group`, `setting_row`, `status_readout`, `section_header`)
 //!   live here so ASTAROT's spacing, borders, and narrow-width stacking rules stay consistent.
 
-use cpui::{FontWeight, Ui};
+use cpui::{Color, FontWeight, IconName, Response, Ui, Widget};
 
 use crate::tokens::SegalTheme;
 
@@ -14,10 +14,10 @@ use crate::tokens::SegalTheme;
 /// (`DESIGN.md`: "Field labels stack below 700px").
 pub const NARROW_BREAKPOINT: f32 = 700.0;
 
-const MIN_LABEL_WIDTH_AT_100: f32 = 300.0;
-const MAX_LABEL_WIDTH_AT_100: f32 = 380.0;
-const MIN_CONTROL_WIDTH_AT_100: f32 = 240.0;
-const LABEL_WIDTH_RATIO: f32 = 0.42;
+const MIN_LABEL_WIDTH_AT_100: f32 = 220.0;
+const MAX_LABEL_WIDTH_AT_100: f32 = 280.0;
+const MIN_CONTROL_WIDTH_AT_100: f32 = 260.0;
+const LABEL_WIDTH_RATIO: f32 = 0.34;
 
 /// Computes the label column width (logical px) for a two-column [`setting_row`], or returns
 /// `None` when the row should stack vertically.
@@ -53,17 +53,73 @@ pub enum ReadoutTone {
     Failed,
 }
 
-/// Top-level page or section heading with an optional muted subtitle.
+/// Hoverable text with an optional trailing info icon so [`cpui::Element::tooltip`] attaches to a
+/// real interactive container (`children_with_response` registers in `ctx.widgets`, unlike plain
+/// non-selectable `ui.text`).
+struct TooltipLabel<'a> {
+    text: &'a str,
+    text_size: f32,
+    font_weight: FontWeight,
+    text_color: Color,
+    fixed_width: Option<f32>,
+    fill_width: bool,
+    show_info_icon: bool,
+    icon_size: f32,
+    icon_color: Color,
+    icon_gap: f32,
+}
+
+impl Widget for TooltipLabel<'_> {
+    fn show(self, ui: &mut Ui<'_>) -> Response {
+        let mut row = match self.fixed_width {
+            Some(width) => ui.row().w(width).overflow_hidden(),
+            None if self.fill_width => ui.row().w_fill(),
+            None => ui.row(),
+        };
+        if self.show_info_icon {
+            row = row.gap(self.icon_gap).items_center();
+        }
+        let (_, response) = row.children_with_response(|ui| {
+            ui.text(self.text)
+                .text_size(self.text_size)
+                .font_weight(self.font_weight)
+                .text_color(self.text_color);
+            if self.show_info_icon {
+                ui.icon(IconName::Info)
+                    .size(self.icon_size)
+                    .text_color(self.icon_color);
+            }
+        });
+        response
+    }
+}
+
+/// Top-level page or section heading with an optional tooltip subtitle.
+///
+/// The subtitle is attached via CPUI's `.tooltip(...)` rather than rendered inline so the heading
+/// stays compact and follows ASTAROT's tooltip-first settings layout policy.
 pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle: Option<&str>) {
-    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-        ui.text(title)
-            .text_size(theme.typography.heading)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.palette.text);
-        if let Some(sub) = subtitle {
-            ui.text(sub)
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.description_text);
+    ui.row().w_fill().items_center().children(|ui| match subtitle {
+        Some(sub) => {
+            let widget = TooltipLabel {
+                text: title,
+                text_size: theme.typography.heading,
+                font_weight: FontWeight::SEMIBOLD,
+                text_color: theme.palette.text,
+                fixed_width: None,
+                fill_width: false,
+                show_info_icon: true,
+                icon_size: theme.typography.body,
+                icon_color: theme.palette.description_text,
+                icon_gap: theme.spacing.xsmall + 2.0,
+            };
+            ui.add(widget).tooltip(sub);
+        }
+        None => {
+            ui.text(title)
+                .text_size(theme.typography.heading)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.palette.text);
         }
     });
 }
@@ -92,10 +148,11 @@ pub fn setting_group(
         });
 }
 
-/// One settings row with a label, optional description, and right-aligned control.
+/// One settings row with a label, optional tooltip description, and right-aligned control.
 ///
-/// Automatically stacks the control under the label when the available width is narrower than
-/// [`NARROW_BREAKPOINT`] or too tight for a scaled two-column layout.
+/// The optional `description` is exposed via CPUI's `.tooltip(...)` on the label rather than
+/// rendered inline beneath it. Automatically stacks the control under the label when the available
+/// width is narrower than [`NARROW_BREAKPOINT`] or too tight for a scaled two-column layout.
 pub fn setting_row(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -107,7 +164,7 @@ pub fn setting_row(
         None => {
             ui.column()
                 .w_fill()
-                .py(2.0)
+                .py(theme.spacing.xsmall)
                 .gap(theme.spacing.xsmall)
                 .children(|ui| {
                     row_label(ui, theme, label, description, None);
@@ -117,7 +174,7 @@ pub fn setting_row(
         Some(label_width) => {
             ui.row()
                 .w_fill()
-                .py(2.0)
+                .py(theme.spacing.xsmall)
                 .gap(theme.spacing.medium)
                 .items_center()
                 .children(|ui| {
@@ -135,25 +192,38 @@ fn row_label(
     description: Option<&str>,
     fixed_width: Option<f32>,
 ) {
-    let col = match fixed_width {
-        None => ui.column().w_fill(),
-        Some(width) => ui.column().w(width),
-    };
-    // `.w_fill()` on each text node binds wrapping to the label column's width rather than
-    // letting an unbroken token's `min_content` width overflow across the row gap into the control.
-    col.gap(2.0).children(|ui| {
-        ui.text(label)
-            .w_fill()
-            .text_size(theme.typography.body)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.palette.text);
-        if let Some(desc) = description {
-            ui.text(desc)
-                .w_fill()
-                .text_size(theme.typography.description)
-                .text_color(theme.palette.description_text);
+    let icon_size = (theme.typography.description + 2.0).max(12.0);
+    let icon_gap = theme.spacing.xsmall + 2.0;
+    match description {
+        Some(desc) => {
+            let widget = TooltipLabel {
+                text: label,
+                text_size: theme.typography.body,
+                font_weight: FontWeight::MEDIUM,
+                text_color: theme.palette.text,
+                fixed_width,
+                fill_width: fixed_width.is_none(),
+                show_info_icon: true,
+                icon_size,
+                icon_color: theme.palette.description_text,
+                icon_gap,
+            };
+            ui.add(widget).tooltip(desc);
         }
-    });
+        None => {
+            let col = match fixed_width {
+                None => ui.column().w_fill(),
+                Some(width) => ui.column().w(width).overflow_hidden(),
+            };
+            col.children(|ui| {
+                ui.text(label)
+                    .w_fill()
+                    .text_size(theme.typography.body)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.palette.text);
+            });
+        }
+    }
 }
 
 /// Environment/status readout modeled after `DESIGN.md`'s `env-readout` (surface card with a
@@ -257,13 +327,130 @@ mod tests {
         assert_eq!(setting_row_label_width(699.0, &normal), None);
         // 860 logical px window (1077 physical px at 125% DPI) has ~802 px inside the group card.
         let at_860_inner = setting_row_label_width(802.0, &normal).expect("two-column at 802px");
-        assert!((300.0..=380.0).contains(&at_860_inner));
+        assert!((220.0..=280.0).contains(&at_860_inner));
         // Wide window caps label width so the control keeps generous horizontal room.
-        assert_eq!(setting_row_label_width(1400.0, &normal), Some(380.0));
+        assert_eq!(setting_row_label_width(1400.0, &normal), Some(280.0));
         // High UI scaling on a compact window stacks rather than crushing label/control.
         let high_scale = SegalTheme::dark_studio().with_ui_scaling(150);
-        assert_eq!(setting_row_label_width(802.0, &high_scale), None);
+        assert_eq!(setting_row_label_width(720.0, &high_scale), None);
         assert!(setting_row_label_width(1280.0, &high_scale).is_some());
+    }
+
+    #[test]
+    fn descriptions_render_in_tooltips_not_inline() {
+        use cpui::accesskit::Role;
+        use std::time::{Duration, Instant};
+
+        const HEADER_SUBTITLE: &str = "既存コアの設定をプロセス内で直接読み書きします";
+        const ROW1_DESC: &str =
+            "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）";
+        const ROW2_DESC: &str = "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）";
+
+        struct TooltipHarness {
+            theme: SegalTheme,
+            dev: String,
+            compute: String,
+            dev_opts: Vec<(String, String)>,
+            compute_opts: Vec<(String, String)>,
+            header_rect: cpui::Rect,
+            row1_rect: cpui::Rect,
+            row2_rect: cpui::Rect,
+        }
+
+        impl App for TooltipHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(12.0).gap(6.0).children(|ui| {
+                    let (_, h) = ui.column().w_fill().children_with_response(|ui| {
+                        section_header(ui, &self.theme, "ASTAROT 設定（CPUI 基盤）", Some(HEADER_SUBTITLE));
+                    });
+                    self.header_rect = h.rect();
+                    setting_group(ui, &self.theme, "翻訳・日本語入力", |ui| {
+                        let (_, r1) = ui.column().w_fill().children_with_response(|ui| {
+                            setting_row(ui, &self.theme, "翻訳演算デバイス", Some(ROW1_DESC), |ui| {
+                                ui.select(&mut self.dev, &self.dev_opts).w_fill();
+                            });
+                        });
+                        self.row1_rect = r1.rect();
+                        let (_, r2) = ui.column().w_fill().children_with_response(|ui| {
+                            setting_row(ui, &self.theme, "計算精度", Some(ROW2_DESC), |ui| {
+                                ui.select(&mut self.compute, &self.compute_opts).w_fill();
+                            });
+                        });
+                        self.row2_rect = r2.rect();
+                    });
+                });
+            }
+        }
+
+        let tooltip_text = |ctx: &mut Context| -> Option<String> {
+            let nodes = ctx.accessibility().nodes;
+            let (_, tip) = nodes.iter().find(|(_, n)| n.role() == Role::Tooltip)?;
+            nodes
+                .iter()
+                .filter(|(id, _)| tip.children().contains(id))
+                .filter_map(|(_, n)| n.value())
+                .next()
+                .map(str::to_owned)
+        };
+        let has_inline_text = |ctx: &mut Context, needle: &str| -> bool {
+            ctx.accessibility()
+                .nodes
+                .iter()
+                .any(|(_, n)| n.value() == Some(needle) || n.label() == Some(needle))
+        };
+
+        let theme = SegalTheme::dark_studio();
+        let font_set = crate::FontConfig::default().to_cpui_font_set();
+        let mut target = Offscreen::with_fonts(860.0, 400.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        let mut app = TooltipHarness {
+            theme,
+            dev: "cpu:0".to_string(),
+            compute: "int8".to_string(),
+            dev_opts: vec![("cpu:0".to_string(), "cpu (cpu:0)".to_string())],
+            compute_opts: vec![("int8".to_string(), "int8".to_string())],
+            header_rect: cpui::Rect::default(),
+            row1_rect: cpui::Rect::default(),
+            row2_rect: cpui::Rect::default(),
+        };
+
+        let t0 = Instant::now();
+        let frame_at = |ctx: &mut Context, target: &mut Offscreen, app: &mut TooltipHarness, ms: u64| {
+            ctx.input.time = Some(t0 + Duration::from_millis(ms));
+            ctx.frame(target, app)
+        };
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 0);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
+
+        // Before hover: neither header subtitle nor row descriptions appear inline or in tooltips.
+        assert!(!has_inline_text(&mut ctx, HEADER_SUBTITLE));
+        assert!(!has_inline_text(&mut ctx, ROW1_DESC));
+        assert!(!has_inline_text(&mut ctx, ROW2_DESC));
+        assert_eq!(tooltip_text(&mut ctx), None);
+
+        // Hover row 1's label: stays hidden before TOOLTIP_DELAY, then shows exact description.
+        ctx.input.pointer = Some((app.row1_rect.x + 24.0, app.row1_rect.y + app.row1_rect.h * 0.5));
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 32);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 48);
+        assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");
+
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 250);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(ROW1_DESC));
+
+        // Moving to row 2 within the warm window switches immediately to row 2's description.
+        ctx.input.pointer = Some((app.row2_rect.x + 24.0, app.row2_rect.y + app.row2_rect.h * 0.5));
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 266);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 282);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(ROW2_DESC));
+
+        // Hovering section_header shows its subtitle in a tooltip.
+        ctx.input.pointer = Some((
+            app.header_rect.x + 24.0,
+            app.header_rect.y + app.header_rect.h * 0.5,
+        ));
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 300);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 316);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(HEADER_SUBTITLE));
     }
 
     #[test]
@@ -274,6 +461,7 @@ mod tests {
             theme: SegalTheme,
             selected: String,
             options: Vec<(String, String)>,
+            label: &'static str,
             description: &'static str,
             row_rect: Rect,
             control_rect: Rect,
@@ -289,7 +477,7 @@ mod tests {
                             setting_row(
                                 ui,
                                 &self.theme,
-                                "翻訳演算デバイス",
+                                self.label,
                                 Some(self.description),
                                 |ui| {
                                     let resp = ui
@@ -306,14 +494,20 @@ mod tests {
             }
         }
 
-        let descriptions = [
-            "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
-            "非常に長い識別子（VERY_LONG_UNBROKEN_SETTING_KEY_NAME_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
+        let cases = [
+            (
+                "翻訳演算デバイス",
+                "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
+            ),
+            (
+                "翻訳演算デバイス（VERY_LONG_UNBROKEN_LABEL_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
+                "非常に長い識別子（VERY_LONG_UNBROKEN_SETTING_KEY_NAME_THAT_EXCEEDS_STANDARD_LABEL_WIDTH）",
+            ),
         ];
 
         // Cover narrow stacked, breakpoint, default 860 (1077px @ 125% DPI), 1077 logical px, and wide.
         let font_set = crate::FontConfig::default().to_cpui_font_set();
-        for &desc in &descriptions {
+        for &(label, desc) in &cases {
             for &scale in &[100_i64, 125, 150] {
                 let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
                 for &(width, dpi) in &[
@@ -331,6 +525,7 @@ mod tests {
                         theme,
                         selected: "cpu:0".to_string(),
                         options: vec![("cpu:0".to_string(), "cpu (cpu:0)".to_string())],
+                        label,
                         description: desc,
                         row_rect: Rect::default(),
                         control_rect: Rect::default(),
