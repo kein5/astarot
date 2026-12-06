@@ -65,7 +65,7 @@ cpui = "=0.1.3"
 httparse = "=1.10.1"
 # WAV files: the RVC worker's samples and the saved phrases' audio (#1746).
 hound = "=3.5.1"
-jiff = "=1.0.0"
+jiff = "=1.0.2"
 libc = "=0.2.191"
 # The version `ort` loads ONNX Runtime with.
 libloading = "=0.9.1"
@@ -84,13 +84,13 @@ tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 # Already locked through tauri-build (cargo_toml). The tests of the state machines read their
 # definitions (tools/state_machines/) with it.
-toml = "=1.2.1"
+toml = "=1.2.2"
 tungstenite = { version = "=0.30.0", default-features = false }
-uuid = "=1.29.2"
+uuid = "=1.29.3"
 windows = "=0.62.2"
 windows-sys = "=0.61.2"
 x11rb = { version = "=0.14.0", default-features = false }
-zbus = "=6.3.0"
+zbus = "=6.5.0"
 
 # The profiles the crates below had when each was a workspace of its own. Cargo reads profiles
 # only here now.
