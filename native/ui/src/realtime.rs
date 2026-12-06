@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
@@ -34,6 +34,20 @@ const MAX_CAPTION_TITLE_CHARS: usize = 240;
 /// before returning so a stalled compositor (e.g. a wedged Wayland worker) can never delay
 /// microphone teardown or freeze the UI thread.
 const OVERLAY_OP_TIMEOUT: Duration = Duration::from_millis(100);
+
+const CAPTION_OVERLAY_REQUEST_PREFIX: &str = "cpui-overlay-desktop-";
+
+/// Maximum time `RealtimeController::shutdown` waits for an in-flight
+/// `/set/{enable,disable}/overlay_desktop` request to complete on core's dispatcher before
+/// stopping the dispatcher and writing the latest preference directly into `Config`.
+const CAPTION_OVERLAY_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+
+fn parse_caption_overlay_request_seq(request_id: Option<&str>) -> Option<u64> {
+    request_id?
+        .strip_prefix(CAPTION_OVERLAY_REQUEST_PREFIX)?
+        .parse()
+        .ok()
+}
 
 /// Major lifecycle states of the in-process realtime voice pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +194,7 @@ struct CaptionOverlayHandle {
     gate: Arc<Mutex<CaptionOverlayGate>>,
     inbox: Option<Arc<(Mutex<OverlayWorkerInbox>, Condvar)>>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
+    ack: Condvar,
     op_timeout: Duration,
 }
 
@@ -398,6 +413,7 @@ impl CaptionOverlayHandle {
             gate,
             inbox,
             worker: Mutex::new(worker),
+            ack: Condvar::new(),
             op_timeout,
         }
     }
@@ -633,6 +649,7 @@ impl RealtimeController {
         let line_shutting_down = Arc::clone(&shutting_down);
         let line_dispatcher = Arc::clone(&sink_dispatcher);
         let exit_state = Arc::clone(&state);
+        let exit_overlay = Arc::clone(&caption_overlay);
         let exit_shutting_down = Arc::clone(&shutting_down);
 
         let sink = Sink {
@@ -659,6 +676,7 @@ impl RealtimeController {
                     }
                     guard.waker.clone()
                 };
+                exit_overlay.ack.notify_all();
                 if let Some(waker) = waker {
                     waker.wake();
                 }
@@ -1016,7 +1034,7 @@ impl RealtimeController {
                 guard.snapshot.caption_overlay_enabled = true;
                 guard.caption_overlay_request_seq += 1;
                 let req_seq = guard.caption_overlay_request_seq;
-                let req_id = format!("cpui-overlay-desktop-{req_seq}");
+                let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 self.backend.write_line(&request_line_with_id(
                     "/set/enable/overlay_desktop",
@@ -1081,7 +1099,7 @@ impl RealtimeController {
                 guard.snapshot.caption_overlay_enabled = false;
                 guard.caption_overlay_request_seq += 1;
                 let req_seq = guard.caption_overlay_request_seq;
-                let req_id = format!("cpui-overlay-desktop-{req_seq}");
+                let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 self.backend.write_line(&request_line_with_id(
                     "/set/disable/overlay_desktop",
@@ -1149,6 +1167,46 @@ impl RealtimeController {
             guard.snapshot.caption_overlay_open = false;
         }
         self.caption_overlay.shutdown_bounded();
+        // If the user toggled the caption overlay right before closing CPUI, give the queued
+        // `/set/{enable,disable}/overlay_desktop` request a short bounded window to complete on
+        // core's dispatcher. If it is still pending when the window expires (for example while
+        // startup or another route holds the dispatcher), stop the dispatcher first so no stale
+        // earlier toggle can race, then write the user's latest preference directly into `Config`
+        // so `core.shutdown()` persists it.
+        let fallback_overlay_pref = {
+            let deadline = Instant::now() + CAPTION_OVERLAY_SHUTDOWN_DRAIN_TIMEOUT;
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            while guard.pending_caption_overlay_request_id.is_some()
+                && guard.snapshot.backend_exit_code.is_none()
+            {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                let (next_guard, wait_res) = self
+                    .caption_overlay
+                    .ack
+                    .wait_timeout(guard, remaining)
+                    .unwrap_or_else(|e| e.into_inner());
+                guard = next_guard;
+                if wait_res.timed_out() {
+                    break;
+                }
+            }
+            if guard.pending_caption_overlay_request_id.is_some() {
+                Some(guard.snapshot.caption_overlay_enabled)
+            } else {
+                None
+            }
+        };
+        if let Some(desired) = fallback_overlay_pref {
+            self.backend.dispatcher().stop(Duration::from_secs(2));
+            let _ = self
+                .backend
+                .core()
+                .config()
+                .write(keys::OVERLAY_DESKTOP, desired);
+        }
         let _ = self.backend.kill_and_wait(Duration::from_secs(3));
     }
 }
@@ -1448,6 +1506,7 @@ fn handle_backend_line(
     let mut activate_caption_epoch: Option<u64> = None;
     let mut deactivate_caption_epoch: Option<u64> = None;
     let mut sync_caption_overlay_enabled: Option<(bool, u64)> = None;
+    let mut caption_overlay_ack_changed = false;
 
     let waker = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1847,12 +1906,17 @@ fn handle_backend_line(
                 }
             }
             "/set/enable/overlay_desktop" | "/set/disable/overlay_desktop" => {
-                let matches_pending = match guard.pending_caption_overlay_request_id.as_deref() {
-                    Some(expected) => request_id == Some(expected),
-                    None => true,
+                // Enforce monotonic request identity even after `pending_caption_overlay_request_id`
+                // has been cleared (e.g. a later Disable returned 423 first, followed by a delayed
+                // 200 from an earlier Enable).
+                let is_current = match parse_caption_overlay_request_seq(request_id) {
+                    Some(seq) => seq == guard.caption_overlay_request_seq,
+                    None => guard.pending_caption_overlay_request_id.is_none(),
                 };
-                if matches_pending {
-                    guard.pending_caption_overlay_request_id = None;
+                if is_current {
+                    if guard.pending_caption_overlay_request_id.take().is_some() {
+                        caption_overlay_ack_changed = true;
+                    }
                     if status == 200
                         && let Some(val) = result.as_bool()
                     {
@@ -1922,7 +1986,13 @@ fn handle_backend_line(
         guard.waker.clone()
     };
 
-    if let Some((enabled, expected_seq)) = sync_caption_overlay_enabled {
+    if caption_overlay_ack_changed {
+        caption_overlay.ack.notify_all();
+    }
+
+    if let Some((enabled, expected_seq)) = sync_caption_overlay_enabled
+        && !shutting_down.load(Ordering::SeqCst)
+    {
         let should_hide = {
             let mut gate = caption_overlay
                 .gate
@@ -2940,6 +3010,75 @@ mod tests {
             "stale disable reply (seq 1) must not overwrite newer overlay enabled_seq (2)"
         );
         assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn delayed_earlier_enable_success_cannot_undo_later_disable_after_423() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, Arc::clone(&shows));
+        let dispatcher = OnceLock::new();
+
+        // Simulate user toggling Enable (seq 1), then Disable (seq 2) while Enable is still in
+        // flight on the shared overlay route.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.caption_overlay_request_seq = 2;
+            guard.pending_caption_overlay_request_id =
+                Some(format!("{CAPTION_OVERLAY_REQUEST_PREFIX}2"));
+            guard.snapshot.caption_overlay_enabled = false;
+        }
+        {
+            let mut gate = overlay.gate.lock().unwrap();
+            gate.enabled = false;
+            gate.enabled_seq = 2;
+        }
+
+        // Core delivers Disable's 423 FIRST (route busy with Enable), clearing pending_request_id.
+        handle_backend_line(
+            &json!({
+                "status": 423,
+                "endpoint": "/set/disable/overlay_desktop",
+                "request_id": format!("{CAPTION_OVERLAY_REQUEST_PREFIX}2"),
+                "result": { "message": "busy" }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert!(state.lock().unwrap().pending_caption_overlay_request_id.is_none());
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_enabled);
+        assert!(!overlay.gate.lock().unwrap().enabled);
+
+        // Later, Core delivers the earlier Enable's delayed 200 (seq 1). Even though no request is
+        // pending anymore, the monotonic sequence identity must reject it so Disable stays active.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/enable/overlay_desktop",
+                "request_id": format!("{CAPTION_OVERLAY_REQUEST_PREFIX}1"),
+                "result": true
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert!(
+            !state.lock().unwrap().snapshot.caption_overlay_enabled,
+            "delayed earlier enable (seq 1) must not undo later disable (seq 2) after 423"
+        );
+        assert!(
+            !overlay.gate.lock().unwrap().enabled,
+            "overlay gate must remain closed after delayed earlier enable"
+        );
+
+        // Subsequent speech must not reopen the desktop caption overlay.
+        push_caption_to_overlay("漏れてはいけない字幕", Some(1), &state, &overlay, &shutting_down);
+        assert!(shows.lock().unwrap().is_empty());
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
     }
 
     #[test]
