@@ -1,13 +1,13 @@
 ---
 name: ci-triage
-description: "Steps for telling, with evidence, whether a CI check that failed or warned on a pull request or on develop is a real regression, variation on the runner's side or a known flaky test. Use when investigating failed checks on a pull request, reading Bencher Report warnings and alerts, fixing an advisory that fails the known vulnerabilities check on develop or in its daily run, judging known flaky tests and recording them in Issue #1073, choosing the unit for rerunning failed jobs, or telling cancelled runs and Dependabot statuses apart from results. For the whole flow from creating a pull request to merging it, use the pull-request skill. PRやdevelopのCIチェックが失敗・警告になったときに、本物の退行か、ランナー側のばらつきか、既知のフレーキーかを根拠付きで切り分ける手順。PRのチェック失敗の調査、Bencher Reportの警告やアラートの読み方、既知の脆弱性の検査がdevelopや毎日の実行で落ちたときに勧告を直すこと、既知のフレーキーテストの判定とIssue #1073への記録、失敗ジョブの再実行単位の選定、cancelledやDependabotステータスとの区別に使う。PRの作成からマージ手順全体はpull-requestスキルを使う。"
+description: "Steps for telling, with evidence, whether a CI check that failed or warned on a pull request or on main is a real regression, variation on the runner's side or a known flaky test. Use when investigating failed checks on a pull request, reading Bencher Report warnings and alerts, fixing an advisory that fails the known vulnerabilities check on main or in its daily run, judging known flaky tests and recording them in Issue #1073, choosing the unit for rerunning failed jobs, or telling cancelled runs and Dependabot statuses apart from results. For the whole flow from creating a pull request to merging it, use the pull-request skill. PRやmainのCIチェックが失敗・警告になったときに、本物の退行か、ランナー側のばらつきか、既知のフレーキーかを根拠付きで切り分ける手順。PRのチェック失敗の調査、Bencher Reportの警告やアラートの読み方、既知の脆弱性の検査がmainや毎日の実行で落ちたときに勧告を直すこと、既知のフレーキーテストの判定とIssue #1073への記録、失敗ジョブの再実行単位の選定、cancelledやDependabotステータスとの区別に使う。PRの作成からマージ手順全体はpull-requestスキルを使う。"
 ---
 
 # Triaging CI failures
 
 [日本語版](#ciの失敗の切り分け日本語版)
 
-These are the steps for when a check on a pull request or on `develop` turns red or shows a warning. Do not jump to "the runner acting up" or to "a real regression". Separate the cause using the scope of the change and the logs, and leave the evidence. The authoritative source for a pull request's merge conditions is [skills/pull-request/SKILL.md](../pull-request/SKILL.md).
+These are the steps for when a check on a pull request or on `main` turns red or shows a warning. Do not jump to "the runner acting up" or to "a real regression". Separate the cause using the scope of the change and the logs, and leave the evidence. The authoritative source for a pull request's merge conditions is [skills/pull-request/SKILL.md](../pull-request/SKILL.md).
 
 ## 1. First see how the scope of the change relates to the failed check
 
@@ -27,7 +27,7 @@ When you judge a failure unrelated, do not stop at "I did not change it". Always
 Not every red mark or status other than completed is a CI failure.
 
 - **`cancelled` is not a failure**: it comes from the automatic cancellation by concurrency control when you push to the pull request again, or from a manual cancellation. Check the result of the run on the latest commit (HEAD).
-- **Dependabot statuses are separate from whether CI passed**: do not confuse the state of Dependabot's dependency alerts or automatic update pull requests with whether the tests and builds passed. On the other hand, the `dependency-review` job is a required check. If it fails, check its log for newly introduced vulnerabilities or license problems.
+- **Dependabot statuses are separate from whether CI passed**: do not confuse the state of Dependabot's dependency alerts or automatic update pull requests with whether the tests and builds passed. On the other hand, the `dependency-review` job is a required check on `main`. If it fails, check its log and job summary for newly introduced vulnerabilities.
 
 ## 3. What the Bencher Report is and how to read its warnings
 
@@ -54,7 +54,7 @@ There is a group of tests that fail now and then on heavily loaded runners becau
 - **Record it in Issue #1073 when it repeats**: when the same test fails now and then across several pull requests or before and after a rerun, leave the following in Issue #1073 (the flow for detecting and handling flaky tests). Then lead it to a root fix by its owner (the Rust side or the TS side), or to quarantine with the reason written down.
   - The name of the failed test and of its job
   - The job URL of the failed run, and the job URL of the rerun if it passed
-  - The date and the pull request (or the `develop` commit)
+  - The date and the pull request (or the `main` commit)
   - The key points of the error message (the timeout value or the difference from the expected value)
 - **When the weekly run fails on a deadline**: the step "Fail while a flaky test is past its deadline" names each test that is past its deadline with no decision. Its owner fixes or quarantines it and records which in `tools/flaky_tests.toml`. If the fix needs more time, the entry `state = "open"` with a later `deadline` and the `reason` records that.
 
@@ -95,9 +95,9 @@ The step "Known vulnerabilities (osv-scanner)" in the `checks` job of `repo-chec
 |---|---|
 | A pull request that changes a lock file, a dependency manifest (`Cargo.toml`, `package.json`, `pyproject.toml`) or `osv-scanner.toml` | Fails the step. Fix it in that pull request |
 | Any other pull request | A warning on the run, and the step passes. Do not fix it in that pull request |
-| A push to develop or main, the daily run on develop (21:37 UTC), a run by hand | Fails the step |
+| A push to `main` (or `develop` while `repo-checks.yml` keeps dual-branch compatibility), the daily run on `main` (21:37 UTC), a run by hand | Fails the step |
 
-**When develop or the daily run fails on an advisory, the agent or maintainer who sees it opens a pull request that fixes it.** Pull requests that leave the dependencies alone only warn of an advisory, so develop and the daily run are the only places where a new one fails. Do not leave it for someone else.
+**When `main` or the daily run fails on an advisory, the agent or maintainer who sees it opens a pull request that fixes it.** Pull requests that leave the dependencies alone only warn of an advisory, so `main` and the daily run are the only places where a new one fails. Do not leave it for someone else.
 
 1. Read the table at the end of the step's log: the advisory, the package and its version, the fixed version and the lock file.
 2. Check that no open pull request fixes it already (`gh pr list --search "<advisory ID>"`). If one does, follow that one instead.
@@ -105,13 +105,13 @@ The step "Known vulnerabilities (osv-scanner)" in the `checks` job of `repo-chec
 4. A fixed version is often younger than the 14 days that `docs/development.md` asks of a version. Then write the exception under "Decisions needed" in the pull request, as #960 and #1704 did.
 5. Check `NOTICE.md` and the license register, as `AGENTS.md` asks whenever the dependencies change.
 
-The weekly summary (`tools/ci_failures.py`) does not count the daily run, so it does not find this red. Look at the runs of develop and of the daily run themselves.
+The weekly summary (`tools/ci_failures.py`) does not count the daily run, so it does not find this red. Look at the runs of `main` and of the daily run themselves.
 
 ---
 
 # CIの失敗の切り分け（日本語版）
 
-PRや `develop` のチェックが赤や警告になったとき、安易に「ランナーの気まぐれ」とも「本物の退行」とも決めつけず、変更範囲とログから原因を切り分けて根拠を残す手順です。PRのマージ条件の正本は [skills/pull-request/SKILL.md](../pull-request/SKILL.md) にあります。
+PRや `main` のチェックが赤や警告になったとき、安易に「ランナーの気まぐれ」とも「本物の退行」とも決めつけず、変更範囲とログから原因を切り分けて根拠を残す手順です。PRのマージ条件の正本は [skills/pull-request/SKILL.md](../pull-request/SKILL.md) にあります。
 
 ## 1. まず変更範囲と失敗したチェックの関係を見る
 
@@ -131,7 +131,7 @@ PRや `develop` のチェックが赤や警告になったとき、安易に「�
 赤い印や完了以外の表示がすべてCIの失敗とは限りません。
 
 - **`cancelled` は失敗ではない**：PRへ続けてpushしたときのconcurrency制御による自動キャンセルや、手動キャンセルで発生します。最新コミット（HEAD）の実行結果を確認します。
-- **DependabotのステータスはCIの合否とは別**：Dependabotによる依存アラートや自動更新PRの状態を、テスト・ビルドの合否と混同しません。一方、`dependency-review` ジョブは必須チェックであり、失敗した場合は新規の脆弱性やライセンス問題が混入していないかログを確認します。
+- **DependabotのステータスはCIの合否とは別**：Dependabotによる依存アラートや自動更新PRの状態を、テスト・ビルドの合否と混同しません。一方、`dependency-review` ジョブは `main` の必須チェックであり、失敗した場合は新規の脆弱性が混入していないかログとジョブの要約を確認します。
 
 ## 3. Bencher Report の位置づけと警告の読み方
 
@@ -158,7 +158,7 @@ PR #1079 はREADMEのシールド・CIワークフロー・テスト概要文書
 - **繰り返す場合は Issue #1073 へ記録する**：同じテストが複数PRや再実行前後で断続的に落ちたときは、Issue #1073（フレーキーなテストの検出と処理の流れ）へ次の情報を残し、担当（Rust側 / TS側）による根本修正または理由明記の隔離へつなぎます。
   - 失敗したテスト名とジョブ名
   - 失敗した実行のジョブURLと、再実行で成功した場合はそのジョブURL
-  - 発生日と対象PR（または `develop` のコミット）
+  - 発生日と対象PR（または `main` のコミット）
   - エラーメッセージの要点（タイムアウト値や期待値との差）
 - **週次集計が期限で落ちたとき**：「Fail while a flaky test is past its deadline」の手順が、期限を過ぎて決めたことのないテストを挙げます。その担当がテストを直すか隔離し、どちらにしたかを `tools/flaky_tests.toml` に書きます。直すのにまだ時間が要るときは、`state = "open"` の項目に新しい `deadline` と `reason` を書いて記録します。
 
@@ -199,9 +199,9 @@ PR #1079 はREADMEのシールド・CIワークフロー・テスト概要文書
 |---|---|
 | ロックファイル、依存のマニフェスト（`Cargo.toml`、`package.json`、`pyproject.toml`）、`osv-scanner.toml` のどれかを変えるPR | ステップが失敗する。そのPRで直す |
 | ほかのPR | 実行に警告が出て、ステップは通る。そのPRでは直さない |
-| developとmainへのpush、developでの毎日の定期の実行（21:37 UTC）、手動の実行 | ステップが失敗する |
+| `main`（および `repo-checks.yml` が両ブランチ互換を保つ間の `develop`）へのpush、`main` での毎日の定期の実行（21:37 UTC）、手動の実行 | ステップが失敗する |
 
-**developか定期の実行が勧告で落ちたら、それを見たエージェントか保守担当者が、勧告を直すPRを出します。** 依存に触れないPRは勧告を警告で出すだけなので、新しい勧告で失敗するのはdevelopと定期の実行だけです。ほかの人に任せて待ちません。
+**`main` か定期の実行が勧告で落ちたら、それを見たエージェントか保守担当者が、勧告を直すPRを出します。** 依存に触れないPRは勧告を警告で出すだけなので、新しい勧告で失敗するのは `main` と定期の実行だけです。ほかの人に任せて待ちません。
 
 1. ステップのログの最後の表で、勧告、パッケージとその版、直った版、ロックファイルを確かめます。
 2. 直すPRがもう開いていないかを確かめます（`gh pr list --search "<勧告のID>"`）。開いていれば、そちらを進めます。
@@ -209,4 +209,4 @@ PR #1079 はREADMEのシールド・CIワークフロー・テスト概要文書
 4. 直った版は、`docs/development.md` が版に求める公開から14日に満たないことがよくあります。そのときは、#960と#1704のように、例外にすることをPRの「判断が要ること」に書きます。
 5. 依存を変えたら、`AGENTS.md` のとおり `NOTICE.md` とライセンス台帳を確かめます。
 
-週次の集計（`tools/ci_failures.py`）は定期の実行を数えないので、この赤は集計では見つかりません。developと定期の実行の結果を、直接見ます。
+週次の集計（`tools/ci_failures.py`）は定期の実行を数えないので、この赤は集計では見つかりません。`main` と定期の実行の結果を、直接見ます。

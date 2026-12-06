@@ -151,7 +151,7 @@ When you finish the E2E tests at a milestone, do not stop at posting the results
 
 - **The test overview and the E2E badge** (`docs/testing/overview.md` and `docs/testing/badges/`)
   - The E2E badge's JSON goes in `docs/testing/badges/` in the repository, not in the `badges` branch that CI updates automatically, and is updated by hand at milestones so that its history can be followed.
-  - Once the results of a milestone's real-machine E2E tests are in (from the first SERGULATH check after `0.7.0-beta.1` was published onward), update the JSON for the E2E badge (pass or fail and the date of the last check) and the date of the last check, the counts and the record links in `docs/testing/overview.md` in a pull request.
+  - Once the results of a milestone's real-machine E2E tests are in (from the first SERGULATH check after `0.7.0-beta.1` was published onward), create or update `docs/testing/badges/tests-e2e.json` (pass or fail and the date of the last check) and update the date of the last check, the counts and the record links in `docs/testing/overview.md` in a pull request to `main` (when adding `tests-e2e.json` for the first time, enable its badge in `README.md` and `docs/readmes/README.ja.md` in the same pull request, with the badge URL pointing to `main`).
   - Every value on the badge (passed, failed, the date checked) must be backed by a link to the record of an actual run. Do not count guesses or items that were not run as passed.
 - **Records of supported environments after a stable or hotfix version is published**
   - To update the real-machine verification records in [docs/internals/platform-verification.md](../../docs/internals/platform-verification.md) and `site/en/guide/support.md` and `site/ja/guide/support.md`, follow "Update the support matrix after publishing" in [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md).
@@ -305,7 +305,7 @@ SERGULATHリポジトリのルートで実行します（ケース定義内の�
 
 - **テスト概要とE2Eシールド**（`docs/testing/overview.md` および `docs/testing/badges/`）
   - E2EシールドのJSONは、CI自動更新の `badges` ブランチではなくリポジトリ内の `docs/testing/badges/` に置き、履歴を追える形で節目に手動更新します。
-  - 節目の実機E2E（`0.7.0-beta.1` 公開後の初回SERGULATH確認以降）の結果がそろったら、E2Eシールド用のJSON（合否と最終確認日）と `docs/testing/overview.md` の最終確認日・件数・記録リンクをPRで更新します。
+  - 節目の実機E2E（`0.7.0-beta.1` 公開後の初回SERGULATH確認以降）の結果がそろったら、`docs/testing/badges/tests-e2e.json`（合否と最終確認日）を作成または更新し、`docs/testing/overview.md` の最終確認日・件数・記録リンクを `main` へのPRで更新します（`tests-e2e.json` を初めて足すときは、同じPRで `README.md` と `docs/readmes/README.ja.md` のシールドも `main` 上のJSONを参照するURLで有効化します）。
   - シールドに載せる値（合格・不合格・確認日）は、必ず実測の記録リンクを裏付けにします。推測や未実施の項目を合格に含めません。
 - **安定版・ホットフィックス公開後の対応環境記録**
   - [docs/internals/platform-verification.md](../../docs/internals/platform-verification.md) の実機検証記録と、`site/en/guide/support.md`・`site/ja/guide/support.md` の更新手順は [docs/internals/release-candidates.md](../../docs/internals/release-candidates.md) の「Update the support matrix after publishing」に従います。
