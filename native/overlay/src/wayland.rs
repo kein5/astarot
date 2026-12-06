@@ -40,7 +40,7 @@ use wayland_client::{Connection, Proxy, QueueHandle};
 /// before reporting a connection error instead of blocking startup indefinitely.
 const WAYLAND_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
-use crate::caption::CaptionRenderer;
+use crate::caption::{CaptionRenderer, CaptionSurface};
 use crate::{
     OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec,
     validate_spec_against_capabilities,
@@ -247,6 +247,10 @@ impl WaylandWorkerState {
                 entry.spec.transparent,
                 entry.spec.font_path.as_deref(),
             ),
+            None if kind == OverlayKind::Caption && entry.spec.transparent => {
+                // Match X11 and Windows: clearing caption text leaves a transparent surface.
+                CaptionSurface::transparent(width, height)
+            }
             None => self.renderer.render_overlay_backdrop(
                 width,
                 height,
@@ -1322,19 +1326,21 @@ mod tests {
                 recorded.lock().unwrap().layer_surfaces.len() >= 2
             });
 
-            let r = recorded.lock().unwrap();
-            assert!(
-                r.set_layer_calls.is_empty(),
-                "must never send zwlr_layer_surface_v1::set_layer on v1"
-            );
-            assert!(
-                r.damaged_rects.is_empty(),
-                "must not send wl_surface::damage_buffer on wl_compositor v3"
-            );
-            assert!(
-                !r.surface_damage_rects.is_empty(),
-                "must send wl_surface::damage on wl_compositor v3"
-            );
+            {
+                let r = recorded.lock().unwrap();
+                assert!(
+                    r.set_layer_calls.is_empty(),
+                    "must never send zwlr_layer_surface_v1::set_layer on v1"
+                );
+                assert!(
+                    r.damaged_rects.is_empty(),
+                    "must not send wl_surface::damage_buffer on wl_compositor v3"
+                );
+                assert!(
+                    !r.surface_damage_rects.is_empty(),
+                    "must send wl_surface::damage on wl_compositor v3"
+                );
+            }
             drop(mgr);
             let _ = server_thread.join();
         }

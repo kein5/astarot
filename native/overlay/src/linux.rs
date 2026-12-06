@@ -314,6 +314,12 @@ impl X11OverlayBackend {
             return Ok(false);
         };
 
+        if depth != 32 && depth != 24 {
+            return Err(OverlayError::Backend(format!(
+                "x11 unsupported drawable depth {depth} for caption rendering"
+            )));
+        }
+
         // Pass `opacity = 1.0` to the software renderer so `spec.opacity` is applied exactly once
         // by `_NET_WM_WINDOW_OPACITY` instead of being double-attenuated.
         let surface = self.renderer.render_caption(
@@ -664,8 +670,9 @@ impl OverlayBackend for X11OverlayBackend {
     }
 }
 
-/// Fixed header size (4-byte request header + 20-byte PutImage body header) in bytes.
-const PUT_IMAGE_HEADER_BYTES: usize = 24;
+/// Header budget in bytes: 4-byte request header + 4-byte BIG-REQUESTS extended length + 20-byte
+/// PutImage body header.
+const PUT_IMAGE_HEADER_BYTES: usize = 28;
 
 /// Computes `(start_row, row_count)` bands so each X11 `PutImage` request (header + pixel data)
 /// stays strictly within `max_request_bytes`. Returns an error if a single row exceeds the limit.
@@ -821,7 +828,9 @@ fn upload_surface_x11(
     surface: &CaptionSurface,
 ) -> Result<(), OverlayError> {
     if depth != 32 && depth != 24 {
-        return Ok(());
+        return Err(OverlayError::Backend(format!(
+            "x11 unsupported drawable depth {depth} for caption rendering"
+        )));
     }
     let setup = conn.setup();
     let pixmap_fmt = setup
@@ -1019,7 +1028,7 @@ mod tests {
 
     #[test]
     fn compute_x11_put_image_bands_chunks_large_surfaces_within_request_limit() {
-        // 480 * 4 = 1920 bytes/row; max_request_bytes = 6400 -> 3 rows/chunk (5760 + 24 = 5784 <= 6400).
+        // 480 * 4 = 1920 bytes/row; max_request_bytes = 6400 -> 3 rows/chunk (5760 + 28 = 5788 <= 6400).
         let bands = compute_x11_put_image_bands(10, 1920, 6400).expect("valid bands");
         assert_eq!(bands, vec![(0, 3), (3, 3), (6, 3), (9, 1)]);
         // Single-band fast path when the whole surface fits.
@@ -1027,7 +1036,7 @@ mod tests {
             compute_x11_put_image_bands(96, 1920, 262_144).expect("single band"),
             vec![(0, 96)]
         );
-        // Reject when even one scanline + 24-byte PutImage header exceeds max_request_bytes.
+        // Reject when even one scanline + 28-byte PutImage header exceeds max_request_bytes.
         assert!(
             compute_x11_put_image_bands(10, 4096, 2048).is_err(),
             "oversized single scanline must fail before issuing PutImage"

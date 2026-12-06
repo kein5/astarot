@@ -534,11 +534,13 @@ unsafe fn apply_window_attributes(
             }
             let had_surface = cached_surface.is_some();
             if let Some(text) = spec.caption_text.as_deref() {
+                // Pass `opacity = 1.0` so `SetLayeredWindowAttributes(LWA_ALPHA)` applies
+                // `spec.opacity` once rather than double-attenuating cached RGB pixels.
                 let surface = renderer.render_caption(
                     text,
                     spec.bounds.width.max(1),
                     spec.bounds.height.max(1),
-                    spec.opacity,
+                    1.0,
                     false,
                     spec.font_path.as_deref(),
                 );
