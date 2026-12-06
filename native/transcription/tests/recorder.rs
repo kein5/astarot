@@ -50,11 +50,12 @@ fn start_picks_first_working_candidate_and_fails_when_none_open() {
     let capture = FakeCapture::new();
     let (on_event, _) = event_sink();
 
-    // Empty candidate list -> Failure::OPEN.
+    // Empty candidate list -> StartFailure with Failure::OPEN.
     let err = Recorder::start(&capture, Source::Mic, &[], base_settings(), None, false, None, Arc::clone(&on_event))
         .err()
         .expect("empty candidates must fail");
-    assert_eq!(err, Failure::OPEN);
+    assert_eq!(err.failure, Failure::OPEN);
+    assert!(!err.causes().is_empty());
 
     // First candidate refuses, second succeeds.
     capture.refuse("{mic-a}");
@@ -79,12 +80,13 @@ fn start_picks_first_working_candidate_and_fails_when_none_open() {
     assert!(recorder.stop(), "calling stop a second time is idempotent");
     assert!(!recorder.running());
 
-    // All candidates refuse -> Failure::OPEN.
+    // All candidates refuse -> StartFailure with Failure::OPEN.
     capture.refuse("{mic-b}");
     let err = Recorder::start(&capture, Source::Mic, &[first, second], base_settings(), None, false, None, on_event)
         .err()
         .expect("all refused must fail");
-    assert_eq!(err, Failure::OPEN);
+    assert_eq!(err.failure, Failure::OPEN);
+    assert!(!err.causes().is_empty());
 }
 
 #[test]
