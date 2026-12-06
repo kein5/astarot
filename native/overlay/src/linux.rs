@@ -982,10 +982,10 @@ mod tests {
                         reply[8..12].copy_from_slice(&1_u32.to_le_bytes());
                         let _ = server.write_all(&reply);
                     }
-                    // PutImage (opcode 72): body[12] = depth, body[20..] = pixel data.
+                    // PutImage (opcode 72): body[17] = depth, body[20..] = pixel data.
                     72 => {
                         if body.len() >= 20 {
-                            let depth = body[12];
+                            let depth = body[17];
                             let mut r = rec.lock().unwrap();
                             r.put_image_depths.push(depth);
                             r.put_image_pixels.extend_from_slice(&body[20..]);
