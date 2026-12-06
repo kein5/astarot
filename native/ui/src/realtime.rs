@@ -995,18 +995,10 @@ impl RealtimeController {
     /// an in-flight caption update cannot reopen the window after disabling.
     pub fn set_caption_overlay_enabled(&self, enabled: bool) {
         if enabled {
-            let (accepting_speech, session_epoch, pending_caption) = {
+            let (accepting_speech, session_epoch) = {
                 let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.snapshot.caption_overlay_enabled = true;
-                let caption = if guard.accepting_speech
-                    && guard.latest_caption_epoch == Some(guard.session_epoch)
-                    && !guard.snapshot.latest_caption.is_empty()
-                {
-                    Some((guard.snapshot.latest_caption.clone(), guard.latest_caption_seq))
-                } else {
-                    None
-                };
-                (guard.accepting_speech, guard.session_epoch, caption)
+                (guard.accepting_speech, guard.session_epoch)
             };
             {
                 let mut gate = self
@@ -1020,13 +1012,34 @@ impl RealtimeController {
                     gate.session_active = true;
                 }
             }
-            if let Some((text, caption_seq)) = pending_caption {
+            // Read the latest caption and its sequence AFTER opening the gate so any caption
+            // arriving right before `gate.enabled = true` (which skipped enqueue while disabled)
+            // is captured here; any newer caption arriving after this read carries a higher
+            // `caption_seq` and supersedes this replay via `enqueue_show`.
+            let pending_caption = {
+                let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.snapshot.caption_overlay_enabled
+                    && guard.accepting_speech
+                    && guard.latest_caption_epoch == Some(guard.session_epoch)
+                    && !guard.snapshot.latest_caption.is_empty()
+                {
+                    Some((
+                        guard.snapshot.latest_caption.clone(),
+                        guard.session_epoch,
+                        guard.latest_caption_seq,
+                    ))
+                } else {
+                    None
+                }
+            };
+            if let Some((text, epoch, caption_seq)) = pending_caption {
                 push_caption_to_overlay_with_seq(
                     &text,
-                    Some(session_epoch),
+                    Some(epoch),
                     Some(caption_seq),
                     &self.caption_overlay,
                     &self.shutting_down,
+                    true,
                 );
             }
         } else {
@@ -1284,7 +1297,14 @@ fn push_caption_to_overlay(
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
 ) {
-    push_caption_to_overlay_with_seq(caption, expected_epoch, None, caption_overlay, shutting_down);
+    push_caption_to_overlay_with_seq(
+        caption,
+        expected_epoch,
+        None,
+        caption_overlay,
+        shutting_down,
+        true,
+    );
 }
 
 fn push_caption_to_overlay_with_seq(
@@ -1293,6 +1313,7 @@ fn push_caption_to_overlay_with_seq(
     caption_seq: Option<u64>,
     caption_overlay: &CaptionOverlaySlot,
     shutting_down: &AtomicBool,
+    wait_for_completion: bool,
 ) {
     if shutting_down.load(Ordering::SeqCst) || caption.trim().is_empty() {
         return;
@@ -1322,10 +1343,13 @@ fn push_caption_to_overlay_with_seq(
     let Some(reply_rx) = caption_overlay.enqueue_show(spec, expected_epoch, caption_seq) else {
         return;
     };
-    // Wait up to `op_timeout` so responsive backends reflect `caption_overlay_open` synchronously;
-    // if a slow backend completes after the timeout, the worker still updates `state` and wakes
-    // the UI waker on completion.
-    let _ = reply_rx.recv_timeout(caption_overlay.op_timeout);
+    // Core notification paths (`handle_backend_line`) pass `wait_for_completion = false` so they
+    // never hold `Feed::send`'s delivery lock waiting on the overlay worker (which would delay
+    // `/run/stop_realtime_asr` / `/run/stop_voice` by up to `op_timeout`); the worker still
+    // updates `SharedState` and wakes the UI waker on completion.
+    if wait_for_completion {
+        let _ = reply_rx.recv_timeout(caption_overlay.op_timeout);
+    }
 }
 
 fn handle_backend_line(
@@ -1847,6 +1871,7 @@ fn handle_backend_line(
             Some(caption_seq),
             caption_overlay,
             shutting_down,
+            false,
         );
     }
 
@@ -2575,8 +2600,14 @@ mod tests {
             let guard = state.lock().unwrap();
             assert_eq!(guard.snapshot.latest_original, "新セッションの字幕");
             assert_eq!(guard.latest_caption_epoch, Some(1));
-            assert_eq!(shows.lock().unwrap().len(), 1);
         }
+        // `handle_backend_line` enqueues Show without blocking `Feed::send`; wait briefly for the
+        // overlay worker to deliver the accepted caption.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline && shows.lock().unwrap().is_empty() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(shows.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -3394,8 +3425,15 @@ mod tests {
             // Re-enable before the delayed close() fails.
             overlay.gate.lock().unwrap().enabled = true;
             let _ = release_tx.send(());
-            // Wait for worker to finish processing by running a quick no-op epoch hide.
-            thread::sleep(Duration::from_millis(60));
+            // Deterministically synchronize with the worker AFTER the delayed close() error
+            // handler completes by awaiting a subsequent epoch-0 Hide (skipped because
+            // `displayed_epoch == Some(1) > 0`, and never clears `caption_overlay_note`).
+            let sync_rx = overlay.enqueue_hide(Some(0));
+            assert_eq!(
+                overlay.wait_hide(sync_rx),
+                Some(Ok(())),
+                "worker must finish processing the delayed hide error before asserting note"
+            );
             assert!(
                 state.lock().unwrap().snapshot.caption_overlay_note.is_none(),
                 "stale disable close error must not overwrite note after re-enable"
@@ -3476,7 +3514,7 @@ mod tests {
         );
 
         // 1. Show A stalls inside `open()`.
-        push_caption_to_overlay_with_seq("Show A", Some(1), Some(1), &overlay, &shutting_down);
+        push_caption_to_overlay_with_seq("Show A", Some(1), Some(1), &overlay, &shutting_down, true);
         show_a_entered_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("worker entered Show A");
@@ -3522,12 +3560,12 @@ mod tests {
         let (state, overlay, shutting_down) = test_state(true, Arc::clone(&shows));
 
         // Newer caption B (seq 2) is pushed and displayed.
-        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down);
+        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down, true);
         assert_eq!(shows.lock().unwrap().len(), 1);
         assert!(shows.lock().unwrap()[0].contains("Caption B"));
 
         // Older caption A (seq 1) from a racing re-enable must be rejected so Caption B stays.
-        push_caption_to_overlay_with_seq("Caption A", Some(1), Some(1), &overlay, &shutting_down);
+        push_caption_to_overlay_with_seq("Caption A", Some(1), Some(1), &overlay, &shutting_down, true);
         assert_eq!(
             shows.lock().unwrap().len(),
             1,
@@ -3536,7 +3574,7 @@ mod tests {
 
         // Re-showing the same latest seq 2 (e.g. after disable -> re-enable with no newer caption)
         // is still allowed.
-        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down);
+        push_caption_to_overlay_with_seq("Caption B", Some(1), Some(2), &overlay, &shutting_down, true);
         assert_eq!(shows.lock().unwrap().len(), 2);
         assert!(state.lock().unwrap().snapshot.caption_overlay_open);
     }

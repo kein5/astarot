@@ -446,6 +446,9 @@ impl WaylandWorkerState {
         let Some(entry) = self.surfaces.get_mut(&spec.kind) else {
             return Err(OverlayError::NotOpen(spec.kind));
         };
+        let prev_spec = entry.spec.clone();
+        let prev_width = entry.width;
+        let prev_height = entry.height;
         Self::apply_layer_props(
             &self.compositor,
             &entry.layer,
@@ -455,11 +458,24 @@ impl WaylandWorkerState {
         entry.width = spec.bounds.width.max(1);
         entry.height = spec.bounds.height.max(1);
         entry.spec = spec.clone();
+        if let Err(err) = self.render_and_commit_kind(spec.kind) {
+            if let Some(entry) = self.surfaces.get_mut(&spec.kind) {
+                let _ = Self::apply_layer_props(
+                    &self.compositor,
+                    &entry.layer,
+                    &prev_spec,
+                    prev_layer != next_layer,
+                );
+                entry.width = prev_width;
+                entry.height = prev_height;
+                entry.spec = prev_spec;
+            }
+            return Err(err);
+        }
         self.open_kinds
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(spec.kind, spec.clone());
-        self.render_and_commit_kind(spec.kind)?;
+            .insert(spec.kind, spec);
         Ok(())
     }
 
