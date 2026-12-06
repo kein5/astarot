@@ -1,0 +1,597 @@
+//! Windows work for the title bar ASTAROT draws itself (`segal_cpui::title_bar`).
+//!
+//! CPUI 0.1.4 opens a window without decorations but leaves these to the app, so they are done
+//! here, on the window's own procedure, until CPUI can:
+//!
+//! - **Hit testing** (`WM_NCHITTEST`). The title bar answers as a caption and its buttons as
+//!   caption buttons, so Windows moves, snaps and maximizes the window itself, and CPUI's own
+//!   resize band (5 px, 14 px at the corners) no longer takes the top of the bar and the corner
+//!   of the close button. The maximize button answers `HTMAXBUTTON`, which brings Windows 11's
+//!   snap layouts.
+//! - **The buttons' pointer.** A caption button gets no client mouse messages, so hover, press
+//!   and click are followed here and handed to the title bar through [`WindowChrome::sync`].
+//! - **The system menu.** Alt+Space goes to Windows instead of winit, which swallows it. A right
+//!   click on the caption opens the same menu here: Windows does not do it for a caption that
+//!   is only claimed by hit testing.
+//! - **Hiding** the window (`SW_HIDE`), for closing to the tray.
+//! - **One way to close.** The close button posts `WM_CLOSE`, as Alt+F4 and the system menu do,
+//!   so `App::close_requested` decides for all of them.
+//!
+//! Everything is in [`win32`], behind [`astarot_platform::WindowChrome`]. Other systems keep the
+//! system's decorations and get [`NoopWindowChrome`](astarot_platform::NoopWindowChrome).
+//!
+//! # What it touches of winit and CPUI
+//!
+//! It subclasses the window (`SetWindowSubclass`), so it sees each message before winit. It
+//! answers only the messages listed in [`win32::chrome_proc`]; all others reach winit unchanged.
+//! Three of them winit never sees: `WM_SYSKEYDOWN`, `WM_SYSCHAR` and `WM_SYSKEYUP` for Alt+Space.
+//! CPUI is not told that the window is hidden; it draws again when the window is shown.
+
+use std::sync::Arc;
+
+use astarot_platform::WindowChrome;
+
+/// Whether ASTAROT draws its own title bar here. Windows only: Linux keeps the system's.
+pub const CUSTOM_TITLE_BAR: bool = cfg!(windows);
+
+/// The chrome of the main window, found by its `title` among the windows of the UI thread the
+/// first time [`WindowChrome::sync`] runs.
+pub fn main_window_chrome(title: &str) -> Arc<dyn WindowChrome> {
+    #[cfg(windows)]
+    {
+        Arc::new(win32::Win32Chrome::for_title(title))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = title;
+        Arc::new(astarot_platform::NoopWindowChrome)
+    }
+}
+
+/// Where a point of the title bar's rows belongs. Pure, so it is tested without a window.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod hit {
+    /// What a point in the window is, as far as the title bar decides it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Hit {
+        /// Below the title bar or outside the window: not ours to say.
+        Elsewhere,
+        Caption,
+        Minimize,
+        Maximize,
+        Close,
+        Top,
+        Left,
+        TopLeft,
+    }
+
+    /// The title bar in physical pixels of the window's client area.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Layout {
+        /// Rows above this are the title bar. 0: not known yet.
+        pub bar_bottom: i32,
+        pub button_width: i32,
+        /// The border on the right of the close button, which is the close button's to hit.
+        pub frame_inset: i32,
+        /// How far from the top a press resizes the window instead of moving it.
+        pub top_band: i32,
+        /// How far from the left a press resizes the window.
+        pub side_band: i32,
+        /// How far from the corner, along an edge, a press resizes by the corner.
+        pub corner: i32,
+    }
+
+    /// CPUI's band on the left, right and bottom edges, in logical pixels: kept on the left of
+    /// the title bar, where CPUI no longer gets the pointer.
+    pub const SIDE_BAND: f32 = 5.0;
+    /// CPUI's reach of a corner along an edge, in logical pixels.
+    pub const CORNER: f32 = 14.0;
+    /// The band at the top of the title bar that resizes, in logical pixels. Narrower than
+    /// CPUI's 5: most of the bar's height should move the window.
+    pub const TOP_BAND: f32 = 3.0;
+
+    impl Layout {
+        pub fn new(bar_bottom: f32, button_width: f32, frame_inset: f32, scale: f32) -> Self {
+            let px = |logical: f32| (logical * scale).round() as i32;
+            Self {
+                bar_bottom: px(bar_bottom),
+                button_width: px(button_width),
+                frame_inset: px(frame_inset),
+                top_band: px(TOP_BAND).max(1),
+                side_band: px(SIDE_BAND).max(1),
+                corner: px(CORNER).max(1),
+            }
+        }
+    }
+
+    /// What the point (`x`, `y`) of a client area `width` wide is. `resizable` is false while
+    /// the window is maximized: no band resizes it then, and the buttons reach the screen's edge.
+    pub fn test(layout: Layout, width: i32, x: i32, y: i32, resizable: bool) -> Hit {
+        if layout.bar_bottom <= 0 || y < 0 || y >= layout.bar_bottom || x < 0 || x >= width {
+            return Hit::Elsewhere;
+        }
+        // The buttons win over every band: a press on the corner of the close button closes.
+        let buttons_right = width - layout.frame_inset;
+        let from_right = (buttons_right - 1 - x).max(0) / layout.button_width.max(1);
+        match from_right {
+            0 => return Hit::Close,
+            1 => return Hit::Maximize,
+            2 => return Hit::Minimize,
+            _ => {}
+        }
+        if resizable {
+            if x < layout.side_band {
+                return if y < layout.corner { Hit::TopLeft } else { Hit::Left };
+            }
+            if y < layout.top_band {
+                return if x < layout.corner { Hit::TopLeft } else { Hit::Top };
+            }
+        }
+        Hit::Caption
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// 860 px wide at 100%: bar 1 + 34, buttons 44, border 1.
+        fn layout() -> Layout {
+            Layout::new(35.0, 44.0, 1.0, 1.0)
+        }
+
+        #[test]
+        fn buttons_take_their_whole_box_up_to_the_window_corner() {
+            let l = layout();
+            // The audit pressed 2 px from the top right corner and the window resized.
+            assert_eq!(test(l, 860, 857, 2, true), Hit::Close);
+            assert_eq!(test(l, 860, 859, 0, true), Hit::Close, "the border pixel too");
+            assert_eq!(test(l, 860, 815, 0, true), Hit::Close);
+            assert_eq!(test(l, 860, 814, 0, true), Hit::Maximize);
+            assert_eq!(test(l, 860, 771, 34, true), Hit::Maximize);
+            assert_eq!(test(l, 860, 770, 0, true), Hit::Minimize);
+            assert_eq!(test(l, 860, 727, 34, true), Hit::Minimize);
+            assert_eq!(test(l, 860, 726, 17, true), Hit::Caption);
+        }
+
+        #[test]
+        fn bar_moves_the_window_except_a_thin_band_at_the_top_and_left() {
+            let l = layout();
+            assert_eq!(test(l, 860, 400, 3, true), Hit::Caption, "CPUI took 5 px here");
+            assert_eq!(test(l, 860, 400, 4, true), Hit::Caption);
+            assert_eq!(test(l, 860, 400, 2, true), Hit::Top);
+            assert_eq!(test(l, 860, 13, 2, true), Hit::TopLeft);
+            assert_eq!(test(l, 860, 14, 2, true), Hit::Top);
+            assert_eq!(test(l, 860, 4, 13, true), Hit::TopLeft);
+            assert_eq!(test(l, 860, 4, 14, true), Hit::Left);
+            assert_eq!(test(l, 860, 5, 14, true), Hit::Caption);
+        }
+
+        #[test]
+        fn maximized_window_has_no_bands() {
+            let l = Layout::new(34.0, 44.0, 0.0, 1.0);
+            assert_eq!(test(l, 1920, 0, 0, false), Hit::Caption);
+            assert_eq!(test(l, 1920, 400, 0, false), Hit::Caption);
+            assert_eq!(test(l, 1920, 1919, 0, false), Hit::Close, "the corner of the screen closes");
+            assert_eq!(test(l, 1920, 1875, 33, false), Hit::Maximize);
+        }
+
+        #[test]
+        fn below_the_bar_and_before_the_first_frame_nothing_is_claimed() {
+            let l = layout();
+            assert_eq!(test(l, 860, 400, 35, true), Hit::Elsewhere);
+            assert_eq!(test(l, 860, 859, 35, true), Hit::Elsewhere, "CPUI resizes by the right edge");
+            assert_eq!(test(l, 860, -1, 5, true), Hit::Elsewhere);
+            assert_eq!(test(l, 860, 860, 5, true), Hit::Elsewhere);
+            assert_eq!(test(Layout::default(), 860, 400, 5, true), Hit::Elsewhere);
+        }
+
+        #[test]
+        fn layout_follows_the_display_scale() {
+            let l = Layout::new(35.0, 44.0, 1.0, 1.25);
+            assert_eq!((l.bar_bottom, l.button_width, l.frame_inset), (44, 55, 1));
+            assert_eq!((l.top_band, l.side_band, l.corner), (4, 6, 18));
+            // 1075 px wide: close 1019..1075 with the border, maximize 964..1019, minimize 909..964.
+            assert_eq!(test(l, 1075, 1019, 10, true), Hit::Close);
+            assert_eq!(test(l, 1075, 1018, 10, true), Hit::Maximize);
+            assert_eq!(test(l, 1075, 963, 10, true), Hit::Minimize);
+            assert_eq!(test(l, 1075, 908, 10, true), Hit::Caption);
+        }
+
+        #[test]
+        fn window_narrower_than_its_buttons_is_all_buttons() {
+            let l = Layout::new(35.0, 44.0, 1.0, 1.0);
+            assert_eq!(test(l, 100, 0, 10, true), Hit::Minimize);
+            assert_eq!(test(l, 100, 99, 10, true), Hit::Close);
+        }
+    }
+}
+
+#[cfg(windows)]
+pub mod win32 {
+    use std::sync::{Arc, Mutex, MutexGuard};
+
+    use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, WindowChrome};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_SPACE,
+    };
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, EnableMenuItem, EnumThreadWindows, GetClientRect, GetSystemMenu,
+        GetWindowTextLengthW, GetWindowTextW, HTCAPTION, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, IsIconic,
+        IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, SC_CLOSE, SC_MAXIMIZE,
+        SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
+        SetMenuDefaultItem, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEHOVER, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+        WM_NCRBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR,
+        WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    };
+
+    use super::hit::{self, Hit, Layout};
+
+    /// Tells this subclass from any other on the window.
+    const SUBCLASS_ID: usize = 0x4153_5452; // "ASTR"
+    /// Bit 29 of a key message's `lParam`: Alt is down.
+    const ALT_DOWN: LPARAM = 1 << 29;
+
+    #[derive(Default)]
+    struct State {
+        /// The window, once found and subclassed. 0 before that and after it is destroyed.
+        hwnd: isize,
+        layout: Layout,
+        hovered: Option<ChromeButton>,
+        pressed: Option<ChromeButton>,
+        clicked: Vec<ChromeButton>,
+        waker: Option<ChromeWaker>,
+    }
+
+    struct Shared {
+        /// The title of the window to find, as UTF-16.
+        title: Vec<u16>,
+        state: Mutex<State>,
+    }
+
+    impl Shared {
+        /// Never held across a call into Windows: a call may send the window a message, which
+        /// comes back in here.
+        fn state(&self) -> MutexGuard<'_, State> {
+            self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        }
+
+        fn hwnd(&self) -> Option<HWND> {
+            let hwnd = self.state().hwnd;
+            (hwnd != 0).then_some(hwnd as HWND)
+        }
+
+        /// Changes what the pointer does on the buttons and, if that changed anything, asks for
+        /// a frame.
+        fn update(&self, change: impl FnOnce(&mut State)) {
+            let waker = {
+                let mut state = self.state();
+                let before = (state.hovered, state.pressed, state.clicked.len());
+                change(&mut state);
+                let after = (state.hovered, state.pressed, state.clicked.len());
+                (before != after).then(|| state.waker.clone()).flatten()
+            };
+            if let Some(wake) = waker {
+                wake();
+            }
+        }
+    }
+
+    /// The Windows implementation of [`WindowChrome`].
+    pub struct Win32Chrome {
+        shared: Arc<Shared>,
+    }
+
+    impl Win32Chrome {
+        /// For the window titled `title` on the thread that first calls [`WindowChrome::sync`].
+        pub fn for_title(title: &str) -> Self {
+            Self {
+                shared: Arc::new(Shared {
+                    title: title.encode_utf16().collect(),
+                    state: Mutex::new(State::default()),
+                }),
+            }
+        }
+
+        /// Subclasses `hwnd`, which must belong to the calling thread. Returns whether it did.
+        ///
+        /// # Safety
+        ///
+        /// `hwnd` must be a window of the calling thread.
+        pub unsafe fn attach(&self, hwnd: HWND) -> bool {
+            if self.shared.hwnd().is_some() {
+                return false;
+            }
+            // The window keeps one reference, given back in `WM_NCDESTROY`.
+            let reference = Arc::into_raw(Arc::clone(&self.shared));
+            let installed =
+                unsafe { SetWindowSubclass(hwnd, Some(chrome_proc), SUBCLASS_ID, reference as usize) };
+            if installed == 0 {
+                drop(unsafe { Arc::from_raw(reference) });
+                return false;
+            }
+            self.shared.state().hwnd = hwnd as isize;
+            true
+        }
+
+        /// The window this chrome works on, once found.
+        pub fn hwnd(&self) -> Option<HWND> {
+            self.shared.hwnd()
+        }
+
+        fn find_and_attach(&self) {
+            struct Search<'a> {
+                title: &'a [u16],
+                found: HWND,
+            }
+            unsafe extern "system" fn by_title(hwnd: HWND, lparam: LPARAM) -> i32 {
+                let search = unsafe { &mut *(lparam as *mut Search<'_>) };
+                let len = unsafe { GetWindowTextLengthW(hwnd) };
+                if len <= 0 || len as usize != search.title.len() {
+                    return 1;
+                }
+                let mut text = vec![0u16; len as usize + 1];
+                let copied = unsafe { GetWindowTextW(hwnd, text.as_mut_ptr(), text.len() as i32) };
+                if copied > 0 && text[..copied as usize] == *search.title {
+                    search.found = hwnd;
+                    return 0;
+                }
+                1
+            }
+            let mut search = Search {
+                title: &self.shared.title,
+                found: std::ptr::null_mut(),
+            };
+            unsafe {
+                EnumThreadWindows(GetCurrentThreadId(), Some(by_title), &mut search as *mut Search<'_> as LPARAM);
+                if !search.found.is_null() {
+                    self.attach(search.found);
+                }
+            }
+        }
+    }
+
+    impl WindowChrome for Win32Chrome {
+        fn sync(&self, metrics: ChromeMetrics, waker: &ChromeWaker) -> ChromeInput {
+            if self.shared.hwnd().is_none() {
+                self.find_and_attach();
+            }
+            let mut state = self.shared.state();
+            state.layout =
+                Layout::new(metrics.bar_bottom, metrics.button_width, metrics.frame_inset, metrics.scale_factor);
+            state.waker = Some(Arc::clone(waker));
+            ChromeInput {
+                native_pointer: state.hwnd != 0,
+                hovered: state.hovered,
+                pressed: state.pressed,
+                clicked: std::mem::take(&mut state.clicked),
+            }
+        }
+
+        fn request_close(&self) -> bool {
+            let Some(hwnd) = self.shared.hwnd() else {
+                return false;
+            };
+            unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 }
+        }
+
+        fn hide_window(&self) -> bool {
+            let Some(hwnd) = self.shared.hwnd() else {
+                return false;
+            };
+            unsafe {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+            true
+        }
+
+        fn show_window(&self) -> bool {
+            let Some(hwnd) = self.shared.hwnd() else {
+                return false;
+            };
+            unsafe {
+                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+                SetForegroundWindow(hwnd);
+            }
+            true
+        }
+    }
+
+    fn button_of(hit_code: WPARAM) -> Option<ChromeButton> {
+        match hit_code as u32 {
+            HTMINBUTTON => Some(ChromeButton::Minimize),
+            HTMAXBUTTON => Some(ChromeButton::Maximize),
+            HTCLOSE => Some(ChromeButton::Close),
+            _ => None,
+        }
+    }
+
+    /// The hit-test code for the screen point in `lparam`, or `None` to let winit answer.
+    fn hit_test(shared: &Shared, hwnd: HWND, lparam: LPARAM) -> Option<u32> {
+        let layout = shared.state().layout;
+        // Signed: a monitor left of or above the primary one has negative coordinates.
+        let mut point = POINT {
+            x: i32::from(lparam as u32 as u16 as i16),
+            y: i32::from((lparam as u32 >> 16) as u16 as i16),
+        };
+        let mut client = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let resizable = unsafe {
+            if ScreenToClient(hwnd, &mut point) == 0 || GetClientRect(hwnd, &mut client) == 0 {
+                return None;
+            }
+            IsZoomed(hwnd) == 0
+        };
+        match hit::test(layout, client.right - client.left, point.x, point.y, resizable) {
+            Hit::Elsewhere => None,
+            Hit::Caption => Some(HTCAPTION),
+            Hit::Minimize => Some(HTMINBUTTON),
+            Hit::Maximize => Some(HTMAXBUTTON),
+            Hit::Close => Some(HTCLOSE),
+            Hit::Top => Some(HTTOP),
+            Hit::Left => Some(HTLEFT),
+            Hit::TopLeft => Some(HTTOPLEFT),
+        }
+    }
+
+    /// Opens the window's system menu at the screen point (`x`, `y`) and carries out what is
+    /// chosen, as a right click on a system title bar does. Returns when the menu has closed.
+    fn show_system_menu(hwnd: HWND, x: i32, y: i32) {
+        unsafe {
+            let menu = GetSystemMenu(hwnd, 0);
+            if menu.is_null() {
+                return;
+            }
+            let maximized = IsZoomed(hwnd) != 0;
+            let enable = |command: u32, enabled: bool| {
+                EnableMenuItem(menu, command, MF_BYCOMMAND | if enabled { MF_ENABLED } else { MF_GRAYED });
+            };
+            enable(SC_RESTORE, maximized);
+            enable(SC_MOVE, !maximized);
+            enable(SC_SIZE, !maximized);
+            enable(SC_MINIMIZE, true);
+            enable(SC_MAXIMIZE, !maximized);
+            enable(SC_CLOSE, true);
+            SetMenuDefaultItem(menu, SC_CLOSE, 0);
+            let command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, std::ptr::null());
+            if command != 0 {
+                // Through the window as any system command: winit follows minimize and restore,
+                // and Close ends in `WM_CLOSE`.
+                PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
+            }
+        }
+    }
+
+    /// Asks for `WM_NCMOUSELEAVE` once the pointer leaves the non-client area.
+    fn track_leave(hwnd: HWND) {
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE | TME_NONCLIENT,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        };
+        unsafe {
+            TrackMouseEvent(&mut track);
+        }
+    }
+
+    /// The window procedure in front of winit's.
+    ///
+    /// Answers itself, without winit:
+    /// - `WM_NCHITTEST` over the title bar.
+    /// - `WM_NCMOUSEMOVE`, `WM_NCMOUSEHOVER`, `WM_NCLBUTTONDOWN`, `WM_NCLBUTTONUP`,
+    ///   `WM_NCLBUTTONDBLCLK` and the right button's three, on a window button only: Windows
+    ///   would draw and track its own caption buttons for them.
+    /// - `WM_NCRBUTTONDOWN` and `WM_NCRBUTTONUP` on the caption: the release opens the system
+    ///   menu.
+    /// - `WM_SYSKEYDOWN`, `WM_SYSCHAR`, `WM_SYSKEYUP` for Alt+Space: `DefWindowProcW` turns them
+    ///   into the system menu, where winit would report a Space key.
+    ///
+    /// Only watches, and passes on: `WM_NCMOUSELEAVE`, `WM_MOUSEMOVE`, `WM_SIZE`,
+    /// `WM_SHOWWINDOW`, `WM_NCDESTROY`.
+    ///
+    /// # Safety
+    ///
+    /// Called by Windows with the `Arc<Shared>` reference [`Win32Chrome::attach`] gave it.
+    pub(super) unsafe extern "system" fn chrome_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        reference: usize,
+    ) -> LRESULT {
+        let shared = unsafe { &*(reference as *const Shared) };
+        match msg {
+            WM_NCHITTEST => {
+                if let Some(code) = hit_test(shared, hwnd, lparam) {
+                    return code as LRESULT;
+                }
+            }
+            WM_NCMOUSEMOVE | WM_NCMOUSEHOVER => {
+                let button = button_of(wparam);
+                shared.update(|state| {
+                    state.hovered = button;
+                    // A press that left its button is given up, as on a caption button.
+                    if state.pressed != button {
+                        state.pressed = None;
+                    }
+                });
+                if button.is_some() {
+                    track_leave(hwnd);
+                    return 0;
+                }
+            }
+            WM_NCMOUSELEAVE => shared.update(|state| (state.hovered, state.pressed) = (None, None)),
+            // The pointer went from a button straight into the content.
+            WM_MOUSEMOVE => shared.update(|state| (state.hovered, state.pressed) = (None, None)),
+            // Minimized or hidden under the pointer: nothing is under it when the window is back.
+            WM_SIZE if wparam == SIZE_MINIMIZED as WPARAM => {
+                shared.update(|state| (state.hovered, state.pressed) = (None, None));
+            }
+            WM_SHOWWINDOW if wparam == 0 => {
+                shared.update(|state| (state.hovered, state.pressed) = (None, None));
+            }
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+                if let Some(button) = button_of(wparam) {
+                    shared.update(|state| (state.hovered, state.pressed) = (Some(button), Some(button)));
+                    track_leave(hwnd);
+                    return 0;
+                }
+            }
+            WM_NCLBUTTONUP => {
+                if let Some(button) = button_of(wparam) {
+                    shared.update(|state| {
+                        if state.pressed.take() == Some(button) {
+                            state.clicked.push(button);
+                        }
+                    });
+                    return 0;
+                }
+            }
+            WM_NCRBUTTONDOWN | WM_NCRBUTTONUP | WM_NCRBUTTONDBLCLK => {
+                if button_of(wparam).is_some() {
+                    return 0;
+                }
+                if wparam == HTCAPTION as WPARAM {
+                    if msg == WM_NCRBUTTONUP {
+                        let x = i32::from(lparam as u32 as u16 as i16);
+                        let y = i32::from((lparam as u32 >> 16) as u16 as i16);
+                        show_system_menu(hwnd, x, y);
+                    }
+                    return 0;
+                }
+            }
+            WM_SYSKEYDOWN | WM_SYSKEYUP if wparam == VK_SPACE as WPARAM && lparam & ALT_DOWN != 0 => {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            }
+            WM_SYSCHAR if wparam == b' ' as WPARAM && lparam & ALT_DOWN != 0 => {
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            }
+            WM_NCDESTROY => {
+                let result = unsafe {
+                    RemoveWindowSubclass(hwnd, Some(chrome_proc), SUBCLASS_ID);
+                    DefSubclassProc(hwnd, msg, wparam, lparam)
+                };
+                {
+                    let mut state = shared.state();
+                    *state = State::default();
+                }
+                // The reference the window kept.
+                drop(unsafe { Arc::from_raw(reference as *const Shared) });
+                return result;
+            }
+            _ => {}
+        }
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+
+}

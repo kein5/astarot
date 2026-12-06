@@ -10,11 +10,13 @@ use std::time::Instant;
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
-use astarot_platform::Platform;
+use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform};
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, UI_SCALING_MAX, UI_SCALING_MIN,
-    section_header, setting_group, setting_row_with_focus, status_readout,
+    FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
+    TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
+    UI_SCALING_MIN, section_header, setting_group, setting_row_with_focus, status_readout,
+    window_frame,
 };
 use serde_json::Value;
 
@@ -26,6 +28,33 @@ const EXTRA_SENSITIVE_KEYS: &[&str] = &[
     "WEBSOCKET_AUTH_TOKEN",
     "OCR_PORTAL_RESTORE_TOKEN",
 ];
+
+/// Names of the window buttons, which are also their tooltips: the words of `studio.minimize`,
+/// `studio.maximize`, `studio.close` and `studio.close_to_tray` in `locales/ja.yml`. Japanese,
+/// as the rest of this screen is until it reads the locale files.
+pub const TITLE_BAR_MINIMIZE: &str = "ウィンドウを最小化";
+/// One name for both states of the button: its icon shows which one a press brings.
+pub const TITLE_BAR_MAXIMIZE: &str = "ウィンドウを最大化・元に戻す";
+pub const TITLE_BAR_CLOSE: &str = "アプリを閉じる";
+pub const TITLE_BAR_CLOSE_TO_TRAY: &str = "閉じる（トレイで動き続けます）";
+
+/// The window buttons' names. `close_hides_to_tray` says what the close button does here, so
+/// its tooltip tells before the press.
+pub fn title_bar_labels(close_hides_to_tray: bool) -> TitleBarLabels<'static> {
+    TitleBarLabels {
+        minimize: TITLE_BAR_MINIMIZE,
+        maximize: TITLE_BAR_MAXIMIZE,
+        close: if close_hides_to_tray { TITLE_BAR_CLOSE_TO_TRAY } else { TITLE_BAR_CLOSE },
+    }
+}
+
+/// The Segal title bar of a window opened without the system's decorations.
+struct TitleBarHost {
+    title: String,
+    state: TitleBarState,
+    /// Lets the window chrome ask for a frame when the pointer moves over the window buttons.
+    waker: Option<ChromeWaker>,
+}
 
 const UI_SCALING_SLIDER_MIN: u32 = UI_SCALING_MIN as u32;
 const UI_SCALING_SLIDER_MAX: u32 = UI_SCALING_MAX as u32;
@@ -84,6 +113,7 @@ pub struct SettingsApp {
     appearance_initialized: bool,
     close_config_on_exit: bool,
     bench: BenchHooks,
+    title_bar: Option<TitleBarHost>,
 
     // Editable fields synchronized with `astarot_core::config::Config`.
     llm_instructions: String,
@@ -201,6 +231,7 @@ impl SettingsApp {
             appearance_initialized: false,
             close_config_on_exit: true,
             bench: BenchHooks::from_env(),
+            title_bar: None,
             llm_instructions: String::new(),
             persisted_llm_instructions: String::new(),
             compute_devices: Vec::new(),
@@ -263,6 +294,57 @@ impl SettingsApp {
     pub fn with_bench_disabled(mut self) -> Self {
         self.bench = BenchHooks::disabled();
         self
+    }
+
+    /// Draws the Segal title bar titled `title` and the window's border, for a window opened
+    /// without the system's decorations. What the bar needs from the OS goes through
+    /// `Platform::chrome`.
+    #[must_use]
+    pub fn with_custom_title_bar(mut self, title: impl Into<String>) -> Self {
+        self.title_bar = Some(TitleBarHost {
+            title: title.into(),
+            state: TitleBarState::default(),
+            waker: None,
+        });
+        self
+    }
+
+    /// Whether closing the window keeps the app running in the tray: only where a tray icon is
+    /// shown. Elsewhere closing quits.
+    pub fn close_hides_to_tray(&self) -> bool {
+        self.platform.tray.is_available()
+    }
+
+    /// Closes the window the one way there is: `close_requested` decides, whether the close
+    /// button, Alt+F4 or the system menu asked.
+    fn request_close(&mut self, ui: &mut Ui<'_>) {
+        if self.platform.chrome.request_close() {
+            // The OS asks `close_requested` in turn.
+            return;
+        }
+        if self.close_requested(ui.window()) {
+            ui.close_window();
+        }
+    }
+
+    /// Tells the window chrome where the title bar is and returns what the pointer did on the
+    /// window buttons.
+    fn sync_window_chrome(&self, ui: &Ui<'_>, host: &mut TitleBarHost, theme: &SegalTheme) -> ChromeInput {
+        let (window_width, _) = ui.window_size();
+        let metrics = TitleBarMetrics::new(theme, window_width, ui.window_maximized());
+        let waker = host.waker.get_or_insert_with(|| {
+            let waker = ui.waker();
+            Arc::new(move || waker.wake())
+        });
+        self.platform.chrome.sync(
+            ChromeMetrics {
+                bar_bottom: metrics.bar_bottom(),
+                button_width: metrics.button_width,
+                frame_inset: metrics.frame_inset,
+                scale_factor: ui.scale_factor(),
+            },
+            waker,
+        )
     }
 
     /// Attaches an in-process [`RealtimeController`] so the screen renders live microphone
@@ -821,13 +903,23 @@ impl App for SettingsApp {
         // Switch to a single unified root scroll container whenever vertical room is tight relative
         // to the active UI scale (for example 400×300 at any 40..=200% scale, or high scaling on
         // compact windows) so the settings body can never collapse to zero height.
-        let (_, win_h) = ui.window_size();
+        let (win_w, win_h) = ui.window_size();
+        // The title bar and the window's border are not room for the settings.
+        let mut title_bar = self.title_bar.take();
+        let chrome_input = title_bar.as_mut().map(|host| self.sync_window_chrome(ui, host, &theme));
+        let chrome_height = title_bar.as_ref().map_or(0.0, |_| {
+            let metrics = TitleBarMetrics::new(&theme, win_w, ui.window_maximized());
+            metrics.content_top() + 2.0 * metrics.frame_inset
+        });
+        let close_hides_to_tray = self.close_hides_to_tray();
+        let win_h = win_h - chrome_height;
         let scale_factor = theme.ui_scaling_percent as f32 / 100.0;
         let use_unified_scroll = win_h < (360.0 * scale_factor).max(400.0);
 
         let mut body_rect = Rect::default();
         let mut footer_rect = Rect::default();
 
+        let mut content = |ui: &mut Ui<'_>| {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                 ui.scroll()
@@ -945,6 +1037,40 @@ impl App for SettingsApp {
                     footer_rect = f_resp.rect();
                 });
         }
+        };
+        let window_actions = match title_bar.as_mut() {
+            Some(host) => {
+                let input = chrome_input.unwrap_or_default();
+                let button = |button: ChromeButton| match button {
+                    ChromeButton::Minimize => TitleBarButton::Minimize,
+                    ChromeButton::Maximize => TitleBarButton::Maximize,
+                    ChromeButton::Close => TitleBarButton::Close,
+                };
+                let config = TitleBarConfig {
+                    title: &host.title,
+                    labels: title_bar_labels(close_hides_to_tray),
+                    native_pointer: input.native_pointer.then(|| TitleBarPointer {
+                        hovered: input.hovered.map(button),
+                        pressed: input.pressed.map(button),
+                    }),
+                };
+                let ((), mut actions) = window_frame(ui, &theme, config, &mut host.state, content);
+                for clicked in input.clicked {
+                    match clicked {
+                        ChromeButton::Minimize => actions.minimize = true,
+                        // Each click toggles: two since the last frame leave the window as it is.
+                        ChromeButton::Maximize => actions.toggle_maximize ^= true,
+                        ChromeButton::Close => actions.close = true,
+                    }
+                }
+                actions
+            }
+            None => {
+                content(ui);
+                TitleBarActions::default()
+            }
+        };
+        self.title_bar = title_bar;
 
         if let Some(prev_unified) = self.prev_unified_scroll
             && prev_unified == use_unified_scroll
@@ -1081,6 +1207,16 @@ impl App for SettingsApp {
             }
         }
 
+        if window_actions.minimize {
+            ui.minimize_window();
+        }
+        if window_actions.toggle_maximize {
+            ui.set_window_maximized(!ui.window_maximized());
+        }
+        if window_actions.close {
+            self.request_close(ui);
+        }
+
         if self
             .bench
             .end_frame(ui, render_start, is_new_frame, list_response.as_ref(), row_count)
@@ -1090,7 +1226,13 @@ impl App for SettingsApp {
         }
     }
 
+    /// The one place that decides what closing the window does: the close button, Alt+F4, the
+    /// system menu and the taskbar all end here. With a tray icon the window hides and the app
+    /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, _window: Window) -> bool {
+        if self.close_hides_to_tray() && self.platform.chrome.hide_window() {
+            return false;
+        }
         self.shutdown_on_exit();
         true
     }

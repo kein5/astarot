@@ -1,0 +1,367 @@
+//! The Windows window chrome on a real window, driven by the messages Windows itself sends.
+//!
+//! Messages are sent straight to the window, so nothing here needs the window to be in the
+//! foreground or the pointer to be moved: the test window stays hidden except where showing it
+//! is what is tested.
+#![cfg(windows)]
+
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use astarot_app::single_instance::focus_window_by_title;
+use astarot_app::window_chrome::win32::Win32Chrome;
+use astarot_platform::{ChromeButton, ChromeMetrics, ChromeWaker, WindowChrome};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, HTCAPTION,
+    HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, IsWindowVisible, IsZoomed,
+    MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, SC_KEYMENU, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, WM_CLOSE, WM_MOUSEMOVE, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    WM_NCRBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+};
+
+const ALT_DOWN: LPARAM = 1 << 29;
+const VK_SPACE: WPARAM = 0x20;
+
+thread_local! {
+    /// What reached the window's own procedure, behind the chrome: `(message, wparam)`.
+    static SEEN: RefCell<Vec<(u32, WPARAM)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Stands in for winit's window procedure. It records the messages the tests ask about and
+/// keeps the ones that would open a menu or destroy the window from doing so.
+unsafe extern "system" fn recording_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_CLOSE | WM_SYSCOMMAND | WM_SYSKEYDOWN | WM_SYSCHAR | WM_NCLBUTTONDOWN | WM_NCLBUTTONUP | WM_NCRBUTTONUP
+        | WM_NCMOUSEMOVE => {
+            SEEN.with(|seen| seen.borrow_mut().push((msg, wparam)));
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// A hidden top-level window with a title of its own, and the chrome that finds it by that title.
+struct TestWindow {
+    hwnd: HWND,
+    chrome: Win32Chrome,
+    waker: ChromeWaker,
+    wakes: Arc<AtomicU32>,
+}
+
+/// The title bar of an 860 px wide window at 100%: bar to 35, buttons 44, border 1.
+const METRICS: ChromeMetrics = ChromeMetrics {
+    bar_bottom: 35.0,
+    button_width: 44.0,
+    frame_inset: 1.0,
+    scale_factor: 1.0,
+};
+
+impl TestWindow {
+    fn new(name: &str) -> Self {
+        let title = format!("astarot-window-chrome-test-{name}-{}", std::process::id());
+        let class = wide("astarot-window-chrome-test");
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
+            let definition = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                style: 0,
+                lpfnWndProc: Some(recording_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: instance,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class.as_ptr(),
+                hIconSm: std::ptr::null_mut(),
+            };
+            // Fails when another test of this process registered it already, which is fine.
+            RegisterClassExW(&definition);
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                wide(&title).as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                120,
+                120,
+                900,
+                600,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null(), "test window");
+        let wakes = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&wakes);
+        let window = Self {
+            hwnd,
+            chrome: Win32Chrome::for_title(&title),
+            waker: Arc::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+            wakes,
+        };
+        // The first sync finds the window by its title on this thread, as the app's first frame does.
+        assert!(window.sync().native_pointer, "the chrome found and subclassed the window");
+        assert_eq!(window.chrome.hwnd(), Some(hwnd));
+        SEEN.with(|seen| seen.borrow_mut().clear());
+        window
+    }
+
+    fn sync(&self) -> astarot_platform::ChromeInput {
+        self.chrome.sync(METRICS, &self.waker)
+    }
+
+    fn client_width(&self) -> i32 {
+        let mut rect = unsafe { std::mem::zeroed() };
+        unsafe { GetClientRect(self.hwnd, &mut rect) };
+        rect.right - rect.left
+    }
+
+    /// What Windows is told the client point (`x`, `y`) is.
+    fn hit(&self, x: i32, y: i32) -> u32 {
+        let mut point = POINT { x, y };
+        unsafe { ClientToScreen(self.hwnd, &mut point) };
+        let lparam = ((point.y as u16 as u32) << 16 | point.x as u16 as u32) as LPARAM;
+        unsafe { SendMessageW(self.hwnd, WM_NCHITTEST, 0, lparam) as u32 }
+    }
+
+    fn send(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        unsafe { SendMessageW(self.hwnd, msg, wparam, lparam) }
+    }
+
+    fn pump(&self) {
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+
+    fn seen(&self, msg: u32) -> Vec<WPARAM> {
+        SEEN.with(|seen| seen.borrow().iter().filter(|(m, _)| *m == msg).map(|(_, w)| *w).collect())
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+#[test]
+fn title_bar_answers_as_caption_and_caption_buttons() {
+    let window = TestWindow::new("hit");
+    let w = window.client_width();
+    assert!(w > 400, "client width {w}");
+
+    assert_eq!(window.hit(300, 17), HTCAPTION, "the bar moves the window");
+    assert_eq!(window.hit(300, 3), HTCAPTION, "also where CPUI's 5 px band was");
+    assert_eq!(window.hit(300, 1), HTTOP, "a thin band still resizes");
+    assert_eq!(window.hit(2, 1), HTTOPLEFT);
+    assert_eq!(window.hit(2, 20), HTLEFT);
+
+    // Buttons, flush right: the close button owns the corner the resize band used to take.
+    assert_eq!(window.hit(w - 2, 2), HTCLOSE);
+    assert_eq!(window.hit(w - 1, 0), HTCLOSE);
+    assert_eq!(window.hit(w - 1 - 22, 17), HTCLOSE);
+    assert_eq!(window.hit(w - 1 - 44 - 22, 17), HTMAXBUTTON, "snap layouts hang off this answer");
+    assert_eq!(window.hit(w - 1 - 44 - 22, 0), HTMAXBUTTON);
+    assert_eq!(window.hit(w - 1 - 88 - 22, 0), HTMINBUTTON);
+    assert_eq!(window.hit(w - 1 - 132 - 1, 17), HTCAPTION);
+
+    // Below the bar the chrome says nothing: the window's own procedure answers.
+    assert_eq!(window.hit(300, 35), HTCLIENT);
+    assert_eq!(window.hit(w - 2, 200), HTCLIENT, "CPUI keeps the other edges");
+}
+
+#[test]
+fn maximized_window_has_no_resize_bands() {
+    let window = TestWindow::new("maximized");
+    unsafe { ShowWindow(window.hwnd, SW_MAXIMIZE) };
+    window.pump();
+    assert_ne!(unsafe { IsZoomed(window.hwnd) }, 0);
+    let maximized = ChromeMetrics {
+        bar_bottom: 34.0,
+        frame_inset: 0.0,
+        ..METRICS
+    };
+    window.chrome.sync(maximized, &window.waker);
+    let w = window.client_width();
+    assert_eq!(window.hit(300, 0), HTCAPTION);
+    assert_eq!(window.hit(0, 0), HTCAPTION);
+    assert_eq!(window.hit(w - 1, 0), HTCLOSE, "the corner of the screen closes");
+    unsafe { ShowWindow(window.hwnd, SW_RESTORE) };
+}
+
+#[test]
+fn pointer_on_the_buttons_is_followed_and_kept_from_the_window() {
+    let window = TestWindow::new("pointer");
+    let wakes = || window.wakes.load(Ordering::SeqCst);
+    let close = HTCLOSE as WPARAM;
+    let minimize = HTMINBUTTON as WPARAM;
+    let maximize = HTMAXBUTTON as WPARAM;
+
+    window.send(WM_NCMOUSEMOVE, close, 0);
+    let input = window.sync();
+    assert_eq!((input.hovered, input.pressed), (Some(ChromeButton::Close), None));
+    assert_eq!(wakes(), 1, "a frame is asked for when the hover changes");
+    window.send(WM_NCMOUSEMOVE, close, 0);
+    assert_eq!(wakes(), 1, "and not while it stays");
+
+    window.send(WM_NCLBUTTONDOWN, close, 0);
+    assert_eq!(window.sync().pressed, Some(ChromeButton::Close));
+    window.send(WM_NCLBUTTONUP, close, 0);
+    let input = window.sync();
+    assert_eq!(input.clicked, [ChromeButton::Close]);
+    assert_eq!(input.pressed, None);
+    assert!(window.sync().clicked.is_empty(), "a click is handed over once");
+
+    // A press that ends on another button is no click.
+    window.send(WM_NCLBUTTONDOWN, minimize, 0);
+    window.send(WM_NCMOUSEMOVE, maximize, 0);
+    window.send(WM_NCLBUTTONUP, maximize, 0);
+    let input = window.sync();
+    assert!(input.clicked.is_empty());
+    assert_eq!(input.hovered, Some(ChromeButton::Maximize));
+
+    // A double click presses again: two fast clicks on maximize are two clicks.
+    window.send(WM_NCLBUTTONDOWN, maximize, 0);
+    window.send(WM_NCLBUTTONUP, maximize, 0);
+    window.send(WM_NCLBUTTONDBLCLK, maximize, 0);
+    window.send(WM_NCLBUTTONUP, maximize, 0);
+    assert_eq!(window.sync().clicked, [ChromeButton::Maximize, ChromeButton::Maximize]);
+
+    window.send(WM_NCLBUTTONDOWN, minimize, 0);
+    window.send(WM_NCMOUSELEAVE, 0, 0);
+    let input = window.sync();
+    assert_eq!((input.hovered, input.pressed), (None, None), "leaving gives the press up");
+    window.send(WM_NCMOUSEMOVE, close, 0);
+    window.send(WM_MOUSEMOVE, 0, 0);
+    assert_eq!(window.sync().hovered, None, "moving into the content ends the hover");
+
+    // None of the button messages reached the window: Windows would draw its own buttons.
+    assert!(window.seen(WM_NCMOUSEMOVE).is_empty());
+    assert!(window.seen(WM_NCLBUTTONDOWN).is_empty());
+    assert!(window.seen(WM_NCLBUTTONUP).is_empty());
+    window.send(WM_NCRBUTTONUP, close, 0);
+    assert!(window.seen(WM_NCRBUTTONUP).is_empty());
+
+    // On the caption the left button's do: Windows moves the window from them.
+    window.send(WM_NCMOUSEMOVE, HTCAPTION as WPARAM, 0);
+    window.send(WM_NCLBUTTONDOWN, HTCAPTION as WPARAM, 0);
+    assert_eq!(window.seen(WM_NCMOUSEMOVE), [HTCAPTION as WPARAM]);
+    assert_eq!(window.seen(WM_NCLBUTTONDOWN), [HTCAPTION as WPARAM]);
+    // Elsewhere in the frame the right button's do too.
+    window.send(WM_NCRBUTTONUP, HTTOP as WPARAM, 0);
+    assert_eq!(window.seen(WM_NCRBUTTONUP), [HTTOP as WPARAM]);
+}
+
+#[test]
+fn alt_space_becomes_the_system_menu_command() {
+    let window = TestWindow::new("menu");
+    window.send(WM_SYSKEYDOWN, VK_SPACE, ALT_DOWN);
+    window.send(WM_SYSCHAR, b' ' as WPARAM, ALT_DOWN);
+    assert!(window.seen(WM_SYSKEYDOWN).is_empty(), "the window never gets the key: winit would report Space");
+    assert!(window.seen(WM_SYSCHAR).is_empty());
+    assert_eq!(
+        window.seen(WM_SYSCOMMAND).iter().map(|w| (*w & 0xfff0) as u32).collect::<Vec<_>>(),
+        [SC_KEYMENU],
+        "Windows asks for the system menu instead"
+    );
+
+    // Other Alt keys are the window's as before.
+    window.send(WM_SYSKEYDOWN, 0x41, ALT_DOWN);
+    window.send(WM_SYSCHAR, b'a' as WPARAM, ALT_DOWN);
+    assert_eq!(window.seen(WM_SYSKEYDOWN), [0x41]);
+    assert_eq!(window.seen(WM_SYSCHAR), [b'a' as WPARAM]);
+}
+
+#[test]
+fn close_request_is_the_message_alt_f4_ends_in() {
+    let window = TestWindow::new("close");
+    assert!(window.chrome.request_close());
+    assert!(window.seen(WM_CLOSE).is_empty(), "posted, not sent: the frame finishes first");
+    window.pump();
+    assert_eq!(window.seen(WM_CLOSE).len(), 1);
+}
+
+#[test]
+fn window_hides_and_comes_back() {
+    let window = TestWindow::new("hide");
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
+    assert!(window.chrome.hide_window());
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "hidden");
+    assert_eq!(window.chrome.hwnd(), Some(window.hwnd), "and alive");
+    assert!(window.chrome.show_window());
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
+    assert!(window.chrome.hide_window());
+}
+
+#[test]
+fn hover_does_not_outlive_a_minimized_or_hidden_window() {
+    let window = TestWindow::new("stale");
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    window.send(WM_NCMOUSEMOVE, HTMINBUTTON as WPARAM, 0);
+    assert_eq!(window.sync().hovered, Some(ChromeButton::Minimize));
+    unsafe { ShowWindow(window.hwnd, SW_MINIMIZE) };
+    assert_eq!(window.sync().hovered, None, "minimized from under the pointer");
+    unsafe { ShowWindow(window.hwnd, SW_RESTORE) };
+
+    window.send(WM_NCLBUTTONDOWN, HTCLOSE as WPARAM, 0);
+    assert_eq!(window.sync().pressed, Some(ChromeButton::Close));
+    assert!(window.chrome.hide_window());
+    let input = window.sync();
+    assert_eq!((input.hovered, input.pressed), (None, None), "hidden from under the pointer");
+}
+
+#[test]
+fn second_launch_brings_back_a_window_hidden_to_the_tray() {
+    // The second instance asks the first to show its window by the main window's title.
+    let window = TestWindow::new("relaunch");
+    let title = format!("astarot-window-chrome-test-relaunch-{}", std::process::id());
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    assert!(window.chrome.hide_window());
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0);
+    focus_window_by_title(&title);
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0, "found by title although hidden");
+    assert!(window.chrome.hide_window());
+}
+
+#[test]
+fn chrome_lets_go_when_the_window_is_destroyed() {
+    let window = TestWindow::new("destroy");
+    window.send(WM_NCMOUSEMOVE, HTCLOSE as WPARAM, 0);
+    unsafe { DestroyWindow(window.hwnd) };
+    assert_eq!(window.chrome.hwnd(), None);
+    let input = window.sync();
+    assert!(!input.native_pointer, "no window: CPUI's pointer drives the title bar again");
+    assert_eq!(input.hovered, None);
+    assert!(!window.chrome.request_close());
+    assert!(!window.chrome.hide_window());
+    assert!(!window.chrome.show_window());
+}
+
+#[test]
+fn chrome_without_its_window_does_nothing() {
+    let chrome = Win32Chrome::for_title("astarot-window-chrome-test-no-such-window");
+    let waker: ChromeWaker = Arc::new(|| {});
+    assert!(!chrome.sync(METRICS, &waker).native_pointer);
+    assert!(!chrome.request_close());
+}
