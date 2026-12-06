@@ -25,6 +25,10 @@ astarot-translation = { path = "../translation" }
 # The realtime recognition's WebSocket and its connection (#1343).
 astarot-net-transport = { path = "../net-transport" }
 
+[dev-dependencies]
+# The in-memory microphone/speaker and the loopback ASR server shared with native/core's tests.
+astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }
+
 [features]
 # Linux: list the PipeWire endpoints for realtime recognition and capture them, through
 # astarot-audio-routing. Without it nothing is listed and nothing opens.
