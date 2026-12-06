@@ -105,6 +105,11 @@ pub struct SpeechServers {
     subscribers: Arc<Mutex<Subscribers>>,
     /// The settings change under this lock, and so does a model file a download puts in them.
     settings_lock: Mutex<()>,
+    /// Process-local cache for `/get/data/speech_server_devices`: avoids spawning `speech devices`
+    /// on every visit to the Speech Servers settings section. `unavailable` is not cached so
+    /// reopening the page after installing a Vulkan loader or recovering from a transient failure
+    /// retries automatically.
+    devices_cache: Mutex<Option<Value>>,
 }
 
 /// Tells the end of a run once. A stopped server ends twice in the hub, by the Stop and when its
@@ -150,7 +155,7 @@ impl SpeechServers {
             })),
         );
         let environment = launch.environment.clone();
-        Self { hub, launch, environment, subscribers, settings_lock: Mutex::new(()) }
+        Self { hub, launch, environment, subscribers, settings_lock: Mutex::new(()), devices_cache: Mutex::new(None) }
     }
 
     /// The hub, for a feature that starts or stops a server for its own use (the TTS toggle,
@@ -258,6 +263,16 @@ impl SpeechServers {
     /// GPU choices can start (`ready`; `unavailable`: the Vulkan build is bundled and does not
     /// start on this PC, e.g. without `libvulkan.so.1`; `missing`).
     pub fn devices(&self) -> Value {
+        self.devices_with(false)
+    }
+
+    /// Like [`Self::devices`], re-running the probe instead of returning the process-local cache
+    /// when `refresh` is true.
+    pub fn devices_with(&self, refresh: bool) -> Value {
+        let mut cache = self.devices_cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !refresh && let Some(cached) = cache.as_ref() {
+            return cached.clone();
+        }
         let survey = match &self.launch.binary {
             Binary::Bundled(_) => builds::survey(&self.launch.builds(), &self.environment),
             Binary::Fixed(binary) => {
@@ -268,7 +283,13 @@ impl SpeechServers {
         };
         let rows: Vec<Value> =
             survey.gpus.into_iter().map(|gpu| json!({ "name": gpu.name, "kind": gpu.kind, "label": gpu.label })).collect();
-        json!({ "devices": rows, "cpu_build": survey.cpu_build, "gpu_build": survey.gpu_build })
+        let value = json!({ "devices": rows, "cpu_build": survey.cpu_build, "gpu_build": survey.gpu_build });
+        if survey.gpu_build == "unavailable" {
+            *cache = None;
+        } else {
+            *cache = Some(value.clone());
+        }
+        value
     }
 
     /// The builds the GPU check runs and the environment they start with: the checked bundles,
@@ -483,7 +504,10 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     }));
     b.with("/get/data/speech_server_settings", OPEN, |core, _| get_settings(core));
     b.command("/set/data/speech_server_settings", OPEN, |core, settings| set_settings(core, settings));
-    b.with("/get/data/speech_server_devices", OPEN, |core, _| ok(core.speech.devices()));
+    b.with("/get/data/speech_server_devices", OPEN, |core, data| {
+        let refresh = data.get("refresh").and_then(Value::as_bool).unwrap_or(false);
+        ok(core.speech.devices_with(refresh))
+    });
     b.with("/get/data/speech_server_state", OPEN, |core, _| ok(core.speech.state()));
     b.command("/run/start_speech_server", OPEN, |core, request| start(core, request));
     // Answered as it arrives (`IMMEDIATE_ENDPOINTS`): it never waits behind a busy worker.

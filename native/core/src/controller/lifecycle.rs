@@ -15,7 +15,7 @@ use crate::config::keys;
 
 /// Left out of `/run/initialization_complete`: they reach the network, a device or a server, or
 /// they describe what runs. The UI asks for them itself (`_INIT_MAPPING_EXCLUDED_ENDPOINTS`).
-pub const INIT_EXCLUDED: [&str; 12] = [
+pub const INIT_EXCLUDED: [&str; 13] = [
     "/get/data/available_releases",
     "/get/data/ocr_readiness",
     "/get/data/ocr_capture_status",
@@ -33,6 +33,9 @@ pub const INIT_EXCLUDED: [&str; 12] = [
     "/get/data/gpu_check_state",
     // Core only: asks SteamVR (#1384); the VR page asks when it opens.
     "/get/data/steamvr_auto_launch",
+    // Core only: spawns bundled speech.cpp (`speech devices --json`) to enumerate GPUs;
+    // the Speech Servers section asks for it when opened (core-integration.md #16).
+    "/get/data/speech_server_devices",
 ];
 
 /// The weights under a non-commercial license (CC-BY-NC-4.0).

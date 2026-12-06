@@ -197,7 +197,8 @@ test("the fold's reload is the kit's plain button and waits for an edit or a sav
     const [reload] = s.named("speech_servers.reload");
     assert.deepEqual([reload.props.tone, reload.props.disabled], [undefined, false]);
     reload.props.onClick();
-    assert.deepEqual(s.sent.slice(-2), [["/get/data/speech_server_settings", undefined], ["/get/data/speech_server_state", undefined]]);
+    assert.deepEqual(s.sent.slice(-3), [["/get/data/speech_server_settings", undefined], ["/get/data/speech_server_state", undefined],
+        ["/get/data/speech_server_devices", { refresh: true }]]);
     assert.ok(!s.sent.some(([endpoint]) => endpoint === "/run/start_speech_server" || endpoint === "/run/stop_speech_server"), "the page started or stopped a server");
     for (const held of [{ dirty: true }, { saving: true }]) {
         const h = await server({ ...held, state: stopped });
@@ -348,9 +349,11 @@ test("the choice to start the servers at launch shows the saved value and saves 
 // The page with a settings draft of its own: what the form writes, its edits and commits, and the
 // words the page has (a list of keys takes the first one that exists, else its defaultValue, as
 // i18next does).
-interface Form { profiles?: SpeechProfile[]; devices?: { kind: string; name: string; label: string }[]; device?: string;
+interface Form { profiles?: SpeechProfile[]; devices?: { kind: string; name: string; label: string }[]; devicesLoaded?: boolean;
+    builds?: { cpu_build: string | null; gpu_build: string | null }; device?: string;
     draftAsr?: Record<string, unknown>; state?: Record<string, unknown>; error?: string | null; words?: string[] }
-async function form({ profiles = ["japanese", "asr"], devices = [], device = "auto", draftAsr = {}, state = {}, error = null, words = [] }: Form = {}) {
+async function form({ profiles = ["japanese", "asr"], devices = [], devicesLoaded = true,
+    builds = { cpu_build: "separate", gpu_build: "ready" }, device = "auto", draftAsr = {}, state = {}, error = null, words = [] }: Form = {}) {
     const runtime = hooks(), sent: unknown[][] = [], edits: unknown[] = [], commits: unknown[] = [];
     let options: { write?: (value: unknown, write?: unknown) => unknown } = {};
     const profile = { model: "m.gguf", voice_file: "", vad_model: "v.gguf", diarization_model: "", listening_model: "", device, low_latency: false };
@@ -363,8 +366,8 @@ async function form({ profiles = ["japanese", "asr"], devices = [], device = "au
     const { SpeechServers } = await loadModule<typeof import("./SpeechServers.tsx")>(new URL("./SpeechServers.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
         "../../../../../../logics/transcription/listeningModel": await import("../../../../../../logics/transcription/listeningModel.ts"),
-        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state, devices,
-            builds: { cpu_build: "separate", gpu_build: "ready" }, error,
+        "../../../../../../logics/voice/useSpeechServers": { useSpeechServers: () => ({ settings, state, devices, devicesLoaded,
+            builds, error,
             send: (...args: unknown[]) => { sent.push(args); return "sent"; }, updateError() {} }) },
         "../../../../../../logics/voice/useSettingsDraft": { ifDrafted: await draftUpdater(), useSettingsDraft: (_saved: unknown, _error: unknown, _update: unknown, given: typeof options) => {
             options = given;
@@ -436,6 +439,24 @@ test("a saved device not among the separate GPUs stays in the list: an integrate
         ["gpu", "speech_servers.gpu", undefined], ["Vulkan0", "speech_servers.device_named", false], ["Vulkan1", "speech_servers.device_integrated", true]]);
     assert.deepEqual((await options("Vulkan7")).slice(3), [["Vulkan0", "speech_servers.device_named", false], ["Vulkan7", "speech_servers.device_missing", false]]);
     assert.deepEqual((await options("Vulkan0")).slice(3), [["Vulkan0", "speech_servers.device_named", false]]);
+});
+
+// Before the lazy device list arrives, a saved named GPU stays as-is instead of flashing "not found".
+test("before the device list loads, a saved named GPU is kept without showing missing and marks select busy", async () => {
+    const pendingTree = (await form({ devices: [], devicesLoaded: false, builds: { cpu_build: null, gpu_build: null },
+        device: "Vulkan0", profiles: ["japanese"], state: { japanese: { state: "stopped", generation: 1 } } })).render();
+    const pendingSelect = findIn(pendingTree, node => node.type === "select");
+    assert.equal(pendingSelect.props["aria-busy"], true);
+    assert.deepEqual(all(pendingSelect, node => node.type === "option").map(node => [node.props.value, node.props.children, node.props.disabled]),
+        [["auto", "speech_servers.auto", undefined], ["cpu", "speech_servers.cpu", undefined],
+            ["gpu", "speech_servers.gpu", undefined], ["Vulkan0", "Vulkan0", false]]);
+
+    const loadedTree = (await form({ devices: [], devicesLoaded: true, device: "Vulkan0", profiles: ["japanese"],
+        state: { japanese: { state: "stopped", generation: 1 } } })).render();
+    const loadedSelect = findIn(loadedTree, node => node.type === "select");
+    assert.equal(loadedSelect.props["aria-busy"], undefined);
+    assert.deepEqual(all(loadedSelect, node => node.type === "option").map(node => [node.props.value, node.props.children, node.props.disabled]),
+        [["auto", "speech_servers.auto", undefined], ["cpu", "speech_servers.cpu", undefined], ["Vulkan0", "speech_servers.device_missing", false]]);
 });
 
 // The recognition page has no TTS server: no shared GPU reading, and the guide is the recognition one.
