@@ -58,16 +58,42 @@ const RETIRED_UI_LANGUAGES: [&str; 3] = ["ko", "zh-Hant", "zh-Hans"];
 /// while an older one runs (#560). Not a setting: it is not in [`schema`].
 pub const NEWEST_SAVING_VERSION: &str = "NEWEST_SAVING_VERSION";
 
+fn valid_semver_identifiers(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .split('.')
+            .all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
+fn parse_version(version: &str) -> Option<([u64; 3], Option<Vec<&str>>)> {
+    // Strip optional SemVer 2.0.0 build metadata (`+<build>`), which does not affect precedence
+    // but is valid in Cargo versions (`0.8.0+build.1`).
+    let without_build = match version.split_once('+') {
+        Some((head, build)) if valid_semver_identifiers(build) => head,
+        Some(_) => return None,
+        None => version,
+    };
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) if valid_semver_identifiers(p) => (c, Some(p)),
+        Some(_) => return None,
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+    let numbers = [parts.next()??, parts.next()??, parts.next()??];
+    (parts.next().is_none()).then_some((numbers, pre.map(|p| p.split('.').collect())))
+}
+
+/// Whether `version` is a real non-zero semver suitable for [`NEWEST_SAVING_VERSION`].
+/// Unset, unparseable, or placeholder versions such as `"0.0.0"` (including `"0.0.0-..."`) return
+/// `false` so local/dev builds never stamp `"0.0.0"` into a shared `config.json`.
+fn is_recordable_version(version: &str) -> bool {
+    parse_version(version).is_some_and(|(core, _)| core != [0, 0, 0])
+}
+
 /// Whether version `a` is newer than `b` (`0.6.0` > `0.6.0-beta.2` > `0.6.0-beta.1` > `0.5.2`).
 /// A version that is not `major.minor.patch[-pre]` is newer than nothing.
 pub fn version_newer(a: &str, b: &str) -> bool {
-    fn parse(version: &str) -> Option<([u64; 3], Option<Vec<&str>>)> {
-        let (core, pre) = version.split_once('-').map_or((version, None), |(c, p)| (c, Some(p)));
-        let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
-        let numbers = [parts.next()??, parts.next()??, parts.next()??];
-        (parts.next().is_none()).then_some((numbers, pre.map(|p| p.split('.').collect())))
-    }
-    let (Some((a_core, a_pre)), Some((b_core, b_pre))) = (parse(a), parse(b)) else { return false };
+    let (Some((a_core, a_pre)), Some((b_core, b_pre))) = (parse_version(a), parse_version(b)) else { return false };
     if a_core != b_core {
         return a_core > b_core;
     }
@@ -264,15 +290,17 @@ pub(super) struct FileState {
 }
 
 impl FileState {
-    /// Nothing read yet; the next save marks the file with `version` ([`NEWEST_SAVING_VERSION`]).
+    /// Nothing read yet; the next save marks the file with `version` ([`NEWEST_SAVING_VERSION`])
+    /// when `version` is a recordable non-zero semver.
     pub(super) fn new(version: String) -> Self {
+        let newest_saving_version = if is_recordable_version(&version) { version } else { String::new() };
         Self {
             loaded: false,
             loading: false,
             saved: Map::new(),
             unknown: Map::new(),
             newer: Map::new(),
-            newest_saving_version: version,
+            newest_saving_version,
             save_due: None,
             retry_due: None,
             save_failed: false,
@@ -944,7 +972,17 @@ impl Config {
             state.file.invalid_saved_api_urls = invalid_urls;
             state.file.unknown = unknown;
             state.file.newer = newer;
-            state.file.newest_saving_version = if from_newer { marked.unwrap_or_default() } else { self.env.version.clone() };
+            state.file.newest_saving_version = if is_recordable_version(&self.env.version) {
+                if from_newer {
+                    marked.unwrap_or_default()
+                } else {
+                    self.env.version.clone()
+                }
+            } else {
+                // Placeholder/dev version (e.g. "0.0.0"): preserve an existing valid mark
+                // untouched, and never stamp "0.0.0" into a file without one.
+                marked.filter(|v| is_recordable_version(v)).unwrap_or_default()
+            };
         }
         // Written for 0.5 and earlier, which migrate a file without it (`LOCAL_ASR_MIGRATION_LATEST`).
         self.put_loading("LOCAL_ASR_MIGRATION", json!(LOCAL_ASR_MIGRATION_LATEST));

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
@@ -34,6 +34,20 @@ const MAX_CAPTION_TITLE_CHARS: usize = 240;
 /// before returning so a stalled compositor (e.g. a wedged Wayland worker) can never delay
 /// microphone teardown or freeze the UI thread.
 const OVERLAY_OP_TIMEOUT: Duration = Duration::from_millis(100);
+
+const CAPTION_OVERLAY_REQUEST_PREFIX: &str = "cpui-overlay-desktop-";
+
+/// Maximum time `RealtimeController::shutdown` waits for an in-flight
+/// `/set/{enable,disable}/overlay_desktop` request to complete on core's dispatcher before
+/// stopping the dispatcher and writing the latest preference directly into `Config`.
+const CAPTION_OVERLAY_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
+
+fn parse_caption_overlay_request_seq(request_id: Option<&str>) -> Option<u64> {
+    request_id?
+        .strip_prefix(CAPTION_OVERLAY_REQUEST_PREFIX)?
+        .parse()
+        .ok()
+}
 
 /// Major lifecycle states of the in-process realtime voice pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +141,12 @@ struct SharedState {
     in_flight_starts: u64,
     stop_request_seq: u64,
     pending_stop_request_id: Option<String>,
+    caption_overlay_request_seq: u64,
+    pending_caption_overlay_request_id: Option<String>,
+    /// True whenever the user has toggled the caption overlay and Core has not yet confirmed the
+    /// latest toggle with a 200 reply (including while in flight or after a 423/error rejection),
+    /// so `shutdown` reconciles `Config` with the UI's latest choice before Core's final save.
+    caption_overlay_pref_dirty: bool,
     core_mic_generation: Option<u64>,
     session_epoch: u64,
     accepting_speech: bool,
@@ -142,6 +162,7 @@ impl SharedState {
 
 struct CaptionOverlayGate {
     enabled: bool,
+    enabled_seq: u64,
     session_active: bool,
     session_epoch: u64,
     font_path: Option<PathBuf>,
@@ -177,6 +198,7 @@ struct CaptionOverlayHandle {
     gate: Arc<Mutex<CaptionOverlayGate>>,
     inbox: Option<Arc<(Mutex<OverlayWorkerInbox>, Condvar)>>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
+    ack: Condvar,
     op_timeout: Duration,
 }
 
@@ -192,6 +214,7 @@ impl CaptionOverlayHandle {
     ) -> Self {
         let gate = Arc::new(Mutex::new(CaptionOverlayGate {
             enabled,
+            enabled_seq: 0,
             session_active,
             session_epoch,
             font_path: None,
@@ -394,6 +417,7 @@ impl CaptionOverlayHandle {
             gate,
             inbox,
             worker: Mutex::new(worker),
+            ack: Condvar::new(),
             op_timeout,
         }
     }
@@ -574,7 +598,7 @@ impl RealtimeController {
             send_to_chatbox: false,
             tts_enabled: false,
             tts_generation: 0,
-            caption_overlay_enabled: overlay_available,
+            caption_overlay_enabled: false,
             caption_overlay_open: false,
             caption_overlay_available: overlay_available,
             caption_glyph_rendering: glyph_rendering,
@@ -605,6 +629,9 @@ impl RealtimeController {
             in_flight_starts: 0,
             stop_request_seq: 0,
             pending_stop_request_id: None,
+            caption_overlay_request_seq: 0,
+            pending_caption_overlay_request_id: None,
+            caption_overlay_pref_dirty: false,
             core_mic_generation: None,
             session_epoch: 0,
             accepting_speech: false,
@@ -613,7 +640,7 @@ impl RealtimeController {
         let shutting_down = Arc::new(AtomicBool::new(false));
         let caption_overlay = Arc::new(CaptionOverlayHandle::new(
             overlay_manager,
-            overlay_available,
+            false,
             false,
             0,
             Arc::clone(&state),
@@ -627,6 +654,7 @@ impl RealtimeController {
         let line_shutting_down = Arc::clone(&shutting_down);
         let line_dispatcher = Arc::clone(&sink_dispatcher);
         let exit_state = Arc::clone(&state);
+        let exit_overlay = Arc::clone(&caption_overlay);
         let exit_shutting_down = Arc::clone(&shutting_down);
 
         let sink = Sink {
@@ -653,6 +681,7 @@ impl RealtimeController {
                     }
                     guard.waker.clone()
                 };
+                exit_overlay.ack.notify_all();
                 if let Some(waker) = waker {
                     waker.wake();
                 }
@@ -707,9 +736,18 @@ impl RealtimeController {
         // after `Backend::start` returns, before `core.init()` completes).
         {
             let cfg = backend.core().config();
+            let overlay_desktop = cfg.read(keys::OVERLAY_DESKTOP);
+            {
+                let mut gate = caption_overlay
+                    .gate
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                gate.enabled = overlay_desktop;
+            }
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.translation_enabled = cfg.read(keys::ENABLE_TRANSLATION);
             guard.snapshot.send_to_chatbox = cfg.read(keys::SEND_MESSAGE_TO_VRC);
+            guard.snapshot.caption_overlay_enabled = overlay_desktop;
             guard.snapshot.auto_mic_select = cfg.read(keys::AUTO_MIC_SELECT);
             guard.snapshot.selected_mic_id = cfg.read(keys::SELECTED_MIC_DEVICE_ID);
             guard.snapshot.selected_mic_name = cfg.read(keys::SELECTED_MIC_DEVICE);
@@ -989,79 +1027,123 @@ impl RealtimeController {
         }
     }
 
-    /// Enables or disables forwarding recognized/translated captions to `astarot-overlay`.
+    /// Enables or disables forwarding recognized/translated captions to `astarot-overlay`,
+    /// persisting the choice to core's `OVERLAY_DESKTOP` setting (`/set/{enable,disable}/overlay_desktop`).
     ///
     /// Serializes `enabled` state changes with `show`/`hide` under `caption_overlay`'s mutex so
     /// an in-flight caption update cannot reopen the window after disabling.
     pub fn set_caption_overlay_enabled(&self, enabled: bool) {
         if enabled {
-            let (accepting_speech, session_epoch) = {
+            let (req_seq, accepting_speech, session_epoch) = {
                 let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 guard.snapshot.caption_overlay_enabled = true;
-                (guard.accepting_speech, guard.session_epoch)
+                guard.caption_overlay_request_seq += 1;
+                let req_seq = guard.caption_overlay_request_seq;
+                let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
+                guard.pending_caption_overlay_request_id = Some(req_id.clone());
+                guard.caption_overlay_pref_dirty = true;
+                self.backend.write_line(&request_line_with_id(
+                    "/set/enable/overlay_desktop",
+                    None,
+                    &req_id,
+                ));
+                (req_seq, guard.accepting_speech, guard.session_epoch)
             };
-            {
+            let applied = {
                 let mut gate = self
                     .caption_overlay
                     .gate
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                gate.enabled = true;
-                if accepting_speech && session_epoch >= gate.session_epoch {
-                    gate.session_epoch = session_epoch;
-                    gate.session_active = true;
+                if req_seq >= gate.enabled_seq {
+                    gate.enabled_seq = req_seq;
+                    gate.enabled = true;
+                    if accepting_speech && session_epoch >= gate.session_epoch {
+                        gate.session_epoch = session_epoch;
+                        gate.session_active = true;
+                    }
+                    true
+                } else {
+                    false
                 }
-            }
+            };
             // Read the latest caption and its sequence AFTER opening the gate so any caption
             // arriving right before `gate.enabled = true` (which skipped enqueue while disabled)
             // is captured here; any newer caption arriving after this read carries a higher
             // `caption_seq` and supersedes this replay via `enqueue_show`.
-            let pending_caption = {
-                let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.snapshot.caption_overlay_enabled
-                    && guard.accepting_speech
-                    && guard.latest_caption_epoch == Some(guard.session_epoch)
-                    && !guard.snapshot.latest_caption.is_empty()
-                {
-                    Some((
-                        guard.snapshot.latest_caption.clone(),
-                        guard.session_epoch,
-                        guard.latest_caption_seq,
-                    ))
-                } else {
-                    None
+            if applied {
+                let pending_caption = {
+                    let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.snapshot.caption_overlay_enabled
+                        && guard.accepting_speech
+                        && guard.latest_caption_epoch == Some(guard.session_epoch)
+                        && !guard.snapshot.latest_caption.is_empty()
+                    {
+                        Some((
+                            guard.snapshot.latest_caption.clone(),
+                            guard.session_epoch,
+                            guard.latest_caption_seq,
+                        ))
+                    } else {
+                        None
+                    }
+                };
+                if let Some((text, epoch, caption_seq)) = pending_caption {
+                    push_caption_to_overlay_with_seq(
+                        &text,
+                        Some(epoch),
+                        Some(caption_seq),
+                        &self.caption_overlay,
+                        &self.shutting_down,
+                        true,
+                    );
                 }
-            };
-            if let Some((text, epoch, caption_seq)) = pending_caption {
-                push_caption_to_overlay_with_seq(
-                    &text,
-                    Some(epoch),
-                    Some(caption_seq),
-                    &self.caption_overlay,
-                    &self.shutting_down,
-                    true,
-                );
             }
         } else {
-            {
+            let req_seq = {
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                guard.snapshot.caption_overlay_enabled = false;
+                guard.caption_overlay_request_seq += 1;
+                let req_seq = guard.caption_overlay_request_seq;
+                let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
+                guard.pending_caption_overlay_request_id = Some(req_id.clone());
+                guard.caption_overlay_pref_dirty = true;
+                self.backend.write_line(&request_line_with_id(
+                    "/set/disable/overlay_desktop",
+                    None,
+                    &req_id,
+                ));
+                req_seq
+            };
+            let hide_rx = {
                 let mut gate = self
                     .caption_overlay
                     .gate
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                gate.enabled = false;
-            }
-            let hide_rx = self.caption_overlay.enqueue_hide(None);
-            let hide_result = self.caption_overlay.wait_hide(hide_rx);
-            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.snapshot.caption_overlay_enabled = false;
-            match hide_result {
-                Some(Ok(())) | None => {
-                    guard.snapshot.caption_overlay_open = false;
+                if req_seq >= gate.enabled_seq {
+                    gate.enabled_seq = req_seq;
+                    gate.enabled = false;
+                    // Enqueue the unconditional hide while still holding `gate` so a concurrent
+                    // re-enable cannot slip a Show in ahead of this Hide.
+                    Some(self.caption_overlay.enqueue_hide(None))
+                } else {
+                    None
                 }
-                Some(Err(err)) => {
-                    guard.snapshot.caption_overlay_open = false;
-                    guard.snapshot.caption_overlay_note = Some(err);
+            };
+            if let Some(hide_rx) = hide_rx {
+                let hide_result = self.caption_overlay.wait_hide(hide_rx);
+                let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.caption_overlay_request_seq == req_seq {
+                    match hide_result {
+                        Some(Ok(())) | None => {
+                            guard.snapshot.caption_overlay_open = false;
+                        }
+                        Some(Err(err)) => {
+                            guard.snapshot.caption_overlay_open = false;
+                            guard.snapshot.caption_overlay_note = Some(err);
+                        }
+                    }
                 }
             }
         }
@@ -1092,6 +1174,48 @@ impl RealtimeController {
             guard.snapshot.caption_overlay_open = false;
         }
         self.caption_overlay.shutdown_bounded();
+        // If the user toggled the caption overlay right before closing CPUI, give the queued
+        // `/set/{enable,disable}/overlay_desktop` request a short bounded window to complete on
+        // core's dispatcher. If it is still pending when the window expires (for example while
+        // startup or another route holds the dispatcher), stop the dispatcher first so no stale
+        // earlier toggle can race, then write the user's latest preference directly into `Config`
+        // so `core.shutdown()` persists it.
+        let fallback_overlay_pref = {
+            let deadline = Instant::now() + CAPTION_OVERLAY_SHUTDOWN_DRAIN_TIMEOUT;
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            while guard.pending_caption_overlay_request_id.is_some()
+                && guard.snapshot.backend_exit_code.is_none()
+            {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                let (next_guard, wait_res) = self
+                    .caption_overlay
+                    .ack
+                    .wait_timeout(guard, remaining)
+                    .unwrap_or_else(|e| e.into_inner());
+                guard = next_guard;
+                if wait_res.timed_out() {
+                    break;
+                }
+            }
+            if guard.pending_caption_overlay_request_id.is_some()
+                || guard.caption_overlay_pref_dirty
+            {
+                Some(guard.snapshot.caption_overlay_enabled)
+            } else {
+                None
+            }
+        };
+        if let Some(desired) = fallback_overlay_pref {
+            self.backend.dispatcher().stop(Duration::from_secs(2));
+            let _ = self
+                .backend
+                .core()
+                .config()
+                .write(keys::OVERLAY_DESKTOP, desired);
+        }
         let _ = self.backend.kill_and_wait(Duration::from_secs(3));
     }
 }
@@ -1390,6 +1514,8 @@ fn handle_backend_line(
     let mut caption_to_push: Option<(String, u64, u64)> = None;
     let mut activate_caption_epoch: Option<u64> = None;
     let mut deactivate_caption_epoch: Option<u64> = None;
+    let mut sync_caption_overlay_enabled: Option<(bool, u64)> = None;
+    let mut caption_overlay_ack_changed = false;
 
     let waker = {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -1440,6 +1566,14 @@ fn handle_backend_line(
                         .and_then(Value::as_bool)
                     {
                         snap.translation_enabled = en;
+                    }
+                    if guard.caption_overlay_request_seq == 0
+                        && let Some(en) = obj
+                            .get("/get/data/overlay_desktop")
+                            .and_then(Value::as_bool)
+                    {
+                        guard.snapshot.caption_overlay_enabled = en;
+                        sync_caption_overlay_enabled = Some((en, 0));
                     }
                 }
             }
@@ -1780,6 +1914,29 @@ fn handle_backend_line(
                     guard.snapshot.last_error = Some(extract_error_text(status, result));
                 }
             }
+            "/set/enable/overlay_desktop" | "/set/disable/overlay_desktop" => {
+                // Enforce monotonic request identity even after `pending_caption_overlay_request_id`
+                // has been cleared (e.g. a later Disable returned 423 first, followed by a delayed
+                // 200 from an earlier Enable).
+                let is_current = match parse_caption_overlay_request_seq(request_id) {
+                    Some(seq) => seq == guard.caption_overlay_request_seq,
+                    None => guard.pending_caption_overlay_request_id.is_none(),
+                };
+                if is_current {
+                    if guard.pending_caption_overlay_request_id.take().is_some() {
+                        caption_overlay_ack_changed = true;
+                    }
+                    if status == 200
+                        && let Some(val) = result.as_bool()
+                    {
+                        guard.caption_overlay_pref_dirty = false;
+                        guard.snapshot.caption_overlay_enabled = val;
+                        sync_caption_overlay_enabled = Some((val, guard.caption_overlay_request_seq));
+                    } else if status >= 400 {
+                        guard.snapshot.last_error = Some(extract_error_text(status, result));
+                    }
+                }
+            }
             "/run/enable_osc_query" => {
                 let enabled = result.get("data").and_then(Value::as_bool).unwrap_or(true);
                 let mute_sync_disabled = result
@@ -1838,6 +1995,43 @@ fn handle_backend_line(
 
         guard.waker.clone()
     };
+
+    if caption_overlay_ack_changed {
+        caption_overlay.ack.notify_all();
+    }
+
+    if let Some((enabled, expected_seq)) = sync_caption_overlay_enabled
+        && !shutting_down.load(Ordering::SeqCst)
+    {
+        let should_hide = {
+            let mut gate = caption_overlay
+                .gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if expected_seq >= gate.enabled_seq {
+                gate.enabled_seq = expected_seq;
+                gate.enabled = enabled;
+                if !enabled {
+                    Some(caption_overlay.enqueue_hide(None))
+                } else {
+                    None
+                }
+            } else {
+                // Superseded by a newer `set_caption_overlay_enabled` after `state` unlocked.
+                None
+            }
+        };
+        if let Some(hide_rx) = should_hide {
+            let hide_err = caption_overlay.wait_hide(hide_rx).and_then(Result::err);
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            if expected_seq >= guard.caption_overlay_request_seq {
+                guard.snapshot.caption_overlay_open = false;
+                if let Some(err) = hide_err {
+                    guard.snapshot.caption_overlay_note = Some(err);
+                }
+            }
+        }
+    }
 
     if let Some(epoch) = activate_caption_epoch
         && !shutting_down.load(Ordering::SeqCst)
@@ -2015,6 +2209,9 @@ mod tests {
             in_flight_starts: 0,
             stop_request_seq: 0,
             pending_stop_request_id: None,
+            caption_overlay_request_seq: 0,
+            pending_caption_overlay_request_id: None,
+            caption_overlay_pref_dirty: false,
             core_mic_generation: None,
             session_epoch: 1,
             accepting_speech: true,
@@ -2753,6 +2950,157 @@ mod tests {
             Some("こんにちは / Hello")
         );
         assert_eq!(captured[0].font_path.as_deref(), Some(font_path.as_path()));
+    }
+
+    #[test]
+    fn init_complete_and_stale_disable_reply_cannot_clobber_newer_caption_overlay_toggle() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, Arc::clone(&shows));
+        let dispatcher = OnceLock::new();
+
+        // Simulate a completed user toggle ON (seq 1) before `/run/initialization_complete` arrives.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.caption_overlay_request_seq = 1;
+            guard.pending_caption_overlay_request_id = None;
+            guard.snapshot.caption_overlay_enabled = true;
+        }
+        {
+            let mut gate = overlay.gate.lock().unwrap();
+            gate.enabled = true;
+            gate.enabled_seq = 1;
+        }
+
+        // Stale `/run/initialization_complete` carrying `/get/data/overlay_desktop: false` must
+        // NOT overwrite the completed user toggle (since caption_overlay_request_seq > 0).
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/initialization_complete",
+                "result": { "/get/data/overlay_desktop": false }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert!(state.lock().unwrap().snapshot.caption_overlay_enabled);
+        assert!(overlay.gate.lock().unwrap().enabled);
+
+        // Now simulate a newer enable toggle (seq 2) already applied to `overlay.gate` while a stale
+        // disable reply (`expected_seq = 1`) reaches the overlay sync step: `gate.enabled` must
+        // remain true and the open caption must not be hidden.
+        push_caption_to_overlay("表示中字幕", Some(1), &state, &overlay, &shutting_down);
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+        {
+            let mut guard = state.lock().unwrap();
+            guard.caption_overlay_request_seq = 1;
+            guard.pending_caption_overlay_request_id = Some("cpui-overlay-desktop-1".to_string());
+        }
+        {
+            let mut gate = overlay.gate.lock().unwrap();
+            gate.enabled = true;
+            gate.enabled_seq = 2;
+        }
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/disable/overlay_desktop",
+                "request_id": "cpui-overlay-desktop-1",
+                "result": false
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert!(
+            overlay.gate.lock().unwrap().enabled,
+            "stale disable reply (seq 1) must not overwrite newer overlay enabled_seq (2)"
+        );
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn delayed_earlier_enable_success_cannot_undo_later_disable_after_423() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, Arc::clone(&shows));
+        let dispatcher = OnceLock::new();
+
+        // Simulate user toggling Enable (seq 1), then Disable (seq 2) while Enable is still in
+        // flight on the shared overlay route.
+        {
+            let mut guard = state.lock().unwrap();
+            guard.caption_overlay_request_seq = 2;
+            guard.pending_caption_overlay_request_id =
+                Some(format!("{CAPTION_OVERLAY_REQUEST_PREFIX}2"));
+            guard.caption_overlay_pref_dirty = true;
+            guard.snapshot.caption_overlay_enabled = false;
+        }
+        {
+            let mut gate = overlay.gate.lock().unwrap();
+            gate.enabled = false;
+            gate.enabled_seq = 2;
+        }
+
+        // Core delivers Disable's 423 FIRST (route busy with Enable), clearing pending_request_id
+        // while keeping `caption_overlay_pref_dirty` set so shutdown reconciles `Config`.
+        handle_backend_line(
+            &json!({
+                "status": 423,
+                "endpoint": "/set/disable/overlay_desktop",
+                "request_id": format!("{CAPTION_OVERLAY_REQUEST_PREFIX}2"),
+                "result": { "message": "busy" }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert!(state.lock().unwrap().pending_caption_overlay_request_id.is_none());
+        assert!(
+            state.lock().unwrap().caption_overlay_pref_dirty,
+            "423 rejection must keep caption_overlay_pref_dirty set so shutdown persists false"
+        );
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_enabled);
+        assert!(!overlay.gate.lock().unwrap().enabled);
+
+        // Later, Core delivers the earlier Enable's delayed 200 (seq 1). Even though no request is
+        // pending anymore, the monotonic sequence identity must reject it so Disable stays active
+        // and `caption_overlay_pref_dirty` remains set for shutdown reconciliation.
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/enable/overlay_desktop",
+                "request_id": format!("{CAPTION_OVERLAY_REQUEST_PREFIX}1"),
+                "result": true
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert!(
+            state.lock().unwrap().caption_overlay_pref_dirty,
+            "ignored stale enable reply must not clear caption_overlay_pref_dirty"
+        );
+        assert!(
+            !state.lock().unwrap().snapshot.caption_overlay_enabled,
+            "delayed earlier enable (seq 1) must not undo later disable (seq 2) after 423"
+        );
+        assert!(
+            !overlay.gate.lock().unwrap().enabled,
+            "overlay gate must remain closed after delayed earlier enable"
+        );
+
+        // Subsequent speech must not reopen the desktop caption overlay.
+        push_caption_to_overlay("漏れてはいけない字幕", Some(1), &state, &overlay, &shutting_down);
+        assert!(shows.lock().unwrap().is_empty());
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
     }
 
     #[test]
