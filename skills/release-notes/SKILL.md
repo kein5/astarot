@@ -7,16 +7,16 @@ description: Steps for writing, revising and checking ASTAROT's release notes (d
 
 [日本語版](#リリースノートを書く日本語版)
 
-Release notes are the text users read to decide whether to update. [The release notes format](../../docs/release-notes/README.md) is the authoritative source for the format, and this skill covers only the steps for writing them. The steps for the version bump, the draft and publishing are in the [release skill](../release/SKILL.md). The notes are in English only, with no Japanese version, for stable releases and betas alike (decision of 2026-11-29). The notes up to 0.6.0 keep their Japanese versions as they are.
+Release notes are the text users read to decide whether to update, written by hand, whereas `CHANGELOG.md` (`tools/changelog.py`) lists every change from the commits; when the two disagree, fix `CHANGELOG.md` first, then the notes. [The release notes format](../../docs/release-notes/README.md) is the authoritative source for the format, and this skill covers only the steps for writing them. The steps for the version bump, the draft and publishing are in the [release skill](../release/SKILL.md). The notes are in English only, with no Japanese version, for stable releases and betas alike (decision of 2026-11-29). The notes up to 0.6.0 keep their Japanese versions as they are.
 
 ## 1. Decide the range
 
-1. Decide which pull requests the notes cover.
-   - Stable release: the pull requests merged from the previous stable release's tag up to the commit being released
-   - Beta: the pull requests merged from the previous beta's tag (for the first beta of a version, the previous stable release's tag) up to the commit being released
-2. List the pull requests with `git log --first-parent --merges <previous tag>..<commit>`. For a stable release, also compare the list with `python tools/changelog.py print`.
-3. The draft is made after the version bump pull request is merged. So when you wrote the notes earlier, add the pull requests that went in before the version bump pull request was merged, then put the notes in the draft.
-4. Check where the notes go. For a stable release, write `docs/release-notes/<version>.md` on the release branch, and it becomes the body of the GitHub release. For a beta, write the notes neither in `docs/release-notes/` nor in `CHANGELOG.md`; they are only the body of the prerelease (the release skill).
+1. Decide which pull requests the notes cover. Under `release/X.Y` branches (ADR-020), earlier release tags live on their own `release/X.Y` branches rather than as ancestors of `main` or the next `release/X.Y` branch, so the previous tag is the highest earlier release tag by semantic version:
+   - Stable release or patch: the pull requests merged from the previous stable release's tag up to the commit being released, excluding commits already cherry-picked into that previous release
+   - Beta: the pull requests merged from the previous release tag by semantic version (the previous beta, or the previous stable release for the first beta) up to the commit being released, excluding commits already cherry-picked into it
+2. Compare the range with `python tools/changelog.py print` (for both stable releases and betas) alongside `git log --first-parent --merges <previous tag>..<commit>`. `changelog.py` drops commits that already shipped in `<previous tag>` via `git cherry-pick -x` or patch-id, whereas raw `git log` still lists their `main` pull requests. For a stable release or patch, start `docs/release-notes/<version>.md` with `python tools/changelog.py scaffold-notes` (`mise run changelog:notes`), which lists the pull requests in range under `## 🔧 Internal changes` in three groups (compatibility-changing, user-facing and internal-only) without overwriting an existing file. When running `print` or `scaffold-notes` before `package.json` is bumped, pass `--version <version>` (otherwise both default to `package.json`'s current version and fail if its tag already exists).
+3. Candidates and the draft are built from the tip of `release/X.Y` after the version bump pull request is merged. When you drafted the notes earlier, add any pull requests that merged beforehand (and, for a stable release or patch, update the `CHANGELOG.md` date anchor in `docs/release-notes/<version>.md` if `scaffold-notes` ran before `changelog.py write` and the section's date differs, landing that update on `release/X.Y` via pull request before building the candidates) before putting the notes in the draft.
+4. Check where the notes go. For a stable release or patch, write `docs/release-notes/<version>.md` on `release/X.Y`, use it as the body of the GitHub release, and bring it back into `main` with `CHANGELOG.md` after publishing (the release skill). For a beta, write the notes neither in `docs/release-notes/` nor in `CHANGELOG.md`; they are only the body of the prerelease.
 
 ## 2. Gather the facts
 
@@ -40,7 +40,7 @@ The structure follows the authoritative format. Only the main points are listed 
 - Write the notes in English only, under the title `# ASTAROT <version>`. Do not add a Japanese version, a link to one or a divider (`---`) for one. A beta's notes are in English only too (decision of 2026-11-29, which replaces the bilingual beta notes of the decision of 2026-11-25).
 - Write the opening paragraph without a heading, in 2 to 4 sentences, about the biggest change in the version. If there is a privacy or security fix, mention it in the opening paragraph too.
 - For each change that matters to users, make a heading of "one emoji + a short title" and write the body in paragraphs. Use a list only when you list three or more things.
-- Put `## ⚠️ When you update` and `## 🐞 Known issues` after the other items and before the internal changes. If there is nothing to write, leave out the whole section. Put what could not be checked before publishing (on real machines, with headsets and so on) under known issues.
+- Do not add a `## Breaking Changes` heading (unlike `CHANGELOG.md` and the initial draft skeleton). Describe user-visible changes under their item headings, put what is no longer compatible and what users must do when updating from the previous stable release under `## ⚠️ When you update`, and put limitations and what could not be checked before publishing (on real machines, with headsets and so on) under `## 🐞 Known issues`. Place both after the other items and before the internal changes, and leave out either section when there is nothing to write.
 - Under `## 🔧 Internal changes`, make each item one short line and end it with the pull request numbers. Write the numbers as `(#1, #2)`, and combine consecutive numbers as in `#1121〜#1123`.
 - At the end of the section, a stable release puts a link to this version's section of `CHANGELOG.md`. A beta puts a note that it is not in `CHANGELOG.md` and a link to the page that compares it with the previous version's tag. Both then end with the Code signing policy line that the format gives.
 
@@ -94,16 +94,16 @@ After replacing it, read the body again and check that the title and the numbers
 
 # リリースノートを書く（日本語版）
 
-リリースノートは利用者が更新するかどうかを決めるための文章です。書式の正本は[リリースノートの書式](../../docs/release-notes/README.md)で、このスキルには書く手順だけを書きます。版上げ、下書き、公開の手順は[releaseスキル](../release/SKILL.md)にあります。ノートは正式版もベータ版も英語だけで書き、日本語版を載せません（2026-11-29の決定）。0.6.0までのノートの日本語版はそのまま残します。
+リリースノートは利用者が更新するかどうかを決めるための手書きの文章で、コミットからすべての変更を並べる`CHANGELOG.md`（`tools/changelog.py`）とは役割を分けています。両方が食い違ったときは`CHANGELOG.md`を先に直してからノートを直します。書式の正本は[リリースノートの書式](../../docs/release-notes/README.md)で、このスキルには書く手順だけを書きます。版上げ、下書き、公開の手順は[releaseスキル](../release/SKILL.md)にあります。ノートは正式版もベータ版も英語だけで書き、日本語版を載せません（2026-11-29の決定）。0.6.0までのノートの日本語版はそのまま残します。
 
 ## 1. 範囲を決める
 
-1. 対象のPRを決めます。
-   - 正式版：前の正式版のタグから、リリースするコミットまでにマージしたPR
-   - ベータ版：前のベータ版のタグ（その版の最初のベータなら前の正式版のタグ）から、リリースするコミットまでにマージしたPR
-2. PRの一覧は`git log --first-parent --merges <前のタグ>..<コミット>`で出します。正式版は`python tools/changelog.py print`とも突き合わせます。
-3. 下書きは版上げのPRのマージのあとに作るので、ノートを先に書いたときは、版上げのPRのマージまでに入ったPRを足してから下書きに入れます。
-4. 置き場所を確かめます。正式版は`docs/release-notes/<版>.md`をreleaseブランチで書き、GitHubのリリースの本文にします。ベータ版は`docs/release-notes/`にも`CHANGELOG.md`にも書かず、プレリリースの本文だけにします（releaseスキル）。
+1. 対象のPRを決めます。`release/X.Y`ブランチ運用（ADR-020）では前のリリースタグが別の`release/X.Y`ブランチ上にあり、`main`や次の`release/X.Y`の祖先にならないため、前のタグはセマンティックバージョニング順で直前のリリースタグを取ります。
+   - 正式版・パッチ版：前の正式版のタグからリリースするコミットまでにマージしたPR（その前の版へcherry-pick済みのコミットを除く）
+   - ベータ版：セマンティックバージョニング順で直前のリリースタグ（前のベータ版、最初のベータなら前の正式版のタグ）からリリースするコミットまでにマージしたPR（直前の版へcherry-pick済みのコミットを除く）
+2. 範囲の突き合わせには`git log --first-parent --merges <前のタグ>..<コミット>`とあわせて`python tools/changelog.py print`（正式版・ベータ版の両方で使える）を使います。素の`git log`には`<前のタグ>`へcherry-pick済みの`main`上のPRも残りますが、`changelog.py`は`git cherry-pick -x`の元SHAとpatch-idで除外します。正式版・パッチ版は`python tools/changelog.py scaffold-notes`（`mise run changelog:notes`）で`docs/release-notes/<版>.md`の雛形を作れます（既存ファイルは上書きせず、`## 🔧 Internal changes`の下に対象PRを互換性の変更・利用者向け・内部のみの3群に分けて並べます）。`package.json`の版上げ前に`print`や`scaffold-notes`を実行するときは`--version <版>`を付けます（省略すると現在の`package.json`の版が使われ、既存タグと重なって失敗します）。
+3. 配布候補と下書きは、版上げPRをマージしたあとの`release/X.Y`の先頭コミットから作ります。ノートを先に書いていたときは、それまでに入ったPRを足してから下書きに入れます（正式版・パッチ版で`changelog.py write`より前に`scaffold-notes`を実行して見出しの日付とアンカーが食い違った場合は、`docs/release-notes/<版>.md`末尾の`CHANGELOG.md`リンクの日付アンカーを直して候補ビルド前に`release/X.Y`へPRで反映します）。
+4. 置き場所を確かめます。正式版・パッチ版は`docs/release-notes/<版>.md`を`release/X.Y`で書いてGitHubのリリースの本文にし、公開後に`CHANGELOG.md`とあわせて`main`へPRで戻します（releaseスキル）。ベータ版は`docs/release-notes/`にも`CHANGELOG.md`にも書かず、プレリリースの本文だけにします。
 
 ## 2. 事実を集める
 
@@ -127,7 +127,7 @@ PRが多いときは、事実の書き出しを別のエージェントに任せ
 - ノートは題`# ASTAROT <版>`の下に英語だけで書きます。日本語版も、日本語版へのリンクも、そのための区切り（`---`）も置きません。ベータ版のノートも英語だけです（2026-11-29の決定。ベータ版のノートを2か国語にした2026-11-25の決定を置き換えます）。
 - 序文は見出しを付けずに2〜4文で、その版でいちばん大きな変更を書きます。プライバシーやセキュリティの修正があれば、序文でも触れます。
 - 利用者に関係のある変更は、項目ごとに「絵文字1つ＋短い題」の見出しを作り、本文は段落で書きます。3つ以上を並べるときだけ箇条書きにします。
-- `## ⚠️ When you update`と`## 🐞 Known issues`はほかの項目のあと、内部の変更の前に置きます。書くことがなければ節ごと省きます。公開の前に確かめられなかったこと（実機、ヘッドセットなど）は「Known issues」に書きます。
+- `CHANGELOG.md`や自動生成の下書き骨組みと違い、`## Breaking Changes`という見出しは置きません。利用者に見える変更は各見出しで説明し、互換性がなくなる点と前の正式版から更新するときに利用者がすることは`## ⚠️ When you update`に、制限と公開の前に確かめられなかったこと（実機、ヘッドセットなど）は`## 🐞 Known issues`にまとめます。どちらもほかの項目のあと、内部の変更の前に置き、書くことがなければ節ごと省きます。
 - `## 🔧 Internal changes`は1項目を短い1行にし、末尾にPRの番号を付けます。番号は`(#1, #2)`の形にし、続く番号は`#1121〜#1123`のようにまとめます。
 - 節の最後に、正式版は`CHANGELOG.md`のこの版の節へのリンクを置きます。ベータ版は`CHANGELOG.md`に載せないことと、前の版のタグとの比較のページへのリンクを置きます。どちらも、そのあとを書式にあるCode signing policyの1行で終えます。
 

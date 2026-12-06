@@ -68,7 +68,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 - For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required.
 
   ```sh
-  mise run mutation:changed -- --base astarot/develop   # when you fetch develop from a remote with another name
+  mise run mutation:changed -- --base astarot/main      # when you fetch main from a remote with another name
   mise run mutation:changed -- --dry-run                # only show what would run
   ```
 
@@ -88,6 +88,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 - On the UI side, add `--full-dry-run` when you do a full run after a run narrowed with `--include`, and when you narrow to a range that differs from the previous run. Without it, even mutations in files whose tests pass can become NoCoverage.
 - Run the UI side with `npm run test:mutation` (`vitest.mutator.config.js`). With another configuration, the cache makes the score drop to near 0%. Do not run two at the same time in one working tree.
 - When you run Rust in parallel with `-j`, do not set `CARGO_TARGET_DIR`. Run `native/core` one mutant at a time with `--in-place`, and do not edit that crate's files while it runs.
+- In the Cargo workspace, run `cargo mutants` in the crate's folder with `--output .` (and `--config .cargo/mutants.toml` where the crate has one, or `--config <crate>/.cargo/mutants.toml` from the workspace root), while passing workspace-root paths to `-f` (for example `native/ops/src/downloads/catalog.rs`; a crate-relative path matches 0 mutants without failing).
 - Run crates that use proptest with `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`.
 - With `-- --lib`, only the unit tests run, so also state in the report which kinds of tests ran.
 
@@ -95,7 +96,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 # 試験を書いて回す（日本語版）
 
-試験の道具、コマンド、変異テストの細かい注意の正本は[開発の手順](../../docs/development.md)の「Choosing what to check」「UI tests (Vitest)」「Integration tests (Playwright)」「Mutation testing for the UI」「Rust coverage and mutation testing」「When to run mutation testing」です。このスキルには試験を書いて回すときの順序と決まりだけを書きます。CIで落ちたときの切り分けは[ci-triageスキル](../ci-triage/SKILL.md)、実機の試験は[e2eスキル](../e2e/SKILL.md)にあります。
+試験の道具、コマンド、変異テストの細かい注意の正本は[開発の手順](../../docs/development.md)の「検証する対象を選ぶ」「UIの試験（Vitest）」「結合テスト（Playwright）」「UIのミューテーションテスト」「Rustのカバレッジとミューテーションテスト」「ミューテーションテストを回す場面」です。このスキルには試験を書いて回すときの順序と決まりだけを書きます。CIで落ちたときの切り分けは[ci-triageスキル](../ci-triage/SKILL.md)、実機の試験は[e2eスキル](../e2e/SKILL.md)にあります。
 
 ## 1. 試験の層を選ぶ
 
@@ -156,7 +157,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 - 画面の論理（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）かRustのクレートの`src/`を変えたPRでは、`mise run mutation:changed`を回すことを勧めます。必須ではありません。
 
   ```sh
-  mise run mutation:changed -- --base astarot/develop   # developを別の名前のremoteから取っているとき
+  mise run mutation:changed -- --base astarot/main      # mainを別の名前のremoteから取っているとき
   mise run mutation:changed -- --dry-run                # 何が流れるかだけを見る
   ```
 
@@ -165,7 +166,7 @@ Mutation testing puts small changes into the source and checks whether any test 
 
 **節目（正式版の前）に**
 
-- 正式版の前に、画面の側の全体と、Rustの主なクレートの一覧の全体を回します（releaseスキル）。ベータ版では回しません。コマンドとクレートの一覧は開発の手順の「When to run mutation testing」の表にあります。一覧を変えるときは、その表を直します。
+- 正式版の前に、画面の側の全体と、Rustの主なクレートの一覧の全体を回します（releaseスキル）。ベータ版では回しません。コマンドとクレートの一覧は開発の手順の「ミューテーションテストを回す場面」の表にあります。一覧を変えるときは、その表を直します。
 - 長くかかる（画面の側は手元で40分から2時間半）ので、端末から切り離して流します。
 - 結果は記録のIssueにコメントします。いまは#550で、#550を閉じたあとは節目ごとに記録のIssueを作ります。結果はリポジトリの文書に書きません。数字は計測の条件（版、並列の数、機械）で変わり、文書に書くと品質の保証と読まれやすいためです。
 - 同じコメントに、前の正式版からの揺らぐ試験の週ごとの数を書きます。`python3 tools/flaky_tests.py --trend`が出します（開発の手順の「揺らぐ試験」）。
@@ -176,5 +177,6 @@ Mutation testing puts small changes into the source and checks whether any test 
 - 画面の側で、`--include`で絞って回したあとに全体を回すときと、前回と違う範囲に絞るときは、`--full-dry-run`を付けます。付けないと、試験が通るファイルの変異までNoCoverageになることがあります。
 - 画面の側は`npm run test:mutation`（`vitest.mutator.config.js`）で回します。ほかの設定で回すと、キャッシュのせいで率が0%近くに落ちます。1つの作業ツリーで2つを同時に回しません。
 - Rustで`-j`を付けて並列に回すときは、`CARGO_TARGET_DIR`を設定しません。`native/core`は`--in-place`で1つずつ回し、回している間はそのクレートのファイルを直しません。
+- Cargoワークスペースでは、クレートのフォルダーで`--output .`を付けて回し（設定ファイルがあるクレートでは`--config .cargo/mutants.toml`、ワークスペースのルートから実行するときは`--config <crate>/.cargo/mutants.toml`）、`cargo mutants -f`にはワークスペースのルートからのパス（例：`native/ops/src/downloads/catalog.rs`。クレート相対パスは0件のまま失敗せず終わる）を渡します。
 - proptestを使うクレートは`PROPTEST_DISABLE_FAILURE_PERSISTENCE=1`で回します。
 - `-- --lib`で回したときは単体の試験しか流れないので、報告に流した試験の種類も書きます。

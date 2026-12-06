@@ -37,11 +37,11 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 | Document | Command that regenerates it | Check that fails when it is out of date |
 |---|---|---|
-| The three lists in `docs/spec/reference/` | `mise run spec` (the test that writes the core's JSON, then `python tools/spec_catalog.py --write`) | `native/core/tests/spec_catalog.rs`, `tests/devtools/test_spec_catalog.py` |
+| The three lists in `docs/spec/reference/` | `mise run spec` (the tests that write the core's JSON, the answers the UI decodes and the UI's routes, then `python tools/spec_catalog.py --write` and `python tools/spec_diagrams.py --write`) | `native/core/tests/spec_catalog.rs`, `native/core/tests/ui_payloads.rs`, `src-ui/logics/ipc/routeManifest.test.ts`, `tests/devtools/test_spec_catalog.py` |
 | The index table in `docs/adr/README.md` | `python tools/adr_catalog.py --write` | `tooling` in `check` (`--check`) |
 | `docs/spec/reference/component-map.md` (edit `tools/component_map.toml`, not the page) | `mise run component-map` (`python tools/component_map.py --write`) | `tooling` in `check` (`tests/devtools/test_component_map.py`) |
 | `docs/spec/reference/crate-dependencies.md` and `state-machines.md` (edit the Cargo manifests, `tools/crate_dependencies.toml` or `tools/state_machines/`, not the pages) | `mise run diagrams` (`python tools/spec_diagrams.py --write`; `mise run spec` runs it too) | `tooling` in `check` (`tests/devtools/test_spec_diagrams.py`), and the test next to each state machine for its definition |
-| `CHANGELOG.md` | `tools/changelog.py` (only when preparing a stable release; the release skill) | None |
+| `CHANGELOG.md` | `tools/changelog.py` (only when preparing a stable release; the release skill) | `python tools/changelog.py check` on `release/*` pull requests and `prepare-release.yml` (only that the version's section exists) |
 | `site/theme/tokens.css` | `node tools/site_tokens.mjs` | `--check` in the Pages workflow |
 
 ## 3. Keep the documents in one form
@@ -72,7 +72,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
   uv run --no-project --with pillow==13.0.0 python tools/docs_screenshots.py
   ```
 
-- The site is published from develop. If the user guide describes the behavior of a version that is not released yet, it disagrees with the version users have. Some pull requests, such as the table of supported environments, are merged after the version is released (section 7 of the release skill).
+- The site is published from `main`. If the user guide describes the behavior of a version that is not released yet, it disagrees with the version users have. Some pull requests, such as the table of supported environments, are merged after the version is released (section 7 of the release skill).
 - To check locally, run the steps in the same order as the Pages workflow.
 
   ```sh
@@ -126,11 +126,11 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 
 | 文書 | 作り直すコマンド | 古いと落ちる検査 |
 |---|---|---|
-| `docs/spec/reference/`の3つの一覧 | `mise run spec`（中核のJSONを書き出す試験と`python tools/spec_catalog.py --write`） | `native/core/tests/spec_catalog.rs`、`tests/devtools/test_spec_catalog.py` |
+| `docs/spec/reference/`の3つの一覧 | `mise run spec`（中核のJSON、UIが復号する応答、UIの経路を書き出す試験のあとに`python tools/spec_catalog.py --write`と`python tools/spec_diagrams.py --write`） | `native/core/tests/spec_catalog.rs`、`native/core/tests/ui_payloads.rs`、`src-ui/logics/ipc/routeManifest.test.ts`、`tests/devtools/test_spec_catalog.py` |
 | `docs/adr/README.md`の索引の表 | `python tools/adr_catalog.py --write` | `check`の`tooling`（`--check`） |
 | `docs/spec/reference/component-map.md`（ページではなく`tools/component_map.toml`を直す） | `mise run component-map`（`python tools/component_map.py --write`） | `check`の`tooling`（`tests/devtools/test_component_map.py`） |
 | `docs/spec/reference/crate-dependencies.md`と`state-machines.md`（ページではなく、Cargoのマニフェスト、`tools/crate_dependencies.toml`、`tools/state_machines/`を直す） | `mise run diagrams`（`python tools/spec_diagrams.py --write`。`mise run spec`もこれを実行する） | `check`の`tooling`（`tests/devtools/test_spec_diagrams.py`）と、定義については各状態機械の隣の試験 |
-| `CHANGELOG.md` | `tools/changelog.py`（正式版のリリースの準備のときだけ。releaseスキル） | なし |
+| `CHANGELOG.md` | `tools/changelog.py`（正式版のリリースの準備のときだけ。releaseスキル） | `release/*`宛てのPRと`prepare-release.yml`の`python tools/changelog.py check`（その版の節があることだけ） |
 | `site/theme/tokens.css` | `node tools/site_tokens.mjs` | Pagesのワークフローの`--check` |
 
 ## 3. 文書の形をそろえる
@@ -161,7 +161,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
   uv run --no-project --with pillow==13.0.0 python tools/docs_screenshots.py
   ```
 
-- サイトはdevelopから公開されます。まだ公開していない版の動きをマニュアルに書くと、利用者が使っている版と食い違います。対応環境の表のように、版を公開したあとにマージするPRもあります（releaseスキルの7）。
+- サイトは`main`から公開されます。まだ公開していない版の動きをマニュアルに書くと、利用者が使っている版と食い違います。対応環境の表のように、版を公開したあとにマージするPRもあります（releaseスキルの7）。
 - 手元で確かめるときは、Pagesのワークフローと同じ順に流します。
 
   ```sh

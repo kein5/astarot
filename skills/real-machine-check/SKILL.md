@@ -52,9 +52,9 @@ Do not write "unchanged" for the number of files or the total bytes. Record the 
 
 ## 5. Checking the migration at first start
 
-Start the installed `astarot.exe`, and check the migration of the settings and whether there are errors.
+Start the installed `astarot.exe`, and check the migration of the settings and whether there are errors. From 0.8.0 the app starts in the system tray without opening the main window, so open the main window or settings from the tray icon or its menu when you check the UI language or operate the settings screen.
 
-- **The saved version is updated**: `NEWEST_SAVING_VERSION` in `config.json` has been updated to the version you check.
+- **The saved version is updated**: `NEWEST_SAVING_VERSION` in `config.json` has been updated to the version you check (or stays at the newer version when a newer beta already saved the file).
 - **Check the error log**: check whether `error.log` exists in the log folder. If it exists, read its contents and timestamps, and record whether the errors come from this start or from an old log.
 - **The UI language carries over**: the UI language set before installing (Japanese, English and so on) stays the same after the first start.
 - **The WebView2 Runtime version**: note the major version of the WebView2 Runtime on the PC (step 1 of [Taking the WebView2 net log again](#taking-the-webview2-net-log-again) reads it). If it differs from the version of the last net log (158), take the net log again by those steps, because a Runtime update may make `--disable-background-networking` stop working.
@@ -234,9 +234,9 @@ When you finish the checks, report in the format below. Keep clearly apart **pas
 
 ## 5. 初回起動の移行確認
 
-導入した `astarot.exe` を起動し、設定の移行とエラーの有無を確かめます。
+導入した `astarot.exe` を起動し、設定の移行とエラーの有無を確かめます。0.8.0からはメインウィンドウを開かずにシステムトレイで起動するため、UI言語の確認や設定画面の操作ではトレイアイコンまたはメニューからメインウィンドウや設定画面を開きます。
 
-- **保存版数の更新**：`config.json` の `NEWEST_SAVING_VERSION` が対象版へ更新されていること。
+- **保存版数の更新**：`config.json` の `NEWEST_SAVING_VERSION` が対象版へ更新されていること（より新しいベータが保存済みの場合はその版が保たれます）。
 - **エラーログの確認**：ログフォルダー内の `error.log` の有無を確認します。存在する場合は内容とタイムスタンプを読み、今回起動のエラーか過去ログかを区別して記録します。
 - **UI言語の引き継ぎ**：導入前に設定していたUI言語（日本語・英語など）が初回起動後もそのまま保たれていること。
 - **WebView2 Runtimeの版**：PCのWebView2 Runtimeのメジャー版を記録します（[WebView2のnet logを取り直す](#webview2のnet-logを取り直す)の1で読めます）。前回にnet logを取ったときの版（158）から変わっていたら、その手順でnet logを取り直します。Runtimeの更新で `--disable-background-networking` が効かなくなることがあるためです。
