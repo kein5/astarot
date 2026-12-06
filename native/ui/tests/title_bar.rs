@@ -1,0 +1,341 @@
+//! The Settings screen inside the Segal title bar: what the window buttons do, and that closing
+//! takes one path whoever asks.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use astarot_core::config::secrets::MemoryStore;
+use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+use astarot_platform::{
+    ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayService, TrayState,
+    WindowChrome,
+};
+use astarot_ui::SettingsApp;
+use astarot_ui::settings::{
+    TITLE_BAR_CLOSE, TITLE_BAR_CLOSE_TO_TRAY, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE,
+};
+use cpui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+use cpui::{App, Context, FrameOutput, Key, Offscreen, Window};
+use segal_cpui::{FontConfig, SegalTheme};
+
+fn open_temp_config(dir: &Path) -> Arc<Config> {
+    let env = Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.to_path_buf(),
+        app_dir: dir.to_path_buf(),
+        data_dir: dir.to_path_buf(),
+        platform: CorePlatform::current(),
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: Some("test-token".to_string()),
+    };
+    Config::open_with(env, MemoryStore::new())
+}
+
+/// A window chrome that records what it is asked and plays the OS's pointer.
+#[derive(Default)]
+struct FakeChrome {
+    /// Whether there is an OS window to ask: without one every request is refused.
+    attached: bool,
+    metrics: Mutex<Option<ChromeMetrics>>,
+    input: Mutex<ChromeInput>,
+    close_requests: AtomicU32,
+    hidden: AtomicBool,
+}
+
+impl FakeChrome {
+    fn attached() -> Arc<Self> {
+        Arc::new(Self {
+            attached: true,
+            ..Self::default()
+        })
+    }
+
+    fn click(&self, button: ChromeButton) {
+        self.input.lock().unwrap().clicked.push(button);
+    }
+}
+
+impl WindowChrome for FakeChrome {
+    fn sync(&self, metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
+        *self.metrics.lock().unwrap() = Some(metrics);
+        let mut input = self.input.lock().unwrap();
+        ChromeInput {
+            native_pointer: self.attached,
+            hovered: input.hovered,
+            pressed: input.pressed,
+            clicked: std::mem::take(&mut input.clicked),
+        }
+    }
+
+    fn request_close(&self) -> bool {
+        if self.attached {
+            self.close_requests.fetch_add(1, Ordering::SeqCst);
+        }
+        self.attached
+    }
+
+    fn hide_window(&self) -> bool {
+        if self.attached {
+            self.hidden.store(true, Ordering::SeqCst);
+        }
+        self.attached
+    }
+
+    fn show_window(&self) -> bool {
+        self.hidden.store(false, Ordering::SeqCst);
+        self.attached
+    }
+}
+
+/// A tray icon that is there.
+struct ShownTray;
+
+impl TrayService for ShownTray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, _state: TrayState) {}
+    fn set_tooltip(&self, _tooltip: &str) {}
+    fn set_visible(&self, _visible: bool) {}
+}
+
+struct Stage {
+    ctx: Context,
+    target: Offscreen,
+    app: SettingsApp,
+    config: Arc<Config>,
+    _dir: tempfile::TempDir,
+}
+
+impl Stage {
+    fn new(platform: Platform, title_bar: bool) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_temp_config(dir.path());
+        let font_config = FontConfig::default();
+        let font_set = font_config.to_cpui_font_set();
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut app = SettingsApp::new(Arc::clone(&config), platform, font_config)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        if title_bar {
+            app = app.with_custom_title_bar("ASTAROT");
+        }
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut stage = Self {
+            ctx,
+            target: Offscreen::with_fonts(860.0, 640.0, 1.25, &font_set).expect("offscreen target"),
+            app,
+            config,
+            _dir: dir,
+        };
+        stage.frame();
+        stage.frame();
+        stage
+    }
+
+    fn frame(&mut self) -> FrameOutput {
+        self.ctx.frame(&mut self.target, &mut self.app)
+    }
+
+    fn button(&self, label: &str) -> Option<NodeId> {
+        let tree = self.ctx.accessibility();
+        let mut found = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label() == Some(label));
+        let node = found.next().map(|(id, _)| *id);
+        assert!(found.next().is_none(), "{label} names one button");
+        node
+    }
+
+    fn focused_label(&self) -> Option<String> {
+        let tree = self.ctx.accessibility();
+        let focus = tree.focus;
+        tree.nodes.iter().find(|(id, _)| *id == focus).and_then(|(_, n)| n.label().map(str::to_owned))
+    }
+
+    /// Presses a button as a screen reader's default action does, and draws the frame.
+    fn press(&mut self, label: &str) -> FrameOutput {
+        let node = self.button(label).unwrap_or_else(|| panic!("no button named {label}"));
+        let request = ActionRequest {
+            action: Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node: node,
+            data: None,
+        };
+        assert!(self.ctx.accessibility_action(request));
+        self.frame()
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.config.close();
+    }
+}
+
+fn platform_with(chrome: Arc<dyn WindowChrome>, tray: bool) -> Platform {
+    let mut platform = Platform::noop("0.8.0-cpui-test", true);
+    platform.chrome = chrome;
+    if tray {
+        platform.tray = Arc::new(ShownTray);
+    }
+    platform
+}
+
+#[test]
+fn title_bar_is_drawn_only_when_asked_and_its_buttons_end_the_tab_order() {
+    let plain = Stage::new(Platform::noop("0.8.0-cpui-test", true), false);
+    for label in [TITLE_BAR_MINIMIZE, TITLE_BAR_MAXIMIZE, TITLE_BAR_CLOSE] {
+        assert_eq!(plain.button(label), None, "the system's decorations need no button of ours");
+    }
+
+    let mut stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
+    for label in [TITLE_BAR_MINIMIZE, TITLE_BAR_MAXIMIZE, TITLE_BAR_CLOSE] {
+        assert!(stage.button(label).is_some(), "{label}");
+    }
+    // The first Tab stays in the settings; the window buttons are reached backwards at once.
+    stage.ctx.input.push_key(Key::Tab);
+    stage.frame();
+    let first = stage.focused_label().unwrap_or_default();
+    assert!(
+        ![TITLE_BAR_MINIMIZE, TITLE_BAR_MAXIMIZE, TITLE_BAR_CLOSE].contains(&first.as_str()),
+        "Tab starts in the settings, not on a window button: {first}"
+    );
+    let mut backwards = Vec::new();
+    for _ in 0..4 {
+        stage.ctx.input.shift = true;
+        stage.ctx.input.push_key(Key::Tab);
+        stage.frame();
+        backwards.push(stage.focused_label().unwrap_or_default());
+    }
+    stage.ctx.input.shift = false;
+    assert_eq!(
+        backwards[..3],
+        [TITLE_BAR_CLOSE, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE],
+        "the window buttons are the last three stops"
+    );
+    assert_ne!(backwards[3], TITLE_BAR_MINIMIZE, "before them come the settings");
+}
+
+#[test]
+fn chrome_learns_where_the_title_bar_is() {
+    let chrome = FakeChrome::attached();
+    let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
+    let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
+    assert_eq!(
+        metrics,
+        ChromeMetrics {
+            bar_bottom: 35.0,
+            button_width: 44.0,
+            frame_inset: 1.0,
+            scale_factor: 1.25,
+        }
+    );
+    stage.ctx.set_window_maximized(true);
+    stage.frame();
+    let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
+    assert_eq!((metrics.bar_bottom, metrics.frame_inset), (34.0, 0.0), "no border when maximized");
+}
+
+#[test]
+fn os_clicks_on_the_window_buttons_minimize_and_maximize() {
+    let chrome = FakeChrome::attached();
+    let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
+    chrome.click(ChromeButton::Minimize);
+    let output = stage.frame();
+    assert!(output.minimize_window);
+    assert_eq!(output.window_maximized, None);
+
+    chrome.click(ChromeButton::Maximize);
+    let output = stage.frame();
+    assert_eq!(output.window_maximized, Some(true));
+    stage.ctx.set_window_maximized(true);
+    stage.frame();
+    chrome.click(ChromeButton::Maximize);
+    let output = stage.frame();
+    assert_eq!(output.window_maximized, Some(false), "the same button restores");
+
+    let output = stage.frame();
+    assert!(!output.minimize_window && output.window_maximized.is_none(), "a click acts once");
+}
+
+#[test]
+fn keyboard_and_screen_reader_reach_the_same_actions() {
+    let mut stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
+    let output = stage.press(TITLE_BAR_MINIMIZE);
+    assert!(output.minimize_window);
+    let output = stage.press(TITLE_BAR_MAXIMIZE);
+    assert_eq!(output.window_maximized, Some(true));
+
+    // Shift+Tab from nowhere lands on the close button's neighbor chain; Space presses.
+    for _ in 0..3 {
+        stage.ctx.input.shift = true;
+        stage.ctx.input.push_key(Key::Tab);
+        stage.frame();
+    }
+    stage.ctx.input.shift = false;
+    assert_eq!(stage.focused_label().as_deref(), Some(TITLE_BAR_MINIMIZE));
+    stage.ctx.input.push_key(Key::Space);
+    let output = stage.frame();
+    assert!(output.minimize_window, "Space on the focused minimize button minimizes");
+}
+
+#[test]
+fn close_button_asks_the_os_so_that_one_guard_decides() {
+    let chrome = FakeChrome::attached();
+    let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
+    chrome.click(ChromeButton::Close);
+    let output = stage.frame();
+    assert_eq!(chrome.close_requests.load(Ordering::SeqCst), 1, "WM_CLOSE, as Alt+F4 sends");
+    assert!(!output.close_window && !output.quit, "the window waits for close_requested");
+
+    // What the OS then asks, for the close button, Alt+F4 and the system menu alike.
+    assert!(stage.app.close_requested(Window::MAIN), "no tray: closing quits");
+    assert!(!chrome.hidden.load(Ordering::SeqCst));
+}
+
+#[test]
+fn close_button_without_an_os_window_runs_the_same_guard_itself() {
+    let mut stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
+    let output = stage.press(TITLE_BAR_CLOSE);
+    assert!(output.close_window, "close_requested agreed, so the window closes");
+}
+
+#[test]
+fn with_a_tray_icon_closing_hides_the_window_and_says_so_beforehand() {
+    let chrome = FakeChrome::attached();
+    let mut stage = Stage::new(platform_with(chrome.clone(), true), true);
+    assert!(stage.app.close_hides_to_tray());
+    assert!(stage.button(TITLE_BAR_CLOSE_TO_TRAY).is_some(), "the name tells what closing does");
+    assert_eq!(stage.button(TITLE_BAR_CLOSE), None);
+
+    assert!(!stage.app.close_requested(Window::MAIN), "the app keeps running");
+    assert!(chrome.hidden.load(Ordering::SeqCst), "and the window is hidden, not destroyed");
+}
+
+#[test]
+fn a_tray_icon_without_a_way_to_hide_the_window_still_lets_it_close() {
+    // Linux today: the system's decorations, and no chrome to hide the window with.
+    let mut stage = Stage::new(platform_with(Arc::new(astarot_platform::NoopWindowChrome), true), false);
+    assert!(stage.app.close_requested(Window::MAIN), "never a window that cannot be closed");
+}
+
+#[test]
+fn button_names_are_the_words_of_the_japanese_locale_file() {
+    let locale = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales/ja.yml");
+    let text = std::fs::read_to_string(&locale).expect("locales/ja.yml");
+    let studio = text.split("\n  studio:").nth(1).or_else(|| text.split("\nstudio:").nth(1));
+    let studio = studio.expect("the studio section");
+    let value = |key: &str| {
+        let line = studio
+            .lines()
+            .find(|line| line.trim_start().starts_with(&format!("{key}:")))
+            .unwrap_or_else(|| panic!("studio.{key}"));
+        line.split_once(':').unwrap().1.trim().trim_matches('"').to_owned()
+    };
+    assert_eq!(value("minimize"), TITLE_BAR_MINIMIZE);
+    assert_eq!(value("maximize"), TITLE_BAR_MAXIMIZE);
+    assert_eq!(value("close"), TITLE_BAR_CLOSE);
+    assert_eq!(value("close_to_tray"), TITLE_BAR_CLOSE_TO_TRAY);
+}

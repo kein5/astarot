@@ -5,6 +5,7 @@
 //! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
 
 pub mod single_instance;
+pub mod window_chrome;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,12 +20,15 @@ use astarot_core::log::Log;
 use astarot_overlay::{OverlayBackend, OverlayError};
 use astarot_platform::Platform;
 use astarot_ui::RealtimeController;
-use cpui::{Appearance, Options, TextScale};
+use cpui::{Appearance, Bitmap, Options, TextScale};
 use segal_cpui::{FontConfig, FontStrategy, SegalTheme};
 use serde_json::{Map, Value};
 
-/// Main window title (shared with single-instance window activation on Windows).
-pub const MAIN_WINDOW_TITLE: &str = "ASTAROT — 設定（CPUI）";
+/// Main window title: what the taskbar and the custom title bar show. Single-instance window
+/// activation and the window chrome find the window by it, so they all use this constant.
+pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
+/// Taskbar and Alt+Tab icon. The title bar itself shows no icon.
+const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
 /// Default window size matching the UI framework PoC prototype (860×640 logical px).
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (860.0, 640.0);
 /// Minimum usable window size (covers narrow stacking below 700 logical px).
@@ -225,9 +229,16 @@ pub fn build_window_options(
         .with_reduced_motion(platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 
-    let options = Options::new(MAIN_WINDOW_TITLE)
+    let mut options = Options::new(MAIN_WINDOW_TITLE)
         .size(DEFAULT_WINDOW_SIZE.0, DEFAULT_WINDOW_SIZE.1)
         .min_size(MIN_WINDOW_SIZE.0, MIN_WINDOW_SIZE.1)
+        // Windows draws the Segal title bar itself; Linux keeps the system's decorations.
+        .decorations(!window_chrome::CUSTOM_TITLE_BAR)
+        // Never transparent: on Windows CPUI would then draw through a layered bitmap, and the
+        // window would lose its shadow, its rounded corners and fast opaque drawing.
+        .transparent(false)
+        // The same identity as the Tauri app, so the taskbar groups and pins them as one.
+        .app_id(single_instance::APP_IDENTIFIER)
         .always_on_top(appearance.foreground)
         .appearance(Appearance::Dark)
         // Pin to 1.0 to match cpui 0.1.3 behavior (SegalTheme applies `UI_SCALING` explicitly;
@@ -235,6 +246,9 @@ pub fn build_window_options(
         .text_scale(TextScale::Fixed(1.0))
         .themes(cpui_theme, cpui_theme)
         .fonts(font_config.to_cpui_font_set());
+    if let Ok(icon) = Bitmap::from_png(WINDOW_ICON_PNG) {
+        options = options.icon(icon);
+    }
 
     (options, theme, font_config)
 }
@@ -507,6 +521,31 @@ mod tests {
             !options.fonts.ui.is_empty(),
             "OS Japanese fallback must populate a non-empty UI font stack"
         );
+        config.close();
+    }
+
+    #[test]
+    fn main_window_is_named_astarot_and_draws_its_own_title_bar_on_windows_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let config = open_config(build_environment(&folders, "0.8.0-cpui"), true);
+        let platform = Platform::noop("0.8.0-cpui", true);
+        let (options, _, _) = build_window_options(&config, &platform, FontStrategy::OsJapanese);
+
+        // One name for the taskbar, the title bar and the second launch that looks for the window.
+        assert_eq!(MAIN_WINDOW_TITLE, "ASTAROT");
+        assert_eq!(options.title, MAIN_WINDOW_TITLE);
+        assert_eq!(options.decorations, !cfg!(windows), "Linux keeps the system's title bar");
+        assert_eq!(window_chrome::CUSTOM_TITLE_BAR, cfg!(windows));
+        assert!(!options.transparent, "a transparent window loses its shadow and corners on Windows");
+        assert_eq!(options.app_id.as_deref(), Some("io.github.kein5.astarot"));
+        assert!(options.icon.is_some(), "the taskbar icon is built in");
+        assert_eq!(options.size, (860.0, 640.0));
+        assert_eq!(options.min_size, Some((400.0, 300.0)));
         config.close();
     }
 
