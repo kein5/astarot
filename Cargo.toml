@@ -92,6 +92,18 @@ windows-sys = "=0.61.2"
 x11rb = { version = "=0.14.0", default-features = false }
 zbus = "=6.5.0"
 
+# Trim debug info in dev and test builds (#1849): test binaries inherit `dev`, and full debug info
+# made `astarot-core`'s integration tests dominate `target/debug`. Line tables stay for workspace crates so `RUST_BACKTRACE=1` keeps file names and line numbers; external dependencies
+# emit no debug info (shrinking CI caches too). Keep `[profile.test]` unset so `dev` and `test`
+# share compiled dependencies. Set `CARGO_PROFILE_DEV_DEBUG=2` when a debugger needs local
+# variables in workspace crates (and add `--config 'profile.dev.package."*".debug=2'` for external
+# dependencies).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The profiles the crates below had when each was a workspace of its own. Cargo reads profiles
 # only here now.
 #
