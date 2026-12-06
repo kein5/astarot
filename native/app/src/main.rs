@@ -8,6 +8,7 @@ use std::sync::Arc;
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
+use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::{
     MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
     resolve_font_strategy, start_realtime_controller,
@@ -60,10 +61,16 @@ fn main() -> Result<(), cpui::Error> {
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
-    let platform = Platform::detect(version);
+    let mut platform = Platform::detect(version);
+    if CUSTOM_TITLE_BAR {
+        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
+    }
 
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
-    let app = SettingsApp::new(config, platform, font_config).with_realtime(Arc::clone(&realtime));
+    let mut app = SettingsApp::new(config, platform, font_config).with_realtime(Arc::clone(&realtime));
+    if CUSTOM_TITLE_BAR {
+        app = app.with_custom_title_bar(MAIN_WINDOW_TITLE);
+    }
     let run_result = cpui::run(options, app);
     realtime.shutdown();
     run_result

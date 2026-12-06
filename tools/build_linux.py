@@ -66,9 +66,11 @@ WORKSPACE_CRATES = tuple(member.removeprefix('native/') for member in
                          if member.startswith('native/'))
 # Files outside those crates that they read at compile time (include_str!), at the same path in
 # the workspace: native/vr-overlay checks its layout against the VR page's, and its SteamVR
-# registration against the manifest the Windows package ships (#1384).
+# registration against the manifest the Windows package ships (#1384); native/app builds the
+# window's icon in (include_bytes!).
 # tests/devtools/test_build_linux.py keeps this list equal to what the crates include.
-CRATE_INPUTS = ('src-ui/views/vr/vr_layout.json', 'src-tauri/steamvr/astarot.vrmanifest')
+CRATE_INPUTS = ('src-ui/views/vr/vr_layout.json', 'src-tauri/steamvr/astarot.vrmanifest',
+                'docs/brand/astarot/icon-32.png')
 
 
 def tauri_workspace(work, internal):
