@@ -110,9 +110,9 @@ tempfile = { workspace = true }
 tungstenite = { workspace = true, features = ["handshake"] }
 # A stand-in for every translation provider on a loopback port.
 astarot-translation = { path = "../translation", features = ["fake-server"] }
-# The outputs, microphone, downloads and archives the voice tests share with
-# native/voice-conversion's (tests/common/fake_voice.rs).
-astarot-test-fakes = { path = "../test-fakes" }
+# The outputs, microphone, downloads, archives, ASR server and transcription capture that the
+# core's tests share with native/voice-conversion and native/transcription.
+astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }
 
 # A stand-in for the speech.cpp executable that tests/speech_servers.rs starts. It is never
 # part of an application build: a dependent crate does not build this target.

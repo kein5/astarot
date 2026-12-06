@@ -518,10 +518,6 @@ impl Session {
         self.is_current(&update.namespace).then_some(update)
     }
 
-    fn fail(&self, code: Code) {
-        self.fail_with(code, None);
-    }
-
     /// Fails with `code`, keeping `cause` for the diagnostic log, which the session's thread writes
     /// when it ends ([`Session::main`]).
     fn fail_with(&self, code: Code, cause: Option<DiagnosticCause>) {
