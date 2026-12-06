@@ -54,7 +54,7 @@ export interface SpeechServersProps {
 
 export const SpeechServers = ({ profiles: requestedProfiles, needed = false, embedded = false }: SpeechServersProps) => {
     const { t } = useI18n();
-    const { settings, state, devices, builds, error, send, updateError } = useSpeechServers();
+    const { settings, state, devices, builds, devicesLoaded = true, error, send, updateError } = useSpeechServers();
     const profiles = requestedProfiles ?? settings?.profile_order ?? [];
     // Whether the launch starts the servers the switches would start (#1154); off by default.
     const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
@@ -99,6 +99,9 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
     const namedDevices = (current: string): (readonly [string, string, boolean])[] => {
         const rows = separate.map(row => [row.name, t("speech_servers.device_named", { label: row.label, name: row.name }), false] as const);
         if (["auto", "cpu", "gpu", ...separate.map(row => row.name)].includes(current)) return rows;
+        // Before the lazy /get/data/speech_server_devices answer arrives, keep a saved GPU name
+        // as-is instead of flashing "not found".
+        if (!devicesLoaded) return [...rows, [current, current, false]];
         const integrated = devices.find(row => row.name === current);
         return [...rows, integrated ? [current, t("speech_servers.device_integrated", { label: integrated.label, name: current }), true]
             : [current, t("speech_servers.device_missing", { name: current }), false]];
@@ -179,7 +182,7 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
                             </div>}
                         </Fold>
                         <FormRow label={t("speech_servers.device")} description={deviceHelp || undefined}>
-                            <select aria-label={t("speech_servers.device")} value={row.device} disabled={locked}
+                            <select aria-label={t("speech_servers.device")} aria-busy={!devicesLoaded || undefined} value={row.device} disabled={locked}
                                 onChange={event => field(name, "device", event.target.value)}>
                                 {choices(row.device).map(device => <option key={device} value={device}>{t(`speech_servers.${device}`)}</option>)}
                                 {namedDevices(row.device).map(([value, text, kept]) => <option key={value} value={value} disabled={kept}>{text}</option>)}
@@ -227,7 +230,11 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
             checked={atLaunch.data === true} disabled={atLaunch.state === "pending"}
             aria-busy={atLaunch.state === "pending"} onChange={() => toggleStartSpeechServersAtLaunch()} />
         <div className={`${styles.actions} ${styles.control_column}`}>
-            <Button disabled={dirty || saving} onClick={() => { void send("/get/data/speech_server_settings"); void send("/get/data/speech_server_state"); }}>{t("speech_servers.reload")}</Button>
+            <Button disabled={dirty || saving} onClick={() => {
+                void send("/get/data/speech_server_settings");
+                void send("/get/data/speech_server_state");
+                void send("/get/data/speech_server_devices", { refresh: true });
+            }}>{t("speech_servers.reload")}</Button>
         </div>
         </SetupSection>
         {error && <p role="alert">{t([`speech_servers.errors.${error}`, `voice_ui.errors.${error}`], { defaultValue: error })}</p>}

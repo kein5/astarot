@@ -27,6 +27,7 @@ fn start_up_sends_its_notifications_in_order_and_then_opens_every_endpoint() {
     assert_eq!(snapshot["/get/data/version"], common::VERSION);
     assert_eq!(snapshot["/get/data/ui_language"], "en");
     assert!(snapshot.get("/get/data/available_releases").is_none());
+    assert!(snapshot.get("/get/data/speech_server_devices").is_none());
     assert!(snapshot.as_object().unwrap().keys().all(|k| k.starts_with("/get/data/")));
 
     // An endpoint that waits for start-up now answers at once.

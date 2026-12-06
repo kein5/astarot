@@ -209,6 +209,13 @@ fn main() {
     if matches!(args.get(1).map(String::as_str), Some("info" | "tts" | "asr")) {
         command_line(&args);
     }
+    if args.get(1).map(String::as_str) == Some("devices") && beside("count-devices") {
+        if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("devices.calls")) {
+                let _ = writeln!(file, "devices");
+            }
+        }
+    }
     if beside("no-loader") {
         eprintln!("speech: error while loading shared libraries: libvulkan.so.1: cannot open shared object file: No such file or directory");
         std::process::exit(127);

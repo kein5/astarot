@@ -467,7 +467,7 @@ fn devices_are_listed_without_starting_a_model() {
     let ui = Ui::with(Setup { services: fake_services(), ..Setup::default() });
     let snapshot = ui.ready();
     let devices = json!({ "devices": [{ "name": "Vulkan0", "kind": "gpu", "label": "Fake GPU" }], "cpu_build": "shared", "gpu_build": "ready" });
-    assert_eq!(snapshot["/get/data/speech_server_devices"], devices);
+    assert!(snapshot.get("/get/data/speech_server_devices").is_none(), "excluded from the startup snapshot");
     ui.ok("/set/data/speech_server_settings", Some(models.settings("tts", "asr")));
     assert_eq!(ui.ok("/get/data/speech_server_devices", None), devices);
     assert!(["japanese", "multilingual", "asr"].iter().all(|p| state(&ui)[p]["state"] == "stopped"));
@@ -476,7 +476,8 @@ fn devices_are_listed_without_starting_a_model() {
 
     // Without the bundled speech.cpp (it is checked against its pinned hash), nothing is listed.
     let ui = Ui::start();
-    assert_eq!(ui.ready()["/get/data/speech_server_devices"], json!({ "devices": [], "cpu_build": "missing", "gpu_build": "missing" }));
+    assert!(ui.ready().get("/get/data/speech_server_devices").is_none());
+    assert_eq!(ui.ok("/get/data/speech_server_devices", None), json!({ "devices": [], "cpu_build": "missing", "gpu_build": "missing" }));
     let answer = start(&ui, "japanese", &json!(0));
     assert_eq!(answer["status"], 400, "no model is set: {answer}");
     ui.stop();
@@ -557,9 +558,10 @@ fn linux_runs_the_cpu_choice_on_the_cpu_build_and_a_gpu_on_the_vulkan_build() {
     let (models, dir) = (Models::new(), tempfile::tempdir().unwrap());
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &LINUX), ..Setup::default() });
     let snapshot = ui.ready();
-    // The CPU is a choice of its own; the GPUs come from the Vulkan build.
+    assert!(snapshot.get("/get/data/speech_server_devices").is_none());
+    // The CPU is a choice of its own; the GPUs come from the Vulkan build on demand.
     let devices = json!({ "devices": [{ "name": "Vulkan0", "kind": "gpu", "label": "Fake GPU" }], "cpu_build": "separate", "gpu_build": "ready" });
-    assert_eq!(snapshot["/get/data/speech_server_devices"], devices);
+    assert_eq!(ui.ok("/get/data/speech_server_devices", None), devices);
     for (device, ran) in [("cpu", "speechcpp-cpu cpu"), ("gpu", "speechcpp Vulkan0"), ("Vulkan0", "speechcpp Vulkan0"), ("auto", "speechcpp Vulkan0")] {
         let (row, what) = run_on(&ui, &models, device);
         assert_eq!(what, ran, "{device}");
@@ -573,7 +575,8 @@ fn linux_auto_runs_the_cpu_build_with_a_notice_when_the_vulkan_build_does_not_st
     let (models, dir) = (Models::new(), tempfile::tempdir().unwrap());
     let layout: [(&str, &str, &[&str]); 2] = [("speechcpp", "linux-x64-vulkan", &["no-loader"]), LINUX[1]];
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
-    assert_eq!(ui.ready()["/get/data/speech_server_devices"], json!({ "devices": [], "cpu_build": "separate", "gpu_build": "unavailable" }));
+    assert!(ui.ready().get("/get/data/speech_server_devices").is_none());
+    assert_eq!(ui.ok("/get/data/speech_server_devices", None), json!({ "devices": [], "cpu_build": "separate", "gpu_build": "unavailable" }));
     let (row, ran) = run_on(&ui, &models, "auto");
     assert_eq!((ran.as_str(), &row["notice"]), ("speechcpp-cpu cpu", &json!("speech_server_cpu_fallback")), "{row}");
     assert_eq!(row["error_code"], Value::Null);
@@ -596,12 +599,74 @@ fn windows_runs_every_choice_on_its_one_vulkan_build() {
     let (models, dir) = (Models::new(), tempfile::tempdir().unwrap());
     let layout: [(&str, &str, &[&str]); 1] = [("speechcpp", "windows-x64-vulkan", &[])];
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
-    let devices = ui.ready()["/get/data/speech_server_devices"].clone();
+    assert!(ui.ready().get("/get/data/speech_server_devices").is_none());
+    let devices = ui.ok("/get/data/speech_server_devices", None);
     assert_eq!((&devices["cpu_build"], &devices["gpu_build"]), (&json!("shared"), &json!("ready")));
     for (device, ran) in [("cpu", "speechcpp cpu"), ("auto", "speechcpp Vulkan0"), ("gpu", "speechcpp Vulkan0")] {
         let (row, what) = run_on(&ui, &models, device);
         assert_eq!(what, ran, "{device}");
         assert_eq!(row.get("notice"), None);
     }
+    ui.stop();
+}
+
+fn device_probe_count(bundle_dir: &Path) -> usize {
+    std::fs::read_to_string(bundle_dir.join("devices.calls")).map_or(0, |text| text.lines().count())
+}
+
+#[test]
+fn devices_are_enumerated_lazily_cached_and_refreshed_on_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout: [(&str, &str, &[&str]); 1] = [("speechcpp", "windows-x64-vulkan", &["count-devices"])];
+    let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
+    let bundle = dir.path().join("speechcpp");
+
+    let snapshot = ui.ready();
+    assert!(snapshot.get("/get/data/speech_server_devices").is_none());
+    assert_eq!(device_probe_count(&bundle), 0, "Core::init must not spawn speech devices");
+
+    // Opening the settings window snapshot also skips device enumeration.
+    let ui_snap = ui.backend.ui_snapshot(true);
+    assert!(ui_snap.settings.as_ref().is_some_and(|settings| !settings.contains_key("/get/data/speech_server_devices")));
+    assert_eq!(device_probe_count(&bundle), 0, "ui_snapshot must not spawn speech devices");
+
+    let expected = json!({ "devices": [{ "name": "Vulkan0", "kind": "gpu", "label": "Fake GPU" }], "cpu_build": "shared", "gpu_build": "ready" });
+    assert_eq!(ui.ok("/get/data/speech_server_devices", None), expected);
+    assert_eq!(device_probe_count(&bundle), 1, "first on-demand request probes once");
+
+    assert_eq!(ui.ok("/get/data/speech_server_devices", None), expected);
+    assert_eq!(device_probe_count(&bundle), 1, "subsequent request uses the process-local cache");
+
+    assert_eq!(ui.ok("/get/data/speech_server_devices", Some(json!({ "refresh": true }))), expected);
+    assert_eq!(device_probe_count(&bundle), 2, "explicit refresh bypasses the cache");
+    ui.stop();
+}
+
+#[test]
+fn unavailable_device_probe_is_not_cached_and_retries_on_next_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let layout: [(&str, &str, &[&str]); 2] = [("speechcpp", "linux-x64-vulkan", &["count-devices", "no-loader"]), LINUX[1]];
+    let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
+    let bundle = dir.path().join("speechcpp");
+
+    assert!(ui.ready().get("/get/data/speech_server_devices").is_none());
+    assert_eq!(device_probe_count(&bundle), 0);
+
+    // First probe fails while the loader is missing.
+    assert_eq!(
+        ui.ok("/get/data/speech_server_devices", None),
+        json!({ "devices": [], "cpu_build": "separate", "gpu_build": "unavailable" })
+    );
+    assert_eq!(device_probe_count(&bundle), 1);
+
+    // Once the loader becomes available (or a transient error clears), the next request retries
+    // without needing refresh: true, and then caches the ready result.
+    std::fs::remove_file(bundle.join("no-loader")).unwrap();
+    let expected = json!({ "devices": [{ "name": "Vulkan0", "kind": "gpu", "label": "Fake GPU" }], "cpu_build": "separate", "gpu_build": "ready" });
+    assert_eq!(ui.ok("/get/data/speech_server_devices", None), expected);
+    assert_eq!(device_probe_count(&bundle), 2);
+
+    assert_eq!(ui.ok("/get/data/speech_server_devices", None), expected);
+    assert_eq!(device_probe_count(&bundle), 2, "ready result is now cached");
     ui.stop();
 }
