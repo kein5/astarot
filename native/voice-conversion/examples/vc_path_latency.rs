@@ -166,7 +166,7 @@ mod windows_main {
 
     impl Capture for LoopbackMicrophone {
         fn start(&mut self) -> astarot_audio_routing::Result<()> {
-            let Some(CaptureCallbacks { mut on_audio, on_error }) = self.callbacks.take() else {
+            let Some(CaptureCallbacks { mut on_audio, mut on_error }) = self.callbacks.take() else {
                 return Err(astarot_audio_routing::Error::new(astarot_audio_routing::Code::SourceBridgeCaptureFailed));
             };
             let (capture, format) = DeviceCapture::start(
@@ -183,7 +183,7 @@ mod windows_main {
                     }
                     on_audio(&mono)
                 }),
-                on_error,
+                Box::new(move |error| on_error(error.code())),
             )?;
             if format.rate as usize != RATE {
                 usage("the input device must run at 48 kHz");

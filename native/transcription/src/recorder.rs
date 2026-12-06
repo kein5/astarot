@@ -13,7 +13,7 @@
 //!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
-use astarot_error_codes::UiErrorCode;
+use astarot_error_codes::{DiagnosticCause, UiErrorCode};
 use crate::Transcript;
 use crate::capture::{Capture, CaptureError, CapturePlatform, Source, Target};
 use crate::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
@@ -117,13 +117,14 @@ struct ClipQueue {
 }
 
 impl Shared {
-    fn fail(&self, failure: Failure) {
+    fn fail(&self, failure: Failure) -> bool {
         if self.stop.load(Ordering::SeqCst) || self.failed.swap(true, Ordering::SeqCst) {
-            return;
+            return false;
         }
         self.stop.store(true, Ordering::SeqCst);
         self.ready.notify_all();
         (self.on_event)(Event::Failed(failure));
+        true
     }
 
     fn running(&self) -> bool {
@@ -145,6 +146,66 @@ impl Shared {
     }
 }
 
+/// Where the recorder's capture causes come from in the diagnostic log (`error.log`) when an
+/// underlying capture error does not carry its own origin (#1350).
+const CAPTURE_ORIGIN: &str = "transcription.recorder.capture";
+
+/// Diagnostic cause for a capture open failure: keeps the underlying OS cause (such as a WASAPI
+/// `HRESULT`) when present, otherwise records the capture's fixed error code name.
+fn open_failure_cause(error: &CaptureError) -> DiagnosticCause {
+    match error.cause() {
+        Some(&cause) => cause,
+        None => DiagnosticCause::new(CAPTURE_ORIGIN, error.name()),
+    }
+}
+
+/// Returned by [`Recorder::start`] when no candidate device could be opened or a worker thread
+/// could not start. Carries the deduplicated diagnostic causes so the caller can release locks and
+/// notify the UI before writing them to the diagnostic log (`error.log`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartFailure {
+    pub failure: Failure,
+    causes: Vec<DiagnosticCause>,
+}
+
+impl StartFailure {
+    fn from_open_errors(errors: &[CaptureError]) -> Self {
+        let causes = if errors.is_empty() {
+            vec![DiagnosticCause::new(CAPTURE_ORIGIN, "no_candidates")]
+        } else {
+            let mut unique = Vec::new();
+            for error in errors {
+                let cause = open_failure_cause(error);
+                if !unique.contains(&cause) {
+                    unique.push(cause);
+                }
+            }
+            unique
+        };
+        Self { failure: Failure::OPEN, causes }
+    }
+
+    fn spawn_failed() -> Self {
+        Self {
+            failure: Failure::OPEN,
+            causes: vec![DiagnosticCause::new(CAPTURE_ORIGIN, "thread_spawn_failed")],
+        }
+    }
+
+    /// Deduplicated diagnostic causes captured during open attempts.
+    pub fn causes(&self) -> &[DiagnosticCause] {
+        &self.causes
+    }
+
+    /// Writes the captured diagnostic causes to the process-wide diagnostic sink (`error.log`).
+    /// Call after releasing recorder locks and notifying the UI of the failure.
+    pub fn report_causes(&self) {
+        for cause in &self.causes {
+            astarot_error_codes::report_cause(self.failure.code.as_str(), cause);
+        }
+    }
+}
+
 /// A running recorder.
 pub struct Recorder {
     shared: Arc<Shared>,
@@ -160,7 +221,8 @@ impl Recorder {
     /// the others, as `_start` tried them) and starts. `recognize` is `None` for the volume
     /// meter alone. While `paused` is set (mic mute sync) nothing is heard; when it clears,
     /// what was heard before is forgotten (`pauseMicTranscript`, `resumeMicTranscript`).
-    /// `Err(Failure::OPEN)` when none opened.
+    /// `Err(StartFailure)` with `failure == Failure::OPEN` when none opened; call
+    /// [`StartFailure::report_causes`] after notifying the UI and releasing locks.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         platform: &dyn CapturePlatform,
@@ -171,7 +233,7 @@ impl Recorder {
         energy: bool,
         paused: Option<Arc<AtomicBool>>,
         on_event: Arc<dyn Fn(Event) + Send + Sync>,
-    ) -> Result<Recorder, Failure> {
+    ) -> Result<Recorder, StartFailure> {
         let shared = Arc::new(Shared {
             source,
             diagnostics: settings.diagnostics.clone(),
@@ -186,6 +248,7 @@ impl Recorder {
             recent: Mutex::new(VecDeque::new()),
         });
         let mut opened = None;
+        let mut open_errors = Vec::new();
         for candidate in candidates {
             let (sender, receiver): (SyncSender<Chunk>, Receiver<Chunk>) = sync_channel(256);
             let feeding = Arc::clone(&shared);
@@ -199,22 +262,31 @@ impl Recorder {
                 }
             });
             let failing = Arc::clone(&shared);
-            let on_error = Box::new(move |_: &CaptureError| failing.fail(Failure::READ));
-            if let Ok(capture) =
-                platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error)
-            {
-                opened = Some((capture, candidate.clone(), receiver));
-                break;
+            let on_error = Box::new(move |error: &CaptureError| {
+                if failing.fail(Failure::READ)
+                    && let Some(cause) = error.cause()
+                {
+                    astarot_error_codes::report_cause(Failure::READ.code.as_str(), cause);
+                }
+            });
+            match platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error) {
+                Ok(capture) => {
+                    opened = Some((capture, candidate.clone(), receiver));
+                    break;
+                }
+                Err(error) => open_errors.push(error),
             }
         }
-        let Some((capture, device, receiver)) = opened else { return Err(Failure::OPEN) };
+        let Some((capture, device, receiver)) = opened else {
+            return Err(StartFailure::from_open_errors(&open_errors));
+        };
         let listener = Arc::clone(&shared);
         let transcribing = recognize.is_some();
         let listening = settings.clone();
         std::thread::Builder::new()
             .name(format!("{}-listener", source.as_str()))
             .spawn(move || listen(listener, receiver, listening, energy, transcribing))
-            .map_err(|_| Failure::OPEN)?;
+            .map_err(|_| StartFailure::spawn_failed())?;
         if let Some(recognize) = recognize {
             let transcriber = Arc::clone(&shared);
             std::thread::Builder::new()
@@ -227,7 +299,7 @@ impl Recorder {
                         diagnostics.flush(Some(source.as_str()), "stop");
                     }
                 })
-                .map_err(|_| Failure::OPEN)?;
+                .map_err(|_| StartFailure::spawn_failed())?;
         }
         Ok(Recorder { shared, capture: Some(capture), device })
     }

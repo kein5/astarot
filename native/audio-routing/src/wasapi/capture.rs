@@ -16,11 +16,29 @@ use windows::Win32::Media::Audio::{
 };
 use windows::Win32::System::Com::CLSCTX_ALL;
 
+use astarot_error_codes::{Detail, DiagnosticCause};
+
 use super::{enumerator, find_by_identity, Com};
 use crate::error::{Error, Result};
 use crate::code::Code;
 use crate::sync::{audio_op_lock, Worker};
 use crate::windows_route::{Capture, CaptureCallbacks};
+
+const ORIGIN: &str = "audio_routing.wasapi_capture";
+
+/// A failed WASAPI COM call: its `HRESULT` stays as the cause, its message (which may name a
+/// device) does not.
+fn com_failed(code: Code, reason: &'static str, error: windows::core::Error) -> Error {
+    Error::caused(code, DiagnosticCause::new(ORIGIN, reason).with(Detail::OsError(error.code().0)))
+}
+
+/// Replaces `error`'s code with `code`, keeping its diagnostic cause when it carries one.
+fn with_cause(code: Code, error: &Error) -> Error {
+    match error.cause() {
+        Some(&cause) => Error::caused(code, cause),
+        None => Error::new(code),
+    }
+}
 
 pub const RATE: u32 = 48000;
 const BUFFER_DURATION: i64 = 1_000_000; // 100 ms
@@ -50,34 +68,34 @@ fn open(identity: &str) -> Result<Stream> {
     let device = {
         let _lock = audio_op_lock().lock();
         let enumerator = enumerator()?;
-        find_by_identity(&enumerator, eCapture, identity).map_err(|_| Error::new(Code::SourceBridgeCaptureFailed))?
+        find_by_identity(&enumerator, eCapture, identity).map_err(|err| with_cause(Code::SourceBridgeCaptureFailed, &err))?
     };
     let format = WAVEFORMATEX { wFormatTag: WAVE_FORMAT_PCM as u16, nChannels: 1, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 2, nBlockAlign: 2, wBitsPerSample: 16, cbSize: 0 };
-    let failed = |_| Error::new(Code::SourceBridgeCaptureFailed);
     unsafe {
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(failed)?;
-        client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, BUFFER_DURATION, 0, &format, None).map_err(failed)?;
-        let reader: IAudioCaptureClient = client.GetService().map_err(failed)?;
-        client.Start().map_err(failed)?;
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|err| com_failed(Code::SourceBridgeCaptureFailed, "activate_failed", err))?;
+        client
+            .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, BUFFER_DURATION, 0, &format, None)
+            .map_err(|err| com_failed(Code::SourceBridgeCaptureFailed, "initialize_failed", err))?;
+        let reader: IAudioCaptureClient = client.GetService().map_err(|err| com_failed(Code::SourceBridgeCaptureFailed, "get_service_failed", err))?;
+        client.Start().map_err(|err| com_failed(Code::SourceBridgeCaptureFailed, "start_failed", err))?;
         Ok(Stream { client, reader })
     }
 }
 
 fn read(stream: &Stream, on_audio: &mut dyn FnMut(&[u8]) -> bool) -> Result<bool> {
-    let failed = |_| Error::new(Code::SourceBridgeCaptureFailed);
     unsafe {
         loop {
-            let packet = stream.reader.GetNextPacketSize().map_err(failed)?;
+            let packet = stream.reader.GetNextPacketSize().map_err(|err| com_failed(Code::SourceBridgeCaptureFailed, "get_next_packet_size_failed", err))?;
             if packet == 0 {
                 return Ok(true);
             }
             let mut data = std::ptr::null_mut();
             let mut frames = 0u32;
             let mut flags = 0u32;
-            stream.reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).map_err(failed)?;
+            stream.reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).map_err(|err| com_failed(Code::SourceBridgeCaptureFailed, "get_buffer_failed", err))?;
             let bytes = frames as usize * 2;
             let pcm = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() { vec![0; bytes] } else { std::slice::from_raw_parts(data, bytes).to_vec() };
-            stream.reader.ReleaseBuffer(frames).map_err(failed)?;
+            stream.reader.ReleaseBuffer(frames).map_err(|err| com_failed(Code::SourceBridgeCaptureFailed, "release_buffer_failed", err))?;
             if !on_audio(&pcm) {
                 return Ok(false);
             }
@@ -144,19 +162,17 @@ fn open_device(target: &DeviceTarget, loopback: bool) -> Result<DeviceStream> {
     let device = {
         let _lock = audio_op_lock().lock();
         let enumerator = enumerator()?;
-        let missing = |_| Error::new(Code::AsrCaptureEndpointMissing);
         match target {
-            DeviceTarget::EndpointId(id) => unsafe { enumerator.GetDevice(&HSTRING::from(id.as_str())) }.map_err(missing)?,
+            DeviceTarget::EndpointId(id) => unsafe { enumerator.GetDevice(&HSTRING::from(id.as_str())) }.map_err(|err| com_failed(Code::AsrCaptureEndpointMissing, "get_device_failed", err))?,
             DeviceTarget::Identity(identity) => {
                 let flow = if loopback { windows::Win32::Media::Audio::eRender } else { eCapture };
-                find_by_identity(&enumerator, flow, identity).map_err(|_| Error::new(Code::AsrCaptureEndpointMissing))?
+                find_by_identity(&enumerator, flow, identity).map_err(|err| with_cause(Code::AsrCaptureEndpointMissing, &err))?
             }
         }
     };
-    let failed = |_| Error::new(Code::AsrCaptureStreamCreateFailed);
     unsafe {
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(failed)?;
-        let mix = client.GetMixFormat().map_err(failed)?;
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "activate_failed", err))?;
+        let mix = client.GetMixFormat().map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "get_mix_format_failed", err))?;
         let (rate, channels) = ((*mix).nSamplesPerSec, (*mix).nChannels.max(1));
         windows::Win32::System::Com::CoTaskMemFree(Some(mix as *const _));
         let format = WAVEFORMATEX {
@@ -172,30 +188,29 @@ fn open_device(target: &DeviceTarget, loopback: bool) -> Result<DeviceStream> {
         if loopback {
             flags |= windows::Win32::Media::Audio::AUDCLNT_STREAMFLAGS_LOOPBACK;
         }
-        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_DURATION, 0, &format, None).map_err(failed)?;
-        let reader: IAudioCaptureClient = client.GetService().map_err(failed)?;
-        client.Start().map_err(failed)?;
+        client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_DURATION, 0, &format, None).map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "initialize_failed", err))?;
+        let reader: IAudioCaptureClient = client.GetService().map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "get_service_failed", err))?;
+        client.Start().map_err(|err| com_failed(Code::AsrCaptureStreamCreateFailed, "start_failed", err))?;
         Ok(DeviceStream { client, reader, format: DeviceFormat { rate, channels } })
     }
 }
 
 fn read_device(stream: &DeviceStream, on_audio: &mut dyn FnMut(&[u8]) -> bool) -> Result<Option<bool>> {
-    let failed = |_| Error::new(Code::AsrCaptureStreamDisconnected);
     let block = usize::from(stream.format.channels) * 2;
     let mut delivered = false;
     unsafe {
         loop {
-            let packet = stream.reader.GetNextPacketSize().map_err(failed)?;
+            let packet = stream.reader.GetNextPacketSize().map_err(|err| com_failed(Code::AsrCaptureStreamDisconnected, "get_next_packet_size_failed", err))?;
             if packet == 0 {
                 return Ok(Some(delivered));
             }
             let mut data = std::ptr::null_mut();
             let mut frames = 0u32;
             let mut flags = 0u32;
-            stream.reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).map_err(failed)?;
+            stream.reader.GetBuffer(&mut data, &mut frames, &mut flags, None, None).map_err(|err| com_failed(Code::AsrCaptureStreamDisconnected, "get_buffer_failed", err))?;
             let bytes = frames as usize * block;
             let pcm = if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() { vec![0; bytes] } else { std::slice::from_raw_parts(data, bytes).to_vec() };
-            stream.reader.ReleaseBuffer(frames).map_err(failed)?;
+            stream.reader.ReleaseBuffer(frames).map_err(|err| com_failed(Code::AsrCaptureStreamDisconnected, "release_buffer_failed", err))?;
             delivered = true;
             if !on_audio(&pcm) {
                 return Ok(None);
@@ -207,7 +222,8 @@ fn read_device(stream: &DeviceStream, on_audio: &mut dyn FnMut(&[u8]) -> bool) -
 impl DeviceCapture {
     /// Opens `target` (a speaker's loopback when `loopback`) and starts delivering. Waits up
     /// to `open_timeout` for the device: Windows can hold the open until the user answers its
-    /// microphone question. `on_audio` returns false to stop; `on_error` gets a fixed code.
+    /// microphone question. `on_audio` returns false to stop; `on_error` gets the capture's
+    /// [`Error`] (including its fixed code and any diagnostic cause).
     /// `fill_silence`: a loopback that delivers nothing while the speaker plays nothing is
     /// filled with silence (realtime recognition needs a steady stream; Python did this on that
     /// path only, decision 15 (3)).
@@ -217,15 +233,18 @@ impl DeviceCapture {
         fill_silence: bool,
         open_timeout: Duration,
         mut on_audio: Box<dyn FnMut(&[u8], DeviceFormat) -> bool + Send>,
-        mut on_error: Box<dyn FnMut(&str) + Send>,
+        mut on_error: Box<dyn FnMut(&Error) + Send>,
     ) -> Result<(Self, DeviceFormat)> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
         let (opened, started) = std::sync::mpsc::channel();
         let worker = Worker::spawn("astarot-asr-capture", move || {
-            let Ok(_com) = Com::init() else {
-                let _ = opened.send(Err(Error::new(Code::AsrCaptureFailed)));
-                return;
+            let _com = match Com::init() {
+                Ok(com) => com,
+                Err(error) => {
+                    let _ = opened.send(Err(with_cause(Code::AsrCaptureFailed, &error)));
+                    return;
+                }
             };
             let stream = match open_device(&target, loopback) {
                 Ok(stream) => {
@@ -239,6 +258,7 @@ impl DeviceCapture {
             };
             let format = stream.format;
             let mut last = std::time::Instant::now();
+            let mut read_error = None;
             while !flag.load(Ordering::SeqCst) {
                 let mut deliver = |pcm: &[u8]| on_audio(pcm, format);
                 match read_device(&stream, &mut deliver) {
@@ -256,15 +276,24 @@ impl DeviceCapture {
                     Ok(None) => break,
                     Err(error) => {
                         if !flag.load(Ordering::SeqCst) {
-                            on_error(error.code());
+                            read_error = Some(error);
                         }
                         break;
                     }
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            let _lock = audio_op_lock().lock();
-            let _ = unsafe { stream.client.Stop() };
+            {
+                let _lock = audio_op_lock().lock();
+                let _ = unsafe { stream.client.Stop() };
+            }
+            drop(stream);
+            drop(_com);
+            if let Some(error) = read_error
+                && !flag.load(Ordering::SeqCst)
+            {
+                on_error(&error);
+            }
         })
         .map_err(|_| Error::new(Code::AsrCaptureFailed))?;
         let capture = Self { stop: stop.clone(), worker: Some(worker) };
@@ -301,9 +330,12 @@ impl Capture for WasapiCapture {
         let (stop, identity) = (self.stop.clone(), self.identity.clone());
         let (opened, started) = std::sync::mpsc::channel();
         let worker = Worker::spawn("astarot-windows-capture", move || {
-            let Ok(_com) = Com::init() else {
-                let _ = opened.send(Err(Error::new(Code::SourceBridgeCaptureFailed)));
-                return;
+            let _com = match Com::init() {
+                Ok(com) => com,
+                Err(error) => {
+                    let _ = opened.send(Err(with_cause(Code::SourceBridgeCaptureFailed, &error)));
+                    return;
+                }
             };
             let stream = match open(&identity) {
                 Ok(stream) => {
@@ -315,18 +347,33 @@ impl Capture for WasapiCapture {
                     return;
                 }
             };
+            let mut read_error = None;
             while !stop.load(Ordering::SeqCst) {
                 match read(&stream, &mut callbacks.on_audio) {
                     Ok(true) => std::thread::sleep(Duration::from_millis(10)),
                     Ok(false) => break,
                     Err(error) => {
-                        (callbacks.on_error)(error.code());
+                        if !stop.load(Ordering::SeqCst) {
+                            read_error = Some(error);
+                        }
                         break;
                     }
                 }
             }
-            let _lock = audio_op_lock().lock();
-            let _ = unsafe { stream.client.Stop() };
+            {
+                let _lock = audio_op_lock().lock();
+                let _ = unsafe { stream.client.Stop() };
+            }
+            drop(stream);
+            drop(_com);
+            if let Some(error) = read_error
+                && !stop.load(Ordering::SeqCst)
+            {
+                (callbacks.on_error)(error.code());
+                if let Some(cause) = error.cause() {
+                    astarot_error_codes::report_cause(error.code(), cause);
+                }
+            }
         })
         .map_err(|_| Error::new(Code::SourceBridgeCaptureFailed))?;
         self.worker = Some(worker);
@@ -368,5 +415,25 @@ mod tests {
         assert_eq!(silence_bytes(Duration::from_millis(100), format), 4800 * 2 * 2);
         // Eight hours asleep would be 5.5 GB; one second is delivered instead.
         assert_eq!(silence_bytes(Duration::from_secs(8 * 3600), format), 48000 * 2 * 2);
+    }
+
+    #[test]
+    fn com_failed_preserves_hresult_without_leaking_error_message() {
+        let hresult = windows::core::HRESULT(-2147024891); // E_ACCESSDENIED (0x80070005)
+        let err = com_failed(Code::AsrCaptureStreamCreateFailed, "initialize_failed", windows::core::Error::from_hresult(hresult));
+        assert_eq!(err.own(), Some(Code::AsrCaptureStreamCreateFailed));
+        let cause = err.cause().expect("HRESULT cause must be attached");
+        assert_eq!(cause.origin(), ORIGIN);
+        assert_eq!(cause.reason(), "initialize_failed");
+        assert_eq!(cause.detail(), Some(Detail::OsError(-2147024891)));
+        assert_eq!(cause.to_string(), "audio_routing.wasapi_capture: initialize_failed (os error -2147024891)");
+
+        let rewrapped = with_cause(Code::AsrCaptureFailed, &err);
+        assert_eq!(rewrapped.own(), Some(Code::AsrCaptureFailed));
+        assert_eq!(rewrapped.cause(), Some(cause));
+
+        let plain = with_cause(Code::AsrCaptureEndpointMissing, &Error::new(Code::EndpointMissing));
+        assert_eq!(plain.own(), Some(Code::AsrCaptureEndpointMissing));
+        assert_eq!(plain.cause(), None);
     }
 }
