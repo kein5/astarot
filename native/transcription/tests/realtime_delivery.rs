@@ -1064,3 +1064,132 @@ fn delivery_stop_invalidates_current_and_server_failed_event_is_discarded() {
     assert!(!items2.iter().any(|p| p["item_id"] == "failed_1" && p["state"] == "outcome"), "items2={items2:?}");
     assert_eq!(*processed2.lock().unwrap(), vec!["done_2".to_string()]);
 }
+
+#[test]
+fn expired_partial_marks_item_terminal_and_drops_following_final() {
+    // When a partial update expires at `Delivery::read`, `Delivery` records its `item_id` as
+    // terminal even though the server-side `Events` state machine has not retired it yet. A fresh
+    // `completed` (final) event arriving afterwards for that same `item_id` passes through
+    // `Events::accept` and `Session::pop_update` and must be dropped by `Delivery::read`'s
+    // terminal guard rather than being published or processed.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let (send_late_final_tx, send_late_final_rx) = channel::<()>();
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else { return };
+        let Ok(mut ws) = tungstenite::accept(stream) else { return };
+        let mut ev = 0u32;
+        let mut send = |ws: &mut tungstenite::WebSocket<std::net::TcpStream>, kind: &str, mut body: Value| {
+            ev += 1;
+            body["event_id"] = json!(format!("e_{ev}"));
+            body["type"] = json!(kind);
+            let _ = ws.send(tungstenite::Message::text(body.to_string()));
+        };
+        send(&mut ws, "session.created", json!({}));
+        let mut stage = 0u8;
+        while let Ok(tungstenite::Message::Text(text)) = ws.read() {
+            let Ok(v) = serde_json::from_str::<Value>(text.as_str()) else { continue };
+            match v["type"].as_str() {
+                Some("session.update") => {
+                    let mut sess = v["session"].clone();
+                    sess["audio"]["input"]["diarization"] = Value::Null;
+                    send(&mut ws, "session.updated", json!({ "session": sess }));
+                }
+                Some("input_audio_buffer.append") if stage == 0 => {
+                    stage = 1;
+                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "blocker_1" }));
+                    send(&mut ws, "conversation.item.input_audio_transcription.delta", json!({ "item_id": "blocker_1", "delta": "hold" }));
+                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "exp_1" }));
+                    send(&mut ws, "conversation.item.input_audio_transcription.delta", json!({ "item_id": "exp_1", "delta": "par" }));
+                }
+                Some("input_audio_buffer.append") if stage == 1 && send_late_final_rx.try_recv().is_ok() => {
+                    stage = 2;
+                    send(
+                        &mut ws,
+                        "conversation.item.input_audio_transcription.completed",
+                        json!({ "item_id": "exp_1", "transcript": "should be dropped", "stop": "complete", "languages": [{ "code": "ja" }] }),
+                    );
+                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "after_1" }));
+                    send(
+                        &mut ws,
+                        "conversation.item.input_audio_transcription.completed",
+                        json!({ "item_id": "after_1", "transcript": "after", "stop": "complete", "languages": [{ "code": "ja" }] }),
+                    );
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let session = Session::new(
+        Source::Mic,
+        session_options(&base),
+        endpoint("alsa.mic", "Audio/Source"),
+        Arc::new(FakeCapture::new()),
+    );
+    session.start().unwrap();
+    eventually_or(
+        "session ready",
+        || session.state() == "ready",
+        || format!("state={} error={:?}", session.state(), session.error()),
+    );
+
+    let published = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let processed = Arc::new(Mutex::new(Vec::<String>::new()));
+    let hold_blocker = Arc::new(AtomicBool::new(true));
+    let pub_log = Arc::clone(&published);
+    let proc_log = Arc::clone(&processed);
+    let hold_flag = Arc::clone(&hold_blocker);
+
+    let delivery = Delivery::new(
+        session,
+        Arc::new(move |update: &Update| {
+            // Block `Delivery::read` for > FINAL_WINDOW (2s) on `blocker_1` so `exp_1`'s queued
+            // partial expires in `read` and records `exp_1` in `Delivery::terminal`.
+            if update.item_id == "blocker_1" && hold_flag.swap(false, Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2200));
+            }
+            let log = Arc::clone(&pub_log);
+            let procs = Arc::clone(&proc_log);
+            Admission {
+                publish: Arc::new(move |value| {
+                    log.lock().unwrap().push(value);
+                    true
+                }),
+                process: Arc::new(move |u, _, _| {
+                    procs.lock().unwrap().push(u.item_id.clone());
+                    Ok(Some(json!({ "original": u.text, "translations": ["ok"] })))
+                }),
+                admitted: Arc::new(|| true),
+                quiet: false,
+                held: false,
+            }
+        }),
+        Arc::new(|_| {}),
+        Box::new(|| {}),
+    );
+    delivery.start().unwrap();
+
+    eventually_within(
+        "expired partial for exp_1 discarded at read",
+        Duration::from_secs(6),
+        || published.lock().unwrap().iter().any(|p| p["item_id"] == "exp_1" && p["state"] == "discarded"),
+        || format!("published={:?}", *published.lock().unwrap()),
+    );
+
+    // Now emit a fresh `completed` for `exp_1` followed by sentinel `after_1`.
+    send_late_final_tx.send(()).unwrap();
+    eventually_within(
+        "sentinel after_1 delivered after exp_1 final",
+        Duration::from_secs(6),
+        || published.lock().unwrap().iter().any(|p| p["item_id"] == "after_1" && p["state"] == "outcome" && p["outcome"] == "delivered"),
+        || format!("published={:?}", *published.lock().unwrap()),
+    );
+    assert!(delivery.close(Duration::from_secs(2)));
+
+    let items = published.lock().unwrap().clone();
+    let exp_events: Vec<&Value> = items.iter().filter(|p| p["item_id"] == "exp_1").collect();
+    assert_eq!(exp_events.len(), 1, "exp_1 must only publish its expired discard: {exp_events:?}");
+    assert_eq!(exp_events[0]["state"], "discarded");
+    assert_eq!(*processed.lock().unwrap(), vec!["after_1".to_string()]);
+}

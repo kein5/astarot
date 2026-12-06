@@ -606,15 +606,6 @@ reason = "Writes the error's code, the text `std::error::Error` asks for. The co
 crate = "native/transcription"
 file = "src/realtime/delivery.rs"
 function = "Delivery::read"
-lines = "301"
-fingerprint = "0bf37874b7af"
-kind = "guard"
-reason = "Defense-in-depth drop of stale or duplicate terminal items: `Session::pop_update` already checks `is_current` and `Events::accept` already drops duplicate events for completed or discarded items."
-
-[[exclusions]]
-crate = "native/transcription"
-file = "src/realtime/delivery.rs"
-function = "Delivery::read"
 lines = "360"
 fingerprint = "d10b36aa74a5"
 kind = "unreachable"
