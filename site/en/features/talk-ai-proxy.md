@@ -4,7 +4,7 @@ route: talk-ai-proxy
 
 # Proxy conversation (experimental)
 
-While you are away from your desk or busy, the talk AI can answer people who call you by name in VRChat, on your behalf and in your own voice. It says that an AI answers for you, makes no promises for you, and stays quiet when it is not sure. It answers without asking you each time, so read this page before you turn it on.
+While you are away from your desk or busy, the [Talk AI](./talk-ai) can answer people who call you by name in VRChat, on your behalf and in your own voice. It says that an AI answers for you, makes no promises for you, and stays quiet when it is not sure. It answers without asking you each time, so read this page before you turn it on. To talk directly with the AI by voice or show it your screen, see [Talk AI](./talk-ai).
 
 Proxy conversation is still being tested. It may change or go away in a later version.
 
@@ -67,7 +67,7 @@ It also stops by itself when the service fails three times in a row, when listen
 
 - What is sent: the call names and the note on your situation that you set, and the recent speech around you as text written by the speech recognition (the newest words and up to 12 earlier lines). That speech can include talk between other people that the proxy did not answer, from the last minute. No audio is sent, and nothing from your microphone. The service you chose handles what it receives under its own terms.
 - What is kept: the "Proxy transcript" at the end of the section shows what was heard and answered in this session. It stays in memory only and is gone when you press "Clear" or close ASTAROT; "Copy" puts it on your clipboard. "Clear" empties only the transcript: the recent lines kept for the service stay until the proxy conversation ends or ASTAROT closes, and may go with later requests until then. No audio is kept, and none of it goes to ASTAROT's logs. Listening itself works as usual: with "Auto save message logs" on, what it hears is saved in the message log, and "Clear" does not remove it.
-- The people around you did not agree to this. Use it where people know they may be talking to an AI, and turn it off where they would not expect it.
+- The people around you did not agree to this. Use it where people know they may be talking to an AI, and turn it off where they would not expect it. For all external connections and stored data in ASTAROT, see [Privacy](../guide/privacy).
 
 ## Troubleshooting
 
