@@ -143,6 +143,10 @@ struct SharedState {
     pending_stop_request_id: Option<String>,
     caption_overlay_request_seq: u64,
     pending_caption_overlay_request_id: Option<String>,
+    /// True whenever the user has toggled the caption overlay and Core has not yet confirmed the
+    /// latest toggle with a 200 reply (including while in flight or after a 423/error rejection),
+    /// so `shutdown` reconciles `Config` with the UI's latest choice before Core's final save.
+    caption_overlay_pref_dirty: bool,
     core_mic_generation: Option<u64>,
     session_epoch: u64,
     accepting_speech: bool,
@@ -627,6 +631,7 @@ impl RealtimeController {
             pending_stop_request_id: None,
             caption_overlay_request_seq: 0,
             pending_caption_overlay_request_id: None,
+            caption_overlay_pref_dirty: false,
             core_mic_generation: None,
             session_epoch: 0,
             accepting_speech: false,
@@ -1036,6 +1041,7 @@ impl RealtimeController {
                 let req_seq = guard.caption_overlay_request_seq;
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
+                guard.caption_overlay_pref_dirty = true;
                 self.backend.write_line(&request_line_with_id(
                     "/set/enable/overlay_desktop",
                     None,
@@ -1101,6 +1107,7 @@ impl RealtimeController {
                 let req_seq = guard.caption_overlay_request_seq;
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
+                guard.caption_overlay_pref_dirty = true;
                 self.backend.write_line(&request_line_with_id(
                     "/set/disable/overlay_desktop",
                     None,
@@ -1193,7 +1200,9 @@ impl RealtimeController {
                     break;
                 }
             }
-            if guard.pending_caption_overlay_request_id.is_some() {
+            if guard.pending_caption_overlay_request_id.is_some()
+                || guard.caption_overlay_pref_dirty
+            {
                 Some(guard.snapshot.caption_overlay_enabled)
             } else {
                 None
@@ -1920,6 +1929,7 @@ fn handle_backend_line(
                     if status == 200
                         && let Some(val) = result.as_bool()
                     {
+                        guard.caption_overlay_pref_dirty = false;
                         guard.snapshot.caption_overlay_enabled = val;
                         sync_caption_overlay_enabled = Some((val, guard.caption_overlay_request_seq));
                     } else if status >= 400 {
@@ -2201,6 +2211,7 @@ mod tests {
             pending_stop_request_id: None,
             caption_overlay_request_seq: 0,
             pending_caption_overlay_request_id: None,
+            caption_overlay_pref_dirty: false,
             core_mic_generation: None,
             session_epoch: 1,
             accepting_speech: true,
@@ -3025,6 +3036,7 @@ mod tests {
             guard.caption_overlay_request_seq = 2;
             guard.pending_caption_overlay_request_id =
                 Some(format!("{CAPTION_OVERLAY_REQUEST_PREFIX}2"));
+            guard.caption_overlay_pref_dirty = true;
             guard.snapshot.caption_overlay_enabled = false;
         }
         {
@@ -3033,7 +3045,8 @@ mod tests {
             gate.enabled_seq = 2;
         }
 
-        // Core delivers Disable's 423 FIRST (route busy with Enable), clearing pending_request_id.
+        // Core delivers Disable's 423 FIRST (route busy with Enable), clearing pending_request_id
+        // while keeping `caption_overlay_pref_dirty` set so shutdown reconciles `Config`.
         handle_backend_line(
             &json!({
                 "status": 423,
@@ -3048,11 +3061,16 @@ mod tests {
             &dispatcher,
         );
         assert!(state.lock().unwrap().pending_caption_overlay_request_id.is_none());
+        assert!(
+            state.lock().unwrap().caption_overlay_pref_dirty,
+            "423 rejection must keep caption_overlay_pref_dirty set so shutdown persists false"
+        );
         assert!(!state.lock().unwrap().snapshot.caption_overlay_enabled);
         assert!(!overlay.gate.lock().unwrap().enabled);
 
         // Later, Core delivers the earlier Enable's delayed 200 (seq 1). Even though no request is
-        // pending anymore, the monotonic sequence identity must reject it so Disable stays active.
+        // pending anymore, the monotonic sequence identity must reject it so Disable stays active
+        // and `caption_overlay_pref_dirty` remains set for shutdown reconciliation.
         handle_backend_line(
             &json!({
                 "status": 200,
@@ -3065,6 +3083,10 @@ mod tests {
             &overlay,
             &shutting_down,
             &dispatcher,
+        );
+        assert!(
+            state.lock().unwrap().caption_overlay_pref_dirty,
+            "ignored stale enable reply must not clear caption_overlay_pref_dirty"
         );
         assert!(
             !state.lock().unwrap().snapshot.caption_overlay_enabled,
