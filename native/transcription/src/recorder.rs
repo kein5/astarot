@@ -117,13 +117,14 @@ struct ClipQueue {
 }
 
 impl Shared {
-    fn fail(&self, failure: Failure) {
+    fn fail(&self, failure: Failure) -> bool {
         if self.stop.load(Ordering::SeqCst) || self.failed.swap(true, Ordering::SeqCst) {
-            return;
+            return false;
         }
         self.stop.store(true, Ordering::SeqCst);
         self.ready.notify_all();
         (self.on_event)(Event::Failed(failure));
+        true
     }
 
     fn running(&self) -> bool {
@@ -231,10 +232,11 @@ impl Recorder {
             });
             let failing = Arc::clone(&shared);
             let on_error = Box::new(move |error: &CaptureError| {
-                if let Some(cause) = error.cause() {
+                if failing.fail(Failure::READ)
+                    && let Some(cause) = error.cause()
+                {
                     astarot_error_codes::report_cause(Failure::READ.code.as_str(), cause);
                 }
-                failing.fail(Failure::READ);
             });
             match platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error) {
                 Ok(capture) => {

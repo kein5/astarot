@@ -222,7 +222,8 @@ fn read_device(stream: &DeviceStream, on_audio: &mut dyn FnMut(&[u8]) -> bool) -
 impl DeviceCapture {
     /// Opens `target` (a speaker's loopback when `loopback`) and starts delivering. Waits up
     /// to `open_timeout` for the device: Windows can hold the open until the user answers its
-    /// microphone question. `on_audio` returns false to stop; `on_error` gets a fixed code.
+    /// microphone question. `on_audio` returns false to stop; `on_error` gets the capture's
+    /// [`Error`] (including its fixed code and any diagnostic cause).
     /// `fill_silence`: a loopback that delivers nothing while the speaker plays nothing is
     /// filled with silence (realtime recognition needs a steady stream; Python did this on that
     /// path only, decision 15 (3)).
@@ -232,7 +233,7 @@ impl DeviceCapture {
         fill_silence: bool,
         open_timeout: Duration,
         mut on_audio: Box<dyn FnMut(&[u8], DeviceFormat) -> bool + Send>,
-        mut on_error: Box<dyn FnMut(&str) + Send>,
+        mut on_error: Box<dyn FnMut(&Error) + Send>,
     ) -> Result<(Self, DeviceFormat)> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
@@ -257,6 +258,7 @@ impl DeviceCapture {
             };
             let format = stream.format;
             let mut last = std::time::Instant::now();
+            let mut read_error = None;
             while !flag.load(Ordering::SeqCst) {
                 let mut deliver = |pcm: &[u8]| on_audio(pcm, format);
                 match read_device(&stream, &mut deliver) {
@@ -274,18 +276,24 @@ impl DeviceCapture {
                     Ok(None) => break,
                     Err(error) => {
                         if !flag.load(Ordering::SeqCst) {
-                            if let Some(cause) = error.cause() {
-                                astarot_error_codes::report_cause(error.code(), cause);
-                            }
-                            on_error(error.code());
+                            read_error = Some(error);
                         }
                         break;
                     }
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
-            let _lock = audio_op_lock().lock();
-            let _ = unsafe { stream.client.Stop() };
+            {
+                let _lock = audio_op_lock().lock();
+                let _ = unsafe { stream.client.Stop() };
+            }
+            drop(stream);
+            drop(_com);
+            if let Some(error) = read_error
+                && !flag.load(Ordering::SeqCst)
+            {
+                on_error(&error);
+            }
         })
         .map_err(|_| Error::new(Code::AsrCaptureFailed))?;
         let capture = Self { stop: stop.clone(), worker: Some(worker) };
@@ -339,21 +347,31 @@ impl Capture for WasapiCapture {
                     return;
                 }
             };
+            let mut read_error = None;
             while !stop.load(Ordering::SeqCst) {
                 match read(&stream, &mut callbacks.on_audio) {
                     Ok(true) => std::thread::sleep(Duration::from_millis(10)),
                     Ok(false) => break,
                     Err(error) => {
-                        if let Some(cause) = error.cause() {
-                            astarot_error_codes::report_cause(error.code(), cause);
+                        if !stop.load(Ordering::SeqCst) {
+                            read_error = Some(error);
                         }
-                        (callbacks.on_error)(error.code());
                         break;
                     }
                 }
             }
-            let _lock = audio_op_lock().lock();
-            let _ = unsafe { stream.client.Stop() };
+            {
+                let _lock = audio_op_lock().lock();
+                let _ = unsafe { stream.client.Stop() };
+            }
+            drop(stream);
+            drop(_com);
+            if let Some(error) = read_error {
+                (callbacks.on_error)(error.code());
+                if let Some(cause) = error.cause() {
+                    astarot_error_codes::report_cause(error.code(), cause);
+                }
+            }
         })
         .map_err(|_| Error::new(Code::SourceBridgeCaptureFailed))?;
         self.worker = Some(worker);

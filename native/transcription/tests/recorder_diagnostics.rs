@@ -17,17 +17,37 @@ use astarot_transcription::capture::{
 use astarot_transcription::recorder::{Event, Failure, Recorder, Settings};
 
 #[derive(Default)]
-struct SinkLines(Mutex<Vec<String>>);
+struct SinkLines {
+    lines: Mutex<Vec<String>>,
+    order: Mutex<Vec<&'static str>>,
+    arrived: std::sync::Condvar,
+}
 
 impl SinkLines {
     fn take(&self) -> Vec<String> {
-        std::mem::take(&mut *self.0.lock().unwrap())
+        std::mem::take(&mut *self.lines.lock().unwrap())
+    }
+
+    fn record_step(&self, step: &'static str) {
+        self.order.lock().unwrap().push(step);
+    }
+
+    fn take_order(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.order.lock().unwrap())
+    }
+
+    fn wait_for_lines(&self, count: usize, timeout: Duration) -> Vec<String> {
+        let guard = self.lines.lock().unwrap();
+        let (mut guard, _) = self.arrived.wait_timeout_while(guard, timeout, |lines| lines.len() < count).unwrap();
+        std::mem::take(&mut *guard)
     }
 }
 
 impl CauseSink for SinkLines {
     fn diagnostic(&self, code: &str, cause: &DiagnosticCause) {
-        self.0.lock().unwrap().push(format!("{code}: {cause}"));
+        self.order.lock().unwrap().push("cause_reported");
+        self.lines.lock().unwrap().push(format!("{code}: {cause}"));
+        self.arrived.notify_all();
     }
 }
 
@@ -184,26 +204,32 @@ fn recorder_open_and_read_failures_report_wasapi_hresult_causes() {
     assert_eq!(err, Failure::OPEN);
     assert_eq!(lines.take(), vec!["AUDIO_OPEN_ERROR: transcription.recorder.capture: no_candidates"]);
 
-    // 6. Mid-stream read error carrying a WASAPI HRESULT cause is reported under AUDIO_READ_ERROR.
+    // 6. Mid-stream read error carrying a WASAPI HRESULT cause reports Event::Failed BEFORE
+    // writing AUDIO_READ_ERROR to the diagnostic sink (error-convention ordering).
+    let _ = lines.take_order();
     let audclnt_invalidated: i32 = -2004287484; // AUDCLNT_E_DEVICE_INVALIDATED (0x88890004)
     let read_err = RouteError::caused(
         RouteCode::AsrCaptureStreamDisconnected,
         DiagnosticCause::new("audio_routing.wasapi_capture", "get_buffer_failed").with(Detail::OsError(audclnt_invalidated)),
     );
     let (tx, rx) = std::sync::mpsc::channel();
+    let order_sink = Arc::clone(&lines);
     let on_event: Arc<dyn Fn(Event) + Send + Sync> = Arc::new(move |ev| {
         if let Event::Failed(f) = ev {
+            order_sink.record_step("event_failed");
             let _ = tx.send(f);
         }
     });
-    let platform = ScriptedCapture::new([OpenPlan::OkThenReadError(CaptureError::Route(read_err))]);
+    let platform = ScriptedCapture::new([OpenPlan::OkThenReadError(CaptureError::from(read_err))]);
     let mut recorder = Recorder::start(&platform, Source::Mic, &candidates[..1], settings(), None, false, None, on_event)
         .expect("capture opened");
     let failed = rx.recv_timeout(Duration::from_secs(2)).expect("read failure event");
     assert_eq!(failed, Failure::READ);
+    let reported = lines.wait_for_lines(1, Duration::from_secs(2));
     recorder.stop();
     assert_eq!(
-        lines.take(),
+        reported,
         vec!["AUDIO_READ_ERROR: audio_routing.wasapi_capture: get_buffer_failed (os error -2004287484)"]
     );
+    assert_eq!(lines.take_order(), vec!["event_failed", "cause_reported"]);
 }

@@ -331,7 +331,9 @@ mod windows_capture {
         // Decision 15 (3): only realtime recognition (an endpoint) gets silence while the
         // speaker plays nothing; the recorder (a device) hears only what is played, as in Python.
         let fill_silence = matches!(target, Target::Endpoint(_));
-        let told = Box::new(move |code: &str| on_error(&CaptureError::told(code)));
+        let told = Box::new(move |error: &astarot_audio_routing::Error| {
+            on_error(&CaptureError::from(error.clone()));
+        });
         let (capture, _) = DeviceCapture::start(device, source == Source::Speaker, fill_silence, timeout, deliver, told)?;
         Ok(Box::new(Wasapi(capture)))
     }
@@ -573,6 +575,16 @@ mod tests {
         // A speech failure of another crate the route carried has no name of either table.
         let carried = CaptureError::Route(astarot_audio_routing::Error::reported_speech("tts_failed"));
         assert_eq!((carried.code(), carried.name()), ("tts_failed", "unlisted_code"));
+    }
+
+    #[test]
+    fn route_error_with_cause_keeps_cause_across_capture_boundary() {
+        let cause = astarot_error_codes::DiagnosticCause::new("audio_routing.wasapi_capture", "get_buffer_failed")
+            .with(astarot_error_codes::Detail::OsError(-2004287484));
+        let route_err = astarot_audio_routing::Error::caused(astarot_audio_routing::Code::AsrCaptureStreamDisconnected, cause);
+        let capture_err = CaptureError::from(route_err);
+        assert_eq!(capture_err.code(), "asr_capture_stream_disconnected");
+        assert_eq!(capture_err.cause(), Some(&cause));
     }
 
     #[test]
