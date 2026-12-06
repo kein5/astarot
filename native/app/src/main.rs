@@ -1,4 +1,4 @@
-//! CPUI desktop entry point for ASTAROT (Phase 3).
+//! CPUI desktop entry point for ASTAROT.
 //!
 //! Disconnected from the shipping Tauri executable (`src-tauri`) per ADR-020 D5.
 
@@ -9,9 +9,10 @@ use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
 use astarot_app::{
-    MAIN_WINDOW_TITLE, build_environment, build_window_options, open_config, resolve_folders,
-    resolve_font_strategy,
+    MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
+    resolve_font_strategy, start_realtime_controller,
 };
+use astarot_overlay::default_overlay_backend;
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
 
@@ -50,11 +51,19 @@ fn main() -> Result<(), cpui::Error> {
     let version = env!("CARGO_PKG_VERSION");
     let use_memory_secrets = std::env::var("ASTAROT_CPUI_MEMORY_SECRETS").as_deref() == Ok("1");
 
-    let config = open_config(build_environment(&folders, version), use_memory_secrets);
+    let realtime = start_realtime_controller(
+        build_environment(&folders, version),
+        use_memory_secrets,
+        None,
+        default_overlay_backend(),
+    );
+    let config = realtime.config();
     let platform = Platform::detect(version);
     let font_strategy = resolve_font_strategy(&folders);
 
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
-    let app = SettingsApp::new(config, platform, font_config);
-    cpui::run(options, app)
+    let app = SettingsApp::new(config, platform, font_config).with_realtime(Arc::clone(&realtime));
+    let run_result = cpui::run(options, app);
+    realtime.shutdown();
+    run_result
 }

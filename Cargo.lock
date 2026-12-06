@@ -338,11 +338,18 @@ dependencies = [
 name = "astarot-app"
 version = "0.0.0"
 dependencies = [
+ "astarot-adapters",
  "astarot-app-identity",
+ "astarot-audio-routing",
  "astarot-core",
+ "astarot-ops",
+ "astarot-overlay",
  "astarot-platform",
+ "astarot-test-fakes",
+ "astarot-transcription",
  "astarot-translation",
  "astarot-ui",
+ "astarot-voice-conversion",
  "cpui",
  "segal-cpui",
  "serde_json",
@@ -641,6 +648,7 @@ name = "astarot-ui"
 version = "0.0.0"
 dependencies = [
  "astarot-core",
+ "astarot-overlay",
  "astarot-platform",
  "cpui",
  "segal-cpui",

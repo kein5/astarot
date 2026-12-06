@@ -13,9 +13,15 @@ name = "astarot_app"
 name = "astarot-app"
 path = "src/main.rs"
 
+[features]
+# Linux: opt-in PipeWire device enumeration and capture via `astarot-core/pipewire`
+# (requires `libpipewire-0.3` development files and libclang). No effect on Windows.
+pipewire = ["astarot-core/pipewire"]
+
 [dependencies]
 astarot-app-identity = { path = "../app-identity" }
 astarot-core = { path = "../core", default-features = false, features = ["onnx-translation"] }
+astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
 cpui = { workspace = true }
@@ -35,5 +41,11 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+astarot-adapters = { path = "../adapters" }
+astarot-audio-routing = { path = "../audio-routing", default-features = false }
+astarot-ops = { path = "../ops" }
+astarot-test-fakes = { path = "../test-fakes" }
+astarot-transcription = { path = "../transcription" }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
+astarot-voice-conversion = { path = "../voice-conversion" }
 tempfile = { workspace = true }

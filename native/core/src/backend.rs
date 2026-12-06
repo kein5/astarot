@@ -211,10 +211,12 @@ impl Backend {
                 // Stopped meanwhile, or past its deadline: the endpoints stay closed.
                 return;
             }
+            // Open `WAIT` endpoints before advertising readiness so `is_ready()` and
+            // `wait_ready()` never return `true` while `WAIT` endpoints still reject with 423.
+            self.inner.dispatcher.open();
             *started = true;
             self.inner.started_changed.notify_all();
         }
-        self.inner.dispatcher.open();
         // The windows hear that the core is ready, after the start-up's own line.
         self.inner.feed.set_ready(true);
         if std::panic::catch_unwind(AssertUnwindSafe(|| core.after_init())).is_err() {
@@ -247,6 +249,31 @@ impl Backend {
 
     pub fn dispatcher(&self) -> &Arc<Dispatcher> {
         &self.inner.dispatcher
+    }
+
+    /// Whether the start-up sequence (`core.init`) has completed and `WAIT` endpoints are open.
+    pub fn is_ready(&self) -> bool {
+        let started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *started && !self.inner.ending.load(Ordering::SeqCst)
+    }
+
+    /// Waits up to `timeout` for the start-up sequence to complete, returning `true` once ready
+    /// or `false` if the run ended or the timeout elapsed first.
+    pub fn wait_ready(&self, timeout: Duration) -> bool {
+        let started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (started, _) = self
+            .inner
+            .started_changed
+            .wait_timeout_while(started, timeout, |started| {
+                !*started && !self.inner.ending.load(Ordering::SeqCst)
+            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *started && !self.inner.ending.load(Ordering::SeqCst)
+    }
+
+    /// Sends one endpoint request in-process using the standard wire framing.
+    pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
+        self.write_line(&crate::protocol::request_line(endpoint, data));
     }
 
     /// The core's state as the windows show it, now (`ui_snapshot`, #1352). With `settings`, and
