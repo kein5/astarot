@@ -58,8 +58,26 @@ const RETIRED_UI_LANGUAGES: [&str; 3] = ["ko", "zh-Hant", "zh-Hans"];
 /// while an older one runs (#560). Not a setting: it is not in [`schema`].
 pub const NEWEST_SAVING_VERSION: &str = "NEWEST_SAVING_VERSION";
 
+fn valid_semver_identifiers(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .split('.')
+            .all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+}
+
 fn parse_version(version: &str) -> Option<([u64; 3], Option<Vec<&str>>)> {
-    let (core, pre) = version.split_once('-').map_or((version, None), |(c, p)| (c, Some(p)));
+    // Strip optional SemVer 2.0.0 build metadata (`+<build>`), which does not affect precedence
+    // but is valid in Cargo versions (`0.8.0+build.1`).
+    let without_build = match version.split_once('+') {
+        Some((head, build)) if valid_semver_identifiers(build) => head,
+        Some(_) => return None,
+        None => version,
+    };
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) if valid_semver_identifiers(p) => (c, Some(p)),
+        Some(_) => return None,
+        None => (without_build, None),
+    };
     let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
     let numbers = [parts.next()??, parts.next()??, parts.next()??];
     (parts.next().is_none()).then_some((numbers, pre.map(|p| p.split('.').collect())))

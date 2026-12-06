@@ -430,12 +430,21 @@ fn placeholder_or_older_version_never_overwrites_or_stamps_newest_saving_version
     };
 
     // 1. Fresh config.json with placeholder version: NEWEST_SAVING_VERSION is omitted, not "0.0.0".
-    for placeholder in ["0.0.0", "0.0.0-dev", "", "not-a-semver"] {
+    for placeholder in ["0.0.0", "0.0.0-dev", "0.0.0+build.1", "", "not-a-semver", "0.8.0+"] {
         let dir = tempfile::tempdir().unwrap();
         let config = open_version(dir.path(), placeholder);
         config.save_now();
         let saved = read(dir.path());
         assert!(!saved.contains_key(mark), "placeholder {placeholder:?} must not stamp {mark}");
+        config.close();
+    }
+
+    // 1b. Valid semver with build metadata (e.g. Cargo version `0.8.0+build.1`) IS recorded.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let config = open_version(dir.path(), "0.8.0+build.1");
+        config.save_now();
+        assert_eq!(read(dir.path())[mark], "0.8.0+build.1");
         config.close();
     }
 
