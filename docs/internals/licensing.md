@@ -858,6 +858,18 @@ The avatar's window draws a VRM file the user chooses with three.js and pixiv's 
 - No VRM model is bundled or downloaded. The user's file is read on the PC by the window only. A default model is left until one with clear rights is ready (#977).
 - Live2D (Cubism SDK) is not used. Its conditions are listed in the PR of #977 for the decision on whether to support it.
 
+## Bundled Noto Sans JP font (2026-12-06, ADR-020)
+
+To give the CPUI desktop interface and caption overlay a consistent Japanese typeface on Windows and Linux without embedding a font inside executables, the variable font Noto Sans JP (`fonts/NotoSansJP[wght].ttf`) is kept unmodified in `fonts/` alongside its license texts in `licenses/noto-sans-jp/`. Until the CPUI switch, default Tauri release packages (`ASTAROT.zip`, the NSIS installer, Linux `tar.gz` and AppImage) do **not** include this 9.15 MiB font or its notices; staging is opt-in behind `--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`). When the font is not bundled, CPUI falls back to OS Japanese fonts (`FontStrategy::OsJapanese`). The CPUI executable (`astarot-app`) itself remains disconnected from release packaging per ADR-020 D5.
+
+| Item | Details |
+|---|---|
+| Typeface | [Noto Sans JP](https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf) (variable font, `wght` axis 100–900; upstream [notofonts/noto-cjk](https://github.com/notofonts/noto-cjk) tag `Sans2.004`, commit `523d033d6cb47f4a80c58a35753646f5c3608a78`). SIL Open Font License 1.1, Copyright 2014-2021 Adobe (`http://www.adobe.com/`), with Reserved Font Name `'Source'` |
+| File | `fonts/NotoSansJP[wght].ttf` (Version `2.004-H2`, 9,589,900 bytes / 9.15 MiB, SHA-256 `c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f`), unmodified |
+| License texts | `licenses/noto-sans-jp/OFL.txt` (unmodified from Google Fonts commit `66a36c8c94b1a5d992ee4e7f392fccfe4945767c`) and `licenses/noto-sans-jp/NOTICE.md` |
+| Packaged paths | Omitted from default Tauri releases. When `--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`) is enabled, staged by `tools/app_resources.py` into `_internal/fonts/NotoSansJP[wght].ttf`, `_internal/licenses/noto-sans-jp/OFL.txt` and `_internal/licenses/noto-sans-jp/NOTICE.md` for Windows (ZIP and NSIS installer) and Linux (`tar.gz` and AppImage under `usr/lib/astarot/_internal/`), and verified by `tools/app_resources.py` and `tools/linux_package.py` (`CPUI_FONT_RUNTIME`) |
+| Conditions | Under SIL OFL 1.1, the font file may be bundled and redistributed with software as long as it is not sold by itself, remains accompanied by its copyright notice and full `OFL.txt`, and is kept unmodified so the Reserved Font Name `'Source'` is preserved |
+
 ---
 
 # 配布境界と原典（日本語版）
@@ -1716,3 +1728,15 @@ VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/v
 - npmの開発の依存：`@types/three` 0.187.0（MIT）と、型だけに使う依存の`@tweenjs/tween.js`、`@types/stats.js`、`@types/webxr`、`fflate`、`meshoptimizer`（MIT）、`@dimforge/rapier3d-compat`（Apache-2.0）。どれも同梱しない。
 - VRMのモデルは同梱も取得もしない。利用者のファイルはPCの上で姿のウィンドウだけが読む。既定のモデルは、権利のはっきりしたモデルを用意できるまで入れない（#977）。
 - Live2D（Cubism SDK）は使わない。対応するかの判断のため、条件は#977のPRに挙げた。
+
+## 同梱フォント Noto Sans JP（2026-12-06、ADR-020）
+
+CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxのどちらでも同じ日本語書体を使えるように、実行ファイルへ埋め込まず外部ファイルの可変フォントNoto Sans JP（`fonts/NotoSansJP[wght].ttf`）を無改変のまま`fonts/`に、ライセンス文書を`licenses/noto-sans-jp/`に置く。CPUI切替前の既定のTauri配布物（`ASTAROT.zip`・NSISインストーラー・Linuxの`tar.gz`・AppImage）にはこの9.15 MiBのフォントとライセンス文書を同梱せず、`--include-cpui-fonts`（または環境変数`ASTAROT_INCLUDE_CPUI_FONTS=1`）を指定した場合にだけ同梱する。フォントが同梱されていない環境では、CPUIはOSの日本語フォント（`FontStrategy::OsJapanese`）へフォールバックする。CPUIの実行ファイル（`astarot-app`）自体は、ADR-020 D5のとおりリリース配布へまだ組み込まない。
+
+| 項目 | 内容 |
+|---|---|
+| 書体 | [Noto Sans JP](https://github.com/google/fonts/blob/66a36c8c94b1a5d992ee4e7f392fccfe4945767c/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf)（可変フォント、`wght`軸100–900。上流[notofonts/noto-cjk](https://github.com/notofonts/noto-cjk)タグ`Sans2.004`、コミット`523d033d6cb47f4a80c58a35753646f5c3608a78`）。SIL Open Font License 1.1、Copyright 2014-2021 Adobe（`http://www.adobe.com/`）、予約フォント名`'Source'` |
+| ファイル | `fonts/NotoSansJP[wght].ttf`（版`2.004-H2`、9,589,900バイト / 9.15 MiB、SHA-256 `c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f`）、無改変 |
+| ライセンス文書 | `licenses/noto-sans-jp/OFL.txt`（Google Fontsのコミット`66a36c8c94b1a5d992ee4e7f392fccfe4945767c`から無改変）と`licenses/noto-sans-jp/NOTICE.md` |
+| 配布物での配置 | 既定のTauri配布物には含めない。`--include-cpui-fonts`（または`ASTAROT_INCLUDE_CPUI_FONTS=1`）を有効にしたとき、`tools/app_resources.py`がWindows配布物（ZIP・NSISインストーラー）とLinux配布物（`tar.gz`・AppImageの`usr/lib/astarot/_internal/`）の`_internal/fonts/NotoSansJP[wght].ttf`、`_internal/licenses/noto-sans-jp/OFL.txt`、`_internal/licenses/noto-sans-jp/NOTICE.md`へ配置し、`tools/app_resources.py`と`tools/linux_package.py`（`CPUI_FONT_RUNTIME`）で欠落を検査する |
+| 条件 | SIL OFL 1.1では、フォント単体での販売はできないが、ソフトウェアに同梱して再配布できる。再配布時は著作権表示と`OFL.txt`の全文を添え、予約フォント名`'Source'`を守るため無改変のまま配置する |

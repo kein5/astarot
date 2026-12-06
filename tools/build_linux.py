@@ -19,13 +19,15 @@ import sys
 import tomllib
 
 try:
-    from .app_resources import stage as stage_resources
+    from .app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
+                                stage as stage_resources)
     from .linux_package import check_tree, inventory, normalize_modes, pack
     from .speechcpp_bundle import stage_bundle, fetch_archive, load_manifest, verify_bundle
     from .runtime_libraries import stage as stage_runtime_libraries
     from .sudachi_dictionary import SHIPPED_EDITION, archive_name, ensure as ensure_dictionary
 except ImportError:
-    from app_resources import stage as stage_resources
+    from app_resources import (INCLUDE_CPUI_FONTS_ENV, resolve_include_cpui_fonts,
+                               stage as stage_resources)
     from linux_package import check_tree, inventory, normalize_modes, pack
     from speechcpp_bundle import stage_bundle, fetch_archive, load_manifest, verify_bundle
     from runtime_libraries import stage as stage_runtime_libraries
@@ -136,7 +138,7 @@ def dictionary_archive(directory):
     return Path(directory) / archive_name(SHIPPED_EDITION)
 
 
-def stage_internal(work, archives, *, offline=False, download=False, dictionary=None):
+def stage_internal(work, archives, *, offline=False, download=False, dictionary=None, include_cpui_fonts=False):
     """Builds the helpers and returns the staged `_internal` folder (tools/app_resources.py).
 
     `archives` maps each variant of SPEECH_BUILDS to its pinned speech.cpp archive; `dictionary`
@@ -167,7 +169,7 @@ def stage_internal(work, archives, *, offline=False, download=False, dictionary=
     ensure_dictionary(SHIPPED_EDITION, build / 'sudachi',
                       archive=dictionary if dictionary is not None else dictionary_archive(work), download=download)
     internal = work / 'internal'
-    missing = stage_resources(internal, 'linux', build=build)
+    missing = stage_resources(internal, 'linux', build=build, include_cpui_fonts=include_cpui_fonts)
     if missing:
         raise ValueError(f'Missing from the Linux _internal folder: {", ".join(missing)}')
     (internal / 'docs').mkdir()
@@ -192,7 +194,10 @@ def main():
     parser.add_argument('--offline', action='store_true', help='use cached npm/Cargo dependencies')
     parser.add_argument('--appimage', action='store_true', help='also package/inspect an AppImage candidate')
     parser.add_argument('--download-appimage-tools', action='store_true', help='fetch pinned build tools for --appimage')
+    parser.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
+                        help=f'stage the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     args = parser.parse_args()
+    include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'AMD64'):
         parser.error('Linux x86_64 required (no cross compilation)')
     if not (args.speech_archive_dir or args.download_speech):
@@ -201,7 +206,8 @@ def main():
     archive_dir = args.speech_archive_dir.resolve() if args.speech_archive_dir else work
     archives = speech_archives(load_manifest(), archive_dir)
     internal = stage_internal(work, archives, offline=args.offline, download=args.download_speech,
-                              dictionary=dictionary_archive(archive_dir))
+                              dictionary=dictionary_archive(archive_dir),
+                              include_cpui_fonts=include_cpui_fonts)
     if args.resources_only:
         print(f'Staged _internal ready: {internal}')
         return
@@ -224,12 +230,13 @@ def main():
     shutil.copytree(internal, candidate / '_internal', symlinks=True)
     shutil.copy2(work / 'cargo' / args.profile / 'astarot', candidate / 'astarot')
     normalize_modes(candidate)
-    check_tree(candidate, require_runtime=True)
+    check_tree(candidate, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     for _, folder in SPEECH_BUILDS:
         verify_bundle(candidate / '_internal/build' / folder)
     version = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
     report = {'schema': 1, 'version': version, 'profile': args.profile, 'variant': PACKAGE_VARIANT,
               'speech_builds': [variant for variant, _ in SPEECH_BUILDS],
+              'include_cpui_fonts': include_cpui_fonts,
               'platform': platform.platform(), 'libc': platform.libc_ver(),
               'commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
               'dirty': bool(subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=ROOT)),
@@ -241,13 +248,14 @@ def main():
     args.output_dir.mkdir(parents=True, exist_ok=True)
     # The release file's name (ADR-014, 2.10; VRCT-VOX-… up to 0.6.x).
     output = args.output_dir / f'ASTAROT-{version}-{PACKAGE_VARIANT}-{args.profile}.tar.gz'
-    pack(candidate, output)
+    pack(candidate, output, include_cpui_fonts=include_cpui_fonts)
     shutil.copyfile(candidate / 'build-manifest.json', output.with_suffix('').with_suffix('.manifest.json'))
     print(f'Unpublished candidate: {output.resolve()}')
     if args.appimage:
         run([sys.executable, ROOT / 'tools/build_appimage.py', '--candidate', candidate,
              '--work-dir', work / 'appimage', '--tools-dir', work / 'appimage-tools',
              '--output-dir', args.output_dir,
+             '--include-cpui-fonts' if include_cpui_fonts else '--no-include-cpui-fonts',
              *(['--download-tools'] if args.download_appimage_tools else [])])
 
 

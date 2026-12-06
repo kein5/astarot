@@ -521,6 +521,9 @@ dependencies = [
 name = "astarot-overlay"
 version = "0.0.0"
 dependencies = [
+ "smithay-client-toolkit",
+ "swash",
+ "wayland-client",
  "windows-sys 0.61.2",
  "x11rb 0.14.0",
 ]

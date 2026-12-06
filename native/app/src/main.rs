@@ -51,15 +51,16 @@ fn main() -> Result<(), cpui::Error> {
     let version = env!("CARGO_PKG_VERSION");
     let use_memory_secrets = std::env::var("ASTAROT_CPUI_MEMORY_SECRETS").as_deref() == Ok("1");
 
+    let font_strategy = resolve_font_strategy(&folders);
     let realtime = start_realtime_controller(
         build_environment(&folders, version),
         use_memory_secrets,
         None,
         default_overlay_backend(),
     );
+    realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
     let platform = Platform::detect(version);
-    let font_strategy = resolve_font_strategy(&folders);
 
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let app = SettingsApp::new(config, platform, font_config).with_realtime(Arc::clone(&realtime));

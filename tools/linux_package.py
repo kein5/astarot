@@ -27,8 +27,27 @@ RUNTIME = ('astarot',
            '_internal/licenses/VRCT/LICENSE', '_internal/licenses/VRCT/NOTICE.md',
            '_internal/licenses/rust/crates.json', '_internal/licenses/rust/README.md')
 
+# Opt-in CPUI bundled font and SIL OFL 1.1 notices (enabled via `--include-cpui-fonts` or
+# `ASTAROT_INCLUDE_CPUI_FONTS=1`; omitted from default current Tauri releases).
+INCLUDE_CPUI_FONTS_ENV = 'ASTAROT_INCLUDE_CPUI_FONTS'
+CPUI_FONT_RUNTIME = ('_internal/fonts/NotoSansJP[wght].ttf',
+                     '_internal/licenses/noto-sans-jp/NOTICE.md',
+                     '_internal/licenses/noto-sans-jp/OFL.txt')
 
-def check_tree(root, *, require_runtime=False, allow_directory_links=False):
+
+def resolve_include_cpui_fonts(flag, env=None):
+    """Explicit CLI flag wins over `ASTAROT_INCLUDE_CPUI_FONTS`; default is False."""
+    if flag is not None:
+        return bool(flag)
+    source = os.environ if env is None else env
+    return source.get(INCLUDE_CPUI_FONTS_ENV, '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def runtime_files(*, include_cpui_fonts=False):
+    return RUNTIME + CPUI_FONT_RUNTIME if include_cpui_fonts else RUNTIME
+
+
+def check_tree(root, *, require_runtime=False, allow_directory_links=False, include_cpui_fonts=False):
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f'Expected a real installation directory: {root}')
@@ -50,7 +69,7 @@ def check_tree(root, *, require_runtime=False, allow_directory_links=False):
         elif not stat.S_ISDIR(mode):
             raise ValueError(f'Special file in distribution: {path}')
     if require_runtime:
-        for name in RUNTIME:
+        for name in runtime_files(include_cpui_fonts=include_cpui_fonts):
             path = root / name
             if not path.is_file():
                 raise ValueError(f'Missing runtime component: {name}')
@@ -59,9 +78,13 @@ def check_tree(root, *, require_runtime=False, allow_directory_links=False):
                     header = src.read(20)
                 if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00' or not os.access(path, os.X_OK):
                     raise ValueError(f'Expected executable x86_64 ELF runtime: {name}')
+        if not include_cpui_fonts:
+            for name in CPUI_FONT_RUNTIME:
+                if (root / name).exists() or (root / name).is_symlink():
+                    raise ValueError(f'Unexpected CPUI font file when --include-cpui-fonts is off: {name}')
 
 
-def inspect_tar(path):
+def inspect_tar(path, *, include_cpui_fonts=None):
     """Inventory before extraction. No devices, hardlinks, ambiguous paths or outside links."""
     budget = _InspectionBudget()
     try:
@@ -100,6 +123,15 @@ def inspect_tar(path):
                     member = members[target]
                 if seen and not member.isfile():
                     raise ValueError(f'Link must resolve to a regular file: {name}')
+            if include_cpui_fonts is True:
+                for rel in CPUI_FONT_RUNTIME:
+                    entry = members.get(f'{root}/{rel}')
+                    if entry is None or not entry.isfile():
+                        raise ValueError(f'Missing CPUI font archive entry: {rel}')
+            elif include_cpui_fonts is False:
+                for rel in CPUI_FONT_RUNTIME:
+                    if f'{root}/{rel}' in members:
+                        raise ValueError(f'Unexpected CPUI font archive entry when --include-cpui-fonts is off: {rel}')
             return len(members)
     except (tarfile.TarError, OSError) as exc:
         raise ValueError(f'Cannot inspect archive: {path}') from exc
@@ -136,9 +168,9 @@ def inventory(root):
     return rows
 
 
-def pack(root, destination, *, require_runtime=True):
+def pack(root, destination, *, require_runtime=True, include_cpui_fonts=False):
     root, destination = Path(root), Path(destination)
-    check_tree(root, require_runtime=require_runtime)
+    check_tree(root, require_runtime=require_runtime, include_cpui_fonts=include_cpui_fonts)
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.resolve().is_relative_to(root.resolve()):
         raise ValueError('Archive must be outside its source tree')
@@ -148,7 +180,7 @@ def pack(root, destination, *, require_runtime=True):
             temporary = Path(src.name)
         with tarfile.open(temporary, 'w:gz', dereference=False, compresslevel=3) as archive:
             archive.add(root, arcname=root.name)
-        inspect_tar(temporary)
+        inspect_tar(temporary, include_cpui_fonts=include_cpui_fonts if require_runtime else None)
         os.replace(temporary, destination)
         checksum = destination.with_name(destination.name + '.sha256')
         checksum.write_text(f'{sha256(destination)}  {destination.name}\n', encoding='utf-8')
@@ -157,17 +189,21 @@ def pack(root, destination, *, require_runtime=True):
             temporary.unlink(missing_ok=True)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path', type=Path)
     parser.add_argument('--output', type=Path)
-    args = parser.parse_args()
+    parser.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
+                        help=f'require the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
+    args = parser.parse_args(argv)
+    include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if args.output:
-        pack(args.path, args.output)
+        pack(args.path, args.output, include_cpui_fonts=include_cpui_fonts)
     elif args.path.is_dir():
-        check_tree(args.path, require_runtime=True)
+        check_tree(args.path, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     else:
-        print(json.dumps({'entries': inspect_tar(args.path), 'sha256': sha256(args.path)}))
+        print(json.dumps({'entries': inspect_tar(args.path, include_cpui_fonts=include_cpui_fonts),
+                          'sha256': sha256(args.path)}))
 
 
 if __name__ == '__main__':

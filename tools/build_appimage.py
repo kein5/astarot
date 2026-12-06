@@ -13,11 +13,13 @@ from urllib.request import Request, urlopen
 
 try:
     from .build_linux import prepare_work, run
-    from .linux_package import RUNTIME, check_tree, inventory, normalize_modes, sha256
+    from .linux_package import (CPUI_FONT_RUNTIME, INCLUDE_CPUI_FONTS_ENV, check_tree, inventory,
+                                normalize_modes, resolve_include_cpui_fonts, runtime_files, sha256)
     from .speechcpp_bundle import verify_bundle
 except ImportError:
     from build_linux import prepare_work, run
-    from linux_package import RUNTIME, check_tree, inventory, normalize_modes, sha256
+    from linux_package import (CPUI_FONT_RUNTIME, INCLUDE_CPUI_FONTS_ENV, check_tree, inventory,
+                               normalize_modes, resolve_include_cpui_fonts, runtime_files, sha256)
     from speechcpp_bundle import verify_bundle
 try:
     from .download_retry import retrying
@@ -176,21 +178,26 @@ def check_fallback_libraries(appdir):
             raise ValueError(f'{name} is in usr/lib, where it hides the host copy')
 
 
-def check_appdir(appdir):
+def check_appdir(appdir, *, include_cpui_fonts=False):
     appdir = Path(appdir)
     check_tree(appdir, allow_directory_links=True)
     for name in ('AppRun', 'AppRun.gui', 'astarot.desktop', 'astarot.png', '.DirIcon',
                  'usr/bin/astarot', 'usr/bin/xdg-open'):
         if not (appdir / name).is_file():
             raise ValueError(f'missing AppDir component: {name}')
-    for name in RUNTIME:
+    for name in runtime_files(include_cpui_fonts=include_cpui_fonts):
         if name != 'astarot' and not (appdir / 'usr/lib/astarot' / name).is_file():
             raise ValueError(f'missing AppDir runtime file: {name}')
+    if not include_cpui_fonts:
+        for name in CPUI_FONT_RUNTIME:
+            path = appdir / 'usr/lib/astarot' / name
+            if path.exists() or path.is_symlink():
+                raise ValueError(f'unexpected AppDir CPUI font file when --include-cpui-fonts is off: {name}')
     check_fallback_libraries(appdir)
     verify_bundle(appdir / 'usr/lib/astarot/_internal/build/speechcpp')
 
 
-def inspect_image(image, runtime, work):
+def inspect_image(image, runtime, work, *, include_cpui_fonts=False):
     """The exact approved runtime may extract its filesystem; never invoke AppRun here."""
     verify_runtime(image, runtime)
     with tempfile.TemporaryDirectory(dir=work, prefix='inspect-') as directory:
@@ -200,7 +207,7 @@ def inspect_image(image, runtime, work):
             subprocess.run([str(Path(image).resolve()), '--appimage-extract'], cwd=directory,
                            env=env, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
         root = Path(directory) / 'squashfs-root'
-        check_appdir(root)
+        check_appdir(root, include_cpui_fonts=include_cpui_fonts)
         return inventory(root)
 
 
@@ -223,9 +230,12 @@ def main():
     parser.add_argument('--tools-dir', type=Path, default=ROOT / 'build/appimage-tools')
     parser.add_argument('--output-dir', type=Path, default=ROOT / 'build/linux/artifacts')
     parser.add_argument('--download-tools', action='store_true')
+    parser.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
+                        help=f'require the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     args = parser.parse_args()
+    include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     candidate = args.candidate.resolve()
-    check_tree(candidate, require_runtime=True)
+    check_tree(candidate, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     # Both speech.cpp builds: the Vulkan build and the CPU build (tools/build_linux.py).
     for folder in ('speechcpp', 'speechcpp-cpu'):
         verify_bundle(candidate / '_internal/build' / folder)
@@ -257,7 +267,7 @@ def main():
     install_launchers(appdir)
     shutil.copytree(ROOT / 'licenses/appimage', appdir / 'usr/share/licenses/astarot-appimage')
     normalize_modes(appdir)
-    check_appdir(appdir)
+    check_appdir(appdir, include_cpui_fonts=include_cpui_fonts)
     before = inventory(appdir)
     source = json.loads((candidate / 'build-manifest.json').read_text(encoding='utf-8'))
     name = f'ASTAROT-{source["version"]}-{source["variant"]}-{source["profile"]}.AppImage'
@@ -266,7 +276,7 @@ def main():
     run([tools['appimagetool-x86_64.AppImage'], '--runtime-file', tools['runtime-x86_64'],
          '--no-appstream', '--comp', 'zstd', '--mksquashfs-opt', '-processors', '--mksquashfs-opt', '4',
          appdir, output], env=env)
-    after = inspect_image(output, tools['runtime-x86_64'], work)
+    after = inspect_image(output, tools['runtime-x86_64'], work, include_cpui_fonts=include_cpui_fonts)
     if before != after:
         raise ValueError('AppImage extraction differs from inspected AppDir')
     args.output_dir.mkdir(parents=True, exist_ok=True)

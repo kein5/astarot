@@ -4,10 +4,16 @@
 //! is created, modified, and destroyed strictly on its owning thread while exposing a `Send`
 //! [`OverlayBackend`] handle.
 //!
-//! Overlay window styles:
+//! Overlay window styles and caption glyph rendering:
 //! - Frameless (`!decorations`): `WS_POPUP`
-//! - Transparent (`transparent || opacity < 1.0`): `WS_EX_LAYERED` + `SetLayeredWindowAttributes`
-//!   + best-effort `DwmExtendFrameIntoClientArea` (`-1` full-sheet glass margins)
+//! - Caption glyph rendering (`caption_text.is_some()` on frameless overlays): dedicated
+//!   software glyph rasterizer ([`crate::caption::CaptionRenderer`]) presented through a 32-bit
+//!   premultiplied BGRA Win32 GDI `CreateDIBSection` + `UpdateLayeredWindow` (`ULW_ALPHA` +
+//!   `AC_SRC_ALPHA`) for true per-pixel alpha transparency, while preserving `SetWindowTextW`
+//!   title updates. Decorated overlays (`decorations = true`) paint via `WM_PAINT` +
+//!   `SetDIBitsToDevice`.
+//! - Non-caption transparent overlays (`transparent || opacity < 1.0`): `WS_EX_LAYERED` +
+//!   `SetLayeredWindowAttributes` + best-effort `DwmExtendFrameIntoClientArea` (`-1` margins)
 //! - Click-through (`click_through`): `WS_EX_TRANSPARENT` (toggled dynamically via
 //!   `SetWindowLongPtrW` + `SWP_FRAMECHANGED`)
 //! - Skip taskbar (`skip_taskbar`): `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`
@@ -21,9 +27,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
-use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
-use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject};
+use windows_sys::Win32::Graphics::Gdi::{
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLACK_BRUSH, BLENDFUNCTION,
+    BeginPaint, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+    EndPaint, GetDC, GetStockObject, InvalidateRect, PAINTSTRUCT, ReleaseDC, SelectObject,
+    SetDIBitsToDevice,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -31,11 +42,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_STYLE, GetMessageW, HWND_MESSAGE, HWND_NOTOPMOST, HWND_TOPMOST, IsWindow, LWA_ALPHA, MSG,
     PostMessageW, PostQuitMessage, RegisterClassExW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos,
-    SetWindowTextW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_DESTROY, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+    SetWindowTextW, TranslateMessage, ULW_ALPHA, UnregisterClassW, UpdateLayeredWindow, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
 };
 
+use crate::caption::{CaptionRenderer, CaptionSurface};
 use crate::{
     OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec,
     validate_spec_against_capabilities,
@@ -85,9 +97,19 @@ struct WorkerShared {
     open_kinds: Mutex<BTreeMap<OverlayKind, OverlayWindowSpec>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayeredMode {
+    None,
+    Attributes,
+    PerPixelBitmap,
+}
+
 struct WorkerThreadState {
     windows: BTreeMap<OverlayKind, HWND>,
     hwnd_to_kind: BTreeMap<isize, OverlayKind>,
+    layered_mode: BTreeMap<OverlayKind, LayeredMode>,
+    cached_surfaces: BTreeMap<OverlayKind, CaptionSurface>,
+    renderer: CaptionRenderer,
     shared: Arc<WorkerShared>,
 }
 
@@ -274,6 +296,10 @@ impl OverlayBackend for WindowsOverlayBackend {
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(&kind)
     }
+
+    fn supports_caption_glyph_rendering(&self) -> bool {
+        true
+    }
 }
 
 fn encode_wide(s: impl AsRef<OsStr>) -> Vec<u16> {
@@ -289,6 +315,16 @@ fn opacity_to_alpha(opacity: f32) -> u8 {
     (clamped * 255.0).round() as u8
 }
 
+fn desired_layered_mode(spec: &OverlayWindowSpec) -> LayeredMode {
+    if !spec.decorations && spec.caption_text.is_some() {
+        LayeredMode::PerPixelBitmap
+    } else if spec.transparent || opacity_to_alpha(spec.opacity) < 255 || spec.click_through {
+        LayeredMode::Attributes
+    } else {
+        LayeredMode::None
+    }
+}
+
 fn compute_styles(spec: &OverlayWindowSpec) -> (u32, u32) {
     let style = if spec.decorations {
         WS_OVERLAPPEDWINDOW
@@ -296,8 +332,9 @@ fn compute_styles(spec: &OverlayWindowSpec) -> (u32, u32) {
         WS_POPUP
     };
     let mut ex_style = 0_u32;
-    // Top-level Win32 input click-through requires `WS_EX_LAYERED | WS_EX_TRANSPARENT`.
-    if spec.transparent || opacity_to_alpha(spec.opacity) < 255 || spec.click_through {
+    // Top-level Win32 input click-through and per-pixel caption rendering both require
+    // `WS_EX_LAYERED`.
+    if desired_layered_mode(spec) != LayeredMode::None {
         ex_style |= WS_EX_LAYERED;
     }
     if spec.click_through {
@@ -312,31 +349,139 @@ fn compute_styles(spec: &OverlayWindowSpec) -> (u32, u32) {
     (style, ex_style)
 }
 
-unsafe fn apply_window_attributes(hwnd: HWND, spec: &OverlayWindowSpec) {
-    let (style, ex_style) = compute_styles(spec);
+/// Presents a premultiplied BGRA8888 [`CaptionSurface`] onto a layered Win32 `HWND` using a
+/// 32-bit top-down GDI DIB section and `UpdateLayeredWindow` (`ULW_ALPHA` + `AC_SRC_ALPHA`).
+unsafe fn present_layered_bitmap(
+    hwnd: HWND,
+    spec: &OverlayWindowSpec,
+    surface: &CaptionSurface,
+) -> Result<(), OverlayError> {
+    let width = i32::try_from(surface.width)
+        .map_err(|_| OverlayError::Backend("win32 surface width overflow".to_string()))?;
+    let height = i32::try_from(surface.height)
+        .map_err(|_| OverlayError::Backend("win32 surface height overflow".to_string()))?;
+
     unsafe {
+        let screen_dc = GetDC(std::ptr::null_mut());
+        if screen_dc.is_null() {
+            return Err(OverlayError::Backend("GetDC(NULL) failed".to_string()));
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            return Err(OverlayError::Backend("CreateCompatibleDC failed".to_string()));
+        }
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative height specifies a top-down DIB matching `CaptionSurface` row order.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [std::mem::zeroed()],
+        };
+
+        let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hbmp = CreateDIBSection(
+            mem_dc,
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits_ptr,
+            std::ptr::null_mut(),
+            0,
+        );
+        if hbmp.is_null() || bits_ptr.is_null() {
+            if !hbmp.is_null() {
+                DeleteObject(hbmp as _);
+            }
+            DeleteDC(mem_dc);
+            ReleaseDC(std::ptr::null_mut(), screen_dc);
+            return Err(OverlayError::Backend("CreateDIBSection failed".to_string()));
+        }
+
+        std::ptr::copy_nonoverlapping(
+            surface.pixels_bgra.as_ptr(),
+            bits_ptr.cast::<u8>(),
+            surface.pixels_bgra.len(),
+        );
+
+        let prev_obj = SelectObject(mem_dc, hbmp as _);
+        let dst_pt = POINT {
+            x: spec.bounds.x,
+            y: spec.bounds.y,
+        };
+        let src_pt = POINT { x: 0, y: 0 };
+        let size = SIZE {
+            cx: width,
+            cy: height,
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+
+        let ok = UpdateLayeredWindow(
+            hwnd,
+            screen_dc,
+            &dst_pt,
+            &size,
+            mem_dc,
+            &src_pt,
+            0 as COLORREF,
+            &blend,
+            ULW_ALPHA,
+        );
+
+        SelectObject(mem_dc, prev_obj);
+        DeleteObject(hbmp as _);
+        DeleteDC(mem_dc);
+        ReleaseDC(std::ptr::null_mut(), screen_dc);
+
+        if ok == 0 {
+            return Err(OverlayError::Backend(
+                "UpdateLayeredWindow failed for caption overlay".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+unsafe fn apply_window_attributes(
+    hwnd: HWND,
+    spec: &OverlayWindowSpec,
+    prev_mode: LayeredMode,
+    renderer: &mut CaptionRenderer,
+    cached_surface: &mut Option<CaptionSurface>,
+) -> Result<LayeredMode, OverlayError> {
+    let (style, ex_style) = compute_styles(spec);
+    let next_mode = desired_layered_mode(spec);
+
+    unsafe {
+        // Win32 forbids mixing `SetLayeredWindowAttributes` and `UpdateLayeredWindow` on the same
+        // `HWND` without clearing `WS_EX_LAYERED` first.
+        if prev_mode != next_mode
+            && prev_mode != LayeredMode::None
+            && next_mode != LayeredMode::None
+        {
+            let cleared = ex_style & !WS_EX_LAYERED;
+            set_window_long_ptr(hwnd, GWL_EXSTYLE, cleared as isize);
+        }
+
         let current_style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
         let next_style = style | (current_style & WS_VISIBLE);
         set_window_long_ptr(hwnd, GWL_STYLE, next_style as isize);
         set_window_long_ptr(hwnd, GWL_EXSTYLE, ex_style as isize);
-    }
-
-    if (ex_style & WS_EX_LAYERED) != 0 {
-        let alpha = opacity_to_alpha(spec.opacity);
-        unsafe {
-            let _ = SetLayeredWindowAttributes(hwnd, 0 as COLORREF, alpha, LWA_ALPHA);
-        }
-    }
-
-    if spec.transparent {
-        let margins = MARGINS {
-            cxLeftWidth: -1,
-            cxRightWidth: -1,
-            cyTopHeight: -1,
-            cyBottomHeight: -1,
-        };
-        // Best-effort: DWM composition can be unavailable in headless sessions, so ignore HRESULT.
-        let _ = unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
     }
 
     let z_after = if spec.always_on_top {
@@ -346,17 +491,117 @@ unsafe fn apply_window_attributes(hwnd: HWND, spec: &OverlayWindowSpec) {
     };
     let width = spec.bounds.width.max(1) as i32;
     let height = spec.bounds.height.max(1) as i32;
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            z_after,
-            spec.bounds.x,
-            spec.bounds.y,
-            width,
-            height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
-        );
+
+    match next_mode {
+        LayeredMode::PerPixelBitmap => {
+            let text = spec.caption_text.as_deref().unwrap_or("");
+            let surface = renderer.render_caption(
+                text,
+                spec.bounds.width.max(1),
+                spec.bounds.height.max(1),
+                spec.opacity,
+                spec.transparent,
+                spec.font_path.as_deref(),
+            );
+            unsafe {
+                present_layered_bitmap(hwnd, spec, &surface)?;
+                SetWindowPos(
+                    hwnd,
+                    z_after,
+                    spec.bounds.x,
+                    spec.bounds.y,
+                    width,
+                    height,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+            }
+            *cached_surface = Some(surface);
+        }
+        LayeredMode::Attributes => {
+            let alpha = opacity_to_alpha(spec.opacity);
+            unsafe {
+                let _ = SetLayeredWindowAttributes(hwnd, 0 as COLORREF, alpha, LWA_ALPHA);
+            }
+            if spec.transparent {
+                let margins = MARGINS {
+                    cxLeftWidth: -1,
+                    cxRightWidth: -1,
+                    cyTopHeight: -1,
+                    cyBottomHeight: -1,
+                };
+                // Best-effort: DWM composition can be unavailable in headless sessions, so ignore HRESULT.
+                let _ = unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
+            }
+            let had_surface = cached_surface.is_some();
+            if let Some(text) = spec.caption_text.as_deref() {
+                // Pass `opacity = 1.0` so `SetLayeredWindowAttributes(LWA_ALPHA)` applies
+                // `spec.opacity` once rather than double-attenuating cached RGB pixels.
+                let surface = renderer.render_caption(
+                    text,
+                    spec.bounds.width.max(1),
+                    spec.bounds.height.max(1),
+                    1.0,
+                    false,
+                    spec.font_path.as_deref(),
+                );
+                *cached_surface = Some(surface);
+            } else {
+                *cached_surface = None;
+            }
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    z_after,
+                    spec.bounds.x,
+                    spec.bounds.y,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+                if cached_surface.is_some() {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                } else if had_surface {
+                    // Erase client area with the window's background brush so cleared captions
+                    // do not linger when position/size stay unchanged.
+                    InvalidateRect(hwnd, std::ptr::null(), 1);
+                }
+            }
+        }
+        LayeredMode::None => {
+            let had_surface = cached_surface.is_some();
+            if let Some(text) = spec.caption_text.as_deref() {
+                let surface = renderer.render_caption(
+                    text,
+                    spec.bounds.width.max(1),
+                    spec.bounds.height.max(1),
+                    spec.opacity,
+                    false,
+                    spec.font_path.as_deref(),
+                );
+                *cached_surface = Some(surface);
+            } else {
+                *cached_surface = None;
+            }
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    z_after,
+                    spec.bounds.x,
+                    spec.bounds.y,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+                if cached_surface.is_some() {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                } else if had_surface {
+                    InvalidateRect(hwnd, std::ptr::null(), 1);
+                }
+            }
+        }
     }
+
+    Ok(next_mode)
 }
 
 fn run_overlay_thread(
@@ -438,6 +683,9 @@ fn run_overlay_thread(
             *slot.borrow_mut() = Some(WorkerThreadState {
                 windows: BTreeMap::new(),
                 hwnd_to_kind: BTreeMap::new(),
+                layered_mode: BTreeMap::new(),
+                cached_surfaces: BTreeMap::new(),
+                renderer: CaptionRenderer::new(),
                 shared: Arc::clone(&shared),
             });
         });
@@ -480,27 +728,48 @@ fn run_overlay_thread(
                                     spec.kind.label()
                                 ))));
                             } else {
-                                apply_window_attributes(hwnd, &spec);
-                                let old_hwnd = WORKER_STATE.with(|slot| {
+                                let apply_res = WORKER_STATE.with(|slot| {
                                     let mut guard = slot.borrow_mut();
                                     let state = guard.as_mut().expect("worker state initialized");
+                                    let mut surface = None;
+                                    let mode = apply_window_attributes(
+                                        hwnd,
+                                        &spec,
+                                        LayeredMode::None,
+                                        &mut state.renderer,
+                                        &mut surface,
+                                    )?;
                                     let prev = state.windows.insert(spec.kind, hwnd);
                                     if let Some(old) = prev {
                                         state.hwnd_to_kind.remove(&(old as isize));
                                     }
                                     state.hwnd_to_kind.insert(hwnd as isize, spec.kind);
+                                    state.layered_mode.insert(spec.kind, mode);
+                                    if let Some(surf) = surface {
+                                        state.cached_surfaces.insert(spec.kind, surf);
+                                    } else {
+                                        state.cached_surfaces.remove(&spec.kind);
+                                    }
                                     state
                                         .shared
                                         .open_kinds
                                         .lock()
                                         .unwrap_or_else(|e| e.into_inner())
                                         .insert(spec.kind, spec.clone());
-                                    prev
+                                    Ok::<Option<HWND>, OverlayError>(prev)
                                 });
-                                if let Some(old) = old_hwnd {
-                                    DestroyWindow(old);
+                                match apply_res {
+                                    Ok(old_hwnd) => {
+                                        if let Some(old) = old_hwnd {
+                                            DestroyWindow(old);
+                                        }
+                                        let _ = reply.send(Ok(()));
+                                    }
+                                    Err(err) => {
+                                        DestroyWindow(hwnd);
+                                        let _ = reply.send(Err(err));
+                                    }
                                 }
-                                let _ = reply.send(Ok(()));
                             }
                         }
                         Command::Update { spec, reply } => {
@@ -514,13 +783,41 @@ fn run_overlay_thread(
                             {
                                 let title = encode_wide(&spec.title);
                                 SetWindowTextW(hwnd, title.as_ptr());
-                                apply_window_attributes(hwnd, &spec);
-                                shared
-                                    .open_kinds
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .insert(spec.kind, spec.clone());
-                                let _ = reply.send(Ok(()));
+                                let update_res = WORKER_STATE.with(|slot| {
+                                    let mut guard = slot.borrow_mut();
+                                    let state = guard.as_mut().expect("worker state initialized");
+                                    let prev_mode = state
+                                        .layered_mode
+                                        .get(&spec.kind)
+                                        .copied()
+                                        .unwrap_or(LayeredMode::None);
+                                    let mut surface = state.cached_surfaces.remove(&spec.kind);
+                                    let mode = apply_window_attributes(
+                                        hwnd,
+                                        &spec,
+                                        prev_mode,
+                                        &mut state.renderer,
+                                        &mut surface,
+                                    )?;
+                                    state.layered_mode.insert(spec.kind, mode);
+                                    if let Some(surf) = surface {
+                                        state.cached_surfaces.insert(spec.kind, surf);
+                                    }
+                                    Ok::<(), OverlayError>(())
+                                });
+                                match update_res {
+                                    Ok(()) => {
+                                        shared
+                                            .open_kinds
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .insert(spec.kind, spec.clone());
+                                        let _ = reply.send(Ok(()));
+                                    }
+                                    Err(err) => {
+                                        let _ = reply.send(Err(err));
+                                    }
+                                }
                             } else {
                                 remove_live_kind(&shared, spec.kind);
                                 let _ = reply.send(Err(OverlayError::NotOpen(spec.kind)));
@@ -531,10 +828,14 @@ fn run_overlay_thread(
                             enabled,
                             reply,
                         } => {
-                            let target = WORKER_STATE.with(|slot| {
-                                slot.borrow()
-                                    .as_ref()
-                                    .and_then(|s| s.windows.get(&kind).copied())
+                            let (target, active_mode) = WORKER_STATE.with(|slot| {
+                                let guard = slot.borrow();
+                                let s = guard.as_ref();
+                                (
+                                    s.and_then(|s| s.windows.get(&kind).copied()),
+                                    s.and_then(|s| s.layered_mode.get(&kind).copied())
+                                        .unwrap_or(LayeredMode::None),
+                                )
                             });
                             if let Some(hwnd) = target
                                 && IsWindow(hwnd) != 0
@@ -556,9 +857,10 @@ fn run_overlay_thread(
                                 let next = if enabled {
                                     current | WS_EX_LAYERED | WS_EX_TRANSPARENT
                                 } else {
-                                    let keep_layered = updated_spec.as_ref().is_some_and(|s| {
-                                        s.transparent || opacity_to_alpha(s.opacity) < 255
-                                    });
+                                    let keep_layered = active_mode == LayeredMode::PerPixelBitmap
+                                        || updated_spec.as_ref().is_some_and(|s| {
+                                            s.transparent || opacity_to_alpha(s.opacity) < 255
+                                        });
                                     let mut style = current & !WS_EX_TRANSPARENT;
                                     if !keep_layered {
                                         style &= !WS_EX_LAYERED;
@@ -566,14 +868,26 @@ fn run_overlay_thread(
                                     style
                                 };
                                 set_window_long_ptr(hwnd, GWL_EXSTYLE, next as isize);
-                                if (next & WS_EX_LAYERED) != 0 {
+                                // Never call `SetLayeredWindowAttributes` on a `PerPixelBitmap`
+                                // window, as Win32 drops per-pixel alpha if the two APIs mix.
+                                let next_mode = if active_mode == LayeredMode::PerPixelBitmap {
+                                    LayeredMode::PerPixelBitmap
+                                } else if (next & WS_EX_LAYERED) != 0 {
                                     let _ = SetLayeredWindowAttributes(
                                         hwnd,
                                         0 as COLORREF,
                                         alpha,
                                         LWA_ALPHA,
                                     );
-                                }
+                                    LayeredMode::Attributes
+                                } else {
+                                    LayeredMode::None
+                                };
+                                WORKER_STATE.with(|slot| {
+                                    if let Some(state) = slot.borrow_mut().as_mut() {
+                                        state.layered_mode.insert(kind, next_mode);
+                                    }
+                                });
                                 SetWindowPos(
                                     hwnd,
                                     std::ptr::null_mut(),
@@ -649,6 +963,8 @@ fn remove_live_kind(shared: &WorkerShared, kind: OverlayKind) -> Option<HWND> {
             if let Some(h) = removed {
                 state.hwnd_to_kind.remove(&(h as isize));
             }
+            state.layered_mode.remove(&kind);
+            state.cached_surfaces.remove(&kind);
             removed
         })
     });
@@ -666,6 +982,8 @@ fn take_all_live_windows(shared: &WorkerShared) -> Vec<HWND> {
             .as_mut()
             .map(|state| {
                 state.hwnd_to_kind.clear();
+                state.layered_mode.clear();
+                state.cached_surfaces.clear();
                 std::mem::take(&mut state.windows).into_values().collect()
             })
             .unwrap_or_default()
@@ -703,6 +1021,58 @@ unsafe extern "system" fn overlay_window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == WM_PAINT {
+        let surface = WORKER_STATE.with(|slot| {
+            slot.try_borrow().ok().and_then(|guard| {
+                let state = guard.as_ref()?;
+                let kind = *state.hwnd_to_kind.get(&(hwnd as isize))?;
+                if state.layered_mode.get(&kind).copied() == Some(LayeredMode::PerPixelBitmap) {
+                    return None;
+                }
+                state.cached_surfaces.get(&kind).cloned()
+            })
+        });
+        if let Some(surf) = surface {
+            unsafe {
+                let mut ps: PAINTSTRUCT = std::mem::zeroed();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                if !hdc.is_null() {
+                    let bmi = BITMAPINFO {
+                        bmiHeader: BITMAPINFOHEADER {
+                            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                            biWidth: surf.width as i32,
+                            biHeight: -(surf.height as i32),
+                            biPlanes: 1,
+                            biBitCount: 32,
+                            biCompression: BI_RGB,
+                            biSizeImage: 0,
+                            biXPelsPerMeter: 0,
+                            biYPelsPerMeter: 0,
+                            biClrUsed: 0,
+                            biClrImportant: 0,
+                        },
+                        bmiColors: [std::mem::zeroed()],
+                    };
+                    SetDIBitsToDevice(
+                        hdc,
+                        0,
+                        0,
+                        surf.width,
+                        surf.height,
+                        0,
+                        0,
+                        0,
+                        surf.height,
+                        surf.pixels_bgra.as_ptr().cast(),
+                        &bmi,
+                        DIB_RGB_COLORS,
+                    );
+                    EndPaint(hwnd, &ps);
+                    return 0;
+                }
+            }
+        }
+    }
     if msg == WM_DESTROY {
         WORKER_STATE.with(|slot| {
             if let Ok(mut guard) = slot.try_borrow_mut()
@@ -711,6 +1081,8 @@ unsafe extern "system" fn overlay_window_proc(
                 && state.windows.get(&kind).copied() == Some(hwnd)
             {
                 state.windows.remove(&kind);
+                state.layered_mode.remove(&kind);
+                state.cached_surfaces.remove(&kind);
                 state
                     .shared
                     .open_kinds
@@ -951,5 +1323,155 @@ mod tests {
             assert_ne!(IsWindow(hwnd2), 0);
         }
         drop(mgr);
+    }
+
+    #[test]
+    fn win32_backend_renders_japanese_caption_glyphs_via_layered_dib_and_preserves_click_through() {
+        let backend = WindowsOverlayBackend::new().expect("start win32 overlay backend");
+        assert!(backend.supports_caption_glyph_rendering());
+        let mut mgr = OverlayManager::new(backend);
+
+        let font_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("repo root")
+            .join("fonts")
+            .join("NotoSansJP[wght].ttf");
+
+        let mut caption = OverlayWindowSpec::caption_default(OverlayRect {
+            x: 100,
+            y: 120,
+            width: 480,
+            height: 96,
+        })
+        .with_caption_text("こんにちは世界 — 字幕テスト")
+        .with_font_path(font_path);
+        caption.title = "ASTAROT Caption — こんにちは世界".to_string();
+
+        mgr.show(&caption)
+            .expect("open caption overlay with per-pixel glyph rendering");
+        let hwnd = mgr
+            .backend()
+            .hwnd(OverlayKind::Caption)
+            .expect("caption HWND") as HWND;
+        unsafe {
+            assert_ne!(IsWindow(hwnd), 0);
+            let ex = get_window_long_ptr(hwnd, GWL_EXSTYLE) as u32;
+            assert_ne!(ex & WS_EX_LAYERED, 0);
+            assert_ne!(ex & WS_EX_TRANSPARENT, 0);
+        }
+
+        // Updating caption text and toggling click-through off/on must keep the layered bitmap
+        // window alive and healthy.
+        caption.caption_text = Some("更新された字幕 / Updated caption".to_string());
+        caption.opacity = 0.85;
+        mgr.show(&caption).expect("update caption glyphs");
+        mgr.set_click_through(OverlayKind::Caption, false)
+            .expect("disable click-through on glyph overlay");
+        unsafe {
+            let ex = get_window_long_ptr(hwnd, GWL_EXSTYLE) as u32;
+            assert_ne!(
+                ex & WS_EX_LAYERED,
+                0,
+                "PerPixelBitmap window must retain WS_EX_LAYERED when click-through clears"
+            );
+            assert_eq!(ex & WS_EX_TRANSPARENT, 0);
+        }
+        mgr.set_click_through(OverlayKind::Caption, true)
+            .expect("re-enable click-through on glyph overlay");
+
+        drop(mgr);
+        unsafe {
+            assert_eq!(IsWindow(hwnd), 0);
+        }
+    }
+
+    #[test]
+    fn win32_backend_transitions_layered_modes_decorations_and_system_font_fallback() {
+        let backend = WindowsOverlayBackend::new().expect("start win32 overlay backend");
+        let mut mgr = OverlayManager::new(backend);
+
+        // 1. Start in PerPixelBitmap mode with a nonexistent explicit font path to confirm
+        // graceful fallback to Windows system Japanese fonts (Yu Gothic / Meiryo).
+        let mut spec = OverlayWindowSpec::caption_default(OverlayRect {
+            x: 110,
+            y: 130,
+            width: 420,
+            height: 88,
+        })
+        .with_caption_text("フォールバック書体テスト")
+        .with_font_path(std::path::PathBuf::from("nonexistent-font-file.ttf"));
+
+        let mut fallback_renderer = CaptionRenderer::new();
+        let fallback_surface = fallback_renderer.render_caption(
+            "フォールバック書体テスト",
+            420,
+            88,
+            1.0,
+            true,
+            spec.font_path.as_deref(),
+        );
+        assert!(
+            fallback_renderer.has_loaded_font(),
+            "Windows system Japanese font fallback must load"
+        );
+        assert!(
+            fallback_surface.bright_glyph_pixel_count() > 200,
+            "system Japanese font fallback must rasterize visible glyphs"
+        );
+
+        mgr.show(&spec).expect("open PerPixelBitmap caption");
+        let hwnd = mgr
+            .backend()
+            .hwnd(OverlayKind::Caption)
+            .expect("caption HWND") as HWND;
+
+        // 2. Transition PerPixelBitmap -> Attributes (caption_text cleared) -> PerPixelBitmap on
+        // the SAME HWND to verify Win32 layered-mode reset works cleanly.
+        spec.caption_text = None;
+        mgr.show(&spec).expect("transition to Attributes mode");
+        spec.caption_text = Some("再描画テスト".to_string());
+        mgr.show(&spec).expect("transition back to PerPixelBitmap mode");
+
+        // 3. Transition to decorated window with caption_text (WM_PAINT + SetDIBitsToDevice path),
+        // then clear caption_text to None (verifying client-area invalidation succeeds).
+        spec.decorations = true;
+        spec.transparent = false;
+        spec.click_through = false;
+        mgr.show(&spec).expect("transition to decorated WM_PAINT caption");
+        unsafe {
+            assert_ne!(IsWindow(hwnd), 0);
+            let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
+            assert_eq!(style & WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW);
+        }
+        spec.caption_text = None;
+        mgr.show(&spec)
+            .expect("clear caption_text on decorated window");
+
+        // 4. Open opaque non-caption window (LayeredMode::None), enable click-through
+        // (Attributes), then add caption_text (PerPixelBitmap): layered_mode tracking must clear
+        // WS_EX_LAYERED before calling UpdateLayeredWindow so UpdateLayeredWindow succeeds.
+        let mut opaque_spec = OverlayWindowSpec::avatar_default(OverlayRect {
+            x: 200,
+            y: 200,
+            width: 260,
+            height: 80,
+        });
+        opaque_spec.transparent = false;
+        opaque_spec.opacity = 1.0;
+        opaque_spec.click_through = false;
+        opaque_spec.caption_text = None;
+        mgr.show(&opaque_spec).expect("open opaque non-caption overlay");
+        mgr.set_click_through(OverlayKind::Avatar, true)
+            .expect("enable click-through on opaque overlay");
+        opaque_spec.click_through = true;
+        opaque_spec.caption_text = Some("モード切替後の字幕".to_string());
+        mgr.show(&opaque_spec)
+            .expect("UpdateLayeredWindow must succeed after SetClickThrough enabled Attributes");
+
+        drop(mgr);
+        unsafe {
+            assert_eq!(IsWindow(hwnd), 0);
+        }
     }
 }

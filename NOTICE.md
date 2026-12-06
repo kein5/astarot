@@ -92,8 +92,13 @@ The CPUI desktop interface uses the variable font Noto Sans JP
 font file placed in `fonts/`. Noto Sans JP is licensed under the SIL Open Font
 License 1.1, Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved
 Font Name 'Source'. The full license text and provenance are in
-`licenses/noto-sans-jp/`. Shipping Tauri release packages do not include this
-file while the CPUI executable remains disconnected from release packaging.
+`licenses/noto-sans-jp/`. Default Tauri release packages do not bundle this
+font yet; staging into `_internal/fonts/` alongside
+`_internal/licenses/noto-sans-jp/` (`OFL.txt` and `NOTICE.md`) for Windows
+(ZIP and NSIS installer) and Linux (`tar.gz` and AppImage) is opt-in via
+`--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`), while the CPUI
+executable (`astarot-app`) itself remains disconnected from release packaging
+(ADR-020 D5).
 
 | Component | File | Version | Size | SHA-256 | License |
 |---|---|---|---|---|---|

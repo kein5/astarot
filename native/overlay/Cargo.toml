@@ -10,6 +10,7 @@ publish = false
 name = "astarot_overlay"
 
 [dependencies]
+swash = "=0.2.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
@@ -22,4 +23,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+smithay-client-toolkit = { version = "=0.19.2", default-features = false, features = ["calloop"] }
+wayland-client = "=0.31.15"
 x11rb = { workspace = true, features = ["shape"] }

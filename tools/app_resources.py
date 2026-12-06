@@ -6,7 +6,9 @@ PyInstaller resources, so the Windows installer's update step, which replaces `_
 whole, also removes the Python runtime of an older version.
 
     python tools/app_resources.py stage --output src-tauri/bin/_internal
+    python tools/app_resources.py stage --include-cpui-fonts --output src-tauri/bin/_internal
     python tools/app_resources.py check src-tauri/bin/_internal
+    python tools/app_resources.py check --include-cpui-fonts src-tauri/bin/_internal
     python tools/app_resources.py stage --allow-missing    # development: tauri dev needs the folder
 
 `stage` copies from the build folder (build/speechcpp from speechcpp_bundle.py, and on Linux
@@ -18,6 +20,7 @@ repository (LICENSE, NOTICE.md, the NScurl notices). It downloads
 nothing. `check` lists what a package needs and is missing.
 """
 import argparse
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -40,12 +43,31 @@ SPEECH_BUNDLES = {'windows': ('speechcpp',), 'linux': ('speechcpp', 'speechcpp-c
 # The readings' dictionary and the texts its license asks to ship with it (sudachi_dictionary.py).
 SUDACHI_FILES = ('system.dic', 'LEGAL', 'LICENSE-2.0.txt', 'dictionary.json')
 
+# Bundled Japanese UI typeface for the CPUI desktop interface and caption overlay (SIL OFL 1.1;
+# ADR-020 D5 staging). Separated behind `--include-cpui-fonts` / `ASTAROT_INCLUDE_CPUI_FONTS=1`
+# so current Tauri releases omit the 9.15 MiB font until the CPUI switch, while enabling the flag
+# stages the exact declared files into `_internal/fonts/` and `_internal/licenses/noto-sans-jp/`.
+INCLUDE_CPUI_FONTS_ENV = 'ASTAROT_INCLUDE_CPUI_FONTS'
+BUNDLED_FONT_FILES = ('fonts/NotoSansJP[wght].ttf',)
+BUNDLED_FONT_LICENSE_FILES = ('licenses/noto-sans-jp/NOTICE.md', 'licenses/noto-sans-jp/OFL.txt')
+
+
+def include_cpui_fonts_from_env(env=None):
+    """Returns True when `ASTAROT_INCLUDE_CPUI_FONTS` enables staging the CPUI bundled font."""
+    source = os.environ if env is None else env
+    return source.get(INCLUDE_CPUI_FONTS_ENV, '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def resolve_include_cpui_fonts(flag, env=None):
+    """Explicit CLI flag wins over `ASTAROT_INCLUDE_CPUI_FONTS`; default is False."""
+    return include_cpui_fonts_from_env(env) if flag is None else bool(flag)
+
 
 def _exe(name, platform):
     return f'{name}.exe' if platform == 'windows' else name
 
 
-def required(platform):
+def required(platform, *, include_cpui_fonts=False):
     """The paths inside `_internal` a package of `platform` cannot do without."""
     names = [name for bundle in SPEECH_BUNDLES[platform]
              for name in (f'build/{bundle}/{_exe("speech", platform)}', f'build/{bundle}/bundle.json')]
@@ -57,6 +79,10 @@ def required(platform):
     # The readings' SudachiDict with the license texts it ships with (sudachi_dictionary.py;
     # decision 3, issue #924). Without it messages have no readings, as in 0.5.0.
     names += [f'build/sudachi/{name}' for name in SUDACHI_FILES]
+    if include_cpui_fonts:
+        # Bundled Noto Sans JP font and its SIL OFL 1.1 license/notice (opt-in until CPUI switch).
+        names += list(BUNDLED_FONT_FILES)
+        names += list(BUNDLED_FONT_LICENSE_FILES)
     if platform == 'windows':
         names.append('licenses/nscurl/LICENSE.md')
     else:
@@ -64,10 +90,15 @@ def required(platform):
     return names
 
 
-def pairs(platform, build=ROOT / 'build', root=ROOT):
+def pairs(platform, build=ROOT / 'build', root=ROOT, *, include_cpui_fonts=False):
     """(source file, path inside `_internal`) for everything `stage` copies."""
     build, root = Path(build), Path(root)
     result = [(root / 'LICENSE', 'licenses/VRCT/LICENSE'), (root / 'NOTICE.md', 'licenses/VRCT/NOTICE.md')]
+    if include_cpui_fonts:
+        for rel in (*BUNDLED_FONT_FILES, *BUNDLED_FONT_LICENSE_FILES):
+            source = root / rel
+            if source.is_file():
+                result.append((source, rel))
     rust = build / 'licenses/rust'
     if rust.is_dir():
         result += [(file, f'licenses/rust/{file.relative_to(rust).as_posix()}')
@@ -103,22 +134,32 @@ def pairs(platform, build=ROOT / 'build', root=ROOT):
     return result
 
 
-def missing(internal, platform):
+def missing(internal, platform, *, include_cpui_fonts=False):
     internal = Path(internal)
-    return [name for name in required(platform) if not (internal / name).is_file()]
+    return [name for name in required(platform, include_cpui_fonts=include_cpui_fonts)
+            if not (internal / name).is_file()]
 
 
-def stage(output, platform, build=ROOT / 'build', root=ROOT):
+def unexpected(internal, *, include_cpui_fonts=False):
+    """CPUI font/notice files present in `internal` even though `--include-cpui-fonts` is off."""
+    if include_cpui_fonts:
+        return []
+    internal = Path(internal)
+    return [name for name in (*BUNDLED_FONT_FILES, *BUNDLED_FONT_LICENSE_FILES)
+            if (internal / name).exists()]
+
+
+def stage(output, platform, build=ROOT / 'build', root=ROOT, *, include_cpui_fonts=False):
     """Replaces `output` with the staged files and returns what is still missing."""
     output = Path(output)
     if output.exists():
         shutil.rmtree(output)
     output.mkdir(parents=True)
-    for source, name in pairs(platform, build, root):
+    for source, name in pairs(platform, build, root, include_cpui_fonts=include_cpui_fonts):
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-    return missing(output, platform)
+    return missing(output, platform, include_cpui_fonts=include_cpui_fonts)
 
 
 def main(argv=None):
@@ -131,16 +172,27 @@ def main(argv=None):
     staging.add_argument('--build-dir', type=Path, default=ROOT / 'build')
     staging.add_argument('--allow-missing', action='store_true',
                          help='development: report what is missing but succeed (a debug build reads build/ in the checkout)')
+    staging.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
+                         help=f'stage the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     checking = commands.add_parser('check', help='list what a staged folder lacks')
     checking.add_argument('internal', type=Path)
+    checking.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
+                          help=f'require the CPUI bundled Noto Sans JP font and OFL notices (or set {INCLUDE_CPUI_FONTS_ENV}=1)')
     args = parser.parse_args(argv)
+    include_cpui_fonts = resolve_include_cpui_fonts(args.include_cpui_fonts)
     if args.command == 'stage':
-        absent = stage(args.output, args.platform, args.build_dir)
+        absent = stage(args.output, args.platform, args.build_dir, include_cpui_fonts=include_cpui_fonts)
+        extra = []
     else:
-        absent = missing(args.internal, args.platform)
+        absent = missing(args.internal, args.platform, include_cpui_fonts=include_cpui_fonts)
+        extra = unexpected(args.internal, include_cpui_fonts=include_cpui_fonts)
+    if extra:
+        print(f'Unexpected CPUI font files in {args.platform} _internal (--include-cpui-fonts is off): {", ".join(extra)}',
+              file=sys.stderr)
     if absent:
         print(f'Missing from {args.platform} _internal: {", ".join(absent)}', file=sys.stderr)
-        return 0 if getattr(args, 'allow_missing', False) else 1
+    if extra or absent:
+        return 0 if getattr(args, 'allow_missing', False) and not extra else 1
     print(f'{args.platform} _internal complete')
     return 0
 

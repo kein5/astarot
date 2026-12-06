@@ -553,6 +553,10 @@ impl OverlayBackend for RecordingOverlayBackend {
     fn is_open(&self, kind: OverlayKind) -> bool {
         self.state.lock().unwrap().open.contains_key(&kind)
     }
+
+    fn supports_caption_glyph_rendering(&self) -> bool {
+        true
+    }
 }
 
 fn wait_until_dbg(
@@ -721,7 +725,14 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         state: Arc::clone(&overlay_state),
     });
 
+    let bundled_font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("repo root")
+        .join("fonts")
+        .join("NotoSansJP[wght].ttf");
     let realtime = start_realtime_controller(env, true, Some(services), Ok(overlay_backend));
+    realtime.set_caption_font_path(Some(bundled_font.clone()));
     assert!(
         realtime.wait_ready(Duration::from_secs(10)),
         "in-process core backend must finish init"
@@ -817,7 +828,42 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     assert_eq!(after.latest_original, "こんにちは世界");
     assert_eq!(after.latest_translation, "deepl:EN-US:こんにちは世界");
     assert!(after.caption_overlay_open);
+    assert!(after.caption_glyph_rendering);
     assert!(after.caption_updates >= 1);
+
+    // 5b. Verify the captured OverlayWindowSpec carries both title and caption_text + bundled
+    // font path, and rasterizes visible Japanese/English glyph pixels end-to-end.
+    let caption_spec = overlay_state
+        .lock()
+        .unwrap()
+        .open
+        .get(&OverlayKind::Caption)
+        .cloned()
+        .expect("caption overlay spec recorded");
+    assert!(caption_spec.title.contains("deepl:EN-US:こんにちは世界"));
+    assert_eq!(
+        caption_spec.caption_text.as_deref(),
+        Some("deepl:EN-US:こんにちは世界 (こんにちは世界)")
+    );
+    assert_eq!(
+        caption_spec.font_path.as_deref(),
+        Some(bundled_font.as_path())
+    );
+    let mut caption_renderer = astarot_overlay::caption::CaptionRenderer::new();
+    let rendered = caption_renderer.render_caption(
+        caption_spec.caption_text.as_deref().unwrap(),
+        caption_spec.bounds.width,
+        caption_spec.bounds.height,
+        caption_spec.opacity,
+        caption_spec.transparent,
+        caption_spec.font_path.as_deref(),
+    );
+    assert_eq!(rendered.pixels_bgra[3], 0, "rounded corner must stay transparent");
+    assert!(
+        rendered.bright_glyph_pixel_count() > 400,
+        "end-to-end pipeline caption must rasterize visible Japanese/English glyphs, got {}",
+        rendered.bright_glyph_pixel_count()
+    );
 
     // 6. Verify VRChat Chatbox OSC UDP output arrived via core's existing OSC route.
     let mut buf = [0_u8; 4096];

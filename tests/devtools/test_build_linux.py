@@ -264,6 +264,48 @@ class LinuxStagingTests(unittest.TestCase):
         self.assertNotIn('vrct-vox-sidecar', source)
         self.assertIn("pop('externalBin', None)", source)
 
+    def test_appimage_payload_respects_cpui_font_flag_under_usr_lib(self):
+        import shutil
+        from tools import build_appimage, linux_package
+
+        font_files = (
+            '_internal/fonts/NotoSansJP[wght].ttf',
+            '_internal/licenses/noto-sans-jp/OFL.txt',
+            '_internal/licenses/noto-sans-jp/NOTICE.md',
+        )
+        for rel in font_files:
+            self.assertNotIn(rel, linux_package.RUNTIME)
+            self.assertIn(rel, linux_package.runtime_files(include_cpui_fonts=True))
+
+        for include_fonts in (False, True):
+            label = 'flagged' if include_fonts else 'default'
+            subwork = self.work / label
+            subwork.mkdir()
+            with patch.object(build_linux, 'run', side_effect=self.fake_run), \
+                    patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
+                    patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
+                    patch.object(build_linux, 'verify_bundle'):
+                internal = build_linux.stage_internal(
+                    subwork,
+                    ARCHIVES,
+                    include_cpui_fonts=include_fonts,
+                )
+
+            candidate = subwork / 'candidate/ASTAROT'
+            candidate.mkdir(parents=True)
+            (candidate / 'astarot').write_bytes(b'\x7fELF')
+            shutil.copytree(internal, candidate / '_internal')
+
+            appdir = subwork / 'ASTAROT.AppDir'
+            build_appimage.install_payload(candidate, appdir)
+            for rel in font_files:
+                target = appdir / 'usr/lib/astarot' / rel
+                if include_fonts:
+                    self.assertTrue(target.is_file(), f'{label} AppDir must include {rel}')
+                else:
+                    self.assertFalse(target.exists(), f'{label} AppDir must omit {rel}')
+            self.assertFalse(any(p.name.startswith('astarot-app') for p in appdir.rglob('*')))
+
 
 if __name__ == '__main__':
     unittest.main()
