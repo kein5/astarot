@@ -366,7 +366,8 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
             rect: response.rect(),
             hovered,
             pressed,
-            keyboard: response.focus_ring() > 0.0,
+            // The ring fades out after focus has left: only the button that has it counts.
+            keyboard: response.focused() && response.focus_ring() > 0.0,
             activated: response.clicked() || key,
         };
     });
@@ -804,6 +805,24 @@ mod tests {
         stage.ctx.input.pressed = false;
         stage.frames(1);
         assert_eq!(stage.app.state.tooltip(), None, "a press closes it");
+    }
+
+    #[test]
+    fn tooltip_names_the_focused_button_while_the_last_ring_fades() {
+        // With motion on, the ring of the button focus has left is still fading.
+        let mut stage = Stage::new(860.0, 640.0);
+        let moving = SegalTheme::dark_studio().to_cpui_theme();
+        stage.app.theme = SegalTheme::dark_studio();
+        stage.ctx.set_themes(moving, moving);
+        stage.frames(2);
+        stage.key(Key::Tab);
+        stage.key(Key::Tab);
+        assert_eq!(stage.app.state.tooltip(), Some(TitleBarButton::Minimize));
+        stage.ctx.input.keys.push(Key::Tab);
+        stage.frames(1);
+        stage.frames(1);
+        assert_eq!(stage.focused_label().as_deref(), Some(LABELS.maximize));
+        assert_eq!(stage.app.state.tooltip(), Some(TitleBarButton::Maximize), "not the button just left");
     }
 
     #[test]

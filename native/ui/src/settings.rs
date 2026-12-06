@@ -1058,7 +1058,8 @@ impl App for SettingsApp {
                 for clicked in input.clicked {
                     match clicked {
                         ChromeButton::Minimize => actions.minimize = true,
-                        ChromeButton::Maximize => actions.toggle_maximize = true,
+                        // Each click toggles: two since the last frame leave the window as it is.
+                        ChromeButton::Maximize => actions.toggle_maximize ^= true,
                         ChromeButton::Close => actions.close = true,
                     }
                 }

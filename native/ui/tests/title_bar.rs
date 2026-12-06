@@ -258,6 +258,17 @@ fn os_clicks_on_the_window_buttons_minimize_and_maximize() {
 
     let output = stage.frame();
     assert!(!output.minimize_window && output.window_maximized.is_none(), "a click acts once");
+
+    // Two clicks before one frame toggle twice: the window stays as it is.
+    chrome.click(ChromeButton::Maximize);
+    chrome.click(ChromeButton::Maximize);
+    let output = stage.frame();
+    assert_eq!(output.window_maximized, None, "maximize and restore cancel out");
+    for _ in 0..3 {
+        chrome.click(ChromeButton::Maximize);
+    }
+    let output = stage.frame();
+    assert_eq!(output.window_maximized, Some(false), "three clicks are one toggle");
 }
 
 #[test]
