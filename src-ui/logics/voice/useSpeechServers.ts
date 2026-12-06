@@ -82,7 +82,8 @@ export interface SpeechServerRequestData {
 export const speechServers = createDomainStore<{
     settings: SpeechServerSettings | null; state: SpeechServerStates;
     error: string | null; devices: readonly SpeechServerDevice[]; builds: SpeechServerBuilds;
-}>("speechServers", { settings: null, state: {}, error: null, devices: [], builds: { cpu_build: null, gpu_build: null } });
+    devicesLoaded: boolean;
+}>("speechServers", { settings: null, state: {}, error: null, devices: [], builds: { cpu_build: null, gpu_build: null }, devicesLoaded: false });
 const BUILD_STATES: Readonly<Record<keyof SpeechServerBuilds, readonly string[]>> = { cpu_build: ["separate", "shared", "missing"], gpu_build: ["ready", "unavailable", "missing"] };
 const phases: Readonly<Record<SpeechServerPhase, number>> = { stopped: 0, preparing: 1, ready: 2, stopping: 3, failed: 4 };
 // Listening's own server is kept too (#1396): the settings page shows it, and the state is polled
@@ -107,6 +108,7 @@ const updateDevices = (value: SpeechServerDevices | null | undefined) => {
     speechServers.set("devices", value.devices);
     // Unknown or absent values (an older backend) show nothing extra.
     speechServers.set("builds", { cpu_build: knownBuild(BUILD_STATES.cpu_build, value.cpu_build), gpu_build: knownBuild(BUILD_STATES.gpu_build, value.gpu_build) });
+    speechServers.set("devicesLoaded", true);
 };
 const updateState = (value: Readonly<Record<string, unknown>> | null | undefined) => {
     const current = speechServers.get("state");
@@ -183,6 +185,6 @@ speechServers.poll({ every: 500, fields: ["state"], watch: [voice.atoms.status],
 
 export const useSpeechServers = () => ({
     settings: speechServers.useValue("settings"), state: speechServers.useValue("state"), devices: speechServers.useValue("devices"),
-    builds: speechServers.useValue("builds"), error: speechServers.useValue("error"),
+    builds: speechServers.useValue("builds"), devicesLoaded: speechServers.useValue("devicesLoaded"), error: speechServers.useValue("error"),
     send, updateSettings, updateState, updateDevices, updateError, reset, backendStopped,
 });
