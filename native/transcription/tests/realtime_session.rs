@@ -40,7 +40,7 @@ fn wait_failed(session: &Session, limit: Duration) -> Code {
 fn mic_session_streams_audio_corrects_vocabulary_places_levels_and_records_diagnostics() {
     let asr = FakeAsr::start();
     *asr.behaviour.text.lock().unwrap() = "ねこが鳴く".into();
-    asr.behaviour.realtime_after.store(8, Ordering::SeqCst);
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
     asr.behaviour.realtime_places.store(true, Ordering::SeqCst);
 
     let capture = FakeCapture::new();
@@ -70,6 +70,15 @@ fn mic_session_streams_audio_corrects_vocabulary_places_levels_and_records_diagn
     let ns = session.namespace().expect("ready session has namespace");
     assert!(session.is_current(&ns));
     assert!(!session.is_current("other-namespace"));
+
+    // Wait for loud audio blocks to reach the server, then trigger exactly one utterance so
+    // `realtime_final=1` in diagnostics is deterministic.
+    eventually_or(
+        "audio blocks appended",
+        || asr.appends.load(Ordering::SeqCst) >= 8,
+        || format!("appends={}", asr.appends.load(Ordering::SeqCst)),
+    );
+    asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
 
     // Collect partial and final updates.
     let mut updates = Vec::new();
@@ -130,7 +139,7 @@ fn speaker_session_enables_diarization_carries_speakers_and_tolerates_silence_st
     let asr = FakeAsr::start();
     *asr.behaviour.text.lock().unwrap() = "speaker line".into();
     *asr.behaviour.speakers.lock().unwrap() = json!([{ "speaker": "A", "start_ms": 0, "end_ms": 900 }]);
-    asr.behaviour.realtime_after.store(6, Ordering::SeqCst);
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
 
     let capture = FakeCapture::new();
     capture.set_format(Source::Speaker, 48000, 2);
@@ -146,6 +155,12 @@ fn speaker_session_enables_diarization_carries_speakers_and_tolerates_silence_st
     );
     session.start().unwrap();
     wait_ready(&session);
+    eventually_or(
+        "speaker audio appended",
+        || asr.appends.load(Ordering::SeqCst) >= 4,
+        || format!("appends={}", asr.appends.load(Ordering::SeqCst)),
+    );
+    asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
 
     let mut final_update = None;
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -163,8 +178,7 @@ fn speaker_session_enables_diarization_carries_speakers_and_tolerates_silence_st
     assert_eq!(final_update.speakers, vec!["A".to_string()]);
     assert_eq!(asr.diarization.lock().unwrap()[0], json!({}));
 
-    // Verify pop_update times out cleanly when no further utterance arrives.
-    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
+    // With `realtime_after == 0`, no second utterance is emitted so `pop_update` times out cleanly.
     assert!(session.pop_update(Duration::from_millis(40)).is_none());
 
     assert!(session.close(Duration::from_secs(2)));
@@ -174,7 +188,7 @@ fn speaker_session_enables_diarization_carries_speakers_and_tolerates_silence_st
 #[test]
 fn vocabulary_echo_drops_partial_and_clears_final_with_empty_final_diagnostic() {
     let asr = FakeAsr::start();
-    asr.behaviour.realtime_after.store(6, Ordering::SeqCst);
+    asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
     asr.behaviour.realtime_reads_prompt.store(true, Ordering::SeqCst);
 
     let capture = FakeCapture::new();
@@ -204,6 +218,12 @@ fn vocabulary_echo_drops_partial_and_clears_final_with_empty_final_diagnostic() 
     );
     session.start().unwrap();
     wait_ready(&session);
+    eventually_or(
+        "audio appended before single echo utterance",
+        || asr.appends.load(Ordering::SeqCst) >= 4,
+        || format!("appends={}", asr.appends.load(Ordering::SeqCst)),
+    );
+    asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
 
     let mut seen = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -383,8 +403,9 @@ fn server_faults_and_utterance_timeouts_fail_with_expected_codes() {
     session.start().unwrap();
     assert_eq!(wait_failed(&session, Duration::from_secs(5)), Code::RealtimeAsrTimeout);
 
-    // 4. NeverFinish(1): first utterance succeeds, second times out at `Limits::pending` (120 ms),
-    // well below `Limits::first_result` (10 s).
+    // 4. NeverFinish(1): first utterance succeeds, second times out at `Limits::pending` (1 s),
+    // well below `Limits::first_result` (10 s) while giving loaded CI runners ample margin to read
+    // the first final before the second times out.
     let asr2 = FakeAsr::start();
     asr2.behaviour.realtime_after.store(3, Ordering::SeqCst);
     *asr2.behaviour.realtime_fault.lock().unwrap() = RealtimeFault::NeverFinish(1);
@@ -392,7 +413,7 @@ fn server_faults_and_utterance_timeouts_fail_with_expected_codes() {
     options2.limits = Limits {
         setup: Duration::from_secs(2),
         first_result: Duration::from_secs(10),
-        pending: Duration::from_millis(120),
+        pending: Duration::from_secs(1),
     };
     let session2 = Session::new(
         Source::Mic,
@@ -403,7 +424,7 @@ fn server_faults_and_utterance_timeouts_fail_with_expected_codes() {
     session2.start().unwrap();
     let first = eventually_find_final(&session2);
     assert_eq!(first, "こんにちは");
-    assert_eq!(wait_failed(&session2, Duration::from_secs(2)), Code::RealtimeAsrTimeout);
+    assert_eq!(wait_failed(&session2, Duration::from_secs(4)), Code::RealtimeAsrTimeout);
 }
 
 fn eventually_find_final(session: &Session) -> String {

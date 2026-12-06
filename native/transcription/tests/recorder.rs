@@ -671,37 +671,43 @@ fn vad_path_records_diagnostics_drops_oldest_on_queue_full_and_handles_format_ch
         || format!("remaining outputs={}", outputs.lock().unwrap().len()),
     );
 
-    // Unblock recognizer and let it drain.
+    let transcript_count = || {
+        events.lock().unwrap().iter().filter(|e| matches!(e, Event::Transcript(_))).count()
+    };
+
+    // Unblock recognizer and wait until all 21 transcripts (1 initial + 20 queued after dropping 2)
+    // have been emitted, guaranteeing sample lengths and diagnostics are recorded.
     unblock_tx.send(()).unwrap();
     eventually_or(
         "drained after overflow",
-        || recognized_count.load(Ordering::SeqCst) >= 21,
-        || format!("recognized={}", recognized_count.load(Ordering::SeqCst)),
+        || transcript_count() >= 21,
+        || format!("transcripts={} recognized={}", transcript_count(), recognized_count.load(Ordering::SeqCst)),
     );
 
     // Also exercise Interim (standalone short Limit), then a second Silence cut at the SAME format
     // to verify `Phrases` kept the accumulated interim audio instead of recreating itself.
+    let before_interim = transcript_count();
     outputs.lock().unwrap().push_back(Segments {
         energies: Vec::new(),
         segments: vec![Segment { samples: one_second.clone(), cut: Cut::Limit }],
         noted: Vec::new(),
     });
-    let before_interim = recognized_count.load(Ordering::SeqCst);
     eventually_or(
-        "interim finalize triggered",
-        || recognized_count.load(Ordering::SeqCst) > before_interim,
-        || format!("recognized={}", recognized_count.load(Ordering::SeqCst)),
+        "interim transcript emitted",
+        || transcript_count() > before_interim,
+        || format!("transcripts={}", transcript_count()),
     );
+
+    let before_joined = transcript_count();
     outputs.lock().unwrap().push_back(Segments {
         energies: Vec::new(),
         segments: vec![Segment { samples: one_second, cut: Cut::Silence }],
         noted: Vec::new(),
     });
-    let before_joined = recognized_count.load(Ordering::SeqCst);
     eventually_or(
-        "joined silence finalize triggered",
-        || recognized_count.load(Ordering::SeqCst) > before_joined,
-        || format!("recognized={}", recognized_count.load(Ordering::SeqCst)),
+        "joined silence transcript emitted",
+        || transcript_count() > before_joined,
+        || format!("transcripts={}", transcript_count()),
     );
     // 16000 (prior Limit) + 16000 (Silence) + 12800 (0.8s silence padding at 16 kHz) = 44800.
     // If `Phrases` had been recreated without a format change, only 28800 samples would be sent.
@@ -711,16 +717,16 @@ fn vad_path_records_diagnostics_drops_oldest_on_queue_full_and_handles_format_ch
         "Phrases must keep the prior Limit segment when format is unchanged"
     );
 
+    let before_safety = transcript_count();
     outputs.lock().unwrap().push_back(Segments {
         energies: Vec::new(),
         segments: vec![Segment { samples: long_chunk, cut: Cut::Limit }],
         noted: Vec::new(),
     });
-    let before_safety = recognized_count.load(Ordering::SeqCst);
     eventually_or(
-        "safety-net finalize triggered",
-        || recognized_count.load(Ordering::SeqCst) > before_safety,
-        || format!("recognized={}", recognized_count.load(Ordering::SeqCst)),
+        "safety-net finalize transcript emitted",
+        || transcript_count() > before_safety,
+        || format!("transcripts={}", transcript_count()),
     );
 
     // Change device format mid-stream (48000 Hz stereo): listener recreates segmenter.
@@ -731,7 +737,6 @@ fn vad_path_records_diagnostics_drops_oldest_on_queue_full_and_handles_format_ch
         || format!("created={:?}", *created.lock().unwrap()),
     );
 
-    // Silence after a pause resets segmenter when paused.
     assert!(recorder.stop());
 
     // Check diagnostics logged queue overflow, exact drop count, and exact millisecond timings.

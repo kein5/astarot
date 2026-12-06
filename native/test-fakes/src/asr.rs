@@ -394,7 +394,23 @@ impl FakeAsr {
                     if unfinished {
                         continue;
                     }
-                    let asked = self.behaviour.realtime_announce.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+                    let asked = {
+                        let mut current = self.behaviour.realtime_announce.load(Ordering::SeqCst);
+                        loop {
+                            let Some(next) = current.checked_sub(1) else {
+                                break false;
+                            };
+                            match self.behaviour.realtime_announce.compare_exchange(
+                                current,
+                                next,
+                                Ordering::SeqCst,
+                                Ordering::SeqCst,
+                            ) {
+                                Ok(_) => break true,
+                                Err(observed) => current = observed,
+                            }
+                        }
+                    };
                     if asked || (after > 0 && counted == after) {
                         counted = 0;
                         item += 1;

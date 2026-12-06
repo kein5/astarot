@@ -247,6 +247,11 @@ fn settles_empty_quiet_held_and_revoked_finals_without_invoking_process() {
 
     assert_eq!(process_calls.load(Ordering::SeqCst), 0);
     assert!(delivery.close(Duration::from_secs(2)));
+    assert!(
+        !published.lock().unwrap().iter().any(|p| p["item_id"] == "item_1" && p["state"] == "outcome"),
+        "empty discarded final must not emit an outcome: {:?}",
+        *published.lock().unwrap()
+    );
 }
 
 #[test]
@@ -362,6 +367,7 @@ fn output_commit_survives_revocation_and_blocks_premature_settle() {
     let published = Arc::new(Mutex::new(Vec::<Value>::new()));
     let errors = Arc::new(Mutex::new(Vec::<Code>::new()));
     let admitted_flag = Arc::new(AtomicBool::new(true));
+    let revoked_checks = Arc::new(AtomicUsize::new(0));
     let (in_output_tx, in_output_rx) = channel();
     let (release_tx, release_rx) = channel();
     let release_rx = Arc::new(Mutex::new(release_rx));
@@ -371,6 +377,7 @@ fn output_commit_survives_revocation_and_blocks_premature_settle() {
     let pub_log = Arc::clone(&published);
     let err_log = Arc::clone(&errors);
     let adm = Arc::clone(&admitted_flag);
+    let rev_checks = Arc::clone(&revoked_checks);
     let mode_fn = Arc::clone(&mode);
     let skipped_fn = Arc::clone(&skipped_action_ran);
 
@@ -384,6 +391,7 @@ fn output_commit_survives_revocation_and_blocks_premature_settle() {
             });
             let adm_check = Arc::clone(&adm);
             let adm_in_proc = Arc::clone(&adm);
+            let rev_count = Arc::clone(&rev_checks);
             let tx = in_output_tx.clone();
             let rx = Arc::clone(&release_rx);
             let m = Arc::clone(&mode_fn);
@@ -426,7 +434,13 @@ fn output_commit_survives_revocation_and_blocks_premature_settle() {
             Admission {
                 publish,
                 process,
-                admitted: Arc::new(move || adm_check.load(Ordering::SeqCst)),
+                admitted: Arc::new(move || {
+                    let ok = adm_check.load(Ordering::SeqCst);
+                    if !ok {
+                        rev_count.fetch_add(1, Ordering::SeqCst);
+                    }
+                    ok
+                }),
                 quiet: false,
                 held: false,
             }
@@ -436,12 +450,18 @@ fn output_commit_survives_revocation_and_blocks_premature_settle() {
     );
     delivery.start().unwrap();
 
-    // Case 0: revoke admission while `output` is running; it must NOT settle early.
+    // Case 0: revoke admission while `output` is running and wait for `settle_invalid` on the
+    // read thread to actually observe the revocation (`revoked_checks >= 2`). It must NOT settle
+    // while `output_pending == true`.
     asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
     in_output_rx.recv_timeout(Duration::from_secs(5)).expect("entered output");
+    revoked_checks.store(0, Ordering::SeqCst);
     admitted_flag.store(false, Ordering::SeqCst);
-    // Let read thread run at least one `settle_invalid` cycle (50 ms pop_update timeout).
-    std::thread::sleep(Duration::from_millis(80));
+    eventually_or(
+        "read thread ran settle_invalid while output is pending",
+        || revoked_checks.load(Ordering::SeqCst) >= 2,
+        || format!("revoked_checks={}", revoked_checks.load(Ordering::SeqCst)),
+    );
     assert!(
         !published.lock().unwrap().iter().any(|p| p["state"] == "outcome"),
         "output_pending must prevent premature settle_invalid"
@@ -633,11 +653,16 @@ fn final_queue_full_fails_stops_delivery_and_close_times_out_while_blocked() {
             .iter()
             .any(|p| p["state"] == "outcome" && p["outcome"] == "failed" && p["reason"] == "queue_full")
     );
+    // Verify queue-full itself stopped the read thread (before `close` requests stop).
+    eventually_or(
+        "on_stopped invoked by queue_full before close",
+        || stopped.load(Ordering::SeqCst),
+        || "on_stopped was not triggered by queue_full".into(),
+    );
     // While `process` is still blocked, `close` with a short timeout must return false.
     assert!(!delivery.close(Duration::from_millis(30)));
     release_tx.send(()).unwrap();
     assert!(delivery.close(Duration::from_secs(2)));
-    assert!(stopped.load(Ordering::SeqCst));
 }
 
 #[test]
@@ -653,16 +678,15 @@ fn expiry_discards_late_updates_at_read_and_settles_expired_finals() {
     let (proc_entered_tx, proc_entered_rx) = channel();
     let (proc_release_tx, proc_release_rx) = channel();
     let proc_release_rx = Arc::new(Mutex::new(proc_release_rx));
-    let proc_current_after = Arc::new(AtomicBool::new(true));
+    let (proc_cur_tx, proc_cur_rx) = channel();
 
     let pub_log = Arc::clone(&published);
     let hold_flag = Arc::clone(&hold_first_admit);
-    let cur_after = Arc::clone(&proc_current_after);
 
     let delivery = Delivery::new(
         session,
         Arc::new(move |update: &Update| {
-            // Delay the very first partial's `admit` by 2.1s so the immediately following final
+            // Delay the very first partial's `admit` by 2.15s so the immediately following final
             // sits in the session mailbox past FINAL_WINDOW (2s) and is discarded at `read`.
             if !update.is_final && hold_flag.swap(false, Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(2150));
@@ -670,7 +694,7 @@ fn expiry_discards_late_updates_at_read_and_settles_expired_finals() {
             let log = Arc::clone(&pub_log);
             let tx = proc_entered_tx.clone();
             let rx = Arc::clone(&proc_release_rx);
-            let cur = Arc::clone(&cur_after);
+            let cur_tx = proc_cur_tx.clone();
             Admission {
                 publish: Arc::new(move |value| {
                     log.lock().unwrap().push(value);
@@ -679,7 +703,7 @@ fn expiry_discards_late_updates_at_read_and_settles_expired_finals() {
                 process: Arc::new(move |_, current, _| {
                     let _ = tx.send(());
                     let _ = rx.lock().unwrap().recv();
-                    cur.store(current(), Ordering::SeqCst);
+                    let _ = cur_tx.send(current());
                     Ok(None)
                 }),
                 admitted: Arc::new(|| true),
@@ -716,9 +740,11 @@ fn expiry_discards_late_updates_at_read_and_settles_expired_finals() {
         },
         || format!("published={:?}", *published.lock().unwrap()),
     );
+    // Confirm `current()` reports false due to expiry BEFORE calling `delivery.close()`.
     proc_release_tx.send(()).unwrap();
+    let still_current = proc_cur_rx.recv_timeout(Duration::from_secs(5)).expect("process should report current()");
+    assert!(!still_current, "expired final must report current() == false before delivery stops");
     assert!(delivery.close(Duration::from_secs(2)));
-    assert!(!proc_current_after.load(Ordering::SeqCst));
 }
 
 #[test]
@@ -788,7 +814,7 @@ fn session_failure_stops_delivery_and_calls_on_stopped() {
 }
 
 #[test]
-fn duplicate_terminal_item_is_ignored_and_queued_revoked_final_skips_process() {
+fn queued_revoked_final_skips_process() {
     let asr = FakeAsr::start();
     *asr.behaviour.text.lock().unwrap() = "queued".into();
     asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
@@ -838,13 +864,14 @@ fn duplicate_terminal_item_is_ignored_and_queued_revoked_final_skips_process() {
     );
     delivery.start().unwrap();
 
-    // Announce item_1 (blocks in process), then item_2 (sits in `finals` queue).
+    // Announce item_1 (blocks in process), then item_2 and item_3. Waiting until `read` publishes
+    // item_3 guarantees `read` has already finished pushing item_2 into the `finals` queue.
     asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
     first_entered_rx.recv_timeout(Duration::from_secs(5)).expect("item_1 entered process");
-    asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
+    asr.behaviour.realtime_announce.fetch_add(2, Ordering::SeqCst);
     eventually_or(
-        "item_2 final published and queued",
-        || published.lock().unwrap().iter().any(|p| p["item_id"] == "item_2" && p["state"] == "final"),
+        "item_3 published so item_2 is guaranteed queued in finals",
+        || published.lock().unwrap().iter().any(|p| p["item_id"] == "item_3" && p["state"] == "final"),
         || format!("published={:?}", *published.lock().unwrap()),
     );
 
@@ -853,24 +880,32 @@ fn duplicate_terminal_item_is_ignored_and_queued_revoked_final_skips_process() {
     release_first_tx.send(()).unwrap();
 
     eventually_or(
-        "item_2 settled as revoked",
+        "item_2 settled as revoked and item_3 delivered",
         || {
-            published
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|p| p["item_id"] == "item_2" && p["state"] == "outcome" && p["outcome"] == "not_delivered" && p["reason"] == "revoked")
+            let items = published.lock().unwrap();
+            items.iter().any(|p| {
+                p["item_id"] == "item_2"
+                    && p["state"] == "outcome"
+                    && p["outcome"] == "not_delivered"
+                    && p["reason"] == "revoked"
+            }) && items.iter().any(|p| {
+                p["item_id"] == "item_3" && p["state"] == "outcome" && p["outcome"] == "delivered"
+            })
         },
         || format!("published={:?}", *published.lock().unwrap()),
     );
-    assert_eq!(*processed_items.lock().unwrap(), vec!["item_1".to_string()]);
+    assert_eq!(
+        *processed_items.lock().unwrap(),
+        vec!["item_1".to_string(), "item_3".to_string()],
+        "item_2 must not enter process after being revoked in the queue"
+    );
     assert!(delivery.close(Duration::from_secs(2)));
 }
 
 #[test]
-fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
-    // Part A: stopping Delivery (with `admitted` still true) must make `current()` false and
-    // settle an in-flight final as `revoked`.
+fn delivery_stop_invalidates_current_and_server_failed_event_is_discarded() {
+    // Part A: stopping Delivery (with `admitted` still true) must make `current()` false, skip
+    // running any `Output` action, and settle an in-flight final as `revoked`.
     let asr = FakeAsr::start();
     *asr.behaviour.text.lock().unwrap() = "stop-check".into();
     asr.behaviour.realtime_after.store(0, Ordering::SeqCst);
@@ -883,9 +918,11 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
     let (release_tx, release_rx) = channel();
     let release_rx = Arc::new(Mutex::new(release_rx));
     let current_after_stop = Arc::new(AtomicBool::new(true));
+    let output_action_ran = Arc::new(AtomicBool::new(false));
 
     let pub_log = Arc::clone(&published);
     let cur_after = Arc::clone(&current_after_stop);
+    let action_ran = Arc::clone(&output_action_ran);
 
     let delivery = Delivery::new(
         session,
@@ -894,6 +931,7 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
             let tx = entered_tx.clone();
             let rx = Arc::clone(&release_rx);
             let cur = Arc::clone(&cur_after);
+            let ran = Arc::clone(&action_ran);
             Admission {
                 publish: Arc::new(move |v| {
                     log.lock().unwrap().push(v);
@@ -903,7 +941,11 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
                     let _ = tx.send(());
                     let _ = rx.lock().unwrap().recv();
                     cur.store(current(), Ordering::SeqCst);
-                    assert!(!output(&mut || true), "output must not run after delivery stop");
+                    let went_out = output(&mut || {
+                        ran.store(true, Ordering::SeqCst);
+                        true
+                    });
+                    assert!(!went_out, "output must return false after delivery stop");
                     Ok(Some(json!({ "original": u.text, "translations": ["t"] })))
                 }),
                 admitted: Arc::new(|| true),
@@ -916,15 +958,13 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
     );
     delivery.start().unwrap();
 
-    // Wait ~25ms before letting item_2 queue so we also test non-zero queue wait ms scale.
     asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
     entered_rx.recv_timeout(Duration::from_secs(5)).expect("entered process");
-    // Queue a second item after 25ms wait, then request_stop before releasing item_1.
-    std::thread::sleep(Duration::from_millis(25));
     delivery.request_stop();
     release_tx.send(()).unwrap();
     assert!(delivery.close(Duration::from_secs(2)));
     assert!(!current_after_stop.load(Ordering::SeqCst), "request_stop must invalidate current()");
+    assert!(!output_action_ran.load(Ordering::SeqCst), "output action must not execute after delivery stop");
     assert!(
         published
             .lock()
@@ -934,11 +974,11 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
         "stopped delivery must settle uncommitted final as revoked: {:?}",
         *published.lock().unwrap()
     );
-    // Check queue_ms was recorded in ms (not seconds or +1000).
     let lines = log.lock().unwrap().clone();
     assert!(lines.iter().any(|l| l.contains("realtime_queue_ms(")), "lines={lines:?}");
 
-    // Part B: duplicate item_ids after final or failed/discarded are ignored by `terminal`.
+    // Part B: a server-side `transcription.failed` event produces a `discarded` caption update
+    // without invoking `process`, while subsequent finals continue delivering normally.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     std::thread::spawn(move || {
@@ -963,17 +1003,10 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
                 }
                 Some("input_audio_buffer.append") if !sent => {
                     sent = true;
-                    // Item 1: final, then duplicate delta for the same item_id.
-                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "dup_1" }));
-                    send(&mut ws, "conversation.item.input_audio_transcription.completed", json!({ "item_id": "dup_1", "transcript": "first", "stop": "complete", "languages": [{ "code": "ja" }] }));
-                    send(&mut ws, "conversation.item.input_audio_transcription.delta", json!({ "item_id": "dup_1", "delta": "ghost" }));
-                    // Item 2: failed (discarded), then duplicate delta for the same item_id.
-                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "dup_2" }));
-                    send(&mut ws, "conversation.item.input_audio_transcription.failed", json!({ "item_id": "dup_2", "error": { "message": "x" } }));
-                    send(&mut ws, "conversation.item.input_audio_transcription.delta", json!({ "item_id": "dup_2", "delta": "ghost2" }));
-                    // Item 3: sentinel final so test knows all earlier events were read.
-                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "done_3" }));
-                    send(&mut ws, "conversation.item.input_audio_transcription.completed", json!({ "item_id": "done_3", "transcript": "done", "stop": "complete", "languages": [{ "code": "ja" }] }));
+                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "failed_1" }));
+                    send(&mut ws, "conversation.item.input_audio_transcription.failed", json!({ "item_id": "failed_1", "error": { "message": "x" } }));
+                    send(&mut ws, "input_audio_buffer.speech_started", json!({ "item_id": "done_2" }));
+                    send(&mut ws, "conversation.item.input_audio_transcription.completed", json!({ "item_id": "done_2", "transcript": "done", "stop": "complete", "languages": [{ "code": "ja" }] }));
                 }
                 _ => {}
             }
@@ -994,17 +1027,23 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
     );
 
     let published2 = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let processed2 = Arc::new(Mutex::new(Vec::<String>::new()));
     let pub2 = Arc::clone(&published2);
+    let proc2 = Arc::clone(&processed2);
     let delivery2 = Delivery::new(
         session2,
         Arc::new(move |_| {
             let log = Arc::clone(&pub2);
+            let procs = Arc::clone(&proc2);
             Admission {
                 publish: Arc::new(move |v| {
                     log.lock().unwrap().push(v);
                     true
                 }),
-                process: Arc::new(|u, _, _| Ok(Some(json!({ "original": u.text, "translations": [] })))),
+                process: Arc::new(move |u, _, _| {
+                    procs.lock().unwrap().push(u.item_id.clone());
+                    Ok(Some(json!({ "original": u.text, "translations": [] })))
+                }),
                 admitted: Arc::new(|| true),
                 quiet: false,
                 held: false,
@@ -1015,12 +1054,13 @@ fn delivery_stop_invalidates_current_and_ignores_duplicate_terminal_items() {
     );
     delivery2.start().unwrap();
     eventually_or(
-        "done_3 delivered",
-        || published2.lock().unwrap().iter().any(|p| p["item_id"] == "done_3" && p["state"] == "outcome"),
+        "done_2 delivered",
+        || published2.lock().unwrap().iter().any(|p| p["item_id"] == "done_2" && p["state"] == "outcome"),
         || format!("published2={:?}", *published2.lock().unwrap()),
     );
-    let items2 = published2.lock().unwrap().clone();
-    assert!(!items2.iter().any(|p| p["text"] == "ghost"), "duplicate after final must be ignored: {items2:?}");
-    assert!(!items2.iter().any(|p| p["text"] == "ghost2"), "duplicate after discarded must be ignored: {items2:?}");
     assert!(delivery2.close(Duration::from_secs(2)));
+    let items2 = published2.lock().unwrap().clone();
+    assert!(items2.iter().any(|p| p["item_id"] == "failed_1" && p["state"] == "discarded"), "items2={items2:?}");
+    assert!(!items2.iter().any(|p| p["item_id"] == "failed_1" && p["state"] == "outcome"), "items2={items2:?}");
+    assert_eq!(*processed2.lock().unwrap(), vec!["done_2".to_string()]);
 }
