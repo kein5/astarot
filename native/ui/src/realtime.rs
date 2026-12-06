@@ -260,19 +260,7 @@ impl RealtimeController {
             let sync_lost_state = Arc::clone(&state);
             options.services.adapters.mic_mute.sync_lost = Arc::new(move || {
                 prev_sync_lost();
-                let waker = {
-                    let mut guard = sync_lost_state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.pending_start = false;
-                    if guard.snapshot.phase == RealtimePhase::Starting
-                        && guard.pending_stop_request_id.is_none()
-                    {
-                        guard.snapshot.phase = RealtimePhase::Stopped;
-                    }
-                    guard.waker.clone()
-                };
-                if let Some(waker) = waker {
-                    waker.wake();
-                }
+                handle_mute_sync_lost(&sync_lost_state);
             });
         }
 
@@ -345,11 +333,16 @@ impl RealtimeController {
 
     /// Returns a cloned snapshot of the current realtime pipeline state.
     pub fn snapshot(&self) -> RealtimeSnapshot {
-        self.state
+        let mut snap = self
+            .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .snapshot
-            .clone()
+            .clone();
+        // Gate UI readiness on `Backend::is_ready()` so Start is never offered before
+        // `dispatcher.open()` has opened `WAIT` endpoints or after backend shutdown begins.
+        snap.ready = snap.ready && self.backend.is_ready();
+        snap
     }
 
     /// Returns `true` when `core.init()` has completed and the backend has not begun shutting down.
@@ -873,6 +866,21 @@ fn advance_mic_op_queue(
     guard.sync_mic_selection_pending();
 }
 
+fn handle_mute_sync_lost(state: &Arc<Mutex<SharedState>>) {
+    let waker = {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.pending_start = false;
+        if guard.snapshot.phase == RealtimePhase::Starting && guard.pending_stop_request_id.is_none()
+        {
+            guard.snapshot.phase = RealtimePhase::Stopped;
+        }
+        guard.waker.clone()
+    };
+    if let Some(waker) = waker {
+        waker.wake();
+    }
+}
+
 fn extract_core_mic_generation(result: &Value) -> Option<u64> {
     result
         .get("mic")
@@ -1158,7 +1166,9 @@ fn handle_backend_line(
                 } else {
                     guard.snapshot.mic_active = false;
                     guard.accepting_speech = false;
-                    guard.snapshot.phase = RealtimePhase::Error;
+                    if guard.pending_stop_request_id.is_none() {
+                        guard.snapshot.phase = RealtimePhase::Error;
+                    }
                     guard.snapshot.last_error = Some(if status >= 400 {
                         extract_error_text(status, result)
                     } else {
@@ -1392,21 +1402,6 @@ fn handle_backend_line(
                     && guard.pending_stop_request_id.is_none()
                 {
                     guard.snapshot.phase = RealtimePhase::Stopped;
-                }
-            }
-            "/set/disable/vrc_mic_mute_sync" => {
-                if status == 200
-                    && result.as_bool() == Some(false)
-                    && request_id.is_none()
-                {
-                    // Unsolicited mute-sync disable emitted by core on OSCQuery loss: revoke any
-                    // queued Start before `/run/enable_osc_query` even arrives.
-                    guard.pending_start = false;
-                    if guard.snapshot.phase == RealtimePhase::Starting
-                        && guard.pending_stop_request_id.is_none()
-                    {
-                        guard.snapshot.phase = RealtimePhase::Stopped;
-                    }
                 }
             }
             "/set/enable/vrc_mic_mute_sync" => {
@@ -2178,7 +2173,7 @@ mod tests {
     }
 
     #[test]
-    fn mute_sync_loss_revokes_pending_start_before_osc_query_and_blocks_followup_start() {
+    fn mute_sync_loss_revokes_pending_start_via_sync_lost_hook_without_affecting_normal_disable() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
         let (_dispatcher_keepalive, dispatcher, received) = recording_dispatcher();
@@ -2190,7 +2185,8 @@ mod tests {
             guard.pending_start = true;
         }
 
-        // Core emits `/set/disable/vrc_mic_mute_sync` (unsolicited) before `/run/enable_osc_query`.
+        // Normal user-initiated `/set/disable/vrc_mic_mute_sync` (no request_id) must NOT revoke
+        // a queued Start waiting on mic selection.
         handle_backend_line(
             &json!({
                 "status": 200,
@@ -2203,6 +2199,14 @@ mod tests {
             &shutting_down,
             &dispatcher,
         );
+        assert!(
+            state.lock().unwrap().pending_start,
+            "normal /set/disable/vrc_mic_mute_sync reply must preserve pending_start"
+        );
+
+        // Actual OSCQuery mute-sync loss invokes `mic_mute.sync_lost` synchronously BEFORE any
+        // wire notification (`osc.rs:304`), revoking `pending_start` immediately.
+        handle_mute_sync_lost(&state);
 
         // Even if the in-flight auto-mic reply arrives BEFORE `/run/enable_osc_query`, it must
         // NOT dispatch `/set/enable/transcription_send`.
@@ -2220,7 +2224,7 @@ mod tests {
         );
         assert!(
             received.lock().unwrap().is_empty(),
-            "in-flight mic op reply after mute-sync loss must not dispatch Start"
+            "in-flight mic op reply after sync_lost hook must not dispatch Start"
         );
 
         handle_backend_line(
