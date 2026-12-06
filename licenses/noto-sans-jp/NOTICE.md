@@ -20,7 +20,9 @@ commit `66a36c8c94b1a5d992ee4e7f392fccfe4945767c`, unmodified.
 
 ## Distribution note
 
-The font file is kept unmodified as an external file under `fonts/` and ships
-alongside `OFL.txt` when packaged with the CPUI application. Shipping Tauri
-release packages do not include this file yet while the CPUI binary remains
-disconnected from release packaging (ADR-020).
+The font file is kept unmodified as an external file under `fonts/` and is
+staged by `tools/app_resources.py` into `_internal/fonts/` alongside
+`_internal/licenses/noto-sans-jp/` (`OFL.txt` and `NOTICE.md`) for both Windows
+(ZIP and NSIS installer) and Linux (`tar.gz` and AppImage) packages. The CPUI
+executable (`astarot-app`) remains disconnected from release packaging
+(ADR-020 D5).

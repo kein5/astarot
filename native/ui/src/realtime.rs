@@ -5,6 +5,7 @@
 //! -> VAD/ASR -> translation -> TTS / VRChat OSC chatbox / caption events) without spawning a
 //! sidecar or modifying shipping Tauri behavior. Never auto-starts the microphone on launch.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
@@ -85,6 +86,7 @@ pub struct RealtimeSnapshot {
     pub caption_overlay_enabled: bool,
     pub caption_overlay_open: bool,
     pub caption_overlay_available: bool,
+    pub caption_glyph_rendering: bool,
     pub caption_overlay_note: Option<String>,
     pub caption_updates: u64,
     pub auto_mic_select: bool,
@@ -136,6 +138,7 @@ struct CaptionOverlayState {
     enabled: bool,
     session_active: bool,
     session_epoch: u64,
+    font_path: Option<PathBuf>,
 }
 
 type CaptionOverlaySlot = Arc<Mutex<CaptionOverlayState>>;
@@ -158,10 +161,14 @@ impl RealtimeController {
         mut options: Options,
         overlay_backend: Result<Box<dyn OverlayBackend>, OverlayError>,
     ) -> Arc<Self> {
-        let (overlay_manager, overlay_available, overlay_note) = match overlay_backend {
-            Ok(backend) => (Some(OverlayManager::new(backend)), true, None),
-            Err(err) => (None, false, Some(err.to_string())),
-        };
+        let (overlay_manager, overlay_available, glyph_rendering, overlay_note) =
+            match overlay_backend {
+                Ok(backend) => {
+                    let glyphs = backend.supports_caption_glyph_rendering();
+                    (Some(OverlayManager::new(backend)), true, glyphs, None)
+                }
+                Err(err) => (None, false, false, Some(err.to_string())),
+            };
 
         let initial = RealtimeSnapshot {
             ready: false,
@@ -174,6 +181,7 @@ impl RealtimeController {
             caption_overlay_enabled: overlay_available,
             caption_overlay_open: false,
             caption_overlay_available: overlay_available,
+            caption_glyph_rendering: glyph_rendering,
             caption_overlay_note: overlay_note,
             caption_updates: 0,
             auto_mic_select: true,
@@ -210,6 +218,7 @@ impl RealtimeController {
             enabled: overlay_available,
             session_active: false,
             session_epoch: 0,
+            font_path: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
         let sink_dispatcher: Arc<OnceLock<Weak<Dispatcher>>> = Arc::new(OnceLock::new());
@@ -323,6 +332,16 @@ impl RealtimeController {
     /// Underlying in-process `Config` shared with `SettingsApp`.
     pub fn config(&self) -> Arc<Config> {
         Arc::clone(self.backend.core().config())
+    }
+
+    /// Configures the preferred bundled/user TrueType font path used by the caption overlay's
+    /// dedicated glyph rendering layer.
+    pub fn set_caption_font_path(&self, path: Option<PathBuf>) {
+        let mut overlay = self
+            .caption_overlay
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        overlay.font_path = path;
     }
 
     /// Registers a CPUI `Waker` so background pipeline events trigger an immediate repaint.
@@ -904,6 +923,7 @@ fn push_caption_to_overlay(
         "ASTAROT Caption — {}",
         truncate_chars(caption, MAX_CAPTION_TITLE_CHARS)
     );
+    spec.caption_text = Some(caption.trim().to_string());
 
     // Check `enabled`, `session_active`, `session_epoch`, and `shutting_down` under the same
     // mutex that serializes `hide()` on disable, Stop, and shutdown, so neither a concurrent
@@ -918,6 +938,7 @@ fn push_caption_to_overlay(
         {
             return;
         }
+        spec.font_path = overlay.font_path.clone();
         overlay.manager.as_mut().map(|mgr| mgr.show(&spec))
     };
 
@@ -1560,6 +1581,7 @@ mod tests {
             caption_overlay_enabled: overlay_enabled,
             caption_overlay_open: false,
             caption_overlay_available: true,
+            caption_glyph_rendering: false,
             caption_overlay_note: None,
             caption_updates: 0,
             auto_mic_select: true,
@@ -1597,6 +1619,7 @@ mod tests {
             enabled: overlay_enabled,
             session_active: true,
             session_epoch: 1,
+            font_path: None,
         }));
         (state, overlay, AtomicBool::new(false))
     }
@@ -2248,5 +2271,73 @@ mod tests {
         assert!(!guard.pending_start, "mute sync loss must revoke queued Start");
         assert_eq!(guard.snapshot.phase, RealtimePhase::Stopped);
         assert!(guard.snapshot.mute_sync_notice.is_some());
+    }
+
+    #[test]
+    fn push_caption_populates_both_title_and_glyph_caption_text_and_font_path() {
+        struct CaptureSpecBackend {
+            specs: Arc<Mutex<Vec<OverlayWindowSpec>>>,
+            open: bool,
+        }
+        impl OverlayBackend for CaptureSpecBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                OverlayCapabilities {
+                    always_on_top: true,
+                    frameless: true,
+                    transparent: true,
+                    click_through: true,
+                    skip_taskbar: true,
+                    programmatic_placement: true,
+                }
+            }
+            fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.open = true;
+                self.specs.lock().unwrap().push(spec.clone());
+                Ok(())
+            }
+            fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.specs.lock().unwrap().push(spec.clone());
+                Ok(())
+            }
+            fn set_click_through(&mut self, _k: OverlayKind, _e: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _k: OverlayKind) -> Result<(), OverlayError> {
+                self.open = false;
+                Ok(())
+            }
+            fn is_open(&self, _k: OverlayKind) -> bool {
+                self.open
+            }
+            fn supports_caption_glyph_rendering(&self) -> bool {
+                true
+            }
+        }
+
+        let specs = Arc::new(Mutex::new(Vec::new()));
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(true, shows);
+        let font_path = PathBuf::from("fonts/NotoSansJP[wght].ttf");
+        {
+            let mut guard = overlay.lock().unwrap();
+            guard.manager = Some(OverlayManager::new(
+                Box::new(CaptureSpecBackend {
+                    specs: Arc::clone(&specs),
+                    open: false,
+                }) as Box<dyn OverlayBackend>,
+            ));
+            guard.font_path = Some(font_path.clone());
+        }
+
+        push_caption_to_overlay("  こんにちは / Hello  ", Some(1), &state, &overlay, &shutting_down);
+
+        let captured = specs.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert!(captured[0].title.contains("こんにちは / Hello"));
+        assert_eq!(
+            captured[0].caption_text.as_deref(),
+            Some("こんにちは / Hello")
+        );
+        assert_eq!(captured[0].font_path.as_deref(), Some(font_path.as_path()));
     }
 }

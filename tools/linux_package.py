@@ -25,7 +25,10 @@ RUNTIME = ('astarot',
            '_internal/build/speechcpp/speech', '_internal/build/speechcpp/bundle.json',
            '_internal/build/speechcpp-cpu/speech', '_internal/build/speechcpp-cpu/bundle.json',
            '_internal/licenses/VRCT/LICENSE', '_internal/licenses/VRCT/NOTICE.md',
-           '_internal/licenses/rust/crates.json', '_internal/licenses/rust/README.md')
+           '_internal/licenses/rust/crates.json', '_internal/licenses/rust/README.md',
+           '_internal/fonts/NotoSansJP[wght].ttf',
+           '_internal/licenses/noto-sans-jp/NOTICE.md',
+           '_internal/licenses/noto-sans-jp/OFL.txt')
 
 
 def check_tree(root, *, require_runtime=False, allow_directory_links=False):

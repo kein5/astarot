@@ -104,6 +104,18 @@ class AppResourcesTests(unittest.TestCase):
         (build / "sudachi/system.dic").unlink()
         self.assertEqual(app_resources.stage(self.output, "windows", build, ROOT), ["build/sudachi/system.dic"])
 
+    def test_bundled_noto_sans_jp_font_and_ofl_notices_are_staged_for_windows_and_linux(self):
+        for platform in ("windows", "linux"):
+            self.assertIn("fonts/NotoSansJP[wght].ttf", app_resources.required(platform))
+            self.assertIn("licenses/noto-sans-jp/NOTICE.md", app_resources.required(platform))
+            self.assertIn("licenses/noto-sans-jp/OFL.txt", app_resources.required(platform))
+            output = self.base / f"font_stage_{platform}"
+            absent = app_resources.stage(output, platform, _build(self.base / f"b_{platform}", platform), ROOT)
+            self.assertEqual(absent, [])
+            self.assertTrue((output / "fonts/NotoSansJP[wght].ttf").is_file())
+            self.assertTrue((output / "licenses/noto-sans-jp/NOTICE.md").is_file())
+            self.assertTrue((output / "licenses/noto-sans-jp/OFL.txt").is_file())
+
     def test_a_missing_engine_is_reported(self):
         build = self.base / "build"
         build.mkdir()

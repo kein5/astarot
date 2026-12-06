@@ -1,15 +1,15 @@
-//! Linux OS-native overlay backend (X11 override-redirect + SHAPE click-through, and explicit
-//! `OverlayError::Unsupported` reporting for Wayland layer-shell).
+//! Linux OS-native overlay backends:
+//! 1. **Wayland layer-shell (`zwlr_layer_shell_v1`)** in [`crate::wayland`] for wlroots-based
+//!    compositors and KDE Plasma 6 / KWin.
+//! 2. **X11 override-redirect + SHAPE click-through** ([`X11OverlayBackend`]) for native X11
+//!    sessions and as an XWayland fallback on Wayland compositors lacking `zwlr_layer_shell_v1`
+//!    (such as GNOME / Mutter).
 //!
-//! Within the repository's existing workspace dependencies (`x11rb = "=0.14.0"` with `shape`),
-//! X11 override-redirect windows support frameless placement, EWMH topmost/skip-taskbar hints,
-//! opacity, optional 32-bit ARGB visuals (when a compositor exposes a 32-bit TrueColor visual),
-//! and click-through input masks via the X11 SHAPE extension.
-//!
-//! Wayland layer-shell (`zwlr_layer_shell_v1`) requires direct `wayland-client` and
-//! `wayland-protocols-wlr` surface integration (which are neither workspace dependencies nor
-//! exposed by `cpui 0.1.3`), so pure Wayland sessions explicitly return
-//! [`OverlayError::Unsupported`].
+//! Both backends share [`crate::caption::CaptionRenderer`] to rasterize caption text directly into
+//! the overlay window client area. On X11, pixels are uploaded via pure-Rust `x11rb` `put_image`
+//! (`ImageFormat::Z_PIXMAP`) into the overlay's 32-bit ARGB window (or flattened to 24-bit BGRX
+//! when the X server exposes no 32-bit TrueColor visual), avoiding any C `libxcb`/`libX11`/Cairo
+//! runtime dependency.
 
 use std::collections::BTreeMap;
 
@@ -17,29 +17,35 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::shape;
 use x11rb::protocol::xproto::{
     self, AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ColormapAlloc, ConfigureWindowAux,
-    ConnectionExt, CreateWindowAux, PropMode, Rectangle, VisualClass, Visualid, Window,
-    WindowClass,
+    ConnectionExt, CreateGCAux, CreateWindowAux, ImageFormat, PropMode, Rectangle, VisualClass,
+    Visualid, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use crate::caption::{CaptionRenderer, CaptionSurface};
+use crate::wayland::{
+    WAYLAND_LAYER_SHELL_PROTOCOL_MISSING, WaylandConnectError, WaylandOverlayBackend,
+};
 use crate::{
     OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec,
     validate_spec_against_capabilities,
 };
 
-/// Explicit reason returned when Wayland layer-shell overlays are requested under the current
-/// dependency set.
-pub const WAYLAND_LAYER_SHELL_UNSUPPORTED: &str =
-    "wayland layer-shell (zwlr_layer_shell_v1) is not implemented in the current workspace dependency set";
+/// Explicit reason returned when Wayland layer-shell overlays are unavailable on the compositor
+/// (kept as an alias for backwards compatibility).
+pub const WAYLAND_LAYER_SHELL_UNSUPPORTED: &str = WAYLAND_LAYER_SHELL_PROTOCOL_MISSING;
 
 /// Detected Linux display session type used to choose an overlay backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinuxDisplaySession {
-    /// X11 or XWayland (`DISPLAY` is available).
-    X11,
+    /// Both `WAYLAND_DISPLAY` and `DISPLAY` are set: try native Wayland `zwlr_layer_shell_v1`
+    /// first (wlroots / KDE), falling back to XWayland (`DISPLAY`) on GNOME / Mutter.
+    WaylandWithX11Fallback,
     /// Pure Wayland (`WAYLAND_DISPLAY` is set without `DISPLAY`).
     WaylandOnly,
+    /// Pure X11 (`DISPLAY` is set without `WAYLAND_DISPLAY`).
+    X11,
     /// Neither `DISPLAY` nor `WAYLAND_DISPLAY` is set (headless).
     Headless,
 }
@@ -51,12 +57,11 @@ pub fn detect_display_session(
 ) -> LinuxDisplaySession {
     let has_x11 = display.is_some_and(|v| !v.trim().is_empty());
     let has_wayland = wayland_display.is_some_and(|v| !v.trim().is_empty());
-    if has_x11 {
-        LinuxDisplaySession::X11
-    } else if has_wayland {
-        LinuxDisplaySession::WaylandOnly
-    } else {
-        LinuxDisplaySession::Headless
+    match (has_wayland, has_x11) {
+        (true, true) => LinuxDisplaySession::WaylandWithX11Fallback,
+        (true, false) => LinuxDisplaySession::WaylandOnly,
+        (false, true) => LinuxDisplaySession::X11,
+        (false, false) => LinuxDisplaySession::Headless,
     }
 }
 
@@ -105,17 +110,21 @@ impl X11Atoms {
 
 struct X11WindowEntry {
     window: Window,
+    gc: xproto::Gcontext,
+    depth: u8,
     colormap: Option<xproto::Colormap>,
     spec: OverlayWindowSpec,
 }
 
-/// Real X11 override-redirect overlay backend built on `x11rb` + X11 SHAPE extension.
+/// Real X11 override-redirect overlay backend built on `x11rb` + X11 SHAPE extension + shared
+/// software caption glyph rendering.
 pub struct X11OverlayBackend {
     conn: RustConnection,
     screen_num: usize,
     argb_visual: Option<Visualid>,
     capabilities: OverlayCapabilities,
     atoms: X11Atoms,
+    renderer: CaptionRenderer,
     windows: BTreeMap<OverlayKind, X11WindowEntry>,
 }
 
@@ -149,6 +158,7 @@ impl X11OverlayBackend {
             argb_visual,
             capabilities,
             atoms,
+            renderer: CaptionRenderer::new(),
             windows: BTreeMap::new(),
         })
     }
@@ -261,14 +271,41 @@ impl X11OverlayBackend {
         Ok(())
     }
 
-    fn create_checked_window(&self, spec: &OverlayWindowSpec) -> Result<X11WindowEntry, OverlayError> {
+    fn upload_caption_if_present(
+        &mut self,
+        win: Window,
+        gc: xproto::Gcontext,
+        depth: u8,
+        spec: &OverlayWindowSpec,
+    ) -> Result<(), OverlayError> {
+        let Some(caption_text) = spec.caption_text.as_deref() else {
+            return Ok(());
+        };
+        let surface = self.renderer.render_caption(
+            caption_text,
+            spec.bounds.width.max(1),
+            spec.bounds.height.max(1),
+            spec.opacity,
+            spec.transparent && depth == 32,
+            spec.font_path.as_deref(),
+        );
+        upload_surface_x11(&self.conn, win, gc, depth, &surface)
+    }
+
+    fn create_checked_window(
+        &mut self,
+        spec: &OverlayWindowSpec,
+    ) -> Result<X11WindowEntry, OverlayError> {
         let screen = &self.conn.setup().roots[self.screen_num];
+        let root = screen.root;
+        let root_depth = screen.root_depth;
+        let root_visual = screen.root_visual;
         let win = self
             .conn
             .generate_id()
             .map_err(|e| OverlayError::Backend(format!("x11 generate_id: {e}")))?;
 
-        let (depth, visual, colormap) = if spec.transparent
+        let (create_depth, pixel_depth, visual, colormap) = if spec.transparent
             && let Some(argb_visual) = self.argb_visual
         {
             let cm = self
@@ -276,13 +313,13 @@ impl X11OverlayBackend {
                 .generate_id()
                 .map_err(|e| OverlayError::Backend(format!("x11 colormap id: {e}")))?;
             self.conn
-                .create_colormap(ColormapAlloc::NONE, cm, screen.root, argb_visual)
+                .create_colormap(ColormapAlloc::NONE, cm, root, argb_visual)
                 .map_err(|e| OverlayError::Backend(format!("x11 create_colormap send: {e}")))?
                 .check()
                 .map_err(|e| OverlayError::Backend(format!("x11 create_colormap reply: {e}")))?;
-            (32_u8, argb_visual, Some(cm))
+            (32_u8, 32_u8, argb_visual, Some(cm))
         } else {
-            (x11rb::COPY_DEPTH_FROM_PARENT, screen.root_visual, None)
+            (x11rb::COPY_DEPTH_FROM_PARENT, root_depth, root_visual, None)
         };
 
         let mut aux = CreateWindowAux::new()
@@ -301,9 +338,9 @@ impl X11OverlayBackend {
         let create_res = self
             .conn
             .create_window(
-                depth,
+                create_depth,
                 win,
-                screen.root,
+                root,
                 x,
                 y,
                 width,
@@ -327,8 +364,28 @@ impl X11OverlayBackend {
             return Err(err);
         }
 
+        let gc = match self.conn.generate_id() {
+            Ok(id) => id,
+            Err(err) => {
+                let _ = self.conn.destroy_window(win);
+                if let Some(cm) = colormap {
+                    let _ = self.conn.free_colormap(cm);
+                }
+                let _ = self.conn.flush();
+                return Err(OverlayError::Backend(format!("x11 gc id: {err}")));
+            }
+        };
+
         let setup_res = self
-            .apply_properties(win, spec)
+            .conn
+            .create_gc(gc, win, &CreateGCAux::new())
+            .map_err(|e| OverlayError::Backend(format!("x11 create_gc send: {e}")))
+            .and_then(|cookie| {
+                cookie
+                    .check()
+                    .map_err(|e| OverlayError::Backend(format!("x11 create_gc reply: {e}")))
+            })
+            .and_then(|()| self.apply_properties(win, spec))
             .and_then(|()| {
                 self.apply_input_shape(win, spec.bounds.width, spec.bounds.height, spec.click_through)
             })
@@ -339,6 +396,7 @@ impl X11OverlayBackend {
                     .check()
                     .map_err(|e| OverlayError::Backend(format!("x11 map_window reply: {e}")))
             })
+            .and_then(|()| self.upload_caption_if_present(win, gc, pixel_depth, spec))
             .and_then(|()| {
                 self.conn
                     .flush()
@@ -346,6 +404,7 @@ impl X11OverlayBackend {
             });
 
         if let Err(err) = setup_res {
+            let _ = self.conn.free_gc(gc);
             let _ = self.conn.destroy_window(win);
             if let Some(cm) = colormap {
                 let _ = self.conn.free_colormap(cm);
@@ -356,12 +415,15 @@ impl X11OverlayBackend {
 
         Ok(X11WindowEntry {
             window: win,
+            gc,
+            depth: pixel_depth,
             colormap,
             spec: spec.clone(),
         })
     }
 
     fn destroy_entry(&self, entry: &X11WindowEntry) -> Result<(), OverlayError> {
+        let _ = self.conn.free_gc(entry.gc);
         let destroy_res = self
             .conn
             .destroy_window(entry.window)
@@ -393,6 +455,7 @@ impl Drop for X11OverlayBackend {
     fn drop(&mut self) {
         let entries = std::mem::take(&mut self.windows);
         for (_, entry) in entries {
+            let _ = self.conn.free_gc(entry.gc);
             let _ = self.conn.destroy_window(entry.window);
             if let Some(cm) = entry.colormap {
                 let _ = self.conn.free_colormap(cm);
@@ -417,10 +480,10 @@ impl OverlayBackend for X11OverlayBackend {
     }
 
     fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
-        let Some((win, prev_transparent)) = self
+        let Some((win, gc, depth, prev_transparent)) = self
             .windows
             .get(&spec.kind)
-            .map(|entry| (entry.window, entry.spec.transparent))
+            .map(|entry| (entry.window, entry.gc, entry.depth, entry.spec.transparent))
         else {
             return Err(OverlayError::NotOpen(spec.kind));
         };
@@ -460,6 +523,7 @@ impl OverlayBackend for X11OverlayBackend {
             })?;
         self.apply_properties(win, spec)?;
         self.apply_input_shape(win, spec.bounds.width, spec.bounds.height, spec.click_through)?;
+        self.upload_caption_if_present(win, gc, depth, spec)?;
         self.conn
             .flush()
             .map_err(|e| OverlayError::Backend(format!("x11 flush: {e}")))?;
@@ -500,6 +564,65 @@ impl OverlayBackend for X11OverlayBackend {
     fn is_open(&self, kind: OverlayKind) -> bool {
         self.windows.contains_key(&kind)
     }
+
+    fn supports_caption_glyph_rendering(&self) -> bool {
+        true
+    }
+}
+
+/// Uploads a [`CaptionSurface`] to an X11 window via `PutImage(Z_PIXMAP)` in horizontal bands
+/// sized safely below `maximum_request_bytes`.
+fn upload_surface_x11(
+    conn: &RustConnection,
+    win: Window,
+    gc: xproto::Gcontext,
+    depth: u8,
+    surface: &CaptionSurface,
+) -> Result<(), OverlayError> {
+    if depth != 32 && depth != 24 {
+        return Ok(());
+    }
+    let width = u16::try_from(surface.width)
+        .map_err(|_| OverlayError::Backend("x11 surface width overflow".to_string()))?;
+    let stride = surface.stride();
+    let max_bytes = conn.maximum_request_bytes().saturating_sub(64).max(stride);
+    let rows_per_chunk = (max_bytes / stride).max(1) as u32;
+
+    let opaque_buf;
+    let pixels: &[u8] = if depth == 32 {
+        &surface.pixels_bgra
+    } else {
+        opaque_buf = surface.to_opaque_bgrx([18, 20, 26]);
+        &opaque_buf
+    };
+
+    let mut row = 0_u32;
+    while row < surface.height {
+        let chunk_rows = rows_per_chunk.min(surface.height - row);
+        let chunk_h = u16::try_from(chunk_rows)
+            .map_err(|_| OverlayError::Backend("x11 chunk height overflow".to_string()))?;
+        let dst_y = i16::try_from(row)
+            .map_err(|_| OverlayError::Backend("x11 chunk y overflow".to_string()))?;
+        let start = (row as usize) * stride;
+        let end = start + (chunk_rows as usize) * stride;
+        conn.put_image(
+            ImageFormat::Z_PIXMAP,
+            win,
+            gc,
+            width,
+            chunk_h,
+            0,
+            dst_y,
+            0,
+            depth,
+            &pixels[start..end],
+        )
+        .map_err(|e| OverlayError::Backend(format!("x11 put_image send: {e}")))?
+        .check()
+        .map_err(|e| OverlayError::Backend(format!("x11 put_image reply: {e}")))?;
+        row += chunk_rows;
+    }
+    Ok(())
 }
 
 fn find_argb_visual(screen: &xproto::Screen) -> Option<Visualid> {
@@ -512,37 +635,72 @@ fn find_argb_visual(screen: &xproto::Screen) -> Option<Visualid> {
         .map(|visual| visual.visual_id)
 }
 
-/// Selects the default Linux overlay backend based on the active display environment:
-/// - X11 (`DISPLAY` present): connects [`X11OverlayBackend`].
-/// - Pure Wayland (`WAYLAND_DISPLAY` only): explicitly returns [`OverlayError::Unsupported`].
-/// - Headless: explicitly returns [`OverlayError::Unsupported`].
-pub fn default_linux_backend() -> Result<Box<dyn OverlayBackend>, OverlayError> {
-    let display = std::env::var("DISPLAY").ok();
-    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
-    match detect_display_session(display.as_deref(), wayland.as_deref()) {
-        LinuxDisplaySession::X11 => Ok(Box::new(X11OverlayBackend::connect()?)),
+/// Deterministic backend selector shared by [`default_linux_backend`] and unit tests.
+fn select_linux_backend<W, X>(
+    session: LinuxDisplaySession,
+    connect_wayland: W,
+    connect_x11: X,
+) -> Result<Box<dyn OverlayBackend>, OverlayError>
+where
+    W: FnOnce() -> Result<Box<dyn OverlayBackend>, WaylandConnectError>,
+    X: FnOnce() -> Result<Box<dyn OverlayBackend>, OverlayError>,
+{
+    match session {
+        LinuxDisplaySession::WaylandWithX11Fallback => match connect_wayland() {
+            Ok(backend) => Ok(backend),
+            Err(WaylandConnectError::LayerShellUnsupported)
+            | Err(WaylandConnectError::Backend(_)) => connect_x11(),
+        },
         LinuxDisplaySession::WaylandOnly => {
-            Err(OverlayError::Unsupported(WAYLAND_LAYER_SHELL_UNSUPPORTED))
+            connect_wayland().map_err(WaylandConnectError::into_overlay_error)
         }
+        LinuxDisplaySession::X11 => connect_x11(),
         LinuxDisplaySession::Headless => Err(OverlayError::Unsupported(
             "no Linux display server (DISPLAY / WAYLAND_DISPLAY unset)",
         )),
     }
 }
 
+/// Selects the default Linux overlay backend based on the active display environment:
+/// - Wayland + XWayland (`WAYLAND_DISPLAY` and `DISPLAY` both set): tries native Wayland
+///   `zwlr_layer_shell_v1` first (wlroots / KDE Plasma 6); if the compositor lacks
+///   `zwlr_layer_shell_v1` (e.g. GNOME / Mutter), falls back to [`X11OverlayBackend`].
+/// - Pure Wayland (`WAYLAND_DISPLAY` only): connects [`WaylandOverlayBackend`], or returns
+///   [`OverlayError::Unsupported`] when `zwlr_layer_shell_v1` is absent.
+/// - Pure X11 (`DISPLAY` only): connects [`X11OverlayBackend`].
+/// - Headless: returns [`OverlayError::Unsupported`].
+pub fn default_linux_backend() -> Result<Box<dyn OverlayBackend>, OverlayError> {
+    let display = std::env::var("DISPLAY").ok();
+    let wayland = std::env::var("WAYLAND_DISPLAY").ok();
+    let session = detect_display_session(display.as_deref(), wayland.as_deref());
+    select_linux_backend(
+        session,
+        || {
+            WaylandOverlayBackend::connect()
+                .map(|backend| Box::new(backend) as Box<dyn OverlayBackend>)
+        },
+        || {
+            X11OverlayBackend::connect()
+                .map(|backend| Box::new(backend) as Box<dyn OverlayBackend>)
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NoopOverlayBackend;
+    use crate::wayland::WAYLAND_OVERLAY_CAPABILITIES;
 
     #[test]
-    fn detect_display_session_distinguishes_x11_wayland_and_headless() {
+    fn detect_display_session_distinguishes_wayland_x11_and_headless() {
         assert_eq!(
             detect_display_session(Some(":0"), None),
             LinuxDisplaySession::X11
         );
         assert_eq!(
             detect_display_session(Some(":0"), Some("wayland-0")),
-            LinuxDisplaySession::X11
+            LinuxDisplaySession::WaylandWithX11Fallback
         );
         assert_eq!(
             detect_display_session(None, Some("wayland-0")),
@@ -555,6 +713,48 @@ mod tests {
         assert_eq!(
             detect_display_session(None, None),
             LinuxDisplaySession::Headless
+        );
+    }
+
+    #[test]
+    fn select_linux_backend_prefers_wayland_layer_shell_and_falls_back_on_gnome() {
+        // wlroots / KDE: Wayland layer-shell succeeds, X11 is never probed.
+        let mut x11_called = false;
+        let res = select_linux_backend(
+            LinuxDisplaySession::WaylandWithX11Fallback,
+            || Ok(Box::new(NoopOverlayBackend::with_capabilities(WAYLAND_OVERLAY_CAPABILITIES))),
+            || {
+                x11_called = true;
+                Ok(Box::new(NoopOverlayBackend::with_capabilities(WAYLAND_OVERLAY_CAPABILITIES)))
+            },
+        );
+        assert!(res.is_ok());
+        assert!(!x11_called, "X11 must not be probed when Wayland layer-shell succeeds");
+
+        // GNOME / Mutter with XWayland: Wayland lacks zwlr_layer_shell_v1 -> falls back to X11.
+        let mut x11_fallback_called = false;
+        let res = select_linux_backend(
+            LinuxDisplaySession::WaylandWithX11Fallback,
+            || Err(WaylandConnectError::LayerShellUnsupported),
+            || {
+                x11_fallback_called = true;
+                Ok(Box::new(NoopOverlayBackend::with_capabilities(WAYLAND_OVERLAY_CAPABILITIES)))
+            },
+        );
+        assert!(res.is_ok());
+        assert!(x11_fallback_called, "GNOME/Mutter must fall back to XWayland");
+
+        // Pure Wayland GNOME without XWayland -> explicit OverlayError::Unsupported.
+        let err = select_linux_backend(
+            LinuxDisplaySession::WaylandOnly,
+            || Err(WaylandConnectError::LayerShellUnsupported),
+            || unreachable!("X11 must not run in pure Wayland"),
+        )
+        .err()
+        .expect("pure Wayland without layer-shell must error");
+        assert_eq!(
+            err,
+            OverlayError::Unsupported(WAYLAND_LAYER_SHELL_PROTOCOL_MISSING)
         );
     }
 

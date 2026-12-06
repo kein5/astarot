@@ -1632,6 +1632,7 @@ mod tests {
             caption_overlay_enabled: false,
             caption_overlay_open: false,
             caption_overlay_available: false,
+            caption_glyph_rendering: false,
             caption_overlay_note: None,
             caption_updates: 0,
             auto_mic_select: true,

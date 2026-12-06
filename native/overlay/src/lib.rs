@@ -16,9 +16,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 
+pub mod caption;
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "linux")]
+pub mod wayland;
 #[cfg(windows)]
 pub mod windows;
 
@@ -65,6 +69,12 @@ pub struct OverlayWindowSpec {
     pub click_through: bool,
     pub skip_taskbar: bool,
     pub opacity: f32,
+    /// Optional caption text rendered directly into the overlay client area by the dedicated
+    /// glyph rendering layer (`crate::caption`). Coexists with [`Self::title`].
+    pub caption_text: Option<String>,
+    /// Optional path to a bundled or user-selected TrueType/OpenType font file for caption glyph
+    /// rendering (falls back to bundled discovery and OS Japanese fonts when `None`).
+    pub font_path: Option<PathBuf>,
 }
 
 impl OverlayWindowSpec {
@@ -80,6 +90,8 @@ impl OverlayWindowSpec {
             click_through: true,
             skip_taskbar: true,
             opacity: 1.0,
+            caption_text: None,
+            font_path: None,
         }
     }
 
@@ -95,6 +107,8 @@ impl OverlayWindowSpec {
             click_through: false,
             skip_taskbar: true,
             opacity: 1.0,
+            caption_text: None,
+            font_path: None,
         }
     }
 
@@ -110,7 +124,23 @@ impl OverlayWindowSpec {
             click_through: true,
             skip_taskbar: true,
             opacity: 1.0,
+            caption_text: None,
+            font_path: None,
         }
+    }
+
+    /// Sets the caption body text rendered into the overlay window client area.
+    #[must_use]
+    pub fn with_caption_text(mut self, text: impl Into<String>) -> Self {
+        self.caption_text = Some(text.into());
+        self
+    }
+
+    /// Sets an explicit font file path for caption glyph rendering.
+    #[must_use]
+    pub fn with_font_path(mut self, path: PathBuf) -> Self {
+        self.font_path = Some(path);
+        self
     }
 }
 
@@ -177,6 +207,12 @@ pub trait OverlayBackend: Send {
     fn set_click_through(&mut self, kind: OverlayKind, enabled: bool) -> Result<(), OverlayError>;
     fn close(&mut self, kind: OverlayKind) -> Result<(), OverlayError>;
     fn is_open(&self, kind: OverlayKind) -> bool;
+
+    /// Returns `true` when this backend renders [`OverlayWindowSpec::caption_text`] directly into
+    /// the overlay client area using the shared glyph rendering layer.
+    fn supports_caption_glyph_rendering(&self) -> bool {
+        false
+    }
 }
 
 impl OverlayBackend for Box<dyn OverlayBackend> {
@@ -203,6 +239,10 @@ impl OverlayBackend for Box<dyn OverlayBackend> {
     fn is_open(&self, kind: OverlayKind) -> bool {
         (**self).is_open(kind)
     }
+
+    fn supports_caption_glyph_rendering(&self) -> bool {
+        (**self).supports_caption_glyph_rendering()
+    }
 }
 
 /// Constructs the OS-native overlay backend for the current platform, or returns an explicit
@@ -219,7 +259,7 @@ pub fn default_overlay_backend() -> Result<Box<dyn OverlayBackend>, OverlayError
     #[cfg(not(any(windows, target_os = "linux")))]
     {
         Err(OverlayError::Unsupported(
-            "OS-native overlay backend is only implemented for Windows and Linux X11",
+            "OS-native overlay backend is only implemented for Windows and Linux (Wayland layer-shell / X11)",
         ))
     }
 }

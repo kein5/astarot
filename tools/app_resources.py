@@ -40,6 +40,12 @@ SPEECH_BUNDLES = {'windows': ('speechcpp',), 'linux': ('speechcpp', 'speechcpp-c
 # The readings' dictionary and the texts its license asks to ship with it (sudachi_dictionary.py).
 SUDACHI_FILES = ('system.dic', 'LEGAL', 'LICENSE-2.0.txt', 'dictionary.json')
 
+# Bundled Japanese UI typeface for the CPUI desktop interface and caption overlay (SIL OFL 1.1;
+# ADR-020 D5 staging). Staged into `_internal` alongside its license texts for both Windows
+# (ZIP / NSIS) and Linux (tar.gz / AppImage) while the CPUI binary stays out of release packaging.
+BUNDLED_FONT_FILES = ('fonts/NotoSansJP[wght].ttf',)
+BUNDLED_FONT_LICENSE_FILES = ('licenses/noto-sans-jp/NOTICE.md', 'licenses/noto-sans-jp/OFL.txt')
+
 
 def _exe(name, platform):
     return f'{name}.exe' if platform == 'windows' else name
@@ -57,6 +63,9 @@ def required(platform):
     # The readings' SudachiDict with the license texts it ships with (sudachi_dictionary.py;
     # decision 3, issue #924). Without it messages have no readings, as in 0.5.0.
     names += [f'build/sudachi/{name}' for name in SUDACHI_FILES]
+    # Bundled Noto Sans JP font and its SIL OFL 1.1 license/notice (ADR-020 D5 staging).
+    names += list(BUNDLED_FONT_FILES)
+    names += list(BUNDLED_FONT_LICENSE_FILES)
     if platform == 'windows':
         names.append('licenses/nscurl/LICENSE.md')
     else:
@@ -68,6 +77,14 @@ def pairs(platform, build=ROOT / 'build', root=ROOT):
     """(source file, path inside `_internal`) for everything `stage` copies."""
     build, root = Path(build), Path(root)
     result = [(root / 'LICENSE', 'licenses/VRCT/LICENSE'), (root / 'NOTICE.md', 'licenses/VRCT/NOTICE.md')]
+    fonts_dir = root / 'fonts'
+    if fonts_dir.is_dir():
+        result += [(file, f'fonts/{file.relative_to(fonts_dir).as_posix()}')
+                   for file in sorted(fonts_dir.rglob('*')) if file.is_file()]
+    noto_licenses = root / 'licenses/noto-sans-jp'
+    if noto_licenses.is_dir():
+        result += [(file, f'licenses/noto-sans-jp/{file.relative_to(noto_licenses).as_posix()}')
+                   for file in sorted(noto_licenses.rglob('*')) if file.is_file()]
     rust = build / 'licenses/rust'
     if rust.is_dir():
         result += [(file, f'licenses/rust/{file.relative_to(rust).as_posix()}')
