@@ -826,6 +826,9 @@ fn queued_revoked_final_skips_process() {
     let (first_entered_tx, first_entered_rx) = channel();
     let (release_first_tx, release_first_rx) = channel();
     let release_first_rx = Arc::new(Mutex::new(release_first_rx));
+    let (read_blocked_tx, read_blocked_rx) = channel();
+    let (release_read_tx, release_read_rx) = channel();
+    let release_read_rx = Arc::new(Mutex::new(release_read_rx));
     let second_admitted = Arc::new(AtomicBool::new(true));
 
     let pub_log = Arc::clone(&published);
@@ -839,11 +842,20 @@ fn queued_revoked_final_skips_process() {
             let proc_items = Arc::clone(&proc_log);
             let tx = first_entered_tx.clone();
             let rx = Arc::clone(&release_first_rx);
+            let read_tx = read_blocked_tx.clone();
+            let read_rx = Arc::clone(&release_read_rx);
             let is_second = update.item_id == "item_2";
             let adm_flag = Arc::clone(&second_adm);
             Admission {
                 publish: Arc::new(move |value| {
+                    let block_read = value["item_id"] == "item_3" && value["state"] == "final";
                     log.lock().unwrap().push(value);
+                    if block_read {
+                        // Hold `Delivery::read` here so `settle_invalid` cannot remove `item_2`
+                        // before `Delivery::translate` pops `item_2` and hits its `!current()` guard.
+                        let _ = read_tx.send(());
+                        let _ = read_rx.lock().unwrap().recv();
+                    }
                     true
                 }),
                 process: Arc::new(move |u, _, _| {
@@ -864,31 +876,37 @@ fn queued_revoked_final_skips_process() {
     );
     delivery.start().unwrap();
 
-    // Announce item_1 (blocks in process), then item_2 and item_3. Waiting until `read` publishes
-    // item_3 guarantees `read` has already finished pushing item_2 into the `finals` queue.
+    // Announce item_1 (blocks in process), then item_2 and item_3. Blocking `read` while it
+    // publishes item_3's final guarantees item_2 is already in the `finals` queue and prevents
+    // `read`'s `settle_invalid` from settling item_2 before `translate` pops it.
     asr.behaviour.realtime_announce.fetch_add(1, Ordering::SeqCst);
     first_entered_rx.recv_timeout(Duration::from_secs(5)).expect("item_1 entered process");
     asr.behaviour.realtime_announce.fetch_add(2, Ordering::SeqCst);
-    eventually_or(
-        "item_3 published so item_2 is guaranteed queued in finals",
-        || published.lock().unwrap().iter().any(|p| p["item_id"] == "item_3" && p["state"] == "final"),
-        || format!("published={:?}", *published.lock().unwrap()),
-    );
+    read_blocked_rx.recv_timeout(Duration::from_secs(5)).expect("read blocked on item_3 final publish");
 
-    // Revoke item_2 while it sits in the queue, then release item_1.
+    // Revoke item_2 while `read` is blocked, then release item_1 so `translate` settles item_2
+    // via its own `!current()` check before `read` can resume.
     second_admitted.store(false, Ordering::SeqCst);
     release_first_tx.send(()).unwrap();
 
     eventually_or(
-        "item_2 settled as revoked and item_3 delivered",
+        "item_2 settled as revoked by translate while read is blocked",
         || {
-            let items = published.lock().unwrap();
-            items.iter().any(|p| {
+            published.lock().unwrap().iter().any(|p| {
                 p["item_id"] == "item_2"
                     && p["state"] == "outcome"
                     && p["outcome"] == "not_delivered"
                     && p["reason"] == "revoked"
-            }) && items.iter().any(|p| {
+            })
+        },
+        || format!("published={:?}", *published.lock().unwrap()),
+    );
+
+    release_read_tx.send(()).unwrap();
+    eventually_or(
+        "item_3 delivered after read resumes",
+        || {
+            published.lock().unwrap().iter().any(|p| {
                 p["item_id"] == "item_3" && p["state"] == "outcome" && p["outcome"] == "delivered"
             })
         },
