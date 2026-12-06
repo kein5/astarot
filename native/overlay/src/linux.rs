@@ -134,6 +134,15 @@ impl X11OverlayBackend {
     pub fn connect() -> Result<Self, OverlayError> {
         let (conn, screen_num) = x11rb::connect(None)
             .map_err(|err| OverlayError::Backend(format!("x11 connect failed: {err}")))?;
+        Self::from_connection(conn, screen_num)
+    }
+
+    /// Initializes an [`X11OverlayBackend`] over an existing [`RustConnection`] (used by
+    /// [`Self::connect`] and by in-process mock X11 protocol tests).
+    pub(crate) fn from_connection(
+        conn: RustConnection,
+        screen_num: usize,
+    ) -> Result<Self, OverlayError> {
         let screen = &conn.setup().roots[screen_num];
         let argb_visual = find_argb_visual(screen);
         let has_shape = conn
@@ -570,6 +579,25 @@ impl OverlayBackend for X11OverlayBackend {
     }
 }
 
+/// Computes `(start_row, row_count)` bands so each X11 `PutImage` fits within `max_request_bytes`.
+pub(crate) fn compute_x11_put_image_bands(
+    height: u32,
+    stride: usize,
+    max_request_bytes: usize,
+) -> Vec<(u32, u32)> {
+    let safe_stride = stride.max(1);
+    let max_bytes = max_request_bytes.saturating_sub(64).max(safe_stride);
+    let rows_per_chunk = (max_bytes / safe_stride).max(1) as u32;
+    let mut bands = Vec::new();
+    let mut row = 0_u32;
+    while row < height {
+        let chunk_rows = rows_per_chunk.min(height - row);
+        bands.push((row, chunk_rows));
+        row += chunk_rows;
+    }
+    bands
+}
+
 /// Uploads a [`CaptionSurface`] to an X11 window via `PutImage(Z_PIXMAP)` in horizontal bands
 /// sized safely below `maximum_request_bytes`.
 fn upload_surface_x11(
@@ -585,8 +613,7 @@ fn upload_surface_x11(
     let width = u16::try_from(surface.width)
         .map_err(|_| OverlayError::Backend("x11 surface width overflow".to_string()))?;
     let stride = surface.stride();
-    let max_bytes = conn.maximum_request_bytes().saturating_sub(64).max(stride);
-    let rows_per_chunk = (max_bytes / stride).max(1) as u32;
+    let bands = compute_x11_put_image_bands(surface.height, stride, conn.maximum_request_bytes());
 
     let opaque_buf;
     let pixels: &[u8] = if depth == 32 {
@@ -596,9 +623,7 @@ fn upload_surface_x11(
         &opaque_buf
     };
 
-    let mut row = 0_u32;
-    while row < surface.height {
-        let chunk_rows = rows_per_chunk.min(surface.height - row);
+    for (row, chunk_rows) in bands {
         let chunk_h = u16::try_from(chunk_rows)
             .map_err(|_| OverlayError::Backend("x11 chunk height overflow".to_string()))?;
         let dst_y = i16::try_from(row)
@@ -620,7 +645,6 @@ fn upload_surface_x11(
         .map_err(|e| OverlayError::Backend(format!("x11 put_image send: {e}")))?
         .check()
         .map_err(|e| OverlayError::Backend(format!("x11 put_image reply: {e}")))?;
-        row += chunk_rows;
     }
     Ok(())
 }
@@ -765,5 +789,284 @@ mod tests {
         assert_eq!(opacity_to_cardinal(2.0), u32::MAX);
         assert_eq!(opacity_to_cardinal(-0.5), 0);
         assert_eq!(opacity_to_cardinal(f32::NAN), u32::MAX);
+    }
+
+    #[test]
+    fn compute_x11_put_image_bands_chunks_large_surfaces_within_request_limit() {
+        // 480 * 4 = 1920 bytes/row; max_request_bytes = 6400 -> 3 rows/chunk (5760 + 64 <= 6400).
+        let bands = compute_x11_put_image_bands(10, 1920, 6400);
+        assert_eq!(bands, vec![(0, 3), (3, 3), (6, 3), (9, 1)]);
+        // Single-band fast path when the whole surface fits.
+        assert_eq!(compute_x11_put_image_bands(96, 1920, 262_144), vec![(0, 96)]);
+    }
+
+    #[test]
+    fn mock_x11_server_opens_renders_caption_put_image_and_toggles_shape_click_through() {
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+        use std::path::Path;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+
+        use x11rb::protocol::xproto::{
+            BackingStore, Depth, Format, ImageOrder, Screen, Setup, Visualtype,
+        };
+        use x11rb::rust_connection::DefaultStream;
+        use x11rb::x11_utils::Serialize;
+
+        use crate::{OverlayManager, OverlayRect};
+
+        const SHAPE_MAJOR_OPCODE: u8 = 128;
+
+        #[derive(Debug, Default)]
+        struct RecordedX11Traffic {
+            created_window_depths: Vec<u8>,
+            shape_rect_counts: Vec<usize>,
+            put_image_depths: Vec<u8>,
+            put_image_pixels: Vec<u8>,
+            destroyed_windows: usize,
+        }
+
+        let (client, mut server) = UnixStream::pair().expect("UnixStream::pair");
+        let recorded = Arc::new(Mutex::new(RecordedX11Traffic::default()));
+        let rec = Arc::clone(&recorded);
+
+        let server_thread = thread::spawn(move || {
+            // 1. Read X11 client setup request header (12 bytes + padded auth).
+            let mut setup_hdr = [0_u8; 12];
+            if server.read_exact(&mut setup_hdr).is_err() {
+                return;
+            }
+            let auth_name_len = u16::from_le_bytes([setup_hdr[6], setup_hdr[7]]) as usize;
+            let auth_data_len = u16::from_le_bytes([setup_hdr[8], setup_hdr[9]]) as usize;
+            let pad = |n: usize| (n + 3) & !3;
+            let auth_skip = pad(auth_name_len) + pad(auth_data_len);
+            if auth_skip > 0 {
+                let mut skip = vec![0_u8; auth_skip];
+                if server.read_exact(&mut skip).is_err() {
+                    return;
+                }
+            }
+
+            // 2. Reply with a valid X11 Setup exposing 24-bit root and 32-bit TrueColor ARGB.
+            let visual_24 = Visualtype {
+                visual_id: 0x21,
+                class: VisualClass::TRUE_COLOR,
+                bits_per_rgb_value: 8,
+                colormap_entries: 256,
+                red_mask: 0x00ff_0000,
+                green_mask: 0x0000_ff00,
+                blue_mask: 0x0000_00ff,
+            };
+            let visual_32 = Visualtype {
+                visual_id: 0x32,
+                class: VisualClass::TRUE_COLOR,
+                bits_per_rgb_value: 8,
+                colormap_entries: 256,
+                red_mask: 0x00ff_0000,
+                green_mask: 0x0000_ff00,
+                blue_mask: 0x0000_00ff,
+            };
+            let screen = Screen {
+                root: 1,
+                default_colormap: 2,
+                white_pixel: 0x00ff_ffff,
+                black_pixel: 0,
+                current_input_masks: xproto::EventMask::NO_EVENT,
+                width_in_pixels: 1920,
+                height_in_pixels: 1080,
+                width_in_millimeters: 508,
+                height_in_millimeters: 285,
+                min_installed_maps: 1,
+                max_installed_maps: 1,
+                root_visual: 0x21,
+                backing_stores: BackingStore::NEVER,
+                save_unders: false,
+                root_depth: 24,
+                allowed_depths: vec![
+                    Depth {
+                        depth: 24,
+                        visuals: vec![visual_24],
+                    },
+                    Depth {
+                        depth: 32,
+                        visuals: vec![visual_32],
+                    },
+                ],
+            };
+            let mut setup = Setup {
+                status: 1,
+                protocol_major_version: 11,
+                protocol_minor_version: 0,
+                length: 0,
+                release_number: 1,
+                resource_id_base: 0x0040_0000,
+                resource_id_mask: 0x001f_ffff,
+                motion_buffer_size: 256,
+                maximum_request_length: 65535,
+                image_byte_order: ImageOrder::LSB_FIRST,
+                bitmap_format_bit_order: ImageOrder::LSB_FIRST,
+                bitmap_format_scanline_unit: 32,
+                bitmap_format_scanline_pad: 32,
+                min_keycode: 8,
+                max_keycode: 255,
+                vendor: b"mock".to_vec(),
+                pixmap_formats: vec![
+                    Format {
+                        depth: 24,
+                        bits_per_pixel: 32,
+                        scanline_pad: 32,
+                    },
+                    Format {
+                        depth: 32,
+                        bits_per_pixel: 32,
+                        scanline_pad: 32,
+                    },
+                ],
+                roots: vec![screen],
+            };
+            let mut setup_bytes = setup.serialize();
+            let extra_words = ((setup_bytes.len() - 8) / 4) as u16;
+            setup.length = extra_words;
+            setup_bytes[6..8].copy_from_slice(&extra_words.to_le_bytes());
+            if server.write_all(&setup_bytes).is_err() {
+                return;
+            }
+
+            // 3. Process X11 requests sequentially and answer sync/query/intern replies.
+            let mut seq: u16 = 0;
+            let mut next_atom: u32 = 100;
+            let mut req_hdr = [0_u8; 4];
+            while server.read_exact(&mut req_hdr).is_ok() {
+                seq = seq.wrapping_add(1);
+                let major = req_hdr[0];
+                let minor = req_hdr[1];
+                let words = u16::from_le_bytes([req_hdr[2], req_hdr[3]]) as usize;
+                let total_bytes = if words == 0 {
+                    // BigRequests extended length (unused here; guard anyway).
+                    let mut ext = [0_u8; 4];
+                    if server.read_exact(&mut ext).is_err() {
+                        break;
+                    }
+                    (u32::from_le_bytes(ext) as usize) * 4 - 4
+                } else {
+                    words * 4
+                };
+                let body_len = total_bytes.saturating_sub(4);
+                let mut body = vec![0_u8; body_len];
+                if body_len > 0 && server.read_exact(&mut body).is_err() {
+                    break;
+                }
+
+                match major {
+                    // CreateWindow (opcode 1): minor byte carries depth.
+                    1 => rec.lock().unwrap().created_window_depths.push(minor),
+                    // DestroyWindow (opcode 4)
+                    4 => rec.lock().unwrap().destroyed_windows += 1,
+                    // InternAtom (opcode 16)
+                    16 => {
+                        let atom = next_atom;
+                        next_atom += 1;
+                        let mut reply = [0_u8; 32];
+                        reply[0] = 1;
+                        reply[2..4].copy_from_slice(&seq.to_le_bytes());
+                        reply[8..12].copy_from_slice(&atom.to_le_bytes());
+                        let _ = server.write_all(&reply);
+                    }
+                    // GetInputFocus (opcode 43) — used by x11rb `.check()` sync barriers!
+                    43 => {
+                        let mut reply = [0_u8; 32];
+                        reply[0] = 1;
+                        reply[1] = 1; // revert_to = PointerRoot
+                        reply[2..4].copy_from_slice(&seq.to_le_bytes());
+                        reply[8..12].copy_from_slice(&1_u32.to_le_bytes());
+                        let _ = server.write_all(&reply);
+                    }
+                    // PutImage (opcode 72): body[12] = depth, body[20..] = pixel data.
+                    72 => {
+                        if body.len() >= 20 {
+                            let depth = body[12];
+                            let mut r = rec.lock().unwrap();
+                            r.put_image_depths.push(depth);
+                            r.put_image_pixels.extend_from_slice(&body[20..]);
+                        }
+                    }
+                    // QueryExtension (opcode 98)
+                    98 => {
+                        let name_len = u16::from_le_bytes([body[0], body[1]]) as usize;
+                        let name = &body[4..4 + name_len.min(body.len().saturating_sub(4))];
+                        let mut reply = [0_u8; 32];
+                        reply[0] = 1;
+                        reply[2..4].copy_from_slice(&seq.to_le_bytes());
+                        if name == b"SHAPE" {
+                            reply[8] = 1; // present
+                            reply[9] = SHAPE_MAJOR_OPCODE;
+                        }
+                        let _ = server.write_all(&reply);
+                    }
+                    // SHAPE extension Rectangles (minor opcode 1): header 16 bytes + 8 bytes/rect.
+                    SHAPE_MAJOR_OPCODE if minor == 1 => {
+                        let rect_bytes = body.len().saturating_sub(12);
+                        rec.lock().unwrap().shape_rect_counts.push(rect_bytes / 8);
+                    }
+                    _ => {}
+                }
+            }
+        });
+
+        let (stream, _) = DefaultStream::from_unix_stream(client).expect("DefaultStream");
+        let conn = RustConnection::connect_to_stream(stream, 0).expect("connect_to_stream");
+        let backend = X11OverlayBackend::from_connection(conn, 0).expect("X11OverlayBackend");
+        assert!(backend.capabilities().transparent);
+        assert!(backend.capabilities().click_through);
+        assert!(backend.supports_caption_glyph_rendering());
+
+        let mut mgr = OverlayManager::new(backend);
+        let font_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("repo root")
+            .join("fonts")
+            .join("NotoSansJP[wght].ttf");
+
+        let spec = OverlayWindowSpec::caption_default(OverlayRect {
+            x: 60,
+            y: 40,
+            width: 320,
+            height: 80,
+        })
+        .with_caption_text("X11 日本語字幕テスト")
+        .with_font_path(font_path);
+        mgr.show(&spec).expect("open X11 caption overlay");
+
+        mgr.set_click_through(OverlayKind::Caption, false)
+            .expect("disable X11 click-through");
+        mgr.set_click_through(OverlayKind::Caption, true)
+            .expect("re-enable X11 click-through");
+        mgr.hide(OverlayKind::Caption)
+            .expect("close X11 caption overlay");
+        drop(mgr);
+        let _ = server_thread.join();
+
+        let r = recorded.lock().unwrap();
+        assert_eq!(r.created_window_depths, vec![32]);
+        assert_eq!(r.shape_rect_counts, vec![0, 1, 0]);
+        assert!(!r.put_image_depths.is_empty());
+        assert!(r.put_image_depths.iter().all(|&d| d == 32));
+        assert_eq!(r.destroyed_windows, 1);
+
+        // Verify the pixels transmitted over X11 PutImage actually contain transparent corners
+        // AND bright anti-aliased Japanese glyph ink pixels.
+        let surface = CaptionSurface {
+            width: 320,
+            height: 80,
+            pixels_bgra: r.put_image_pixels[..320 * 80 * 4].to_vec(),
+        };
+        assert_eq!(surface.pixels_bgra[3], 0, "rounded corner must stay transparent");
+        assert!(
+            surface.bright_glyph_pixel_count() > 250,
+            "expected visible Japanese glyph pixels over X11 PutImage, got {}",
+            surface.bright_glyph_pixel_count()
+        );
     }
 }

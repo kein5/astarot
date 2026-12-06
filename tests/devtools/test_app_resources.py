@@ -116,6 +116,34 @@ class AppResourcesTests(unittest.TestCase):
             self.assertTrue((output / "licenses/noto-sans-jp/NOTICE.md").is_file())
             self.assertTrue((output / "licenses/noto-sans-jp/OFL.txt").is_file())
 
+    def test_windows_zip_packaging_carries_bundled_font_and_ofl_notices_without_cpui_binary(self):
+        import importlib
+        import types
+        from unittest.mock import patch
+        import zipfile
+
+        tqdm_stub = types.ModuleType("tqdm")
+        tqdm_stub.tqdm = lambda iterable, **_: iterable
+        with patch.dict(sys.modules, {"tqdm": sys.modules.get("tqdm", tqdm_stub)}):
+            zip_tool = importlib.import_module("zip")
+            stage_root = self.base / "win_pkg"
+            internal = stage_root / "_internal"
+            self.assertEqual(app_resources.stage(internal, "windows", _build(self.base / "wb", "windows"), ROOT), [])
+            fake_exe = stage_root / "astarot.exe"
+            fake_exe.write_bytes(b"MZfake")
+            fake_manifest = stage_root / "astarot.vrmanifest"
+            fake_manifest.write_text("{}", encoding="utf-8")
+
+            archive_path = self.base / "ASTAROT.zip"
+            zip_tool.zip_files_and_directory(str(archive_path), [str(fake_exe), str(fake_manifest)], [str(internal)])
+        with zipfile.ZipFile(archive_path) as archive:
+            names = set(archive.namelist())
+        self.assertIn("_internal/fonts/NotoSansJP[wght].ttf", names)
+        self.assertIn("_internal/licenses/noto-sans-jp/OFL.txt", names)
+        self.assertIn("_internal/licenses/noto-sans-jp/NOTICE.md", names)
+        # ADR-020 D5: CPUI binary remains disconnected from release packages.
+        self.assertFalse(any("astarot-app" in name for name in names))
+
     def test_a_missing_engine_is_reported(self):
         build = self.base / "build"
         build.mkdir()

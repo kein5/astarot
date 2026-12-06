@@ -264,6 +264,32 @@ class LinuxStagingTests(unittest.TestCase):
         self.assertNotIn('vrct-vox-sidecar', source)
         self.assertIn("pop('externalBin', None)", source)
 
+    def test_appimage_payload_stages_bundled_font_and_ofl_notices_under_usr_lib(self):
+        from tools import build_appimage, linux_package
+
+        with patch.object(build_linux, 'run', side_effect=self.fake_run), \
+                patch.object(build_linux, 'load_manifest', return_value=MANIFEST), \
+                patch.object(build_linux, 'stage_bundle', side_effect=self.fake_bundle), \
+                patch.object(build_linux, 'verify_bundle'):
+            internal = build_linux.stage_internal(self.work, ARCHIVES)
+
+        candidate = self.work / 'candidate/ASTAROT'
+        candidate.mkdir(parents=True)
+        (candidate / 'astarot').write_bytes(b'\x7fELF')
+        import shutil
+        shutil.copytree(internal, candidate / '_internal')
+
+        appdir = self.work / 'ASTAROT.AppDir'
+        build_appimage.install_payload(candidate, appdir)
+        for rel in (
+            '_internal/fonts/NotoSansJP[wght].ttf',
+            '_internal/licenses/noto-sans-jp/OFL.txt',
+            '_internal/licenses/noto-sans-jp/NOTICE.md',
+        ):
+            self.assertIn(rel, linux_package.RUNTIME)
+            self.assertTrue((appdir / 'usr/lib/astarot' / rel).is_file(), rel)
+        self.assertFalse(any(p.name.startswith('astarot-app') for p in appdir.rglob('*')))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -532,6 +532,15 @@ impl WaylandOverlayBackend {
     /// Connects to the active Wayland display (`WAYLAND_DISPLAY`), verifies `zwlr_layer_shell_v1`,
     /// `wl_compositor`, and `wl_shm` globals, and starts the overlay event loop thread.
     pub fn connect() -> Result<Self, WaylandConnectError> {
+        let conn = Connection::connect_to_env().map_err(|err| {
+            WaylandConnectError::Backend(format!("wayland connect failed: {err}"))
+        })?;
+        Self::connect_with_connection(conn)
+    }
+
+    /// Connects using an already-established Wayland [`Connection`] (used by [`Self::connect`]
+    /// and by in-process mock Wayland compositor tests).
+    pub(crate) fn connect_with_connection(conn: Connection) -> Result<Self, WaylandConnectError> {
         let (cmd_tx, cmd_rx) = channel::channel::<WaylandCommand>();
         let open_kinds = Arc::new(Mutex::new(BTreeMap::new()));
         let worker_open = Arc::clone(&open_kinds);
@@ -539,7 +548,7 @@ impl WaylandOverlayBackend {
 
         let worker = thread::Builder::new()
             .name("astarot-overlay-wayland".to_string())
-            .spawn(move || run_wayland_worker(cmd_rx, worker_open, ready_tx))
+            .spawn(move || run_wayland_worker(conn, cmd_rx, worker_open, ready_tx))
             .map_err(|err| {
                 WaylandConnectError::Backend(format!("spawn wayland overlay thread: {err}"))
             })?;
@@ -654,20 +663,11 @@ impl OverlayBackend for WaylandOverlayBackend {
 }
 
 fn run_wayland_worker(
+    conn: Connection,
     cmd_rx: Channel<WaylandCommand>,
     open_kinds: Arc<Mutex<BTreeMap<OverlayKind, OverlayWindowSpec>>>,
     ready_tx: mpsc::SyncSender<Result<(), WaylandConnectError>>,
 ) {
-    let conn = match Connection::connect_to_env() {
-        Ok(c) => c,
-        Err(err) => {
-            let _ = ready_tx.send(Err(WaylandConnectError::Backend(format!(
-                "wayland connect failed: {err}"
-            ))));
-            return;
-        }
-    };
-
     let (globals, event_queue) = match registry_queue_init::<WaylandWorkerState>(&conn) {
         Ok(pair) => pair,
         Err(err) => {
@@ -812,5 +812,380 @@ mod tests {
             err,
             OverlayError::Unsupported(WAYLAND_LAYER_SHELL_PROTOCOL_MISSING)
         );
+    }
+
+    mod mock_compositor {
+        use std::collections::HashMap;
+        use std::io::{Read, Write};
+        use std::os::unix::net::UnixStream;
+        use std::path::Path;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        use super::*;
+        use crate::OverlayManager;
+
+        #[derive(Debug, Default)]
+        struct RecordedWaylandTraffic {
+            bound_interfaces: Vec<String>,
+            layer_surfaces: Vec<(u32, u32, String)>, // (id, layer, namespace)
+            shm_buffers: Vec<(u32, i32, i32, i32, u32)>, // (id, w, h, stride, format)
+            attached_buffers: Vec<u32>,
+            input_regions: Vec<u32>,
+            damaged_rects: Vec<(i32, i32, i32, i32)>,
+            exclusive_zones: Vec<i32>,
+            keyboard_interactivities: Vec<u32>,
+            configured_serials_acked: Vec<u32>,
+        }
+
+        fn push_u32(buf: &mut Vec<u8>, v: u32) {
+            buf.extend_from_slice(&v.to_ne_bytes());
+        }
+
+        fn push_wl_string(buf: &mut Vec<u8>, s: &str) {
+            let bytes = s.as_bytes();
+            let len_with_nul = (bytes.len() + 1) as u32;
+            push_u32(buf, len_with_nul);
+            buf.extend_from_slice(bytes);
+            buf.push(0);
+            while !buf.len().is_multiple_of(4) {
+                buf.push(0);
+            }
+        }
+
+        fn read_u32(slice: &[u8], off: usize) -> u32 {
+            u32::from_ne_bytes(slice[off..off + 4].try_into().unwrap())
+        }
+
+        fn read_i32(slice: &[u8], off: usize) -> i32 {
+            i32::from_ne_bytes(slice[off..off + 4].try_into().unwrap())
+        }
+
+        fn read_wl_string(slice: &[u8], off: usize) -> (String, usize) {
+            let len = read_u32(slice, off) as usize;
+            let start = off + 4;
+            let raw = &slice[start..start + len.saturating_sub(1)];
+            let padded = (len + 3) & !3;
+            (String::from_utf8_lossy(raw).into_owned(), start + padded)
+        }
+
+        fn send_msg(stream: &mut UnixStream, obj_id: u32, opcode: u16, payload: &[u8]) {
+            let total = (8 + payload.len()) as u32;
+            let mut frame = Vec::with_capacity(total as usize);
+            push_u32(&mut frame, obj_id);
+            push_u32(&mut frame, (total << 16) | u32::from(opcode));
+            frame.extend_from_slice(payload);
+            let _ = stream.write_all(&frame);
+        }
+
+        fn spawn_mock_wayland_server(
+            expose_layer_shell: bool,
+        ) -> (
+            UnixStream,
+            Arc<Mutex<RecordedWaylandTraffic>>,
+            mpsc::Sender<()>,
+            thread::JoinHandle<()>,
+        ) {
+            let (client, mut server) = UnixStream::pair().expect("UnixStream::pair");
+            server
+                .set_read_timeout(Some(Duration::from_millis(20)))
+                .expect("set_read_timeout");
+            let recorded = Arc::new(Mutex::new(RecordedWaylandTraffic::default()));
+            let rec = Arc::clone(&recorded);
+            let (close_tx, close_rx) = mpsc::channel::<()>();
+
+            let handle = thread::spawn(move || {
+                let mut objects: HashMap<u32, String> = HashMap::new();
+                objects.insert(1, "wl_display".to_string());
+                let mut surface_to_layer: HashMap<u32, u32> = HashMap::new();
+                let mut configured_layers: HashMap<u32, bool> = HashMap::new();
+                let mut last_layer_id: Option<u32> = None;
+
+                let mut hdr = [0_u8; 8];
+                loop {
+                    if close_rx.try_recv().is_ok()
+                        && let Some(layer_id) = last_layer_id
+                    {
+                        // zwlr_layer_surface_v1::closed (event opcode 1, empty payload).
+                        send_msg(&mut server, layer_id, 1, &[]);
+                    }
+                    match server.read_exact(&mut hdr) {
+                        Ok(()) => {}
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+
+                    let obj_id = read_u32(&hdr, 0);
+                    let word1 = read_u32(&hdr, 4);
+                    let size = (word1 >> 16) as usize;
+                    let opcode = (word1 & 0xFFFF) as u16;
+                    let payload_len = size.saturating_sub(8);
+                    let mut payload = vec![0_u8; payload_len];
+                    if payload_len > 0 && server.read_exact(&mut payload).is_err() {
+                        break;
+                    }
+
+                    let iface = objects.get(&obj_id).cloned().unwrap_or_default();
+                    match (iface.as_str(), opcode) {
+                        // wl_display::sync(callback: new_id)
+                        ("wl_display", 0) => {
+                            let cb_id = read_u32(&payload, 0);
+                            let mut p = Vec::new();
+                            push_u32(&mut p, 0);
+                            send_msg(&mut server, cb_id, 0, &p); // wl_callback::done
+                            let mut del = Vec::new();
+                            push_u32(&mut del, cb_id);
+                            send_msg(&mut server, 1, 1, &del); // wl_display::delete_id
+                        }
+                        // wl_display::get_registry(registry: new_id)
+                        ("wl_display", 1) => {
+                            let reg_id = read_u32(&payload, 0);
+                            objects.insert(reg_id, "wl_registry".to_string());
+                            let mut globals: Vec<(u32, &str, u32)> =
+                                vec![(1, "wl_compositor", 4), (2, "wl_shm", 1)];
+                            if expose_layer_shell {
+                                globals.push((3, "zwlr_layer_shell_v1", 4));
+                            }
+                            for (name, g_iface, version) in globals {
+                                let mut p = Vec::new();
+                                push_u32(&mut p, name);
+                                push_wl_string(&mut p, g_iface);
+                                push_u32(&mut p, version);
+                                send_msg(&mut server, reg_id, 0, &p); // wl_registry::global
+                            }
+                        }
+                        // wl_registry::bind(name, interface, version, id)
+                        ("wl_registry", 0) => {
+                            let (bound_iface, next) = read_wl_string(&payload, 4);
+                            let new_id = read_u32(&payload, next + 4);
+                            objects.insert(new_id, bound_iface.clone());
+                            rec.lock()
+                                .unwrap()
+                                .bound_interfaces
+                                .push(bound_iface.clone());
+                            if bound_iface == "wl_shm" {
+                                for fmt in [0_u32, 1_u32] {
+                                    let mut p = Vec::new();
+                                    push_u32(&mut p, fmt);
+                                    send_msg(&mut server, new_id, 0, &p); // wl_shm::format
+                                }
+                            }
+                        }
+                        // wl_compositor::create_surface(id)
+                        ("wl_compositor", 0) => {
+                            let id = read_u32(&payload, 0);
+                            objects.insert(id, "wl_surface".to_string());
+                        }
+                        // wl_compositor::create_region(id)
+                        ("wl_compositor", 1) => {
+                            let id = read_u32(&payload, 0);
+                            objects.insert(id, "wl_region".to_string());
+                        }
+                        // wl_shm::create_pool(id, size) (fd discarded by read on Linux)
+                        ("wl_shm", 0) => {
+                            let id = read_u32(&payload, 0);
+                            objects.insert(id, "wl_shm_pool".to_string());
+                        }
+                        // wl_shm_pool::create_buffer(id, offset, w, h, stride, format)
+                        ("wl_shm_pool", 0) => {
+                            let id = read_u32(&payload, 0);
+                            let w = read_i32(&payload, 8);
+                            let h = read_i32(&payload, 12);
+                            let stride = read_i32(&payload, 16);
+                            let format = read_u32(&payload, 20);
+                            objects.insert(id, "wl_buffer".to_string());
+                            rec.lock()
+                                .unwrap()
+                                .shm_buffers
+                                .push((id, w, h, stride, format));
+                        }
+                        // zwlr_layer_shell_v1::get_layer_surface(id, surface, output, layer, ns)
+                        ("zwlr_layer_shell_v1", 0) => {
+                            let id = read_u32(&payload, 0);
+                            let surface_id = read_u32(&payload, 4);
+                            let layer = read_u32(&payload, 12);
+                            let (ns, _) = read_wl_string(&payload, 16);
+                            objects.insert(id, "zwlr_layer_surface_v1".to_string());
+                            surface_to_layer.insert(surface_id, id);
+                            configured_layers.insert(id, false);
+                            last_layer_id = Some(id);
+                            rec.lock().unwrap().layer_surfaces.push((id, layer, ns));
+                        }
+                        // zwlr_layer_surface_v1::set_exclusive_zone(zone)
+                        ("zwlr_layer_surface_v1", 2) => {
+                            rec.lock()
+                                .unwrap()
+                                .exclusive_zones
+                                .push(read_i32(&payload, 0));
+                        }
+                        // zwlr_layer_surface_v1::set_keyboard_interactivity(val)
+                        ("zwlr_layer_surface_v1", 4) => {
+                            rec.lock()
+                                .unwrap()
+                                .keyboard_interactivities
+                                .push(read_u32(&payload, 0));
+                        }
+                        // zwlr_layer_surface_v1::ack_configure(serial)
+                        ("zwlr_layer_surface_v1", 6) => {
+                            rec.lock()
+                                .unwrap()
+                                .configured_serials_acked
+                                .push(read_u32(&payload, 0));
+                        }
+                        // wl_surface::attach(buffer, x, y)
+                        ("wl_surface", 1) => {
+                            let buf_id = read_u32(&payload, 0);
+                            rec.lock().unwrap().attached_buffers.push(buf_id);
+                        }
+                        // wl_surface::set_input_region(region)
+                        ("wl_surface", 5) => {
+                            let region_id = read_u32(&payload, 0);
+                            rec.lock().unwrap().input_regions.push(region_id);
+                        }
+                        // wl_surface::commit()
+                        ("wl_surface", 6) => {
+                            if let Some(&layer_id) = surface_to_layer.get(&obj_id)
+                                && !configured_layers.get(&layer_id).copied().unwrap_or(false)
+                            {
+                                configured_layers.insert(layer_id, true);
+                                // zwlr_layer_surface_v1::configure(serial=42, width=0, height=0)
+                                let mut p = Vec::new();
+                                push_u32(&mut p, 42);
+                                push_u32(&mut p, 0);
+                                push_u32(&mut p, 0);
+                                send_msg(&mut server, layer_id, 0, &p);
+                            }
+                        }
+                        // wl_surface::damage_buffer(x, y, w, h)
+                        ("wl_surface", 9) => {
+                            rec.lock().unwrap().damaged_rects.push((
+                                read_i32(&payload, 0),
+                                read_i32(&payload, 4),
+                                read_i32(&payload, 8),
+                                read_i32(&payload, 12),
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            });
+
+            (client, recorded, close_tx, handle)
+        }
+
+        fn wait_for(timeout: Duration, mut pred: impl FnMut() -> bool) {
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline {
+                if pred() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("timed out waiting for mock Wayland compositor state");
+        }
+
+        #[test]
+        fn mock_wlroots_compositor_full_layer_shell_click_through_and_shm_glyph_lifecycle() {
+            let (client, recorded, close_tx, server_thread) = spawn_mock_wayland_server(true);
+            let conn = Connection::from_socket(client).expect("Connection::from_socket");
+            let backend = WaylandOverlayBackend::connect_with_connection(conn)
+                .expect("connect to mock wlroots/KDE Wayland compositor");
+            assert!(backend.supports_caption_glyph_rendering());
+            let mut mgr = OverlayManager::new(backend);
+
+            let font_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .and_then(Path::parent)
+                .expect("repo root")
+                .join("fonts")
+                .join("NotoSansJP[wght].ttf");
+
+            let mut spec = OverlayWindowSpec::caption_default(OverlayRect {
+                x: 80,
+                y: 40,
+                width: 480,
+                height: 96,
+            })
+            .with_caption_text("Wayland 字幕テスト")
+            .with_font_path(font_path);
+            mgr.show(&spec).expect("open Wayland caption layer surface");
+
+            // Initial commit triggers configure -> shm Argb8888 buffer attach + damage_buffer.
+            wait_for(Duration::from_secs(3), || {
+                let r = recorded.lock().unwrap();
+                !r.attached_buffers.is_empty() && !r.damaged_rects.is_empty()
+            });
+            {
+                let r = recorded.lock().unwrap();
+                assert_eq!(r.layer_surfaces.len(), 1);
+                assert_eq!(r.layer_surfaces[0].1, 3, "Layer::Overlay == 3");
+                assert_eq!(r.layer_surfaces[0].2, "astarot-caption");
+                assert!(r.exclusive_zones.contains(&-1));
+                assert!(r.keyboard_interactivities.contains(&0));
+                assert!(r.configured_serials_acked.contains(&42));
+                assert_eq!(r.shm_buffers[0].1, 480);
+                assert_eq!(r.shm_buffers[0].2, 96);
+                assert_eq!(r.shm_buffers[0].3, 480 * 4);
+                assert_eq!(r.shm_buffers[0].4, 0, "wl_shm::Format::Argb8888 == 0");
+                assert!(
+                    r.input_regions.first().copied().unwrap_or(0) != 0,
+                    "click_through=true must set a non-null empty wl_region"
+                );
+            }
+
+            // Toggle click-through off -> null input region (0), then back on -> non-zero region.
+            mgr.set_click_through(OverlayKind::Caption, false)
+                .expect("disable click-through");
+            wait_for(Duration::from_secs(3), || {
+                recorded.lock().unwrap().input_regions.contains(&0)
+            });
+            mgr.set_click_through(OverlayKind::Caption, true)
+                .expect("re-enable click-through");
+            wait_for(Duration::from_secs(3), || {
+                let r = recorded.lock().unwrap();
+                r.input_regions.len() >= 3 && *r.input_regions.last().unwrap() != 0
+            });
+
+            // Updating caption text attaches a fresh shm buffer.
+            spec.caption_text = Some("更新後の日本語字幕".to_string());
+            mgr.show(&spec).expect("update Wayland caption");
+            wait_for(Duration::from_secs(3), || {
+                recorded.lock().unwrap().attached_buffers.len() >= 2
+            });
+
+            // Compositor-initiated closed event removes the overlay from `is_open`.
+            close_tx.send(()).expect("trigger compositor closed event");
+            wait_for(Duration::from_secs(3), || !mgr.is_open(OverlayKind::Caption));
+
+            drop(mgr);
+            let _ = server_thread.join();
+        }
+
+        #[test]
+        fn mock_gnome_mutter_compositor_without_layer_shell_returns_unsupported() {
+            let (client, recorded, _close_tx, server_thread) = spawn_mock_wayland_server(false);
+            let conn = Connection::from_socket(client).expect("Connection::from_socket");
+            let err = WaylandOverlayBackend::connect_with_connection(conn)
+                .err()
+                .expect("GNOME/Mutter mock without zwlr_layer_shell_v1 must fail");
+            assert_eq!(err, WaylandConnectError::LayerShellUnsupported);
+            assert!(
+                !recorded
+                    .lock()
+                    .unwrap()
+                    .bound_interfaces
+                    .iter()
+                    .any(|i| i == "zwlr_layer_shell_v1")
+            );
+            let _ = server_thread.join();
+        }
     }
 }

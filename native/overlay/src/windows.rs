@@ -1369,4 +1369,68 @@ mod tests {
             assert_eq!(IsWindow(hwnd), 0);
         }
     }
+
+    #[test]
+    fn win32_backend_transitions_layered_modes_decorations_and_system_font_fallback() {
+        let backend = WindowsOverlayBackend::new().expect("start win32 overlay backend");
+        let mut mgr = OverlayManager::new(backend);
+
+        // 1. Start in PerPixelBitmap mode with a nonexistent explicit font path to confirm
+        // graceful fallback to Windows system Japanese fonts (Yu Gothic / Meiryo).
+        let mut spec = OverlayWindowSpec::caption_default(OverlayRect {
+            x: 110,
+            y: 130,
+            width: 420,
+            height: 88,
+        })
+        .with_caption_text("フォールバック書体テスト")
+        .with_font_path(std::path::PathBuf::from("nonexistent-font-file.ttf"));
+
+        let mut fallback_renderer = CaptionRenderer::new();
+        let fallback_surface = fallback_renderer.render_caption(
+            "フォールバック書体テスト",
+            420,
+            88,
+            1.0,
+            true,
+            spec.font_path.as_deref(),
+        );
+        assert!(
+            fallback_renderer.has_loaded_font(),
+            "Windows system Japanese font fallback must load"
+        );
+        assert!(
+            fallback_surface.bright_glyph_pixel_count() > 200,
+            "system Japanese font fallback must rasterize visible glyphs"
+        );
+
+        mgr.show(&spec).expect("open PerPixelBitmap caption");
+        let hwnd = mgr
+            .backend()
+            .hwnd(OverlayKind::Caption)
+            .expect("caption HWND") as HWND;
+
+        // 2. Transition PerPixelBitmap -> Attributes (caption_text cleared) -> PerPixelBitmap on
+        // the SAME HWND to verify Win32 layered-mode reset works cleanly.
+        spec.caption_text = None;
+        mgr.show(&spec).expect("transition to Attributes mode");
+        spec.caption_text = Some("再描画テスト".to_string());
+        mgr.show(&spec).expect("transition back to PerPixelBitmap mode");
+
+        // 3. Transition to decorated window with caption_text (WM_PAINT + SetDIBitsToDevice path).
+        spec.decorations = true;
+        spec.transparent = false;
+        spec.click_through = false;
+        mgr.show(&spec).expect("transition to decorated WM_PAINT caption");
+        unsafe {
+            assert_ne!(IsWindow(hwnd), 0);
+            let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
+            assert_eq!(style & WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW);
+        }
+
+        drop(mgr);
+        unsafe {
+            assert_eq!(IsWindow(hwnd), 0);
+        }
+    }
 }
