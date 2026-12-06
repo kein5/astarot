@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -23,7 +24,7 @@ use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
-    LayerSurfaceConfigure,
+    LayerSurfaceConfigure, SurfaceKind,
 };
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
@@ -33,7 +34,11 @@ use smithay_client_toolkit::{
 };
 use wayland_client::globals::registry_queue_init;
 use wayland_client::protocol::{wl_output, wl_shm, wl_surface};
-use wayland_client::{Connection, QueueHandle};
+use wayland_client::{Connection, Proxy, QueueHandle};
+
+/// Maximum duration [`WaylandOverlayBackend::connect`] waits for the compositor registry handshake
+/// before reporting a connection error instead of blocking startup indefinitely.
+const WAYLAND_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 use crate::caption::CaptionRenderer;
 use crate::{
@@ -169,14 +174,26 @@ struct WaylandWorkerState {
     loop_signal: LoopSignal,
 }
 
+fn layer_surface_version(layer: &LayerSurface) -> u32 {
+    match layer.kind() {
+        SurfaceKind::Wlr(wlr) => wlr.version(),
+        _ => 1,
+    }
+}
+
 impl WaylandWorkerState {
     fn apply_layer_props(
         compositor: &CompositorState,
         layer: &LayerSurface,
         spec: &OverlayWindowSpec,
+        send_set_layer: bool,
     ) -> Result<(), OverlayError> {
         let placement = compute_layer_placement(spec);
-        layer.set_layer(placement.layer);
+        // `zwlr_layer_surface_v1::set_layer` was introduced in protocol version 2; initial layer
+        // is already passed to `create_layer_surface`, so only send `set_layer` on v2+ updates.
+        if send_set_layer {
+            layer.set_layer(placement.layer);
+        }
         layer.set_anchor(placement.anchor);
         layer.set_margin(
             placement.margin_top,
@@ -254,7 +271,12 @@ impl WaylandWorkerState {
         canvas[..copy_len].copy_from_slice(&rendered.pixels_bgra[..copy_len]);
 
         let wl_surface = entry.layer.wl_surface();
-        wl_surface.damage_buffer(0, 0, buf_w, buf_h);
+        // `wl_surface::damage_buffer` requires `wl_compositor` v4+; use `damage` on v1..=v3.
+        if wl_surface.version() >= 4 {
+            wl_surface.damage_buffer(0, 0, buf_w, buf_h);
+        } else {
+            wl_surface.damage(0, 0, buf_w, buf_h);
+        }
         buffer
             .attach_to(wl_surface)
             .map_err(|err| OverlayError::Backend(format!("wayland buffer attach: {err}")))?;
@@ -319,7 +341,7 @@ impl WaylandWorkerState {
             Some(layer_namespace(spec.kind)),
             None,
         );
-        Self::apply_layer_props(&self.compositor, &layer, &spec)?;
+        Self::apply_layer_props(&self.compositor, &layer, &spec, false)?;
         // Initial bufferless commit triggers the compositor's configure event.
         layer.commit();
 
@@ -341,10 +363,30 @@ impl WaylandWorkerState {
 
     fn handle_update(&mut self, spec: OverlayWindowSpec) -> Result<(), OverlayError> {
         validate_spec_against_capabilities(&spec, WAYLAND_OVERLAY_CAPABILITIES)?;
+        let Some((prev_layer, version)) = self.surfaces.get(&spec.kind).map(|entry| {
+            (
+                compute_layer_placement(&entry.spec).layer,
+                layer_surface_version(&entry.layer),
+            )
+        }) else {
+            return Err(OverlayError::NotOpen(spec.kind));
+        };
+
+        let next_layer = compute_layer_placement(&spec).layer;
+        if prev_layer != next_layer && version < 2 {
+            // Protocol v1 has no `set_layer` request: recreate the layer surface cleanly.
+            return self.handle_open(spec);
+        }
+
         let Some(entry) = self.surfaces.get_mut(&spec.kind) else {
             return Err(OverlayError::NotOpen(spec.kind));
         };
-        Self::apply_layer_props(&self.compositor, &entry.layer, &spec)?;
+        Self::apply_layer_props(
+            &self.compositor,
+            &entry.layer,
+            &spec,
+            prev_layer != next_layer,
+        )?;
         entry.width = spec.bounds.width.max(1);
         entry.height = spec.bounds.height.max(1);
         entry.spec = spec.clone();
@@ -503,7 +545,19 @@ impl LayerShellHandler for WaylandWorkerState {
             }
             entry.configured = true;
         }
-        let _ = self.render_and_commit_kind(kind);
+        if let Err(err) = self.render_and_commit_kind(kind) {
+            eprintln!(
+                "astarot-overlay (wayland): initial configure render failed for {}: {err}",
+                kind.label()
+            );
+            // Tear down the unrendered surface so `is_open` stays truthful and the next `show()`
+            // recreates it cleanly instead of leaving an invisible surface mapped.
+            self.surfaces.remove(&kind);
+            self.open_kinds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&kind);
+        }
         let _ = self.conn.flush();
     }
 }
@@ -541,6 +595,13 @@ impl WaylandOverlayBackend {
     /// Connects using an already-established Wayland [`Connection`] (used by [`Self::connect`]
     /// and by in-process mock Wayland compositor tests).
     pub(crate) fn connect_with_connection(conn: Connection) -> Result<Self, WaylandConnectError> {
+        Self::connect_with_timeout(conn, WAYLAND_CONNECT_TIMEOUT)
+    }
+
+    pub(crate) fn connect_with_timeout(
+        conn: Connection,
+        timeout: Duration,
+    ) -> Result<Self, WaylandConnectError> {
         let (cmd_tx, cmd_rx) = channel::channel::<WaylandCommand>();
         let open_kinds = Arc::new(Mutex::new(BTreeMap::new()));
         let worker_open = Arc::clone(&open_kinds);
@@ -553,7 +614,7 @@ impl WaylandOverlayBackend {
                 WaylandConnectError::Backend(format!("spawn wayland overlay thread: {err}"))
             })?;
 
-        match ready_rx.recv() {
+        match ready_rx.recv_timeout(timeout) {
             Ok(Ok(())) => Ok(Self {
                 cmd_tx,
                 open_kinds,
@@ -563,7 +624,15 @@ impl WaylandOverlayBackend {
                 let _ = worker.join();
                 Err(err)
             }
-            Err(_) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                // Do not `join()` a worker blocked inside a stalled compositor handshake; drop the
+                // command sender so it exits immediately if the socket later unblocks.
+                drop(cmd_tx);
+                Err(WaylandConnectError::Backend(
+                    "wayland compositor initialization timed out".to_string(),
+                ))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = worker.join();
                 Err(WaylandConnectError::Backend(
                     "wayland overlay thread exited before completing initialization".to_string(),
@@ -760,6 +829,12 @@ fn run_wayland_worker(
 
     let _ = ready_tx.send(Ok(()));
     let _ = event_loop.run(None, &mut state, |_| {});
+    state.surfaces.clear();
+    state
+        .open_kinds
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 }
 
 #[cfg(test)]
@@ -834,6 +909,8 @@ mod tests {
             attached_buffers: Vec<u32>,
             input_regions: Vec<u32>,
             damaged_rects: Vec<(i32, i32, i32, i32)>,
+            surface_damage_rects: Vec<(i32, i32, i32, i32)>,
+            set_layer_calls: Vec<u32>,
             exclusive_zones: Vec<i32>,
             keyboard_interactivities: Vec<u32>,
             configured_serials_acked: Vec<u32>,
@@ -881,6 +958,18 @@ mod tests {
 
         fn spawn_mock_wayland_server(
             expose_layer_shell: bool,
+        ) -> (
+            UnixStream,
+            Arc<Mutex<RecordedWaylandTraffic>>,
+            mpsc::Sender<()>,
+            thread::JoinHandle<()>,
+        ) {
+            spawn_mock_wayland_server_with_versions(4, if expose_layer_shell { Some(4) } else { None })
+        }
+
+        fn spawn_mock_wayland_server_with_versions(
+            compositor_version: u32,
+            layer_shell_version: Option<u32>,
         ) -> (
             UnixStream,
             Arc<Mutex<RecordedWaylandTraffic>>,
@@ -950,9 +1039,9 @@ mod tests {
                             let reg_id = read_u32(&payload, 0);
                             objects.insert(reg_id, "wl_registry".to_string());
                             let mut globals: Vec<(u32, &str, u32)> =
-                                vec![(1, "wl_compositor", 4), (2, "wl_shm", 1)];
-                            if expose_layer_shell {
-                                globals.push((3, "zwlr_layer_shell_v1", 4));
+                                vec![(1, "wl_compositor", compositor_version), (2, "wl_shm", 1)];
+                            if let Some(ls_ver) = layer_shell_version {
+                                globals.push((3, "zwlr_layer_shell_v1", ls_ver));
                             }
                             for (name, g_iface, version) in globals {
                                 let mut p = Vec::new();
@@ -1040,10 +1129,26 @@ mod tests {
                                 .configured_serials_acked
                                 .push(read_u32(&payload, 0));
                         }
+                        // zwlr_layer_surface_v1::set_layer(layer) (since v2)
+                        ("zwlr_layer_surface_v1", 8) => {
+                            rec.lock()
+                                .unwrap()
+                                .set_layer_calls
+                                .push(read_u32(&payload, 0));
+                        }
                         // wl_surface::attach(buffer, x, y)
                         ("wl_surface", 1) => {
                             let buf_id = read_u32(&payload, 0);
                             rec.lock().unwrap().attached_buffers.push(buf_id);
+                        }
+                        // wl_surface::damage(x, y, w, h) (v1..=v3)
+                        ("wl_surface", 2) => {
+                            rec.lock().unwrap().surface_damage_rects.push((
+                                read_i32(&payload, 0),
+                                read_i32(&payload, 4),
+                                read_i32(&payload, 8),
+                                read_i32(&payload, 12),
+                            ));
                         }
                         // wl_surface::set_input_region(region)
                         ("wl_surface", 5) => {
@@ -1064,7 +1169,7 @@ mod tests {
                                 send_msg(&mut server, layer_id, 0, &p);
                             }
                         }
-                        // wl_surface::damage_buffer(x, y, w, h)
+                        // wl_surface::damage_buffer(x, y, w, h) (v4+)
                         ("wl_surface", 9) => {
                             rec.lock().unwrap().damaged_rects.push((
                                 read_i32(&payload, 0),
@@ -1186,6 +1291,70 @@ mod tests {
                     .any(|i| i == "zwlr_layer_shell_v1")
             );
             let _ = server_thread.join();
+        }
+
+        #[test]
+        fn mock_wayland_v1_layer_shell_and_v3_compositor_uses_damage_and_skips_set_layer() {
+            let (client, recorded, _close_tx, server_thread) =
+                spawn_mock_wayland_server_with_versions(3, Some(1));
+            let conn = Connection::from_socket(client).expect("Connection::from_socket");
+            let backend = WaylandOverlayBackend::connect_with_connection(conn)
+                .expect("connect to v3 compositor + v1 layer-shell");
+            let mut mgr = OverlayManager::new(backend);
+
+            let mut spec = OverlayWindowSpec::caption_default(OverlayRect {
+                x: 20,
+                y: 20,
+                width: 320,
+                height: 80,
+            })
+            .with_caption_text("v1/v3 互換テスト");
+            mgr.show(&spec).expect("open on v1 layer-shell");
+            wait_for(Duration::from_secs(3), || {
+                !recorded.lock().unwrap().attached_buffers.is_empty()
+            });
+
+            // Change always_on_top (layer Overlay -> Top): v1 must recreate surface rather than
+            // issuing `set_layer` (opcode 8, introduced in v2).
+            spec.always_on_top = false;
+            mgr.show(&spec).expect("recreate surface on v1 layer change");
+            wait_for(Duration::from_secs(3), || {
+                recorded.lock().unwrap().layer_surfaces.len() >= 2
+            });
+
+            let r = recorded.lock().unwrap();
+            assert!(
+                r.set_layer_calls.is_empty(),
+                "must never send zwlr_layer_surface_v1::set_layer on v1"
+            );
+            assert!(
+                r.damaged_rects.is_empty(),
+                "must not send wl_surface::damage_buffer on wl_compositor v3"
+            );
+            assert!(
+                !r.surface_damage_rects.is_empty(),
+                "must send wl_surface::damage on wl_compositor v3"
+            );
+            drop(mgr);
+            let _ = server_thread.join();
+        }
+
+        #[test]
+        fn mock_unresponsive_wayland_socket_times_out_without_hanging() {
+            let (client, _silent_server) = UnixStream::pair().expect("UnixStream::pair");
+            let conn = Connection::from_socket(client).expect("Connection::from_socket");
+            let started = Instant::now();
+            let err = WaylandOverlayBackend::connect_with_timeout(conn, Duration::from_millis(120))
+                .err()
+                .expect("unresponsive compositor must time out");
+            assert!(
+                matches!(err, WaylandConnectError::Backend(_)),
+                "expected timeout Backend error, got {err:?}"
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "timeout must return promptly without blocking on worker.join()"
+            );
         }
     }
 }

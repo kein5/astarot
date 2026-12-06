@@ -374,10 +374,18 @@ impl<B: OverlayBackend> OverlayManager<B> {
     }
 
     /// Opens or updates an overlay window after checking backend capabilities.
+    ///
+    /// If the window closed asynchronously between `is_open()` and `update()` (for example,
+    /// compositor-initiated close on Wayland or user close on Win32), recovers by calling
+    /// `open()` once so the caption update is not dropped.
     pub fn show(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
         validate_spec_against_capabilities(spec, self.backend.capabilities())?;
         if self.backend.is_open(spec.kind) {
-            self.backend.update(spec)
+            match self.backend.update(spec) {
+                Ok(()) => Ok(()),
+                Err(OverlayError::NotOpen(_)) => self.backend.open(spec),
+                Err(err) => Err(err),
+            }
         } else {
             self.backend.open(spec)
         }
@@ -466,5 +474,57 @@ mod tests {
             mgr.set_click_through(OverlayKind::Avatar, true),
             Err(OverlayError::NotOpen(OverlayKind::Avatar))
         );
+    }
+
+    #[test]
+    fn show_reopens_when_update_races_with_asynchronous_close() {
+        struct RacingCloseBackend {
+            open_calls: usize,
+            update_calls: usize,
+            is_open: bool,
+        }
+        impl OverlayBackend for RacingCloseBackend {
+            fn capabilities(&self) -> OverlayCapabilities {
+                FULL_OS_CAPS
+            }
+            fn open(&mut self, _spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.open_calls += 1;
+                self.is_open = true;
+                Ok(())
+            }
+            fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+                self.update_calls += 1;
+                self.is_open = false;
+                Err(OverlayError::NotOpen(spec.kind))
+            }
+            fn set_click_through(&mut self, _: OverlayKind, _: bool) -> Result<(), OverlayError> {
+                Ok(())
+            }
+            fn close(&mut self, _: OverlayKind) -> Result<(), OverlayError> {
+                self.is_open = false;
+                Ok(())
+            }
+            fn is_open(&self, _: OverlayKind) -> bool {
+                self.is_open
+            }
+        }
+
+        let mut mgr = OverlayManager::new(RacingCloseBackend {
+            open_calls: 0,
+            update_calls: 0,
+            is_open: true,
+        });
+        let caption = OverlayWindowSpec::caption_default(OverlayRect {
+            x: 10,
+            y: 10,
+            width: 300,
+            height: 80,
+        })
+        .with_caption_text("競合テスト");
+        mgr.show(&caption)
+            .expect("show must reopen when update returns NotOpen");
+        assert_eq!(mgr.backend().update_calls, 1);
+        assert_eq!(mgr.backend().open_calls, 1);
+        assert!(mgr.is_open(OverlayKind::Caption));
     }
 }

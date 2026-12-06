@@ -253,10 +253,15 @@ impl CaptionSurface {
 
 /// Stateful caption glyph renderer that caches the loaded TrueType/OpenType font and `swash`
 /// scaling context across frames.
+///
+/// Keeps explicit `font_path` overrides separate from the default bundled/OS fallback font cache
+/// so clearing `font_path` back to `None` (or passing an unreadable explicit path) resolves the
+/// default font instead of reusing a stale explicit font.
 pub struct CaptionRenderer {
     style: CaptionStyle,
-    font: Option<LoadedFont>,
-    loaded_path: Option<PathBuf>,
+    explicit_font: Option<(PathBuf, LoadedFont)>,
+    preloaded_font: Option<LoadedFont>,
+    default_font: Option<LoadedFont>,
     system_probe_done: bool,
     scale_ctx: ScaleContext,
 }
@@ -265,8 +270,11 @@ impl std::fmt::Debug for CaptionRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CaptionRenderer")
             .field("style", &self.style)
-            .field("font", &self.font)
-            .field("loaded_path", &self.loaded_path)
+            .field(
+                "explicit_font_path",
+                &self.explicit_font.as_ref().map(|(p, _)| p),
+            )
+            .field("has_default_font", &self.default_font.is_some())
             .finish()
     }
 }
@@ -282,8 +290,9 @@ impl CaptionRenderer {
     pub fn new() -> Self {
         Self {
             style: CaptionStyle::default(),
-            font: None,
-            loaded_path: None,
+            explicit_font: None,
+            preloaded_font: None,
+            default_font: None,
             system_probe_done: false,
             scale_ctx: ScaleContext::new(),
         }
@@ -294,8 +303,9 @@ impl CaptionRenderer {
         let font = LoadedFont::from_bytes(bytes)?;
         Ok(Self {
             style: CaptionStyle::default(),
-            font: Some(font),
-            loaded_path: None,
+            explicit_font: None,
+            preloaded_font: Some(font),
+            default_font: None,
             system_probe_done: true,
             scale_ctx: ScaleContext::new(),
         })
@@ -310,40 +320,54 @@ impl CaptionRenderer {
 
     /// Returns `true` if a font is currently loaded and ready to rasterize glyphs.
     pub fn has_loaded_font(&self) -> bool {
-        self.font.is_some()
+        self.explicit_font.is_some()
+            || self.preloaded_font.is_some()
+            || self.default_font.is_some()
     }
 
-    /// Ensures a font is loaded, honoring `preferred_path` when provided and falling back to
-    /// bundled or OS Japanese typefaces.
-    pub fn ensure_font(&mut self, preferred_path: Option<&Path>) -> bool {
+    /// Resolves the font to use for `preferred_path`:
+    /// - Valid `Some(path)` takes precedence and is cached separately from the default font.
+    /// - `None` or an unreadable explicit path never reuses a previous explicit font; it resolves
+    ///   the preloaded or bundled/OS fallback font instead.
+    fn resolve_font(&mut self, preferred_path: Option<&Path>) -> Option<LoadedFont> {
         if let Some(path) = preferred_path {
-            if self.loaded_path.as_deref() == Some(path) && self.font.is_some() {
-                return true;
+            if let Some((cached_path, font)) = &self.explicit_font
+                && cached_path.as_path() == path
+            {
+                return Some(font.clone());
             }
             if let Ok(font) = load_font_from_path(path) {
-                self.font = Some(font);
-                self.loaded_path = Some(path.to_path_buf());
-                self.system_probe_done = true;
-                return true;
+                self.explicit_font = Some((path.to_path_buf(), font.clone()));
+                return Some(font);
             }
+            // Explicit path failed to load: drop stale explicit cache and fall back to default.
+            self.explicit_font = None;
         }
 
-        if self.font.is_some() {
-            return true;
+        if let Some(font) = &self.preloaded_font {
+            return Some(font.clone());
+        }
+        if let Some(font) = &self.default_font {
+            return Some(font.clone());
         }
         if self.system_probe_done {
-            return false;
+            return None;
         }
         self.system_probe_done = true;
 
         for candidate in discover_fallback_font_paths() {
             if let Ok(font) = load_font_from_path(&candidate) {
-                self.font = Some(font);
-                self.loaded_path = Some(candidate);
-                return true;
+                self.default_font = Some(font.clone());
+                return Some(font);
             }
         }
-        false
+        None
+    }
+
+    /// Ensures a font is loaded, honoring `preferred_path` when provided and falling back to
+    /// bundled or OS Japanese typefaces.
+    pub fn ensure_font(&mut self, preferred_path: Option<&Path>) -> bool {
+        self.resolve_font(preferred_path).is_some()
     }
 
     /// Renders `caption_text` into a premultiplied BGRA8888 [`CaptionSurface`].
@@ -384,8 +408,7 @@ impl CaptionRenderer {
             fill_solid_backdrop(&mut surface, self.style.background_rgba);
         }
 
-        self.ensure_font(preferred_font_path);
-        if let Some(font) = self.font.clone() {
+        if let Some(font) = self.resolve_font(preferred_font_path) {
             render_text_into_surface(
                 &mut surface,
                 &font,
@@ -984,5 +1007,22 @@ mod tests {
         let bgrx = surface.to_opaque_bgrx([18, 20, 26]);
         assert_eq!(bgrx.len(), surface.pixels_bgra.len());
         assert!(bgrx.as_chunks::<4>().0.iter().all(|px| px[3] == 0xFF));
+    }
+
+    #[test]
+    fn clearing_explicit_font_path_probes_default_font_instead_of_reusing_explicit_font() {
+        let font_path = repo_noto_sans_jp();
+        let mut renderer = CaptionRenderer::new();
+        assert!(renderer.ensure_font(Some(&font_path)));
+        assert!(!renderer.system_probe_done);
+        assert!(renderer.default_font.is_none());
+
+        // Switching to `None` must run the default/OS font probe rather than clinging to `explicit_font`.
+        let _ = renderer.ensure_font(None);
+        assert!(renderer.system_probe_done);
+
+        // Passing an unreadable explicit path must also clear `explicit_font` and fall back to default.
+        let _ = renderer.ensure_font(Some(Path::new("definitely-missing-font-override.ttf")));
+        assert!(renderer.explicit_font.is_none());
     }
 }

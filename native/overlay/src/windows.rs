@@ -532,6 +532,7 @@ unsafe fn apply_window_attributes(
                 // Best-effort: DWM composition can be unavailable in headless sessions, so ignore HRESULT.
                 let _ = unsafe { DwmExtendFrameIntoClientArea(hwnd, &margins) };
             }
+            let had_surface = cached_surface.is_some();
             if let Some(text) = spec.caption_text.as_deref() {
                 let surface = renderer.render_caption(
                     text,
@@ -557,10 +558,15 @@ unsafe fn apply_window_attributes(
                 );
                 if cached_surface.is_some() {
                     InvalidateRect(hwnd, std::ptr::null(), 0);
+                } else if had_surface {
+                    // Erase client area with the window's background brush so cleared captions
+                    // do not linger when position/size stay unchanged.
+                    InvalidateRect(hwnd, std::ptr::null(), 1);
                 }
             }
         }
         LayeredMode::None => {
+            let had_surface = cached_surface.is_some();
             if let Some(text) = spec.caption_text.as_deref() {
                 let surface = renderer.render_caption(
                     text,
@@ -586,6 +592,8 @@ unsafe fn apply_window_attributes(
                 );
                 if cached_surface.is_some() {
                     InvalidateRect(hwnd, std::ptr::null(), 0);
+                } else if had_surface {
+                    InvalidateRect(hwnd, std::ptr::null(), 1);
                 }
             }
         }
@@ -781,7 +789,7 @@ fn run_overlay_thread(
                                         .get(&spec.kind)
                                         .copied()
                                         .unwrap_or(LayeredMode::None);
-                                    let mut surface = None;
+                                    let mut surface = state.cached_surfaces.remove(&spec.kind);
                                     let mode = apply_window_attributes(
                                         hwnd,
                                         &spec,
@@ -792,8 +800,6 @@ fn run_overlay_thread(
                                     state.layered_mode.insert(spec.kind, mode);
                                     if let Some(surf) = surface {
                                         state.cached_surfaces.insert(spec.kind, surf);
-                                    } else {
-                                        state.cached_surfaces.remove(&spec.kind);
                                     }
                                     Ok::<(), OverlayError>(())
                                 });
@@ -862,16 +868,24 @@ fn run_overlay_thread(
                                 set_window_long_ptr(hwnd, GWL_EXSTYLE, next as isize);
                                 // Never call `SetLayeredWindowAttributes` on a `PerPixelBitmap`
                                 // window, as Win32 drops per-pixel alpha if the two APIs mix.
-                                if active_mode != LayeredMode::PerPixelBitmap
-                                    && (next & WS_EX_LAYERED) != 0
-                                {
+                                let next_mode = if active_mode == LayeredMode::PerPixelBitmap {
+                                    LayeredMode::PerPixelBitmap
+                                } else if (next & WS_EX_LAYERED) != 0 {
                                     let _ = SetLayeredWindowAttributes(
                                         hwnd,
                                         0 as COLORREF,
                                         alpha,
                                         LWA_ALPHA,
                                     );
-                                }
+                                    LayeredMode::Attributes
+                                } else {
+                                    LayeredMode::None
+                                };
+                                WORKER_STATE.with(|slot| {
+                                    if let Some(state) = slot.borrow_mut().as_mut() {
+                                        state.layered_mode.insert(kind, next_mode);
+                                    }
+                                });
                                 SetWindowPos(
                                     hwnd,
                                     std::ptr::null_mut(),
@@ -1417,7 +1431,8 @@ mod tests {
         spec.caption_text = Some("再描画テスト".to_string());
         mgr.show(&spec).expect("transition back to PerPixelBitmap mode");
 
-        // 3. Transition to decorated window with caption_text (WM_PAINT + SetDIBitsToDevice path).
+        // 3. Transition to decorated window with caption_text (WM_PAINT + SetDIBitsToDevice path),
+        // then clear caption_text to None (verifying client-area invalidation succeeds).
         spec.decorations = true;
         spec.transparent = false;
         spec.click_through = false;
@@ -1427,6 +1442,30 @@ mod tests {
             let style = get_window_long_ptr(hwnd, GWL_STYLE) as u32;
             assert_eq!(style & WS_OVERLAPPEDWINDOW, WS_OVERLAPPEDWINDOW);
         }
+        spec.caption_text = None;
+        mgr.show(&spec)
+            .expect("clear caption_text on decorated window");
+
+        // 4. Open opaque non-caption window (LayeredMode::None), enable click-through
+        // (Attributes), then add caption_text (PerPixelBitmap): layered_mode tracking must clear
+        // WS_EX_LAYERED before calling UpdateLayeredWindow so UpdateLayeredWindow succeeds.
+        let mut opaque_spec = OverlayWindowSpec::avatar_default(OverlayRect {
+            x: 200,
+            y: 200,
+            width: 260,
+            height: 80,
+        });
+        opaque_spec.transparent = false;
+        opaque_spec.opacity = 1.0;
+        opaque_spec.click_through = false;
+        opaque_spec.caption_text = None;
+        mgr.show(&opaque_spec).expect("open opaque non-caption overlay");
+        mgr.set_click_through(OverlayKind::Avatar, true)
+            .expect("enable click-through on opaque overlay");
+        opaque_spec.click_through = true;
+        opaque_spec.caption_text = Some("モード切替後の字幕".to_string());
+        mgr.show(&opaque_spec)
+            .expect("UpdateLayeredWindow must succeed after SetClickThrough enabled Attributes");
 
         drop(mgr);
         unsafe {
