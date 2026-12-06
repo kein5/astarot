@@ -59,7 +59,13 @@ pub enum ReadoutTone {
 /// Mirrors CPUI's built-in hover tooltip styling (`Theme::tooltip` / `tooltip_foreground`) and
 /// exposes `Role::Tooltip` to AccessKit so keyboard users get the same explanation as pointer hover.
 /// Opens above the anchor in stacked narrow layouts (`DESIGN.md`: does not cover the control below).
-fn show_focus_tooltip(ui: &mut Ui<'_>, anchor: Rect, text: &str, above: bool) {
+fn show_focus_tooltip(
+    ui: &mut Ui<'_>,
+    anchor: Rect,
+    text: &str,
+    max_width: Option<f32>,
+    above: bool,
+) {
     if anchor.w <= 0.0 || anchor.h <= 0.0 {
         return;
     }
@@ -73,17 +79,32 @@ fn show_focus_tooltip(ui: &mut Ui<'_>, anchor: Rect, text: &str, above: bool) {
     } else {
         Place::Below(anchor)
     };
-    ui.overlay(place)
-        .px(8.0)
+    const PAD_X: f32 = 8.0;
+    let constrained_text_w = max_width.and_then(|limit| {
+        let inner = (limit - PAD_X * 2.0).max(0.0);
+        let natural = ui.font_system().measure(Font::ui(t.font_size_sm), text).ceil();
+        (natural > inner).then_some(inner)
+    });
+    let mut overlay = ui
+        .overlay(place)
+        .px(PAD_X)
         .py(4.0)
         .bg(t.tooltip)
-        .rounded(t.radius_sm)
-        .children(|ui| {
-            ui.text(text)
-                .text_sm()
-                .text_color(t.tooltip_foreground)
-                .aria_role(Role::Tooltip);
-        });
+        .rounded(t.radius_sm);
+    if let Some(limit) = max_width {
+        overlay = overlay.max_w(limit);
+    }
+    overlay.children(|ui| {
+        let mut tip = ui
+            .text(text)
+            .text_sm()
+            .text_color(t.tooltip_foreground)
+            .aria_role(Role::Tooltip);
+        if let Some(w) = constrained_text_w {
+            tip = tip.w(w);
+        }
+        drop(tip);
+    });
 }
 
 /// Hoverable text with a trailing info icon so [`cpui::Element::tooltip`] attaches to a real
@@ -195,7 +216,9 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
             };
             let label_resp = ui.add(widget).tooltip(sub).response();
             if info_focused && !label_resp.hovered() {
-                show_focus_tooltip(ui, label_resp.rect(), sub, false);
+                let avail = ui.available_width();
+                let max_w = (avail > 0.0).then_some(avail);
+                show_focus_tooltip(ui, label_resp.rect(), sub, max_w, false);
             }
         }
         None => {
@@ -326,7 +349,13 @@ fn render_setting_row(
         && (info_focused || control_focused)
         && !resp.hovered()
     {
-        show_focus_tooltip(ui, resp.rect(), desc, stacked);
+        // Cap width to the label column in two-column layouts so a long focus tooltip never
+        // extends over an adjacent open Select dropdown menu.
+        let max_w = label_width.or_else(|| {
+            let avail = ui.available_width();
+            (avail > 0.0).then_some(avail)
+        });
+        show_focus_tooltip(ui, resp.rect(), desc, max_w, stacked);
     }
 }
 
@@ -622,7 +651,8 @@ mod tests {
             "focusing section_header info mark should reveal subtitle tooltip"
         );
 
-        // Tab 2 focuses row 1's Select control -> shows row 1 description tooltip.
+        // Tab 2 focuses row 1's Select control -> shows row 1 description tooltip constrained
+        // to the label column so it never overlaps the adjacent Select dropdown menu.
         ctx.input.push_key(Key::Tab);
         let _ = frame_at(&mut ctx, &mut target, &mut app, 32);
         assert_eq!(
@@ -630,6 +660,28 @@ mod tests {
             Some(ROW1_DESC),
             "focusing row 1 control should reveal row 1 tooltip"
         );
+        {
+            let tree = ctx.accessibility();
+            let tip_bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Tooltip)
+                .and_then(|(_, n)| n.bounds())
+                .expect("focus tooltip bounds");
+            let select_bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| {
+                    n.role() == Role::ComboBox
+                        && n.label().is_some_and(|l| l.contains("翻訳演算デバイス"))
+                })
+                .and_then(|(_, n)| n.bounds())
+                .expect("row 1 select bounds");
+            assert!(
+                tip_bounds.x1 <= select_bounds.x0 - theme.spacing.medium as f64 + 1.0,
+                "focus tooltip must stay within label column and not overlap Select: tip={tip_bounds:?}, select={select_bounds:?}"
+            );
+        }
 
         // Tab 3 focuses row 2's Select control -> switches to row 2 description tooltip.
         ctx.input.push_key(Key::Tab);
