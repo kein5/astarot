@@ -126,7 +126,7 @@ const CAPTURE_WAIT_HINT: Duration = Duration::from_secs(3);
 /// route's), with the same wire string: the capture's code is read back against this table.
 fn open_failure(error: &CaptureError) -> Failure {
     match Code::from_wire(error.code()) {
-        Some(told @ (NEVER_STARTED | Code::AsrCaptureStreamCreateFailed)) => Failure::Failed(told, None),
+        Some(told @ (NEVER_STARTED | Code::AsrCaptureStreamCreateFailed)) => Failure::Failed(told, error.cause().copied()),
         _ => Failure::Failed(Code::RealtimeCaptureFailed, Some(capture_cause(error))),
     }
 }
@@ -138,8 +138,13 @@ const CAPTURE_ORIGIN: &str = "transcription.realtime.capture";
 
 /// A capture's failure, by its own code ([`CaptureError::name`]): a name of the capture's or the
 /// audio route's table, so that nothing a capture says reaches the log but a name of a table.
+/// Any OS error number (such as a WASAPI `HRESULT`) carried by the underlying route error is kept.
 fn capture_cause(error: &CaptureError) -> DiagnosticCause {
-    DiagnosticCause::new(CAPTURE_ORIGIN, error.name())
+    let cause = DiagnosticCause::new(CAPTURE_ORIGIN, error.name());
+    match error.cause().and_then(DiagnosticCause::detail) {
+        Some(detail) => cause.with(detail),
+        None => cause,
+    }
 }
 
 /// Writes why a session failed to the diagnostic log (#1350): through the process-wide sink of
@@ -993,6 +998,19 @@ mod tests {
         for raised in [CaptureError::Own(Capture::AsrCaptureStreamCreateFailed), CaptureError::Route(Route::AsrCaptureStreamCreateFailed.into())] {
             assert_eq!(open_failure(&raised), Failure::Failed(Code::AsrCaptureStreamCreateFailed, None));
         }
+        // A WASAPI HRESULT cause on stream creation or endpoint lookup is preserved for error.log.
+        let access_denied = DiagnosticCause::new("audio_routing.wasapi_capture", "initialize_failed").with(astarot_error_codes::Detail::OsError(-2147024891));
+        let caused_create = CaptureError::Route(RouteError::caused(Route::AsrCaptureStreamCreateFailed, access_denied));
+        assert_eq!(open_failure(&caused_create), Failure::Failed(Code::AsrCaptureStreamCreateFailed, Some(access_denied)));
+        let endpoint_not_found = DiagnosticCause::new("audio_routing.wasapi_capture", "get_device_failed").with(astarot_error_codes::Detail::OsError(-2147023728));
+        let caused_missing = CaptureError::Route(RouteError::caused(Route::AsrCaptureEndpointMissing, endpoint_not_found));
+        assert_eq!(
+            open_failure(&caused_missing),
+            Failure::Failed(
+                Code::RealtimeCaptureFailed,
+                Some(DiagnosticCause::new(CAPTURE_ORIGIN, "asr_capture_endpoint_missing").with(astarot_error_codes::Detail::OsError(-2147023728)))
+            )
+        );
         // Anything else is a capture that stopped, with the capture's own code as its cause (#1350):
         // a name of the capture's or the audio route's table, never what the capture said.
         for (raised, reason) in [

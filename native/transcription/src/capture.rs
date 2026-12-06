@@ -54,6 +54,15 @@ impl CaptureError {
             CaptureError::Route(error) => error.own().map_or("unlisted_code", astarot_audio_routing::Code::as_str),
         }
     }
+
+    /// Why the capture failed, when the audio route carried a diagnostic cause (such as a WASAPI
+    /// `HRESULT`).
+    pub fn cause(&self) -> Option<&astarot_error_codes::DiagnosticCause> {
+        match self {
+            CaptureError::Own(_) => None,
+            CaptureError::Route(error) => error.cause(),
+        }
+    }
 }
 
 impl From<Code> for CaptureError {

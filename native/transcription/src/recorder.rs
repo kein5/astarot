@@ -13,7 +13,7 @@
 //!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
-use astarot_error_codes::UiErrorCode;
+use astarot_error_codes::{DiagnosticCause, UiErrorCode};
 use crate::Transcript;
 use crate::capture::{Capture, CaptureError, CapturePlatform, Source, Target};
 use crate::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
@@ -145,6 +145,36 @@ impl Shared {
     }
 }
 
+/// Where the recorder's capture causes come from in the diagnostic log (`error.log`) when an
+/// underlying capture error does not carry its own origin (#1350).
+const CAPTURE_ORIGIN: &str = "transcription.recorder.capture";
+
+/// Diagnostic cause for a capture open failure: keeps the underlying OS cause (such as a WASAPI
+/// `HRESULT`) when present, otherwise records the capture's fixed error code name.
+fn open_failure_cause(error: &CaptureError) -> DiagnosticCause {
+    match error.cause() {
+        Some(&cause) => cause,
+        None => DiagnosticCause::new(CAPTURE_ORIGIN, error.name()),
+    }
+}
+
+/// Writes the unique causes of failed candidate opens to the diagnostic log (`error.log`) when
+/// the recorder could not open any candidate device (#1350).
+fn report_open_failures(errors: &[CaptureError]) {
+    if errors.is_empty() {
+        astarot_error_codes::report_cause(Failure::OPEN.code.as_str(), &DiagnosticCause::new(CAPTURE_ORIGIN, "no_candidates"));
+        return;
+    }
+    let mut reported = Vec::new();
+    for error in errors {
+        let cause = open_failure_cause(error);
+        if !reported.contains(&cause) {
+            astarot_error_codes::report_cause(Failure::OPEN.code.as_str(), &cause);
+            reported.push(cause);
+        }
+    }
+}
+
 /// A running recorder.
 pub struct Recorder {
     shared: Arc<Shared>,
@@ -186,6 +216,7 @@ impl Recorder {
             recent: Mutex::new(VecDeque::new()),
         });
         let mut opened = None;
+        let mut open_errors = Vec::new();
         for candidate in candidates {
             let (sender, receiver): (SyncSender<Chunk>, Receiver<Chunk>) = sync_channel(256);
             let feeding = Arc::clone(&shared);
@@ -199,15 +230,24 @@ impl Recorder {
                 }
             });
             let failing = Arc::clone(&shared);
-            let on_error = Box::new(move |_: &CaptureError| failing.fail(Failure::READ));
-            if let Ok(capture) =
-                platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error)
-            {
-                opened = Some((capture, candidate.clone(), receiver));
-                break;
+            let on_error = Box::new(move |error: &CaptureError| {
+                if let Some(cause) = error.cause() {
+                    astarot_error_codes::report_cause(Failure::READ.code.as_str(), cause);
+                }
+                failing.fail(Failure::READ);
+            });
+            match platform.open(source, &Target::Device(candidate.clone()), OPEN_TIMEOUT, on_audio, on_error) {
+                Ok(capture) => {
+                    opened = Some((capture, candidate.clone(), receiver));
+                    break;
+                }
+                Err(error) => open_errors.push(error),
             }
         }
-        let Some((capture, device, receiver)) = opened else { return Err(Failure::OPEN) };
+        let Some((capture, device, receiver)) = opened else {
+            report_open_failures(&open_errors);
+            return Err(Failure::OPEN);
+        };
         let listener = Arc::clone(&shared);
         let transcribing = recognize.is_some();
         let listening = settings.clone();

@@ -53,7 +53,10 @@ impl Com {
             return Ok(Self { owned: false, _thread_bound: PhantomData });
         }
         if result.is_err() {
-            return Err(Error::new(Code::ComUnavailable));
+            return Err(Error::caused(
+                Code::ComUnavailable,
+                DiagnosticCause::new("audio_routing.wasapi", "com_init_failed").with(Detail::OsError(result.0)),
+            ));
         }
         Ok(Self { owned: true, _thread_bound: PhantomData })
     }
