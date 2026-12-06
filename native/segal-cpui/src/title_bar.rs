@@ -823,6 +823,20 @@ mod tests {
         stage.frames(1);
         assert_eq!(stage.focused_label().as_deref(), Some(LABELS.maximize));
         assert_eq!(stage.app.state.tooltip(), Some(TitleBarButton::Maximize), "not the button just left");
+
+        // Escape while the ring of the button just left still fades: closed, and not back
+        // once that ring is gone.
+        stage.ctx.input.keys.push(Key::Tab);
+        stage.frames(1);
+        assert_eq!(stage.app.state.tooltip(), Some(TitleBarButton::Close));
+        stage.ctx.input.keys.push(Key::Escape);
+        stage.frames(1);
+        assert_eq!(stage.app.state.tooltip(), None, "Escape closes it");
+        for _ in 0..40 {
+            stage.frames(1);
+            assert_eq!(stage.app.state.tooltip(), None, "and it stays closed while and after the fade");
+        }
+        assert_eq!(stage.focused_label().as_deref(), Some(LABELS.close), "focus stays");
     }
 
     #[test]
