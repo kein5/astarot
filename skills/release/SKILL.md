@@ -32,7 +32,7 @@ Follow the steps in this order.
 
 ## 1. The release branch
 
-Cut `release/X.Y` from `origin/main` when starting the first beta of a minor series (`X.Y.0-beta.1`). Betas, the stable release (`X.Y.0`) and patches (`X.Y.Z`) all ship from the same `release/X.Y` branch (ADR-020).
+Cut `release/X.Y` from `origin/main` when starting the first beta of a minor series (`X.Y.0-beta.1`). Betas, the stable release (`X.Y.0`) and patches (`X.Y.Z`) all ship from the same `release/X.Y` branch (ADR-020). For a patch to the `0.8` series before `0.9.0` ships, cut `release/0.8` from `v0.8.0` and cherry-pick the `release/*` workflow and release-tooling commits from `main` ("Urgent fixes to a published version" in `release-candidates.md`).
 
 ```sh
 git fetch origin --tags
@@ -55,7 +55,7 @@ For a stable release, run the full mutation testing (the whole UI side and the l
 
 If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`. Before rewriting, compare it with the output of `python tools/changelog.py print`.
 
-During the beta period, the change freeze applies only to `release/X.Y`: only fixes for problems found in the betas may merge into `release/X.Y`, while `main` stays open for ongoing work ("Change freeze during the beta period" in `release-candidates.md`).
+During the beta period, the change freeze applies only to `release/X.Y`: only fixes for problems found in the betas and release-preparation changes (version bumps, `CHANGELOG.md` updates and release notes) may merge into `release/X.Y`, while `main` stays open for ongoing work ("Change freeze during the beta period" in `release-candidates.md`).
 
 ## 2. Building the candidates
 
@@ -96,7 +96,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
    ```
 
 2. PATCH the draft with `tag_name` and `target_commitish` stated explicitly, then read it back to check. The commands and the values to check are in "Rewrite the tag name just before publishing" in `release-candidates.md`. If a tag with the same name already exists, stop and tell the maintainer.
-3. Finish the checks on real PCs. For Windows, follow "Start the Windows package before publishing" in `release-candidates.md`, and for Linux, "Check on a Linux desktop before publishing". Each section also gives the scope to check (the OS for Windows, the package formats and desktops for Linux, and VR). Write what you could not check under `## 🐞 Known issues` (`## 🐞 既知の問題`) in the release notes. Note what you checked and what you did not, together with the version, the OS and its version, and the package format (they are used in 7).
+3. Finish the checks on real PCs. For Windows, follow "Start the Windows package before publishing" in `release-candidates.md`, and for Linux, "Check on a Linux desktop before publishing". Each section also gives the scope to check (the OS for Windows, the package formats and desktops for Linux, and VR). Write what you could not check under `## 🐞 Known issues` in the release notes. Note what you checked and what you did not, together with the version, the OS and its version, and the package format (they are used in 7).
 4. For a stable release, compare the errors during the beta period (`X.Y.Z-beta.N`) with the previous stable release, using the `app_started` and `error` events of ASTAROT's own telemetry system (`vrct-vox-telemetry`). Check that there is no notable rise in the rate of `error` against `app_started`, in the breakdown by `error_code` or in the skew by `os` and `os_version` (the detailed steps are in "Check the beta period's telemetry before publishing" in `release-candidates.md`). If there is a notable rise or a new error with no explanation, hold the release, and check again with the next beta, which fixes the cause. A hotfix has no beta period before it, so check the trend after publishing instead.
 5. Report that the release is ready to publish, and wait for the maintainer's review.
 
@@ -132,7 +132,7 @@ Releases ship from `release/X.Y`, so there is no back-merge pull request into `d
 
 1. Keep `release/X.Y` while `X.Y` is the latest published stable series (including while the next series is in beta) so patches (`X.Y.Z`) can ship from it.
 2. Delete the previous series' branch (`release/X.(Y-1)`) after the next series' stable release is published and no further patches are planned for it.
-3. If `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` were written on `release/X.Y`, bring those files back into `main` through a pull request (this can go together with step 7; see Decision D4 in Issue #1792).
+3. For a stable release or patch, bring `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` written on `release/X.Y` back into `main` through a pull request (this can go together with step 7; Issue #1792, D4).
 
 ## 9. Release notes
 
@@ -149,7 +149,7 @@ When a serious bug is found in a published version, do not delete the published 
 1. PATCH `make_latest=true` onto the release of the last safe stable version (`v<previous>`), and point `releases/latest`, the stable Worker's `/latest.json` and the official site's download back at the previous version.
 2. To stop delivery on the beta channel as well, replace `beta/latest.json` on the `updater-channels` branch with the previous version's `latest.json` and push (`update-channels.yml` does not point it back automatically).
 3. At the top of the faulty version's release notes, add what the problem is, that delivery is stopped, and guidance for users who already updated.
-4. After the fix is in `main`, cherry-pick it onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`).
+4. After the fix is in `main`, if a newer minor beta (`X'.Y'.0-beta.N`) is already published and affected, cherry-pick the fix onto `release/X'.Y'` and publish the fixed beta (`X'.Y'.0-beta.(N+1)`) first so `update-channels.yml` does not point `beta/latest.json` back at an unfixed beta; then cherry-pick onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`).
 
 ---
 
@@ -180,7 +180,7 @@ When a serious bug is found in a published version, do not delete the published 
 
 ## 1. releaseブランチ
 
-マイナー版の最初のベータ（`X.Y.0-beta.1`）を始めるときに、`origin/main`から`release/X.Y`を切ります。ベータ、正式版（`X.Y.0`）、パッチ（`X.Y.Z`）はすべて同じ`release/X.Y`ブランチから出します（ADR-020）。
+マイナー版の最初のベータ（`X.Y.0-beta.1`）を始めるときに、`origin/main`から`release/X.Y`を切ります。ベータ、正式版（`X.Y.0`）、パッチ（`X.Y.Z`）はすべて同じ`release/X.Y`ブランチから出します（ADR-020）。`0.9.0`公開前に`0.8`系統のパッチを出すときは、`v0.8.0`から`release/0.8`を切り、`main`から`release/*`対応のワークフローとリリース用ツールのコミットもcherry-pickします（`release-candidates.md`の「公開済みの版を急いで直す」）。
 
 ```sh
 git fetch origin --tags
@@ -203,7 +203,7 @@ git worktree add ../<リポジトリ名>-release-<X.Y> -b release/X.Y origin/mai
 
 版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。書き直す前に`python tools/changelog.py print`の結果と比べます。
 
-ベータ期間の変更凍結は`release/X.Y`だけに適用します。`release/X.Y`へマージしてよいのはベータで見つかった問題の修正だけで、`main`の開発は止めません（`release-candidates.md`の「ベータ期間の変更凍結」）。
+ベータ期間の変更凍結は`release/X.Y`だけに適用します。`release/X.Y`へマージしてよいのはベータで見つかった問題の修正とリリース準備の変更（版番号の更新、`CHANGELOG.md`の追記、リリースノート）だけで、`main`の開発は止めません（`release-candidates.md`の「ベータ期間の変更凍結」）。
 
 ## 2. 候補のビルド
 
@@ -244,7 +244,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
    ```
 
 2. `tag_name`と`target_commitish`を明示してPATCHし、読み直して確かめます。コマンドと確かめる値は`release-candidates.md`の「公開の直前にタグ名を書き直す」にあります。同じ名前のタグがすでにあったら止めて、保守担当者に伝えます。
-3. 実機での確認を済ませます。Windowsは`release-candidates.md`の「公開前にWindowsのパッケージを起動して確かめる」、Linuxは「公開前にLinuxのデスクトップで確かめる」の手順です。確かめる範囲（WindowsのOS、Linuxの配布形式とデスクトップ、VR）もそれぞれの節にあります。確かめられなかったことは、リリースノートの`## 🐞 既知の問題`に書きます。確かめたことと確かめなかったことは、版、OSとその版、配布形式と一緒に控えます（7で使います）。
+3. 実機での確認を済ませます。Windowsは`release-candidates.md`の「公開前にWindowsのパッケージを起動して確かめる」、Linuxは「公開前にLinuxのデスクトップで確かめる」の手順です。確かめる範囲（WindowsのOS、Linuxの配布形式とデスクトップ、VR）もそれぞれの節にあります。確かめられなかったことは、リリースノートの`## 🐞 Known issues`に書きます。確かめたことと確かめなかったことは、版、OSとその版、配布形式と一緒に控えます（7で使います）。
 4. 正式版では、自前のテレメトリ基盤（`vrct-vox-telemetry`）の`app_started`と`error`イベントで、ベータ期間（`X.Y.Z-beta.N`）のエラー発生状況を前の正式版と比べます。`app_started`に対する`error`の割合、`error_code`ごとの内訳、`os`と`os_version`ごとの偏りに目立った増加がないことを確かめます（具体的な手順は`release-candidates.md`の「公開前にベータ期間のテレメトリを確かめる」）。目立った増加や説明のつかない新しいエラーがあれば公開を止め、原因を直した次のベータ版で確かめ直します。ホットフィックスは事前のベータ期間がないため、公開したあとの推移を確かめます。
 5. 公開の準備ができたことを報告し、保守担当者の確認を待ちます。
 
@@ -280,7 +280,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 
 1. `X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は、パッチ（`X.Y.Z`）のために`release/X.Y`を保持します。
 2. 次の系統の正式版を公開し、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
-3. `CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`を`release/X.Y`で書いた場合は、それらをPRで`main`へ取り込みます（手順7とまとめても構いません。Issue #1792の判断D4）。
+3. 正式版とパッチでは、`release/X.Y`で書いた`CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`をPRで`main`へ取り込みます（手順7とまとめても構いません。Issue #1792の判断D4）。
 
 ## 9. リリースノート
 
@@ -297,4 +297,4 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
 1. 直前の安全な安定版（`v<前版>`）のリリースへ`make_latest=true`をPATCHし、`releases/latest`、安定版Workerの`/latest.json`、公式サイトのダウンロード先を前版へ戻します。
 2. ベータチャンネルへの配信も止めるときは、`updater-channels`ブランチの`beta/latest.json`を前版の`latest.json`で置き換えてpushします（`update-channels.yml`は自動で戻しません）。
 3. 問題のある版のリリースノート先頭に、問題の内容、配信停止中であること、すでに更新した利用者向けの案内を書き足します。
-4. 修正を`main`へ入れたあと、`release/X.Y`へcherry-pickして新しいパッチ版（`X.Y.(Z+1)`）を公開します。
+4. 修正を`main`へ入れたあと、より新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）が公開済みで同じ問題を含むときは、`update-channels.yml`が未修正ベータを`beta/latest.json`へ再配信しないよう先に`release/X'.Y'`へcherry-pickして修正済みベータ（`X'.Y'.0-beta.(N+1)`）を公開し、そのあとに`release/X.Y`へcherry-pickして新しいパッチ版（`X.Y.(Z+1)`）を公開します。

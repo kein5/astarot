@@ -106,12 +106,13 @@ To refer to an item from elsewhere in the description, write its number, as in �
 
 - Look at the checks with `gh pr checks <number>`. Right after a push, the checks may not be listed yet.
 - If a check fails, read the log (`gh run view <run-id> --log-failed`) and fix the cause. In the UI tests, the end of the log may be the output of another test. Find the name of the failed test in the check's annotations (`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`). When the cause does not seem to lie in the pull request's changes, sort it out with the ci-triage skill.
+- Read every CodeRabbit and human review comment. Fix what each one points out, or reply on its thread with why not, and resolve the conversation ("CodeRabbit, SonarCloud and Bencher" in `CONTRIBUTING.md`). The `main` and `release/*` rulesets require every conversation to be resolved before merging.
 
 Merge only after you have confirmed these five things (decision of 2026-12-02).
 
 1. The checks are for the latest head.
 2. Every check has finished. Take the newest result for each check name: a rerun lists several results with the same name, so do not judge by an old result. Do not merge while a check is queued or in progress. A `cancelled` result is not a result, so rerun the job and judge by the new one (the ci-triage skill).
-3. The required checks of the base branch's ruleset are all `success`. `gh pr checks <number> --required` lists them. On main they are the tests without models on Linux and Windows (`headless`), the commit message check and the dependency review. The ruleset is the authoritative list, and this skill does not copy it. A required check that is not `success` stops the merge, even when its failure looks unrelated to the pull request.
+3. The required checks of the base branch's ruleset are all `success`. `gh pr checks <number> --required` lists them. On main they are the tests without models on Linux and Windows (`headless`), the commit message check and the dependency review, plus CodeQL. The ruleset is the authoritative list, and this skill does not copy it. A required check that is not `success` stops the merge, even when its failure looks unrelated to the pull request.
 4. Each of the other checks is `success`, `neutral` or `skipped`, or it failed for a reason unrelated to the pull request's changes and the description records it as given in "Unrelated check failures" below.
 5. `mergeable` is `MERGEABLE`, and `mergeStateStatus` is `CLEAN`. When the only checks that did not pass are the ones recorded under 4, `UNSTABLE` is also acceptable.
 
@@ -181,7 +182,7 @@ Follow these rules for the order.
 When you fix a bug in a published version or an active beta while main already holds work for the next version, backport the fix to `release/X.Y` (ADR-020). The authoritative description is "Urgent fixes to a published version" in `docs/internals/release-candidates.md`.
 
 1. First merge the fix through a pull request to main, as usual.
-2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist for a series that predates `release/*` branches, create `release/X.Y` from its published tag and push it first (for `0.8`, `docs/internals/release-candidates.md` shows `git branch release/0.8 v0.8.0 && git push -u origin release/0.8`).
+2. Cut a branch from `origin/release/X.Y`. If `origin/release/X.Y` does not exist for a series that predates `release/*` branches, create `release/X.Y` from its published tag and push it first (for `0.8`, `docs/internals/release-candidates.md` shows `git branch release/0.8 v0.8.0 && git push -u origin release/0.8` and cherry-picking the `release/*` workflow and release-tooling commits from `main`).
 
    ```sh
    git fetch origin
@@ -305,12 +306,13 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
 
 - `gh pr checks <番号>`でチェックを見ます。pushの直後は、チェックがまだ並ばないことがあります。
 - 失敗したら、ログ（`gh run view <run-id> --log-failed`）を読んで直します。UIの試験はログの末尾が別の試験の出力で終わることがあります。失敗した試験の名前はチェックのannotationsで確かめます（`gh api repos/{owner}/{repo}/check-runs/<check-run-id>/annotations`）。原因がPRの変更の中になさそうなときは、ci-triageスキルで切り分けます。
+- CodeRabbitと人のレビューコメントをすべて読み、指摘を直すか、直さない理由をそのスレッドに返信して会話を解決済みにします（`CONTRIBUTING.md`の「CodeRabbit、SonarCloud、Bencher」）。`main`と`release/*`のルールセットは、すべての会話が解決済みでなければマージできません。
 
 マージしてよいのは次の5つを確かめたときだけです（2026-12-02の決定）。
 
 1. チェックが最新のheadに対するものであること。
 2. すべてのチェックが終わっていること。チェックの名前ごとに最も新しい結果を見ます。再実行すると同じ名前の結果が複数並ぶので、古い結果では判断しません。待ちや実行中のチェックがあるうちはマージしません。`cancelled`は結果ではないので、そのジョブを再実行して新しい結果で判断します（ci-triageスキル）。
-3. baseのブランチのルールセットが求める必須のチェックが、すべて`success`であること。一覧は`gh pr checks <番号> --required`で出ます。mainでは、LinuxとWindowsのモデルを使わない試験（`headless`）、コミットメッセージの検査、依存のレビューです。一覧の正本はルールセットで、このスキルには書き写しません。必須のチェックが`success`でなければ、失敗がPRと無関係に見えてもマージしません。
+3. baseのブランチのルールセットが求める必須のチェックが、すべて`success`であること。一覧は`gh pr checks <番号> --required`で出ます。mainでは、LinuxとWindowsのモデルを使わない試験（`headless`）、コミットメッセージの検査、依存のレビューと、CodeQLです。一覧の正本はルールセットで、このスキルには書き写しません。必須のチェックが`success`でなければ、失敗がPRと無関係に見えてもマージしません。
 4. ほかのチェックが`success`、`neutral`、`skipped`のどれかであること。失敗したままでよいのは、失敗がPRの変更と無関係で、下の「変更と無関係なチェックの失敗」のとおり本文に書いたチェックだけです。
 5. `mergeable`が`MERGEABLE`で、`mergeStateStatus`が`CLEAN`であること。通らなかったチェックが4で本文に書いたものだけのときは、`UNSTABLE`でも構いません。
 
@@ -380,7 +382,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 公開済みの版や進行中のベータの不具合を直すときに、mainにすでに次の版の作業が入っていれば、`release/X.Y`へ修正を取り込みます（ADR-020）。正本は`docs/internals/release-candidates.md`の「公開済みの版を急いで直す」です。
 
 1. 修正はまず通常どおりmainへのPRでマージします。
-2. `origin/release/X.Y`から作業ブランチを切ります。`release/*`導入前の系列で`origin/release/X.Y`がまだない場合は、公開済みのタグから`release/X.Y`を作って先にリモートへpushします（`0.8`系統については`docs/internals/release-candidates.md`に`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`の手順があります）。
+2. `origin/release/X.Y`から作業ブランチを切ります。`release/*`導入前の系列で`origin/release/X.Y`がまだない場合は、公開済みのタグから`release/X.Y`を作って先にリモートへpushします（`0.8`系統については`docs/internals/release-candidates.md`に`git branch release/0.8 v0.8.0 && git push -u origin release/0.8`と、`main`から`release/*`対応のワークフローとリリース用ツールのコミットをcherry-pickする手順があります）。
 
    ```sh
    git fetch origin
