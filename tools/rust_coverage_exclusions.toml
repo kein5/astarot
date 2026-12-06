@@ -599,3 +599,50 @@ lines = "75-77"
 fingerprint = "889b2248b6ef"
 kind = "wrapper"
 reason = "Writes the error's code, the text `std::error::Error` asks for. The core reads the code itself."
+
+# ---- native/transcription: realtime delivery and session guards and test stand-ins ----------------
+
+[[exclusions]]
+crate = "native/transcription"
+file = "src/realtime/delivery.rs"
+function = "Delivery::read"
+lines = "301"
+fingerprint = "0bf37874b7af"
+kind = "guard"
+reason = "Defense-in-depth drop of stale or duplicate terminal items: `Session::pop_update` already checks `is_current` and `Events::accept` already drops duplicate events for completed or discarded items."
+
+[[exclusions]]
+crate = "native/transcription"
+file = "src/realtime/delivery.rs"
+function = "Delivery::read"
+lines = "360"
+fingerprint = "d10b36aa74a5"
+kind = "unreachable"
+reason = "The other side of `if let Some(stopped) = on_stopped.take()`: `read` runs once per `Delivery`, and `Delivery::new` always populates `on_stopped` with `Some`."
+
+[[exclusions]]
+crate = "native/transcription"
+file = "src/realtime/session.rs"
+function = "Session::stream"
+lines = "794"
+fingerprint = "fb3e30e575c8"
+kind = "unreachable"
+reason = "The state is set to `starting` by `Session::start` before spawning `serve`, and any stop before entering `stream` already returned at `if self.stopped()` five lines above."
+
+[[exclusions]]
+crate = "native/transcription"
+file = "src/realtime/session.rs"
+function = "NoDevice::open, NoDevice::endpoints, NoDevice::default_endpoint"
+lines = "1133-1135, 1136-1138, 1139-1141"
+fingerprint = "57fa11083313"
+kind = "unreachable"
+reason = "Unit-test stand-in platform whose sessions never reach capture open or endpoint listing; the streaming integration tests in `tests/realtime_session.rs` use `astarot-test-fakes`'s `FakeCapture`."
+
+[[exclusions]]
+crate = "native/transcription"
+file = "src/realtime/session.rs"
+function = "unanswering"
+lines = "1226"
+fingerprint = "761df109e512"
+kind = "unreachable"
+reason = "Regression counter inside the unit-test stand-in server: the test asserts that a session never sends `GET /v1/models`, so this branch runs only on a regression."
