@@ -11,7 +11,7 @@ Design decisions are not written here. The decisions drawn from these constraint
 
 ## 1. Code signing
 
-- The current Windows installer (`VRCT-VOX_setup.exe`) is not signed.
+- The current Windows installer (`ASTAROT_setup.exe`, named `VRCT-VOX_setup.exe` up to 0.6.x) is not signed.
 - OV and EV code signing certificates from the major certificate authorities assume verification that the business or organization exists.
 - Microsoft's Azure Artifact Signing (formerly Trusted Signing) is offered only in a limited set of regions (the United States and Canada at the time of research).
 - There are also code signing certificates for open source developers (for example, Certum's Open Source Code Signing). The publisher is shown in the form "Open Source Developer, (full name)". They come with terms under which commercial use can get the certificate revoked.
@@ -53,14 +53,14 @@ Sources: [Microsoft Store Policies 10.2.4](https://learn.microsoft.com/windows/a
 
 - The terms of external speech synthesis engines (VOICEVOX, COEIROINK and others) forbid redistribution. They are not bundled; the app connects to an engine the user installed (ADR-008). AivisSpeech and SHAREVOX are handled on the same basis. Piper is MIT-licensed, so it can be bundled and redistributed.
 - Updating the approval record of the RVC base model (`rmvpe.onnx`) and checking the upstream terms of HuBERT (ContentVec) are not finished yet (Issue #322).
-- How to put the license texts of the bundled Rust dependencies into the release files is also to be settled in Issue #322.
+- The license texts of the bundled Rust dependencies are collected by `tools/rust_licenses.py` and placed in `_internal/licenses/rust/` of the release files by `tools/app_resources.py` (settled in Issue #322).
 
 The register is in [licensing.md](licensing.md) and `NOTICE.md`.
 
 ## 6. Distribution and the site
 
-- GitHub Releases is the reference source of the release files. Asset names mix fixed names (`VRCT-VOX_setup.exe` and others) and names that include the version (the Linux AppImage). For direct downloads from the site, get the latest release through the API and match the names against patterns (PR #319).
-- A push to develop deploys the guide site to production (`pages.yml`). Merging a site change publishes it as it is.
+- GitHub Releases is the reference source of the release files. Asset names mix fixed names (`ASTAROT_setup.exe` and others; `VRCT-VOX_setup.exe` up to 0.6.x) and names that include the version (the Linux AppImage). For direct downloads from the site, get the latest release through the API and match the names against patterns (PR #319).
+- A push to `main` deploys the guide site to production (`pages.yml`, moved from `develop` in ADR-020). Merging a site change publishes it as it is.
 
 How release candidates are built is in [release-candidates.md](release-candidates.md).
 
@@ -77,7 +77,7 @@ How release candidates are built is in [release-candidates.md](release-candidate
 
 ## 1. コード署名
 
-- 現在の Windows インストーラー（`VRCT-VOX_setup.exe`）は署名していない。
+- 現在の Windows インストーラー（`ASTAROT_setup.exe`、0.6.x までは `VRCT-VOX_setup.exe`）は署名していない。
 - 主要な認証局の OV / EV コード署名証明書は、事業者や組織の実在確認を前提にしている。
 - Microsoft の Azure Artifact Signing（旧 Trusted Signing）は、提供する地域が限られる（調査時点では米国とカナダ）。
 - オープンソース開発者向けのコード署名証明書もある（例: Certum の Open Source Code Signing）。発行者の表示は「Open Source Developer, 氏名」の形になる。商用に使うと失効しうる条件が付く。
@@ -119,13 +119,13 @@ Linux では、PipeWire のループバック（`pw-loopback`）で、ドライ�
 
 - 外部の合成音声エンジン（VOICEVOX、COEIROINK など）の規約は再配布を禁じている。同梱せず、利用者が入れたエンジンに接続する（ADR-008）。AivisSpeech と SHAREVOX も同じ前提で扱う。Piper は MIT なので、同梱して再配布できる。
 - RVC の基礎モデル（`rmvpe.onnx`）の承認記録の更新と、HuBERT（ContentVec）の上流の条件の確認がまだ終わっていない（Issue #322）。
-- 同梱する Rust の依存のライセンス文を配布物に入れる方法も、Issue #322 で整える。
+- 同梱する Rust の依存のライセンス文は、`tools/rust_licenses.py` で集め、`tools/app_resources.py` が配布物の `_internal/licenses/rust/` に入れる（Issue #322 で対応済み）。
 
 台帳は [licensing.md](licensing.md) と `NOTICE.md` にある。
 
 ## 6. 配布とサイト
 
-- 配布物の正本は GitHub Releases である。アセットの名前には、固定のもの（`VRCT-VOX_setup.exe` など）と、版を含むもの（Linux の AppImage）が混在する。サイトから直接ダウンロードさせるときは、API で最新のリリースを取得し、名前をパターンで照合する（PR #319）。
-- ガイドサイトは、develop に push すると本番に配信される（`pages.yml`）。サイトの変更をマージすると、そのまま公開される。
+- 配布物の正本は GitHub Releases である。アセットの名前には、固定のもの（`ASTAROT_setup.exe` など。0.6.x までは `VRCT-VOX_setup.exe`）と、版を含むもの（Linux の AppImage）が混在する。サイトから直接ダウンロードさせるときは、API で最新のリリースを取得し、名前をパターンで照合する（PR #319）。
+- ガイドサイトは、`main` に push すると本番に配信される（`pages.yml`、ADR-020 で `develop` から移行）。サイトの変更をマージすると、そのまま公開される。
 
 配布候補の作り方は [release-candidates.md](release-candidates.md) にある。

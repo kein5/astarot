@@ -2,13 +2,17 @@
 date: 2026-11-15
 status: accepted
 era: python-sidecar
-validity: current
+validity: implementation_changed
+validity_note: 仮想マイクを外部ドライバに頼り Store で依存を開示する方針は変わらない。4.2 の Python 参照（src-python/models/audio_routing/devices_windows.py）は 0.5.0 で Rust（native/audio-routing の naming.rs・virtual_mic.rs と native/core の controller/audio_devices.rs）に替わり、#943 で案内は起動時に自動表示せず設定画面などから開く形になった。
 implementation_status: partial
-implementation_checked: 2026-11-18
-implementation_note: アプリでの導入の支援（4.2）は 0.4.0 で実装し、中核では controller/audio_devices.rs の仮想マイクの案内が引き継いだ。Store への申請（4.1）は、申請するときの作業として残っている。
+implementation_checked: 2026-12-06
+implementation_note: アプリでの導入の支援（4.2）は 0.4.0 で実装し、0.5.0 で Rust（native/audio-routing の naming.rs・virtual_mic.rs と native/core の controller/audio_devices.rs）が引き継いだ。Store への申請（4.1）は、申請するときの作業として残っている。
 evidence:
   - docs/adr/adr-009-virtual-microphone-and-store.md
+  - native/audio-routing/src/naming.rs
+  - native/audio-routing/src/virtual_mic.rs
   - native/core/src/controller/audio_devices.rs
+  - src-tauri/capabilities/vrct_capability.json
 ---
 # ADR-009: On Windows, rely on an external driver for the virtual microphone, and disclose the dependency in the Microsoft Store
 
@@ -19,6 +23,8 @@ Date: 2026-11-15
 Related: [ADR-005](adr-005-managed-microphone-lifetime.md), [ADR-008](adr-008-external-speech-engines.md), [Platform constraints](../internals/platform-constraints.md), Issue #321
 
 > **Term note** (2026-12-03): The sentence below that names who decided on approach A+B said "the user". It meant the maintainer, so it now says "the maintainer". The rest of the body was not changed.
+
+> **Status note** (2026-12-06): The decision itself has not changed. The Python backend referenced in section 4.2 (`src-python/`) was replaced by the Rust core in 0.5.0 and removed in 0.6.0; virtual cable detection and self-diagnosis now live in `native/audio-routing` (`src/naming.rs`, `src/virtual_mic.rs`) and `native/core/src/controller/audio_devices.rs`. Since #943, the guide opens from setup and TTS settings rather than automatically at startup ([data-and-persistence.md](../spec/data-and-persistence.md)).
 
 In a comment on Issue #321 on 2026-11-15, the maintainer decided on approach A+B. This ADR records that approach and the reasons for it.
 
@@ -122,6 +128,8 @@ Date: 2026-11-15
 Related: [ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-008](adr-008-external-speech-engines.md)、[プラットフォームの制約](../internals/platform-constraints.md)、Issue #321
 
 > **呼び名の注記**（2026-12-03）：方針 A+B を決めた人を書いた下の文は「利用者」と書いていた。保守担当者のことなので「保守担当者」に直した。ほかの本文は変えていない。
+
+> **状態の注記**（2026-12-06）：決定そのものは変わっていない。4.2 で参照している Python バックエンド（`src-python/`）は 0.5.0 で Rust の中核に置き換わり、0.6.0 で削除された。仮想ケーブルの検出と自己診断は現在 `native/audio-routing`（`src/naming.rs`、`src/virtual_mic.rs`）と `native/core/src/controller/audio_devices.rs` にある。#943 以降、案内は起動時に自動表示せず、初期設定と読み上げの設定から開く（[data-and-persistence.md](../spec/data-and-persistence.md)）。
 
 Issue #321 への 2026-11-15 のコメントで、保守担当者が方針 A+B を決めた。この ADR はその方針と理由を記録する。
 
