@@ -19,7 +19,7 @@ use astarot_core::log::Log;
 use astarot_overlay::{OverlayBackend, OverlayError};
 use astarot_platform::Platform;
 use astarot_ui::RealtimeController;
-use cpui::{Appearance, Options};
+use cpui::{Appearance, Options, TextScale};
 use segal_cpui::{FontConfig, FontStrategy, SegalTheme};
 use serde_json::{Map, Value};
 
@@ -230,6 +230,9 @@ pub fn build_window_options(
         .min_size(MIN_WINDOW_SIZE.0, MIN_WINDOW_SIZE.1)
         .always_on_top(appearance.foreground)
         .appearance(Appearance::Dark)
+        // Pin to 1.0 to match cpui 0.1.3 behavior (SegalTheme applies `UI_SCALING` explicitly;
+        // opting into OS text scaling would double-scale or alter the default appearance).
+        .text_scale(TextScale::Fixed(1.0))
         .themes(cpui_theme, cpui_theme)
         .fonts(font_config.to_cpui_font_set());
 
@@ -264,6 +267,7 @@ mod tests {
         assert_eq!(options.size, DEFAULT_WINDOW_SIZE);
         assert_eq!(options.min_size, Some(MIN_WINDOW_SIZE));
         assert_eq!(options.appearance, Appearance::Dark);
+        assert_eq!(options.text_scale, TextScale::Fixed(1.0));
         assert!(options.always_on_top);
         assert_eq!(theme.ui_scaling_percent, 120);
         assert_eq!(options.themes.1.motion, 0.0);
@@ -504,5 +508,29 @@ mod tests {
             "OS Japanese fallback must populate a non-empty UI font stack"
         );
         config.close();
+    }
+
+    #[test]
+    fn cpui_014_overlay_window_options_are_configurable_without_changing_defaults() {
+        // Default main window options must keep standard decorations and non-transparent behavior.
+        let defaults = Options::new(MAIN_WINDOW_TITLE);
+        assert!(defaults.decorations);
+        assert!(!defaults.transparent);
+        assert!(!defaults.click_through);
+        assert!(!defaults.skip_taskbar);
+        assert!(defaults.focused);
+
+        // New cpui 0.1.4 overlay window builders must be callable from ASTAROT.
+        let overlay = Options::new("ASTAROT Caption Overlay")
+            .decorations(false)
+            .transparent(true)
+            .click_through(true)
+            .skip_taskbar(true)
+            .focused(false);
+        assert!(!overlay.decorations);
+        assert!(overlay.transparent);
+        assert!(overlay.click_through);
+        assert!(overlay.skip_taskbar);
+        assert!(!overlay.focused);
     }
 }
