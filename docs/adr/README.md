@@ -173,7 +173,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [006](adr-006-external-source-health.md) | Separate the connection check of external input from the VC conversion state | 2026-10-28 | 採用 | 実装済み | 実装の方式が変わった | Python のサイドカー |
 | [007](adr-007-translated-speech-through-voice-conversion.md) | Route translated speech through voice conversion | 2026-11-14 | 採用 | 一部 | 実装の方式が変わった | Python のサイドカー |
 | [008](adr-008-external-speech-engines.md) | Use external speech synthesis engines (VOICEVOX family, COEIROINK) for text to speech | 2026-11-15 | 採用 | 実装済み | 実装の方式が変わった | Python のサイドカー |
-| [009](adr-009-virtual-microphone-and-store.md) | On Windows, rely on an external driver for the virtual microphone, and disclose the dependency in the Microsoft Store | 2026-11-15 | 採用 | 一部 | 有効 | Python のサイドカー |
+| [009](adr-009-virtual-microphone-and-store.md) | On Windows, rely on an external driver for the virtual microphone, and disclose the dependency in the Microsoft Store | 2026-11-15 | 採用 | 一部 | 実装の方式が変わった | Python のサイドカー |
 | [010](adr-010-frontend-stack.md) | Frontend stack (keep React and Vite, adopt TypeScript and vanilla-extract) | 2026-11-15 | 採用 | 一部 | 有効 | Python のサイドカー |
 | [011](adr-011-astarot-brand-and-multimodal-accessibility.md) | The ASTAROT name, a unified brand and multimodal accessibility as product policy | 2026-11-16 | 採用 | 一部 | 有効 | Python のサイドカー |
 | [012](adr-012-audio-ai-runtime-consolidation.md) | Audio AI Runtime Consolidation | 2026-11-17 | 採用 | 対象外 | 有効 | Rust の中核 |
