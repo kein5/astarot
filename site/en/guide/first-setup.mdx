@@ -48,7 +48,7 @@ In "Language settings" on the left of the main screen, choose the two below. Tra
 Turn on "Translation" on the left of the main screen. Until the translation model is downloaded, the Translation switch cannot be turned on, so download the model first.
 
 - "Open First-run setup" on the first screen lets you choose the speech recognition, translation and text to speech models for each feature and download them in one go.
-  - First-run setup picks the most accurate speech recognition model your PC can use. With the screen in Japanese, your own voice uses a Japanese model (Parakeet TDT-CTC 0.6B ja), and Listening gets a model that tells the language it hears (Qwen3-ASR 1.7B when your GPU has room for it, otherwise Qwen3-ASR 0.6B) too, so that it captions the other side in any language.
+  - First-run setup picks the most accurate speech recognition model your PC can use. With the screen in Japanese, your own voice uses a Japanese model (Parakeet TDT-CTC 0.6B ja dialogue when your GPU has room for it, otherwise Parakeet TDT-CTC 0.6B ja), and Listening gets a model that tells the language it hears (Qwen3-ASR 1.7B when your GPU has room for it, otherwise Qwen3-ASR 0.6B) too, so that it captions the other side in any language.
   - First-run setup prepares what your uses need. With Listening alone (Silent, or Captions and reading support), it takes one model that tells the language (Qwen3-ASR 1.7B or 0.6B, as above), so one model is enough. A feature your uses do not need starts with no model chosen, the voice changer and chat reading lead to their own pages, and with Silent, text to speech starts at the model recommended for your language when your PC has the GPU it needs.
   - A model already on your PC is checked and used, not downloaded.
 - For the translation model alone, the icon beside the Translation switch ("Review the translation model download") downloads it too.
@@ -60,7 +60,7 @@ After its first opening, First-run setup opens from the first screen. Until you 
 Type in the box at the bottom and send. The original and its translation appear in the log, and the same text appears in the VRChat chatbox.
 
 ::: tip Without a local model
-To use an external translation API, enter its key under Settings → "Translation" → "More settings", then choose it under "Translator" on the main screen. See [Translation](../features/translation).
+To use an external translation API, enter its key under Settings → "Translation" → "API (cloud or your own server)", then choose it under "Translator" on the main screen. See [Translation](../features/translation).
 :::
 
 "Before you start", which the main screen shows while the conversation log is empty, lists what is left to prepare. While speech recognition or translation is not ready, it shows "Open First-run setup".
@@ -69,7 +69,7 @@ To use an external translation API, enter its key under Settings → "Translatio
 
 Do this before you use a voice feature (captions, text to speech, the voice changer). Open the settings with the gear at the bottom left of the main screen.
 
-- "Mic" and "Speaker" under "Device" are what speech recognition listens to, with every engine: the cloud engines record them, and the captions of "Local (speech.cpp)" follow them. "Mic" is also where the voice changer's "Input to forward" starts. On Linux it lists PipeWire inputs, and the captions hear the system's default output.
+- "Microphone" and "Speaker" under "Device" are what speech recognition listens to, with every engine: the cloud engines record them, and the captions of "Local (speech.cpp)" follow them. "Microphone" is also where the voice changer's "Input to forward" starts. On Linux it lists PipeWire inputs, and the captions hear the system's default output.
 - To caption another input for the captions only, override it under "Speech recognition (ASR)" → "More settings" → "Realtime captions", in "Microphone" and "Listening output" ([Speech recognition (ASR) and realtime captions](../features/transcription)). While an override is set, a row under the microphone or the speaker on the "Device" page says which input the captions listen to, and opens the field. It is not shown while an API engine is chosen, which records the "Device" page's microphone and speaker.
 
 "Auto select" follows the default microphone. On Windows, automatic speaker selection can also follow the output that is playing sound.

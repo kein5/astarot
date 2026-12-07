@@ -19,10 +19,10 @@ Speech recognition models are chosen for each input instead, under "Mic input's 
 
 Downloading or applying does not start a server, speech or the microphone.
 
-For a speech model, once its server runs, "Play sample" on the card of the model in use lets you hear the voice on your own ([Play a sample of the voice](../features/tts#play-a-sample-of-the-voice)).
+For a speech.cpp speech model, "Play sample" on the card of the model in use lets you hear the voice on your own, starting the bundled server for the sample if needed ([Play a sample of the voice](../features/tts#play-a-sample-of-the-voice)).
 
 ::: info File checks
-Downloaded files are checked by size and SHA-256 before use. They come only from Hugging Face repositories chosen in advance, at a fixed version of each.
+Downloaded files are checked by size and SHA-256 before use. They come only from Hugging Face repositories and official GitHub releases chosen in advance, at a fixed version of each.
 :::
 
 ## Available models
@@ -36,10 +36,12 @@ Downloaded files are checked by size and SHA-256 before use. They come only from
 | Other languages' speech | Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0 | 1.13 GiB | Apache-2.0 |
 | Other languages' speech (lighter) | Qwen3-TTS 12Hz 0.6B CustomVoice · Q5_K | 0.81 GiB | Apache-2.0 |
 | Other languages' speech (large) | Qwen3-TTS 12Hz 1.7B CustomVoice · Q8_0 | 2.13 GiB | Apache-2.0 |
+| Japanese speech (in-app VOICEVOX) | VOICEVOX CORE 0.17.1 runtime + 26 voice packs (44 characters) | about 30 MB runtime + 35–85 MB per pack | MIT + BSD-3-Clause + VOICEVOX ONNX Runtime terms + VOICEVOX voice model terms + each character's terms (credit required) |
 | Speech recognition (30 languages) | Qwen3-ASR 0.6B · Q8_0 | 0.78 GiB | Apache-2.0 |
 | Speech recognition (30 languages) | Qwen3-ASR 1.7B · Q8_0 | 2.03 GiB | Apache-2.0 |
-| Speech recognition (Japanese) | ReazonSpeech v2 · Q8_0 | 0.62 GiB | Apache-2.0 |
+| Speech recognition (Japanese, conversation) | Parakeet TDT-CTC 0.6B ja dialogue · Q8_0 | 0.62 GiB | CC BY 4.0 |
 | Speech recognition (Japanese) | Parakeet TDT-CTC 0.6B ja · Q8_0 | 0.62 GiB | CC BY 4.0 |
+| Speech recognition (Japanese) | ReazonSpeech v2 · Q8_0 | 0.62 GiB | Apache-2.0 |
 | Speech recognition (25 European languages) | Parakeet TDT 0.6B v3 · F16 | 1.17 GiB | CC BY 4.0 |
 | Speech recognition (Japanese) | Haas-ja v1.0 · Q8_0 | 0.61 GiB | Apache-2.0 |
 | Speech recognition (40 languages, a large model) | Nemotron 3.5 Transcribe 30B-A4B · IQ4_NL | 17.69 GiB | OpenMDW-1.1 |
@@ -96,6 +98,7 @@ Checked on Linux (AppImage): converting a voice and passing it on, and staying s
 | Feature | GPU |
 |---|---|
 | Speech, realtime captions and telling speakers apart (speech.cpp, which comes with the app) | AMD, Intel and NVIDIA (Vulkan) |
+| In-app VOICEVOX (Japanese speech) | On Windows, a DirectX 12 GPU with DirectML (the default) or the CPU; on Linux, the CPU |
 | Local translation | NVIDIA with CUDA, or on Windows, a DirectX 12 GPU with DirectML. Both need their runtime downloaded first |
 | Translation LLMs (TranslateGemma and other GGUF files you add) | AMD, Intel and NVIDIA (the Vulkan build of llama.cpp's server, downloaded first) |
 | Voice changer (RVC) | NVIDIA with CUDA, or from 0.6.0 on Windows, a dedicated DirectX 12 GPU with DirectML (Automatic never uses integrated graphics). The CPU can also convert if it is fast enough for live audio ([Voice changer](../features/voice-conversion)) |

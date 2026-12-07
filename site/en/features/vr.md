@@ -51,7 +51,7 @@ The background is a drawing for this page. In use, the captions sit above whatev
 
 ### Use ASTAROT in VR (VR UI)
 
-Turn on "Show the VR UI" under Settings → "Captions and VR". It shows a launcher on your wrist (a row of buttons) and windows in VR. From there you can turn features and routes on and off and open the log, languages and settings. It works separately from the subtitle overlay. It comes from upstream VRCT.
+Turn on "Show the VR UI" under Settings → "Captions and VR". It shows a launcher on your wrist (a row of buttons) and windows in VR. From there you can turn features and routes on and off (including per-route switches and TTS/RVC volume presets in the "Routes" window under "More windows") and open the log, languages and settings. It works separately from the caption overlay. It comes from upstream VRCT.
 
 The VR UI used to be on the Experimental page. If you had it on in an earlier version, it stays on.
 

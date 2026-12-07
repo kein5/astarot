@@ -6,9 +6,9 @@ Windows comes first below; Linux is in [its own section](#linux).
 
 ## Windows
 
-1. On [GitHub Releases](https://github.com/kein5/astarot/releases), open the release marked "Latest" and download `VRCT-VOX_setup.exe` from its "Assets".
+1. On [GitHub Releases](https://github.com/kein5/astarot/releases), open the release marked "Latest" and download `ASTAROT_setup.exe` from its "Assets".
 2. Open the file you downloaded. If SmartScreen warns you, continue as the note below says.
-3. When it is installed, start ASTAROT and go on to [First setup](./first-setup).
+3. When it is installed, start ASTAROT. From 0.8.0 it starts in the system tray: open the main screen from the tray icon's menu (or the control panel) and go on to [First setup](./first-setup).
 
 ::: warning SmartScreen warns on first launch
 The Windows build is not code-signed. When "Windows protected your PC" appears, press "More info" and then "Run anyway".
@@ -20,7 +20,7 @@ For VRChat to hear your speech, you also need a virtual cable ([Windows audio ro
 
 ### Run it without installing (ZIP)
 
-To run from an unpacked folder without installing, use `VRCT-VOX.zip`. The `VRCT-VOX_cuda.zip` of the 0.5 releases holds the same files as `VRCT-VOX.zip`.
+To run from an unpacked folder without installing, use `ASTAROT.zip` (`VRCT-VOX.zip` up to 0.6.x; the `VRCT-VOX_cuda.zip` of the 0.5 releases holds the same files).
 
 ::: details Where settings and data are stored (Windows)
 The settings (`config.json`), logs and downloaded models are inside the folder the app is in.
@@ -38,26 +38,26 @@ The x64 package includes both CPU and <Term tip="A way for apps to draw and comp
 ### deb (Ubuntu, Debian)
 
 ```sh
-sudo apt install ./VRCT-VOX-<version>-linux-x64-release.deb
+sudo apt install ./ASTAROT-<version>-linux-x64-release.deb
 ```
 
-The app goes to `/opt/vrct-vox` and shows up in your app list as ASTAROT. From a terminal, run `vrct-vox`. Install a new version with the same command. To remove it, run `sudo apt remove vrct-vox`.
+The app goes to `/opt/astarot` and shows up in your app list as ASTAROT. From a terminal, run `astarot` (`vrct-vox` up to 0.7.x). Install a new version with the same command. To remove it, run `sudo apt remove astarot`.
 
 ### rpm (Fedora)
 
 ```sh
-sudo dnf install ./VRCT-VOX-<version>-linux-x64-release.rpm
+sudo dnf install ./ASTAROT-<version>-linux-x64-release.rpm
 ```
 
-It installs to the same place and starts the same way as the deb. To remove it, run `sudo dnf remove vrct-vox`.
+It installs to the same place and starts the same way as the deb. To remove it, run `sudo dnf remove astarot`.
 
 The deb and rpm are tested on Ubuntu 24.04, Debian 13 and Fedora 44: they install, and the libraries they need are all there. The PipeWire tools and Vulkan drivers come in as recommended packages.
 
 ### AppImage
 
 ```sh
-chmod +x VRCT-VOX-<version>-linux-x64-release.AppImage
-./VRCT-VOX-<version>-linux-x64-release.AppImage
+chmod +x ASTAROT-<version>-linux-x64-release.AppImage
+./ASTAROT-<version>-linux-x64-release.AppImage
 ```
 
 Without <Term tip="Lets a Linux app provide a file system without changing the kernel. An AppImage uses it to start.">FUSE</Term>, start it with <CopyText>APPIMAGE_EXTRACT_AND_RUN=1</CopyText>. This needs extra free disk space while the app is unpacked (about 1.7 GB for the version we tested).
@@ -65,11 +65,11 @@ Without <Term tip="Lets a Linux app provide a file system without changing the k
 ### tar.gz
 
 ```sh
-tar -xzf VRCT-VOX-<version>-linux-x64-release.tar.gz
-./VRCT-VOX/vrct-vox
+tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
+./ASTAROT/astarot
 ```
 
-Keep the contents of the unpacked `VRCT-VOX` folder together, as they are. WebKitGTK 4.1, GTK 3, PipeWire, Vulkan and similar libraries come from your system. It is not promised to work on every distribution.
+Keep the contents of the unpacked `ASTAROT` folder together, as they are (`VRCT-VOX` and `vrct-vox` up to 0.6.x). WebKitGTK 4.1, GTK 3, PipeWire, Vulkan and similar libraries come from your system. It is not promised to work on every distribution.
 
 ::: details Where settings and data are stored (Linux)
 | Content | From 0.6.0 | Up to 0.5.x |
@@ -102,10 +102,10 @@ Every file also has build provenance: a record, signed by GitHub, of which workf
 To check a file, install the [GitHub CLI](https://cli.github.com/) and run this in the folder you downloaded to, with the name of the file you want to check:
 
 ```sh
-gh attestation verify VRCT-VOX_setup.exe --owner kein5 --signer-repo kein5/VRCT-VOX
+gh attestation verify ASTAROT_setup.exe --repo kein5/astarot
 ```
 
-Files up to 0.5.0 were built before the repository was renamed to `kein5/astarot`, so their provenance names the old `kein5/VRCT-VOX`. That is why the command names the owner (`kein5`) and the old name. For files after 0.5.0, run `gh attestation verify <file> --repo kein5/astarot`.
+Files up to 0.5.0 were built before the repository was renamed to `kein5/astarot`, so their provenance names the old `kein5/VRCT-VOX`. To verify a file from 0.5.0 or earlier, run `gh attestation verify <file> --owner kein5 --signer-repo kein5/VRCT-VOX`.
 
 If it prints "Verification succeeded!", the file was built by this repository's workflow. If it fails, don't use the file, and tell us in an Issue.
 :::
@@ -133,6 +133,6 @@ Your settings and models are inside the unpacked folder, so unpacking a new ZIP 
 
 ## One running copy
 
-If you start ASTAROT while it is already running, it brings the running window to the front instead of starting again.
+If you start ASTAROT while it is already running, it brings the main window out (including from the system tray) instead of starting a second copy.
 
 Next, see [First setup](./first-setup).
