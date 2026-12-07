@@ -248,7 +248,7 @@ pub mod win32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DefWindowProcW, EnableMenuItem, EnumThreadWindows, GetClientRect, GetSystemMenu,
         GetWindowTextLengthW, GetWindowTextW, HTCAPTION, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic,
-        IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, SC_CLOSE, SC_MAXIMIZE,
+        IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SC_MAXIMIZE,
         SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
         SetMenuDefaultItem, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
         WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEHOVER, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
@@ -463,11 +463,10 @@ pub mod win32 {
             let Some(hwnd) = self.shared.hwnd() else {
                 return false;
             };
-            unsafe {
-                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
-                SetForegroundWindow(hwnd);
-            }
-            true
+            // Posted, not done here: the caller may be the tray's thread, and showing a window
+            // from another thread waits for the thread that owns it. The window shows itself
+            // when it gets the message; a caller is never held up by a busy window.
+            unsafe { PostMessageW(hwnd, show_message(), 0, 0) != 0 }
         }
     }
 
@@ -484,6 +483,15 @@ pub mod win32 {
             Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, IsWindowArranged>(address))
         });
         function.is_some_and(|is_arranged| unsafe { is_arranged(hwnd) } != 0)
+    }
+
+    /// The message that asks the window to show itself, registered once with Windows.
+    fn show_message() -> u32 {
+        static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        *MESSAGE.get_or_init(|| {
+            let name: Vec<u16> = "astarot-app::show-main-window\0".encode_utf16().collect();
+            unsafe { RegisterWindowMessageW(name.as_ptr()) }
+        })
     }
 
     fn button_of(hit_code: WPARAM) -> Option<ChromeButton> {
@@ -578,6 +586,7 @@ pub mod win32 {
     ///   would draw and track its own caption buttons for them.
     /// - `WM_NCRBUTTONDOWN` and `WM_NCRBUTTONUP` on the caption: the release opens the system
     ///   menu.
+    /// - The registered message of `show_window`: shows the window and brings it to the front.
     /// - `WM_SYSKEYDOWN`, `WM_SYSCHAR`, `WM_SYSKEYUP` for Alt+Space: `DefWindowProcW` turns them
     ///   into the system menu, where winit would report a Space key.
     ///
@@ -596,6 +605,14 @@ pub mod win32 {
         reference: usize,
     ) -> LRESULT {
         let shared = unsafe { &*(reference as *const Shared) };
+        if msg == show_message() && msg != 0 {
+            // Asked through `show_window`, from any thread: back from hidden or minimized.
+            unsafe {
+                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+                SetForegroundWindow(hwnd);
+            }
+            return 0;
+        }
         match msg {
             WM_NCHITTEST => {
                 if let Some(code) = hit_test(shared, hwnd, lparam) {

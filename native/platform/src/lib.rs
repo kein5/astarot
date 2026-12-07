@@ -68,10 +68,9 @@ impl Platform {
     /// Carries out what the user picked in the tray menu, as far as the platform can by itself.
     ///
     /// "Open" shows the main window again, hidden or minimized, through [`WindowChrome`]: the
-    /// way back from closing to the tray. May be called from the tray's own thread; showing a
-    /// window waits until the thread that owns it handles messages, so it must not be called
-    /// while that thread waits for the caller. The other actions belong to the application and
-    /// come back as [`TrayOutcome::ForApp`].
+    /// way back from closing to the tray. May be called from the tray's own thread: the window
+    /// is asked and shows itself, so the caller is never held up by it. The other actions
+    /// belong to the application and come back as [`TrayOutcome::ForApp`].
     pub fn tray_action(&self, action: TrayAction) -> TrayOutcome {
         match action {
             TrayAction::OpenMainWindow if self.chrome.show_window() => TrayOutcome::Done,

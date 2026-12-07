@@ -328,6 +328,8 @@ fn window_hides_and_comes_back() {
     assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "hidden");
     assert_eq!(window.chrome.hwnd(), Some(window.hwnd), "and alive");
     assert!(window.chrome.show_window());
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "asked, not waited for");
+    window.pump();
     assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
     assert!(window.chrome.hide_window());
 }
@@ -378,20 +380,19 @@ fn tray_open_brings_back_a_window_hidden_to_the_tray() {
     unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     assert!(platform.chrome.hide_window());
     assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0);
-    // From the tray's own thread, while this one keeps handling the window's messages as the
-    // app's event loop does: showing a window waits for the thread that owns it.
+    // From the tray's own thread, while this one, which owns the window, handles no message:
+    // the tray is answered at once and is never held up by a busy window.
     let from_tray = platform.clone();
-    let tray = std::thread::spawn(move || from_tray.tray_action(TrayAction::OpenMainWindow));
-    while !tray.is_finished() {
-        pump_messages();
-        std::thread::yield_now();
-    }
-    assert_eq!(tray.join().unwrap(), TrayOutcome::Done);
+    let outcome = std::thread::spawn(move || from_tray.tray_action(TrayAction::OpenMainWindow)).join().unwrap();
+    assert_eq!(outcome, TrayOutcome::Done);
+    assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0, "not before the window's thread gets to it");
+    pump_messages();
     assert_ne!(unsafe { IsWindowVisible(hwnd) }, 0, "shown again from the tray's thread");
 
     // Minimized is brought back as well.
     unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
     assert_eq!(platform.tray_action(TrayAction::OpenMainWindow), TrayOutcome::Done);
+    pump_messages();
     assert_eq!(unsafe { IsIconic(hwnd) }, 0);
     unsafe { DestroyWindow(hwnd) };
 }
