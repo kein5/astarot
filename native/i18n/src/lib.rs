@@ -49,6 +49,8 @@ pub mod keys {
 // `INDEX`: every key, sorted by its name. It stands outside `keys`, where every name belongs to
 // the locale files.
 include!(concat!(env!("OUT_DIR"), "/index.rs"));
+// `REFERENCE_TEXTS`: the English text of every key, in the order of `INDEX`.
+include!(concat!(env!("OUT_DIR"), "/reference_texts.rs"));
 
 const EN: &str = include_str!(concat!(env!("OUT_DIR"), "/en.ftl"));
 const JA: &str = include_str!(concat!(env!("OUT_DIR"), "/ja.ftl"));
@@ -180,6 +182,23 @@ impl Key {
     /// ```
     pub fn message<'a>(&self) -> Message<'a> {
         Message::new(self.id)
+    }
+
+    /// The text in the default language (English), whatever language is shown, as the locale
+    /// file writes it: with its `{{name}}` variables in place, and a plural by its `other` form.
+    /// For comparing words, such as a search that also finds a setting by its English name; to
+    /// show a text, use [`Key::message`] or [`tr!`].
+    ///
+    /// ```
+    /// use astarot_i18n::keys;
+    ///
+    /// # let _turn = astarot_i18n::testing::use_language("ja");
+    /// assert_eq!(keys::common::COPY_VERSION.reference_text(), "Copy version {{version}}");
+    /// ```
+    pub fn reference_text(&self) -> &'static str {
+        INDEX
+            .binary_search_by(|key| key.name.cmp(self.name))
+            .map_or("", |index| REFERENCE_TEXTS[index])
     }
 
     /// Whether `names` are exactly the variables of the text, in any order.
