@@ -1,6 +1,9 @@
 //! CPUI desktop entry point for ASTAROT.
 //!
 //! Disconnected from the shipping Tauri executable (`src-tauri`) per ADR-020 D5.
+// A Windows release opens no console, as the Tauri app's does not. A debug build keeps one, so
+// `eprintln!` and a panic's message can be read.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
 use std::sync::Arc;
