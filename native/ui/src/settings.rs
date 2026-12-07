@@ -21,6 +21,7 @@ use segal_cpui::{
 use serde_json::Value;
 
 use crate::bench::BenchHooks;
+use crate::core_link::CoreLink;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
@@ -163,6 +164,9 @@ pub struct SettingsApp {
     realtime_chatbox: bool,
     realtime_tts: bool,
     realtime_caption_overlay: bool,
+
+    // Optional link to the running core: its numbered state and its endpoints, for the screens.
+    core_link: Option<Arc<CoreLink>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -275,6 +279,7 @@ impl SettingsApp {
             realtime_chatbox: false,
             realtime_tts: false,
             realtime_caption_overlay: false,
+            core_link: None,
         };
         app.sync_from_config();
         app.status_message = format!(
@@ -363,6 +368,7 @@ impl SettingsApp {
     pub fn with_realtime(mut self, realtime: Arc<RealtimeController>) -> Self {
         let snap = realtime.snapshot();
         self.sync_realtime_fields(&snap);
+        self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
         self
     }
@@ -370,6 +376,20 @@ impl SettingsApp {
     /// Returns the attached [`RealtimeController`], if any.
     pub fn realtime(&self) -> Option<&Arc<RealtimeController>> {
         self.realtime.as_ref()
+    }
+
+    /// Attaches the link to a running core, so the screens read the core's state and call its
+    /// endpoints through it. [`SettingsApp::with_realtime`] attaches its controller's link itself;
+    /// this is for a host that runs the core without the voice pipeline. Attaching sends nothing.
+    #[must_use]
+    pub fn with_core_link(mut self, link: Arc<CoreLink>) -> Self {
+        self.core_link = Some(link);
+        self
+    }
+
+    /// Returns the attached [`CoreLink`], if any.
+    pub fn core_link(&self) -> Option<&Arc<CoreLink>> {
+        self.core_link.as_ref()
     }
 
     fn sync_realtime_fields(&mut self, snap: &RealtimeSnapshot) {
@@ -430,6 +450,9 @@ impl SettingsApp {
         }
         if let Some(ref realtime) = self.realtime {
             realtime.shutdown();
+        } else if let Some(ref link) = self.core_link {
+            // As long as `RealtimeController::shutdown` waits for the core.
+            link.shutdown(std::time::Duration::from_secs(3));
         } else {
             self.config.close();
         }
@@ -867,6 +890,9 @@ impl App for SettingsApp {
             let waker = ui.waker();
             if let Ok(mut guard) = self.save_state.lock() {
                 guard.waker = Some(waker.clone());
+            }
+            if let Some(ref link) = self.core_link {
+                link.set_waker(waker.clone());
             }
             if let Some(ref realtime) = self.realtime {
                 realtime.set_waker(waker);
