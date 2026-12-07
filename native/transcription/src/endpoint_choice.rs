@@ -159,10 +159,14 @@ mod tests {
         for (node, source) in [("astarot.managed.mix", Source::Speaker), ("astarot.asr.capture.mic", Source::Mic), ("bad\0name", Source::Speaker), (long.as_str(), Source::Speaker)] {
             assert_eq!(select(&graph, node, source).unwrap_err(), Code::AsrCaptureEndpointInvalid, "{node:?}");
         }
-        // The names of 0.6.0 and earlier, while they are read (ADR-014, 2.11).
+        // The names of 0.6.0 and earlier were refused only while READS_LEGACY_NAMES was on (ADR-014, 2.11).
         if app_identity_reads_legacy() {
             for (node, source) in [("vrct.managed.mix", Source::Speaker), ("vrct.asr.capture.mic", Source::Mic)] {
                 assert_eq!(select(&graph, node, source).unwrap_err(), Code::AsrCaptureEndpointInvalid, "{node:?}");
+            }
+        } else {
+            for (node, source) in [("vrct.managed.mix", Source::Speaker), ("vrct.asr.capture.mic", Source::Mic)] {
+                assert!(select(&graph, node, source).is_ok(), "{node:?}");
             }
         }
         // A node the app marked as its own, under another name.

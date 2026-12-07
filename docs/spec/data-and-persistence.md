@@ -462,15 +462,15 @@ From the version after 0.6.0, the managed route on Linux (the virtual microphone
 Each time the core prepares the managed route (when the route is saved, at a startup with a saved route, and when the route's nodes can no longer be found), it migrates as follows. If the user has not chosen the route, the old route is not touched.
 
 - Units with the old names are stopped, disabled and deleted only when their names, owner identifier and content all match what the core up to 0.6.0 wrote, and systemd reads the files without drop-ins. The content is compared byte by byte, except for the `pw-loopback` path in `ExecStart`. If even one unit does not match, all three are kept as the user's. If the new route does not exist yet, `managed_setup_conflict` is returned and the new route is not created. This avoids two virtual microphones side by side.
-- `managed_setup_conflict` is also returned when there are nodes with the old names that lack the core's owner identifier (old routes made by hand).
-- Configuration placed by hand is looked for under both the new and the old names in `$XDG_CONFIG_HOME/pipewire/pipewire.conf.d` and `/etc/pipewire/pipewire.conf.d`. If it is found while the route does not exist yet, the route is not created automatically. With the new name, `managed_setup_manual_config_pending` is returned, and with the old name, `managed_setup_manual_config_legacy`.
+- Through 0.8.x, `managed_setup_conflict` was also returned when there were nodes with the old names that lacked the core's owner identifier (old routes made by hand); from 0.9.0 (`audio_route::READS_LEGACY_NAMES = false`), old node names are not checked.
+- Configuration placed by hand is looked for under `90-astarot-managed.conf` in `$XDG_CONFIG_HOME/pipewire/pipewire.conf.d` and `/etc/pipewire/pipewire.conf.d` (through 0.8.x, also under the old name `90-vrct-managed.conf`, returning `managed_setup_manual_config_legacy`). If it is found while the route does not exist yet, the route is not created automatically and `managed_setup_manual_config_pending` is returned.
 - After the old units are deleted, the route is created again under the new names. The new virtual microphone starts muted as before, and makes no sound until the user presses "Unmute".
 - Even when the new route is already running, the core's old units are stopped and deleted if they remain (such as after going back to 0.6.0 and then returning).
-- Nodes with the old name prefixes (`vrct.managed.`, `vrct.source-bridge.`, `vrct.asr.capture.`) and the old marks are excluded from the input, monitor and speech recognition candidates, the same as the new names.
+- Through 0.8.x, nodes with the old name prefixes (`vrct.managed.`, `vrct.source-bridge.`, `vrct.asr.capture.`) and the old marks were also excluded from the input, monitor and speech recognition candidates; from 0.9.0 only the ASTAROT prefixes and marks are excluded.
 
 When it has stopped the old units, the core sets `MANAGED_ROUTE_RENAME_NOTICE_PENDING` (boolean, default `false`, saved) to true and writes one line, `[voice] the managed route retired its legacy units`, to `process.log`. While it is true, the response of `/get/data/voice_route` carries `"notice": "managed_route_renamed"`, and the audio route section shows a hint to choose the microphone again in VRChat. When the user closes the hint, the UI sends `/set/disable/managed_route_rename_notice` and the value becomes false. The response is the audio route state without the hint. Even if preparing the new route fails, the hint stays once the old units have been stopped.
 
-Reading the old names (excluding nodes and streams with the old prefixes from the candidates, finding configuration placed by hand under the old names, and reporting old routes that are not the core's) happens while `audio_route::READS_LEGACY_NAMES` is true, which is during the release series that introduced the new names (during 0.7.x if they ship in 0.7.0). Cleaning up the old units (stopping and deleting only units that exactly match what the core up to 0.6.0 wrote) is switched by `audio_route::RETIRES_LEGACY_UNITS` and has no end date. This is so that no old virtual microphone remains even on systems that skipped versions when updating. Both were decided on 2026-11-23 and are in the note to section 2.11 of ADR-014.
+Reading the old names (excluding nodes and streams with the old prefixes from the candidates, finding configuration placed by hand under the old names, and reporting old routes that are not the core's) was switched by `audio_route::READS_LEGACY_NAMES`: it stayed `true` through 0.7.x and 0.8.x and turned `false` in 0.9.0 (decided on 2026-12-07). Cleaning up the old units (stopping and deleting only units that exactly match what the core up to 0.6.0 wrote) is switched by `audio_route::RETIRES_LEGACY_UNITS` and stays `true` with no end date. This is so that no old virtual microphone remains even on systems that skipped versions when updating (ADR-014, notes on section 2.11).
 
 ### Where API keys are stored
 
@@ -1058,15 +1058,15 @@ Linuxでは、debとrpmが`/opt/astarot/astarot`を入れ、コマンド`/usr/bi
 中核は管理対象の経路を準備するたびに（経路を保存したとき、経路を保存してある起動のとき、経路のノードが見つからなくなったとき）次のとおり移す。利用者が経路を選んでいなければ、旧の経路には触れない。
 
 - 旧の名前のユニットは、名前、所有者識別子、中身がどれも0.6.0までの中核の書いたものと一致し、systemdがそのファイルをドロップインなしで読んでいるときだけ、止めて無効にし、消す。中身は`ExecStart`の`pw-loopback`のパスを除いてバイト単位で比べる。1つでも一致しないユニットがあれば3つとも利用者のものとして残す。新しい経路がまだないときは`managed_setup_conflict`を返し、新しい経路を作らない。仮想マイクが2つ並ぶのを避けるためである。
-- 旧の名前のノードのうち中核の所有者識別子がないもの（手で作った旧の経路）があるときも、`managed_setup_conflict`を返す。
-- 手で置いた設定は、新旧どちらの名前でも`$XDG_CONFIG_HOME/pipewire/pipewire.conf.d`と`/etc/pipewire/pipewire.conf.d`で探す。経路がまだないときに見つけたら、自動で作らない。新しい名前なら`managed_setup_manual_config_pending`、旧の名前なら`managed_setup_manual_config_legacy`を返す。
+- 0.8.xまでは、旧の名前のノードのうち中核の所有者識別子がないもの（手で作った旧の経路）があるときも`managed_setup_conflict`を返していた。0.9.0（`audio_route::READS_LEGACY_NAMES = false`）からは旧のノード名を調べない。
+- 手で置いた設定は、`$XDG_CONFIG_HOME/pipewire/pipewire.conf.d`と`/etc/pipewire/pipewire.conf.d`の`90-astarot-managed.conf`で探す（0.8.xまでは旧名の`90-vrct-managed.conf`も探し、`managed_setup_manual_config_legacy`を返していた）。経路がまだないときに見つけたら、自動で作らず`managed_setup_manual_config_pending`を返す。
 - 旧のユニットを消したら、新しい名前で作り直す。新しい仮想マイクは今までどおりミュートで始まり、利用者が「ミュートを解除」を押すまで音を出さない。
 - 新しい経路がすでに動いていても、中核の旧のユニットが残っていれば止めて消す（0.6.0に戻して戻ってきたときなど）。
-- 旧の名前の接頭辞（`vrct.managed.`、`vrct.source-bridge.`、`vrct.asr.capture.`）と印のノードは、新しい名前と同じく入力、モニター、音声認識の候補から外す。
+- 0.8.xまでは、旧の名前の接頭辞（`vrct.managed.`、`vrct.source-bridge.`、`vrct.asr.capture.`）と印のノードも入力、モニター、音声認識の候補から外していた。0.9.0からはASTAROTの接頭辞と印だけを外す。
 
 旧のユニットを止めたとき、中核は`MANAGED_ROUTE_RENAME_NOTICE_PENDING`（真偽値、既定は`false`、保存する）を真にし、`process.log`に`[voice] the managed route retired its legacy units`の1行を書く。真の間は`/get/data/voice_route`の応答に`"notice": "managed_route_renamed"`が付き、音声経路の欄にVRChatでマイクを選び直す案内が出る。利用者が案内を閉じると`/set/disable/managed_route_rename_notice`を送り、偽にする。応答は案内のない音声経路の状態である。新しい経路の準備に失敗しても、旧のユニットを止めたあとなら案内を残す。
 
-旧の名前を読む（旧の接頭辞のノードとストリームを候補から外す、旧の名前の手で置いた設定を見つける、中核のものでない旧の経路を知らせる）のは`audio_route::READS_LEGACY_NAMES`が真の間で、新しい名前を出した版の系列の間である（0.7.0で出せば0.7.xの間）。旧のユニットの片付け（0.6.0までの中核が書いたものと完全に一致するユニットだけを止めて消す）は`audio_route::RETIRES_LEGACY_UNITS`で切り替え、期限を設けない。版を飛ばして更新した環境でも、旧の仮想マイクが残らないようにするためである。どちらも2026-11-23の決定で、ADR-014の2.11の注記にある。
+旧の名前を読む（旧の接頭辞のノードとストリームを候補から外す、旧の名前の手で置いた設定を見つける、中核のものでない旧の経路を知らせる）処理は`audio_route::READS_LEGACY_NAMES`で切り替え、0.7.xと0.8.xまで真のまま保ち、0.9.0で偽に切り替えた（2026-12-07の決定）。旧のユニットの片付け（0.6.0までの中核が書いたものと完全に一致するユニットだけを止めて消す）は`audio_route::RETIRES_LEGACY_UNITS`で切り替え、期限を設けずに真のまま残す。版を飛ばして更新した環境でも、旧の仮想マイクが残らないようにするためである（ADR-014の2.11の注記）。
 
 ### APIキーの保存先
 

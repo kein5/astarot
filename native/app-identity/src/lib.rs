@@ -116,11 +116,11 @@ pub const MODEL_DOWNLOAD_OWNER: Renamed = Renamed::moved("VRCT-VOX-model-downloa
 /// and marks, the systemd user units that keep them, and the hand-placed configuration that
 /// makes the same nodes. The virtual microphone's description is what VRChat lists.
 ///
-/// The core of 0.6.0 and earlier made the route under the VRCT spellings. While
-/// [`READS_LEGACY_NAMES`](audio_route::READS_LEGACY_NAMES) is on, the core finds a hand-placed
-/// configuration under either file name, reports an old route that is not its own, and keeps
-/// nodes and streams under either prefix out of the input lists (ADR-014, 2.11). Retiring the
-/// units that core made goes on after that, for as long as
+/// The core of 0.6.0 and earlier made the route under the VRCT spellings. Through 0.7.x and 0.8.x,
+/// [`READS_LEGACY_NAMES`](audio_route::READS_LEGACY_NAMES) stayed on so the core found a
+/// hand-placed configuration under either file name, reported an old route that was not its own,
+/// and kept nodes and streams under either prefix out of the input lists (ADR-014, 2.11). From
+/// 0.9.0 it is off. Retiring the units that core made goes on after that, for as long as
 /// [`RETIRES_LEGACY_UNITS`](audio_route::RETIRES_LEGACY_UNITS) is on.
 pub mod audio_route {
     use super::Renamed;
@@ -128,10 +128,9 @@ pub mod audio_route {
     /// Whether this build reads the route's VRCT spellings: nodes and streams under the old
     /// prefixes stay out of the input lists, a hand-placed configuration under the old file name
     /// stops the automatic setup, and an old route that is not the core's is reported. Decided on
-    /// 2026-11-23 (ADR-014, note on 2.11): they are read during the release series that first
-    /// ships the ASTAROT names (0.7.x when that is 0.7.0). The version after it turns this off;
-    /// every reader of a legacy spelling below goes through it.
-    pub const READS_LEGACY_NAMES: bool = true;
+    /// 2026-11-23 (ADR-014, note on 2.11) and turned off for 0.9.0 on 2026-12-07 after staying on
+    /// through 0.7.x and 0.8.x; every reader of a legacy spelling below goes through it.
+    pub const READS_LEGACY_NAMES: bool = false;
 
     /// Whether the core retires the units 0.6.0 and earlier made under the old names. It stops
     /// and removes only a unit identical to what that core wrote (`native/audio-routing`,
@@ -509,6 +508,9 @@ mod tests {
             assert_eq!(audio_route::is_own_name_with("vrct.asr.capture.speaker", legacy), legacy);
             assert!(!audio_route::is_own_name_with("alsa_output.headphones", legacy));
         }
+        assert!(!audio_route::READS_LEGACY_NAMES);
+        assert!(audio_route::RETIRES_LEGACY_UNITS);
+        assert_eq!(audio_route::read(prefix).collect::<Vec<_>>(), ["astarot.managed."]);
         assert_eq!(audio_route::is_route_name("vrct.managed.mix"), audio_route::READS_LEGACY_NAMES);
         let markers: Vec<&str> = audio_route::markers().collect();
         assert!(markers.contains(&"astarot.managed.route") && markers.contains(&"astarot.source.bridge"));

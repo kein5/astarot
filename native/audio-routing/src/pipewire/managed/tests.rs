@@ -507,8 +507,12 @@ fn a_failed_retirement_is_retried_and_tells_once_the_units_stopped() {
 
 #[test]
 fn once_the_old_names_are_no_longer_read_the_core_still_retires_its_old_units() {
-    // Decided on 2026-11-23: retiring the units the old core wrote has no end, so an install that
-    // skips the versions that read the old names still loses the old microphone.
+    // Decided on 2026-11-23 and turned off for 0.9.0 on 2026-12-07: retiring the units the old
+    // core wrote has no end, so an install that skips the versions that read the old names still
+    // loses the old microphone.
+    let defaults = ManagedMicrophone::with_systemctl(Box::new(|| Ok(Vec::new())), ProcessEnv::from_pairs([]), Box::new(|_, _| Ok(String::new())));
+    assert!(!defaults.reads_legacy);
+    assert!(defaults.retires_legacy);
     let mut f = fixture("period");
     f.setup.reads_legacy = false;
     place_legacy_units(&f, "/usr/bin/pw-loopback");
