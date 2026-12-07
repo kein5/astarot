@@ -287,15 +287,26 @@ def links(lines: list[str], start: int = 0, end: int | None = None) -> list[Link
         if match:
             fence = match.group(1)
             continue
-        while "<!--" in raw:
-            before, after = raw.split("<!--", 1)
-            if "-->" in after:
-                raw = before + after.split("-->", 1)[1]
+        parts: list[str] = []
+        while raw:
+            code_match = INLINE_CODE.search(raw)
+            comment_pos = raw.find("<!--")
+            if code_match and (comment_pos < 0 or code_match.start() < comment_pos):
+                parts.append(raw[:code_match.start()])
+                parts.append("code")
+                raw = raw[code_match.end():]
+            elif comment_pos >= 0:
+                parts.append(raw[:comment_pos])
+                after = raw[comment_pos + 4:]
+                if "-->" in after:
+                    raw = after.split("-->", 1)[1]
+                else:
+                    comment = True
+                    break
             else:
-                raw = before
-                comment = True
+                parts.append(raw)
                 break
-        scrubbed = INLINE_CODE.sub("code", raw)
+        scrubbed = "".join(parts)
         matches = MARKDOWN_LINK.findall(scrubbed)
         if matches:
             all_targets = tuple(target for _, target in matches)
