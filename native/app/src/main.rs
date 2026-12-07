@@ -62,10 +62,10 @@ fn main() -> Result<(), cpui::Error> {
         let on_second_launch: SecondInstanceCallback = Arc::new(move |_args, _cwd| {
                 // Windows raises the window by its handle from this thread. Elsewhere this is a
                 // D-Bus thread with no window to reach: the UI thread raises it through CPUI.
+                // The UI thread is told on Windows too: it takes back a minimize the visibility
+                // hotkey asked for and the next frame would still carry out.
                 focus_window_by_title(MAIN_WINDOW_TITLE);
-                if !cfg!(windows) {
-                    second_launch.send(AppCommand::ShowMainWindow);
-                }
+                second_launch.send(AppCommand::ShowMainWindow);
                 // After the window was asked: a slow disk must not hold up its coming back.
                 startup_log::line("Second launch requested; restoring main window");
         });
