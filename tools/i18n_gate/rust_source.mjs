@@ -358,14 +358,41 @@ const endOfBlock = (tokens, at) => {
     return tokens.length;
 };
 
+// Whether what starts at tokens[at] is the last thing of the block it stands in, the block's
+// value: the block closes before a ";" comes.
+const isTail = (tokens, at) => {
+    let depth = 0;
+    for (let i = at; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type !== "punct") continue;
+        if (OPEN[token.value]) depth++;
+        else if (CLOSE.has(token.value)) {
+            if (--depth < 0) return true;
+        } else if (depth === 0 && token.value === ";") return false;
+    }
+    return true;
+};
+
+// Whether tokens[at] is an "=" that assigns: not a part of ==, !=, <=, >=, ..= or =>.
+const isAssignment = (tokens, at) =>
+    isPunct(tokens[at], "=") &&
+    !["=", "!", "<", ">", "."].some((value) => isPunct(tokens[at - 1], value)) &&
+    !isPunct(tokens[at + 1], "=") &&
+    !isPunct(tokens[at + 1], ">");
+
+// Whether the string at tokens[at] is one side of == or !=.
+const isComparison = (tokens, at) => {
+    const [before, previous, next, after] = [tokens[at - 2], tokens[at - 1], tokens[at + 1], tokens[at + 2]];
+    const comparison = (first, second) => isPunct(second, "=") && (isPunct(first, "=") || isPunct(first, "!"));
+    return comparison(before, previous) || comparison(next, after);
+};
+
 // Whether the string at tokens[at] is compared or matched against (a == "x", "x" | "y" => ...)
 // rather than being the value of the expression it stands in.
 const isCompared = (tokens, at) => {
-    const [before, previous, next, after] = [tokens[at - 2], tokens[at - 1], tokens[at + 1], tokens[at + 2]];
-    const comparison = (first, second) => isPunct(second, "=") && (isPunct(first, "=") || isPunct(first, "!"));
+    const [previous, next, after] = [tokens[at - 1], tokens[at + 1], tokens[at + 2]];
     return (
-        comparison(before, previous) ||
-        comparison(next, after) ||
+        isComparison(tokens, at) ||
         isPunct(previous, "|") ||
         isPunct(next, "|") ||
         (isPunct(next, "=") && isPunct(after, ">"))
@@ -425,6 +452,19 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         }
         return null;
     };
+    // The `if`, `while` and `match` whose block has not opened yet, each with the depth it stands
+    // at. What comes before the block is a condition; after `let` and up to its "=", a pattern.
+    const heads = [];
+    const headHere = () => (heads.at(-1)?.depth === stack.length ? heads.at(-1) : null);
+    // Whether a literal or a bracket at tokens[at] is the value of what it stands in, and not a
+    // condition, the pattern or the guard of a match arm, or a statement on a block's way to
+    // its value. A call in any of those places still shows its own arguments.
+    const isValue = (at) => {
+        if (headHere()) return false;
+        const frame = stack.at(-1);
+        if (frame?.close !== "}") return true;
+        return frame.arms ? !frame.pattern : isTail(tokens, at);
+    };
 
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i];
@@ -438,26 +478,64 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                 continue;
             }
         }
+        if (token.type === "ident") {
+            if (token.value === "if" || token.value === "while" || token.value === "match") {
+                heads.push({ depth: stack.length, match: token.value === "match", pattern: false });
+            } else if (token.value === "let" && headHere()) {
+                headHere().pattern = true;
+            }
+            continue;
+        }
         if (token.type === "punct") {
             const before = tokens[i - 1];
             if (token.value === "(") {
                 const macro = isPunct(before, "!") && tokens[i - 2]?.type === "ident";
                 const name = macro ? `${tokens[i - 2].value}!` : before?.type === "ident" ? before.value : null;
+                const value = isValue(i);
                 // A group or a tuple passes its content on, and so does a wrapper such as format!().
                 // The argument of Key::find is a key ("strict"), also inside a group. Another
                 // call's argument is not: format!() puts a key together, a method takes its own.
                 const strict =
                     (name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key")) ||
-                    (name === null && stack.at(-1)?.strict === true);
-                stack.push({ close: ")", name, passes: name === null || WRAPPERS.has(name), strict });
+                    (name === null && value && stack.at(-1)?.strict === true);
+                stack.push({ close: ")", name, passes: value && (name === null || WRAPPERS.has(name)), strict });
             } else if (token.value === "[") {
-                stack.push({ close: "]", name: null, passes: true });
+                stack.push({ close: "]", name: null, passes: isValue(i) });
             } else if (token.value === "{") {
+                // The block of an if, a while or a match, unless the bracket is of a struct
+                // pattern after `let`.
+                const head = headHere()?.pattern ? null : headHere();
+                if (head) heads.pop();
                 // The branches of an if or a match pass their value on; a closure's body does not.
-                const passes = !isPunct(before, "|");
-                stack.push({ close: "}", name: null, passes, strict: passes && stack.at(-1)?.strict === true });
+                const passes = isValue(i) && !isPunct(before, "|");
+                stack.push({
+                    close: "}",
+                    name: null,
+                    passes,
+                    strict: passes && stack.at(-1)?.strict === true,
+                    // The arms of a match: a pattern up to "=>", then a value up to the arm's end.
+                    arms: head?.match === true,
+                    pattern: true,
+                    armBody: isPunct(before, ">") && isPunct(tokens[i - 2], "="),
+                });
             } else if (CLOSE.has(token.value)) {
-                if (stack.at(-1)?.close === token.value) stack.pop();
+                if (stack.at(-1)?.close !== token.value) continue;
+                const closed = stack.pop();
+                while (heads.length > 0 && heads.at(-1).depth > stack.length) heads.pop();
+                // An arm whose value is a block needs no comma, unless the value goes on.
+                const goesOn = isPunct(tokens[i + 1], ".") || isPunct(tokens[i + 1], "?");
+                if (closed.armBody && stack.at(-1)?.arms && !goesOn) stack.at(-1).pattern = true;
+            } else if (token.value === "=" && isPunct(tokens[i + 1], ">")) {
+                // The end of an arm's pattern and of its guard.
+                if (headHere()) heads.pop();
+                if (stack.at(-1)?.arms) stack.at(-1).pattern = false;
+            } else if (token.value === ",") {
+                if (stack.at(-1)?.arms) stack.at(-1).pattern = true;
+            } else if (token.value === ";") {
+                // No block came: not an if, a while or a match after all.
+                if (headHere()) heads.pop();
+            } else if (headHere() && isAssignment(tokens, i)) {
+                headHere().pattern = false;
             }
             continue;
         }
@@ -465,7 +543,8 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
 
         const text = collapse(token.value);
         const where = { file, line: token.line, column: token.column };
-        if (stack.at(-1)?.strict === true && !isCompared(tokens, i)) {
+        const value = isValue(i);
+        if (stack.at(-1)?.strict === true && value && !isCompared(tokens, i)) {
             // Key::find takes the name of one text, whatever the string looks like.
             const message = resolveKey(token.value, index);
             if (message) keys.push({ ...where, message });
@@ -485,7 +564,7 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
             hardcoded.push({ ...where, kind: "rust-text", text });
             continue;
         }
-        const call = displayedBy();
+        const call = value && !isComparison(tokens, i) ? displayedBy() : null;
         if (call && needsTranslation(withoutPlaceholders(text)) && !IDENTIFIER_LIKE.test(text)) {
             hardcoded.push({ ...where, kind: `rust-call:${call}`, text });
         }

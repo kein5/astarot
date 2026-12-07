@@ -470,6 +470,104 @@ test("Rust: a test-only const, static or let runs to its semicolon", () => {
     assert.deepEqual(found(result), ["9:rust-text:本番の文言", "13:rust-text:あとの文言", "16:rust-text:最後の文言"]);
 });
 
+test("Rust: Key::find checks the results of a match, not its patterns", () => {
+    const { keys } = scanRust(`
+        fn keys(code: &str, enabled: bool, name: Option<&str>) {
+            Key::find(match (code, enabled) { ("not a key", true) => "main.title", _ => "voice.ok" });
+            Key::find(match (code, enabled) {
+                ("still not", _) | (_, true) => "main.gone",
+                (other, _) if other == "nor this" || known(other, "nor that") => { "voice.gone" }
+                ("last pattern", false) => if enabled { "nope.branch" } else { "voice.ok" },
+                _ => "main.absent",
+            });
+            Key::find(match name { Some("wrapped") => "nope.result", Some(["in", "a list"]) => ("gone"), _ => "voice.ok" });
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '5: "main.gone" is not defined in the reference locale',
+            '6: "voice.gone" is not defined in the reference locale',
+            '7: "nope.branch" is not defined in the reference locale',
+            '8: "main.absent" is not defined in the reference locale',
+            '10: "nope.result" is not defined in the reference locale',
+            '10: "gone" is not defined in the reference locale',
+        ],
+    );
+});
+
+test("Rust: Key::find checks what a block gives, not what it sets on the way", () => {
+    const { keys } = scanRust(`
+        fn keys(flag: bool) {
+            Key::find({ let _note = "not a key"; "main.title" });
+            Key::find({ let _note = ("not a key"); if flag { "nope.block" } else { "voice.ok" } });
+            Key::find({
+                let picked = if flag { "not a result" } else { "nor this" };
+                let list = ["nor", "these"];
+                note(picked);
+                match flag { true => { let inner = "not this either"; "main.gone" } false => "voice.ok" }
+            });
+            Key::find({ "nope.only" });
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '4: "nope.block" is not defined in the reference locale',
+            '9: "main.gone" is not defined in the reference locale',
+            '11: "nope.only" is not defined in the reference locale',
+        ],
+    );
+});
+
+test("Rust: a literal a condition or a pattern compares with is not text of the call", () => {
+    const result = scanRust(`
+        fn view(ui: &mut Ui<'_>, status: &str, kind: Kind) {
+            ui.text(if status == "not ready" { "Still waiting" } else { "Now ready" });
+            ui.label(if "not done" != status { "Still working" } else { "All done" });
+            ui.text(match status {
+                "not ready" | "not set" => "Please wait",
+                other if other == "not known" => "Not known",
+                _ => "Now ready",
+            });
+            ui.text(match kind { Kind::Named { name: "exact name" } => "Has a name", Kind::Other(Some("exact other")) => "Other one", _ => "No name" });
+            if ui.button("Click here").clicked() { ui.text("Was clicked"); }
+            while ui.checkbox(&mut on, "Keep going") { ui.label(format!("Round {n}")); }
+            match ui.button("Press here") { Pressed if ui.confirm("Really press") => ui.text("Was pressed"), _ => {} }
+            ui.text({ let note = "Not shown"; ui.label("Shown inside"); "Shown last" });
+            ui.tooltip(|| "From a closure");
+            ui.text(if let Kind::Named { name: "exact name" } = kind { "Named so" } else { "Named other" });
+            if status == "状態の比較" {}
+        }
+    `);
+    assert.deepEqual(found(result), [
+        "3:rust-call:text:Still waiting",
+        "3:rust-call:text:Now ready",
+        "4:rust-call:label:Still working",
+        "4:rust-call:label:All done",
+        "6:rust-call:text:Please wait",
+        "7:rust-call:text:Not known",
+        "8:rust-call:text:Now ready",
+        "10:rust-call:text:Has a name",
+        "10:rust-call:text:Other one",
+        "10:rust-call:text:No name",
+        "11:rust-call:button:Click here",
+        "11:rust-call:text:Was clicked",
+        "12:rust-call:checkbox:Keep going",
+        "12:rust-call:label:Round {n}",
+        "13:rust-call:button:Press here",
+        "13:rust-call:confirm:Really press",
+        "13:rust-call:text:Was pressed",
+        "14:rust-call:label:Shown inside",
+        "14:rust-call:text:Shown last",
+        "15:rust-call:tooltip:From a closure",
+        "16:rust-call:text:Named so",
+        "16:rust-call:text:Named other",
+        // Japanese is text wherever it stands, also in a comparison.
+        "17:rust-text:状態の比較",
+    ]);
+});
+
 test("Rust: the tokens keep strings, comments and lifetimes apart", () => {
     const { tokens, comments } = tokenize(
         'fn f<\'a>(x: &\'a str) { g("a\\"b", r"c\\d", r##"e"#f"##, \'"\', \'\\\'\', b\'"\', b\'\\\'\', "\\u{3042}\\n"); } // "g"\n',
