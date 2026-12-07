@@ -19,7 +19,7 @@ pub use accessibility::{AccessibilityService, OsAccessibility};
 pub use dialog::{DialogKind, DialogService, FileFilter};
 pub use hotkey::{HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
-pub use tray::{TrayAction, TrayService, TrayState};
+pub use tray::{TrayAction, TrayOutcome, TrayService, TrayState};
 pub use updater::{UpdateChannel, UpdateCheckResult, UpdateService};
 pub use window_chrome::{
     ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, NoopWindowChrome, WindowChrome,
@@ -64,9 +64,71 @@ impl Platform {
     }
 }
 
+impl Platform {
+    /// Carries out what the user picked in the tray menu, as far as the platform can by itself.
+    ///
+    /// "Open" shows the main window again, hidden or minimized, through [`WindowChrome`]: the
+    /// way back from closing to the tray. May be called from the tray's own thread: the window
+    /// is asked and shows itself, so the caller is never held up by it. The other actions
+    /// belong to the application and come back as [`TrayOutcome::ForApp`].
+    pub fn tray_action(&self, action: TrayAction) -> TrayOutcome {
+        match action {
+            TrayAction::OpenMainWindow if self.chrome.show_window() => TrayOutcome::Done,
+            // No window to show here: the application opens one its own way.
+            other => TrayOutcome::ForApp(other),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chrome with a window to show.
+    struct ShowsWindow(std::sync::atomic::AtomicU32);
+
+    impl WindowChrome for ShowsWindow {
+        fn sync(&self, _metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
+            ChromeInput::default()
+        }
+        fn request_close(&self) -> bool {
+            false
+        }
+        fn hide_window(&self) -> bool {
+            true
+        }
+        fn show_window(&self) -> bool {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            true
+        }
+    }
+
+    #[test]
+    fn tray_open_shows_the_main_window_through_the_chrome() {
+        let chrome = Arc::new(ShowsWindow(Default::default()));
+        let mut platform = Platform::noop("0.8.0-cpui", false);
+        platform.chrome = chrome.clone();
+        // From the tray's own thread, as a tray menu calls back.
+        let from_tray = platform.clone();
+        let outcome = std::thread::spawn(move || from_tray.tray_action(TrayAction::OpenMainWindow)).join().unwrap();
+        assert_eq!(outcome, TrayOutcome::Done);
+        assert_eq!(chrome.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // The rest of the menu is the application's.
+        for action in [TrayAction::OpenSettings, TrayAction::StopSpeech, TrayAction::ToggleMute, TrayAction::Quit] {
+            assert_eq!(platform.tray_action(action), TrayOutcome::ForApp(action));
+        }
+        assert_eq!(chrome.0.load(std::sync::atomic::Ordering::SeqCst), 1, "only Open shows the window");
+    }
+
+    #[test]
+    fn tray_open_without_a_window_to_show_goes_back_to_the_application() {
+        let platform = Platform::noop("0.8.0-cpui", false);
+        assert_eq!(
+            platform.tray_action(TrayAction::OpenMainWindow),
+            TrayOutcome::ForApp(TrayAction::OpenMainWindow)
+        );
+    }
 
     #[test]
     fn noop_platform_respects_reduced_motion_and_version() {

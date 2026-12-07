@@ -16,7 +16,7 @@ use segal_cpui::{
     FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
     UI_SCALING_MIN, section_header, setting_group, setting_row_with_focus, status_readout,
-    window_frame,
+    window_border_color, window_frame,
 };
 use serde_json::Value;
 
@@ -47,6 +47,11 @@ pub fn title_bar_labels(close_hides_to_tray: bool) -> TitleBarLabels<'static> {
         close: if close_hides_to_tray { TITLE_BAR_CLOSE_TO_TRAY } else { TITLE_BAR_CLOSE },
     }
 }
+
+/// The radius Windows 11 rounds a window's corners with, in logical px.
+const WINDOW_CORNER_RADIUS: f32 = 8.0;
+/// The page's heading. The window is named in its title bar, so the heading names the page.
+pub const PAGE_HEADING: &str = "設定";
 
 /// The Segal title bar of a window opened without the system's decorations.
 struct TitleBarHost {
@@ -331,7 +336,7 @@ impl SettingsApp {
     /// window buttons.
     fn sync_window_chrome(&self, ui: &Ui<'_>, host: &mut TitleBarHost, theme: &SegalTheme) -> ChromeInput {
         let (window_width, _) = ui.window_size();
-        let metrics = TitleBarMetrics::new(theme, window_width, ui.window_maximized());
+        let metrics = TitleBarMetrics::new(theme, window_width, ui.window_maximized(), ui.scale_factor());
         let waker = host.waker.get_or_insert_with(|| {
             let waker = ui.waker();
             Arc::new(move || waker.wake())
@@ -342,6 +347,11 @@ impl SettingsApp {
                 button_width: metrics.button_width,
                 frame_inset: metrics.frame_inset,
                 scale_factor: ui.scale_factor(),
+                frame_color: {
+                    let color = window_border_color(theme, ui.window_focused());
+                    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+                    (channel(color.r) << 16) | (channel(color.g) << 8) | channel(color.b)
+                },
             },
             waker,
         )
@@ -908,7 +918,7 @@ impl App for SettingsApp {
         let mut title_bar = self.title_bar.take();
         let chrome_input = title_bar.as_mut().map(|host| self.sync_window_chrome(ui, host, &theme));
         let chrome_height = title_bar.as_ref().map_or(0.0, |_| {
-            let metrics = TitleBarMetrics::new(&theme, win_w, ui.window_maximized());
+            let metrics = TitleBarMetrics::new(&theme, win_w, ui.window_maximized(), ui.scale_factor());
             metrics.content_top() + 2.0 * metrics.frame_inset
         });
         let close_hides_to_tray = self.close_hides_to_tray();
@@ -931,7 +941,7 @@ impl App for SettingsApp {
                         section_header(
                             ui,
                             &theme,
-                            "ASTAROT 設定（CPUI 基盤）",
+                            PAGE_HEADING,
                             Some("既存コアの設定をプロセス内で直接読み書きします"),
                         );
                         ui.text(format_args!("設定ファイル: {config_path_text}"))
@@ -987,7 +997,7 @@ impl App for SettingsApp {
                     section_header(
                         ui,
                         &theme,
-                        "ASTAROT 設定（CPUI 基盤）",
+                        PAGE_HEADING,
                         Some("既存コアの設定をプロセス内で直接読み書きします"),
                     );
 
@@ -1053,6 +1063,7 @@ impl App for SettingsApp {
                         hovered: input.hovered.map(button),
                         pressed: input.pressed.map(button),
                     }),
+                    corner_radius: if input.rounded_corners { WINDOW_CORNER_RADIUS } else { 0.0 },
                 };
                 let ((), mut actions) = window_frame(ui, &theme, config, &mut host.state, content);
                 for clicked in input.clicked {

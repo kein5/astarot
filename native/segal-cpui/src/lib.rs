@@ -29,7 +29,8 @@ pub use fonts::{
 };
 pub use title_bar::{
     TITLE_BAR_BUTTON_WIDTH_BASE, TITLE_BAR_HEIGHT_BASE, TitleBarActions, TitleBarButton,
-    TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, window_frame,
+    TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, window_border_color,
+    window_frame,
 };
 pub use tokens::{
     SegalMotion, SegalPalette, SegalRadii, SegalSpacing, SegalTheme, SegalTypography,

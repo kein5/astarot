@@ -845,7 +845,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
     // Moving to the page heading shows the section_header subtitle in a tooltip.
-    ctx.input.pointer = Some(label_center("ASTAROT 設定（CPUI 基盤）"));
+    ctx.input.pointer = Some(label_center(astarot_ui::settings::PAGE_HEADING));
     let _ = frame_at(&mut ctx, &mut target, &mut app, 276);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(

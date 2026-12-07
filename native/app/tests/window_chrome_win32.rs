@@ -10,15 +10,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use astarot_app::single_instance::focus_window_by_title;
+use astarot_app::window_chrome::main_window_chrome;
 use astarot_app::window_chrome::win32::Win32Chrome;
-use astarot_platform::{ChromeButton, ChromeMetrics, ChromeWaker, WindowChrome};
+use astarot_platform::{ChromeButton, ChromeMetrics, ChromeWaker, Platform, TrayAction, TrayOutcome, WindowChrome};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, HTCAPTION,
-    HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, IsWindowVisible, IsZoomed,
-    MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, SC_KEYMENU, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic, IsWindowVisible,
+    IsZoomed,
+    MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, RegisterWindowMessageW, SC_KEYMENU, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, WM_CLOSE, WM_MOUSEMOVE, WM_NCHITTEST,
     WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
     WM_NCRBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
@@ -63,11 +65,21 @@ const METRICS: ChromeMetrics = ChromeMetrics {
     button_width: 44.0,
     frame_inset: 1.0,
     scale_factor: 1.0,
+    frame_color: 0x4e3d5d,
 };
 
-impl TestWindow {
-    fn new(name: &str) -> Self {
-        let title = format!("astarot-window-chrome-test-{name}-{}", std::process::id());
+/// Handles the messages waiting for this thread's windows.
+fn pump_messages() {
+    unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+/// A hidden top-level window titled `title` on this thread, with [`recording_proc`].
+fn bare_window(title: &str) -> HWND {
         let class = wide("astarot-window-chrome-test");
         let hwnd = unsafe {
             let instance = GetModuleHandleW(std::ptr::null());
@@ -90,7 +102,7 @@ impl TestWindow {
             CreateWindowExW(
                 0,
                 class.as_ptr(),
-                wide(&title).as_ptr(),
+                wide(title).as_ptr(),
                 WS_OVERLAPPEDWINDOW,
                 120,
                 120,
@@ -103,6 +115,13 @@ impl TestWindow {
             )
         };
         assert!(!hwnd.is_null(), "test window");
+        hwnd
+}
+
+impl TestWindow {
+    fn new(name: &str) -> Self {
+        let title = format!("astarot-window-chrome-test-{name}-{}", std::process::id());
+        let hwnd = bare_window(&title);
         let wakes = Arc::new(AtomicU32::new(0));
         let counter = Arc::clone(&wakes);
         let window = Self {
@@ -143,12 +162,7 @@ impl TestWindow {
     }
 
     fn pump(&self) {
-        unsafe {
-            let mut msg: MSG = std::mem::zeroed();
-            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                DispatchMessageW(&msg);
-            }
-        }
+        pump_messages();
     }
 
     fn seen(&self, msg: u32) -> Vec<WPARAM> {
@@ -171,14 +185,18 @@ fn title_bar_answers_as_caption_and_caption_buttons() {
     assert!(w > 400, "client width {w}");
 
     assert_eq!(window.hit(300, 17), HTCAPTION, "the bar moves the window");
-    assert_eq!(window.hit(300, 3), HTCAPTION, "also where CPUI's 5 px band was");
-    assert_eq!(window.hit(300, 1), HTTOP, "a thin band still resizes");
+    assert_eq!(window.hit(300, 5), HTCAPTION);
+    assert_eq!(window.hit(300, 4), HTTOP, "the top 5 px resize, as the other edges do");
+    assert_eq!(window.hit(300, 0), HTTOP);
     assert_eq!(window.hit(2, 1), HTTOPLEFT);
     assert_eq!(window.hit(2, 20), HTLEFT);
 
-    // Buttons, flush right: the close button owns the corner the resize band used to take.
-    assert_eq!(window.hit(w - 2, 2), HTCLOSE);
-    assert_eq!(window.hit(w - 1, 0), HTCLOSE);
+    // Buttons, flush right. The corner's own 2 px resize; right beside them the button closes.
+    assert_eq!(window.hit(w - 1, 0), HTTOPRIGHT);
+    assert_eq!(window.hit(w - 2, 1), HTTOPRIGHT);
+    assert_eq!(window.hit(w - 3, 0), HTCLOSE);
+    assert_eq!(window.hit(w - 1, 2), HTCLOSE);
+    assert_eq!(window.hit(w - 3, 2), HTCLOSE, "where the audit's press resized the window");
     assert_eq!(window.hit(w - 1 - 22, 17), HTCLOSE);
     assert_eq!(window.hit(w - 1 - 44 - 22, 17), HTMAXBUTTON, "snap layouts hang off this answer");
     assert_eq!(window.hit(w - 1 - 44 - 22, 0), HTMAXBUTTON);
@@ -310,6 +328,8 @@ fn window_hides_and_comes_back() {
     assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "hidden");
     assert_eq!(window.chrome.hwnd(), Some(window.hwnd), "and alive");
     assert!(window.chrome.show_window());
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "asked, not waited for");
+    window.pump();
     assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
     assert!(window.chrome.hide_window());
 }
@@ -342,6 +362,91 @@ fn second_launch_brings_back_a_window_hidden_to_the_tray() {
     focus_window_by_title(&title);
     assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0, "found by title although hidden");
     assert!(window.chrome.hide_window());
+}
+
+#[test]
+fn tray_open_brings_back_a_window_hidden_to_the_tray() {
+    // What a tray icon will call: the platform's tray action, with the app's chrome in it.
+    let title = format!("astarot-window-chrome-test-tray-{}", std::process::id());
+    let mut platform = Platform::noop("0.8.0-test", true);
+    platform.chrome = main_window_chrome(&title);
+    assert_eq!(
+        platform.tray_action(TrayAction::OpenMainWindow),
+        TrayOutcome::ForApp(TrayAction::OpenMainWindow),
+        "before the first frame there is no window to show"
+    );
+    let hwnd = bare_window(&title);
+    assert!(platform.chrome.sync(METRICS, &(Arc::new(|| {}) as ChromeWaker)).native_pointer);
+    unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    assert!(platform.chrome.hide_window());
+    assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0);
+    // From the tray's own thread, while this one, which owns the window, handles no message:
+    // the tray is answered at once and is never held up by a busy window.
+    let from_tray = platform.clone();
+    let outcome = std::thread::spawn(move || from_tray.tray_action(TrayAction::OpenMainWindow)).join().unwrap();
+    assert_eq!(outcome, TrayOutcome::Done);
+    assert_eq!(unsafe { IsWindowVisible(hwnd) }, 0, "not before the window's thread gets to it");
+    pump_messages();
+    assert_ne!(unsafe { IsWindowVisible(hwnd) }, 0, "shown again from the tray's thread");
+
+    // Minimized is brought back as well.
+    unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+    assert_eq!(platform.tray_action(TrayAction::OpenMainWindow), TrayOutcome::Done);
+    pump_messages();
+    assert_eq!(unsafe { IsIconic(hwnd) }, 0);
+    unsafe { DestroyWindow(hwnd) };
+}
+
+#[test]
+fn request_to_show_does_not_undo_a_later_hide() {
+    // The tray asks to open, and before the window gets to it the user closes it to the tray.
+    let window = TestWindow::new("order");
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    assert!(window.chrome.hide_window());
+    assert!(window.chrome.show_window());
+    assert!(window.chrome.hide_window());
+    window.pump();
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "the hide came last and stands");
+    // The next request is good again.
+    assert!(window.chrome.show_window());
+    window.pump();
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
+    assert!(window.chrome.hide_window());
+}
+
+#[test]
+fn show_message_from_elsewhere_does_nothing() {
+    // The message is registered by name, so any program can find and post it.
+    let window = TestWindow::new("foreign");
+    let name = wide("astarot-app::show-main-window");
+    let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+    assert_ne!(message, 0);
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    assert!(window.chrome.hide_window());
+    for hides in 0..3 {
+        window.send(message, hides, 0);
+    }
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "no request of the chrome's own is pending");
+    // The chrome's own request still works afterwards.
+    assert!(window.chrome.show_window());
+    window.pump();
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
+    assert!(window.chrome.hide_window());
+
+    // A foreign message that arrives before the chrome's own cannot use the request up,
+    // whatever it carries: the window comes back.
+    assert!(window.chrome.show_window());
+    window.send(message, 0, 0);
+    window.pump();
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0, "the chrome's request was not lost");
+    // And it cannot bring back a window hidden after the request either.
+    assert!(window.chrome.hide_window());
+    assert!(window.chrome.show_window());
+    assert!(window.chrome.hide_window());
+    window.send(message, 2, 0);
+    window.send(message, 3, 0);
+    window.pump();
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "the later hide stands");
 }
 
 #[test]

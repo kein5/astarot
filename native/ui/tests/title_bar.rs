@@ -13,7 +13,7 @@ use astarot_platform::{
 };
 use astarot_ui::SettingsApp;
 use astarot_ui::settings::{
-    TITLE_BAR_CLOSE, TITLE_BAR_CLOSE_TO_TRAY, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE,
+    PAGE_HEADING, TITLE_BAR_CLOSE, TITLE_BAR_CLOSE_TO_TRAY, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE,
 };
 use cpui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
 use cpui::{App, Context, FrameOutput, Key, Offscreen, Window};
@@ -63,6 +63,7 @@ impl WindowChrome for FakeChrome {
         let mut input = self.input.lock().unwrap();
         ChromeInput {
             native_pointer: self.attached,
+            rounded_corners: input.rounded_corners,
             hovered: input.hovered,
             pressed: input.pressed,
             clicked: std::mem::take(&mut input.clicked),
@@ -219,23 +220,57 @@ fn title_bar_is_drawn_only_when_asked_and_its_buttons_end_the_tab_order() {
 }
 
 #[test]
+fn border_bends_where_the_os_rounds_the_window() {
+    let chrome = FakeChrome::attached();
+    let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
+    let corner = |stage: &Stage| stage.target.snapshot().pixels[0] & 0x00ff_ffff;
+    let side = |stage: &Stage| {
+        let shot = stage.target.snapshot();
+        shot.pixels[(300 * shot.width) as usize] & 0x00ff_ffff
+    };
+    assert_eq!(corner(&stage), side(&stage), "square window: the border reaches the corner");
+    chrome.input.lock().unwrap().rounded_corners = true;
+    stage.frame();
+    stage.frame();
+    assert_ne!(corner(&stage), side(&stage), "rounded window: the corner pixel is outside the border");
+}
+
+#[test]
+fn heading_names_the_page_and_leaves_the_app_name_to_the_title_bar() {
+    let stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
+    let tree = stage.ctx.accessibility();
+    let texts: Vec<String> = tree
+        .nodes
+        .iter()
+        .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
+        .collect();
+    assert!(texts.iter().any(|t| t == PAGE_HEADING), "the heading: {PAGE_HEADING}");
+    assert!(!PAGE_HEADING.contains("ASTAROT"));
+    assert_eq!(texts.iter().filter(|t| t.as_str() == "ASTAROT").count(), 1, "the app is named once, in the title bar");
+    assert!(texts.iter().all(|t| !t.starts_with("ASTAROT 設定")), "and not again in the heading");
+}
+
+#[test]
 fn chrome_learns_where_the_title_bar_is() {
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
+    // At 125% each size is a whole number of physical pixels: border 1, bar 43, button 55.
+    let physical = |logical: f32| logical * metrics.scale_factor;
+    assert_eq!(metrics.scale_factor, 1.25);
     assert_eq!(
-        metrics,
-        ChromeMetrics {
-            bar_bottom: 35.0,
-            button_width: 44.0,
-            frame_inset: 1.0,
-            scale_factor: 1.25,
-        }
+        (physical(metrics.frame_inset), physical(metrics.bar_bottom), physical(metrics.button_width)),
+        (1.0, 44.0, 55.0)
     );
+    assert_eq!(metrics.frame_color, 0x4e3d5d);
     stage.ctx.set_window_maximized(true);
     stage.frame();
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
-    assert_eq!((metrics.bar_bottom, metrics.frame_inset), (34.0, 0.0), "no border when maximized");
+    assert_eq!((metrics.bar_bottom * 1.25, metrics.frame_inset), (43.0, 0.0), "no border when maximized");
+    stage.ctx.set_window_focused(false);
+    stage.frame();
+    let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
+    assert_eq!(metrics.frame_color, 0x332341, "the quieter border of a window that is not active");
 }
 
 #[test]

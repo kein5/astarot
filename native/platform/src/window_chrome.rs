@@ -27,6 +27,9 @@ pub struct ChromeMetrics {
     pub frame_inset: f32,
     /// Physical pixels per logical pixel.
     pub scale_factor: f32,
+    /// The border's color as 0xRRGGBB. Where the OS draws a border of its own over the window
+    /// (a rounded window on Windows 11), it is given this color.
+    pub frame_color: u32,
 }
 
 /// What the pointer does on the window buttons, as the OS reports it.
@@ -35,6 +38,8 @@ pub struct ChromeInput {
     /// Whether the OS, not CPUI, delivers the pointer on the title bar: the title bar then draws
     /// hover and press from here.
     pub native_pointer: bool,
+    /// Whether the OS rounds the window's corners: the border the app draws follows them.
+    pub rounded_corners: bool,
     pub hovered: Option<ChromeButton>,
     pub pressed: Option<ChromeButton>,
     /// Buttons clicked since the last call, oldest first.
@@ -54,7 +59,9 @@ pub trait WindowChrome: Send + Sync {
     fn request_close(&self) -> bool;
     /// Hides the window and keeps it alive. Returns whether it is hidden.
     fn hide_window(&self) -> bool;
-    /// Shows a hidden window again and brings it to the front. Returns whether it did.
+    /// Asks a hidden or minimized window to show itself again and come to the front. Returns
+    /// whether there is a window that was asked. Never waits for the window: it may be called
+    /// from any thread, also while the window's own thread is busy.
     fn show_window(&self) -> bool;
 }
 
@@ -93,6 +100,7 @@ mod tests {
             button_width: 44.0,
             frame_inset: 1.0,
             scale_factor: 1.0,
+            frame_color: 0x4e3d5d,
         };
         assert_eq!(chrome.sync(metrics, &waker), ChromeInput::default());
         assert!(!chrome.request_close());
