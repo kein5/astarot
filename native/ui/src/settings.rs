@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys};
+use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect};
-use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
+use cpui::{Align, App, Appearance, Key, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
@@ -127,6 +127,12 @@ pub struct SettingsApp {
     // Editable fields synchronized with `astarot_core::config::Config`.
     llm_instructions: String,
     persisted_llm_instructions: String,
+    /// Whether the instructions' field had keyboard focus in the last frame: leaving it saves.
+    llm_instructions_focused: bool,
+    /// What the last frame asked for the instructions' field.
+    llm_instructions_request: Option<FieldRequest>,
+    /// What is wrong with the instructions typed, said under the field until they change.
+    llm_instructions_problem: Option<String>,
     compute_devices: Vec<ComputeDevice>,
     compute_device_options: Vec<(String, String)>,
     selected_compute_device_key: String,
@@ -176,6 +182,15 @@ enum MicChoice {
     #[default]
     Auto,
     Device(String),
+}
+
+/// What a field that saves by itself asks for in a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldRequest {
+    /// Enter, or keyboard focus leaving the field: save what is typed.
+    Save,
+    /// Escape: put the saved text back.
+    Revert,
 }
 
 #[derive(Default)]
@@ -247,6 +262,9 @@ impl SettingsApp {
             title_bar: None,
             llm_instructions: String::new(),
             persisted_llm_instructions: String::new(),
+            llm_instructions_focused: false,
+            llm_instructions_request: None,
+            llm_instructions_problem: None,
             compute_devices: Vec::new(),
             compute_device_options: Vec::new(),
             selected_compute_device_key: String::new(),
@@ -461,6 +479,11 @@ impl SettingsApp {
         }
     }
 
+    /// What is wrong with the instructions typed, as said under their field.
+    pub fn llm_instructions_problem(&self) -> Option<&str> {
+        self.llm_instructions_problem.as_deref()
+    }
+
     /// Returns a snapshot of the current UI state for testing and diagnostics.
     pub fn snapshot(&self) -> SettingsSnapshot {
         let effective_error = self
@@ -624,6 +647,7 @@ impl SettingsApp {
 
         self.llm_instructions = translation.llm_instructions.clone();
         self.persisted_llm_instructions = translation.llm_instructions;
+        self.llm_instructions_problem = None;
 
         let raw_devices = self.config.read(keys::SELECTABLE_COMPUTE_DEVICE_LIST);
         self.compute_devices = raw_devices.iter().map(ComputeDevice::from_stored).collect();
@@ -710,24 +734,45 @@ impl SettingsApp {
         self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.config, rect);
     }
 
+    /// Carries out what the instructions' field asked for in this frame, as the Tauri app's
+    /// field does (`EntryWithSaveButton`): Enter and leaving the field save what is typed, and
+    /// Escape puts the saved text back. Typing alone saves nothing.
     fn commit_llm_instructions(&mut self) {
+        match self.llm_instructions_request.take() {
+            Some(FieldRequest::Save) => self.save_llm_instructions(),
+            Some(FieldRequest::Revert) => {
+                self.llm_instructions = self.persisted_llm_instructions.clone();
+                self.llm_instructions_problem = None;
+            }
+            None => {}
+        }
+    }
+
+    /// Saves the instructions typed, unless they are what is saved already. Text the core would
+    /// refuse (more than one line of 500 characters) is not sent: what is wrong is said under
+    /// the field, in the words of the Tauri app, and stays until the text changes.
+    fn save_llm_instructions(&mut self) {
         if self.llm_instructions == self.persisted_llm_instructions {
             return;
         }
-        match self
-            .config
-            .write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone())
-        {
-            Ok(stored) => {
-                self.persisted_llm_instructions = stored;
-                self.record_write_ok("翻訳への追加指示を変更しました");
-            }
-            Err(_) => {
-                self.record_write_err(
-                    keys::LLM_TRANSLATION_INSTRUCTIONS.name(),
-                    "文字数上限超過または制御文字を含みます",
-                );
-            }
+        let count = self.llm_instructions.chars().count();
+        let refused = count > schema::LLM_INSTRUCTIONS_MAX_CHARS || self.llm_instructions.chars().any(char::is_control);
+        let saved = !refused
+            && match self.config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone()) {
+                Ok(stored) => {
+                    self.persisted_llm_instructions = stored;
+                    true
+                }
+                Err(_) => false,
+            };
+        if saved {
+            self.llm_instructions_problem = None;
+            self.record_write_ok("翻訳への追加指示を変更しました");
+        } else {
+            self.llm_instructions_problem = Some(format!(
+                "追加の指示は1行で{}文字までです。いまは{count}文字なので、短くしてください。",
+                schema::LLM_INSTRUCTIONS_MAX_CHARS
+            ));
         }
     }
 
@@ -1257,6 +1302,8 @@ impl App for SettingsApp {
     /// system menu and the taskbar all end here. With a tray icon the window hides and the app
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, _window: Window) -> bool {
+        // Closing the window leaves the field too: what is typed is saved, as on leaving it.
+        self.save_llm_instructions();
         if self.close_hides_to_tray() && self.platform.chrome.hide_window() {
             return false;
         }
@@ -1466,12 +1513,30 @@ impl SettingsApp {
         setting_group(ui, theme, "翻訳", |ui| {
             let desc = "LLM で翻訳するときに添える指示";
             setting_row_with_focus(ui, theme, "翻訳への追加指示", Some(desc), |ui| {
-                ui.text_input(&mut self.llm_instructions)
-                    .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
-                    .w_fill()
-                    .aria_label("翻訳への追加指示")
-                    .response()
-                    .focused()
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let response = ui
+                        .text_input(&mut self.llm_instructions)
+                        .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
+                        .w_fill()
+                        .aria_label("翻訳への追加指示")
+                        .response();
+                    focused = response.focused();
+                    if response.changed() {
+                        // A problem is about the text it was said of.
+                        self.llm_instructions_problem = None;
+                    }
+                    if focused && ui.key_pressed(Key::Escape) {
+                        self.llm_instructions_request = Some(FieldRequest::Revert);
+                    } else if response.submitted() || (self.llm_instructions_focused && !focused) {
+                        self.llm_instructions_request = Some(FieldRequest::Save);
+                    }
+                    self.llm_instructions_focused = focused;
+                    if let Some(problem) = &self.llm_instructions_problem {
+                        ui.text(problem).text_sm().text_color(theme.palette.danger);
+                    }
+                });
+                focused
             });
 
             let desc = "翻訳の計算に使うデバイス";
