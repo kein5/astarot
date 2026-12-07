@@ -351,7 +351,9 @@ impl SegalTheme {
             text_scale: 1.0,
             radius_sm: self.radii.small,
             radius: self.radii.control,
-            radius_lg: self.radii.group,
+            // CPUI rounds its popovers and toasts with `radius_lg`, and the kit gives both the
+            // control radius. A dialog gets `radii.dialog` from its own scoped theme.
+            radius_lg: self.radii.control,
             // `DESIGN.md` "Components": a button and a field are 40 px high, and the compact
             // ones beside a field 32 px (`packages/segal/src/Button.css.ts`, `Field.css.ts`).
             control_height_sm: even(32.0),
@@ -424,12 +426,14 @@ mod tests {
     }
 
     #[test]
-    fn controls_take_the_heights_of_design_md() {
+    fn controls_and_panels_take_the_sizes_of_design_md() {
         let at = |percent: i64| SegalTheme::dark_studio().with_ui_scaling(percent).to_cpui_theme();
         let normal = at(100);
         // A button and a field are 40 px high, and the compact ones beside a field 32 px.
         assert_eq!((normal.control_height_sm, normal.control_height, normal.control_height_lg), (32.0, 40.0, 40.0));
         assert_eq!(normal.row_height, 32.0);
+        // Controls, popovers and toasts take the control radius.
+        assert_eq!((normal.radius_sm, normal.radius, normal.radius_lg), (4.0, 8.0, 8.0));
         assert_eq!((at(200).control_height_sm, at(200).control_height), (64.0, 80.0));
         // At the smallest scaling a control can still be hit, and every height is even, which
         // keeps centered text off half pixels.
