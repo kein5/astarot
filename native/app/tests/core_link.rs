@@ -320,6 +320,40 @@ fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
 }
 
 #[test]
+fn a_watch_taken_to_another_link_reads_everything_there_once() {
+    let first = Run::start(json!({ "UI_LANGUAGE": "ja" }));
+    let second = Run::start(json!({ "UI_LANGUAGE": "en" }));
+    first.ready();
+    second.ready();
+    // The first link is ahead of the second in its numbers: every answer is a generation.
+    while first.link.generation() <= second.link.generation() + 3 {
+        first.reply(first.link.request(&endpoint::get_data("ui_language"), None));
+    }
+    let everything = Watch::new().poll(&second.link);
+
+    let mut watch = Watch::new();
+    assert_eq!(watch.poll(&first.link), everything);
+    assert!(watch.poll(&first.link).is_empty());
+    assert_eq!(first.link.slices().appearance.language, "ja");
+    // Nothing changes on the second link from here on, and its settings are not the first's.
+    assert!(second.link.generation() < first.link.generation());
+    assert_eq!(watch.poll(&second.link), everything, "the screen reads the other link's settings");
+    assert_eq!(second.link.slices().appearance.language, "en");
+    assert!(watch.poll(&second.link).is_empty(), "once");
+
+    // On the link it is at, only what changed.
+    let reply = second.reply(second.link.request(&endpoint::set_data("ui_scaling"), Some(&json!(130))));
+    assert_eq!(reply.outcome, Ok(json!(130)));
+    let changed = watch.poll(&second.link);
+    assert!(changed.contains(Changed::APPEARANCE | Changed::SETTINGS), "{changed:?}");
+    assert!(!changed.touches(Changed::QUICK_CHAT | Changed::STATUS), "{changed:?}");
+
+    assert_eq!(watch.poll(&first.link), everything, "and everything again back at the first");
+    assert!(first.link.shutdown(TIMEOUT));
+    assert!(second.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn a_screen_may_call_the_link_while_it_reads_the_slices() {
     let run = Run::start(json!({ "UI_SCALING": 110 }));
     run.ready();

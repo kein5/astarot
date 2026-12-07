@@ -9,6 +9,7 @@ pub mod accessibility;
 pub mod app_commands;
 pub mod dialog;
 pub mod hotkey;
+pub mod hotkey_x11;
 pub mod noop;
 pub mod opener;
 pub mod tray;
@@ -25,7 +26,8 @@ pub use dialog::{
     PickKind, PickRequest, QueuedDialogs,
 };
 pub use hotkey::{
-    Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService,
+    Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyRequest, HotkeyService,
+    HotkeyThread,
 };
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
 pub use opener::{OpenUrlError, RecordingUrlOpener, ScopedUrlOpener, UrlOpener, UrlScope, system_url_opener};
