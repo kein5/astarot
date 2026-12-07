@@ -5,22 +5,22 @@
 //! settings prototype while keeping every control backed by real persisted settings.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys};
+use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_platform::{
-    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform,
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect,
 };
 use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
-    UI_SCALING_MIN, section_header, setting_group, setting_row_with_focus, status_readout,
-    window_border_color, window_frame,
+    UI_SCALING_MIN, chosen_family, packaged_font_label, section_header, setting_group, setting_row_with_focus,
+    status_readout, window_border_color, window_frame,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::bench::BenchHooks;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
@@ -126,6 +126,7 @@ pub struct SettingsApp {
     /// Whether the main window closed and the app stays in the tray.
     closed_to_tray: bool,
     close_config_on_exit: bool,
+    place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
     title_bar: Option<TitleBarHost>,
 
@@ -250,6 +251,7 @@ impl SettingsApp {
             main_window_options: None,
             closed_to_tray: false,
             close_config_on_exit: true,
+            place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
             title_bar: None,
             llm_instructions: String::new(),
@@ -469,6 +471,8 @@ impl SettingsApp {
     }
 
     fn shutdown_on_exit(&self) {
+        // First: the window's last place must be in before the settings are closed.
+        self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).finish();
         if !self.close_config_on_exit {
             return;
         }
@@ -477,6 +481,11 @@ impl SettingsApp {
         } else {
             self.config.close();
         }
+    }
+
+    /// The fonts the font select offers, as (saved name, shown name).
+    pub fn font_options(&self) -> &[(String, String)] {
+        &self.font_options
     }
 
     /// Returns a snapshot of the current UI state for testing and diagnostics.
@@ -673,9 +682,12 @@ impl SettingsApp {
         self.compute_type_options =
             build_compute_type_options(&selected_device.compute_types, &self.compute_type);
 
-        self.font_family = appearance.font_family.clone();
-        self.persisted_font_family = appearance.font_family;
-        self.font_options = build_font_options(&self.font_family);
+        // A saved font that is still the core's default is no choice of the user's: the select
+        // shows the first option, and nothing is written until the user picks another.
+        let chosen = chosen_family(&appearance.font_family, schema::FONT_FAMILY_DEFAULT).to_string();
+        self.font_family = chosen.clone();
+        self.persisted_font_family = chosen;
+        self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
         self.font_config = FontConfig::from_user_family(&self.font_family)
             .with_strategy(self.font_config.strategy.clone());
 
@@ -725,6 +737,14 @@ impl SettingsApp {
         self.last_error = Some(msg.clone());
         self.status_tone = ReadoutTone::Failed;
         self.status_message = msg;
+    }
+
+    /// Saves where the main window is (`MAIN_WINDOW_GEOMETRY`) as the Tauri app does: its outer
+    /// rectangle in physical pixels, so either app opens the window where the other left it.
+    /// Nothing is said when it works: the user moved a window, and did not change a setting.
+    /// Handed to a thread of its own ([`PlaceSaver`]): this frame does not wait for the file.
+    fn save_window_place(&mut self, rect: WindowRect) {
+        self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.config, rect);
     }
 
     fn commit_llm_instructions(&mut self) {
@@ -844,7 +864,7 @@ impl SettingsApp {
         match self.config.write(keys::FONT_FAMILY, self.font_family.clone()) {
             Ok(stored) => {
                 self.persisted_font_family = stored.clone();
-                self.font_config = FontConfig::from_user_family(&stored)
+                self.font_config = FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT)
                     .with_strategy(self.font_config.strategy.clone());
                 self.record_write_ok(format!(
                     "UI フォント設定を更新しました（{}・次回起動時に適用）",
@@ -943,6 +963,9 @@ impl App for SettingsApp {
         // The title bar and the window's border are not room for the settings.
         let mut title_bar = self.title_bar.take();
         let chrome_input = title_bar.as_mut().map(|host| self.sync_window_chrome(ui, host, &theme));
+        if let Some(rect) = chrome_input.as_ref().and_then(|input| input.moved_to) {
+            self.save_window_place(rect);
+        }
         let chrome_height = title_bar.as_ref().map_or(0.0, |_| {
             let metrics = TitleBarMetrics::new(&theme, win_w, ui.window_maximized(), ui.scale_factor());
             metrics.content_top() + 2.0 * metrics.frame_inset
@@ -1759,6 +1782,62 @@ fn render_footer_bar(
     status_readout(ui, theme, status_tone, status_message);
 }
 
+/// Saves the main window's place away from the UI thread.
+///
+/// `MAIN_WINDOW_GEOMETRY` is a setting the core writes to the file at once, on the thread that
+/// changes it, and that write waits for the file's lock and for the disk. A frame must not: the
+/// window would stop drawing while it is being moved about. In the Tauri app the write runs on
+/// the core's request thread for the same reason.
+///
+/// One thread takes the places in order and saves only the newest it finds waiting. A failed
+/// save is reported as every failed save is, through the core's own notice.
+#[derive(Default)]
+struct PlaceSaver {
+    places: Option<mpsc::Sender<WindowRect>>,
+    /// Hears from the thread once it has saved everything and ended.
+    ended: Option<mpsc::Receiver<()>>,
+}
+
+/// How long quitting waits for the window's last place to be saved. A save takes milliseconds;
+/// one held up by the file's lock or the disk must not keep the microphone and the captions
+/// from being stopped, so after this the app goes on quitting and that place may be lost.
+const PLACE_SAVE_WAIT: Duration = Duration::from_secs(2);
+
+impl PlaceSaver {
+    fn save(&mut self, config: &Arc<Config>, rect: WindowRect) {
+        let places = self.places.get_or_insert_with(|| {
+            let (sender, receiver) = mpsc::channel::<WindowRect>();
+            let config = Arc::clone(config);
+            let (ending, ended) = mpsc::channel::<()>();
+            self.ended = Some(ended);
+            std::thread::spawn(move || {
+                while let Ok(mut rect) = receiver.recv() {
+                    while let Ok(newer) = receiver.try_recv() {
+                        rect = newer;
+                    }
+                    let place = json!({ "x_pos": rect.x, "y_pos": rect.y, "width": rect.width, "height": rect.height });
+                    // Refused only for a value that is no rectangle, which this one is.
+                    let _ = config.write(keys::MAIN_WINDOW_GEOMETRY, place);
+                }
+                let _ = ending.send(());
+            });
+            sender
+        });
+        // The thread ends only when this sender is dropped, so the place is always taken.
+        let _ = places.send(rect);
+    }
+
+    /// Waits until every place handed over is saved, [PLACE_SAVE_WAIT] at most. Called before
+    /// the settings are closed, so a window moved just before the app quits is still found
+    /// there the next time.
+    fn finish(&mut self) {
+        self.places = None;
+        if let Some(ended) = self.ended.take() {
+            let _ = ended.recv_timeout(PLACE_SAVE_WAIT);
+        }
+    }
+}
+
 /// Formats the applied UI scaling label, distinguishing out-of-range saved values from the
 /// clamped value applied to [`SegalTheme`].
 pub fn format_scaling_label(saved: u32, applied: i64) -> String {
@@ -1819,10 +1898,17 @@ fn build_compute_type_options(
     options
 }
 
-fn build_font_options(current_family: &str) -> Vec<(String, String)> {
+/// The fonts offered. The first, saved as an empty name, is "no font chosen": the packaged font
+/// when the app has one, otherwise the system's Japanese fonts. The core's default family is
+/// left out: saved, it reads as "not chosen" again, so it could not be picked.
+fn build_font_options(current_family: &str, strategy: &FontStrategy) -> Vec<(String, String)> {
     let mut options: Vec<(String, String)> = PRESET_JAPANESE_FAMILIES
         .iter()
-        .map(|(value, label)| ((*value).to_string(), (*label).to_string()))
+        .filter(|(value, _)| *value != schema::FONT_FAMILY_DEFAULT)
+        .map(|(value, label)| match (value.is_empty(), packaged_font_label(strategy)) {
+            (true, Some(packaged)) => (String::new(), packaged),
+            _ => ((*value).to_string(), (*label).to_string()),
+        })
         .collect();
     let trimmed = current_family.trim();
     if !trimmed.is_empty() && !options.iter().any(|(v, _)| v == trimmed) {

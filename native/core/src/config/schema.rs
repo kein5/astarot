@@ -1231,6 +1231,11 @@ fn obs_numeric(name: &'static str) -> Check {
 }
 
 /// The values of a fresh start (`init_config`), before `config.json` is read.
+/// `FONT_FAMILY` until the user chooses a font. A saved value equal to it therefore does not say
+/// that the user chose this font: the CPUI app reads it as "not chosen" and draws with its
+/// packaged font first (decision of 2026-12-07).
+pub const FONT_FAMILY_DEFAULT: &str = "Yu Gothic UI";
+
 pub fn defaults(env: &Environment) -> Map<String, Value> {
     let engines = languages::translation_engines();
     let transcription_engines = languages::transcription_engines();
@@ -1314,7 +1319,7 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("MESSAGE_BOX_RATIO", json!(10)),
         ("SEND_MESSAGE_BUTTON_TYPE", json!("show")),
         ("SHOW_RESEND_BUTTON", json!(false)),
-        ("FONT_FAMILY", json!("Yu Gothic UI")),
+        ("FONT_FAMILY", json!(FONT_FAMILY_DEFAULT)),
         ("UI_LANGUAGE", json!("en")),
         ("MAIN_WINDOW_GEOMETRY", json!({ "x_pos": 0, "y_pos": 0, "width": 870, "height": 654 })),
         ("SETTINGS_WINDOW_GEOMETRY", json!({ "x_pos": 0, "y_pos": 0, "width": 870, "height": 654 })),
