@@ -9,13 +9,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use astarot_app::cli::{Launch, steamvr_unregister};
+use astarot_app::folders::settle_folders;
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
 use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
+use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
-    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
+    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options,
     resolve_font_strategy, start_realtime_controller,
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
@@ -33,10 +35,17 @@ fn main() -> Result<(), cpui::Error> {
     }
 
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-    let folders = resolve_folders(&executable);
+    // The folders, before anything reads them (the log below is in one of them): the Linux
+    // packages' folders of 0.5.x move to their new names here, and the paths saved under a
+    // folder the Windows installer moved are rewritten.
+    let (folders, storage) = settle_folders(&executable);
     // The app's own log, from before the core starts until after it ends.
     startup_log::init(&folders.state_dir);
     startup_log::line("ASTAROT startup began");
+    if let Some(line) = storage {
+        // Result codes only: no path, no setting.
+        startup_log::line(&format!("Storage folders: {line}"));
+    }
 
     // What the OS side asks of the running app, for the UI thread to carry out.
     let commands = Arc::new(AppCommands::new());
@@ -91,6 +100,8 @@ fn main() -> Result<(), cpui::Error> {
     // The list of every core setting and the save and reload buttons, for work on the app.
     let developer_tools = std::env::var("ASTAROT_CPUI_DEV_TOOLS").as_deref() == Ok("1");
 
+    // Before the core opens the settings: it may save them again as soon as it starts.
+    let opening = startup_opening(&folders.state_dir);
     let font_strategy = resolve_font_strategy(&folders);
     let realtime = start_realtime_controller(
         build_environment(&folders, version),
@@ -103,7 +114,7 @@ fn main() -> Result<(), cpui::Error> {
     let mut platform = Platform::detect(version);
     platform.commands = commands;
     if CUSTOM_TITLE_BAR {
-        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
+        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
     }
 
     // The tray icon. With it, closing the window hides it and the app keeps running; the icon
@@ -136,6 +147,7 @@ fn main() -> Result<(), cpui::Error> {
     // The settings window shows the pickers queued here with CPUI's file dialogs.
     platform.dialogs = Arc::new(QueuedDialogs::new());
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
+    let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config)
         .with_realtime(Arc::clone(&realtime))
         .with_developer_tools(developer_tools);
