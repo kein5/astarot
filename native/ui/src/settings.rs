@@ -477,6 +477,17 @@ impl SettingsApp {
             let label = if snap.selected_mic_name.is_empty() { active.clone() } else { snap.selected_mic_name.clone() };
             options.push((active.clone(), label));
         }
+        // A microphone picked here and not yet answered stays too, under the name it had: the
+        // select would otherwise show nothing while the system no longer lists it.
+        let asked = snap.mic_selection_pending || self.selected_mic != self.persisted_mic;
+        if asked && !self.selected_mic.is_empty() && !options.iter().any(|(key, _)| key == &self.selected_mic) {
+            let label = self
+                .realtime_mic_options
+                .iter()
+                .find(|(key, _)| key == &self.selected_mic)
+                .map_or_else(|| self.selected_mic.clone(), |(_, label)| label.clone());
+            options.push((self.selected_mic.clone(), label));
+        }
         if options.is_empty() {
             // A select needs something to show.
             options.push((String::new(), "マイクが見つかりません".to_string()));
@@ -2406,6 +2417,18 @@ mod tests {
         assert!(!app.auto_mic_select && !app.persisted_auto_mic_select);
         app.selected_mic = "mic:a".to_string();
         assert_ne!(app.selected_mic, app.persisted_mic, "a microphone picked by hand is sent too");
+        // A microphone picked and not yet answered stays in the select, under its name, when
+        // the system stops listing it.
+        let name_a = app.realtime_mic_options.iter().find(|(key, _)| key == "mic:a").expect("mic:a is listed").1.clone();
+        let unlisted = RealtimeSnapshot {
+            mic_selection_pending: true,
+            mic_options: manual.mic_options.iter().filter(|opt| opt.id != "mic:a").cloned().collect(),
+            ..manual.clone()
+        };
+        assert_ne!(unlisted.selected_mic_id, "mic:a", "not the one in use");
+        app.sync_realtime_fields(&unlisted);
+        assert_eq!(app.selected_mic, "mic:a");
+        assert!(app.realtime_mic_options.contains(&("mic:a".to_string(), name_a)), "{:?}", app.realtime_mic_options);
 
         // A microphone in use that the system no longer lists stays in the select.
         let gone = RealtimeSnapshot {
