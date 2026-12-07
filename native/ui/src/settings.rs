@@ -23,6 +23,7 @@ use segal_cpui::{
 use serde_json::{Value, json};
 
 use crate::bench::BenchHooks;
+use crate::hotkey_state::VisibilityPress;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
@@ -123,6 +124,11 @@ pub struct SettingsApp {
     appearance_initialized: bool,
     /// Whether the inbox of `Platform::commands` can wake this app yet.
     commands_waker_set: bool,
+    /// The visibility hotkey: what it asked for and has not happened yet.
+    visibility_hotkey: crate::hotkey_state::VisibilityToggle,
+    /// What the translation and reading-aloud hotkeys last asked for, until the core answers.
+    translation_hotkey: crate::hotkey_state::PendingSwitch,
+    tts_hotkey: crate::hotkey_state::PendingSwitch,
     /// What the main window opens with, kept to open it again after it closed to the tray.
     main_window_options: Option<cpui::Options>,
     /// Whether the main window closed and the app stays in the tray.
@@ -266,6 +272,9 @@ impl SettingsApp {
             font_config,
             appearance_initialized: false,
             commands_waker_set: false,
+            visibility_hotkey: Default::default(),
+            translation_hotkey: Default::default(),
+            tts_hotkey: Default::default(),
             main_window_options: None,
             closed_to_tray: false,
             close_config_on_exit: true,
@@ -485,6 +494,9 @@ impl SettingsApp {
         self.realtime_translation = snap.translation_enabled;
         self.realtime_chatbox = snap.send_to_chatbox;
         self.realtime_tts = snap.tts_enabled;
+        // What a hotkey or the screen asked for has arrived once the core reports it.
+        self.translation_hotkey.reported(snap.translation_enabled);
+        self.tts_hotkey.reported(snap.tts_enabled);
         self.realtime_caption_overlay = snap.caption_overlay_enabled;
     }
 
@@ -994,6 +1006,11 @@ impl App for SettingsApp {
             return;
         }
 
+        // The visibility hotkey minimizes here, where there is a window to ask.
+        if self.visibility_hotkey.frame(ui.window_focused(), Instant::now()) {
+            ui.minimize_window();
+        }
+
         let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
         if let Some(ref snap) = realtime_snap {
             self.sync_realtime_fields(snap);
@@ -1315,13 +1332,16 @@ impl App for SettingsApp {
                     realtime.select_mic_device(&self.selected_mic);
                 }
             }
+            // The hotkeys start from what the screen asked for until the core answers it.
             if realtime_actions.translation_toggled {
+                self.translation_hotkey.ask(self.realtime_translation, Instant::now());
                 realtime.set_translation_enabled(self.realtime_translation);
             }
             if realtime_actions.chatbox_toggled {
                 realtime.set_send_to_chatbox(self.realtime_chatbox);
             }
             if realtime_actions.tts_toggled {
+                self.tts_hotkey.ask(self.realtime_tts, Instant::now());
                 realtime.set_tts_enabled(self.realtime_tts);
             }
             if realtime_actions.caption_overlay_toggled {
@@ -1423,12 +1443,54 @@ pub enum CommandEffect {
 }
 
 impl SettingsApp {
+    /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
+    /// bound: a key bound for nothing would be taken from every other program for no effect.
+    pub const SERVED_HOTKEYS: [&'static str; 3] = ["toggle_vrct_visibility", "toggle_translation", "toggle_tts"];
+
+    /// Carries out the hotkey action `action`, as pressing the control on the screen does.
+    fn press_hotkey(&mut self, action: &str) -> CommandEffect {
+        match action {
+            // Minimizes the window, or brings back the window this key minimized. A second
+            // press before the window was minimized takes the first one back.
+            "toggle_vrct_visibility" => match self.visibility_hotkey.press(Instant::now()) {
+                VisibilityPress::Restore => self.apply_command(AppCommand::ShowMainWindow),
+                VisibilityPress::Minimize | VisibilityPress::Cancel => CommandEffect::None,
+            },
+            // The core answers a switch a moment later: a press in between starts from what
+            // the press before it asked for, so two presses flip the switch twice.
+            "toggle_translation" => {
+                if let Some(realtime) = &self.realtime {
+                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, Instant::now());
+                    realtime.set_translation_enabled(on);
+                }
+                CommandEffect::None
+            }
+            "toggle_tts" => {
+                if let Some(realtime) = &self.realtime {
+                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, Instant::now());
+                    realtime.set_tts_enabled(on);
+                }
+                CommandEffect::None
+            }
+            // An action this screen does not serve is never bound; one that arrives anyway does
+            // nothing.
+            _ => CommandEffect::None,
+        }
+    }
+
+    /// Whether the visibility hotkey waits for a frame to minimize the window.
+    pub fn minimize_requested(&self) -> bool {
+        self.visibility_hotkey.pending()
+    }
+
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
     /// what CPUI has to do for the rest.
     pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
         match command {
             // The settings live in this window until they get one of their own.
             AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+                // Shown on purpose: a minimize that still waits for its frame is taken back.
+                self.visibility_hotkey.shown();
                 if self.closed_to_tray {
                     // Still closed until the window is seen open ([`Self::main_window_is_open`]).
                     return CommandEffect::ReopenMainWindow;
@@ -1456,6 +1518,7 @@ impl SettingsApp {
             }
             // This screen has no stop or mute control yet, so there is nothing to press.
             AppCommand::StopSpeech | AppCommand::ToggleMute => CommandEffect::None,
+            AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
     }
 

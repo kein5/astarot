@@ -880,6 +880,29 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
     let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
     assert!(said("再送信ボタンを表示: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
     assert!(said("起動時に更新を確認: 起動のたびに新しい版を問い合わせます"));
+
+    // Every switch has its name drawn beside it, with or without a description: level with
+    // the switch, to its left (this window is wide enough for two columns), and in ink.
+    let snap = target.snapshot();
+    for (_, switch) in nodes.iter().filter(|(_, n)| n.role() == Role::Switch) {
+        let name = switch.label().expect("a switch's name");
+        let at = switch.bounds().expect("a switch's place");
+        let label = nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Label && n.value() == Some(name))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("no name is drawn for the switch {name:?}"));
+        assert!(label.x1 <= at.x0, "{name}: the name stands left of its switch: {label:?}, switch {at:?}");
+        let (label_middle, switch_middle) = ((label.y0 + label.y1) / 2.0, (at.y0 + at.y1) / 2.0);
+        assert!(
+            (label_middle - switch_middle).abs() <= 1.5,
+            "{name}: the name is level with its switch: {label:?}, switch {at:?}"
+        );
+        let first = snap.pixels[(label.y0 as u32 * snap.width + label.x0 as u32) as usize];
+        let inked = (label.y0 as u32..label.y1 as u32)
+            .any(|y| (label.x0 as u32..label.x1 as u32).any(|x| snap.pixels[(y * snap.width + x) as usize] != first));
+        assert!(inked, "{name}: the name is drawn: {label:?}");
+    }
     config.close();
 }
 
@@ -977,7 +1000,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         let (_dir, config, mut app, mut target, mut ctx) = open();
         let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
         assert_eq!(saved(&config), SAVED);
-        let _ = app.apply_command(command);
+        let _ = app.apply_command(command.clone());
         assert_eq!(saved(&config), typed, "{command:?}");
         config.close();
     }
@@ -988,7 +1011,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         let (_dir, config, mut app, mut target, mut ctx) = open();
         let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
         config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
-        match command {
+        match command.clone() {
             Some(command) => drop(app.apply_command(command)),
             None => drop(app.close_requested(cpui::Window::MAIN)),
         }
