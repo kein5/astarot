@@ -6,6 +6,7 @@
 
 pub mod cli;
 pub mod single_instance;
+pub mod update;
 pub mod window_chrome;
 
 use std::path::{Path, PathBuf};

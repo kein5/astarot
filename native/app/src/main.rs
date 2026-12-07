@@ -12,11 +12,13 @@ use astarot_app::cli::{Launch, steamvr_unregister};
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
+use astarot_app::update::AppUpdater;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::{
     MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
     resolve_font_strategy, start_realtime_controller,
 };
+use astarot_core::controller::Services;
 use astarot_overlay::default_overlay_backend;
 use astarot_platform::{Platform, QueuedDialogs};
 use astarot_ui::SettingsApp;
@@ -63,10 +65,14 @@ fn main() -> Result<(), cpui::Error> {
     let developer_tools = std::env::var("ASTAROT_CPUI_DEV_TOOLS").as_deref() == Ok("1");
 
     let font_strategy = resolve_font_strategy(&folders);
+    // One update check for the screen and for the core's update endpoints.
+    let updater = Arc::new(AppUpdater::for_this_process(version));
+    let mut services = Services::default();
+    services.software_updates = updater.clone();
     let realtime = start_realtime_controller(
         build_environment(&folders, version),
         use_memory_secrets,
-        None,
+        Some(services),
         default_overlay_backend(),
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
@@ -78,6 +84,7 @@ fn main() -> Result<(), cpui::Error> {
 
     // The settings window shows the pickers queued here with CPUI's file dialogs.
     platform.dialogs = Arc::new(QueuedDialogs::new());
+    platform.updater = updater;
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let mut app = SettingsApp::new(config, platform, font_config)
         .with_realtime(Arc::clone(&realtime))
