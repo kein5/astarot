@@ -539,6 +539,7 @@ dependencies = [
  "serde_json",
  "windows-sys 0.61.2",
  "x11rb 0.14.0",
+ "zbus 6.5.0",
 ]
 
 [[package]]

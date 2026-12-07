@@ -140,3 +140,61 @@ fn the_visibility_hotkey_minimizes_in_the_next_frame_and_other_actions_are_left_
     assert!(!SettingsApp::SERVED_HOTKEYS.contains(&"toggle_transcription_send"), "no hotkey turns the microphone on here");
     config.close();
 }
+
+/// A tray icon that is there.
+struct ShownTray;
+
+impl astarot_platform::TrayService for ShownTray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, _state: astarot_platform::TrayState) {}
+    fn set_tooltip(&self, _tooltip: &str) {}
+    fn set_visible(&self, _visible: bool) {}
+}
+
+#[test]
+fn where_no_host_hides_the_window_it_closes_to_the_tray_and_the_tray_opens_it_again() {
+    use cpui::{App, Options, Window};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A tray, and no window host that can hide the window: Linux.
+    let mut platform = Platform::noop("0.8.0-cpui-test", false);
+    platform.tray = Arc::new(ShownTray);
+    let (app, config) = app_with(platform, dir.path());
+    let mut app = app.with_main_window_options(Options::new("ASTAROT"));
+
+    assert!(!app.closed_to_tray());
+    assert!(app.close_requested(Window::MAIN), "the window closes");
+    assert!(app.closed_to_tray(), "and the app stays, in the tray");
+
+    // The tray's Open, a second launch and the settings item all open it again.
+    assert_eq!(app.apply_command(AppCommand::ShowMainWindow), CommandEffect::ReopenMainWindow);
+    // Until the window is seen open, the app still counts as closed to the tray: a window
+    // that could not be made leaves the tray able to ask again, and the app running.
+    assert!(app.closed_to_tray());
+    assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::ReopenMainWindow, "asked again");
+    // The window is there.
+    app.main_window_is_open();
+    assert!(!app.closed_to_tray());
+    assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::FocusMainWindow, "open now: raised");
+
+    // Closed to the tray again, Quit ends the app.
+    assert!(app.close_requested(Window::MAIN));
+    assert!(app.closed_to_tray());
+    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    config.close();
+}
+
+#[test]
+fn without_what_the_window_opens_with_closing_ends_the_app_even_with_a_tray() {
+    use cpui::{App, Window};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut platform = Platform::noop("0.8.0-cpui-test", false);
+    platform.tray = Arc::new(ShownTray);
+    let (mut app, config) = app_with(platform, dir.path());
+    assert!(app.close_requested(Window::MAIN));
+    assert!(!app.closed_to_tray(), "nothing could open it again, so the app ends");
+    config.close();
+}

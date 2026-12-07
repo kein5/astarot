@@ -14,6 +14,7 @@ pub mod noop;
 pub mod opener;
 pub mod screen_share;
 pub mod tray;
+pub mod tray_sni;
 pub mod updater;
 pub mod window_chrome;
 
