@@ -11,9 +11,12 @@ use std::sync::Arc;
 use astarot_app::cli::{Launch, steamvr_unregister};
 use astarot_app::folders::settle_folders;
 use astarot_app::hotkeys::{bind_saved_hotkeys, install_hotkeys};
+use astarot_app::restart::{self, Relaunch};
 use astarot_app::single_instance::{
-    APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
+    APP_IDENTIFIER, SecondInstanceCallback, SingleInstance, acquire, focus_window_by_title,
+    single_instance_enabled,
 };
+use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
@@ -22,7 +25,9 @@ use astarot_app::{
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
-use astarot_platform::{AppCommand, AppCommands, HotkeyError, Platform, QueuedDialogs};
+use astarot_platform::{
+    AppCommand, AppCommands, HotkeyError, Platform, QueuedDialogs, TrayHandler, TrayOutcome,
+};
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
@@ -53,25 +58,30 @@ fn main() -> Result<(), cpui::Error> {
 
     // Match `src-tauri`'s single-instance guard before opening `config.json` so two launches
     // (or `astarot-app` alongside `src-tauri`) cannot race and overwrite the same profile.
-    let _instance_guard = if single_instance_enabled(
+    let instance_guard = if single_instance_enabled(
         cfg!(debug_assertions),
         astarot_app_identity::env::CONFIG_DIR.value_os().as_deref(),
     ) {
-        match acquire(
-            APP_IDENTIFIER,
-            &folders.state_dir,
-            Arc::new(move |_args, _cwd| {
+        let on_second_launch: SecondInstanceCallback = Arc::new(move |_args, _cwd| {
                 // Windows raises the window by its handle from this thread. Elsewhere this is a
                 // D-Bus thread with no window to reach: the UI thread raises it through CPUI.
+                // The UI thread is told on Windows too: it takes back a minimize the visibility
+                // hotkey asked for and the next frame would still carry out.
                 focus_window_by_title(MAIN_WINDOW_TITLE);
-                if !cfg!(windows) {
-                    second_launch.send(AppCommand::ShowMainWindow);
-                }
+                second_launch.send(AppCommand::ShowMainWindow);
                 // After the window was asked: a slow disk must not hold up its coming back.
                 startup_log::line("Second launch requested; restoring main window");
-            }),
-        ) {
-            Ok(SingleInstance::Primary(guard)) => Some(guard),
+        });
+        // A process a restart started may find the run it replaces still letting go of the
+        // lock: it asks again for a while instead of ending as a second copy.
+        let mut attempts = restart::acquire_attempts(restart::started_by_restart());
+        loop {
+            match acquire(APP_IDENTIFIER, &folders.state_dir, Arc::clone(&on_second_launch)) {
+            Ok(SingleInstance::Primary(guard)) => break Some(guard),
+            Ok(SingleInstance::Secondary { .. }) if attempts > 1 => {
+                attempts -= 1;
+                std::thread::sleep(restart::ACQUIRE_RETRY_EVERY);
+            }
             Ok(SingleInstance::Secondary { notified }) => {
                 startup_log::line(if notified {
                     "ASTAROT already runs; its main window was asked to show"
@@ -88,7 +98,8 @@ fn main() -> Result<(), cpui::Error> {
                     None => cause,
                 };
                 startup_log::report("single_instance_unavailable", &cause);
-                None
+                break None;
+            }
             }
         }
     } else {
@@ -112,7 +123,7 @@ fn main() -> Result<(), cpui::Error> {
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
     let mut platform = Platform::detect(version);
-    platform.commands = commands;
+    platform.commands = Arc::clone(&commands);
     if CUSTOM_TITLE_BAR {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
     }
@@ -140,6 +151,33 @@ fn main() -> Result<(), cpui::Error> {
         }
     }
 
+    // The tray icon. With it, closing the window hides it and the app keeps running; the icon
+    // and its menu bring the window back, open the settings and quit. Without it the window
+    // closes the app, so it is never left with no way back.
+    let for_tray = platform.clone();
+    let tray_handler: TrayHandler = Arc::new(move |action| {
+        if let TrayOutcome::ForApp(action) = for_tray.tray_action(action) {
+            for_tray.commands.send(command_for(action));
+        }
+    });
+    match install_tray(MAIN_WINDOW_TITLE, default_labels(), tray_handler) {
+        Ok(tray) => {
+            if !tray.is_available() {
+                startup_log::line("Tray icon is not shown yet: closing the window quits until it is");
+            }
+            platform.tray = tray;
+        }
+        Err(TrayError::Unsupported) => {}
+        Err(TrayError::Failed(code)) => {
+            let cause = DiagnosticCause::new("app.tray", "install");
+            let cause = match code {
+                Some(code) => cause.with(Detail::OsError(code)),
+                None => cause,
+            };
+            startup_log::report("tray_unavailable", &cause);
+        }
+    }
+
     // The settings window shows the pickers queued here with CPUI's file dialogs.
     platform.dialogs = Arc::new(QueuedDialogs::new());
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
@@ -160,5 +198,25 @@ fn main() -> Result<(), cpui::Error> {
     // The causes still waiting to be written, before the process ends.
     startup_log::flush(std::time::Duration::from_secs(1));
     startup_log::line("ASTAROT event loop ended");
+    // A restart is a quit followed by a new process. The single-instance lock goes first, so
+    // that the new process is not taken for a second copy.
+    drop(instance_guard);
+    if run_result.is_ok() && commands.restart_marked() && !realtime.shutdown_completed() {
+        // The core is still stopping, so the settings may not be written yet: a new run now
+        // could read the old ones. The app ends without starting again.
+        startup_log::report("restart_skipped", &DiagnosticCause::new("app.restart", "core_still_stopping"));
+        startup_log::flush(std::time::Duration::from_secs(1));
+    } else if run_result.is_ok() && commands.restart_marked() {
+        startup_log::line("ASTAROT restarts: a setting applies from the next start");
+        if let Err(error) = Relaunch::for_this_process().and_then(|relaunch| relaunch.start()) {
+            let cause = DiagnosticCause::new("app.restart", "start");
+            let cause = match error.raw_os_error() {
+                Some(code) => cause.with(Detail::OsError(code)),
+                None => cause,
+            };
+            startup_log::report("restart_failed", &cause);
+            startup_log::flush(std::time::Duration::from_secs(1));
+        }
+    }
     run_result
 }
