@@ -815,6 +815,21 @@ impl SettingsApp {
         }
     }
 
+    /// Saves what is typed when the screen is left (the window closes, the app quits or starts
+    /// again). Nobody pressed a key for this save, so it gives way to a newer one: if the saved
+    /// instructions are no longer the ones this screen read, another writer changed them after
+    /// the text here was typed, and theirs are kept and shown.
+    fn save_llm_instructions_on_leaving(&mut self) {
+        let live = self.config.translation().llm_instructions;
+        if live != self.persisted_llm_instructions {
+            self.llm_instructions = live.clone();
+            self.persisted_llm_instructions = live;
+            self.llm_instructions_problem = None;
+            return;
+        }
+        self.save_llm_instructions();
+    }
+
     fn commit_compute_device(&mut self) {
         if self.selected_compute_device_key == self.persisted_compute_device_key {
             return;
@@ -1340,7 +1355,7 @@ impl App for SettingsApp {
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, _window: Window) -> bool {
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
-        self.save_llm_instructions();
+        self.save_llm_instructions_on_leaving();
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;
@@ -1426,7 +1441,7 @@ impl SettingsApp {
             }
             AppCommand::Quit => {
                 // As closing the window: what is typed in the instructions' field is saved first.
-                self.save_llm_instructions();
+                self.save_llm_instructions_on_leaving();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -1434,7 +1449,7 @@ impl SettingsApp {
                 // Only marks the request: this screen ends as for a quit. Whatever runs the window
                 // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
-                self.save_llm_instructions();
+                self.save_llm_instructions_on_leaving();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }

@@ -982,6 +982,21 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         config.close();
     }
 
+    // Instructions saved by another writer after the text was typed are newer than it: leaving
+    // the screen does not write the older text over them.
+    for command in [None, Some(astarot_platform::AppCommand::Quit), Some(astarot_platform::AppCommand::Restart)] {
+        let (_dir, config, mut app, mut target, mut ctx) = open();
+        let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
+        config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+        match command {
+            Some(command) => drop(app.apply_command(command)),
+            None => drop(app.close_requested(cpui::Window::MAIN)),
+        }
+        assert_eq!(saved(&config), "です・ます調で訳す", "{command:?}: {typed} is not written over it");
+        assert_eq!(app.snapshot().llm_instructions, "です・ます調で訳す", "{command:?}: the field shows what is saved");
+        config.close();
+    }
+
     // More than 500 characters: not saved, and the field says why, with the count.
     let (_dir, config, mut app, mut target, mut ctx) = open();
     let long = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));
