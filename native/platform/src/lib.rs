@@ -13,6 +13,7 @@ pub mod hotkey_x11;
 pub mod noop;
 pub mod opener;
 pub mod tray;
+pub mod tray_sni;
 pub mod updater;
 pub mod window_chrome;
 

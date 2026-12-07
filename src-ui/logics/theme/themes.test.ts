@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { env } from "node:process";
 import { test } from "vitest";
 import { contrast, fromOklch, hueApart, splitHex, toOklch } from "./color.ts";
 import { DERIVED_TOKENS } from "./palette.ts";
@@ -65,11 +66,16 @@ test("every preset keeps DESIGN.md's contrasts, its hues and its order of lightn
     }
 });
 
+// The user's own colours the tests sweep: greys, the corners of the sRGB cube and eight hues at
+// three lightnesses, each as the base with each as the accent. Derived once for the tests that
+// read them.
+const seeds = ["#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff", "#ff00ff", "#808080"];
+for (let hue = 0; hue < 360; hue += 45) for (const lightness of [.2, .5, .85]) seeds.push(fromOklch({ lightness, chroma: .2, hue }));
+let swept: { base: string; accent: string; tokens: Record<string, string> }[] | undefined;
+const sweep = () => swept ??= seeds.flatMap(base => seeds.map(accent => ({ base, accent, tokens: deriveTokens({ base, accent }) })));
+
 test("the user's own colours keep the contrasts too, whatever the two colours are", () => {
-    const seeds = ["#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff", "#ff00ff", "#808080"];
-    for (let hue = 0; hue < 360; hue += 45) for (const lightness of [.2, .5, .85]) seeds.push(fromOklch({ lightness, chroma: .2, hue }));
-    for (const base of seeds) for (const accent of seeds) {
-        const tokens = deriveTokens({ base, accent });
+    for (const { base, accent, tokens } of sweep()) {
         for (const rule of CONTRAST_RULES) for (const ground of rule.against) {
             assert.ok(ratio(tokens, rule.adjust, ground) >= rule.min, `${base} ${accent}: ${rule.adjust} on ${ground}`);
         }
@@ -111,4 +117,35 @@ test("a theme's tokens are set on the page, and taken away for the default theme
     assert.equal(properties.get("--vox_canvas"), midnight["--vox_canvas"]);
     applyThemeTokens(style, null);
     assert.equal(properties.size, 0);
+});
+
+// The native UI derives the same themes in Rust (native/segal-cpui/src/themes.rs), and its tests
+// compare against this file. So a change here fails this test until the file is written again,
+// and the file then fails the Rust tests until the port follows:
+//     UPDATE_THEME_TOKENS=1 npx vitest run src-ui/logics/theme/themes.test.ts
+test("the tokens the native UI's tests expect are the ones derived here", () => {
+    // The user's own colours compared token by token: greys, corners of the sRGB cube, colours
+    // that leave the gamut when moved, and an accent close to the warning state's.
+    const custom = [["#000000", "#ffffff"], ["#ffffff", "#000000"], ["#808080", "#808080"], ["#ff0000", "#00ff00"],
+        ["#0000ff", "#ffff00"], ["#ffff00", "#0000ff"], ["#123456", "#fedcba"], ["#2b1d0e", "#e0a040"]];
+    // The sweep's colours too, as FNV-1a (32 bits) over every token of every pair of them.
+    let hash = 0x811c9dc5;
+    for (const { tokens } of sweep()) {
+        for (const token of THEME_TOKENS) for (const char of tokens[token]) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+    }
+    const lines = [
+        "# Written by src-ui/logics/theme/themes.test.ts. Do not edit by hand.",
+        ...PRESETS.map(({ id, colors }) => `preset ${id} ${colors.base} ${colors.accent}`),
+        ...Object.entries(KEPT_HUE_TOKENS).map(([token, value]) => `table ${token} ${value} kept`),
+        ...Object.entries(DERIVED_TOKENS).map(([token, { value, source }]) => `table ${token} ${value} ${source}`),
+    ];
+    for (const [base, accent] of [...PRESETS.map(({ colors }) => [colors.base, colors.accent]), ...custom]) {
+        const tokens = deriveTokens({ base, accent });
+        lines.push(`theme ${base} ${accent}`, ...THEME_TOKENS.map(token => `token ${token} ${tokens[token]}`));
+    }
+    lines.push(...seeds.map(seed => `seed ${seed}`), `sweep ${hash.toString(16).padStart(8, "0")}`);
+    const text = `${lines.join("\n")}\n`;
+    const file = new URL("../../../native/segal-cpui/tests/data/theme_tokens.txt", import.meta.url);
+    if (env.UPDATE_THEME_TOKENS) writeFileSync(file, text);
+    assert.equal(readFileSync(file, "utf8").replaceAll("\r\n", "\n"), text, "run this test with UPDATE_THEME_TOKENS=1, then bring themes.rs in line");
 });
