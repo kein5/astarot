@@ -135,6 +135,8 @@ pub struct SettingsApp {
     // Editable fields synchronized with `astarot_core::config::Config`.
     llm_instructions: String,
     persisted_llm_instructions: String,
+    /// The instructions that were saved when the text in the field was first changed; None`n    /// while the field holds no change of its own.
+    llm_instructions_edit_base: Option<String>,
     /// Whether the instructions' field had keyboard focus in the last frame: leaving it saves.
     llm_instructions_focused: bool,
     /// What the last frame asked for the instructions' field.
@@ -270,6 +272,7 @@ impl SettingsApp {
             title_bar: None,
             llm_instructions: String::new(),
             persisted_llm_instructions: String::new(),
+            llm_instructions_edit_base: None,
             llm_instructions_focused: false,
             llm_instructions_request: None,
             llm_instructions_problem: None,
@@ -680,6 +683,7 @@ impl SettingsApp {
 
         self.llm_instructions = translation.llm_instructions.clone();
         self.persisted_llm_instructions = translation.llm_instructions;
+        self.llm_instructions_edit_base = None;
         self.llm_instructions_problem = None;
 
         let raw_devices = self.config.read(keys::SELECTABLE_COMPUTE_DEVICE_LIST);
@@ -776,6 +780,7 @@ impl SettingsApp {
             Some(FieldRequest::Save) => self.save_llm_instructions(),
             Some(FieldRequest::Revert) => {
                 self.llm_instructions = self.persisted_llm_instructions.clone();
+                self.llm_instructions_edit_base = None;
                 self.llm_instructions_problem = None;
             }
             None => {}
@@ -795,6 +800,7 @@ impl SettingsApp {
             && match self.config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone()) {
                 Ok(stored) => {
                     self.persisted_llm_instructions = stored;
+                    self.llm_instructions_edit_base = None;
                     true
                 }
                 Err(_) => false,
@@ -817,16 +823,21 @@ impl SettingsApp {
 
     /// Saves what is typed when the screen is left (the window closes, the app quits or starts
     /// again). Nobody pressed a key for this save, so it gives way to a newer one: if the saved
-    /// instructions are no longer the ones this screen read, another writer changed them after
-    /// the text here was typed, and theirs are kept and shown.
+    /// instructions are no longer the ones that were saved when the text here was first changed,
+    /// another writer changed them after it was typed, and theirs are kept and shown. Ones
+    /// changed before the typing began are older than the text, which is saved.
     fn save_llm_instructions_on_leaving(&mut self) {
+        let Some(base) = self.llm_instructions_edit_base.take() else {
+            return;
+        };
         let live = self.config.translation().llm_instructions;
-        if live != self.persisted_llm_instructions {
+        if live != base {
             self.llm_instructions = live.clone();
             self.persisted_llm_instructions = live;
             self.llm_instructions_problem = None;
             return;
         }
+        self.persisted_llm_instructions = base;
         self.save_llm_instructions();
     }
 
@@ -1670,6 +1681,9 @@ impl SettingsApp {
                     if response.changed() {
                         // A problem is about the text it was said of.
                         self.llm_instructions_problem = None;
+                        if self.llm_instructions_edit_base.is_none() {
+                            self.llm_instructions_edit_base = Some(self.config.translation().llm_instructions);
+                        }
                     }
                     if focused && ui.key_pressed(Key::Escape) {
                         self.llm_instructions_request = Some(FieldRequest::Revert);
