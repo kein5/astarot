@@ -1,7 +1,8 @@
 //! ASTAROT Dark Studio tokens for CPUI.
 //!
 //! Values derive from `DESIGN.md` and `src-ui/views/app/_index_css/variables.css`:
-//! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`).
+//! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`). The palettes of the
+//! other themes are derived from two colors in [`crate::themes`].
 
 use cpui::{Color, Theme};
 
@@ -10,7 +11,8 @@ pub const UI_SCALING_MIN: i64 = 40;
 /// Maximum allowed UI scaling percentage.
 pub const UI_SCALING_MAX: i64 = 200;
 
-/// Full semantic palette for ASTAROT Dark Studio.
+/// Full semantic palette of a theme: [`SegalPalette::dark_studio`] for the default one,
+/// [`SegalPalette::from_colors`] for any other.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegalPalette {
     /// Main workspace background (`--vox_canvas`, Dark Plum).
@@ -23,6 +25,8 @@ pub struct SegalPalette {
     pub surface_elevated: Color,
     /// Hairline dividers between working regions (`--vox_border`).
     pub border: Color,
+    /// Stronger edge, and the fill of a switch's track while it is off (`--dark_775_color`).
+    pub border_strong: Color,
     /// Outlined control and field edge (`--vox_field_border`, >= 3.5:1 on surface).
     pub field_border: Color,
     /// Primary accent fill (`--primary_600_color`, Lilac).
@@ -89,6 +93,7 @@ impl SegalPalette {
             surface: Color::hex(0x332341),
             surface_elevated: Color::hex(0x3f2f4e),
             border: Color::hex(0x4e3d5d),
+            border_strong: Color::hex(0x584767),
             field_border: Color::hex(0x877a94),
             primary: Color::hex(0xa47af5),
             primary_hover: Color::hex(0xb897f7),
@@ -290,7 +295,7 @@ impl SegalTheme {
 
     /// Projects Segal tokens onto CPUI's global [`Theme`] so built-in CPUI widgets
     /// (`TextInput`, `Switch`, `Slider`, `Select`, `Button`, `Dialog`, `Tooltip`, `List`)
-    /// match ASTAROT Dark Studio.
+    /// match the theme.
     pub fn to_cpui_theme(&self) -> Theme {
         let p = self.palette;
         let factor = self.ui_scaling_percent as f32 / 100.0;
@@ -304,8 +309,8 @@ impl SegalTheme {
             muted_foreground: p.description_text,
             border: p.field_border,
             // CPUI's Switch paints its OFF track with `border_strong` (`paint.rs:422`), so keep it
-            // a muted dark plum (`dark_775_color`) rather than the bright focus lilac.
-            border_strong: Color::hex(0x584767),
+            // a muted step of the base color (`dark_775_color`) rather than the bright focus color.
+            border_strong: p.border_strong,
             accent: p.primary,
             accent_hover: p.primary_hover,
             accent_active: p.primary_active,

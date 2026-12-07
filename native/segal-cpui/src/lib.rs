@@ -13,9 +13,13 @@
 //!    (setting groups, responsive setting rows that stack below 700 logical px, and status
 //!    readouts), while deferring complex interactive/IME/AccessKit widgets to CPUI's built-ins.
 //! 4. [`title_bar`] draws the title bar and border of a window without the system's decorations.
+//! 5. [`themes`] derives the palette of a theme from its two colors: the presets and the user's
+//!    own, as the shipping UI does.
 
+mod color;
 pub mod components;
 pub mod fonts;
+pub mod themes;
 pub mod title_bar;
 pub mod tokens;
 
@@ -27,6 +31,7 @@ pub use fonts::{
     DEFAULT_LINUX_UI_FONTS, DEFAULT_MACOS_UI_FONTS, DEFAULT_MONO_FONTS, DEFAULT_WINDOWS_UI_FONTS,
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, chosen_family, packaged_font_label,
 };
+pub use themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors, ThemePreset};
 pub use title_bar::{
     TITLE_BAR_BUTTON_WIDTH_BASE, TITLE_BAR_HEIGHT_BASE, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, window_border_color,

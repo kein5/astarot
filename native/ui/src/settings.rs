@@ -197,10 +197,7 @@ impl SettingsApp {
     /// Creates the Settings screen wired directly to `config` and `platform`.
     pub fn new(config: Arc<Config>, platform: Platform, font_config: FontConfig) -> Self {
         let reduced_motion = platform.accessibility.prefers_reduced_motion();
-        let initial_scaling = config.appearance().ui_scaling;
-        let theme = SegalTheme::dark_studio()
-            .with_ui_scaling(initial_scaling)
-            .with_reduced_motion(reduced_motion);
+        let theme = theme_from_config(&config, reduced_motion);
 
         let save_state = Arc::new(Mutex::new(SaveCallbackState::default()));
         {
@@ -670,9 +667,7 @@ impl SettingsApp {
         let scaling = u32::try_from(appearance.ui_scaling).unwrap_or(100);
         self.ui_scaling = scaling;
         self.persisted_ui_scaling = scaling;
-        self.theme = SegalTheme::dark_studio()
-            .with_ui_scaling(appearance.ui_scaling)
-            .with_reduced_motion(self.platform.accessibility.prefers_reduced_motion());
+        self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
 
         self.foreground = appearance.foreground;
         self.auto_clear_message_box = messages.auto_clear_message_box;
@@ -865,9 +860,7 @@ impl SettingsApp {
                 let stored_u32 = u32::try_from(stored).unwrap_or(self.ui_scaling);
                 self.ui_scaling = stored_u32;
                 self.persisted_ui_scaling = stored_u32;
-                self.theme = SegalTheme::dark_studio()
-                    .with_ui_scaling(stored)
-                    .with_reduced_motion(self.platform.accessibility.prefers_reduced_motion());
+                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
                 ui.set_theme(self.theme.to_cpui_theme());
                 self.record_write_ok(format!("UI スケーリングを {stored}% に更新しました"));
             }
@@ -1741,6 +1734,18 @@ fn render_footer_bar(
 
     // Always: what was last changed, and a save that failed or a settings file set aside.
     status_readout(ui, theme, status_tone, status_message);
+}
+
+/// Builds the theme the settings name: the colors of `THEME` (a preset or the user's own two),
+/// the sizes of `UI_SCALING` and the reduced-motion preference. A `THEME` that names no theme
+/// this version knows gives the default one.
+pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
+    let appearance = config.appearance();
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let custom = &appearance.theme["custom"];
+    SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))
+        .with_ui_scaling(appearance.ui_scaling)
+        .with_reduced_motion(reduced_motion)
 }
 
 /// Saves the main window's place away from the UI thread.
