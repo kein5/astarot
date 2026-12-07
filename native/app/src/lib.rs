@@ -216,6 +216,14 @@ pub fn resolve_font_strategy_with_override(
     FontStrategy::discover_bundled_in(&search_refs)
 }
 
+/// Shows the UI's text in the saved language (`UI_LANGUAGE`) and returns the language shown.
+///
+/// Call it before the first window opens: cpui's translations would otherwise follow the system's
+/// language. A value that is no language of the UI is shown in English, the setting's default.
+pub fn install_ui_language(config: &Config) -> &'static str {
+    astarot_i18n::install(&config.read(astarot_core::config::keys::UI_LANGUAGE))
+}
+
 /// Builds CPUI [`Options`] configured with ASTAROT Dark Studio and explicit Japanese fonts.
 pub fn build_window_options(
     config: &Config,
@@ -292,6 +300,36 @@ mod tests {
         );
         assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
 
+        config.close();
+    }
+
+    #[test]
+    fn the_saved_ui_language_is_the_language_of_the_text() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let config = open_config(build_environment(&folders, "0.8.0-cpui"), true);
+        // The languages the setting accepts are the ones the text is written in.
+        assert_eq!(
+            config.read(keys::SELECTABLE_UI_LANGUAGE_LIST),
+            astarot_i18n::LANGUAGES
+        );
+        assert_eq!(config.read(keys::UI_LANGUAGE), astarot_i18n::DEFAULT_LANGUAGE);
+
+        // The language is one for the process: the test takes its turn.
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(install_ui_language(&config), "en");
+        let minimize = astarot_i18n::keys::studio::MINIMIZE;
+        assert_eq!(minimize.to_string(), "Minimize window");
+
+        config
+            .write(keys::UI_LANGUAGE, "ja".to_string())
+            .expect("write language");
+        assert_eq!(install_ui_language(&config), "ja");
+        assert_eq!(minimize.to_string(), "ウィンドウを最小化");
         config.close();
     }
 

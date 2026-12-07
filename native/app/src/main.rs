@@ -10,8 +10,8 @@ use astarot_app::single_instance::{
 };
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::{
-    MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
-    resolve_font_strategy, start_realtime_controller,
+    MAIN_WINDOW_TITLE, build_environment, build_window_options, install_ui_language,
+    resolve_folders, resolve_font_strategy, start_realtime_controller,
 };
 use astarot_overlay::default_overlay_backend;
 use astarot_platform::Platform;
@@ -61,6 +61,7 @@ fn main() -> Result<(), cpui::Error> {
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
+    install_ui_language(&config);
     let mut platform = Platform::detect(version);
     if CUSTOM_TITLE_BAR {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
