@@ -792,8 +792,39 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     let _ = ctx.frame(&mut target, &mut app);
     let after = ctx.accessibility().nodes;
     let (_, slider) = after.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
-    assert_eq!(slider.numeric_value(), Some(125.0));
-    assert_eq!(slider.value(), Some("125 %"));
+    // One step is 10%, as on the Tauri app's slider.
+    assert_eq!(slider.numeric_value(), Some(130.0));
+    assert_eq!(slider.value(), Some("130 %"));
+    assert_eq!(slider.numeric_value_step(), Some(10.0));
+    assert_eq!(config.read(keys::UI_SCALING), 130);
+
+    // A size saved between two steps (the slider stepped by 5% before) stays as it is until the
+    // user moves the slider, and then goes onto the steps.
+    config.write(keys::UI_SCALING, 115).expect("scaling");
+    let mut between = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut ctx = Context::new(between.theme().to_cpui_theme());
+    let _ = ctx.frame(&mut target, &mut between);
+    let _ = ctx.frame(&mut target, &mut between);
+    assert_eq!(config.read(keys::UI_SCALING), 115, "drawing the slider changes nothing");
+    let shown = ctx.accessibility().nodes;
+    let slider_id = shown.iter().find(|(_, n)| n.role() == Role::Slider).map(|(id, _)| *id).expect("slider id");
+    assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+        action: cpui::accesskit::Action::Increment,
+        target_tree: cpui::accesskit::TreeId::ROOT,
+        target_node: slider_id,
+        data: None,
+    }));
+    let _ = ctx.frame(&mut target, &mut between);
+    let _ = ctx.frame(&mut target, &mut between);
+    let moved: i64 = config.read(keys::UI_SCALING);
+    assert_eq!(moved, 120, "onto the next step up");
+    use astarot_ui::settings::onto_ui_scaling_steps;
+    assert_eq!(onto_ui_scaling_steps(115, 105), 110, "and the next step down");
+    assert_eq!(onto_ui_scaling_steps(115, 155), 150, "a drag ends on a step too");
+    assert_eq!(onto_ui_scaling_steps(120, 130), 130, "from a step, a step");
+    assert_eq!((onto_ui_scaling_steps(45, 40), onto_ui_scaling_steps(195, 200)), (40, 200), "the ends are steps");
 
     // No control's name carries a description or a setting's key.
     for (_, node) in nodes.iter().filter(|(_, n)| !matches!(n.role(), Role::Note | Role::Button | Role::Label)) {
