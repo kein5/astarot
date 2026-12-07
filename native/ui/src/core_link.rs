@@ -43,8 +43,23 @@
 //! The core calls the link on its own threads, one line at a time, while it holds the order of its
 //! lines. The link keeps everything under one lock, which it holds for a short time only and never
 //! across a call into the core, a wake or a caller's closure. A caller may therefore send from any
-//! thread, also from inside [`CoreLink::with_slices`] and while it holds a lock of its own that its
-//! line handler takes (as `RealtimeController` does for the endpoints that are queued).
+//! thread, also from inside [`CoreLink::with_slices`].
+//!
+//! A lock of the caller's own that its line handler ([`Hooks::line`]) takes is another matter. The
+//! core answers the endpoints of `astarot_core::dispatch::IMMEDIATE_ENDPOINTS` (the stops, such as
+//! `/run/stop_voice`) inside the call that sends them, on the caller's thread, and whatever their
+//! outcome: the line handler runs before the call returns, and a handler that waits for a lock
+//! the caller holds never gets it. Release such a lock before sending a request that may be
+//! answered at once.
+//!
+//! Holding it is safe only for a request whose line the handler cannot hear during the call,
+//! also when the request fails. That is so for every other endpoint the link sends: the call
+//! only puts the request in the core's queue, known to the core or not, or drops it once the run
+//! is ending, and a worker of the core answers it later on its own thread. `RealtimeController`
+//! sends under its state's lock only such requests (the switches of the recognition, of the
+//! microphone's automatic choice and of the caption overlay, and the microphone chosen), from its
+//! own calls and from its line handler; it sends its stops (`/run/stop_realtime_asr`,
+//! `/run/stop_voice`, `/run/disable_tts`) with the lock released.
 //!
 //! # A settings page, in a few lines
 //!
