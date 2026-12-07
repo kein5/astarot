@@ -80,7 +80,7 @@
         "active": true,
         "targets": "nsis",
         "publisher": "kein5",
-        "copyright": "Copyright m’s software",
+        "copyright": "Copyright (c) 2023 misyaguziya, Copyright (c) 2026 kein5 (VRCT-VOX changes)",
         "licenseFile": "../LICENSE",
         "shortDescription": "ASTAROT — speech, voice conversion and translated chat",
         "icon": [
