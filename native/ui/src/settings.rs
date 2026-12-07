@@ -471,6 +471,10 @@ impl SettingsApp {
         if let Some(ref realtime) = self.realtime {
             realtime.shutdown();
         } else if let Some(ref link) = self.core_link {
+            // The settings this screen edits, when they are not the ones the link's core saves.
+            if !Arc::ptr_eq(&self.config, link.backend().core().config()) {
+                self.config.close();
+            }
             // As long as `RealtimeController::shutdown` waits for the core.
             link.shutdown(std::time::Duration::from_secs(3));
         } else {

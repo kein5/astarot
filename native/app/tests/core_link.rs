@@ -28,7 +28,7 @@ use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_ui::core_link::{CoreError, CoreLink, Hooks, RequestSlot, Watch, endpoint};
 use astarot_ui::{RealtimePhase, SettingsApp};
-use cpui::Waker;
+use cpui::{App, Waker, Window};
 use segal_cpui::FontConfig;
 use serde_json::{Value, json};
 
@@ -574,6 +574,24 @@ fn stopping_holds_the_caller_no_longer_than_its_limit_and_loses_no_setting() {
     assert!(link.take_reply(busy).is_some());
     assert!(link.shutdown(TIMEOUT));
     assert!(!link.is_ready());
+}
+
+#[test]
+fn closing_a_screen_attached_by_its_link_alone_saves_the_settings_it_edits() {
+    let run = Run::start(json!({}));
+    run.ready();
+    // The screen edits settings of its own, in another folder than the core's.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let screen = astarot_app::open_config(environment(dir.path()), true);
+    assert!(!Arc::ptr_eq(&screen, run.link.backend().core().config()));
+    let mut app = SettingsApp::new(Arc::clone(&screen), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_core_link(Arc::clone(&run.link))
+        .with_bench_disabled();
+    // A setting written a moment ago: its save is still to come.
+    screen.set("UI_SCALING", json!(140)).expect("a size the settings allow");
+    assert!(app.close_requested(Window::MAIN), "no tray: closing quits");
+    assert_eq!(saved(dir.path())["UI_SCALING"], json!(140));
+    eventually("the link hears the end", || run.link.exit_code().is_some(), String::new);
 }
 
 #[test]
