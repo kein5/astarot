@@ -13,6 +13,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub enum AppCommand {
     /// Show the main window again, hidden or minimized, and bring it to the front.
     ShowMainWindow,
+    /// The main window was asked to show itself by the OS side, which is all the showing there
+    /// is to do: the UI thread only learns of it. It must not ask again, or a window the user
+    /// closed meanwhile would come back.
+    MainWindowShown,
     /// Open the settings.
     OpenSettings,
     /// Silence the voice that is playing.

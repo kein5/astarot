@@ -12,6 +12,7 @@ pub mod hotkey;
 pub mod hotkey_x11;
 pub mod noop;
 pub mod opener;
+pub mod screen_share;
 pub mod tray;
 pub mod tray_sni;
 pub mod updater;
@@ -31,6 +32,10 @@ pub use hotkey::{
 };
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
 pub use opener::{OpenUrlError, RecordingUrlOpener, ScopedUrlOpener, UrlOpener, UrlScope, system_url_opener};
+pub use screen_share::{
+    NoopScreenShare, ScreenShareEnded, ScreenShareEndedHandler, ScreenShareError, ScreenShareReply,
+    ScreenShareService, ScreenShareStarted, ScreenShareSupport,
+};
 pub use tray::{
     TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayOutcome, TrayService, TrayState, TrayVoice,
     tray_menu,
@@ -52,6 +57,9 @@ pub struct Platform {
     pub urls: Arc<dyn UrlOpener>,
     /// Window work for a title bar the app draws itself; a no-op until the host sets one.
     pub chrome: Arc<dyn WindowChrome>,
+    /// Sharing one window with the app through the desktop's dialog (Wayland). Not supported
+    /// anywhere until its portal is implemented.
+    pub screen_share: Arc<dyn ScreenShareService>,
     /// What the OS side asks of the running app (a second launch, the tray, a hotkey), for the
     /// UI thread to carry out.
     pub commands: Arc<AppCommands>,
@@ -69,6 +77,7 @@ impl Platform {
             accessibility: Arc::new(OsAccessibility),
             urls: Arc::new(system_url_opener()),
             chrome: Arc::new(NoopWindowChrome),
+            screen_share: Arc::new(NoopScreenShare),
             commands: Arc::new(AppCommands::new()),
         }
     }
@@ -84,6 +93,7 @@ impl Platform {
             // Opens nothing: a headless run must not start a browser.
             urls: Arc::new(RecordingUrlOpener::default()),
             chrome: Arc::new(NoopWindowChrome),
+            screen_share: Arc::new(NoopScreenShare),
             commands: Arc::new(AppCommands::new()),
         }
     }
@@ -163,6 +173,7 @@ mod tests {
         assert!(!platform.tray.is_available());
         assert!(!platform.hotkeys.is_supported());
         assert!(!platform.updater.can_self_update());
+        assert!(!platform.screen_share.support().supported);
         // Links are checked against the app's scope, and none reaches a browser.
         assert_eq!(platform.urls.open("https://example.com/"), Err(OpenUrlError::NotAllowed));
         assert_eq!(platform.urls.open("https://github.com/kein5/astarot"), Ok(()));
