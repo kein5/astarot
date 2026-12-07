@@ -196,8 +196,13 @@ mod tests {
 
     use super::*;
 
-    /// The Tauri shell's lists, while that shell exists: the two must allow the same links.
-    const TAURI_CAPABILITY: &str = include_str!("../../../src-tauri/capabilities/vrct_capability.json");
+    /// The Tauri shell's lists, while that shell exists: the two must allow the same links. Read
+    /// when the test runs, not built into it: the crate itself needs no file of the Tauri shell.
+    fn tauri_capability() -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/capabilities/vrct_capability.json");
+        std::fs::read_to_string(path).expect("the Tauri shell's capability file")
+    }
 
     fn list(value: &serde_json::Value, key: &str) -> Vec<String> {
         value[key]
@@ -211,7 +216,7 @@ mod tests {
     #[test]
     fn the_scope_is_the_tauri_shells_scope() {
         let ours: serde_json::Value = serde_json::from_str(SCOPE_JSON).unwrap();
-        let capability: serde_json::Value = serde_json::from_str(TAURI_CAPABILITY).unwrap();
+        let capability: serde_json::Value = serde_json::from_str(&tauri_capability()).unwrap();
         let theirs = capability["permissions"]
             .as_array()
             .unwrap()
